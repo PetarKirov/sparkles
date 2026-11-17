@@ -1,7 +1,34 @@
 # Run a GPU program on its drivers' glibc
 
-Call `reexecOntoDriverGlibc` first in `main`, before anything opens Vulkan or
-OpenGL, and find the program's own files through `thisProgramPath`:
+An application on `sparkles:ui-app` has nothing to call: `run` (and `runApp`
+over it) takes the step once it has chosen the window, before anything opens
+Vulkan or OpenGL. What the application does is keep its start-up repeatable
+and put its once-only effects in the `prepare` phase (`HST21`):
+
+```d
+struct MyApp
+{
+    // …view, handle…
+
+    /// After the glibc decision, before the window opens: runs once.
+    bool prepare(Backend arm)
+    {
+        startWorkers();
+        return true;
+    }
+}
+
+int main(string[] args)
+{
+    // Parsing and configuration may run twice; nothing here has effects.
+    auto cfg = parseConfig(args);
+    MyApp app;
+    return runApp(app, cfg) == RunOutcome.ok ? 0 : 1;
+}
+```
+
+A program that opens the drivers itself calls `reexecOntoDriverGlibc` before
+it does, and finds its own files through `thisProgramPath`:
 
 ```d
 import std.path : buildPath, dirName;
@@ -59,6 +86,35 @@ clears them at once, so the programs it starts do not inherit them.
 Only report, without re-executing, with `reexecOntoDriverGlibc(allow: false)`.
 `forEachDriverLibc` is the scan on its own: it visits each manifest with the
 driver library and glibc it leads to.
+
+## What runs twice, and what crosses the restart
+
+The new process starts from `main` again, so everything before the call runs
+twice. The exec keeps the process, not the program's state: other threads are
+gone, and no destructor, `scope (exit)` or `atexit` handler runs. Two things do
+cross it:
+
+- **Buffered output.** Text still in a `stdout` buffer is written again by the
+  new process. Write nothing before the call, or flush it.
+- **File descriptors opened without `O_CLOEXEC`.** They stay open in the new
+  process, which does not know about them.
+
+So what comes before the call is the repeatable part (parsing arguments,
+reading configuration, probing the environment), and effects that must happen
+once come after it: starting child processes, reading standard input, writing
+files, connecting to a bus. In a `sparkles:ui-app` program, that means the
+`prepare` phase.
+
+## Openers check the decision
+
+Nothing runs the step from a constructor, so a program that opens the drivers
+without it would just fail to load them. The Vulkan loader
+(`sparkles.vulkan.loader`) and the raylib window call `checkDriverGlibcDecided`
+first: when no decision was made and a driver needs a newer glibc, it logs one
+warning that names the opener. On a system whose drivers match, as in most
+tests, it stays silent. `driverGlibcDecided` reports whether the decision was
+made, and `logReexecOutcome` logs a decision the way `run` does: `info` after
+a restart, `warning` for a failed one.
 
 ## Why `thisProgramPath`
 

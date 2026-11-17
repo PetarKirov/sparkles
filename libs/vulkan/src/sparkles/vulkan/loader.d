@@ -91,6 +91,11 @@ Expected!(PFN_vkGetInstanceProcAddr, string) loadGetInstanceProcAddr() @system n
     else version (Posix)
     {
         import core.sys.posix.dlfcn : dlclose, dlopen, dlsym, RTLD_NOW;
+        import sparkles.base.driver_libc : checkDriverGlibcDecided;
+
+        // The drivers this loader opens share the process's glibc: warn
+        // when no one decided which (`sparkles.base.driver_libc`).
+        cast(void) checkDriverGlibcDecided("the Vulkan loader");
 
         // The global symbol table: finds a loader this binary already links,
         // whatever path it was linked from.

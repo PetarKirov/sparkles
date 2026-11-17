@@ -5092,6 +5092,8 @@ int runGui(GuiArgs guiArgs) @system
             // no font, or a scripted run that presented nothing.
             stderr.writeln("hue --gui: the window did not open");
             return 1;
+        case RunOutcome.prepareFailed: // no prepare phase
+            return 1;
         case RunOutcome.noBackend:
         case RunOutcome.notInteractive:
             stderr.writeln("hue --gui: this build has no window backend");

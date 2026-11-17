@@ -604,6 +604,18 @@ phase gets.
 */
 void noSetup(Host)(ref Host) {}
 
+/**
+The default `prepare` phase (`HST21`): nothing to do once the arm is chosen.
+
+`run` calls the phase after it has chosen the arm and made the glibc decision
+that can restart the program, and before the arm opens. An application's
+effects that must happen once (starting child processes, reading standard
+input, writing files, connecting to a bus) go there: everything before `run`
+may run twice. It gets the arm, not a host, because no surface exists yet; it
+returns `false` to stop the run (`RunOutcome.prepareFailed`), having said why.
+*/
+bool noPrepare(Arm)(Arm) => true;
+
 /// Default end-of-run phase, before the host's surface and resources close.
 void noShutdown(Host)(ref Host) {}
 
