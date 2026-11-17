@@ -16,7 +16,8 @@ module sparkles.ui_app.run;
 import sparkles.ui_app.backend : Backend, BackendPolicy, isInteractive,
     pickBackend, platformForcedBackend;
 import sparkles.core_cli.args : failRun, ranOk, RunExpected;
-import sparkles.ui_app.host : noDraw, noSetup, noShutdown, quitOnClose, RunConfig, windowTitle;
+import sparkles.ui_app.host : noDraw, noPrepare, noSetup, noShutdown, quitOnClose, RunConfig,
+    windowTitle;
 
 /// Why a run did not happen. `ok` is the only value that means a loop ran.
 enum RunOutcome : ubyte
@@ -25,6 +26,7 @@ enum RunOutcome : ubyte
     notInteractive, /// the chosen sink is static — the application renders it
     noBackend,      /// neither arm is available in this build on this platform
     openFailed,     /// the arm was there but would not open
+    prepareFailed,  /// the application's `prepare` phase stopped the run, having said why
 }
 
 /**
@@ -44,6 +46,8 @@ RunExpected!void asRunResult(RunOutcome outcome, string program) @safe pure noth
             return failRun(program ~ ": this build carries no interactive backend");
         case RunOutcome.openFailed:
             return failRun(program ~ ": the backend would not open");
+        case RunOutcome.prepareFailed:
+            return failRun(program ~ ": could not prepare the run");
     }
 }
 
@@ -160,13 +164,26 @@ Params:
         interrupt, as `(ref host)`. The
         default calls `host.quit()`. A callback may defer that call while
         rendering a decision; native close requests alone no longer close it.
+    prepare = the optional prepare phase (`HST21`), as `bool (Backend arm)` —
+        called once the arm is chosen and the glibc decision made, before the
+        arm opens: the application's effects that must not happen twice go
+        here. `false` stops the run with `prepareFailed`. Defaults to a no-op.
     cfg = the run configuration, including the window/font request
     policy = the backend decision's inputs. Its `guiCompiledIn` is overwritten
         with the truth, so a caller cannot accidentally claim an arm this build
         does not carry.
+
+$(B The window runs on its drivers' glibc.) Once the GPU arm is chosen, and
+before anything opens the Vulkan loader or libglvnd, `run` takes
+$(REF reexecOntoDriverGlibc, sparkles,base,driver_libc): when a driver needs a
+newer glibc than the program's own, the program starts again on it, and
+everything that ran before `run` runs again. So an application keeps that part
+repeatable (parsing, configuration, probing) and does its once-only effects in
+`prepare`. The terminal arm, and a run that resolves to no arm, never scan.
 */
 RunOutcome run(alias present, alias handle, alias draw = noDraw,
-    alias setup = noSetup, alias shutdown = noShutdown, alias close = quitOnClose)(in RunConfig cfg, BackendPolicy policy)
+    alias setup = noSetup, alias shutdown = noShutdown, alias close = quitOnClose,
+    alias prepare = noPrepare)(in RunConfig cfg, BackendPolicy policy)
 {
     const arms = compiledArms();
     policy.guiCompiledIn = arms.gui;
@@ -179,6 +196,15 @@ RunOutcome run(alias present, alias handle, alias draw = noDraw,
     const arm = resolveArm(wanted, arms, outcome);
     if (outcome != RunOutcome.ok)
         return outcome;
+
+    if (arm == Backend.gui)
+    {
+        import sparkles.base.driver_libc : logReexecOutcome, reexecOntoDriverGlibc;
+
+        logReexecOutcome(reexecOntoDriverGlibc());
+    }
+    if (!prepare(arm))
+        return RunOutcome.prepareFailed;
 
     final switch (arm)
     {
@@ -389,6 +415,21 @@ unittest
             (ref h, in Event e) { h.quit(); },
             (ref h) { auto c = h.canvas; },
             (ref h) { const sz = h.size; },
+        )(cfg, policy);
+    }
+
+    // And `HST21`'s prepare phase, which takes the arm rather than a host.
+    static void typeCheck6()
+    {
+        import sparkles.ui_app.host : noShutdown, quitOnClose;
+
+        RunConfig cfg;
+        BackendPolicy policy;
+        run!(
+            (ref h) { h.requestFrame(); },
+            (ref h, in Event e) { h.quit(); },
+            noDraw, noSetup, noShutdown, quitOnClose,
+            (Backend arm) => arm == Backend.gui,
         )(cfg, policy);
     }
 }

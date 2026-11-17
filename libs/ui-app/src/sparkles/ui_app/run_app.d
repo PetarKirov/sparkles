@@ -47,7 +47,7 @@ import sparkles.ui.layout : CellMeasure, Frame, layout;
 import sparkles.ui.style : Palette, Slot, Visual;
 import sparkles.ui.theme : Theme;
 import sparkles.ui.widget : WidgetTree;
-import sparkles.ui_app.backend : BackendPolicy;
+import sparkles.ui_app.backend : Backend, BackendPolicy;
 import sparkles.ui_app.gui_options : GuiOptions, resolveTheme;
 import sparkles.ui_app.host : noDraw, noSetup, RunConfig;
 import sparkles.ui_app.record : RecordingHost, runRecorded;
@@ -276,6 +276,15 @@ private void shutdownApp(A, H)(ref A app, ref H host)
         app.shutdown(host);
 }
 
+/// The optional prepare phase (`HST21`), before the arm opens.
+private bool prepareApp(A)(ref A app, Backend arm)
+{
+    static if (__traits(hasMember, A, "prepare"))
+        return app.prepare(arm);
+    else
+        return true;
+}
+
 /**
 Ask the component to resolve a native close request. An optional
 `app.closeRequested(ref host)` may defer closure to a later frame; it calls
@@ -324,6 +333,11 @@ The two-argument form probes `policy` from the live environment
 ($(LREF probedPolicy)) — the whole `main` of a widget-level application is
 parsing `cfg.gui` and calling this.
 
+An optional `bool app.prepare(Backend arm)` does the application's once-only
+effects (`HST21`): `run` calls it after choosing the arm and, for the window,
+after the glibc decision that may restart the program, and before the arm
+opens. `false` ends the run with `RunOutcome.prepareFailed`.
+
 An optional `app.shutdown(ref host)` releases application-owned resources once
 the loop and its daemons have stopped, before the host closes its surface.
 It also runs when setup or a frame throws, but not when the backend fails to open.
@@ -340,6 +354,7 @@ RunOutcome runApp(A)(ref A app, in RunConfig cfg, BackendPolicy policy)
             noSetup,
             (ref h) { shutdownApp(app, h); },
             (ref h) { requestAppClose(app, h); },
+            (Backend arm) => prepareApp(app, arm),
         )(cfg, policy);
     else
         return run!(
@@ -348,6 +363,7 @@ RunOutcome runApp(A)(ref A app, in RunConfig cfg, BackendPolicy policy)
             noDraw, noSetup,
             (ref h) { shutdownApp(app, h); },
             (ref h) { requestAppClose(app, h); },
+            (Backend arm) => prepareApp(app, arm),
         )(cfg, policy);
 }
 

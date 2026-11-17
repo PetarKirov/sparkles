@@ -165,6 +165,14 @@ bool openGuiSession(in GuiRequest req, out GuiSession session) @system
         traceLogTo(req.traceSink);
     }
 
+    // 0. GLFW's context opens libglvnd and its drivers, which share the
+    //    process's glibc: warn when no one decided which (`run` does).
+    {
+        import sparkles.base.driver_libc : checkDriverGlibcDecided;
+
+        cast(void) checkDriverGlibcDecided("the raylib window");
+    }
+
     // 1. The window. Android is the exception at both ends: `0 × 0` means the
     //    native surface resolution there (a non-zero size is NOT ignored — it
     //    is letterboxed onto the screen), the surface is not resizable, and it

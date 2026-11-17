@@ -10,9 +10,10 @@ radeonsi link LLVM, which does, and the loader skips them with "version
 `GLIBC_2.44' not found". Static linking cannot help, because the drivers are
 shared objects that bring `libc.so.6` with them.
 
-$(LREF reexecOntoDriverGlibc), called first thing in `main`, finds the newest
-glibc any driver manifest leads to. When it is newer than the one running, the
-program runs itself again, once, through that glibc's dynamic linker with the
+$(LREF reexecOntoDriverGlibc), called before anything opens a driver (for
+an application on `sparkles:ui-app`, `run` calls it once it has chosen the
+window), finds the newest glibc any driver manifest leads to. When it is
+newer than the one running, the program runs itself again, once, through that glibc's dynamic linker with the
 glibc's directory searched first; glibc runs programs built against older
 releases, so the whole process then shares the drivers' C library.
 $(LREF forEachDriverLibc) is the scan on its own, and $(LREF thisProgramPath)
@@ -135,23 +136,51 @@ private enum exeVariable = "SPARKLES_LIBC_REEXEC_EXE";
 /// Paths here are bounded like the kernel's.
 private enum pathMax = 4096;
 
-// Written once, by the re-execution step at the start of `main`, before the
-// program starts a thread; read-only afterwards.
+// Written once, by the re-execution step, before the program starts a
+// thread; read-only afterwards.
 private __gshared CString!pathMax originalExe;
 private __gshared bool originalExeKnown;
+private __gshared bool decisionMade;
+private __gshared ReexecOutcome decision; // the first decision's outcome
+// Taken by the first `checkDriverGlibcDecided` that scans, so a process
+// warns at most once however many openers check.
+private shared bool undecidedChecked;
 
 /**
 Run this program on the newest glibc a GPU driver loads, when that is newer
-than the one running: the step to call first in `main`, before any thread
-starts and before the Vulkan loader or libglvnd is opened.
+than the one running: the step to take before the Vulkan loader or libglvnd
+is opened and before any thread starts. `sparkles.ui_app.run.run` takes it
+once it has chosen the window, so an application on `sparkles:ui-app` does
+not call this itself.
 
 On success the program starts again from the beginning, as the same
 executable with the same arguments and environment, and this call does not
 return; in the new process it returns `reexecuted`. `allow` false only
 reports the mismatch (`declined`), and a failed attempt returns `failed` with
 the program unchanged.
+
+The exec keeps the process, not the program's state: threads are gone, and no
+destructor, `scope (exit)` or `atexit` handler runs. Two things cross it:
+output still in a `stdout` buffer, which the new process writes again, and
+every file descriptor opened without `O_CLOEXEC`. So what runs before this
+call is what the new process may repeat (parsing arguments, reading
+configuration, probing the environment), and effects that must happen once
+(child processes, files written, connections, input read) come after it.
+
+The decision is made once a process: a later call returns the first one's
+outcome without scanning again, unless the first only reported (`declined`)
+and this one allows the restart.
 */
 ReexecOutcome reexecOntoDriverGlibc(bool allow = true) @system nothrow @nogc
+{
+    if (decisionMade && (decision.status != ReexecStatus.declined || !allow))
+        return decision;
+    decision = decide(allow);
+    decisionMade = true;
+    return decision;
+}
+
+private ReexecOutcome decide(bool allow) @system nothrow @nogc
 {
     ReexecOutcome outcome;
     version (DriverLibc)
@@ -224,6 +253,61 @@ ReexecOutcome reexecOntoDriverGlibc(bool allow = true) @system nothrow @nogc
         pureFreeArray(argv);
     }
     return outcome;
+}
+
+/**
+Whether this process has run $(LREF reexecOntoDriverGlibc): a driver opener
+that finds it has not knows the drivers it opens may need another glibc.
+*/
+bool driverGlibcDecided() @system nothrow @nogc => decisionMade;
+
+/**
+The check a driver opener (the Vulkan loader, the raylib window's libglvnd)
+makes before it loads a driver; `opener` names it in the warning.
+
+When nothing has decided ($(LREF driverGlibcDecided)), it scans without
+re-executing, since only the program's first steps may restart it, and warns
+once a process if a driver needs a newer glibc than the running one. It is
+silent when the decision was made and when no driver needs a newer glibc, so a
+test or tool that opens Vulkan directly on a matching system stays quiet.
+
+Returns: `false` when it warned.
+*/
+bool checkDriverGlibcDecided(scope const(char)[] opener) @system nothrow
+{
+    import core.atomic : cas;
+    import sparkles.base.logger : warning;
+
+    if (decisionMade || !cas(&undecidedChecked, false, true))
+        return true;
+    GlibcRelease running, drivers;
+    version (DriverLibc)
+    {
+        running = runningGlibc();
+        forEachDriverLibc((in DriverLibc d) {
+            if (d.release > drivers)
+                drivers = d.release;
+        });
+    }
+    if (drivers <= running)
+        return true;
+    warning(i"$(opener) opens the GPU drivers before the glibc decision: a driver needs glibc $(drivers.major).$(drivers.minor) and this process runs $(running.major).$(running.minor), so it will not load. Call sparkles.base.driver_libc.reexecOntoDriverGlibc first (sparkles.ui_app.run.run does).");
+    return false;
+}
+
+/**
+Logs what $(LREF reexecOntoDriverGlibc) did: `info` in a re-executed process,
+`warning` for a failed attempt, nothing otherwise.
+*/
+void logReexecOutcome(in ReexecOutcome outcome) @safe nothrow
+{
+    import sparkles.base.logger : info, warning;
+
+    const r = outcome.running, from = outcome.startedOn, d = outcome.drivers;
+    if (outcome.status == ReexecStatus.reexecuted)
+        info(i"running on the GPU drivers' glibc $(r.major).$(r.minor) (started on $(from.major).$(from.minor))");
+    else if (outcome.status == ReexecStatus.failed)
+        warning(i"could not run on the GPU drivers' glibc $(d.major).$(d.minor) (errno $(outcome.error)); the drivers that need it will not load");
 }
 
 /**
@@ -821,6 +905,27 @@ unittest
     assert(visits == 2); // the Vulkan manifest, and the missing EGL one
     assert(sameLibrary);
     assert(found == runningGlibc());
+}
+
+@("driver_libc.checkDriverGlibcDecided.quietWhenTheGlibcMatches")
+@serial // sets the loaders' environment variables, and takes the once-a-process check
+@system nothrow
+unittest
+{
+    import core.sys.posix.stdlib : setenv, unsetenv;
+
+    // No manifest at all: no driver needs another glibc, so an opener that
+    // checks before any decision is not warned.
+    setenv("VK_DRIVER_FILES", "/nonexistent.json", 1);
+    setenv("__EGL_VENDOR_LIBRARY_FILENAMES", "/nonexistent.json", 1);
+    scope (exit)
+    {
+        unsetenv("VK_DRIVER_FILES");
+        unsetenv("__EGL_VENDOR_LIBRARY_FILENAMES");
+    }
+    assert(!driverGlibcDecided());
+    assert(checkDriverGlibcDecided("the test"));
+    assert(checkDriverGlibcDecided("the test")); // checked once; the second is free
 }
 
 @("driver_libc.thisProgramPath.isThisProgram")

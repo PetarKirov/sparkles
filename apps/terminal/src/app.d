@@ -209,6 +209,7 @@ int launchDesktop(ref CommandNode!TerminalCli node)
     {
         case RunOutcome.ok:
             return 0;
+        case RunOutcome.prepareFailed: // no prepare phase
         case RunOutcome.notInteractive:
         case RunOutcome.noBackend:
             stderr.writeln("Error: no window to open a terminal in.");

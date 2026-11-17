@@ -2406,6 +2406,7 @@ WorkspaceExit runWorkspace(string target, bool isDir, WorkspaceDoc initial,
                 break;
             case RunOutcome.openFailed:
                 return WorkspaceExit.terminalRefused; // nothing was drawn
+            case RunOutcome.prepareFailed: // no prepare phase
             case RunOutcome.noBackend:
             case RunOutcome.notInteractive:
                 return WorkspaceExit.failed;
