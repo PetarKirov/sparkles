@@ -13,7 +13,6 @@ import settings : ScrollbarWidth;
 import settings_load : loadTerminalConfig, LoadedConfig;
 import desktop_terminal : DesktopTerminal;
 import logging : desktopStateDir;
-import sparkles.base.driver_libc : reexecOntoDriverGlibc;
 import sparkles.core_cli.args : CommandNode, runCli;
 import sparkles.terminal_view.component : TerminalViewOptions;
 import sparkles.wired.json : readJSONFile;
@@ -22,6 +21,7 @@ import sparkles.terminal_view.notification_log : NotificationRoute;
 import sparkles.terminal_view.osc_scan : Notification;
 import sparkles.terminal_view.core : logBuildInfo;
 import sparkles.terminal_view.log : routeTraceLog;
+import sparkles.ui_app.backend : Backend;
 import sparkles.ui_app.host : PointerUnit, RunConfig;
 import sparkles.ui_app.run : RunOutcome;
 import sparkles.ui_app.run_app : runApp;
@@ -43,20 +43,14 @@ int main(string[] args)
 
         if (args.length && isShimName(args[0]))
             return openShim(args);
-        // Before anything opens a driver: run on the drivers' glibc when
-        // theirs is newer than the one this program was built with.
-        reexecOntoDriverGlibc();
-        return runCli!TerminalCli(args, (ref CommandNode!TerminalCli node) => prepareDesktop(node));
+        return runCli!TerminalCli(args);
     }
 }
 
-/// The file log and the build line, after `runCli` has installed the logger.
-/// `--version` returns before this. `config` does not open the log file.
-private int prepareDesktop(ref CommandNode!TerminalCli node)
+/// The file log and the build line: the first of the window's once-only
+/// effects, so `--version`, `config` and a re-executed start write neither twice.
+private void startDesktopLog()
 {
-    if (node.commandSelected)
-        return 0;
-
     import sparkles.base.driver_libc : thisProgramPath;
 
     import about_page : adoptBuild, processBuild;
@@ -66,7 +60,6 @@ private int prepareDesktop(ref CommandNode!TerminalCli node)
     adoptBuild(thisProgramPath);
     const name = processBuild.info.name.length ? processBuild.info.name : "sparkles:terminal";
     logBuildInfo(processBuild.info.version_, processBuild.info.commitLabel, name);
-    return 0;
 }
 
 /// The window. `cli.TerminalCli.run` calls this; the unittest build excludes
@@ -118,90 +111,106 @@ int launchDesktop(ref CommandNode!TerminalCli node)
 
     // Stack-pinned: the panes' delegates hold pointers into the workspace.
     DesktopTerminal app;
-    // The session bus first: the portal's light/dark preference picks the
-    // scheme the panes open in (`TPR13`).
-    app.desktop.start(lc.effective, lc.warnings);
-    auto base = viewOptionsFrom(lc.effective, systemDark: app.desktop.systemDark, lc.warnings);
-    app.host.onExit = lc.effective.behaviour.onExit;
-    app.host.labels = lc.effective.ui.buttonLabels;
-    app.host.overlayStyle = lc.effective.ui.overlayStyle;
-    app.host.notificationsConfig = lc.effective.notifications;
-    app.host.tabsOpener = lc.effective.ui.tabsOpener;
-    app.host.paneChrome = lc.effective.ui.paneChrome;
-    app.host.viewerLineNumbers = lc.effective.viewer.lineNumbers;
-    app.host.viewerCodeLineNumbers = lc.effective.viewer.codeLineNumbers;
-    app.host.wideBars = lc.effective.scrollbar.touchWidth == ScrollbarWidth.wide;
-    app.host.linkTap = lc.effective.links.tap;
-    app.host.linkLongPress = lc.effective.links.longPress;
-    app.host.linkSchemes = lc.effective.links.schemes.dup;
-    app.host.treeHint = "Ctrl+Shift+P  tabs and panes";
     bool shotPending = debugScreenshotAndExit;
-    app.host.paneOptions = (in PaneSpec spec, bool shell) {
-        // The configuration as it is now: the settings page edits it live.
-        string[] reported; // at start, below
-        TerminalViewOptions o = viewOptionsFrom(app.config.effective,
-            systemDark: app.desktop.systemDark, reported);
-        o.shellCommand = shell || !spec.command.length ? null : spec.command.toStringz;
-        o.cwd = spec.cwd.length ? spec.cwd.toStringz : null;
-        // The scheme the panes are in now, and the pane's notifications to the
-        // desktop (`TPR11`), naming it so a click can come back to it.
-        o.colors = app.desktop.currentColors;
-        const id = spec.id;
-        o.hooks.notify = (in Notification n, NotificationRoute route) {
-            auto tv = app.host.pool.byId(id);
-            app.desktop.notify(id, n, route, tv !is null ? tv.title : null);
-        };
-        // The debug capture belongs to the first pane only.
-        o.debugScreenshotAndExit = shotPending;
-        shotPending = false;
-        return o;
-    };
-    // Every key goes through the terminal's table first (`TKM1`).
-    app.keys.configure(lc.effective, lc.warnings);
-    app.selection.useDesktop(lc.effective, app.keys.table);
-    app.config = lc;
-    app.followColors();
-
-    // Files opened from a pane open in the app (`TDV1`–`TDV4`, `TDV15`): the
-    // sessions find this terminal's openers first on their PATH, which ask
-    // the pane's terminal in-band. The viewer wears the chrome's colours (`TDV7`).
-    import open_request : installOpenShim, removeOpenDir;
-    import settings : OpenTarget;
-    import workspace_host : placementFor;
-
-    app.host.openPlacement = placementFor(lc.effective.open.target);
-    app.host.creditsPath = bundledCredits();
-    app.host.setViewerColors(app.chromeFg, app.chromeBg);
     string openDir;
-    app.host.openInApp = lc.effective.open.intercept
-        && lc.effective.open.target != OpenTarget.external;
-    if (app.host.openInApp)
-        openDir = installOpenShim();
     scope (exit)
         if (openDir.length)
-            removeOpenDir(openDir);
+        {
+            import open_request : removeOpenDir;
 
-    // The last session's tabs and splits (`TSS14`), unless a command was
-    // given — then that command is the session.
-    app.statePath = buildPath(desktopStateDir(), "sparkles-terminal", "workspace.json");
-    bool restoredSession;
-    if (!command.length && lc.effective.behaviour.restore && app.statePath.exists)
+            removeOpenDir(openDir);
+        }
+
+    // Everything from here on happens once (`HST21`): `run` calls this after
+    // the glibc decision that may start the program again, and before the
+    // window opens. Above, only parsing and reading configuration, which a
+    // restarted program repeats harmlessly; here, the log file, the session
+    // bus, the openers written to disk and the shells.
+    bool startSession(Backend)
     {
-        auto saved = readJSONFile!SavedWorkspace(app.statePath);
-        if (saved.hasError)
-            lc.warnings ~= "workspace: " ~ app.statePath ~ " was not restored: "
-                ~ saved.error.toString;
-        else
-            restoredSession = app.host.restore(saved.value);
+        startDesktopLog();
+        // The session bus first: the portal's light/dark preference picks the
+        // scheme the panes open in (`TPR13`).
+        app.desktop.start(lc.effective, lc.warnings);
+        auto base = viewOptionsFrom(lc.effective, systemDark: app.desktop.systemDark, lc.warnings);
+        app.host.onExit = lc.effective.behaviour.onExit;
+        app.host.labels = lc.effective.ui.buttonLabels;
+        app.host.overlayStyle = lc.effective.ui.overlayStyle;
+        app.host.notificationsConfig = lc.effective.notifications;
+        app.host.tabsOpener = lc.effective.ui.tabsOpener;
+        app.host.paneChrome = lc.effective.ui.paneChrome;
+        app.host.viewerLineNumbers = lc.effective.viewer.lineNumbers;
+        app.host.viewerCodeLineNumbers = lc.effective.viewer.codeLineNumbers;
+        app.host.wideBars = lc.effective.scrollbar.touchWidth == ScrollbarWidth.wide;
+        app.host.linkTap = lc.effective.links.tap;
+        app.host.linkLongPress = lc.effective.links.longPress;
+        app.host.linkSchemes = lc.effective.links.schemes.dup;
+        app.host.treeHint = "Ctrl+Shift+P  tabs and panes";
+        app.host.paneOptions = (in PaneSpec spec, bool shell) {
+            // The configuration as it is now: the settings page edits it live.
+            string[] reported; // at start, below
+            TerminalViewOptions o = viewOptionsFrom(app.config.effective,
+                systemDark: app.desktop.systemDark, reported);
+            o.shellCommand = shell || !spec.command.length ? null : spec.command.toStringz;
+            o.cwd = spec.cwd.length ? spec.cwd.toStringz : null;
+            // The scheme the panes are in now, and the pane's notifications to the
+            // desktop (`TPR11`), naming it so a click can come back to it.
+            o.colors = app.desktop.currentColors;
+            const id = spec.id;
+            o.hooks.notify = (in Notification n, NotificationRoute route) {
+                auto tv = app.host.pool.byId(id);
+                app.desktop.notify(id, n, route, tv !is null ? tv.title : null);
+            };
+            // The debug capture belongs to the first pane only.
+            o.debugScreenshotAndExit = shotPending;
+            shotPending = false;
+            return o;
+        };
+        // Every key goes through the terminal's table first (`TKM1`).
+        app.keys.configure(lc.effective, lc.warnings);
+        app.selection.useDesktop(lc.effective, app.keys.table);
+        app.config = lc;
+        app.followColors();
+
+        // Files opened from a pane open in the app (`TDV1`–`TDV4`, `TDV15`): the
+        // sessions find this terminal's openers first on their PATH, which ask
+        // the pane's terminal in-band. The viewer wears the chrome's colours (`TDV7`).
+        import open_request : installOpenShim;
+        import settings : OpenTarget;
+        import workspace_host : placementFor;
+
+        app.host.openPlacement = placementFor(lc.effective.open.target);
+        app.host.creditsPath = bundledCredits();
+        app.host.setViewerColors(app.chromeFg, app.chromeBg);
+        app.host.openInApp = lc.effective.open.intercept
+            && lc.effective.open.target != OpenTarget.external;
+        if (app.host.openInApp)
+            openDir = installOpenShim();
+
+        // The last session's tabs and splits (`TSS14`), unless a command was
+        // given — then that command is the session.
+        app.statePath = buildPath(desktopStateDir(), "sparkles-terminal", "workspace.json");
+        bool restoredSession;
+        if (!command.length && lc.effective.behaviour.restore && app.statePath.exists)
+        {
+            auto saved = readJSONFile!SavedWorkspace(app.statePath);
+            if (saved.hasError)
+                lc.warnings ~= "workspace: " ~ app.statePath ~ " was not restored: "
+                    ~ saved.error.toString;
+            else
+                restoredSession = app.host.restore(saved.value);
+        }
+        if (!restoredSession && !app.host.start(getcwd(), commandLine(command)))
+        {
+            stderr.writeln("Error: could not start a pane.");
+            return false;
+        }
+        foreach (w; lc.warnings)
+            warning(i"$(w)");
+        app.host.reportConfigWarnings(lc.warnings);
+        return true;
     }
-    if (!restoredSession && !app.host.start(getcwd(), commandLine(command)))
-    {
-        stderr.writeln("Error: could not start a pane.");
-        return 1;
-    }
-    foreach (w; lc.warnings)
-        warning(i"$(w)");
-    app.host.reportConfigWarnings(lc.warnings);
+    app.prepareSession = &startSession;
 
     const outcome = runApp(app, cfg);
 
@@ -209,7 +218,8 @@ int launchDesktop(ref CommandNode!TerminalCli node)
     {
         case RunOutcome.ok:
             return 0;
-        case RunOutcome.prepareFailed: // no prepare phase
+        case RunOutcome.prepareFailed:
+            return 1; // `startSession` said why
         case RunOutcome.notInteractive:
         case RunOutcome.noBackend:
             stderr.writeln("Error: no window to open a terminal in.");

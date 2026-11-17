@@ -17,6 +17,7 @@ import sparkles.input : Event, KeyEvent, match;
 import sparkles.ui.geometry : Rect;
 import sparkles.ui.layout : Frame;
 import sparkles.ui.widget : WidgetTree;
+import sparkles.ui_app.backend : Backend;
 
 import chrome : ChromeTheme;
 import desktop_integration : DesktopIntegration;
@@ -73,7 +74,15 @@ struct DesktopTerminal
 
     private bool windowFocused = true; // last frame's, for the save on leaving
 
+    /// The launch's once-only effects (log, bus, openers, shells), which
+    /// `launchDesktop` owns; null: none.
+    bool delegate(Backend arm) @system prepareSession;
+
     @disable this(this);
+
+    /// The prepare phase (`HST21`): after the glibc decision, before the
+    /// window opens. `false` stops the run, the session having said why.
+    bool prepare(Backend arm) @system => prepareSession is null || prepareSession(arm);
 
     /// Every pane's GPU resources belong to this live host session; the
     /// workspace is saved before they go.
