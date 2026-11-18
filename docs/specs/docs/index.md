@@ -75,8 +75,8 @@ rests on, including why many requirements here take over hue's `GAL*` and
 valid wherever they appear. Each sibling page holds one requirement family:
 [the static-site surface](./site.md) (`DOC*`), [site discovery](./discovery.md)
 (`DSC*`), [the API doc generator](./apidoc.md) (`APD*`),
-[flow-mode components](./components.md) (`FLW*`) and [the glossary's data
-format](./glossary.md) (`GLS*`). The status legend and
+[flow-mode components](./components.md) (`FLW*`), [the glossary's data
+format](./glossary.md) (`GLS*`) and [the project catalog](./catalog.md) (`CAT*`). The status legend and
 traceability scheme are those of the [hue overview](../hue/index.md), and
 [Milestones](#milestones) tracks delivery.
 

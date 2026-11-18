@@ -1599,6 +1599,10 @@
           {
             "text": "Glossary data",
             "link": "/specs/docs/glossary"
+          },
+          {
+            "text": "Project catalog",
+            "link": "/specs/docs/catalog"
           }
         ]
       },
