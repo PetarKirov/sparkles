@@ -12,6 +12,7 @@ module sparkles.docs;
 
 public import sparkles.docs.assets;
 public import sparkles.docs.breadcrumbs;
+public import sparkles.docs.catalog;
 public import sparkles.docs.fragment;
 public import sparkles.docs.glossary;
 public import sparkles.docs.options;
