@@ -10,11 +10,13 @@ import commands.output : uiWidth;
 import core.time : seconds;
 import docs_sidebar : checkDocsSidebar;
 import one_node : FileCheck;
-import dub_deps : inTreePackageNames;
+import dub_deps : inTreePackageNames, subPackageDirectories;
 import sparkles.base.expected : andThen, ok;
 import sparkles.base.logger : error, info, warning;
 import sparkles.base.text.case_text : asciiLower, unicodeLower;
 import sparkles.core_cli.args : failRun, ranOk, RunError, RunExpected;
+import sparkles.docs.catalog :
+    catalogDataPath, checkCatalog, extractSpecFrontMatter, loadCatalog, SpecFrontMatterInfo;
 import sparkles.test_runner.attributes : serial;
 import sparkles.docs.glossary :
     checkGlossary, frontMatterOwner, glossaryDataPath, glossaryReferences, GlossaryReference,
@@ -1244,6 +1246,124 @@ RunExpected!void runCheckGlossary(string root = null)
     }
 
     info(i"✓ Glossary is consistent: $(entries.value.length) entries, $(refs.length) links from $(files) docs pages.");
+    return ranOk();
+}
+
+/++
+`ci check catalog`: `docs/.vitepress/catalog.json` is complete against `dub.sdl`,
+`docs/specs/`, and `docs/research/`, its relationship graph resolves, and spec
+front matter agrees with the catalog (`sparkles.docs.catalog.checkCatalog`).
++/
+RunExpected!void runCheckCatalog()
+{
+    import std.path : baseName;
+    import std.string : indexOf, lastIndexOf;
+
+    const repoRoot = detectRepoRoot();
+
+    auto entries = loadCatalog(repoRoot);
+    if (entries.hasError)
+        return failRun(text(i"Could not read $(catalogDataPath): $(entries.error.reason)"));
+
+    string[] packageIds;
+    foreach (dir; subPackageDirectories(repoRoot))
+    {
+        const prefix = dir.startsWith("apps/") ? "apps/" : "libs/";
+        const id = prefix ~ dir.baseName;
+        if (!packageIds.canFind(id))
+            packageIds ~= id;
+    }
+
+    const listed = execute(["git", "-C", repoRoot, "ls-files", "--", "docs"]);
+    if (listed.status != 0)
+        return failRun("Failed to enumerate docs files with git ls-files");
+
+    string[] specDirs;
+    string[] researchDirs;
+    string[] publishedRoutes = ["/"];
+    SpecFrontMatterInfo[string] specFrontMatters;
+    bool[string] hasSpecFile;
+
+    foreach (rawPath; listed.output.lineSplitter)
+    {
+        const path = rawPath.idup;
+        if (!repoRoot.buildPath(path).exists)
+            continue;
+
+        if (path.startsWith("docs/public/"))
+        {
+            const pubRel = path["docs/public".length .. $];
+            const slash = pubRel.lastIndexOf('/');
+            if (slash > 0)
+            {
+                const dirRoute = pubRel[0 .. slash + 1];
+                if (!publishedRoutes.canFind(dirRoute))
+                    publishedRoutes ~= dirRoute;
+            }
+            continue;
+        }
+
+        if (!path.endsWith(".md"))
+            continue;
+
+        auto rel = path["docs".length .. $]; // starts with '/'
+        if (rel.endsWith("/index.md"))
+            rel = rel[0 .. $ - "index.md".length];
+        else
+            rel = rel[0 .. $ - ".md".length];
+        if (!publishedRoutes.canFind(rel))
+            publishedRoutes ~= rel;
+
+        if (path.startsWith("docs/specs/"))
+        {
+            const rest = path["docs/specs/".length .. $];
+            const slash = rest.indexOf('/');
+            if (slash > 0)
+            {
+                const dirName = rest[0 .. slash];
+                if (!specDirs.canFind(dirName))
+                    specDirs ~= dirName;
+                const sub = rest[slash + 1 .. $];
+                const id = "specs/" ~ dirName;
+                if (sub == "SPEC.md" || (sub == "index.md" && id !in hasSpecFile))
+                {
+                    if (sub == "SPEC.md")
+                        hasSpecFile[id] = true;
+                    const fm = extractSpecFrontMatter(repoRoot.buildPath(path).readText);
+                    if (fm.status.length > 0 || fm.owner.length > 0 || fm.supersededBy.length > 0)
+                        specFrontMatters[id] = fm;
+                }
+            }
+        }
+        else if (path.startsWith("docs/research/"))
+        {
+            const rest = path["docs/research/".length .. $];
+            const slash = rest.indexOf('/');
+            if (slash > 0)
+            {
+                const dirName = rest[0 .. slash];
+                if (!researchDirs.canFind(dirName))
+                    researchDirs ~= dirName;
+            }
+        }
+    }
+
+    const report = checkCatalog(
+        entries.value,
+        packageIds,
+        specDirs,
+        researchDirs,
+        publishedRoutes,
+        specFrontMatters,
+    );
+    if (!report.ok)
+    {
+        foreach (e; report.errors)
+            error(i"✗ $(e)");
+        return failRun(text(i"$(report.errors.length) catalog problem(s); see docs/specs/docs/catalog.md."));
+    }
+
+    info(i"✓ Catalog is consistent: $(entries.value.length) entries ($(packageIds.length) packages, $(specDirs.length) specs, $(researchDirs.length) research).");
     return ranOk();
 }
 
