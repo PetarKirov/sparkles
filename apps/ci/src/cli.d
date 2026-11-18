@@ -26,7 +26,7 @@ import sparkles.core_cli.args;
 import sparkles.wired : CaseStyle, WireCase;
 
 import app : applyLogLevel, logHostResources;
-import commands.check : runCheckAdHocSdl, runCheckBlobPathsNodes, runCheckCommitScope, runCheckCredits,
+import commands.check : runCheckAdHocSdl, runCheckBlobPathsNodes, runCheckCatalog, runCheckCommitScope, runCheckCredits,
     runCheckDocsSidebar, runCheckGlossary, runCheckOpaqueRecipes, runCheckPinCache, runCheckSpecEvidence,
     runCheckVcsUrlsNodes, runReferenceLinksNodes;
 import commands.docs : runAuditFencesNodes;
@@ -1351,6 +1351,17 @@ struct CheckCommand
     struct Glossary
     {
         RunExpected!void run() => runOneNode("check-glossary", TaskKind.scan, () => runCheckGlossary());
+    }
+
+    @(Command("catalog",
+        shortDescription: "Check docs/.vitepress/catalog.json completeness and relationships",
+        description: "Every dub.sdl subPackage, docs/specs/* suite, and docs/research/* catalog "
+        ~ "has a catalog entry, forward relationship edges resolve, accepted specs have "
+        ~ "existing owners, and spec front matter matches.",
+    ))
+    struct Catalog
+    {
+        RunExpected!void run() => runCheckCatalog();
     }
 
     @(Command("credits",
