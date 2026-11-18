@@ -314,19 +314,23 @@
 .VPSidebarItem .items {
   display: block !important;
   overflow: hidden;
-  max-height: 1500px;
+  interpolate-size: allow-keywords;
+  height: auto;
   opacity: 1;
+  visibility: visible;
   transition:
-    max-height 0.4s ease-in,
+    height 0.25s ease,
     opacity 0.25s ease;
 }
 
 .VPSidebarItem.collapsed .items {
-  max-height: 0 !important;
+  height: 0 !important;
   opacity: 0;
+  visibility: hidden;
   transition:
-    max-height 0.25s ease-out,
-    opacity 0.15s ease;
+    height 0.2s ease,
+    opacity 0.15s ease,
+    visibility 0s linear 0.2s;
 }
 
 /* --------------------------------------------------------------------------
