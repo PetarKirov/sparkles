@@ -76,6 +76,14 @@ export default withMermaid(
     description: 'D library for building CLI applications',
     base: '/',
 
+    vite: {
+      optimizeDeps: {
+        // Mermaid's transitive CJS deps (dayjs, @braintree/sanitize-url) must be
+        // pre-bundled under Yarn PnP so Vite converts them to ESM default exports.
+        include: ['mermaid > dayjs', 'mermaid > @braintree/sanitize-url'],
+      },
+    },
+
     // Ignore links to .d/.c/.nix/.sdl source files and to sample/ workspace directories
     // (source artifacts under research/monorepo-tooling/<tool>/sample/ and the
     // os-apis demo packages' ImportC shims, not pages), and links into repo
