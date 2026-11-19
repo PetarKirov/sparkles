@@ -223,6 +223,7 @@ int executeView(in HueCli root, in View view)
     // layer, so this projection carries every flag AND the file layers.
     auto opt = viewRenderOptionsOf(eff);
     opt.native = root.native; // not a config layer: a run's diagnostics
+    opt.workspaceWindow = view.sink.workspaceWindow;
 
     SourceSet docSet;
     bool haveSet;
@@ -338,6 +339,7 @@ int executeDiff(in HueCli root, in Diff diff)
 
     auto opt = viewRenderOptionsOf(eff);
     opt.native = root.native; // not a config layer: a run's diagnostics
+    opt.workspaceWindow = diff.sink.workspaceWindow;
 
     Document doc;
     try
@@ -1045,6 +1047,10 @@ private int renderDocument(Backend backend, in ViewRenderOptions opt, ref Docume
     final switch (backend)
     {
         case Backend.gui:
+            // hue plan `H2`: the workspace in the window, beside `runGui`.
+            if (opt.workspaceWindow && dirTarget.length == 0)
+                return runTuiSink(opt, doc, labels, theme, cache,
+                    docSet, pipeline, loc, window: true);
             return runGuiSink(opt, doc, labels, theme, cache,
                 docSet, pipeline, dirTarget, loc);
         case Backend.html:
@@ -1753,7 +1759,7 @@ private string stylesheetLink(string href) @safe pure
 private int runTuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet labels,
     in ResolvedTheme theme, ref TsConfigCache cache,
     scope SourceSet* docSet, scope DocumentPipeline* pipeline = null,
-    const SourceLoc loc = SourceLoc.init) @system
+    const SourceLoc loc = SourceLoc.init, bool window = false) @system
 {
     import sparkles.docs.source_set : SourceSet;
 
@@ -1798,7 +1804,9 @@ private int runTuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet l
             gutter: opt.gutter, lineNumbers: opt.lineNumbers,
             configStore: &gStore,
             initialLine: loc.line, initialCol: loc.col,
-            endLine: loc.endLine, endCol: loc.endCol);
+            endLine: loc.endLine, endCol: loc.endCol,
+            window: window, gui: guiOptionsOf(effectiveConfig()),
+            native: opt.native);
         // `MOD5`: a terminal that would not enter raw mode (a hung-up tty
         // still answers `isatty`) drew nothing, so the file is printed whole,
         // as on a platform with no terminal arm.

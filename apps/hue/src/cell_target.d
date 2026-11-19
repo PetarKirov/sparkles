@@ -26,7 +26,7 @@ module cell_target;
 
 import sparkles.base.term_color : RgbColor;
 import sparkles.ui.canvas : DrawOp;
-import sparkles.ui.geometry : Rect;
+import sparkles.ui.geometry : Point, Rect;
 import sparkles.ui_tui : CellStyle, Color, Grid, paintGrid;
 
 /// True when `T` carries every operation hue's cell painting uses.
@@ -132,4 +132,264 @@ static assert(isCellTarget!GridTarget);
     t.blit(src, 3, 1, Rect(0, 0, 4, 2));
     assert(g[3, 1].grapheme == "x");
     assert(g[2, 1].grapheme == " ");
+}
+
+/**
+`src`'s cells as display-list operations appended to `buf`, at the grid's own
+origin: background runs coalesced into one fill each, glyphs into one text run
+per word in its own style, so a window paints a terminal pane's cells as text
+(which the CRT's hover can find) rather than as a picture of it. A colour that
+is not RGB falls back to `fg` or `bg`.
+*/
+void appendGridOps(B)(ref B buf, ref Grid src, RgbColor fg, RgbColor bg)
+{
+    import sparkles.base.buffer : UniqueBuffer;
+    import sparkles.base.term_style : TextAttr, UnderlineStyle;
+    import sparkles.base.text.utf : decodeToken, UtfMode, UtfStatus;
+    import sparkles.ui.geometry : Rect;
+    import sparkles.ui.style : Slot, Visual;
+    import sparkles.ui_tui : Cell;
+
+    alias TColor = typeof(Cell.init.style.fg());
+    static RgbColor cellColor(in TColor value, RgbColor fallback) @safe pure nothrow @nogc
+        => value.kind == TColor.Kind.rgb ? value.rgb : fallback;
+
+    foreach (y; 0 .. src.rows)
+    {
+        // Coalesce equal-background runs into one fill each.
+        int runStart;
+        RgbColor runBg;
+        bool haveRun;
+        void flush(int endX)
+        {
+            if (haveRun)
+                buf.fillRect(Rect(runStart, y, endX - runStart, 1),
+                    Slot.inherit, Visual(bg: runBg, hasBg: true));
+            haveRun = false;
+        }
+
+        foreach (x; 0 .. src.cols)
+        {
+            const cell = src[cast(ushort) x, cast(ushort) y];
+            const cbg = cellColor(cell.style.bg, bg);
+            if (!haveRun || cbg != runBg)
+            {
+                flush(x);
+                runStart = x;
+                runBg = cbg;
+                haveRun = true;
+            }
+        }
+        flush(src.cols);
+
+        // Glyphs, coalesced into runs: a word is one operation, so the text
+        // under the pointer is a word rather than a letter, and the spaces
+        // between words belong to the run they sit inside. Only a one-cell,
+        // one-codepoint glyph joins a run — the canvas draws a run one
+        // codepoint per column — and anything else (a wide glyph, a combining
+        // sequence) keeps an operation of its own.
+        UniqueBuffer!(char, 256) run;
+        int runX = -1;     // the run's first cell, or -1 when none is open
+        int inkEnd;        // one past its last non-space cell
+        size_t inkLength;  // its text up to that cell
+        Visual runV;
+        void flushRun()
+        {
+            if (runX >= 0)
+                buf.textRun(Rect(runX, y, inkEnd - runX, 1),
+                    run[][0 .. inkLength], Slot.inherit, runV);
+            runX = -1;
+            run.clear();
+        }
+
+        foreach (x; 0 .. src.cols)
+        {
+            const cell = src[cast(ushort) x, cast(ushort) y];
+            if (cell.width == 0) // a wide glyph's continuation cell
+                continue;
+            const g = cell.grapheme;
+            const attrs = cell.style.attrs;
+            const v = Visual(fg: cellColor(cell.style.fg, fg),
+                styleBits: cast(ushort)(attrs.bits
+                    & (TextAttr.bold.bits | TextAttr.italic.bits
+                        | TextAttr.strikethrough.bits)),
+                underline: cell.style.underline);
+            if (g.length == 0 || g == " ")
+            {
+                // A space draws nothing unless it is underlined or struck
+                // through, and then only in its own style.
+                const plain = !(runV.styleBits & TextAttr.strikethrough.bits)
+                    && runV.underline == UnderlineStyle.none;
+                if (runX >= 0 && (plain || v == runV))
+                    run ~= ' ';
+                else
+                    flushRun();
+                continue;
+            }
+            bool singleScalar;
+            if (cell.width == 1)
+            {
+                const decoded = decodeToken(g, UtfMode.strict);
+                singleScalar = decoded.result.status == UtfStatus.ok
+                    && decoded.result.consumed == g.length;
+            }
+            if (!singleScalar)
+            {
+                flushRun();
+                buf.textRun(Rect(x, y, cell.width, 1), g, Slot.inherit, v);
+                continue;
+            }
+            if (runX < 0 || v != runV)
+            {
+                flushRun();
+                runX = x;
+                runV = v;
+            }
+            run ~= g;
+            inkEnd = x + 1;
+            inkLength = run.length;
+        }
+        flushRun();
+    }
+}
+
+/**
+A window's target: the host's canvas, in cells (hue plan `H2`).
+
+The grid's writes become fills and text runs; a display list is replayed at
+its origin with the grid canvas's clip convention (the clip is relative to the
+origin). The read-back operations are what a canvas can do instead of reading
+a cell: `tintBg` lays a translucent band over what is drawn, `ruleCell` draws
+the rule's glyph over it, and `blit` paints the pane's cells as operations
+(`appendGridOps`).
+*/
+struct CanvasTarget(C)
+    if (is(C == P*, P))
+{
+    import sparkles.ui.cmd_buffer : CmdBuffer;
+    import sparkles.ui.geometry : Point;
+    import sparkles.ui.interp.immediate : paint;
+    import sparkles.ui.style : Visual;
+
+    C canvas;         /// the host's canvas, by pointer
+    ushort cols_;     /// the surface, in cells
+    ushort rows_;     /// ditto
+    RgbColor pageFg;  /// what a colour that is not RGB falls back to
+    RgbColor pageBg;  /// ditto
+    /// How much of a tinted cell's background shows over its text.
+    ubyte tintAlpha = 0x60;
+
+    ushort cols() const @safe pure nothrow @nogc => cols_; ///
+    ushort rows() const @safe pure nothrow @nogc => rows_; ///
+
+    /// The whole surface filled with `st`'s background.
+    void clearTo(in CellStyle st) => fillRect(0, 0, cols_, rows_, st);
+
+    /// A rectangle of cells filled with `st`'s background.
+    void fillRect(ushort x, ushort y, ushort w, ushort h, in CellStyle st)
+        => canvas.fillRect(Rect(x, y, w, h), Visual(bg: bgOf(st), hasBg: true));
+
+    /// Text from `(x, y)` in `st`; answers the column after it.
+    ushort putText(ushort x, ushort y, scope const(char)[] text, in CellStyle st)
+    {
+        import sparkles.base.term_style : TextAttr;
+
+        canvas.textRun(Point(x, y), text, Visual(fg: fgOf(st), bg: bgOf(st),
+            hasBg: true, styleBits: cast(ushort)(st.attrs.bits
+                & (TextAttr.bold.bits | TextAttr.italic.bits
+                    | TextAttr.strikethrough.bits))));
+        static if (__traits(compiles, canvas.measure(text).width))
+            return cast(ushort)(x + canvas.measure(text).width);
+        else
+        {
+            import std.utf : count;
+
+            return cast(ushort)(x + text.count);
+        }
+    }
+
+    /// A display list painted at `(originX, originY)`, clipped to `clip` in
+    /// origin-relative cells when it is not empty.
+    void ops(in RgbColor, in DrawOp[] list, int originX = 0, int originY = 0,
+        Rect clip = Rect.init)
+    {
+        if (!clip.empty)
+            canvas.pushClip(Rect(clip.x + originX, clip.y + originY,
+                clip.width, clip.height));
+        foreach (ref const src; list)
+        {
+            DrawOp op = src;
+            op.translate(originX, originY);
+            paint(*canvas, (() @trusted => (&op)[0 .. 1])());
+        }
+        if (!clip.empty)
+            canvas.popClip();
+    }
+
+    /// A translucent band of `bg` over the cell at `(x, y)`.
+    void tintBg(int x, int y, Color bg)
+        => canvas.fillRect(Rect(x, y, 1, 1), Visual(bg: rgbOf(bg, pageBg),
+            bgAlpha: tintAlpha, hasBg: true));
+
+    /// The rule's glyph over the cell at `(x, y)`.
+    void ruleCell(int x, int y, in CellStyle st)
+        => canvas.textRun(Point(x, y), "│", Visual(fg: fgOf(st)));
+
+    /// `src`'s cells painted at `(dx, dy)`, keeping to `bounds` (surface cells).
+    void blit(ref Grid src, int dx, int dy, in Rect bounds)
+    {
+        CmdBuffer buf;
+        appendGridOps(buf, src, pageFg, pageBg);
+        ops(pageBg, buf[], dx, dy,
+            Rect(bounds.x - dx, bounds.y - dy, bounds.width, bounds.height));
+    }
+
+    private RgbColor fgOf(in CellStyle st) const => rgbOf(st.fg, pageFg);
+    private RgbColor bgOf(in CellStyle st) const => rgbOf(st.bg, pageBg);
+
+    private static RgbColor rgbOf(in Color c, RgbColor fallback) @safe pure nothrow @nogc
+        => c.kind == Color.Kind.rgb ? c.rgb : fallback;
+}
+
+@("cell_target.CanvasTarget.originClipAndBlit")
+@system unittest
+{
+    import sparkles.ui.canvas : fillRectOp, OpKind, RecordingCanvas;
+    import sparkles.ui.style : Slot, Visual;
+
+    RecordingCanvas rec;
+    auto t = CanvasTarget!(RecordingCanvas*)(&rec, 10, 4,
+        RgbColor(200, 200, 200), RgbColor(10, 10, 10));
+    static assert(isCellTarget!(typeof(t)));
+
+    // A display list lands at its origin, and its clip is origin-relative,
+    // as it is on the grid.
+    t.ops(RgbColor.init, [fillRectOp(Rect(0, 0, 2, 1), Slot.inherit,
+        Visual(hasBg: true))], 3, 1, Rect(0, 0, 1, 1));
+    assert(rec.ops.length == 3);
+    assert(rec.ops[0].kind == OpKind.pushClip && rec.ops[0].rect == Rect(3, 1, 1, 1));
+    assert(rec.ops[1].kind == OpKind.fillRect && rec.ops[1].rect == Rect(3, 1, 2, 1));
+    assert(rec.ops[2].kind == OpKind.popClip);
+
+    // A tint is translucent, so the text under it still shows.
+    rec.ops = null;
+    t.tintBg(2, 2, Color.fromRgb(RgbColor(1, 2, 3)));
+    assert(rec.ops.length == 1 && rec.ops[0].kind == OpKind.fillRect
+        && rec.ops[0].rect == Rect(2, 2, 1, 1));
+
+    // A pane's cells become text, clipped to the surface the bounds name.
+    Grid src;
+    src.resize(3, 1);
+    src.putText(0, 0, "abc", CellStyle.init);
+    rec.ops = null;
+    t.blit(src, 8, 3, Rect(0, 0, 10, 4));
+    assert(rec.ops[0].kind == OpKind.pushClip && rec.ops[0].rect == Rect(0, 0, 10, 4));
+    bool sawText;
+    foreach (ref op; rec.ops)
+        if (op.kind == OpKind.textRun)
+        {
+            assert(op.text == "abc" && op.rect.origin == Point(8, 3));
+            sawText = true;
+        }
+    assert(sawText);
 }
