@@ -29,6 +29,7 @@ import sparkles.syntax : HighlightEvent, LabelSet, resolveTheme, RgbColor,
 import sparkles.ui.theme : Theme;
 version (unittest) import sparkles.ui.themes : builtinDark;
 import sparkles.syntax.ts.injection : TsConfigCache;
+import cell_target : GridTarget, isCellTarget;
 import sparkles.ui_tui : CellStyle, Color, Grid;
 import sparkles.ui_app.backend : Backend, BackendPolicy;
 import sparkles.ui_app.host : RunConfig;
@@ -462,13 +463,12 @@ struct WorkspaceTui
             viewer.vm.clearInspectExtent();
     }
 
-    private void paintInspector(ref Grid g) @system
+    private void paintInspector(T)(ref T g) @system
     {
         import sparkles.ui.display_list : buildDisplayList;
         import sparkles.ui.geometry : SizeSpec;
         import sparkles.ui.layout : layout;
         import sparkles.ui.widget : Builder, Widget, WidgetKind;
-        import sparkles.ui_tui : paintGrid;
 
         if (inspRect.width < 3)
             return;
@@ -481,13 +481,21 @@ struct WorkspaceTui
         Widget col = Widget(kind: WidgetKind.column, children: [iv],
             width: SizeSpec.fixed(inspRect.width), clipX: true);
         auto wt = b.finish(b.add(col));
-        paintGrid(g, pageBg, buildDisplayList(wt, layout(wt),
+        g.ops(pageBg, buildDisplayList(wt, layout(wt),
             viewer.vm.palette, pageFg, pageBg),
             inspRect.x, inspRect.y,
             Rect(0, 0, inspRect.width, inspRect.height));
     }
 
     void paint(ref Grid g) @system
+    {
+        auto target = GridTarget(&g);
+        paint(target);
+    }
+
+    /// ditto, into any cell target (`isCellTarget`).
+    void paint(T)(ref T g) @system
+        if (isCellTarget!T)
     {
         // The frame's hit ids; the document pane's tree is retained, so it
         // re-asks for its blocks every frame it is shown.
@@ -638,14 +646,13 @@ struct WorkspaceTui
 
     /// The DSV columns palette, over everything — the settings pane's
     /// widget-tree → display list → cell path, centred both ways (`DSB3`).
-    private void paintDsvPalette(ref Grid g) @system
+    private void paintDsvPalette(T)(ref T g) @system
     {
         import dsv_palette : viewDsvPalette;
         import sparkles.ui.display_list : buildDisplayList;
         import sparkles.ui.geometry : Constraints;
         import sparkles.ui.layout : layout;
         import sparkles.ui.style : defaultTwoslashPalette, schemeForBackground;
-        import sparkles.ui_tui : paintGrid;
 
         if (!dsvPalOpen)
             return;
@@ -657,7 +664,7 @@ struct WorkspaceTui
         const panel = frames[view.root].rect;
         const x = (width - panel.width) / 2;
         const y = (height - panel.height) / 2;
-        paintGrid(g, pageBg, buildDisplayList(view, frames,
+        g.ops(pageBg, buildDisplayList(view, frames,
             defaultTwoslashPalette(schemeForBackground(pageBg)), pageFg,
             pageBg), x > 0 ? x : 0, y > 0 ? y : 0,
             Rect(0, 0, panel.width, panel.height));
@@ -665,13 +672,12 @@ struct WorkspaceTui
 
     /// The settings pane, over everything — the same widget-tree → display
     /// list → cell path the picker paints through, centred both ways.
-    private void paintSettings(ref Grid g) @system
+    private void paintSettings(T)(ref T g) @system
     {
         import sparkles.ui.display_list : buildDisplayList;
         import sparkles.ui.geometry : Constraints;
         import sparkles.ui.layout : layout;
         import sparkles.ui.style : defaultTwoslashPalette, schemeForBackground;
-        import sparkles.ui_tui : paintGrid;
 
         if (!settings.active)
             return;
@@ -684,7 +690,7 @@ struct WorkspaceTui
         const y = (height - panel.height) / 2;
         // The viewer's tuned palette: its link-tinted track/thumb are what
         // every other bar in the terminal paints with (SCV1).
-        paintGrid(g, pageBg, buildDisplayList(view, frames,
+        g.ops(pageBg, buildDisplayList(view, frames,
             viewer.vm.palette, pageFg,
             pageBg), x > 0 ? x : 0, y > 0 ? y : 0,
             Rect(0, 0, panel.width, panel.height));
@@ -697,14 +703,13 @@ struct WorkspaceTui
     like. The preview panel's framed hole is then filled with the live
     document pane's own cells (`picker_preview`).
     */
-    private void paintPicker(ref Grid g) @system
+    private void paintPicker(T)(ref T g) @system
     {
         import picker_view : pickerPreviewRect;
         import sparkles.ui.display_list : buildDisplayList;
         import sparkles.ui.geometry : Constraints;
         import sparkles.ui.layout : layout;
         import sparkles.ui.style : defaultTwoslashPalette, schemeForBackground;
-        import sparkles.ui_tui : paintGrid;
 
         if (picker.empty || !picker.get.state.active)
             return;
@@ -716,7 +721,7 @@ struct WorkspaceTui
         const panel = frames[view.root].rect;
         const x = (width - panel.width) / 2;
         const originX_ = x > 0 ? x : 0;
-        paintGrid(g, pageBg, buildDisplayList(view, frames,
+        g.ops(pageBg, buildDisplayList(view, frames,
             defaultTwoslashPalette(schemeForBackground(pageBg)), pageFg,
             pageBg), originX_, 1,
             Rect(0, 0, panel.width, height > 2 ? height - 2 : height));
@@ -727,21 +732,8 @@ struct WorkspaceTui
             return;
         // The preview is a second document pane: its own instance.
         pickerDoc.pane.claimHits(hitRegistry, instance: 1);
-        auto pane = &pickerDoc.paint(hole.width, hole.height);
-        foreach (y; 0 .. pane.rows)
-        {
-            const dy = 1 + hole.y + y;
-            if (dy < 0 || dy >= height)
-                continue;
-            foreach (px; 0 .. pane.cols)
-            {
-                const dx = originX_ + hole.x + px;
-                if (dx < 0 || dx >= width)
-                    continue;
-                g[cast(ushort) dx, cast(ushort) dy]
-                    = (*pane)[cast(ushort) px, cast(ushort) y];
-            }
-        }
+        g.blit(pickerDoc.paint(hole.width, hole.height), originX_ + hole.x,
+            1 + hole.y, Rect(0, 0, width, height));
 
         // The preview's bar is the pane's OWN machine (`vm.scroll`), painted
         // the same way `paintDockScrollbars` paints the viewer's — one look,
@@ -761,7 +753,7 @@ struct WorkspaceTui
                 gutter: lay.vTrack.width,
                 trackLit: sv.v.hovered || sv.v.dragging);
             auto t = b.finish(bar);
-            paintGrid(g, pageBg, buildDisplayList(t, layout(t),
+            g.ops(pageBg, buildDisplayList(t, layout(t),
                 pickerDoc.pane.vm.palette, pageFg, pageBg),
                 PickerDocPane.barRectCells(lay.vTrack, originX_, hole.x,
                     hole.y).x,
@@ -785,7 +777,7 @@ struct WorkspaceTui
                 gutter: lay.hTrack.height,
                 trackLit: sv.h.hovered || sv.h.dragging);
             auto t = b.finish(bar);
-            paintGrid(g, pageBg, buildDisplayList(t, layout(t),
+            g.ops(pageBg, buildDisplayList(t, layout(t),
                 pickerDoc.pane.vm.palette, pageFg, pageBg),
                 PickerDocPane.barRectCells(lay.hTrack, originX_, hole.x,
                     hole.y).x,
@@ -797,13 +789,12 @@ struct WorkspaceTui
     /// Paints the semantic bars the dock routed. The terminal degradation is
     /// the same `WidgetKind.scrollbar` path standalone panes use; only the
     /// geometry and state owner changed.
-    private void paintDockScrollbars(ref Grid g) @system
+    private void paintDockScrollbars(T)(ref T g) @system
     {
         import sparkles.ui.components.chrome : scrollbar;
         import sparkles.ui.display_list : buildDisplayList;
         import sparkles.ui.layout : layout;
         import sparkles.ui.widget : Builder;
-        import sparkles.ui_tui : paintGrid;
 
         foreach (ref const barFrame; dock.bars)
         {
@@ -820,7 +811,7 @@ struct WorkspaceTui
                     gutter: barFrame.hTrack.height,
                     trackLit: sv.h.hovered || sv.h.dragging);
                 auto t = b.finish(bar);
-                paintGrid(g, pageBg, buildDisplayList(t, layout(t), pal,
+                g.ops(pageBg, buildDisplayList(t, layout(t), pal,
                     pageFg, pageBg), barFrame.hTrack.x, barFrame.hTrack.y);
             }
             if (barFrame.vLive)
@@ -833,7 +824,7 @@ struct WorkspaceTui
                     gutter: barFrame.vTrack.width,
                     trackLit: sv.v.hovered || sv.v.dragging);
                 auto t = b.finish(bar);
-                paintGrid(g, pageBg, buildDisplayList(t, layout(t), pal,
+                g.ops(pageBg, buildDisplayList(t, layout(t), pal,
                     pageFg, pageBg), barFrame.vTrack.x, barFrame.vTrack.y);
             }
         }

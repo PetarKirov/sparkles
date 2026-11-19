@@ -74,7 +74,8 @@ import popup_trigger : TwoslashTrigger;
 import sparkles.input.capability : cellPointer, InputCapabilities;
 import sparkles.input.events : isDismiss;
 import sparkles.ui.overlay.policy : DismissReason, OpenCause;
-import sparkles.ui_tui : Cell, CellStyle, Color, Grid, paintGrid;
+import cell_target : GridTarget, isCellTarget;
+import sparkles.ui_tui : Cell, CellStyle, Color, Grid;
 
 import sparkles.doc_view.ansi_model : Attr, BackgroundMode;
 import sparkles.doc_view.viewer_model : ViewerModel;
@@ -869,6 +870,14 @@ struct PreviewTui
     /// against the last frame, so only changed cells reach the wire.
     void paint(ref Grid g) @system
     {
+        auto target = GridTarget(&g);
+        paint(target);
+    }
+
+    /// ditto, into any cell target (`isCellTarget`).
+    void paint(T)(ref T g) @system
+        if (isCellTarget!T)
+    {
         // Fill the pane with the theme background (the full-screen look).
         g.fillRect(cast(ushort) originX, 0, cast(ushort) width,
             cast(ushort) height, cellStyle(pageFg, true, pageBg, 0));
@@ -887,7 +896,7 @@ struct PreviewTui
     }
 
     /// The in-app notification box, rendered near the top right when active.
-    private void paintToast(ref Grid g) @system
+    private void paintToast(T)(ref T g) @system
     {
         if (!toast.visible || toastMsg.length == 0)
             return;
@@ -963,10 +972,10 @@ struct PreviewTui
             cast(int)(top + (paneCell.y - 1)));
 
     /// The format-preview ruler (`RUL1`). A vertical `rule` op is a silent
-    /// no-op in the cell canvas, so paint by hand like the pane dividers:
-    /// `│` into blank cells, a fg accent where a glyph already sits — the
+    /// no-op in the cell canvas, so each cell is a `ruleCell`: `│` into
+    /// blank cells, a fg accent where a glyph already sits — the
     /// column stays readable under the mark.
-    private void paintFormatRuler(ref Grid g) @system
+    private void paintFormatRuler(T)(ref T g) @system
     {
         const col = formatPreviewRulerCol(vm);
         if (col < 0)
@@ -981,10 +990,7 @@ struct PreviewTui
         ruler.fg = Color.fromRgb(mix(pageBg, pageFg, 0.5));
         foreach (y; 1 .. rows + 1)
         {
-            if (g[cast(ushort) x, cast(ushort) y].grapheme == " ")
-                g.putText(cast(ushort) x, cast(ushort) y, "│", ruler);
-            else
-                g[cast(ushort) x, cast(ushort) y].style.fg = ruler.fg;
+            g.ruleCell(x, y, ruler);
         }
     }
 
@@ -996,7 +1002,7 @@ struct PreviewTui
     scrollbars and the selection tint did. Nothing here measures a label or
     divides a width.
     */
-    private void paintLantern(ref Grid g) @system
+    private void paintLantern(T)(ref T g) @system
     {
         if (!lantern.shown)
             return;
@@ -1014,7 +1020,7 @@ struct PreviewTui
         auto frames = layout(tree, Constraints(maxW: width));
         const panel = frames[tree.root].rect;
         const y = height - panel.height;
-        paintGrid(g, pageBg, buildDisplayList(tree, frames,
+        g.ops(pageBg, buildDisplayList(tree, frames,
             defaultTwoslashPalette(schemeForBackground(pageBg)), pageFg, pageBg),
             originX, y > 0 ? y : 0, Rect(0, 0, width, panel.height));
     }
@@ -1023,7 +1029,7 @@ struct PreviewTui
     // ops are in document cell coordinates, the viewport shows doc rows
     // `top .. top+rows` at grid rows `1 ..`, and the base clip keeps the body
     // out of the chrome rows. Selection tints the painted rows in place.
-    private void paintMarkdown(ref Grid g) @system
+    private void paintMarkdown(T)(ref T g) @system
     {
         const rows = bodyRows();
         const hx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
@@ -1036,9 +1042,9 @@ struct PreviewTui
         // from `pinned` on is document — so neither pass filters anything. With
         // `hx == 0`, `pinned` is 0 and this is the single pass it was.
         if (pinned > 0)
-            paintGrid(g, pageBg, mdOps, originX, cast(int)(bodyTop - top),
+            g.ops(pageBg, mdOps, originX, cast(int)(bodyTop - top),
                 Rect(0, cast(int) top, pinned, rows));
-        paintGrid(g, pageBg, mdOps, originX - hx, cast(int)(bodyTop - top),
+        g.ops(pageBg, mdOps, originX - hx, cast(int)(bodyTop - top),
             Rect(pinned + hx, cast(int) top, contentWidth - pinned, rows));
 
         // The horizontal bar (IXB2): the last body row, when wide content
@@ -1052,7 +1058,7 @@ struct PreviewTui
             const bar = scrollbar(hb, vm.hsb, vm.contentCols, vm.widthCols,
                 width - 1);
             auto hbt = hb.finish(bar);
-            paintGrid(g, pageBg, buildDisplayList(hbt, layout(hbt),
+            g.ops(pageBg, buildDisplayList(hbt, layout(hbt),
                 vm.palette, pageFg, pageBg), originX, height - 2);
         }
         // The inspector's extent tint (TSI2): the selected CST node's rects,
@@ -1068,8 +1074,7 @@ struct PreviewTui
                     continue;
                 foreach (x; r.x - hx .. r.x - hx + r.width)
                     if (x >= 0 && x < contentWidth)
-                        g[cast(ushort)(originX + x), cast(ushort) gy]
-                            .style.bg = inspFill;
+                        g.tintBg(originX + x, cast(int) gy, inspFill);
             }
         }
 
@@ -1092,8 +1097,7 @@ struct PreviewTui
                     continue;
                 foreach (x; r.x - hx .. r.x - hx + r.width)
                     if (x >= 0 && x < contentWidth)
-                        g[cast(ushort)(originX + x), cast(ushort) gy]
-                            .style.bg = fill;
+                        g.tintBg(originX + x, cast(int) gy, fill);
             }
         }
 
@@ -1106,7 +1110,7 @@ struct PreviewTui
             if (gy < bodyTop || gy >= bodyTop + rows)
                 continue;
             foreach (x; 0 .. (contentWidth > 0 ? contentWidth : 0))
-                g[cast(ushort)(originX + x), cast(ushort) gy].style.bg = selFill;
+                g.tintBg(originX + x, cast(int) gy, selFill);
         }
     }
 
@@ -1132,7 +1136,7 @@ struct PreviewTui
         return true;
     }
 
-    private void paintHoverPopup(ref Grid g) @system
+    private void paintHoverPopup(T)(ref T g) @system
     {
         if (hoverSel < 0 || hoverSel >= cast(int) hoverNodes.length)
             return;
@@ -1184,7 +1188,7 @@ struct PreviewTui
         // Keep it inside the pane on both axes: slide left rather than shrink
         // when it would overhang the right edge (a narrower popup would only
         // move the problem into the text), and clip so it can never spill
-        // across the divider into the explorer — `paintGrid` clips in
+        // across the divider into the explorer — `ops` clips in
         // canvas-local cells, so the rect is expressed relative to the origin.
         // The popup sits one row below the anchor's row (`PLC4`: the slide
         // stops at the pane's edge).
@@ -1195,14 +1199,14 @@ struct PreviewTui
         // Pane-local, as the pointer events the dock delivers are.
         hoverPopupRect = Rect(ox, oy, at.rect.width, at.rect.height);
         hoverTrig.painted(); // `DSM9`: a press can now be told inside from out
-        paintGrid(g, pageBg, ops, originX + ox, oy,
+        g.ops(pageBg, ops, originX + ox, oy,
             Rect(-ox, -oy, width, height));
     }
 
     // Paint a one-row chrome bar (the shared WGT17 headerBar view) at grid row
     // `y` through the full widget pipeline: view → layout → display list →
     // the ui-tui GridCanvas. The slots resolve against the theme's palette.
-    private void paintBar(ref Grid g, int y, uint[] leading, uint[] center,
+    private void paintBar(T)(ref T g, int y, uint[] leading, uint[] center,
         uint[] trailing, ref Builder b, bool focusedBar = false) @system
     {
         const bar = headerBar(b, leading, center, trailing, focusedBar);
@@ -1212,10 +1216,10 @@ struct PreviewTui
         auto tree = b.finish(col);
         auto ops = buildDisplayList(tree, layout(tree),
             vm.palette, pageFg, pageBg);
-        paintGrid(g, pageBg, ops, originX, y);
+        g.ops(pageBg, ops, originX, y);
     }
 
-    private void paintHeader(ref Grid g) @system
+    private void paintHeader(T)(ref T g) @system
     {
         import std.conv : text;
 
@@ -1233,7 +1237,7 @@ struct PreviewTui
         paintBar(g, 0, [name], [mid], [pos], b, focused);
     }
 
-    private void paintStatus(ref Grid g) @system
+    private void paintStatus(T)(ref T g) @system
     {
         import std.conv : text;
 
@@ -1257,7 +1261,7 @@ struct PreviewTui
 
     // A cell scrollbar in the last column across the body rows, sized/positioned
     // to the visible fraction. Only shown when the document overflows the viewport.
-    private void paintScrollbar(ref Grid g) @system
+    private void paintScrollbar(T)(ref T g) @system
     {
         const rows = bodyRows();
         if (lineCount <= rows || g.cols < 2 || originX + width > g.cols)
@@ -1271,7 +1275,7 @@ struct PreviewTui
         const vbar = scrollbar(vb, sb.scrolledTo(top),
             cast(size_t) lineCount, rows, rows);
         auto vbt = vb.finish(vbar);
-        paintGrid(g, pageBg, buildDisplayList(vbt, layout(vbt), vm.palette,
+        g.ops(pageBg, buildDisplayList(vbt, layout(vbt), vm.palette,
             pageFg, pageBg), originX + width - 1, 1);
     }
 

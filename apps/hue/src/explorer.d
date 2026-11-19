@@ -46,7 +46,8 @@ import sparkles.ui.layout : layout;
 import sparkles.ui.state : CaptureState, DisclosureState;
 import sparkles.ui.style : GlyphSet, Palette, Slot, TextStyle;
 import sparkles.ui.widget : Builder, Widget, WidgetKind;
-import sparkles.ui_tui : CellStyle, Color, Grid, paintGrid;
+import cell_target : GridTarget, isCellTarget;
+import sparkles.ui_tui : CellStyle, Color, Grid;
 
 private enum RgbColor fallbackFg = RgbColor(0xcc, 0xcc, 0xcc);
 private enum RgbColor fallbackBg = RgbColor(0x1e, 0x1e, 0x1e);
@@ -591,6 +592,14 @@ struct ExplorerTui
     /// Paints the pane into `g`; its rows take their ids from `hits`.
     void paint(ref Grid g, ref HitRegistry hits) @system
     {
+        auto target = GridTarget(&g);
+        paint(target, hits);
+    }
+
+    /// ditto, into any cell target (`isCellTarget`).
+    void paint(T)(ref T g, ref HitRegistry hits) @system
+        if (isCellTarget!T)
+    {
         CellStyle page;
         page.fg = Color.fromRgb(pageFg);
         page.bg = Color.fromRgb(pageBg);
@@ -616,7 +625,7 @@ struct ExplorerTui
         Widget hdrCol = Widget(kind: WidgetKind.column, children: [hdr],
             width: SizeSpec.fixed(width));
         auto ht = b.finish(b.add(hdrCol));
-        paintGrid(g, pageBg, buildDisplayList(ht, layout(ht),
+        g.ops(pageBg, buildDisplayList(ht, layout(ht),
             palette, pageFg, pageBg));
         // The tree body and both bars are one frame (`SCV10`), blitted at the
         // frame's own origin: inside it the rects `scrollFrame` resolved are
@@ -638,7 +647,7 @@ struct ExplorerTui
             vBar(tv.scroll, top), hBar(tv.scroll, hsb.offset),
             contentOffset: Point(-hx, 0));
         auto wt = tb.finish(framed);
-        paintGrid(g, pageBg, buildDisplayList(wt, layout(wt),
+        g.ops(pageBg, buildDisplayList(wt, layout(wt),
             palette, pageFg, pageBg),
             0, scrollFrame.content.y);
 
@@ -654,7 +663,7 @@ struct ExplorerTui
         Widget barCol = Widget(kind: WidgetKind.column, children: [bar],
             width: SizeSpec.fixed(width));
         auto bt = sb.finish(sb.add(barCol));
-        paintGrid(g, pageBg, buildDisplayList(bt, layout(bt),
+        g.ops(pageBg, buildDisplayList(bt, layout(bt),
             palette, pageFg, pageBg),
             0, height > 0 ? height - 1 : 0);
 
