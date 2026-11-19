@@ -33,3 +33,38 @@ detail. This table is the summary that the documentation map in
 | [Overlay requirements](./overlays.md)        | planned                                                                                  |
 | [Notifier requirements](./notifier.md)       | planned                                                                                  |
 | [Web integration](./web-integration.md)      | planned; SSG/SSR shell-out first, a wasm client-side backend after it                    |
+
+## One component on both arms (`UIA10`, U5)
+
+hue runs two application routes over `sparkles:ui-app`, and both already go
+through `run`, so neither owns a frame loop. They differ in shape:
+
+- **The terminal workspace** (`workspace.d`, `WorkspaceTui`) is a component.
+  Its `view`/`handle`/`paint` are templated on the host, but `view` returns an
+  empty widget tree and `paint` writes the host's cell grid. Most of that grid
+  is already written from display lists (`paintGrid`); the rest is cell writes,
+  some of which read the cell back (the selection tint, the format ruler, the
+  picker's preview blit).
+- **The window** (`gui.d`, `runGui`) is one function of about 4,400 lines. Its
+  frame is cut into a view half (`stepFrame`) and a paint half
+  (`paintWindowFrame`), with peer locals beside `GuiRunState`
+  ([`HUE-O1`](./open-issues.md#hue-o1)) and pixel-positioned chrome
+  ([`HUE-O2`](./open-issues.md#hue-o2)).
+
+Both routes share the document's viewer model, the explorer, the picker, the
+settings tree, the inspector, the lantern and the keymap. Both also write their
+own painting, command dispatch, pointer routing and live-types glue. Every
+divergence between the GUI and the terminal is a defect
+([`UIA13`](./ui-architecture.md)), and two copies of the dispatch keep
+producing them. The target is one component, `runApp` on either arm, with the
+window's extras as capabilities of the host. It also gives the native
+drivers' glibc decision ([`HST21`](../ui-app/feature-requirements.md)) one
+place to happen: the component's `prepare`, not the top of `main`.
+
+| Milestone | Scope                                                                                                                                                                                                                                                                                                                                          | Gate                                                                                                      | Status  |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------- |
+| H0        | This plan; `UIA10`/U5 restated as partial                                                                                                                                                                                                                                                                                                      | —                                                                                                         | done    |
+| H1        | The workspace paints through the host's canvas rather than its grid. Every paint path in `workspace.d`, `tui.d` and `explorer.d` takes a canvas; the cell writes that read a cell back become operations the canvas concept carries (a tint, a rule over blank cells, a pane blit), which the grid canvas implements as the writes it replaces | Every terminal golden and recorded stream byte-identical; `dub test :hue`                                 | planned |
+| H2        | The workspace opens on the window arm, in cells, behind a command-line option rather than an environment variable, beside `runGui`                                                                                                                                                                                                             | `--debug shot=` captures of the fixtures beside `runGui`'s, the differences listed                        | planned |
+| H3        | The window-only behaviour moves into the component as host capabilities: the CRT, zoom, fullscreen, touch (action bar, soft keyboard), the capture hooks, the pixel chrome and interface font, the scroll latch, resize debounce, and the setup phase                                                                                          | Each fixture's capture matches `runGui`'s, or the difference is recorded and agreed                       | planned |
+| H4        | One route: `app.d` calls `runApp` for both arms. `prepare` reads standard input, loads the document, forks the formatter zygote and fetches the PR. `runGui`, `GuiRunState` and hue's own `reexecOntoDriverGlibc` call are deleted                                                                                                             | `ci --build-each-commit` (native, raylib, Android configurations); every golden; the re-exec checked live | planned |
