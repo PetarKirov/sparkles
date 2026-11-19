@@ -1660,6 +1660,22 @@ struct WorkspaceTui
                         openSettings();
                         handled = true;
                         break;
+                    case Command.fontBigger:
+                    case Command.fontSmaller:
+                        if (hostZooms)
+                        {
+                            fontStepAsk += commandFor(k, ctx).cmd == Command.fontBigger
+                                ? fontStepPx : -fontStepPx;
+                            handled = true;
+                        }
+                        break;
+                    case Command.toggleFullscreen:
+                        if (hostFullscreens)
+                        {
+                            fullscreenAsk = !fullscreenAsk;
+                            handled = true;
+                        }
+                        break;
                     case Command.dsvColumns:
                         // `DSB3`: open over the grid; the cursor starts on
                         // the first column.
@@ -1675,6 +1691,24 @@ struct WorkspaceTui
                 }
             }, (_) {});
             if (handled)
+                return true;
+        }
+
+        // Ctrl+wheel steps the font where the host can (`H3`). The sign
+        // drives it, never the magnitude, as in `runGui`: a reload rebuilds
+        // the glyph atlas, so a pass takes one step however many notches
+        // arrived.
+        if (hostZooms)
+        {
+            bool zoomed;
+            e.match!((in WheelEvent w) {
+                if (w.mods.ctrl && w.dy != 0)
+                {
+                    fontStepAsk = w.dy > 0 ? -fontStepPx : fontStepPx;
+                    zoomed = true;
+                }
+            }, (_) {});
+            if (zoomed)
                 return true;
         }
 
@@ -1911,6 +1945,24 @@ struct WorkspaceTui
     /// which is what keeps an untouched document emitting no bytes at all.
     private bool dirty = true;
 
+    /**
+    Window errands the panes cannot run (hue plan `H3`): a font-size step and
+    a fullscreen toggle. `handle` takes the command only where the host can
+    serve it — `view` learns that from the host's members — and `view` runs
+    the errand outside the frame bracket, as the host requires. On a
+    terminal both commands stay inert, as they were.
+    */
+    private bool hostZooms, hostFullscreens;
+    /// ditto: the pending step, in pixels.
+    private int fontStepAsk;
+    /// ditto
+    private bool fullscreenAsk;
+
+    /// What one `fontBigger`/`fontSmaller` moves the font, in pixels.
+    enum fontStepPx = 2;
+    /// The smallest font a step goes to, as in `runGui`.
+    enum minFontSizePx = 6;
+
     /// The per-pass drains both arms run before anything else: an arriving
     /// payload or tip must paint in the same pass it landed in.
     package bool pollAll() @system
@@ -2106,6 +2158,33 @@ struct WorkspaceTui
         if (!sawEvent)
             dirty |= onWaitExpired(this, lastAsk);
         sawEvent = false;
+
+        // The window errands, before the size is read: a font step changes
+        // how many cells the window holds, and this pass re-arranges for it.
+        // Every host has the members; one without a font answers 0 (a
+        // terminal), and one without fullscreen says so.
+        static if (__traits(compiles, h.fontSize(h.fontSizePx)))
+        {
+            hostZooms = h.fontSizePx > 0;
+            if (fontStepAsk != 0)
+            {
+                const next = h.fontSizePx + fontStepAsk;
+                fontStepAsk = 0;
+                if (next >= minFontSizePx)
+                    h.fontSize(next);
+                dirty = true;
+            }
+        }
+        static if (__traits(compiles, h.toggleFullscreen()))
+        {
+            hostFullscreens = h.fullscreenSupported;
+            if (fullscreenAsk)
+            {
+                fullscreenAsk = false;
+                h.toggleFullscreen();
+                dirty = true;
+            }
+        }
 
         const sz = h.size;
         if (sz.width != width || sz.height != height)
@@ -2762,6 +2841,66 @@ unittest
     assert(w.treeVisible == !treeWas, "'e' toggled the explorer");
     assert(w.treeFocused == w.treeVisible, "and focus followed it");
     assert(!rec.quitRequested, "'e' is not a quit");
+}
+
+@("workspace.windowErrandsReachTheHost")
+@system
+unittest
+{
+    import sparkles.input : charEvent;
+    import sparkles.input.events : Mods, WheelEvent;
+    import sparkles.ui_app.record : RecordingHost;
+
+    // A window's host: the recorder, plus the font size and fullscreen a
+    // window carries (hue plan `H3`).
+    static struct WindowHost
+    {
+        RecordingHost rec;
+        alias rec this;
+        int px = 18;
+        int fullscreens;
+        int fontSizePx() const => px;
+        void fontSize(int next) { px = next; }
+        bool fullscreenSupported() const => true;
+        void toggleFullscreen() { ++fullscreens; }
+    }
+
+    WorkspaceTui w;
+    auto tmp = fixtureWorkspace(w, "hue-workspace-window-errands");
+    WindowHost h;
+    h.size = Size(80, 24);
+    cast(void) w.view(h); // learns what the host can do
+
+    w.handle(h, charEvent('=', Mods(ctrl: true)));
+    cast(void) w.view(h);
+    assert(h.px == 18 + WorkspaceTui.fontStepPx, "Ctrl-= stepped the font");
+
+    w.handle(h, Event(WheelEvent(dy: 3, mods: Mods(ctrl: true))));
+    cast(void) w.view(h);
+    assert(h.px == 18, "Ctrl+wheel down stepped it back, once");
+
+    w.handle(h, charEvent('-', Mods(ctrl: true)));
+    w.handle(h, charEvent('-', Mods(ctrl: true)));
+    h.px = WorkspaceTui.minFontSizePx + 1;
+    cast(void) w.view(h);
+    assert(h.px == WorkspaceTui.minFontSizePx + 1, "never below the floor");
+
+    w.handle(h, Event(KeyEvent(Key.f11)));
+    cast(void) w.view(h);
+    assert(h.fullscreens == 1, "F11 reached the window");
+
+    // A host with no font (a terminal answers 0) and no fullscreen leaves
+    // both keys inert.
+    WorkspaceTui t;
+    auto tmp2 = fixtureWorkspace(t, "hue-workspace-window-errands-tui");
+    RecordingHost r;
+    r.size = Size(80, 24);
+    r.fontSizePxValue = 0;
+    cast(void) t.view(r);
+    t.handle(r, charEvent('=', Mods(ctrl: true)));
+    t.handle(r, Event(KeyEvent(Key.f11)));
+    cast(void) t.view(r);
+    assert(r.fontSizeRequests.length == 0 && !r.fullscreenToggled);
 }
 
 @("workspace.settingsPaneOpensEditsSaves")
