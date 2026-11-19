@@ -83,7 +83,7 @@ import format_preview : formatPreviewActive, formatSession, formatPreviewChip,
     formatPreviewCycle, formatPreviewNudge, formatPreviewPump,
     formatPreviewRulerCol, formatPreviewRulerDragging, formatPreviewRulerHits,
     formatPreviewRulerPointer, formatPreviewToggle;
-import sparkles.doc_view.preview_model : PreviewModel;
+import sparkles.doc_view.preview_model : PreviewModel, stripSgr;
 
 private enum RgbColor fallbackFg = RgbColor(0xcc, 0xcc, 0xcc);
 private enum RgbColor fallbackBg = RgbColor(0x1e, 0x1e, 0x1e);
@@ -507,6 +507,7 @@ struct PreviewTui
     private bool searching() const @safe pure nothrow @nogc => inp.mode == Mode.search;
     /// The filter prompt (`DSF1`) — the search prompt's twin, same bar.
     private bool filtering() const @safe pure nothrow @nogc => inp.mode == Mode.dsvFilter;
+    private bool gotoing() const @safe pure nothrow @nogc => inp.mode == Mode.gotoLine;
 
     /// The pane is consuming typed text (the workspace must not steal keys).
     bool inputActive() const @safe pure nothrow @nogc => inp.mode != Mode.normal;
@@ -741,7 +742,7 @@ struct PreviewTui
             sel = Selection!long.cleared;
             return;
         }
-        writeClipboard(source[a .. b]);
+        writeClipboard(ansiCopyStrip ? stripSgr(source[a .. b]) : source[a .. b]);
         sel = Selection!long.cleared;
         showToast("Copied to clipboard");
     }
@@ -798,6 +799,9 @@ struct PreviewTui
     DsvCopy dsvCopy;
     /// ditto
     TableCopyFormat tableFmt = TableCopyFormat.tsv;
+    /// `--ansi-copy strip`: copying an ANSI fence or a selection drops its
+    /// SGR sequences (`SEL7`), toggled by `<leader>uy` as in the window.
+    bool ansiCopyStrip;
     /// The data browser's host hooks (`DSB`): the workspace owns the
     /// `DsvBrowser` and the reprojection; the viewer only reports intent
     /// (a header click, an applied filter query, a reset).
@@ -1250,11 +1254,12 @@ struct PreviewTui
         const fchip = formatPreviewChip(vm);
         const line = b.add(Widget(kind: WidgetKind.text,
             text: filtering ? text("⌕ ", inp.shown)
+                : gotoing ? text(":", inp.shown)
                 : searching ? text("/", inp.shown)
                 : notice.length ? notice
                 : fchip.length ? fchip
                 : "scroll ↑↓ · ←→ theme · Tab raw/preview · / search · za fold · drag+y copy · q quit",
-            slot: searching || filtering || notice.length || fchip.length
+            slot: searching || filtering || gotoing || notice.length || fchip.length
                 ? Slot.inherit : Slot.gutter));
         paintBar(g, y, [line], null, null, b);
     }
@@ -1289,7 +1294,7 @@ struct PreviewTui
             if (f.body.start == bodyStart)
             {
                 // The body as CODE — a quoted fence's `> ` prefixes dropped.
-                writeClipboard(f.text);
+                writeClipboard(ansiCopyStrip && f.isAnsi ? stripSgr(f.text) : f.text);
                 vm.markCopied(bodyStart);
                 return;
             }
@@ -1656,6 +1661,8 @@ struct PreviewTui
             return handleSearch(e);
         if (filtering)
             return handleFilterPrompt(e);
+        if (gotoing)
+            return handleGotoPrompt(e);
         // `DST5`/`DCM2`: while the file's editor or the comment composer has
         // the keyboard it sees keys and pastes first; what it declines (a
         // save, a post) goes on to the table.
@@ -1908,7 +1915,7 @@ struct PreviewTui
             case Command.dsvPalMoveUp: case Command.dsvPalMoveDown:
             case Command.dsvPalClose:
                 break;
-            case Command.startGoto:   break; // the TUI has no go-to bar yet
+            case Command.startGoto:   inp.open(Mode.gotoLine); break;
             case Command.matchNext:   jumpMatch(top + 1, true); break;
             case Command.matchPrev:   jumpMatch(top - 1, false); break;
 
@@ -1927,11 +1934,31 @@ struct PreviewTui
                 vm.rebuild();
                 return true;
 
-            // Settings the terminal viewer does not own (the workspace and
-            // the GUI do), reachable from the guide but inert here.
+            // The copy modes and the code blocks' numbering: the window's
+            // toggles, with its toasts (`UIA13`).
             case Command.toggleCodeLineNumbers:
+                vm.codeLineNumbers = !vm.codeLineNumbers;
+                relayout();
+                vm.rebuild();
+                return true;
             case Command.toggleAnsiCopy:
+                ansiCopyStrip = !ansiCopyStrip;
+                showToast(ansiCopyStrip ? "ansi-copy: strip" : "ansi-copy: raw");
+                break;
             case Command.toggleTableCopy:
+                // DSV documents cycle through their own dialect too.
+                tableFmt = tableFmt == TableCopyFormat.tsv
+                    ? TableCopyFormat.markdown
+                    : tableFmt == TableCopyFormat.markdown && dsvCopy.info.present
+                    ? TableCopyFormat.source : TableCopyFormat.tsv;
+                showToast(tableFmt == TableCopyFormat.tsv
+                    ? "table-copy: tsv"
+                    : tableFmt == TableCopyFormat.markdown
+                    ? "table-copy: markdown" : "table-copy: source");
+                break;
+
+            // Settings the terminal viewer does not own (the workspace and
+            // the window do), reachable from the guide but inert here.
             case Command.fontBigger: case Command.fontSmaller:
             case Command.setNext: case Command.setPrev: case Command.setIndex:
                 break;
@@ -2118,7 +2145,8 @@ struct PreviewTui
     /// than it does in the window.
     private KeyContext keyContext() const @safe pure nothrow @nogc
         => KeyContext(
-            mode: searching || filtering ? InputMode.search : InputMode.normal,
+            mode: gotoing ? InputMode.gotoLine
+                : searching || filtering ? InputMode.search : InputMode.normal,
             // The terminal viewer searches line-by-line rather than
             // materialising a match list, so a live query IS the
             // condition `n`/`N` are gated on.
@@ -2428,6 +2456,34 @@ struct PreviewTui
                 inp.close();
                 if (onDsvFilterApply !is null)
                     onDsvFilterApply(q);
+            }
+            else if (s == LineStep.cancelled)
+                inp.close();
+        }
+
+        return ev.match!((in PasteEvent p) {
+            step(inp.paste(p.text[]));
+            return true;
+        }, (in KeyEvent e) {
+            step(inp.key(e));
+            return true;
+        }, (in EndOfInput _) => false, _ => true);
+    }
+
+    /// The go-to prompt (`:n`): digits only (the bar's editor), Enter jumps to
+    /// that source line, Esc cancels — the window's prompt, in both backends.
+    private bool handleGotoPrompt(in Event ev) @system
+    {
+        import gui_state : parseGotoLine;
+
+        void step(LineStep s)
+        {
+            if (s == LineStep.submitted)
+            {
+                const line = parseGotoLine(inp.query);
+                inp.close();
+                if (line >= 0)
+                    vm.gotoSrcLine(cast(size_t) line);
             }
             else if (s == LineStep.cancelled)
                 inp.close();
@@ -3873,4 +3929,55 @@ unittest
     assert(t.notice == "staged " ~ path, t.notice);
     t.handle(Event(KeyEvent(Key.escape)));
     assert(!t.vm.conflictOpen);
+}
+
+@("tui.handle.gotoLineAndCopyModes")
+@system
+unittest
+{
+    import sparkles.input : charEvent;
+    import sparkles.syntax : LabelSet;
+
+    // Forty plain lines, ten rows tall: the document overflows, so a jump
+    // shows as a scroll.
+    string src;
+    foreach (i; 0 .. 40)
+        src ~= "line\n";
+    static immutable(Theme)[1] themes = [builtinDark];
+    static immutable string[1] names = ["dark"];
+    PreviewTui t;
+    t.title = "t.txt";
+    t.source = src;
+    t.labels = LabelSet.standard();
+    t.names = names[];
+    t.themes = themes[];
+    t.width = 40;
+    t.height = 10;
+    t.relayout();
+
+    // `gl` opens the window's go-to prompt; digits and Enter jump.
+    foreach (ch; "gl")
+        assert(t.handle(charEvent(ch)));
+    assert(t.inp.mode == Mode.gotoLine, "gl opened the go-to prompt");
+    foreach (ch; "21")
+        assert(t.handle(charEvent(ch)));
+    assert(t.handle(Event(KeyEvent(Key.enter))));
+    assert(t.inp.mode == Mode.normal);
+    assert(t.top > 0, "the jump scrolled to line 21");
+
+    // Esc leaves the view where it was.
+    const at = t.top;
+    foreach (ch; "gl9")
+        assert(t.handle(charEvent(ch)));
+    assert(t.handle(Event(KeyEvent(Key.escape))));
+    assert(t.inp.mode == Mode.normal && t.top == at);
+
+    // The copy-mode toggles answer here as they do in the window.
+    assert(!t.ansiCopyStrip);
+    foreach (ch; " uy")
+        assert(t.handle(charEvent(ch)));
+    assert(t.ansiCopyStrip, "<leader>uy toggled the ANSI copy mode");
+    assert(t.tableFmt == TableCopyFormat.tsv);
+    assert(t.handle(charEvent('t')));
+    assert(t.tableFmt == TableCopyFormat.markdown, "t cycled the table copy mode");
 }

@@ -2321,9 +2321,10 @@ WorkspaceExit runWorkspace(string target, bool isDir, WorkspaceDoc initial,
     size_t initialLine = 0, size_t initialCol = 0,
     size_t endLine = 0, size_t endCol = 0,
     bool window = false, GuiOptions gui = GuiOptions.init,
-    NativeOptions native = NativeOptions.init) @system
+    NativeOptions native = NativeOptions.init, bool ansiCopyStrip = false) @system
 {
     WorkspaceTui w;
+    w.viewer.ansiCopyStrip = ansiCopyStrip;
     w.cfg = configStore;
     w.syncConfigDerived();
     // The picker's worker pool and the preview's oracle must stop before the
