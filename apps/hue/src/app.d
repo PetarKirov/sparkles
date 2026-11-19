@@ -1806,7 +1806,7 @@ private int runTuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet l
             initialLine: loc.line, initialCol: loc.col,
             endLine: loc.endLine, endCol: loc.endCol,
             window: window, gui: guiOptionsOf(effectiveConfig()),
-            native: opt.native);
+            native: opt.native, ansiCopyStrip: opt.ansiCopy == AnsiCopyMode.strip);
         // `MOD5`: a terminal that would not enter raw mode (a hung-up tty
         // still answers `isatty`) drew nothing, so the file is printed whole,
         // as on a platform with no terminal arm.
