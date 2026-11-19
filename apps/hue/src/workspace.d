@@ -32,7 +32,8 @@ import sparkles.syntax.ts.injection : TsConfigCache;
 import cell_target : GridTarget, isCellTarget;
 import sparkles.ui_tui : CellStyle, Color, Grid;
 import sparkles.ui_app.backend : Backend, BackendPolicy;
-import sparkles.ui_app.host : RunConfig;
+import sparkles.ui_app.gui_options : GuiOptions, NativeOptions;
+import sparkles.ui_app.host : PointerUnit, RunConfig;
 import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui_app.run : run, RunOutcome;
 import sparkles.input : EndOfInput, Event, isEndOfInput, isNoEvent, Key,
@@ -2166,16 +2167,30 @@ struct WorkspaceTui
     }
 
     /// The renderer, inside the frame the host opened (`HST13`): hue's own
-    /// cells, painted through the host's grid.
+    /// cells, painted through the host's grid, or through its canvas where it
+    /// has no grid (a window, the recorder).
     void paint(H)(ref H h, in WidgetTree, in Frame[])
     {
-        // A host with no cell grid has nothing to paint into. That is the
-        // recorder, and it is not a gap: hue emits no display-list operations
-        // at all — its frame IS cells — so what a recorded run has to say is
-        // what `view` decided (drew or declined, asked to wake when, wrote
-        // which sequence out of band), which it captures exactly.
         static if (__traits(compiles, h.grid))
             paint(h.grid);
+        // The same cells as canvas operations (hue plan `H2`): fills and text
+        // runs where the grid had cell writes, so a window draws the frame the
+        // terminal shows and a recorded run records it.
+        else static if (__traits(compiles, h.canvas))
+        {
+            import cell_target : CanvasTarget;
+
+            // A host hands its canvas out by pointer (a window) or as a
+            // field (the recorder); the target holds a pointer either way.
+            static if (is(typeof(&h.canvas) == P*, P))
+                auto canvas = &h.canvas; // a field
+            else
+                auto canvas = h.canvas; // a method handing out a pointer
+            const sz = h.size;
+            auto target = CanvasTarget!(typeof(canvas))(canvas,
+                cast(ushort) sz.width, cast(ushort) sz.height, pageFg, pageBg);
+            paint(target);
+        }
         // The frame's hyperlink destinations, so the terminal itself makes the
         // preview's link text clickable (`MDP26`). The view stamped each link's
         // cells with an index into this table; handing it over is all the diff
@@ -2225,7 +2240,9 @@ WorkspaceExit runWorkspace(string target, bool isDir, WorkspaceDoc initial,
     string gutter = "all", bool lineNumbers = true,
     ConfigStore* configStore = null,
     size_t initialLine = 0, size_t initialCol = 0,
-    size_t endLine = 0, size_t endCol = 0) @system
+    size_t endLine = 0, size_t endCol = 0,
+    bool window = false, GuiOptions gui = GuiOptions.init,
+    NativeOptions native = NativeOptions.init) @system
 {
     WorkspaceTui w;
     w.cfg = configStore;
@@ -2376,16 +2393,29 @@ WorkspaceExit runWorkspace(string target, bool isDir, WorkspaceDoc initial,
         RunConfig cfg = {
             title: "sparkles:hue",
             motion: true,
-            backend: Backend.tui,
+            backend: window ? Backend.gui : Backend.tui,
             autoBackend: false,
         };
         // The sink was already decided — `main` reaches this only for the
-        // terminal — so the policy states it rather than re-probing.
+        // terminal, or for the window with `--workspace-window` (hue plan
+        // `H2`) — so the policy states it rather than re-probing.
         BackendPolicy policy = {
-            forceTui: true,
-            stdinTty: true,
-            stdoutTty: true,
+            forceTui: !window,
+            forceGui: window,
+            stdinTty: !window,
+            stdoutTty: !window,
+            displayPresent: window,
         };
+        if (window)
+        {
+            // The window is laid out in cells like the terminal, and its
+            // pointer reports cells too, so the workspace's routing is the
+            // terminal's.
+            cfg.gui = gui;
+            cfg.native = native;
+            cfg.targetFps = 60;
+            cfg.pointerUnit = PointerUnit.cells;
+        }
 
         final switch (run!(
             (ref h) { cast(void) w.view(h); },
