@@ -42,6 +42,7 @@ import sparkles.build_primitives.task.model;
 import sparkles.ci_provider : CiLog;
 import sparkles.base.text.width : Align;
 import sparkles.ui.components.table : drawTableLines, TableBuilder, TableProps;
+import task.admission_line : AdmissionView, HostFree, writeAdmissionLine;
 
 /// How the transcript lays its rows out: in columns either way.
 enum TableStyle : ubyte
@@ -67,6 +68,12 @@ struct StatusOptions
     TableStyle table;
     /// The columns a boxed table may take; 0 for 100.
     size_t width;
+    /// CIC28: with no live view to show it, the admission line as a status
+    /// line, at most once this often and only while a task waits; zero
+    /// writes none.
+    Duration admissionEvery;
+    /// The free memory and disk that line shows.
+    HostFree hostFree;
 }
 
 /// The transcript, as a `Transcript` for the build graph's run.
@@ -113,6 +120,7 @@ final class StatusTranscript : Transcript
             (const TaskOutput o) { keep(o.task, e.text); },
             (const TaskStale s) { why[s.task.value] = staleWhy(s.reason, e.text); },
             (const TaskReused r) { reused[r.task.value] = true; },
+            (const AdmissionState s) { admitted(s, e.at); },
             (const TaskNotice n) { noticed(n.task, e.text); },
             (const TaskFinished f) { finished(f.task, f.outcome, f.elapsed); },
             (const CancellationRequested c) { cancelled(c); },
@@ -168,6 +176,32 @@ private:
     int exitCode;
     bool started, done, masked;
     MonoTime firstAt, lastAt;
+    MonoTime admissionSaid; // when the admission line was last written
+    bool admissionSaidOnce;
+
+    // CIC28: the admission line now and then, while a task waits.
+    void admitted(const AdmissionState s, MonoTime at) @safe
+    {
+        import sparkles.base.buffer : Buffer;
+        import sparkles.base.status_line : verbColumns;
+
+        if (options.admissionEvery == Duration.zero || s.headWaits == WaitReason.none)
+            return;
+        if (at - (admissionSaidOnce ? admissionSaid : firstAt) < options.admissionEvery)
+            return;
+        admissionSaid = at;
+        admissionSaidOnce = true;
+        auto v = AdmissionView(s, s.head.valid ? taskName(*graph, s.head) : null);
+        options.hostFree.fill(v, at);
+        // The columns the line has: past the verb and its gutter, or boxed,
+        // the cell its row spans.
+        const total = options.width ? options.width : 100;
+        const overhead = boxed ? widths[0] + 8 : verbColumns + 2;
+        const width = total > overhead ? total - overhead : 1;
+        Buffer!(char, 512) b;
+        writeAdmissionLine(b, v, width);
+        message("Admitting", Tone.muted, plain(b[].idup));
+    }
 
     bool boxed() const @safe => options.table == TableStyle.boxed;
 
@@ -821,6 +855,49 @@ public string taskName(const ref TaskGraph graph, TaskIndex t) @safe pure
     transcript.finish();
     assert(info.any!(l => l.canFind("Fell back") && l.canFind("compile: ")), info.join("\n"));
     assert(info[$ - 1].canFind("Finished") && !info.any!(l => l.canFind("Failed")), info.join("\n"));
+}
+
+/// Without a live view, the admission line is a status line at most once a
+/// period, and only while a task waits (CIC28).
+@("task.reporter_status.StatusTranscript.admissionNowAndThen")
+@system unittest
+{
+    import core.time : seconds;
+    import sparkles.build_primitives.task.action : InertAction, TaskAction;
+    import sparkles.build_primitives.task.testing : graphOf;
+
+    enum id = "compile:sparkles.base:library:ldc:4a0065aaaaaa";
+    auto g = new TaskGraph;
+    *g = graphOf([TaskNode(taskId(id.split(":")).value, TaskKind.build, null, PresentationKey(0, id),
+        ResourceClaim(1), TaskAction(InertAction(id)))], null);
+    string[] info;
+    auto transcript = new StatusTranscript(g, StatusOptions(packages: ["base"], width: 100,
+        admissionEvery: 30.seconds), (LogLevel level, const(char)[] verb, Tone tone,
+        scope const(StatusSpan)[] spans) @safe {
+            auto w = appender!string;
+            writeStatusLine(w, StatusLine(verb, tone, spans), false);
+            if (level == LogLevel.info)
+                info ~= w[];
+        });
+    const t0 = MonoTime.zero + 1.seconds;
+    ulong seq;
+    void at(Duration d, WaitReason why)
+    {
+        auto e = TaskEvent(seq++, t0 + d, TaskEventPayload(AdmissionState(ready: 1, running: 1, tokensUsed: 2,
+            capacity: 2, head: TaskIndex(0), headWaits: why)));
+        transcript.onEvent(e);
+    }
+    at(Duration.zero, WaitReason.tokens);
+    at(10.seconds, WaitReason.tokens);
+    at(31.seconds, WaitReason.tokens);
+    at(40.seconds, WaitReason.tokens);
+    at(70.seconds, WaitReason.none);
+    at(75.seconds, WaitReason.memory);
+    assert(info == [
+        "     Testing base with ldc2",
+        "   Admitting tokens 2/2 · 1 running, 1 ready · next waits on tokens: compile base [library]",
+        "   Admitting tokens 2/2 · 1 running, 1 ready · next waits on memory: compile base [library]",
+    ], info.join("\n"));
 }
 
 version (unittest)

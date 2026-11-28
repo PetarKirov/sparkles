@@ -411,6 +411,23 @@ Stages, each measured as it lands:
    waits on the memory budget (45–65 % of the time: test roots' 4 GiB
    defaults) and on the memory-pressure hold (31–53 %).
 
+8. **A run that reports itself** (ci CIC28, CIC29; task-DAG TDO11). The
+   live view's admission line, a `Planned` line before the run, and a summary
+   after it, kept as `summary.json`: phases, executed and reused actions by
+   kind, the critical path, the slowest actions, the admission waits by
+   reason, the disks' change and the memory peak. On pc2-local, a fully warm
+   `ci test --build-only` over one cache, the two binaries alternating, 12
+   runs each: 1.955–2.058 s (median 1.99 s) without it, 1.923–2.014 s
+   (median 1.97 s) with it; an earlier round of 8 each, 1.96–2.07 s against
+   1.98–2.10 s. No change beyond the runs' spread. Its phases on that run:
+   startup 43–67 ms, toolchain 94–103 ms, the kept plan's check 227–233 ms,
+   preparing 119 ms, the run 1.5 s, the store's end 11 ms. A warm run's
+   summary shows what the 1.5 s still holds: no action executes, yet the head
+   waits on memory 79 % of the time and on tokens 19 %, with the tasks
+   charged 35.1 GiB of the 35.2 GiB budget at once (the scope's real peak:
+   283 MiB), because each lookup is admitted with the claim of the action it
+   may run.
+
 Gate:
 
 - Oracle `bgp2`: a second request with nothing changed takes the kept plan,

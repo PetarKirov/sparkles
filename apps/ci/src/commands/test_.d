@@ -16,11 +16,12 @@ import commands.toolchain :
     resolvedCompiler, sanitizeAsanOptions, sanitizeChildEnv, sanitizeCompilerFlags, sanitizePlatformSupported,
     testBinaryRan, testBuildType, withLdcDflags, withTestArgs;
 import sparkles.build_primitives.task.action : EnvEntry;
-import core.time : Duration, msecs;
+import core.time : Duration, MonoTime, msecs;
 import coverage : collectCoverage, PackageCoverage;
 import dub_deps : subPackageDirectories;
 import perf_record : testTaskId;
 import perf_run : RunRecorder;
+import run_report : RunObserver;
 import placements : parseShard;
 import placements_run : chooseShard, loadPlacements, PlacementArgs, placementMatrix;
 import slow_tests :
@@ -273,14 +274,34 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
         recorder = RunRecorder.open(repoRoot, sanitize ? "test --sanitize address" : "test",
             recordedOptions(requested, coverage, cmd.configuration, cmd.buildType,
                 cmd.runnerArguments), where.placement, where.shard);
+    // Finished once: before the summary on a run that gets one (CIC29), else
+    // on the way out.
+    bool recorded;
+    void finishRecord()
+    {
+        if (recorded || cmd.dryRun || buildOnly)
+            return;
+        recorded = true;
+        if (const degradation = recorder.finish())
+            warning(i"$(degradation)");
+    }
     scope (exit)
-        if (!cmd.dryRun && !buildOnly)
-            if (const degradation = recorder.finish())
-                warning(i"$(degradation)");
+        finishRecord();
 
     auto reporting = RunReporting(interlaced: cmd.interlaced, timings: true, dryRun: cmd.dryRun,
         traceAdmission: cmd.traceAdmission,
         ci: CiLog.detect(&systemEnvironment));
+    // CIC29: the run's summary, gathered from its events.
+    import sparkles.build_primitives.task.graph : TaskGraph;
+    import sparkles.build_primitives.task.model : TaskIndex;
+    import task.reporter_status : taskName;
+
+    RunObserver observer;
+    if (!cmd.dryRun)
+        reporting.observer = (const(TaskGraph)* graph) {
+            observer = new RunObserver(graph, (TaskIndex t) @safe => taskName(*graph, t));
+            return cast(Transcript) observer;
+        };
     // CIC19: status lines through the console, and (TDO8) a live view
     // beneath them on a terminal outside CI; or the plain transcript.
     const statusLines = cmd.output != TestOutput.plain;
@@ -296,12 +317,24 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
         const ci = reporting.ci;
         const verb = buildOnly ? "Building" : "Testing";
         const colour = consoleColour();
-        reporting.transcript = (const(TaskGraph)* graph) => cast(Transcript) new StatusTranscript(graph,
-            StatusOptions(verb: verb, packages: names.dup, ci: ci, colour: colour, table: cmd.table,
-            width: terminalSize(StdStream.stderr).width));
-        if (cmd.output != TestOutput.lines && liveViewWanted(cmd.output == TestOutput.live, false,
-                isTerminal() && isTerminal(StdStream.stderr), ci.provider != CiProvider.none))
-            reporting.live = stdoutLiveView(LiveOptions(timeline: cmd.timeline));
+        import core.time : seconds;
+        import task.admission_line : HostFree;
+
+        const live = cmd.output != TestOutput.lines && liveViewWanted(cmd.output == TestOutput.live, false,
+            isTerminal() && isTerminal(StdStream.stderr), ci.provider != CiProvider.none);
+        // CIC28: the admission line, beneath the live view's tally, or now
+        // and then as a status line.
+        auto free = HostFree(hostFreeReader(cache, into));
+        auto status = StatusOptions(verb: verb, packages: names.dup, ci: ci, colour: colour, table: cmd.table,
+            width: terminalSize(StdStream.stderr).width, admissionEvery: live ? Duration.zero : 30.seconds,
+            hostFree: free);
+        reporting.transcript = (const(TaskGraph)* graph) => cast(Transcript) new StatusTranscript(graph, status);
+        if (live)
+        {
+            auto options = LiveOptions(timeline: cmd.timeline);
+            options.hostFree = free;
+            reporting.live = stdoutLiveView(options);
+        }
     }
     // `--host`: each package's default configuration for each host (BGH2),
     // in place of its test root.
@@ -341,11 +374,13 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     auto g = runGraph(repoRoot, null, RunOptions(into: into, cache: cache, runnerCore: true,
         packages: cmd.hosts.length ? null : names.dup, hostApplications: hostApplications,
         legs: legs, coverage: coverage, buildOnly: buildOnly, failFast: failFast, echo: true, jobs: jobs,
-        reporting: reporting, requireCached: cmd.requireCached.dup,
+        reporting: reporting, requireCached: cmd.requireCached.dup, announcePlan: statusLines,
         extraFlags: sanitize ? [sanitizeCompilerFlags] : null,
         runtimeEnvironment: sanitize ? [EnvEntry("ASAN_OPTIONS", sanitizeAsanOptions)] : null,
         reusePlan: true,
         testConfiguration: cmd.configuration, testBuildType: cmd.buildType, testArguments: runnerArguments));
+    // CIC29: what follows the run is its records and its coverage.
+    const ran = MonoTime.currTime;
     if (cmd.dryRun)
         return g.error.length ? failRun(g.error) : ranOk();
     if (g.error.length)
@@ -366,8 +401,10 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
         if (!ok && !failedPackages.canFind(pkg))
             failedPackages ~= pkg;
     }
+    const merging = MonoTime.currTime;
     if (coverage && !buildOnly)
         mergeCoverage(repoRoot, g, failedPackages, subPackages);
+    g.phases.coverage = MonoTime.currTime - merging;
     // What `ci cache verify --rerun` checks (CIC13).
     {
         import graph_driver : LastRun, recordLastRun;
@@ -377,6 +414,9 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
             sanitize ? [EnvEntry("ASAN_OPTIONS", sanitizeAsanOptions)] : null,
             cmd.configuration, cmd.buildType));
     }
+    // CIC29: where the run's time went, what it reused, what held it back.
+    finishRecord();
+    reportRun(g, observer, cache, statusLines, ran);
     // The status lines have said what failed.
     if (g.exitCode != 0 && statusLines)
         return failRun("");
@@ -384,6 +424,121 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
         return failRun(failedPackages.length ? text(failedPackages.length, " test package(s) failed: ",
             failedPackages.join(", ")) : text("the build graph's run failed (exit ", g.exitCode, ")"));
     return ranOk();
+}
+
+// The bytes free to this user on the file system holding `path`, or on its
+// deepest existing ancestor's; `AdmissionView.unknown` when none can be read.
+private ulong freeBytes(string path) @safe
+{
+    import task.admission_line : AdmissionView;
+
+    version (Posix)
+    {
+        import core.sys.posix.sys.statvfs : statvfs, statvfs_t;
+        import std.path : dirName;
+        import std.string : toStringz;
+
+        for (string at = path; at.length; at = at.dirName)
+        {
+            statvfs_t vs;
+            const z = at.toStringz;
+            if ((() @trusted => statvfs(z, &vs))() == 0)
+            {
+                import core.checkedint : mulu;
+
+                bool over;
+                const free = mulu(cast(ulong) vs.f_bavail, cast(ulong) (vs.f_frsize ? vs.f_frsize : vs.f_bsize), over);
+                return over ? ulong.max - 1 : free;
+            }
+            if (at == at.dirName)
+                break;
+        }
+    }
+    return AdmissionView.unknown;
+}
+
+// CIC28: what the admission line reads of the host: the memory available to
+// the run (its bounding cgroup's, CIC23) and the free space of the store's
+// file system. Null where neither can be read.
+private void delegate(out ulong memory, out ulong disk) @safe hostFreeReader(string cache, string into)
+{
+    version (linux)
+    {
+        import run_resources : RunWatch;
+        import run_scope : limitingCgroup;
+
+        // Made at the first read: a run without a line to show reads nothing.
+        RunWatch watch;
+        return (out ulong memory, out ulong disk) @safe {
+            if (watch is null)
+                watch = new RunWatch(cache, cache, into, (() @trusted => limitingCgroup())());
+            memory = watch.available();
+            disk = freeBytes(cache);
+        };
+    }
+    else
+        return null;
+}
+
+/**
+The run's summary (CIC29): the phases `g` timed and the startup and total
+around them, what `observer` gathered of the run's events, its disks and its
+peak memory. Kept as `summary.json` in the run directory and as the cache's
+last summary (`runs/last-summary-<format>.json`), and with `lines` written as
+status lines beneath the run's own.
+*/
+private void reportRun(ref GraphRun g, RunObserver observer, string cache, bool lines, MonoTime ran)
+{
+    import run_report : RunSummary, summaryJson, writeSummaryLines;
+    import sparkles.base.logger : status;
+    import sparkles.base.status_line : plain, StatusSpan, Tone;
+    import std.file : remove, rename;
+    import std.process : thisProcessID;
+
+    // A run whose events did not end, or whose observer was let go, has no
+    // whole summary to give.
+    if (observer is null || !observer.complete)
+        return;
+    const now = MonoTime.currTime;
+    // The driver's counts and times (CIC29): it knows what the events cannot.
+    RunSummary s = observer.summarize(&g.stats);
+    s.exitCode = g.exitCode;
+    s.phases = g.phases;
+    // The records: each leg's, the last run's; the coverage merge between.
+    const after = now - ran;
+    s.phases.records = after > g.phases.coverage ? after - g.phases.coverage : Duration.zero;
+    // Startup was read as planning began; the rest is this process's clock.
+    s.phases.total = g.phases.startup + (now - g.began);
+    s.disks = g.disks.dup;
+    // Read last, so the merge and the records are under it too.
+    {
+        import graph_driver : runMemoryPeak;
+
+        s.memoryMeasuredPeak = runMemoryPeak();
+    }
+    const json = summaryJson(s);
+    // Best effort: a summary that cannot be kept changes no result.
+    try
+    {
+        if (exists(g.into))
+            write(buildPath(g.into, "summary.json"), json);
+        const runs = buildPath(cache, "runs");
+        mkdirRecurse(runs);
+        const last = buildPath(runs, text("last-summary-", RunSummary.format, ".json"));
+        const staging = text(last, ".", thisProcessID);
+        scope (failure)
+            if (exists(staging))
+                remove(staging);
+        write(staging, json);
+        rename(staging, last);
+    }
+    catch (Exception e)
+        warning(i"the run's summary was not kept: $(e.msg)");
+    if (lines)
+        writeSummaryLines(s, (string verb, scope const(char)[] text) @safe {
+            const StatusSpan[1] spans = [plain(text.idup)];
+            status(verb, Tone.info, spans[]);
+        });
 }
 
 /**

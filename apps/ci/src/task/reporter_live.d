@@ -17,7 +17,9 @@ $(OL
         enough, unless turned off: the slowest finished tasks and the
         running ones as bars against the run's elapsed time;)
     $(LI $(B the tally): running, executed, reused from the store, pending
-        and failed, and the elapsed time.)
+        and failed, and the elapsed time;)
+    $(LI $(B the admission line) (CIC28), once the executor has admitted
+        anything: what the running tasks hold and why the next one waits.)
 )
 
 The block is `sparkles:ui` widgets — the tree, the timeline's fill spans —
@@ -53,6 +55,7 @@ import console : drainConsole, holdConsole, releaseConsole;
 import sparkles.build_primitives.task.model;
 import sparkles.build_primitives.task.reporter : writeOutcome;
 import task.reporter_status : rowTime, taskName;
+import task.admission_line : AdmissionView, HostFree, writeAdmissionLine;
 
 /// What the live view shows.
 struct LiveOptions
@@ -67,6 +70,9 @@ struct LiveOptions
     size_t slowest = 5;
     /// Finished tasks shorter than this stay off the timeline.
     Duration shortest = 1.seconds;
+    /// The free memory and disk the admission line shows (CIC28); its
+    /// `read` null leaves them out.
+    HostFree hostFree;
 }
 
 /// The terminal the view is drawn on: its size, re-read every frame, and
@@ -136,6 +142,10 @@ final class LiveReporter : LiveView
                     t.tail = t.tail[$ - options.failureLines .. $];
             },
             (const TaskReused r) { tasks[r.task.value].reused = true; },
+            (const AdmissionState s) {
+                admission = s;
+                admitted = true;
+            },
             (const TaskFinished f) { finished(f, e.at); },
             (_) {},
         );
@@ -179,7 +189,9 @@ final class LiveReporter : LiveView
         const failuresNeed = failures.length
             ? cast(int)(1 + failures.length + tasks[failures[0]].tail.length) : 0;
         const timelineNeed = bars.length ? cast(int) bars.length + 1 : 0;
-        const h = Heights.share(rows - 1, treeNeed, failuresNeed, timelineNeed);
+        // The tally's row, and the admission line's once the executor said
+        // what it admits (CIC28).
+        const h = Heights.share(rows - (admitted ? 2 : 1), treeNeed, failuresNeed, timelineNeed);
 
         if (h.tree > 0)
             parts ~= treeRows(b, full, h.tree);
@@ -193,6 +205,9 @@ final class LiveReporter : LiveView
         const elapsed = b.add(Widget(kind: WidgetKind.text, text: duration(now - runStart), slot: Slot.muted,
             alignX: Alignment.end));
         parts ~= b.add(Widget(kind: WidgetKind.row, gap: 2, width: SizeSpec.grow(), children: [counts, elapsed]));
+        if (admitted)
+            parts ~= b.add(Widget(kind: WidgetKind.text, text: admissionLine(width, now), slot: Slot.muted,
+                width: SizeSpec.grow()));
         return b.finish(b.add(Widget(kind: WidgetKind.column, width: SizeSpec.grow(), children: parts)));
     }
 
@@ -235,6 +250,20 @@ private:
     string[] above;
     bool ended;
     size_t executed, reused, failedCount;
+    AdmissionState admission; // the executor's last (TDO10)
+    bool admitted;
+
+    // What the running tasks hold and what waits, `width` columns wide.
+    string admissionLine(int width, MonoTime now)
+    {
+        import sparkles.base.buffer : Buffer;
+
+        auto v = AdmissionView(admission, admission.head.valid ? taskName(*graph, admission.head) : null);
+        options.hostFree.fill(v, now);
+        Buffer!(char, 512) b;
+        writeAdmissionLine(b, v, width > 0 ? cast(size_t) width : 0);
+        return b[].idup;
+    }
 
     void finished(const TaskFinished f, MonoTime at)
     {
@@ -754,6 +783,35 @@ version (unittest)
     const short_ = h.screen(4);
     assert(short_[0] == "○ test ─ link", short_.join("\n"));
     assert(short_[1].startsWith("└─ ◐ compile-a"), short_.join("\n"));
+}
+
+/// Once the executor says what it admits, the line beneath the tally shows
+/// what the running tasks hold and why the next task waits (CIC28), with the
+/// host's free memory and disk when the view can read them.
+@("task.reporter_live.frame.admissionLine")
+@system unittest
+{
+    import std.algorithm.searching : canFind, startsWith;
+
+    enum ulong gib = 1UL << 30;
+    auto h = Harness.make();
+    LiveOptions o;
+    o.hostFree.read = (out ulong memory, out ulong disk) @safe {
+        memory = 20 * gib;
+        disk = 300 * gib;
+    };
+    h.start(o);
+    h.event(TaskEventPayload(TaskStarted(h.at("compile-a"))));
+    assert(!h.screen().join("\n").canFind("tokens"), "no line before the first admission state");
+    h.event(TaskEventPayload(AdmissionState(ready: 1, running: 1, started: 1, tokensUsed: 4, capacity: 4,
+        memoryUsed: 2 * gib, memoryBudget: 8 * gib, head: h.at("compile-b"), headWaits: WaitReason.tokens)));
+    const lines = h.screen();
+    assert(lines[$ - 2].startsWith("◐ 1 running"), lines.join("\n"));
+    // At 80 columns, the free memory, the counts and the task's name are left out.
+    assert(lines[$ - 1] == "tokens 4/4 · RAM 2.0GiB/8.0GiB · disk 300.0GiB free · waits on tokens", lines[$ - 1]);
+    const wide = h.view.admissionLine(200, h.now);
+    assert(wide == "tokens 4/4 · RAM 2.0GiB/8.0GiB held, 20.0GiB free · disk 300.0GiB free"
+        ~ " · 1 running, 1 ready · next waits on tokens: compile-b", wide);
 }
 
 /// A failure gets a panel entry with its reason and last lines; a reused
