@@ -5,7 +5,9 @@ line for each admission decision the executor reports (`AdmissionState`)
 and each task becoming ready, starting and finishing. With the claims of
 the tasks it starts, the trace says at every moment what the running tasks
 hold of the tokens, the threads and the memory, and what waits first, and
-why.
+why; an `admission` line's `memory` is what the charged tasks hold and the
+effective budget, and its `cap` the cap that budget follows the host under
+(TDM18).
 
 Each line carries `t`, seconds since the run's first event, and `ev`, one
 of `admission`, `ready`, `lookup` (a task that looks up first starts its
@@ -13,7 +15,7 @@ lookup, uncharged, TDM7), `start` (a task is charged its claim) and `finish`:
 
 ---
 {"t":0.012,"ev":"start","task":"a","weight":2,"threads":2,"memory":4,"cold":0,"predicted":1.5}
-{"t":0.012,"ev":"admission","ready":3,"running":2,"started":2,"tokens":[3,4],"threads":[3,8],"memory":[4,10],"head":"b","waits":"tokens","reserved":null}
+{"t":0.012,"ev":"admission","ready":3,"running":2,"started":2,"tokens":[3,4],"threads":[3,8],"memory":[4,10],"cap":10,"head":"b","waits":"tokens","reserved":null}
 {"t":0.020,"ev":"finish","task":"a","outcome":"succeeded","elapsed":0.008}
 ---
 +/
@@ -54,9 +56,9 @@ void writeTraceLine(W)(ref W w, const ref TaskGraph g, const ref TaskEvent e, Mo
     e.payload.match!(
         (const AdmissionState s) {
             w.formattedWrite!(`{"t":%.3f,"ev":"admission","ready":%s,"running":%s,"started":%s,"tokens":[%s,%s],`
-                ~ `"threads":[%s,%s],"memory":[%s,%s],"head":%s,"waits":"%s","reserved":%s}` ~ "\n")(t, s.ready,
+                ~ `"threads":[%s,%s],"memory":[%s,%s],"cap":%s,"head":%s,"waits":"%s","reserved":%s}` ~ "\n")(t, s.ready,
                 s.running, s.started, s.tokensUsed, s.capacity, s.threadsUsed, s.threadBudget, s.memoryUsed,
-                s.memoryBudget, idOf(s.head), text(s.headWaits), idOf(s.reserved));
+                s.memoryBudget, s.memoryCap, idOf(s.head), text(s.headWaits), idOf(s.reserved));
         },
         (const TaskReady r) {
             w.formattedWrite!(`{"t":%.3f,"ev":"ready","task":%s}` ~ "\n")(t, idOf(r.task));

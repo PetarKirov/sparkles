@@ -380,11 +380,20 @@ reports below it: a compile grows for most of its life, and an early sample
 says little of its peak. So a burst of nodes on low defaults does not start
 together, nor fill the budget again once each reports its first resident set.
 A report of no resident set counts for nothing. Without a budget the
-dimension is off. The predictions are the planner's: `ci` records each action's measured peak and
+dimension is off. The run's `memoryBudget` is a cap: each time the executor
+asks the gate (TDM19), the budget it fits charges in becomes the smaller of
+the cap and what the charged nodes use, by the resident sets they last
+reported, plus the gate's `headroom`, what the host has free beyond its
+reserve. Charges a node has not grown into yet are not credited twice: what
+it has not taken is still in the headroom. The budget so rises as soon as
+the gate sees memory freed; when it shrinks below what the charged nodes
+hold, admission stops and nothing that runs is stopped. A claim runs alone by
+the cap, not by the budget of the moment. The predictions are the planner's: `ci` records each action's measured peak and
 predicts from it ([CIC23](../../ci/task-dag/SPEC.md#_5-8-commit-checks)).
 
 **TDM19: The admission gate.** A run **may** have a gate the executor asks
-before it charges a node, which answers open, hold or cancel; a lookup (TDM7)
+before it charges a node, and under a memory budget at every admission pass,
+which answers open, hold or cancel, with a headroom (TDM18); a lookup (TDM7)
 starts under a hold, and "runs" below means charged:
 
 - **Hold, bounded (memory pressure while memory runs short):** no further
@@ -724,7 +733,8 @@ what TDO7 asks of child output on a CI service: masked values, fenced lines.
 `AdmissionState` event after every admission pass whose state differs from
 the last one it emitted: the ready and running counts, how many nodes the pass
 started, what the running nodes hold of the tokens, the threads and the
-memory against the capacity and the budgets, the first ready node in
+memory against the capacity and the budgets (the memory budget of the moment
+and its cap, TDM18), the first ready node in
 admission order that waited for its claim, a lookup never one, and why
 (`WaitReason`: tokens, threads,
 memory, a claim above the budget, a key or a conflicting writer, the gate),

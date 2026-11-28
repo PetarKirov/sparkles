@@ -155,8 +155,8 @@ struct MemoryPeaks
 }
 
 /**
-The memory budget (CIC23): `limit` (the memory limit of the cgroup that bounds
-the run, or, unconfined, the memory available at the start) less `ci`'s
+The memory budget's cap (CIC23): `limit` (the memory limit of the cgroup that bounds
+the run, or, unconfined, 85 % of the host's memory) less `ci`'s
 reserve, the larger of its resident set at the start and 2 GiB — what it grows
 to over a run of every package — never more than half of `limit`. Zero
 without a limit.
@@ -220,9 +220,23 @@ to the run: a cancel under a floor, an unbounded hold under a reserve, a
 bounded hold over 10 % pressure while less than `margin` is available, else
 open; under half the margin, a bounded hold whatever the pressure. Pressure
 with memory to spare is reclaim, not a shortage, and holds nothing.
+
+Whatever it answers, its headroom is what is available beyond the margin
+(TDM18): the budget follows the host down to the margin, so a node is
+admitted only while the margin stays free, the pressure hold covers only what
+the running nodes grow into past it, and the hold under half the margin only
+what they grow into past that. Without a margin (no budget) it bounds nothing.
 */
 AdmissionGate decideGate(const DiskState[] disks, double pressure, ulong available = 0,
     ulong margin = ulong.max) @safe pure
+{
+    auto g = decideGateKind(disks, pressure, available, margin);
+    if (margin != ulong.max)
+        g.headroom = available > margin ? available - margin : 0;
+    return g;
+}
+
+private AdmissionGate decideGateKind(const DiskState[] disks, double pressure, ulong available, ulong margin) @safe pure
 {
     import std.conv : text;
 
@@ -272,6 +286,11 @@ AdmissionGate decideGate(const DiskState[] disks, double pressure, ulong availab
     assert(diskReserve(gib) == gib / 10 && diskFloor(gib) == gib / 20);
     assert(decideGate([DiskState("/tmp", gib, 200 * mib)], 0).kind == AdmissionGate.Kind.open);
     assert(decideGate([DiskState("/tmp", gib, 40 * mib)], 0).message.canFind("40 MiB free"));
+    // TDM18: the headroom is what is available past the margin, whatever
+    // the answer; none without a margin.
+    assert(decideGate([roomy], 0, 10 * gib, 4 * gib).headroom == 6 * gib);
+    assert(decideGate([roomy], 0, 3 * gib, 4 * gib).headroom == 0, "under the margin, nothing more fits");
+    assert(decideGate([roomy], 0, 10 * gib).headroom == ulong.max, "no budget, no bound");
 }
 
 /// How far to evict the store's results to restore a reserve: the bytes to
@@ -1262,23 +1281,25 @@ private bool statPath(string path, out ulong device, out ulong size, out ulong f
     return true;
 }
 
-/// The memory limit a run's budget starts from, and where it was read.
+/// The memory limit a run's budget is capped by, and where it was read.
 struct MemoryLimit
 {
     ulong bytes;   /// 0 when none could be read
-    /// The bounding cgroup whose `memory.max` it is; empty for the memory
-    /// available at the start.
+    /// The bounding cgroup whose `memory.max` it is; empty for 85 % of the
+    /// host's memory.
     string cgroup;
 }
 
 /**
-The memory limit the run's budget starts from (CIC23): the `memory.max` of the
-cgroup `limitCgroup` that bounds the run, else the memory available now.
+The memory limit that caps the run's budget (CIC23): the `memory.max` of the
+cgroup `limitCgroup` that bounds the run, else 85 % of the host's memory, as a
+scope's default limit is. Computed once; what the host has free bounds the
+budget below it as the run goes (`AdmissionGate.headroom`).
 */
 MemoryLimit memoryLimitOf(string limitCgroup) @safe
 {
     import std.file : readText;
-    import sparkles.base.hw_caps : hwAvailableMemoryBytes;
+    import sparkles.base.hw_caps : hwMemoryBytes;
 
     if (limitCgroup.length)
         try
@@ -1289,43 +1310,39 @@ MemoryLimit memoryLimitOf(string limitCgroup) @safe
         catch (Exception)
         {
         }
-    return MemoryLimit((() @trusted => hwAvailableMemoryBytes())());
+    return MemoryLimit(hostShare((() @trusted => hwMemoryBytes())()));
 }
 
-/**
-The limit a run's budget comes from on a host it shares (CIC23): its bounding
-cgroup's, but no more than the memory `available` at the start, which other
-work on the host may already hold.
-*/
-MemoryLimit sharedLimit(MemoryLimit limit, ulong available) @safe pure nothrow @nogc
-    => limit.cgroup.length && available && available < limit.bytes ? MemoryLimit(available) : limit;
+/// 85 % of a host's `total` memory: an unconfined run's cap (CIC23).
+ulong hostShare(ulong total) @safe pure nothrow @nogc => total / 20 * 17;
 
 ///
-@("run_resources.sharedLimit")
+@("run_resources.hostShare")
 @safe pure nothrow @nogc unittest
 {
-    assert(sharedLimit(MemoryLimit(24 * gib, "/s.scope"), 18 * gib) == MemoryLimit(18 * gib), "others hold 6 GiB");
-    assert(sharedLimit(MemoryLimit(24 * gib, "/s.scope"), 40 * gib).cgroup == "/s.scope", "the limit binds");
-    assert(sharedLimit(MemoryLimit(7 * gib), 5 * gib) == MemoryLimit(7 * gib), "no cgroup: already the available");
+    assert(hostShare(20 * gib) == 17 * gib);
+    assert(hostShare(0) == 0, "unknown memory, no cap");
 }
 
-/// The log line of a run's memory budget `budget`, from `limit`.
-string budgetText(ulong budget, MemoryLimit limit) @safe pure
-    => !limit.bytes ? "memory budget: none, the available memory unknown"
-    : limit.cgroup.length ? "memory budget: " ~ sizeText(budget) ~ ", from the memory.max of " ~ limit.cgroup
-        ~ ", " ~ sizeText(limit.bytes)
-    : "memory budget: " ~ sizeText(budget) ~ ", from the memory available at the start, " ~ sizeText(limit.bytes);
+/// The log line of a run's memory budget, capped at `cap` from `limit`.
+string budgetText(ulong cap, MemoryLimit limit) @safe pure
+    => !limit.bytes ? "memory budget: none, the host's memory unknown"
+    : "memory budget: at most " ~ sizeText(cap) ~ (limit.cgroup.length
+        ? ", from the memory.max of " ~ limit.cgroup ~ ", " ~ sizeText(limit.bytes)
+        : ", from 85 % of the host's memory, " ~ sizeText(limit.bytes))
+        ~ "; less while the host has less free";
 
-/// The budget names where it came from: a cgroup's limit, the memory
-/// available, or nothing; never "unknown total memory" for a run that has one.
+/// The budget names its cap and where it came from: a cgroup's limit, the
+/// host's memory, or nothing.
 @("run_resources.budgetText")
 @safe pure unittest
 {
     assert(budgetText(17 * gib, MemoryLimit(20 * gib, "/user.slice/sparkles-ci-1-2.scope"))
-        == "memory budget: 17.0 GiB, from the memory.max of /user.slice/sparkles-ci-1-2.scope, 20.0 GiB");
+        == "memory budget: at most 17.0 GiB, from the memory.max of /user.slice/sparkles-ci-1-2.scope, 20.0 GiB; "
+        ~ "less while the host has less free");
     assert(budgetText(5 * gib, MemoryLimit(7 * gib))
-        == "memory budget: 5.0 GiB, from the memory available at the start, 7.0 GiB");
-    assert(budgetText(0, MemoryLimit(0)) == "memory budget: none, the available memory unknown");
+        == "memory budget: at most 5.0 GiB, from 85 % of the host's memory, 7.0 GiB; less while the host has less free");
+    assert(budgetText(0, MemoryLimit(0)) == "memory budget: none, the host's memory unknown");
 }
 
 /// This process's resident set, in bytes.
@@ -1504,28 +1521,24 @@ ulong coldCharge(string taskId) @safe pure nothrow
 }
 
 /**
-The resources of a run watched by `watch` (CIC23): its budget from the cgroup
-that bounds it (`limitCgroup`, or the memory available), a gate over `watch`,
-and, when its actions are accounted, limits at twice each prediction, never
-above what the cgroup allows less the reserve, however little other work left
-available at the start. `budgetLine` says the budget and where it came from.
+The resources of a run watched by `watch` (CIC23): its budget's cap from the
+cgroup that bounds it (`limitCgroup`, or 85 % of the host's memory), less
+`ci`'s reserve; a gate over `watch`, whose headroom bounds the budget below the
+cap as the host's free memory goes and comes (TDM18); and, when its actions
+are accounted, limits at twice each prediction, never above the cap, however
+little the host has free. `budgetLine` says the cap and where it came from.
 */
 RunResources resourcesFor(RunWatch watch, string limitCgroup, bool accounted, out string budgetLine) @safe
 {
-    import sparkles.base.hw_caps : hwAvailableMemoryBytes;
-
     RunResources r;
-    const own = memoryLimitOf(limitCgroup);
-    const limit = sharedLimit(own, (() @trusted => hwAvailableMemoryBytes())());
-    const resident = residentBytes();
-    r.memoryBudget = memoryBudget(limit.bytes, resident);
+    const limit = memoryLimitOf(limitCgroup);
+    r.memoryBudget = memoryBudget(limit.bytes, residentBytes());
     budgetLine = budgetText(r.memoryBudget, limit);
     r.gate = &watch.gate;
     watch.holdMargin = holdMarginOf(r.memoryBudget);
     r.memoryLimitFactor = accounted ? 2 : 0;
-    // A limit is bounded by the cgroup's own, not by what other work held at
-    // the start: an action too large for the shared budget runs alone
-    // (TDM18), and is killed only past what the cgroup allows.
-    r.memoryLimitCeiling = memoryBudget(own.bytes, resident);
+    // An action too large for what the host has free runs alone (TDM18),
+    // and is killed only past the cap.
+    r.memoryLimitCeiling = r.memoryBudget;
     return r;
 }

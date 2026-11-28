@@ -167,6 +167,11 @@ struct AdmissionGate
 
     Kind kind; ///
     string message; /// why, for a hold or a cancel
+    /// TDM18: what the run may take beyond what its charged nodes hold: the
+    /// memory free on the host or in the bounding cgroup, less a reserve.
+    /// The effective budget is the smaller of the cap and what they hold
+    /// plus this; `ulong.max` bounds nothing.
+    ulong headroom = ulong.max;
 }
 
 /// Executor settings.
@@ -316,6 +321,7 @@ struct TaskExecutor(X, C, D, S)
         memoryHeld = new ulong[n];
         phase = new Phase[n];
         chargedAt = new MonoTime[n];
+        rssNow = new ulong[n];
         order = admissionOrder(*graph);
     }
 
@@ -340,6 +346,7 @@ struct TaskExecutor(X, C, D, S)
     {
         emit(TaskEventPayload(GraphPlanned(graph.nodes.length, graph.edges.length, options.capacity)));
         free = options.capacity;
+        effectiveBudget = options.memoryBudget;
         lastFinish = clock.now();
 
         auto scoped = withScope!((ref sc) {
@@ -648,7 +655,7 @@ private:
     // TDM18: whether `memory` fits beside `inUse`; a budget the running
     // tasks' resident sets overdraw fits nothing, a zero claim included.
     bool memoryFits(ulong memory, ulong inUse) const @safe pure nothrow @nogc
-        => !options.memoryBudget || inUse <= options.memoryBudget && memory <= options.memoryBudget - inUse;
+        => !options.memoryBudget || inUse <= effectiveBudget && memory <= effectiveBudget - inUse;
 
     // A task's predicted duration, a second without a prediction (TDM8).
     static Duration predictedCost(const ref TaskNode node) @safe pure nothrow @nogc
@@ -764,6 +771,32 @@ private:
 
     AdmissionGate gate;
     bool gateAsked;
+    // TDM18: the budget admission fits memory in: the cap
+    // (`ExecutorOptions.memoryBudget`), or less while the gate's headroom
+    // says the host has less to spare. Lowering it stops admission; it
+    // never stops a running node.
+    ulong effectiveBudget;
+    ulong[] rssNow;  // TDM18: per charged task, the resident set it last reported
+    ulong rssInUse;  // their sum
+
+    // TDM19: asks the gate, and follows its headroom (TDM18): the budget is
+    // what the charged nodes use now, by the resident sets they last
+    // reported, plus the headroom, at most the cap. Their charges beyond
+    // what they use are not credited twice: what they have not taken yet is
+    // still in the headroom, and admission fits charges in this budget.
+    void askGate()
+    {
+        gate = options.gate();
+        gateAsked = true;
+        // An open gate ends a hold, whichever pass sees it.
+        if (gate.kind == AdmissionGate.Kind.open)
+            holding = false;
+        if (!options.memoryBudget)
+            return;
+        const h = gate.headroom;
+        const bound = h == ulong.max || h > ulong.max - rssInUse ? ulong.max : rssInUse + h;
+        effectiveBudget = bound < options.memoryBudget ? bound : options.memoryBudget;
+    }
 
     // Starts ready tasks in admission order (TDM8): by the longest chain
     // to the end of the graph, then presentation order, backfilling past a
@@ -805,8 +838,7 @@ private:
             // hit writes to the store's file system.
             if (options.gate !is null && !cancelling && !gateAsked)
             {
-                gate = options.gate();
-                gateAsked = true;
+                askGate();
                 if (gate.kind == AdmissionGate.Kind.cancel)
                     gateCancel(gate.message);
             }
@@ -838,12 +870,13 @@ private:
     void admitCharges(scope void delegate(TaskIndex) spawn)
     {
         // TDM19: while nodes run the gate is asked each pass, ready node or
-        // not, so a file system under its floor cancels a run whose ready
+        // not (under a memory budget, each pass: its headroom bounds what
+        // fits, TDM18),
+        // so a file system under its floor cancels a run whose ready
         // nodes all wait on tokens.
-        if (options.gate !is null && !cancelling && running > 0)
+        if (options.gate !is null && !cancelling && (running > 0 || options.memoryBudget))
         {
-            gate = options.gate();
-            gateAsked = true;
+            askGate();
             if (gate.kind == AdmissionGate.Kind.cancel)
                 gateCancel(gate.message);
         }
@@ -945,7 +978,8 @@ private:
         foreach (j, s; state)
             ready += s == TaskState.ready || phase[j] == Phase.awaiting;
         const s = AdmissionState(ready, cast(uint) executing, startedInPass, options.capacity - free, options.capacity,
-            threadsInUse, options.threadBudget, memoryInUse, options.memoryBudget, head, headWaits, reservedTask);
+            threadsInUse, options.threadBudget, memoryInUse, effectiveBudget, head, headWaits, reservedTask,
+            options.memoryBudget);
         // A pass that started nothing reports a change of state only.
         AdmissionState unchanged = s;
         unchanged.started = lastReported.started;
@@ -1036,8 +1070,7 @@ private:
         {
             if (!gateAsked)
             {
-                gate = options.gate();
-                gateAsked = true;
+                askGate();
             }
             final switch (gate.kind)
             {
@@ -1220,6 +1253,11 @@ private:
         // compile grows for most of its life, and an early sample says
         // little of its peak.
         const used = rss < options.memoryBudget ? rss : options.memoryBudget;
+        if (rss && state[t.value] == TaskState.running && phase[t.value] == Phase.charged)
+        {
+            rssInUse = rssInUse - rssNow[t.value] + used;
+            rssNow[t.value] = used;
+        }
         if (state[t.value] == TaskState.running && phase[t.value] == Phase.charged && used > memoryHeld[t.value])
         {
             memoryInUse += used - memoryHeld[t.value];
@@ -1253,7 +1291,7 @@ private:
             // shutdown of the scheduler — has no cause to control the exit
             // status (SPEC §3.4, TDC3), so the command would pass over work that
             // never finished: it is the action's failure.
-            else if (kindOf(outcome) == OutcomeKind.cancelled && !interrupted[i] && !cancelling
+            else if (kindOf(outcome) == OutcomeKind.cancelled && !interrupted[i] && !cancelling && !externalRequested
                 && !interruptRequested(*exec.currentContext()))
                 outcome = TaskOutcome(Failed(FailureReason.contract));
             const claim = (*graph)[c.task].resources;
@@ -1271,6 +1309,8 @@ private:
                     threadsInUse -= claim.admittedThreads(options.threadBudget);
                 memoryInUse -= memoryHeld[i];
                 memoryHeld[i] = 0;
+                rssInUse -= rssNow[i];
+                rssNow[i] = 0;
                 if (options.memoryBudget && chargeOf(claim) > options.memoryBudget)
                     aloneRunning = false;
                 --executing;
@@ -1687,6 +1727,82 @@ unittest
     assert(run.result.exitCode == 1);
     assert(run.outcomeOf(g, "w") == "cancelled");
     assert("w" !in run.chargedAt && run.startOrder == ["f"]);
+}
+
+/// TDM18: the budget follows the host's memory under its cap. While the
+/// gate's headroom is small, nodes wait; once memory frees up, the budget
+/// rises at the gate's next sample and they start beside the running one.
+@("build_primitives.task.executor.admission.budgetRisesAsMemoryFrees")
+@system
+unittest
+{
+    // Four nodes of 4 under a cap of 10. The host has 4 to spare until
+    // 10 ms, then plenty.
+    auto nodes = [tnode("a"), tnode("b"), tnode("c"), tnode("d")];
+    foreach (ref n; nodes)
+        n.resources.memoryBytes = 4;
+    const g = graphOf(nodes, null);
+    Script[string] scripts;
+    foreach (n; ["a", "b", "c", "d"])
+        scripts[n] = Script(20.msecs);
+    AdmissionGate freeing()
+    {
+        AdmissionGate gate;
+        gate.headroom = fakeClock.now() - MonoTime.zero < 10.msecs ? 4 : 100;
+        return gate;
+    }
+    auto run = runFake(g, scripts, ExecutorOptions(capacity: 8, memoryBudget: 10, gate: &freeing,
+        holdBound: 4.msecs));
+    assert(run.result.exitCode == 0);
+    assert(run.startedAt["a"] == MonoTime.zero);
+    const b = run.startedAt["b"] - MonoTime.zero;
+    assert(b >= 10.msecs && b < 12.msecs, "b starts at the first sample after memory frees, before a ends");
+    assert(run.startedAt["c"] - MonoTime.zero >= 20.msecs, "the cap still bounds: two of 4 fit 10");
+    // With no memory freed, b waits for a.
+    AdmissionGate tight()
+    {
+        AdmissionGate gate;
+        gate.headroom = 4;
+        return gate;
+    }
+    auto held = runFake(g, scripts, ExecutorOptions(capacity: 8, memoryBudget: 10, gate: &tight,
+        holdBound: 4.msecs));
+    assert(held.startedAt["b"] - MonoTime.zero == 20.msecs);
+    // The trace says both: the effective budget, then the cap.
+    bool both;
+    foreach (ref e; run.events)
+        e.payload.match!((AdmissionState s) { both |= s.memoryBudget == 4 && s.memoryCap == 10; }, (_) {});
+    assert(both, "an admission event carries the effective budget beside the cap");
+}
+
+/// TDM18: a budget that shrinks below what the running nodes hold stops
+/// admission and nothing else: they run to their end, and the next node
+/// waits for them.
+@("build_primitives.task.executor.admission.shrinkingBudgetRevokesNothing")
+@system
+unittest
+{
+    // `a` and `b` hold 4 each and use 3; `c` becomes ready at 6 ms, when
+    // `s` ends. Plenty to spare at the start, none from 5 ms: the budget is
+    // then what `a` and `b` use, 6, under the 8 they hold.
+    auto nodes = [tnode("a"), tnode("b"), tnode("c"), tnode("s")];
+    foreach (ref n; nodes[0 .. 3])
+        n.resources.memoryBytes = 4;
+    const g = graphOf(nodes, [tedge("s", "c")]);
+    auto scripts = ["a": Script(20.msecs, rss: 3), "b": Script(20.msecs, rss: 3), "c": Script(5.msecs),
+        "s": Script(6.msecs)];
+    AdmissionGate shrinking()
+    {
+        AdmissionGate gate;
+        gate.headroom = fakeClock.now() - MonoTime.zero < 5.msecs ? 100 : 0;
+        return gate;
+    }
+    auto run = runFake(g, scripts, ExecutorOptions(capacity: 8, memoryBudget: 20, gate: &shrinking,
+        holdBound: 4.msecs));
+    assert(run.result.exitCode == 0);
+    assert(run.outcomeOf(g, "a") == "succeeded" && run.outcomeOf(g, "b") == "succeeded", "nothing is stopped");
+    assert(run.finishedAt["a"] - MonoTime.zero == 20.msecs && run.finishedAt["b"] - MonoTime.zero == 20.msecs);
+    assert(run.startedAt["c"] - MonoTime.zero == 20.msecs, "c waits for them, not for its 6 ms");
 }
 
 /// TDM18: a running task that reports a resident set above its prediction

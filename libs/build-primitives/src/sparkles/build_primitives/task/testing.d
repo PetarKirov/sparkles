@@ -189,6 +189,10 @@ struct Run
 size_t countOf(alias pred)(const(TaskEvent)[] events)
     => events.filter!(e => e.payload.match!(pred, _ => false)).array.length;
 
+/// The virtual clock of the run `runFake` is running on this thread, for a
+/// gate that answers by the time; null outside one.
+Clock* fakeClock;
+
 // `cancelAt`: when set, an outside fiber calls `cancel(cancelCause)` at
 // that virtual time.
 Run runFake(const ref TaskGraph g, Script[string] scripts, ExecutorOptions options,
@@ -196,6 +200,9 @@ Run runFake(const ref TaskGraph g, Script[string] scripts, ExecutorOptions optio
 {
     TestSched sched;
     auto clock = Clock(sched.waker());
+    fakeClock = &clock;
+    scope (exit)
+        fakeClock = null;
     auto driver = FakeDriver(&clock, scripts);
     Channel!(TaskEvent, 4) sink; // small: the executor parks on backpressure
     Run run;
