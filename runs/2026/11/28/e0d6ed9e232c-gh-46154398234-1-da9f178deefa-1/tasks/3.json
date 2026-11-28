@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:nix-eval:sanitize:parallel","series":"73577139b213e837621f152d2a270a05850b807fc8e097b24034b4455eae39a6","outcome":"passed","start":1451466530600,"end":1452054737300,"metrics":{"task.wall":588206700}}]}
