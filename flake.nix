@@ -132,6 +132,14 @@
       url = "github:emilk/egui/90431d979ab1faae2de6d9f736e9d33ca0d31956";
       flake = false;
     };
+    # Taffy's grid fixtures and Chrome-generated goldens, which the CSS Grid
+    # oracle harness lays out and compares
+    # (docs/research/ui-layout/experiments/css-grid-oracle/). Read only by the
+    # `ui-research` shell, like the three above.
+    taffy-src = {
+      url = "github:DioxusLabs/taffy/497de49c200daee81a18ce627bec98d5340ae57a";
+      flake = false;
+    };
     # Must stay in lockstep with nix/dub-lock.json's `dmd` entry (the frontend
     # the dmdserver-dub pin compiles against).
     dmd-src = {

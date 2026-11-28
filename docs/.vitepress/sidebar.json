@@ -7237,6 +7237,10 @@
                 "link": "/research/ui-layout/css-grid"
               },
               {
+                "text": "CSS Grid Oracle",
+                "link": "/research/ui-layout/css-grid-oracle"
+              },
+              {
                 "text": "CSS Normal Flow",
                 "link": "/research/ui-layout/css-normal-flow"
               }

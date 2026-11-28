@@ -102,8 +102,10 @@ export default withMermaid(
       // The research experiments: probes, dub packages and their READMEs, kept as
       // evidence beside the study and excluded from the site (docs-config.json).
       /\/research\/[^/]+\/experiments\//,
-      // ... and the study's relative links into it (`./experiments/…/README`).
+      // ... and the relative links into them, from the study itself
+      // (`./experiments/…/README`) or from a sibling tree (`../<tree>/experiments/…`).
       /^\.\/experiments\//,
+      /^(\.\/)?\.\.\/[^/]+\/experiments\//,
       // The twoslash showcase is a static gallery generated into docs/public/ at
       // build time (docs/scripts/build-twoslash-showcase.sh), not a markdown page.
       /\/apps\/hue\/twoslash\//,
