@@ -348,7 +348,9 @@ enum Sanitizer
     ~ "runs them (by default every package the root dub.sdl declares), with coverage. One package takes what "
     ~ "dub test takes: ci test :base -c unittest-portable -- -i sync. --special-modes runs the test runner's "
     ~ "extracted modes, --sanitize runs the tests under a sanitizer, and --slow runs the @slow tests; "
-    ~ "--build-only builds what any of them would run, and runs nothing.",
+    ~ "--build-only builds what any of them would run, and runs nothing. A run says what it planned, "
+    ~ "shows what it admits as it runs, and ends with a summary of its phases, what it reused, its "
+    ~ "bottlenecks, its disk and its memory, kept as summary.json in its run directory.",
 ))
 struct TestCommand
 {

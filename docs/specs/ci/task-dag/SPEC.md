@@ -155,8 +155,9 @@ with the reason and the last lines of the newest; the slowest finished tasks
 and the running ones as a timeline against a round axis that only grows (10s,
 20s, 30s, 1m, 2m … `roundAxis`), so a running bar grows to the right, in the
 rows left, when the terminal is at least 50 columns wide, unless
-`--no-timeline`; and a tally of running,
-executed, reused, pending and failed tasks with the elapsed time. Every
+`--no-timeline`; a tally of running,
+executed, reused, pending and failed tasks with the elapsed time; and beneath
+it, once the executor has admitted anything, the admission line (CIC28). Every
 duration it shows — a running task's, a bar's, the elapsed time — **must** be
 written and placed as the status lines write theirs: one decimal, ending at
 the terminal's right edge. It is drawn
@@ -192,13 +193,86 @@ failure's lines spanning the columns beneath its row. By default the console
   `LogLevel.warning`, fenced for the CI service at that level;
 - a summary: the packages, the time, how many results were reused and how
   many tasks ran; then each package's coverage, past six packages the total
-  and the three lowest.
+  and the three lowest;
+- the run's summary (CIC29): what it planned before it runs, and at its end
+  its phases, what it reused, its bottlenecks, its disks and its memory.
 
 What explains a run but asks nothing of anyone — each result reused from the
 store, the fallback variants a run did not need, archives and generated
 modules, tasks blocked behind a failure, the host and the run directory —
 **must** be reported at `LogLevel.trace`, shown by `--log-level trace`. A
 failed run says so in its lines and writes no further error message.
+
+**CIC28: The admission line.** While `ci test` runs, the live view (CIC18)
+**must** draw beneath its tally one line of what the executor admits (task-DAG
+TDO10): the tokens, the threads and the memory the running tasks are charged
+(task-DAG TDM18) against the capacity and the budgets, the memory available
+to the run (CIC23) and the free space of the store's file system, the running
+and ready counts, and, when a ready task waits, why (`WaitReason`) and which
+task, named as the status lines name it. The line **must** fit the terminal's
+width in cells (a wide character takes two), or with `--table boxed` the cell
+its row spans: too wide, it drops the task's name, then the free memory and
+the counts, then shortens its words, and is cut only when nothing else fits,
+never inside a character. It is redrawn with the view, and the free memory
+and disk are read at most once a second, the disk by one `statvfs` of the
+store's directory. Without a live view (a CI service, `--output lines`), the
+same line **must** be an `Admitting` status line, written when an admission
+state arrives at least 30 seconds after the last one written and a task
+waits, so a long run's log gains at most two lines a minute.
+
+```text
+tokens 12/32 · threads 20/64 · RAM 14.2GiB/49.5GiB held, 31.0GiB free · disk 210.3GiB free · 8 running, 5 ready · next waits on memory: compile ui [library]
+```
+
+**CIC29: The run's summary.** A `ci test` run of the ordinary or the
+sanitized tests, or of what they build (`--build-only`), unless `--output
+plain` or `--dry-run`, **must** say what it is about to do and, at its end,
+what it did. (`--slow`, `--special-modes` and `--watch` run graphs of their
+own and report neither.)
+
+- Once planning ends and before any task runs, a `Planned` line: the actions
+  planned, together and by kind (compile, archive, link, generate, test,
+  other), and whether the plan was the one kept for the request (BGP2).
+  Whether an action is reused is known only as it runs, when its key is
+  derived from its inputs, so the line counts no hits.
+- After the run, its coverage merge and its records, beneath the run's own
+  lines:
+  - `Phases`: the time of each phase, one after another — startup (from the
+    process's start, a re-execution into its scope (CIC22) included, read as
+    planning begins), the toolchain's identification, planning or the kept
+    plan's check (named `fresh` or `reused`), preparing the run, the run (the
+    executor's setup included), the store's work after it (peaks, timings,
+    eviction), the coverage merge and the run's records — what they leave of
+    the total, and the total, from the process's start to the summary;
+  - `Actions`: for each kind, how many ran (and failed, or fell back to the
+    plain retry, CIC7), how many were reused, how many were not needed (a
+    fallback whose attempt succeeded), and how many did none of these;
+  - `Busy`: for each kind, the wall time any of its actions ran, and the time
+    they ran for together;
+  - `Critical`: the longest chain through the graph, each task weighing the
+    time its action ran, as the driver timed it (a reused one nothing), and its longest four tasks
+    in the chain's order; left out when nothing executed;
+  - `Slowest`: the five slowest actions that ran;
+  - `Waited`: how long the first ready task waited, of the time the executor
+    admitted, and the share of each reason, from its admission states;
+  - `Disk`: each watched file system's free space at the start and after the
+    store's eviction, and the change (CIC23);
+  - `Memory`: the run scope's measured peak (its `memory.peak`, CIC22), the
+    most the running tasks were charged at an admission pass (task-DAG TDM18:
+    each its prediction, or its sampled peak when larger), and the budget.
+
+The summary **must** be gathered from the run's events by an observer
+(task-DAG TDO11) and the phases' clocks, reading nothing else while the run
+goes, so a warm run is not measurably slower for it. Its executed and reused
+counts **must** be the driver's (`RunStats`), which knows what the events
+cannot: an action that failed before its process started ran nothing, and a
+result its digest record served (BGS5) may be made later all the same. It
+**must** be kept as JSON (`format` 1; durations in seconds, sizes in bytes, a
+value not measured `null`, with the run's exit code) in the run directory as
+`summary.json` and beneath the cache home as
+`sparkles/runs/last-summary-1.json`, for `ci stats` or a CI step to read,
+under `--output plain` too, which writes no lines of it. A run whose events
+did not end keeps no summary.
 
 **CIC2: One-node graphs.** A command that is a single check, such as
 `ci check sidebar`, **must** plan a one-node graph. It runs through the

@@ -14,7 +14,7 @@ the sources `--fetch-sources` fetched (BGR4).
 module graph_driver;
 
 
-import core.time : Duration, days, hours, minutes, seconds;
+import core.time : Duration, MonoTime, days, hours, minutes, seconds;
 import std.algorithm : any, canFind, endsWith, filter, map, sort, startsWith, uniq;
 import std.array : array, join, replace, split;
 import std.conv : octal, text, to;
@@ -48,6 +48,7 @@ import sparkles.base.vfs.types : Rights;
 import sparkles.event_horizon.sched : Sched;
 import sparkles.event_horizon.sys : BlockingVfs;
 import plan_reuse : PlanClock, RequestArtifact;
+import run_report : DiskChange, Phases;
 import sparkles.build_primitives.workspace.discovery : ReadKind, ReadSet, readWorkspaceAt;
 import sparkles.build_primitives.workspace.package_graph : RecipeRole, buildPackageGraph;
 import sparkles.unittest_layout.lint : checkLayout;
@@ -1108,6 +1109,8 @@ struct PackageRequest
 /// What a run asks for, beyond its package.
 struct RunOptions
 {
+    /// CIC29: say, before the run, how many actions it planned, by kind.
+    bool announcePlan;
     string into;   /// the run directory, absolute; made when missing
     string cache;  /// the cache directory holding the store; empty runs without one
     bool check;    /// BGS9's determinism check
@@ -1201,6 +1204,12 @@ struct GraphRun
     string log;          /// the reporter's lines
     string dubCalls;     /// what tests passed to `dub` (BGX1); empty when none ran it
     bool planReused;     /// BGP2: the plan was the one kept for its request, not made
+    /// CIC29: when planning began, and how long each step from it to the
+    /// run's end took; the caller adds the steps before and after.
+    MonoTime began;
+    Phases phases;       /// ditto
+    /// CIC29: each watched file system's free space at the start and the end.
+    DiskChange[] disks;
 }
 
 // ── BGP2: a plan kept while nothing it read changes ────────────────────────
@@ -1637,6 +1646,14 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     import sparkles.build_graph.execute : executionNodes;
 
     GraphRun g;
+    {
+        import run_report : processAge;
+
+        // CIC29: read once, here, so no later suspend is charged to it; the
+        // phases after it are timed from the next instant.
+        g.phases.startup = processAge();
+    }
+    g.began = MonoTime.currTime;
     Tools tools;
     if (const why = pathTools(tools, g.toolchain))
         return PreparedRun(GraphRun(why));
@@ -1659,6 +1676,9 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         tools.testArguments[pkg] = more.dup;
     if (const why = hostTools(tools, o.hostApplications.keys))
         return PreparedRun(GraphRun(why));
+    // CIC29: the toolchain identified, planning begins.
+    const toolsAt = MonoTime.currTime;
+    g.phases.toolchain = toolsAt - g.began;
     // A dry run writes nothing (CIC1): no run directory, no dub trap, no plan.
     const dry = o.reporting.dryRun || o.explain;
     // BGP2: the plan kept for this request, when nothing it read changed.
@@ -1683,6 +1703,8 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
             keepPlan(o.cache, request, g.plan, clock);
     }
     g.planReused = reused;
+    g.phases.planReused = reused;
+    g.phases.planning = MonoTime.currTime - toolsAt;
     if (g.plan.error.length)
         return PreparedRun(GraphRun(g.plan.error));
     if (o.planOnly)
@@ -1892,6 +1914,9 @@ GraphRun runGraph(string root, string only, RunOptions o)
     auto p = prepareGraph(root, only, o);
     if (p.run.error.length || o.planOnly)
         return p.run;
+    // CIC29: what the run is about to do, before it does it.
+    if (o.announcePlan && !p.dry)
+        announcePlanned(p);
     static struct Tee
     {
         typeof(appender!string())* log;
@@ -1930,6 +1955,8 @@ GraphRun runGraph(string root, string only, RunOptions o)
             o.reporting.resources = resourcesFor(watch, bounding, actionsAccounted, budget);
             info(i"$(budget)");
             info(i"disk at the start: $(watch.report())");
+            foreach (d; watch.disks())
+                p.run.disks ~= DiskChange(d.name, d.size, d.free, d.free);
         }
     }
     // TDM10, CIC11: a leg's threads exceed its claim; together the running
@@ -1939,9 +1966,13 @@ GraphRun runGraph(string root, string only, RunOptions o)
 
         o.reporting.resources.threadBudget = threadOversubscription * p.layout.capacity;
     }
+    const executing = MonoTime.currTime;
+    p.run.phases.preparing = executing - p.run.began - p.run.phases.toolchain - p.run.phases.planning;
     const r = runActions(p.nodes, p.run.plan.graph, p.layout, w, p.layout.capacity,
         &p.run.stats, o.failFast, p.handlers, o.reporting);
     p.run.exitCode = r.exitCode;
+    const executed = MonoTime.currTime;
+    p.run.phases.execution = executed - executing;
     version (linux)
         if (watch !is null)
         {
@@ -1956,7 +1987,57 @@ GraphRun runGraph(string root, string only, RunOptions o)
         }
     p.run.log = log.data;
     finishRun(p, o);
+    // CIC29: the free space once the store has evicted what it would.
+    version (linux)
+        if (watch !is null)
+            foreach (d; watch.disks())
+                foreach (ref c; p.run.disks)
+                    if (c.name == d.name)
+                    {
+                        c.freeAfter = d.free;
+                        c.measuredAfter = true;
+                    }
+    p.run.phases.store = MonoTime.currTime - executed;
     return p.run;
+}
+
+// CIC29: the actions a run planned, by kind, as one status line.
+private void announcePlanned(const ref PreparedRun p)
+{
+    import run_report : ActionClass, classOf, writePlanned;
+    import sparkles.base.buffer : Buffer;
+    import sparkles.base.logger : status;
+    import sparkles.base.status_line : plain, StatusSpan, Tone;
+
+    size_t[ActionClass.max + 1] planned;
+    foreach (ref n; p.nodes)
+        ++planned[classOf(n.id.text)];
+    Buffer!(char, 512) b;
+    writePlanned(b, planned, p.run.planReused);
+    const StatusSpan[1] spans = [plain(b[].idup)];
+    status("Planned", Tone.info, spans[]);
+}
+
+/// CIC29: the most memory the run's processes, `ci` among them, have held at
+/// once: the adopted scope's `memory.peak` (CIC22). 0 when there is none to
+/// read.
+ulong runMemoryPeak()
+{
+    version (linux)
+    {
+        import std.file : readText;
+        import std.string : strip;
+        import run_scope : adoptedCgroup;
+
+        if (!adoptedCgroup.length)
+            return 0;
+        try
+            return readText("/sys/fs/cgroup" ~ adoptedCgroup ~ "/memory.peak").strip.to!ulong;
+        catch (Exception)
+            return 0;
+    }
+    else
+        return 0;
 }
 
 /// What a run leaves after the executor: the store's eviction (BGS5), the
