@@ -14,7 +14,7 @@ the sources `--fetch-sources` fetched (BGR4).
 module graph_driver;
 
 
-import core.time : Duration, hours, minutes, seconds;
+import core.time : Duration, days, hours, minutes, seconds;
 import std.algorithm : any, canFind, endsWith, filter, map, sort, startsWith, uniq;
 import std.array : array, join, replace, split;
 import std.conv : octal, text, to;
@@ -904,7 +904,8 @@ __gshared bool noDependencyOutput;
 /// Oracle 3 over an earlier traced run, running nothing (`--oracle3-only`).
 __gshared bool oracle3Only;
 
-/// `<n>s`, `<n>m`, `<n>h` or `0` as a duration, or null.
+/// `<n>s`, `<n>m`, `<n>h` or `0` as a duration, or null; `<n>` has at most
+/// seven digits, so no duration overflows.
 Nullable!Duration parseLimit(string s)
 {
     import std.ascii : isDigit;
@@ -912,7 +913,7 @@ Nullable!Duration parseLimit(string s)
 
     if (s == "0")
         return Nullable!Duration(Duration.zero);
-    if (s.length < 2 || !s[0 .. $ - 1].all!isDigit)
+    if (s.length < 2 || s.length > 8 || !s[0 .. $ - 1].all!isDigit)
         return Nullable!Duration.init;
     const n = s[0 .. $ - 1].to!long;
     switch (s[$ - 1])
@@ -930,6 +931,53 @@ Nullable!Duration parseLimit(string s)
     assert(parseLimit("90s").get == 90.seconds && parseLimit("2h").get == 2.hours);
     assert(parseLimit("0").get == Duration.zero);
     assert(parseLimit("m").isNull && parseLimit("5d").isNull && parseLimit("-1m").isNull);
+}
+
+/// `SPARKLES_STORE_LAYOUT_IDLE`, the age after which a run prunes an older
+/// layout (BGS10); one that is no age is reported and a week is used.
+string layoutIdle()
+{
+    import std.stdio : stderr;
+
+    const age = environment.get("SPARKLES_STORE_LAYOUT_IDLE", "");
+    if (age.length && parseAge(age).isNull)
+    {
+        stderr.writeln("ci: SPARKLES_STORE_LAYOUT_IDLE is no age (<n>d, <n>h, <n>m, <n>s or 0): ", age,
+            "; pruning layouts idle a week");
+        return null;
+    }
+    return age;
+}
+
+/// The store operation that prunes the older layouts idle for `age`, or
+/// for BGS10's week when `age` is empty or no age.
+string pruneLayoutsOp(string age)
+{
+    const a = age.length ? parseAge(age) : Nullable!Duration.init;
+    return a.isNull ? "prune-layouts" : text("prune-layouts=", a.get.total!"seconds");
+}
+
+/// An age: `<n>d` (at most six digits) as well as `parseLimit`'s forms, or
+/// null.
+Nullable!Duration parseAge(string s)
+{
+    import std.ascii : isDigit;
+    import std.algorithm.searching : all;
+
+    if (s.length >= 2 && s.length <= 7 && s[$ - 1] == 'd' && s[0 .. $ - 1].all!isDigit)
+        return Nullable!Duration(s[0 .. $ - 1].to!long.days);
+    return parseLimit(s);
+}
+
+@("graph_driver.parseAge")
+@system unittest
+{
+    assert(parseAge("7d").get == 7.days && parseAge("12h").get == 12.hours && parseAge("0").get == Duration.zero);
+    assert(parseAge("d").isNull && parseAge("1w").isNull && parseAge("99999999999999999999d").isNull);
+    assert(parseAge("9999999d").isNull && parseAge("999999d").get == 999_999.days);
+    assert(parseLimit("99999999999999999999h").isNull && parseLimit("9999999h").get == 9_999_999.hours);
+    assert(pruneLayoutsOp("") == "prune-layouts" && pruneLayoutsOp("2d") == "prune-layouts=172800");
+    assert(pruneLayoutsOp("0") == "prune-layouts=0" && pruneLayoutsOp("soon") == "prune-layouts");
 }
 
 /// The weight a run admits at once; 0 for one per processor.
@@ -1705,6 +1753,9 @@ void finishRun(ref PreparedRun p, const RunOptions o)
 
         auto discard = appender!string;
         cast(void) storeOperation(o.cache, "evict", discard);
+        // BGS10: the older layouts idle for longer than
+        // `SPARKLES_STORE_LAYOUT_IDLE` (an age, a week when unset).
+        cast(void) storeOperation(o.cache, pruneLayoutsOp(layoutIdle()), discard);
     }
     if (exists(buildPath(p.trap, "calls")))
         p.run.dubCalls = readText(buildPath(p.trap, "calls"));

@@ -372,6 +372,11 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
 
         auto discard = appender!string;
         cast(void) storeOperation(graphCache, "evict", discard); // BGS5, off the run's path
+        {
+            import graph_driver : layoutIdle, pruneLayoutsOp;
+
+            cast(void) storeOperation(graphCache, pruneLayoutsOp(layoutIdle()), discard); // BGS10
+        }
     }
     writeln();
 

@@ -1172,10 +1172,11 @@ struct CacheCommand
 
     // The build graph's store (build graph §6) beneath <cache home>/sparkles.
 
-    @(Command("stats", shortDescription: "The build graph's store: its results and their bytes"))
+    @(Command("stats",
+        shortDescription: "The build graph's store: its results and their bytes, and each layout's size and last use"))
     struct Stats
     {
-        RunExpected!void run() => storeCommand("size");
+        RunExpected!void run() => storeCommand("stats");
     }
 
     @(Command("list", shortDescription: "Each stored result: key, bytes, recency and task"))
@@ -1187,8 +1188,8 @@ struct CacheCommand
     @(Command("gc",
         shortDescription: "Collect the store's abandoned staging, leases and older layouts, then evict",
         description: "Collects what crashed builders left (staging entries, dead leases) and the "
-        ~ "directories of older store layouts, then evicts the least recently used results down "
-        ~ "to --bound bytes (default 20 GiB), freeing their bytes (BGS5, BGS10).",
+        ~ "directories of older store layouts unused for a week, then evicts the least recently used "
+        ~ "results down to --bound bytes (default 20 GiB), freeing their bytes (BGS5, BGS10).",
     ))
     struct Gc
     {
@@ -1197,12 +1198,45 @@ struct CacheCommand
 
         RunExpected!void run()
         {
+            import graph_driver : layoutIdle, pruneLayoutsOp;
+
             auto collected = storeCommand("gc");
             if (collected.hasError)
                 return collected;
+            // BGS10: the older layouts idle a week, or SPARKLES_STORE_LAYOUT_IDLE.
+            auto pruned = storeCommand(pruneLayoutsOp(layoutIdle()));
+            if (pruned.hasError)
+                return pruned;
             // `reclaim`: the results it evicts leave `trash/` too, so one gc
             // frees their bytes.
             return storeCommand(bound.length ? "reclaim=" ~ bound : "reclaim");
+        }
+    }
+
+    @(Command("prune-layouts",
+        shortDescription: "Remove the store's older layouts unused for a while (BGS10)",
+        description: "Removes the directories of older store layouts, which other revisions of ci use, "
+        ~ "once unused for --older-than (default 7d; 0 for any), never one used within the last hour "
+        ~ "unless --force. One a live process holds stays. Runs do this on their own for layouts "
+        ~ "idle a week (SPARKLES_STORE_LAYOUT_IDLE overrides it).",
+    ))
+    struct PruneLayouts
+    {
+        @(Option(`older-than`, description: "Idle at least this long: <n>d, <n>h, <n>m, <n>s or 0 (default 7d)."))
+        string olderThan;
+
+        @(Option(`force`, description: "Remove a layout used within the last hour too (still not a held one)."))
+        bool force;
+
+        RunExpected!void run()
+        {
+            import std.array : replace;
+            import graph_driver : parseAge, pruneLayoutsOp;
+
+            if (olderThan.length && parseAge(olderThan).isNull)
+                return failRun("--older-than takes <n>d, <n>h, <n>m, <n>s or 0: " ~ olderThan, 2);
+            const op = pruneLayoutsOp(olderThan);
+            return storeCommand(force ? op.replace("prune-layouts", "prune-layouts-force") : op);
         }
     }
 

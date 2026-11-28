@@ -11,6 +11,11 @@ $(LIST
         * `manifests/<key>` the manifest list of a declared key, most recently
         used first (BGK3);
         * `leases/<key>/<holder>` one file per process using a result (BGS4);
+        * `leases/<key>/.moving-<holder>` the mark of a process that moves the
+        result, which a lookup misses on (BGS5);
+        * `holders/<holder>` one file per process that has the store open, and
+        `last-used`, touched by each, which date the layout and keep it in
+        use (BGS10);
         * `staging/` entries being written, published by one rename (BGS2);
         * `trash/` entries a loser, a corruption or a removal moved aside;
         * `probes/<digest>` a probe block, which every manifest naming it shares (BGK2);
@@ -23,9 +28,9 @@ for a compile, the digest of its declared key and its manifest's entries
 ($(LREF resultKey)). Every file the store writes records its format version
 (BGS10), and one in another format is a miss.
 
-Lookup ($(LREF Store.find)) leases the result before it reads it and checks
-that each recorded output exists with its size (BGS6); one that does not is
-moved to `trash/` and is a miss. Publication ($(LREF Store.publish)) moves an
+Lookup ($(LREF Store.find)) leases the result, misses while another process
+moves it, and checks that each recorded output exists with its size (BGS6);
+one that does not is moved to `trash/` and is a miss. Publication ($(LREF Store.publish)) moves an
 action's output directory into a staging entry beside its record, publishes
 the entry by one rename, and leaves a relative link in the output directory's
 place, so the run reads the result where the store holds it. When another
@@ -40,19 +45,24 @@ $(LREF collectOlderLayouts) (BGS10). The determinism check (BGS9) is the executo
 module sparkles.build_graph.store;
 
 import std.algorithm.iteration : splitter;
-import std.algorithm.searching : startsWith;
+import std.algorithm.searching : canFind, startsWith;
 import std.array : array, replicate;
 import std.conv : text;
 import std.string : indexOf;
 
+import sparkles.base.io.errors : ErrorKind;
 import sparkles.base.vfs.types : Access, Disposition, EntryKind, OpenMode, Rights, Stat, StatMask;
 import sparkles.build_graph.probes : parseProbes, Probes;
 
 // The system's random source (glibc 2.36 and later, the BSDs, macOS).
 private extern (C) void arc4random_buf(void* buf, size_t nbytes) nothrow @nogc;
 
-/// The store's layout version: the name of its directory, `v2` (BGS1, BGS10).
-enum uint layoutVersion = 2;
+/// The store's layout version: the name of its directory, `v3` (BGS1, BGS10).
+/// 3: a key is marked while its result moves (BGS5).
+enum uint layoutVersion = 3;
+
+/// The layout directory's name beneath the store's top directory.
+enum string layoutDir = text("v", layoutVersion);
 
 /// The format version of every record and manifest list (BGS10, BGK1): it
 /// changes with any change to how a key, a manifest or a record is made.
@@ -361,6 +371,15 @@ struct Store(D)
     /// said (BGS6), `corrupt result <key>: <why>`, oldest first, until the
     /// caller takes them.
     string[] discarded;
+    /// Called with a result's key once a removal, replacement or eviction
+    /// marked it and found no live lease on it, just before it moves the
+    /// result to `trash/`: a test looks it up there from another store, as
+    /// another process could. Null in every real run.
+    void delegate(string key) beforeTrash;
+    /// Whether a holder still runs, which lets a lookup reclaim a dead
+    /// process's mark (BGS5); null counts every mark as live, and the mark
+    /// waits for garbage collection or the next mark on its key.
+    bool function(string holder) @safe nothrow holderAlive;
 
     /// BGS6: the fraction of hits whose every recorded digest a lookup
     /// rehashes, chosen at random; one rehashes every hit.
@@ -406,21 +425,43 @@ struct Store(D)
     The store in `dir`, the store's top directory (`build`): its layout
     directory `v<layout>` (BGS10) is created with its subdirectories, and the
     top directory holds a `CACHEDIR.TAG` (BGS7). `holder` names this
-    process's leases. `layout` is this build's layout version unless a test
-    plays another build's.
+    process's leases, and its holder file, `holders/<holder>`, says the
+    layout is in use until `close` (BGS10). `layout` is this build's layout
+    version unless a test plays another build's.
     */
     static bool open(ref D dir, string holder, out Store s, uint layout = layoutVersion)
     {
         import core.lifetime : move;
 
-        if (dir.writeFileAtomic("CACHEDIR.TAG", cacheDirTag).hasError)
+        string tag;
+        if ((!readAll(dir, "CACHEDIR.TAG", tag) || tag != cacheDirTag)
+            && dir.writeFileAtomic("CACHEDIR.TAG", cacheDirTag).hasError)
             return false;
         auto v = dir.walkAll("v" ~ layout.text);
         if (v.hasError)
             return false;
+        enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
+        // BGS10: the holder file first, so a collection of this layout that
+        // has yet to look at its holders sees it.
+        {
+            auto holders = v.value.walkAll("holders");
+            if (holders.hasError || holders.value.openFile!mode(holder).hasError)
+                return false;
+        }
         foreach (sub; ["results", "manifests", "leases", "staging", "trash", "preimages", "recency", "records", "digests", "probes"])
             if (v.value.walkAll(sub).hasError)
                 return false;
+        // BGS10: the layout's last use. A truncating create and a one-byte
+        // write, as a lease's recency is: no fsync, and the size changes, so
+        // the modification time moves on every file system.
+        {
+            auto stamp = v.value.openFile!mode(layoutStamp);
+            if (!stamp.hasError)
+            {
+                static immutable ubyte[1] mark = ['\n'];
+                cast(void) stamp.value.write(mark[]);
+            }
+        }
         s.v = move(v.value);
         s.loadSecret();
         s.holder = holder;
@@ -622,11 +663,19 @@ struct Store(D)
     Leases `resultKey`, then reads its record: null when it is not
     published, is in another format, or fails the lookup's check that each
     recorded output exists with its size, in which case it is moved to
-    `trash/` (BGS4, BGS6).
+    `trash/` (BGS4, BGS6). Null too when no lease could be made, or another
+    process marks the key while it moves the result (BGS5).
     */
     ResultRecord* find(string resultKey)
     {
-        lease(resultKey);
+        // BGS4: the lease first, then the mark, so a removal either sees the
+        // lease or this sees its mark.
+        if (!lease(resultKey) || markedByOthers(resultKey))
+            return null;
+        // The entry examined, the one a corruption found in it moves (BGS6).
+        ulong[2] seen;
+        if (!identityOf(resultKey, seen))
+            return null;
         string source;
         if (!readAll(v, "results/" ~ resultKey ~ "/record", source))
             return null;
@@ -636,17 +685,17 @@ struct Store(D)
         // BGF4: the store refuses links, so every component an output's path
         // crosses is checked before anything is read through it.
         if (const link = linkIn("results/" ~ resultKey ~ "/out"))
-            return discard(resultKey, link);
+            return discard(resultKey, link, seen);
         auto out_ = v.walk("results/" ~ resultKey ~ "/out");
         if (out_.hasError)
-            return discard(resultKey, "its out directory is missing");
+            return discard(resultKey, "its out directory is missing", seen);
         foreach (ref o; r.outputs)
         {
             if (const link = linkIn("results/" ~ resultKey ~ "/out/" ~ o.path))
-                return discard(resultKey, link);
+                return discard(resultKey, link, seen);
             auto st = statPath(out_.value, o.path);
             if (st.hasError || st.value.kind != EntryKind.regular || st.value.size != o.size)
-                return discard(resultKey, "output " ~ o.path ~ " is missing or changed size");
+                return discard(resultKey, "output " ~ o.path ~ " is missing or changed size", seen);
         }
         // BGS6: a sample of hits is rehashed.
         if (hashSample > 0 && (hashSample >= 1 || sampled(hashSample)))
@@ -657,7 +706,7 @@ struct Store(D)
             {
                 ubyte[] bytes;
                 if (!readBytes(out_.value, o.path, bytes) || bytes.length != o.size || blake3(bytes) != o.digest)
-                    return discard(resultKey, "output " ~ o.path ~ " does not match its digest");
+                    return discard(resultKey, "output " ~ o.path ~ " does not match its digest", seen);
             }
         }
         return r;
@@ -703,8 +752,9 @@ struct Store(D)
 
     With `replacing` (BGS7), a result already published under the key moves
     to `trash/` first, unless a live process other than this one leases it,
-    which `alive` decides: then it stays, and `note` names the lease the
-    replacement waits for.
+    which `alive` decides (BGS5): then it stays, and `note` names the lease
+    the replacement waits for. The key stays marked until this entry took
+    the old one's place, so no lookup reads the key in between.
     */
     const(ResultRecord)* publish(P)(ref P parent, string name, const ref ResultRecord record,
         string linkTarget, bool replacing = false, scope bool delegate(string holder) alive = null)
@@ -731,25 +781,40 @@ struct Store(D)
         if (beforePublication !is null)
             beforePublication(key);
 
-        lease(key);
+        // BGS4: a published result this run reads unleased could move under it.
+        if (!lease(key))
+        {
+            cast(void) entry.value.renameAt("out", parent, name);
+            return failed("cannot lease the result");
+        }
+        scope (exit)
+            unmark(key);
         if (replacing && published(key))
         {
-            if (alive !is null && leasedByOthers(key, alive))
+            // The replacement may fail, leaving no result.
+            final switch (trashUnleased(key, alive, () => unpruned(), keep: true))
             {
+            case Trashed.leased:
                 replaceWaits = true;
                 note = "replacing " ~ key ~ " waits for a live lease another process holds on it";
-            }
-            else
-            {
-                unpruned(); // the replacement may fail, leaving no result
-                trashedOld = moveToTrash(key);
-                if (!trashedOld)
-                    note = "cannot move the published result " ~ key ~ " to trash/";
+                break;
+            case Trashed.moved:
+                trashedOld = true;
+                break;
+            case Trashed.failed:
+                note = "cannot move the published result " ~ key ~ " to trash/";
+                break;
             }
         }
         auto results = v.walk("results");
         const(ResultRecord)* published = &record;
-        if (results.hasError || staging.value.renameAt(stage, results.value, key).hasError)
+        // A replacement that waits publishes nothing, and nothing is published
+        // while another process moves the key's result (BGS5): this lease came
+        // first, or that process's leases scan would have seen it. Once this
+        // moved the old result the key is its own: a later mark meets this
+        // lease and moves nothing.
+        if (replaceWaits || !trashedOld && markedByOthers(key) || results.hasError
+            || staging.value.renameAt(stage, results.value, key).hasError)
         {
             // BGS3: the first rename won; adopt its entry, if it is whole. A
             // corrupt one goes to `discarded`; the note stays this one's.
@@ -759,8 +824,9 @@ struct Store(D)
             if (winner is null)
             {
                 // Put the outputs back: they serve this run (BGS2). No
-                // published result waits for a lease any more.
-                replaceWaits = false;
+                // published result waits for a lease any more, unless
+                // another process marks it while it moves it.
+                replaceWaits = replaceWaits && markedByOthers(key);
                 cast(void) entry.value.renameAt("out", parent, name);
                 return failed("cannot publish the entry");
             }
@@ -771,12 +837,6 @@ struct Store(D)
             if (!trash.hasError)
                 cast(void) staging.value.renameAt(stage, trash.value, stage);
             published = winner;
-        }
-        else if (replaceWaits)
-        {
-            // The leased entry went meanwhile, and this one took its place.
-            replaceWaits = false;
-            note = null;
         }
         if (parent.symlinkAt(name, linkTarget.replace("{}", key)).hasError)
             note ~= (note.length ? "; " : "") ~ "cannot link " ~ name ~ " to the result";
@@ -901,19 +961,31 @@ struct Store(D)
 
     /// Leases `resultKey` for the rest of this process's run (BGS4), and
     /// marks the result used now: its recency is when a lease on it was
-    /// last created (BGS5, D38).
-    void lease(string resultKey)
+    /// last created (BGS5, D38). False when no lease file could be made.
+    bool lease(string resultKey)
     {
         foreach (k; leased)
             if (k == resultKey)
-                return;
-        auto dir = v.walkAll("leases/" ~ resultKey);
-        if (dir.hasError)
-            return;
+                return true;
         enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
-        auto f = dir.value.openFile!mode(holder);
-        if (!f.hasError)
-            leased ~= resultKey;
+        // Another holder's `releaseLeases` removes the key's directory once it
+        // is empty, which can fall between making it and creating the file
+        // in it: the directory is made again.
+        bool made;
+        foreach (attempt; 0 .. 3)
+        {
+            auto dir = v.walkAll("leases/" ~ resultKey);
+            if (dir.hasError)
+                continue;
+            if (!dir.value.openFile!mode(holder).hasError)
+            {
+                made = true;
+                break;
+            }
+        }
+        if (!made)
+            return false;
+        leased ~= resultKey;
         // Recency only orders eviction (D38), so it is a truncating create
         // and a one-byte write, not an atomic write: an fsync per lookup was
         // most of a warm run's time, and a crash only reorders eviction. The
@@ -930,6 +1002,7 @@ struct Store(D)
                 cast(void) touched.value.write(mark[]);
             }
         }
+        return true;
     }
 
     /// Every published result, with its output bytes and recency (BGS7).
@@ -983,20 +1056,24 @@ struct Store(D)
         return n;
     }
 
-    /// Whether another process holds a live lease on `resultKey`: `alive`
-    /// says whether a lease's holder still runs. A dead holder's lease is
-    /// reclaimed (BGS4).
+    /// Whether another process holds a live lease or mark on `resultKey`:
+    /// `alive` says whether a holder still runs. A dead holder's lease or
+    /// mark is reclaimed, by its own name (BGS4, BGS5). A lease directory
+    /// that cannot be read counts as held.
     bool leasedByOthers(string resultKey, scope bool delegate(string holder) alive)
     {
         auto dir = v.walk("leases/" ~ resultKey);
         if (dir.hasError)
-            return false;
-        bool live;
-        foreach (h; names("leases/" ~ resultKey))
+            return dir.error.kind != ErrorKind.notFound;
+        bool complete;
+        const all = names("leases/" ~ resultKey, complete);
+        bool live = !complete;
+        foreach (h; all)
         {
-            if (h == holder)
+            const who = h.startsWith(markPrefix) ? h[markPrefix.length .. $] : h;
+            if (who == holder)
                 continue;
-            if (alive(h))
+            if (alive(who))
                 live = true;
             else
                 cast(void) dir.value.unlinkAt(h);
@@ -1025,16 +1102,28 @@ struct Store(D)
                 if (parts.length >= 4 && !alive(parts[$ - 3] ~ "-" ~ parts[$ - 2]) && !staging.value.removeTree(name).hasError)
                     ++n;
             }
+        auto leases = v.walk("leases");
         foreach (key; names("leases"))
+        {
             cast(void) leasedByOthers(key, alive);
+            if (!leases.hasError && !leased.canFind(key))
+                cast(void) leases.value.rmdirAt(key); // only when nothing is left in it
+        }
+        // BGS10: the holder files of processes that ended.
+        auto holders = v.walk("holders");
+        if (!holders.hasError)
+            foreach (h; names("holders"))
+                if (h != holder && !alive(h))
+                    cast(void) holders.value.unlinkAt(h);
         n += sweepProbes();
         return n;
     }
 
     /**
     Verification (BGS6, BGS7): rehashes every recorded output of the results
-    `keys` names, or of every result when null. A result that differs is
-    moved to `trash/`. Returns the keys found corrupt.
+    `keys` names, or of every result when null, each leased while it is
+    rehashed. A result that differs is moved to `trash/`, unless another
+    entry took its place meanwhile. Returns the keys found corrupt.
     */
     string[] verify(const string[] keys = null)
     {
@@ -1043,6 +1132,11 @@ struct Store(D)
         string[] corrupt;
         foreach (key; keys !is null ? keys.dup : names("results"))
         {
+            // Leased as a lookup is (BGS4): no eviction or removal moves it
+            // while it is rehashed, and one being moved is not examined.
+            ulong[2] seen;
+            if (!lease(key) || markedByOthers(key) || !identityOf(key, seen))
+                continue;
             string source;
             ResultRecord r;
             if (!readAll(v, "results/" ~ key ~ "/record", source) || !parseRecord(source, r))
@@ -1054,7 +1148,7 @@ struct Store(D)
                     || blake3(bytes) != o.digest)
                 {
                     corrupt ~= key;
-                    discard(key, "output " ~ o.path ~ " does not match its digest");
+                    discard(key, "output " ~ o.path ~ " does not match its digest", seen);
                     break;
                 }
             }
@@ -1064,8 +1158,8 @@ struct Store(D)
 
     /**
     Removal (BGS7): moves to `trash/` every result whose record `which`
-    selects, waiting for none: a result another live process leases is left,
-    and reported in `held`. Returns the keys removed.
+    selects, waiting for none: a result another live process leases (BGS5)
+    is left, and reported in `held`. Returns the keys removed.
     */
     string[] remove(scope bool delegate(const ref ResultRecord) which,
         scope bool delegate(string holder) alive, out string[] held)
@@ -1077,14 +1171,17 @@ struct Store(D)
             ResultRecord r;
             if (!readAll(v, "results/" ~ key ~ "/record", source) || !parseRecord(source, r) || !which(r))
                 continue;
-            if (leasedByOthers(key, alive))
+            final switch (trashUnleased(key, alive, () => unpruned()))
             {
+            case Trashed.leased:
                 held ~= key;
-                continue;
-            }
-            unpruned();
-            if (moveToTrash(key))
+                break;
+            case Trashed.moved:
                 removed ~= key;
+                break;
+            case Trashed.failed:
+                break;
+            }
         }
         return removed;
     }
@@ -1095,9 +1192,9 @@ struct Store(D)
     first, down to 90 % of the bound. A result with a live lease is skipped
     and its overshoot reported. An evicted result keeps its record under
     `records/<key>`: its outputs' digests and sizes and its status. With
-    `reclaim`, each result evicted is also removed from `trash/` once no
-    lease raced in, so its bytes are free when this returns; another
-    evictor's entries there are left to it (ci CIC23's disk gate).
+    `reclaim`, each result evicted is also removed from `trash/`, so its
+    bytes are free when this returns; another evictor's entries there are
+    left to it (ci CIC23's disk gate).
     */
     EvictionReport evict(ulong resultsBound, ulong recordsBound, scope bool delegate(string holder) alive,
         bool reclaim = false)
@@ -1117,33 +1214,27 @@ struct Store(D)
             {
                 if (total <= target)
                     break;
-                if (leasedByOthers(e.key, alive))
+                void record()
                 {
-                    report.leased ~= e.key;
-                    continue;
+                    // The digest record first, so a crash between the two
+                    // leaves a record beside a published result, never
+                    // neither (BGS5).
+                    string source;
+                    cast(void) readAll(v, "results/" ~ e.key ~ "/record", source);
+                    auto records = v.walkAll("records");
+                    if (!source.length || records.hasError || records.value.writeFileAtomic(e.key, source).hasError)
+                        unpruned(); // no digest record will serve its manifests
                 }
-                // The digest record first, so a crash between the two leaves a
-                // record beside a published result, never neither (BGS5).
-                string source;
-                cast(void) readAll(v, "results/" ~ e.key ~ "/record", source);
-                auto records = v.walkAll("records");
-                if (!source.length || records.hasError || records.value.writeFileAtomic(e.key, source).hasError)
-                    unpruned(); // no digest record will serve its manifests
-                if (!moveToTrash(e.key))
-                    continue;
-                // Step 3: a lease that appeared meanwhile brings it back.
-                if (leasedByOthers(e.key, alive))
-                {
-                    auto trash = v.walk("trash");
-                    auto results = v.walk("results");
-                    if (!trash.hasError && !results.hasError)
-                        cast(void) trash.value.renameAt(lastTrashed, results.value, e.key);
+                const moved = trashUnleased(e.key, alive, &record, keep: true);
+                if (moved == Trashed.leased)
                     report.leased ~= e.key;
+                if (moved != Trashed.moved)
                     continue;
-                }
+                // Under the mark, so no lookup's touch since is lost.
                 auto recency = v.walk("recency");
                 if (!recency.hasError)
                     cast(void) recency.value.unlinkAt(e.key);
+                unmark(e.key);
                 if (reclaim)
                 {
                     auto trash = v.walk("trash");
@@ -1291,6 +1382,103 @@ struct Store(D)
 
     private string lastTrashed;
 
+    private enum Trashed { moved, leased, failed }
+
+    /// The prefix of the mark a removal, replacement or eviction makes in a
+    /// key's lease directory while it moves the result,
+    /// `.moving-<holder>` (BGS4, BGS5).
+    enum markPrefix = ".moving-";
+
+    private string marking; // the key this process marks, if any
+
+    /*
+    BGS5 steps 1 to 5, which removal and replacement share (BGS7): moves
+    `results/<key>` into `trash/` unless another live process leases or
+    marks it, as `alive` decides. `beforeMove` runs once none does. The
+    mark is made before the leases are read, and a lookup reads the marks
+    after it made its lease (BGS4): either this sees the lookup's lease, or
+    the lookup sees the mark and misses. So no process reads the entry that
+    moves, and none needs moving back. Two that mark at once both see the
+    other and both wait. With `keep`, the mark of a result that moved stays,
+    for the caller to end with `unmark`.
+    */
+    private Trashed trashUnleased(string key, scope bool delegate(string holder) alive,
+        scope void delegate() beforeMove, bool keep = false)
+    {
+        bool everyone(string) => true;
+        if (alive is null)
+            alive = &everyone; // none is known to have ended
+        if (!mark(key))
+            return Trashed.failed;
+        bool moved;
+        scope (exit)
+            if (!keep || !moved)
+                unmark(key);
+        if (leasedByOthers(key, alive))
+            return Trashed.leased;
+        if (beforeTrash !is null)
+            beforeTrash(key);
+        beforeMove();
+        moved = moveToTrash(key);
+        return moved ? Trashed.moved : Trashed.failed;
+    }
+
+    // Makes this process's mark on `key`: its own name, so no other process
+    // ever removes it but as a dead holder's.
+    private bool mark(string key)
+    {
+        enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
+        foreach (attempt; 0 .. 3) // another holder's release removed the directory
+        {
+            auto dir = v.walkAll("leases/" ~ key);
+            if (!dir.hasError && !dir.value.openFile!mode(markPrefix ~ holder).hasError)
+            {
+                marking = key;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Ends this process's mark on `key`.
+    private void unmark(string key)
+    {
+        if (marking != key)
+            return;
+        marking = null;
+        auto dir = v.walk("leases/" ~ key);
+        if (!dir.hasError)
+            cast(void) dir.value.unlinkAt(markPrefix ~ holder);
+        auto top = v.walk("leases");
+        if (!top.hasError && !leased.canFind(key))
+            cast(void) top.value.rmdirAt(key); // only when no lease or mark is left
+    }
+
+    /*
+    Whether another process marks `key` as moving its result (BGS5): any
+    mark but this process's, unless `holderAlive` says its holder ended,
+    when it is removed. A lease directory that cannot be read counts as
+    marked.
+    */
+    private bool markedByOthers(string key)
+    {
+        auto dir = v.walk("leases/" ~ key);
+        if (dir.hasError)
+            return dir.error.kind != ErrorKind.notFound;
+        bool complete;
+        bool marked;
+        foreach (h; names("leases/" ~ key, complete))
+        {
+            if (!h.startsWith(markPrefix) || h == markPrefix ~ holder)
+                continue;
+            if (holderAlive is null || holderAlive(h[markPrefix.length .. $]))
+                marked = true;
+            else
+                cast(void) dir.value.unlinkAt(h);
+        }
+        return marked || !complete;
+    }
+
     // Renames `results/<key>` into `trash/` under a unique name.
     private bool moveToTrash(string key)
     {
@@ -1318,6 +1506,16 @@ struct Store(D)
         leased = null;
     }
 
+    /// Ends every lease this process holds, and its holder file: the layout
+    /// is no longer in use by it (BGS4, BGS10).
+    void close()
+    {
+        releaseLeases();
+        auto holders = v.walk("holders");
+        if (!holders.hasError)
+            cast(void) holders.value.unlinkAt(holder);
+    }
+
     private const(ResultRecord)* failed(string why)
     {
         note ~= (note.length ? "; " : "") ~ why; // after the lease a replacement waits for
@@ -1325,72 +1523,321 @@ struct Store(D)
     }
 
     // BGS6: moves a corrupt entry to `trash/` before it goes.
-    private ResultRecord* discard(string key, string why)
+    // Under the key's mark, and only when `results/<key>` is still `seen`,
+    // the entry that was examined: one published in its place meanwhile
+    // stays (BGS5), and a lookup meanwhile misses rather than reading what
+    // moves.
+    private ResultRecord* discard(string key, string why, const ulong[2] seen)
     {
         note = "corrupt result " ~ key ~ ": " ~ why;
         discarded ~= note;
         unpruned();
+        if (!mark(key))
+            return null;
+        scope (exit)
+            unmark(key);
+        if (beforeTrash !is null)
+            beforeTrash(key);
+        ulong[2] now;
+        if (!identityOf(key, now) || now != seen)
+            return null;
         auto results = v.walk("results");
         auto trash = v.walk("trash");
         if (!results.hasError && !trash.hasError)
             cast(void) results.value.renameAt(key, trash.value, text(key, "-", holder, "-", staged++));
         return null;
     }
+
+    // The identity of `results/<key>`, its device and inode: which entry
+    // is there.
+    private bool identityOf(string key, out ulong[2] id)
+    {
+        auto st = statPath(v, "results/" ~ key, StatMask.identity);
+        if (st.hasError || !st.value.hasIdentity)
+            return false;
+        id = [st.value.device, st.value.inode];
+        return true;
+    }
+}
+
+/// BGS10: how long an older layout goes unused before a run collects it on
+/// its own: a week, so revisions that take turns keep theirs.
+enum long defaultLayoutIdleNs = 7L * 24 * 3600 * 1_000_000_000;
+
+/// BGS10: how recent a layout's last use keeps it from any collection but a
+/// forced one: an hour, whatever the age asked for.
+enum long recentLayoutUseNs = 3600L * 1_000_000_000;
+
+/// The file in a layout directory each run that opens the store touches,
+/// whose modification time is the layout's last use (BGS10).
+enum layoutStamp = "last-used";
+
+/// A layout directory beneath the store's top directory (BGS10).
+struct LayoutInfo
+{
+    string name;     /// `v<N>`
+    uint version_;   /// `N`
+    ulong bytes;     /// of the regular files beneath it, when asked for
+    /**
+    Its last use, in ns since the epoch: the latest modification time of
+    its directory and of each entry in it: its `last-used` stamp and its
+    clock probe, which every run that opens the store writes, and its
+    `holders/`, `leases/`, `staging/`, `results/` and other directories,
+    which any entry made or removed in them moves. So a revision that writes
+    no stamp or holder file dates it too, from its opening on. 0 when none
+    could be read.
+    */
+    long lastUsedNs;
+    /// Whether a live process holds it or leases or marks a key in it, as
+    /// `alive` decides (every one, when `alive` is null), or what says so
+    /// could not be read.
+    bool live;
+}
+
+/// Every layout directory beneath `top` (`build`) older than `below`,
+/// oldest first, with its size when `sizes` is set.
+LayoutInfo[] layouts(D)(ref D top, scope bool delegate(string holder) alive, bool sizes = false,
+    uint below = uint.max)
+{
+    import std.algorithm.sorting : sort;
+
+    LayoutInfo[] all;
+    bool complete;
+    foreach (name; listNames(top, complete))
+    {
+        uint n;
+        if (!parseLayoutName(name, n) || n >= below)
+            continue;
+        auto info = LayoutInfo(name, n);
+        info.lastUsedNs = lastUseOf(top, name);
+        info.live = layoutInUse(top, name, alive);
+        if (sizes)
+        {
+            auto dir = top.walk(name);
+            if (!dir.hasError)
+                info.bytes = treeBytes(dir.value);
+        }
+        all ~= info;
+    }
+    return all.sort!((a, b) => a.version_ < b.version_).release;
+}
+
+// The latest modification time of the directory `name` beneath `top` and of
+// each entry in it, in ns since the epoch; 0 when none could be read.
+private long lastUseOf(D)(ref D top, string name)
+{
+    long last;
+    void see(string path)
+    {
+        auto st = statPath(top, path, StatMask.mtime);
+        if (!st.hasError && st.value.hasMtime && st.value.mtimeNs > last)
+            last = st.value.mtimeNs;
+    }
+    see(name);
+    auto dir = top.walk(name);
+    if (!dir.hasError)
+    {
+        bool complete;
+        foreach (entry; listNames(dir.value, complete))
+            see(name ~ "/" ~ entry);
+    }
+    return last;
+}
+
+// `v<N>`, in its one spelling.
+private bool parseLayoutName(string name, out uint n) @safe pure
+{
+    import std.conv : to;
+
+    if (name.length < 2 || name[0] != 'v' || name.length > 11)
+        return false;
+    foreach (c; name[1 .. $])
+        if (c < '0' || c > '9')
+            return false;
+    if (name.length > 2 && name[1] == '0')
+        return false;
+    const wide = name[1 .. $].to!ulong;
+    if (wide > uint.max)
+        return false;
+    n = cast(uint) wide;
+    return true;
+}
+
+@("build_graph.store.parseLayoutName")
+@safe pure unittest
+{
+    uint n;
+    assert(parseLayoutName("v3", n) && n == 3 && parseLayoutName("v12", n) && n == 12);
+    assert(!parseLayoutName("v", n) && !parseLayoutName("v03", n) && !parseLayoutName("vx", n));
+    assert(!parseLayoutName(".collecting-v2", n) && !parseLayoutName("v99999999999", n));
+}
+
+// Whether a live process holds the layout `name` beneath `top`, or leases or
+// marks a key in it; true too when what says so cannot be read.
+private bool layoutInUse(D)(ref D top, string name, scope bool delegate(string holder) alive)
+{
+    bool live(string h) => alive is null || alive(h);
+    auto holders = top.walk(name ~ "/holders");
+    if (holders.hasError)
+    {
+        if (holders.error.kind != ErrorKind.notFound)
+            return true;
+        // A revision that makes no holder file writes its holder into the
+        // clock probe as it opens the store (BGK5): the latest to open it.
+        string probe;
+        if (readAll(top, name ~ "/clock-probe", probe) && probe.length && live(probe))
+            return true;
+    }
+    else
+    {
+        bool read;
+        foreach (h; listNames(holders.value, read))
+            if (live(h))
+                return true;
+        if (!read)
+            return true;
+    }
+    auto leases = top.walk(name ~ "/leases");
+    if (leases.hasError)
+        return leases.error.kind != ErrorKind.notFound;
+    bool listed;
+    foreach (key; listNames(leases.value, listed))
+    {
+        auto entries = leases.value.walk(key);
+        if (entries.hasError)
+        {
+            if (entries.error.kind != ErrorKind.notFound)
+                return true;
+            continue;
+        }
+        bool read;
+        foreach (h; listNames(entries.value, read))
+            if (live(h.startsWith(Store!D.markPrefix) ? h[Store!D.markPrefix.length .. $] : h))
+                return true;
+        if (!read)
+            return true;
+    }
+    return !listed;
 }
 
 /**
 BGS10: removes, from the store's top directory `top` (`build`), each layout
-directory older than `layout` (`v<N>`, N < `layout`) that no live process
-leases a result in, as `alive` decides of each lease's holder: another
-revision of the build graph may still be using it. Returns the directories
-removed.
+directory older than `layout` (`v<N>`, N < `layout`) that has gone unused
+for `idleNs` (its `lastUsedNs` that long before the file system's clock
+now) and that no live process holds, leases a result in or marks a key in
+(BGS5), as `alive` decides of each holder: another revision of the build
+graph may still be using it. However small `idleNs` is, a layout used
+within `recentLayoutUseNs` (an hour) stays unless `force` is set: a revision
+that writes no holder file is in use from its opening, before its first
+lease, only by what it writes. With `force`, an `idleNs` of 0 or less takes
+every such layout however recently used, never one a live process holds.
+A layout is renamed aside before its holders and its last use are read
+again, so a run that opened it meanwhile keeps it; only then is it removed.
+Returns the directories removed.
 */
-string[] collectOlderLayouts(D)(ref D top, scope bool delegate(string holder) alive, uint layout = layoutVersion)
+string[] collectOlderLayouts(D)(ref D top, scope bool delegate(string holder) alive, uint layout = layoutVersion,
+    long idleNs = defaultLayoutIdleNs, bool force = false)
 {
-    import std.conv : to;
+    import std.process : thisProcessID;
 
-    static string[] list(E)(ref E dir)
+    // What a collection that ended set aside and never removed.
+    bool listed;
+    foreach (name; listNames(top, listed))
     {
-        string[] result;
-        auto listing = dir.list();
-        if (listing.hasError)
-            return null;
-        while (true)
-        {
-            auto more = listing.value.next();
-            if (more.hasError || !more.value)
-                break;
-            result ~= listing.value.front.name.idup;
-        }
-        return result;
+        import std.string : lastIndexOf;
+
+        if (!name.startsWith(".collecting-"))
+            continue;
+        const by = name[name.lastIndexOf('-') + 1 .. $];
+        if (by != text(thisProcessID) && alive !is null && !alive(by) && !layoutInUse(top, name, alive))
+            cast(void) top.removeTree(name);
     }
-
-    string[] removed;
-    foreach (name; list(top))
+    auto candidates = layouts(top, alive, false, layout);
+    if (!candidates.length)
+        return null;
+    const floor = force || idleNs >= recentLayoutUseNs ? idleNs : recentLayoutUseNs;
+    long now;
+    if (floor > 0)
     {
-        if (name.length < 2 || name[0] != 'v' || name[1 .. $].splitter('/').array.length != 1)
+        // The file system's clock, which the stamps' times are on.
+        const probe = text(".layout-clock-", thisProcessID);
+        enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
+        if (top.openFile!mode(probe).hasError)
+            return null;
+        auto st = top.statAt(probe, StatMask.mtime);
+        cast(void) top.unlinkAt(probe);
+        if (st.hasError || !st.value.hasMtime)
+            return null;
+        now = st.value.mtimeNs;
+    }
+    string[] removed;
+    foreach (ref l; candidates)
+    {
+        if (l.live)
             continue;
-        uint n;
-        try
-            n = name[1 .. $].to!uint;
-        catch (Exception)
+        bool recent(long last) => floor > 0 && (!last || now - last < floor);
+        if (recent(l.lastUsedNs))
             continue;
-        if (n >= layout)
+        // Aside first, then the holders and the last use again: a run that
+        // opened it before the rename made its holder file or wrote its
+        // clock probe there, and one after makes a new directory.
+        const aside = text(".collecting-", l.name, "-", thisProcessID);
+        if (top.renameAt(l.name, top, aside).hasError)
             continue;
-        bool live;
-        auto leases = top.walk(name ~ "/leases");
-        if (!leases.hasError)
-            foreach (key; list(leases.value))
-            {
-                auto holders = leases.value.walk(key);
-                if (!holders.hasError)
-                    foreach (h; list(holders.value))
-                        live |= alive(h);
-            }
-        if (!live && !top.removeTree(name).hasError)
-            removed ~= name;
+        if (layoutInUse(top, aside, alive) || recent(lastUseOf(top, aside)))
+        {
+            cast(void) top.renameAt(aside, top, l.name);
+            continue;
+        }
+        if (!top.removeTree(aside).hasError)
+            removed ~= l.name;
     }
     return removed;
+}
+
+// The names in `dir`, sorted, and whether the listing ended rather than
+// failed.
+private string[] listNames(E)(ref E dir, out bool complete)
+{
+    import std.algorithm.sorting : sort;
+
+    string[] result;
+    auto listing = dir.list();
+    if (listing.hasError)
+        return null;
+    while (true)
+    {
+        auto more = listing.value.next();
+        if (more.hasError)
+            return result.sort.release;
+        if (!more.value)
+            break;
+        result ~= listing.value.front.name.idup;
+    }
+    complete = true;
+    return result.sort.release;
+}
+
+// The bytes of the regular files beneath `dir`, through no link.
+private ulong treeBytes(E)(ref E dir)
+{
+    ulong n;
+    bool complete;
+    foreach (name; listNames(dir, complete))
+    {
+        auto st = dir.statAt(name);
+        if (st.hasError)
+            continue;
+        if (st.value.kind == EntryKind.regular)
+            n += st.value.size;
+        else if (st.value.kind == EntryKind.directory)
+        {
+            auto sub = dir.walk(name);
+            if (!sub.hasError)
+                n += treeBytes(sub.value);
+        }
+    }
+    return n;
 }
 
 /**
@@ -1756,14 +2203,14 @@ private bool word(scope const(char)[] line, string keyword, out string rest) @sa
         r.task = task;
         r.resultKey = task ~ "-key";
         r.outputs = [OutputRecord("sub/f", 8, false, blake3(cast(const(ubyte)[]) bytes[]))];
-        assert(store.publish(out_.value, task, r, "../../../build/v2/results/{}/out") !is null, store.note);
+        assert(store.publish(out_.value, task, r, "../../../build/" ~ layoutDir ~ "/results/{}/out") !is null, store.note);
         return r.resultKey;
     }
 
     // The output itself replaced by a link to a file of the same size.
     const a = publishOne("a");
     assert(store.find(a) !is null);
-    auto sub = build.value.walk("v2/results/" ~ a ~ "/out/sub");
+    auto sub = build.value.walk(layoutDir ~ "/results/" ~ a ~ "/out/sub");
     assert(!sub.hasError);
     assert(!sub.value.renameAt("f", sub.value, "g").hasError);
     assert(!sub.value.symlinkAt("f", "g").hasError);
@@ -1773,12 +2220,347 @@ private bool word(scope const(char)[] line, string keyword, out string rest) @sa
 
     // A directory above it replaced by a link to a copy.
     const b = publishOne("b");
-    auto out2 = build.value.walk("v2/results/" ~ b ~ "/out");
+    auto out2 = build.value.walk(layoutDir ~ "/results/" ~ b ~ "/out");
     assert(!out2.hasError);
     assert(!out2.value.renameAt("sub", out2.value, "real").hasError);
     assert(!out2.value.symlinkAt("sub", "real").hasError);
     assert(store.find(b) is null);
     assert(store.note.canFind("out/sub is a link"), store.note);
+}
+
+/// BGS4, BGS5, BGS7: a removal or replacement marks the key before it reads
+/// the leases, and a lookup reads the mark after it made its lease. So a
+/// lookup in another process between the check and the move misses rather
+/// than reading what moves; one leased before the check holds the result in
+/// place; another live process's mark holds it too; and a dead one's mark is
+/// reclaimed.
+@("build_graph.store.leaseRacesTheMove")
+@system unittest
+{
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
+    import std.process : environment, thisProcessID;
+
+    auto vfs = new BlockingVfs;
+    auto tmp = openRoot!(Rights.all)(vfs, environment.get("TMPDIR", "/tmp"), ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    assert(!tmp.hasError);
+    const name = text("sparkles-store-race-", thisProcessID);
+    cast(void) tmp.value.removeTree(name);
+    auto top = tmp.value.walkAll(name);
+    assert(!top.hasError);
+    scope (exit)
+        cast(void) tmp.value.removeTree(name);
+    auto build = top.value.walkAll("build");
+    alias S = Store!(typeof(build.value));
+    // The process that moves results, and a reader in another.
+    S store, reader;
+    assert(S.open(build.value, "1-1", store));
+    assert(S.open(build.value, "2-2", reader));
+    bool alive(string h) => h != "9-9"; // every holder runs but `9-9`
+    auto out_ = top.value.walkAll("runs/r/out");
+
+    // Publishes the bytes `b` as `task`, under one key whatever the bytes.
+    const(ResultRecord)* publishOne(string task, char b, bool replacing)
+    {
+        cast(void) out_.value.removeTree(task); // the link the last one left
+        auto dir = out_.value.walkAll(task);
+        char[8] bytes = b;
+        assert(!dir.value.writeFileAtomic("f", bytes[]).hasError);
+        ResultRecord r;
+        r.task = task;
+        r.resultKey = task ~ "-key";
+        r.outputs = [OutputRecord("f", 8, false, blake3(cast(const(ubyte)[]) bytes[]))];
+        return store.publish(out_.value, task, r, "../../../build/" ~ layoutDir ~ "/results/{}/out", replacing, &alive);
+    }
+    string bytesOf(string key)
+    {
+        string s;
+        assert(readAll(build.value, layoutDir ~ "/results/" ~ key ~ "/out/f", s));
+        return s;
+    }
+    // A lookup between the check and the move: it misses.
+    size_t raced;
+    void lookUp(string key)
+    {
+        ++raced;
+        assert(reader.find(key) is null, "a lookup reads what moves");
+        assert(store.published(key), "the move has not begun");
+    }
+
+    // A replacement: the lookup in its window misses, and the replacement
+    // goes ahead; once it ends, the lookup reads the new result.
+    assert(publishOne("a", 'x', false) !is null, store.note);
+    store.beforeTrash = &lookUp;
+    const replaced = publishOne("a", 'y', true);
+    assert(raced == 1 && replaced !is null && store.trashedOld && !store.replaceWaits, store.note);
+    assert(bytesOf("a-key") == "yyyyyyyy");
+    assert(reader.find("a-key") !is null, reader.note);
+
+    // A removal: the same.
+    assert(publishOne("b", 'x', false) !is null, store.note);
+    string[] held;
+    assert(store.remove((ref const ResultRecord r) => r.task == "b", &alive, held) == ["b-key"]);
+    assert(raced == 2 && !held.length && !store.published("b-key"));
+    assert(reader.find("b-key") is null);
+
+    // The reader holds a lease on `a` from its lookup: the replacement waits
+    // and never reaches the move.
+    store.beforeTrash = null;
+    const kept = publishOne("a", 'z', true);
+    assert(store.replaceWaits && !store.trashedOld && store.note.canFind("waits for a live lease"), store.note);
+    assert(kept !is null && kept.outputs[0].digest == blake3(cast(const(ubyte)[]) "yyyyyyyy"));
+    assert(bytesOf("a-key") == "yyyyyyyy", "the leased bytes stay");
+    reader.releaseLeases();
+
+    // Another live process's mark holds it too: the replacement waits and
+    // publishes nothing, a plain publication of the key publishes nothing,
+    // and a lookup misses.
+    auto leases = build.value.walkAll(layoutDir ~ "/leases/a-key");
+    void markAs(string h)
+    {
+        enum mode = OpenMode(Access.write, Disposition.createNew);
+        assert(!leases.value.openFile!mode(S.markPrefix ~ h).hasError);
+    }
+    markAs("7-7");
+    assert(publishOne("a", 'z', true) is null && store.replaceWaits, store.note);
+    assert(bytesOf("a-key") == "yyyyyyyy");
+    assert(publishOne("a", 'z', false) is null, store.note);
+    assert(bytesOf("a-key") == "yyyyyyyy");
+    assert(reader.find("a-key") is null, "a marked key misses");
+    reader.releaseLeases();
+
+    // A dead holder's mark is reclaimed by its name: by garbage collection,
+    // by a lookup that knows its holder ended, and by a replacement.
+    assert(!leases.value.unlinkAt(S.markPrefix ~ "7-7").hasError);
+    markAs("9-9");
+    assert(reader.find("a-key") is null, "a lookup that cannot tell misses");
+    reader.releaseLeases();
+    cast(void) store.collectGarbage(&alive);
+    assert(reader.find("a-key") !is null, "garbage collection took the dead mark");
+    reader.releaseLeases();
+    static bool runs(string h) @safe nothrow => h != "9-9";
+    markAs("9-9");
+    reader.holderAlive = &runs;
+    assert(reader.find("a-key") !is null, "the lookup took the dead mark");
+    reader.releaseLeases();
+    markAs("9-9");
+    assert(publishOne("a", 'z', true) !is null && store.trashedOld && !store.replaceWaits, store.note);
+    assert(bytesOf("a-key") == "zzzzzzzz");
+    foreach (h; ["9-9", "1-1"])
+        assert(statPath(build.value, layoutDir ~ "/leases/a-key/" ~ S.markPrefix ~ h).hasError, h);
+
+    // Reclaiming a dead mark leaves a live one beside it.
+    assert(reader.mark("a-key"));
+    markAs("9-9");
+    cast(void) store.collectGarbage(&alive);
+    assert(!statPath(build.value, layoutDir ~ "/leases/a-key/" ~ S.markPrefix ~ "2-2").hasError, "a live mark stays");
+    assert(statPath(build.value, layoutDir ~ "/leases/a-key/" ~ S.markPrefix ~ "9-9").hasError, "the dead one went");
+    assert(store.find("a-key") is null, "the reader's mark holds lookups off");
+    // This store's lease holds the reader's move off, which ends its mark.
+    assert(reader.trashUnleased("a-key", &alive, () {}) == S.Trashed.leased);
+    assert(store.find("a-key") !is null);
+
+    // A mark made after the replacement's scan, by a removal that has yet
+    // to scan, does not stop the replacement taking the place it emptied;
+    // that removal then meets the replacement's lease.
+    reader.releaseLeases();
+    void lateMark(string key) { assert(reader.mark(key)); }
+    store.beforeTrash = &lateMark;
+    const late = publishOne("a", 'w', true);
+    store.beforeTrash = null;
+    assert(late !is null && store.trashedOld && !store.replaceWaits, store.note);
+    assert(bytesOf("a-key") == "wwwwwwww");
+    assert(reader.trashUnleased("a-key", &alive, () {}) == S.Trashed.leased);
+    assert(bytesOf("a-key") == "wwwwwwww");
+
+    // BGS10: an older layout in which a live process marks a key stays.
+    auto older = build.value.walkAll("v1/leases/k");
+    {
+        enum mode = OpenMode(Access.write, Disposition.createNew);
+        assert(!older.value.openFile!mode(S.markPrefix ~ "2-2").hasError);
+    }
+    assert(!collectOlderLayouts(build.value, &alive, layoutVersion, 0, force: true).length, "a live mark keeps v1");
+    assert(!older.value.unlinkAt(S.markPrefix ~ "2-2").hasError);
+    assert(!older.value.openFile!(OpenMode(Access.write, Disposition.createNew))(S.markPrefix ~ "9-9").hasError);
+    assert(collectOlderLayouts(build.value, &alive, layoutVersion, 0, force: true) == ["v1"], "a dead one does not");
+}
+
+/// BGS4, BGS6: verification leases each result it rehashes, so another
+/// process's eviction leaves it; a corruption it finds moves under the
+/// key's mark, and only the entry it examined: one published in its place
+/// meanwhile stays.
+@("build_graph.store.verify.movesOnlyWhatItExamined")
+@system unittest
+{
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
+    import std.process : environment, thisProcessID;
+
+    auto vfs = new BlockingVfs;
+    auto tmp = openRoot!(Rights.all)(vfs, environment.get("TMPDIR", "/tmp"), ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    assert(!tmp.hasError);
+    const name = text("sparkles-store-verify-", thisProcessID);
+    cast(void) tmp.value.removeTree(name);
+    auto top = tmp.value.walkAll(name);
+    scope (exit)
+        cast(void) tmp.value.removeTree(name);
+    auto build = top.value.walkAll("build");
+    alias S = Store!(typeof(build.value));
+    S store, other;
+    assert(S.open(build.value, "1-1", store));
+    assert(S.open(build.value, "2-2", other));
+    bool alive(string) => true;
+    auto out_ = top.value.walkAll("runs/r/out");
+    void publishOne(string task, string key)
+    {
+        cast(void) out_.value.removeTree(task);
+        auto dir = out_.value.walkAll(task);
+        char[8] bytes = 'x';
+        assert(!dir.value.writeFileAtomic("f", bytes[]).hasError);
+        ResultRecord r;
+        r.task = task;
+        r.resultKey = key;
+        r.outputs = [OutputRecord("f", 8, false, blake3(cast(const(ubyte)[]) bytes[]))];
+        assert(other.publish(out_.value, task, r, "../../../build/" ~ layoutDir ~ "/results/{}/out") !is null,
+            other.note);
+    }
+    auto results = build.value.walk(layoutDir ~ "/results");
+    void corrupt(string key)
+    {
+        auto dir = results.value.walk(key ~ "/out");
+        assert(!dir.value.writeFileAtomic("f", "yyyyyyyy").hasError);
+    }
+
+    // A correct entry takes the corrupt one's place before the move.
+    publishOne("a", "a-key");
+    publishOne("good", "good-key");
+    other.releaseLeases();
+    corrupt("a-key");
+    void swap(string key)
+    {
+        assert(!results.value.renameAt(key, results.value, "old-" ~ key).hasError);
+        assert(!results.value.renameAt("good-key", results.value, key).hasError);
+    }
+    store.beforeTrash = &swap;
+    assert(store.verify(["a-key"]) == ["a-key"]);
+    store.beforeTrash = null;
+    string kept;
+    assert(readAll(results.value, "a-key/out/f", kept) && kept == "xxxxxxxx", "the entry in its place stays");
+    // The result it rehashed is leased: another process's eviction leaves it.
+    assert(other.leasedByOthers("a-key", &alive));
+
+    // Without one, the corrupt entry moves.
+    corrupt("a-key");
+    assert(store.verify(["a-key"]) == ["a-key"]);
+    assert(!store.published("a-key"));
+}
+
+/// BGS10: an older layout is collected on its own only once idle for the
+/// threshold, its last use the latest of its stamp, its clock probe and its
+/// holder and lease directories; an age of 0 takes it at once; a live
+/// holder file or lease keeps it either way; a newer layout and this one
+/// stay; and the listing reports each layout's size and last use.
+@("build_graph.store.layouts.idle")
+@system unittest
+{
+    import core.time : days;
+    import std.datetime.systime : Clock, SysTime, unixTimeToStdTime;
+    import std.file : exists, mkdirRecurse, remove, rmdirRecurse, setTimes, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
+
+    const tmp = environment.get("TMPDIR", "/tmp");
+    const name = text("sparkles-store-layouts-", thisProcessID);
+    const top = buildPath(tmp, name, "build");
+    scope (exit)
+        rmdirRecurse(buildPath(tmp, name));
+    auto vfs = new BlockingVfs;
+    auto root = openRoot!(Rights.all)(vfs, tmp, ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    auto build = root.value.walkAll(name ~ "/build");
+    alias S = Store!(typeof(build.value));
+    S store;
+    assert(S.open(build.value, "1-1", store));
+    bool alive(string h) => h == "2-2";
+    bool none(string) => false;
+    const older = text("v", layoutVersion - 1), oldest = text("v", layoutVersion - 2);
+    const newer = text("v", layoutVersion + 1);
+    const old = Clock.currTime - 8.days, recent = Clock.currTime - 6.days;
+    // To the second: an ext4 with 128-byte inodes, among others, keeps no finer.
+    static long secondOf(SysTime t) => (t.stdTime - unixTimeToStdTime(0)) / 10_000_000;
+    static long secondOfNs(long ns) => ns / 1_000_000_000;
+    void make(string layout, string[] files, SysTime[] times)
+    {
+        foreach (i, file; files)
+        {
+            mkdirRecurse(buildPath(top, layout, file == "leases" || file == "holders" ? file : "."));
+            if (file != "leases" && file != "holders")
+                write(buildPath(top, layout, file), "12345");
+            setTimes(buildPath(top, layout, file), times[i], times[i]);
+        }
+        // The directory itself as old as its oldest entry: nothing else ran in it.
+        setTimes(buildPath(top, layout), times[0], times[0]);
+    }
+
+    // `oldest`, with no stamp or holder files, dated by its clock probe
+    // alone: its leases are older still. `older`, by its stamp: its leases
+    // are a week old, so the stamp is what keeps it.
+    make(oldest, ["leases", "clock-probe"], [old - 30.days, old]);
+    make(older, ["leases", layoutStamp], [old, recent]);
+    make(newer, ["leases"], [old - 30.days]);
+
+    const all = layouts(build.value, &alive, sizes: true);
+    assert(all.length == 4 && all[0].name == oldest && all[1].name == older && all[2].name == layoutDir
+        && all[3].name == newer, text(all));
+    assert(all[0].bytes == 5, text("bytes ", all[0].bytes));
+    assert(!all[0].live, "nothing holds it");
+    assert(secondOfNs(all[0].lastUsedNs) == secondOf(old), text("last used ", all[0].lastUsedNs, ", not ", old));
+    assert(secondOfNs(all[1].lastUsedNs) == secondOf(recent),
+        text("the stamp dates it: last used ", all[1].lastUsedNs, ", not ", recent));
+    bool self(string h) => h == "1-1";
+    assert(layouts(build.value, &self)[2].live && !all[2].live, "this store's holder file holds this layout");
+
+    // A week idle: `oldest` goes; `older`, stamped six days ago, stays.
+    assert(collectOlderLayouts(build.value, &alive) == [oldest]);
+    // A live holder file keeps `older` even at an age of 0, and so does a
+    // live lease; once neither is live, it goes. `newer` and this layout
+    // stay whatever the age.
+    mkdirRecurse(buildPath(top, older, "holders"));
+    write(buildPath(top, older, "holders", "2-2"), "");
+    assert(!collectOlderLayouts(build.value, &alive, layoutVersion, 0, force: true).length);
+    remove(buildPath(top, older, "holders", "2-2"));
+    mkdirRecurse(buildPath(top, older, "leases", "k"));
+    write(buildPath(top, older, "leases", "k", "2-2"), "");
+    assert(!collectOlderLayouts(build.value, &alive, layoutVersion, 0, force: true).length);
+    assert(!collectOlderLayouts(build.value, &none, layoutVersion, 0).length, "used within the hour, it stays");
+    assert(collectOlderLayouts(build.value, &none, layoutVersion, 0, force: true) == [older]);
+    assert(!collectOlderLayouts(build.value, &none, layoutVersion, 0, force: true).length);
+    assert(exists(buildPath(top, newer)) && exists(buildPath(top, layoutDir)));
+    // A collection that ended set its layout aside and never removed it:
+    // it goes though no older layout is left.
+    mkdirRecurse(buildPath(top, text(".collecting-", older, "-99999999")));
+    assert(!collectOlderLayouts(build.value, &none, layoutVersion, 0, force: true).length);
+    assert(!exists(buildPath(top, text(".collecting-", older, "-99999999"))));
+    // A layout without holder files names the last process to open it in
+    // its clock probe: while that runs, even a forced collection keeps it.
+    make(oldest, ["leases", "clock-probe"], [old, old]);
+    write(buildPath(top, oldest, "clock-probe"), "2-2");
+    setTimes(buildPath(top, oldest, "clock-probe"), old, old);
+    setTimes(buildPath(top, oldest), old, old);
+    assert(!collectOlderLayouts(build.value, &alive, layoutVersion, 0, force: true).length);
+    assert(collectOlderLayouts(build.value, &none, layoutVersion, 0, force: true) == [oldest]);
+    // Closing the store ends its holder file.
+    store.close();
+    assert(!exists(buildPath(top, layoutDir, "holders", "1-1")));
 }
 
 /// BGS5: a list records each manifest's result key, and a list already led
@@ -1812,7 +2594,7 @@ private bool word(scope const(char)[] line, string keyword, out string rest) @sa
     Store!(typeof(build.value)) store;
     assert(Store!(typeof(build.value)).open(build.value, "1-1", store));
     auto out_ = top.value.walkAll("runs/r/out");
-    auto lists = build.value.walk("v2/manifests");
+    auto lists = build.value.walk(layoutDir ~ "/manifests");
     assert(!lists.hasError);
     bool dead(string) => false;
 
@@ -1825,7 +2607,7 @@ private bool word(scope const(char)[] line, string keyword, out string rest) @sa
         r.task = task;
         r.resultKey = key.length ? key : task ~ "-key";
         r.outputs = [OutputRecord("f", 8, false, blake3(cast(const(ubyte)[]) bytes[]))];
-        assert(store.publish(out_.value, task, r, "../../../build/v2/results/{}/out") !is null, store.note);
+        assert(store.publish(out_.value, task, r, "../../../build/" ~ layoutDir ~ "/results/{}/out") !is null, store.note);
         return r.resultKey;
     }
     string listOf(string declared)
@@ -1940,13 +2722,13 @@ private string[] repeatLines(string s, size_t n) @safe pure
     m.block = &p;
     store.useManifest("d", m, "k");
     string kept;
-    assert(readAll(build.value, "v2/probes/" ~ digest, kept) && kept == p.text);
+    assert(readAll(build.value, layoutDir ~ "/probes/" ~ digest, kept) && kept == p.text);
     assert(store.manifests("d")[0].probes == digest);
     const back = store.probes(digest);
     assert(back !is null && *back == p);
     assert(store.probes(digest) is back, "read once per process");
 
-    auto blocks = build.value.walk("v2/probes");
+    auto blocks = build.value.walk(layoutDir ~ "/probes");
     assert(!blocks.hasError);
     const other = "0".replicate(64);
     assert(!blocks.value.writeFileAtomic(other, p.text).hasError);

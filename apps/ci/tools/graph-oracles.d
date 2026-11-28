@@ -1185,17 +1185,33 @@ Verdict[] oracle17()
         write(record, readText(record).replace(text("format ", formatVersion, "\n"), "format 99\n"));
         const unknown = s.store.find("F") is null && exists(buildPath(s.dir, "build", layoutDir, "results", "F"));
         s.store.releaseLeases();
-        // The older layout goes only when no lease in it is live.
+        // The older layout goes only when no lease in it is live, and on its
+        // own only once idle: a revision that takes turns keeps it.
         s.leaseAs("F", "99999-2");
         bool other(string h) => h == "99999-2";
-        const whileLeased = collectOlderLayouts(s.build, &other, layoutVersion + 1);
+        const whileLeased = collectOlderLayouts(s.build, &other, layoutVersion + 1, 0, force: true);
+        const whileRecent = collectOlderLayouts(s.build, &none, layoutVersion + 1);
+        // Its last use eight days ago: a run's pruning takes it.
+        {
+            import core.time : days;
+            import std.datetime.systime : Clock;
+            import std.file : SpanMode, dirEntries, setTimes;
+
+            const old = Clock.currTime - 8.days;
+            // Every entry in it, and itself: nothing ran in it since.
+            const dir = buildPath(s.dir, "build", layoutDir);
+            foreach (e; dirEntries(dir, SpanMode.shallow))
+                setTimes(e.name, old, old);
+            setTimes(dir, old, old);
+        }
         const afterwards = collectOlderLayouts(s.build, &none, layoutVersion + 1);
         vs ~= Verdict("step 8", !separate ? "the two layouts do not have directories of their own"
             : !unknown ? "an entry in an unknown format was served or removed"
             : whileLeased.length ? "the older layout went while a lease in it was live"
-            : afterwards != [layoutDir] ? text("garbage collection removed ", afterwards, ", not ", layoutDir) : null,
+            : whileRecent.length ? "the older layout went though it was used within the idle threshold"
+            : afterwards != [layoutDir] ? text("pruning a week idle removed ", afterwards, ", not ", layoutDir) : null,
             text(layoutDir, " and ", nextLayoutDir, " are separate; an unknown format is a miss left in place; ", layoutDir,
-            " went once its lease ended"));
+            " stayed while leased or used recently, and went once a week idle"));
     }
 
     vs ~= oracle17DigestRecords();

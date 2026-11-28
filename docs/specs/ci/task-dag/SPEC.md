@@ -87,6 +87,7 @@ ci stats [--merges [--badge-dir DIR]] [statistics options]
 
 ci commits build-each [--base REF] [--packages NAME...]
 ci cache seed-dub | stats | list | gc
+ci cache prune-layouts [--older-than AGE]
 ci cache pin-costs FILE [--history-remote URL]
 ci cache gc-r2 [--keep-commits N] [--grace-days N] [--no-delete]
 ci cache verify [--rerun [--determinism-sample N]] [--key KEY...] [--task TASK...]
