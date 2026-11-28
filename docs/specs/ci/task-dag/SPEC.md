@@ -796,8 +796,11 @@ running at once never misread each other's):
 its processes' cgroup `memory.peak` where they were accounted and their
 sampled resident set elsewhere, from an action that succeeded or was killed at
 its own limit, never one that failed early, timed out or was stopped. A kill
-records the limit, so the next limit is twice that, up to the budget: a leak
-costs a few runs and stops at the budget, and a genuine need is met; a success
+records the limit, so the next limit is twice that, up to the bounding
+cgroup's limit less the reserve (never lowered by what other work held at the
+start, so an action too large for the shared budget runs alone, TDM18, rather
+than fail at it): a leak
+costs a few runs and stops at that limit, and a genuine need is met; a success
 after a kill, in a later run, replaces the kill, and a kill replaces only a
 smaller record; within one run a kill stands over a success of the same
 identity, a coverage compile's over its plain fallback's. Runs
