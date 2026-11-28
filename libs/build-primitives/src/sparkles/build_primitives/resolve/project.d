@@ -18,7 +18,7 @@ module sparkles.build_primitives.resolve.project;
 
 import std.algorithm.searching : canFind, countUntil, endsWith, startsWith;
 import std.algorithm.sorting : sort;
-import std.array : array, replace;
+import std.array : array, join, replace;
 import std.conv : text;
 import std.path : dirName;
 import sparkles.build_primitives.resolve.paths : isAbsolutePath, joinedPath, normalizedPath, relativePathTo;
@@ -489,6 +489,11 @@ private void collectDependencies(Project project, Package p) @safe
     // The path dependencies its top level states first, each loaded before
     // any is collected: a configuration's does not displace another's.
     Package[string] pending;
+    // They stand for their packages below `p` only (BGR4).
+    string[] named;
+    scope (exit)
+        foreach (n; named)
+            project.byPath.remove(n);
     foreach (name; p.allDependencyNames)
     {
         const top = name in p.settings.dependencies;
@@ -502,7 +507,11 @@ private void collectDependencies(Project project, Package p) @safe
             {
                 project.byName[dependency.name] = dependency;
                 pending[dependency.name] = dependency;
-                project.byPath[rootNameOf(name)] = dependency.base;
+                if (rootNameOf(name) !in project.byPath)
+                {
+                    project.byPath[rootNameOf(name)] = dependency.base;
+                    named ~= rootNameOf(name);
+                }
             }
         }
     }
@@ -913,6 +922,9 @@ TestRoot addTestRunnerConfiguration(Project project, const BuildPlatform platfor
     auto root = project.root;
     if (requested.length && root.configuration(requested) is null)
         fail(text("`", root.name, "` has no configuration `", requested, "`"));
+    if (requested.length && !root.configuration(requested).matchesPlatform(platform))
+        fail(text("the configuration `", requested, "` of `", root.name, "` is not for ",
+            platform.config.length ? platform.config : platform.platform.join("-")));
     string baseConfiguration = requested.length ? requested
         : root.configuration("unittest") !is null ? "unittest" : null;
     if (baseConfiguration is null)

@@ -267,6 +267,12 @@ private Resolution resolveOrThrow(ref const ResolveRequest request, ResolveTree 
         configuration = defaultConfiguration(project, platform);
     if (configuration.length && project.root.configuration(configuration) is null)
         fail(text("`", project.root.name, "` has no configuration `", configuration, "`"));
+    // A configuration asked for must suit the platform: its sources are another
+    // platform's otherwise.
+    if (request.configuration.length && !request.testRoot
+        && !project.root.configuration(configuration).matchesPlatform(platform))
+        fail(text("the configuration `", configuration, "` of `", project.root.name, "` is not for ",
+            platform.config.length ? platform.config : platform.platform.join("-")));
     resolution.configuration = configuration;
 
     auto configurations = packageConfigurations(project, platform, configuration);
@@ -1168,6 +1174,24 @@ importPaths "include"
     auto r = resolve(ResolveRequest(directory: "/s", platform: linuxLdc), tree);
     assert(r.hasValue, r.error.message);
     assert(r.value.target("k").directory == "/s/k");
+}
+
+/// `-c` naming another platform's configuration is refused, as a build or as
+/// a test root's base, never resolved for this one.
+@("build_primitives.resolve.configure.resolve.configurationForAnotherPlatform")
+@safe unittest
+{
+    auto tree = memoryTree([
+        "/w/dub.sdl": "name \"w\"\nconfiguration \"posix\" {\n    platforms \"linux\"\n}\n"
+            ~ "configuration \"win\" {\n    platforms \"windows\"\n}\n",
+        "/w/source/w.d": "",
+    ]);
+    assert(resolve(ResolveRequest(directory: "/w", configuration: "posix", platform: linuxLdc), tree).hasValue);
+    auto build = resolve(ResolveRequest(directory: "/w", configuration: "win", platform: linuxLdc), tree);
+    assert(build.hasError && build.error.message.canFind("is not for"), build.error.message);
+    auto test = resolve(ResolveRequest(directory: "/w", configuration: "win", buildType: "unittest",
+        platform: linuxLdc, testRoot: true), tree);
+    assert(test.hasError && test.error.message.canFind("is not for"), test.error.message);
 }
 
 @("build_primitives.resolve.configure.resolve.errors")
