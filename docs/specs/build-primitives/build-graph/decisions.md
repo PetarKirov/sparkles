@@ -669,6 +669,15 @@ libraries' behaviour; none is a dependency of this repository's packages.
 **Revisit when** `ci examples standalone` moves onto the build graph, or a
 comparison snippet's dependency becomes a dependency of a package in scope.
 
+**Revisited (E7).** The example runners moved onto the build graph. The
+registry packages and their dependencies are pinned in `nix/ci-dub-lock.json`
+(vibe-core 2.14.0 with eventcore 0.9.39, the version the eventcore snippets
+name, which vibe-core's range admits). Collie, Kiss and Hunt stay the clones
+the preparation tool makes, read as the path dependencies the snippets name;
+a path dependency its dependent states at its top level stands for its package
+below that dependent, as dub selects it
+(BGR4), so Hunt-net's and Collie's version ranges reach the clones.
+
 ## D30: Deterministic build failures are cached (accepted)
 
 **Question.** BGA7 replays an action's diagnostics on a hit. Is a failing
