@@ -1,0 +1,10 @@
+[package]
+name = "egui-probe"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+egui = { path = "egui-src/crates/egui", features = ["default_fonts"] }
+
+[profile.release]
+debug = 1
