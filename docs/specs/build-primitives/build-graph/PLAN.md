@@ -397,6 +397,20 @@ Stages, each measured as it lands:
    old, and the runs themselves pay ~10 s of planning and 25–45 % more
    compile time under contention.
 
+   Then a leg's claim was parted from its threads (CIC11, T18): it claims
+   `ceil(p)` tokens, at most half the capacity, and runs `ceil(1.25 p) + 1`
+   threads, at least 8 after a 10 s run, under a thread budget of twice the
+   capacity (TDM10); and the executor reports every admission decision
+   (TDO10, `ci test --trace-admission`). The warm test phase over 11 runs:
+   79–118 s, against 97–156 s with the claim equal to the threads. The trace
+   ties the spread to the capacity, which `hwParallelism` caps by the host's
+   load: 79 s at 26 tokens, 84 s at 20, 95 s at 16, 108 s at 13. In each, the
+   head waits on tokens or the thread budget 95–100 % of the time; the floor
+   is wired's 59 s leg and the CPU the other legs need. A cold
+   `--build-only`, which now builds the coverage variants too (329 compiles),
+   waits on the memory budget (45–65 % of the time: test roots' 4 GiB
+   defaults) and on the memory-pressure hold (31–53 %).
+
 Gate:
 
 - Oracle `bgp2`: a second request with nothing changed takes the kept plan,

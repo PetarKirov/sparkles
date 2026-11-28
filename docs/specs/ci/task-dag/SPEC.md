@@ -549,23 +549,36 @@ the test runner's core library, never through the standalone runner or dub
 
 - **Nodes:** each leg is one test action and one node, the build graph's unit
   of reuse. The `-t N` leg claims the processors the run may use and its
-  quota pays for, not what their load leaves, and its `-t N` is the weight
-  the run admits of that claim: the claim clamped to the run's capacity
-  (TDM10, build-graph BGA8). So a kept plan holds whatever the host's load
+  quota pays for, not what their load leaves, and the run binds its claim and
+  its `-t` (below; TDM10, build-graph BGA8). So a kept plan holds whatever the host's load
   (build-graph BGP2). It runs up to `N` worker
   sessions as supervised process groups (TDE1), places the binary's tests on
   them, and runs the `@serial` tests after the others. The `-t 1` leg has
   weight one and runs each test on its worker's main thread.
-- **Threads:** on Linux, a parallel leg planned at `-t P` runs, and claims, a
-  thread count bound when the run starts, never planned, so a plan does not
-  change with it. With `p` the parallelism its last successful run reached,
-  its workers' CPU, user and system, over its wall time
-  (`<cache>/sparkles/timings`), the count is `ceil(1.25 p) + 1`, at most `P`.
-  A leg no run has timed, and one whose record shows no CPU, gets `min(P, 8)`;
-  one whose last run took 30 s or more gets at least that. The last `-t` whose
-  value is a count is the one rewritten, the one the runner obeys; a vector
-  that also sets the threads in another spelling (`-t4`, `--threads=4`) is
-  left as planned ([decision T18](../../build-primitives/task-dag/decisions.md#t18-what-a-test-leg-claims-and-cold-predictions)).
+- **Threads:** a parallel leg planned at `-t P` claims, and runs, two numbers
+  bound when the run starts, never planned, so a plan does not change with
+  them, and both at most `P` and the run's capacity. With `p` the parallelism
+  its last successful run reached, its workers' CPU, user and system, over
+  its wall time (`<cache>/sparkles/timings-v<format>`, on Linux), its claim, the tokens
+  it holds, is `ceil(p)`, at least 1 and at most half the capacity, so the
+  two longest legs' claims fit beside each other rather than one taking every
+  token. Its threads, its
+  `-t`, are `ceil(1.25 p) + 1`, at least the claim, and at least 8 when that
+  run took 10 s or more. A leg no run has timed, and one whose record shows
+  no CPU, runs 8 threads and claims as many, the claim at most half the
+  capacity. The claim follows what a leg uses on average and the threads
+  what it uses in its bursts, so legs overlap and fill the CPU; the run's
+  thread budget, twice its capacity (TDM10), bounds what the running nodes'
+  threads add up to. This binding is the one place a test's `$JOBS` is
+  bound: every `-t $JOBS` is bound to the threads; without one, the last
+  `-t` whose value is a count, the one the runner obeys. A vector that sets
+  the threads itself, in another spelling (`-t4`, `--threads=4`) or as a
+  `-t <count>` beside the plan's `-t $JOBS`, keeps its planned claim, its
+  `$JOBS` bound to it clamped to the capacity, its own count as it is, and
+  that count, the last the runner reads, charged to the thread budget
+  ([decision T18](../../build-primitives/task-dag/decisions.md#t18-what-a-test-leg-claims-and-cold-predictions)).
+- **Trace:** `ci test --trace-admission=FILE` writes the run's admission
+  trace (task-DAG TDO10) to `FILE`.
 - **Output:** the leg's output is the lines the core's plain-text renderer
   makes of its events, and its observations include the passed, failed and
   skipped counts and the failed tests' names (TDM11). ci's reporters render
@@ -808,7 +821,7 @@ action that would have fit; a test leg's workers run in
 one run group under the leg's limit (Event Horizon §13.7), which counts their
 peak together. Each action's predicted duration, which orders admission
 (task-DAG TDM8), is the wall time of its last successful run under the same
-identity, recorded with its CPU in `<cache>/sparkles/timings` as the peaks
+identity, recorded with its CPU in `<cache>/sparkles/timings-v<format>` as the peaks
 are, each run's replacing the last; of two actions sharing an identity in one
 run, the longer is kept. A compile with no record takes 200 ms for each D
 module its argument vector names, at least 500 ms; one that names none, and
@@ -825,7 +838,7 @@ system, as far as the deficit, all of them if they are fewer, freeing their
 bytes (build graph BGS5) on a thread of its own, at most every 30 seconds, and
 holds unbounded; under the floor it cancels, naming the file system and its
 free space. The run reports each file system's free space at its start and its
-end. On other systems a run admits by tokens alone.
+end. On other systems a run admits by tokens and its thread budget alone, each test leg unmeasured.
 
 ### 5.9 Maintenance commands
 

@@ -280,6 +280,7 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
                 warning(i"$(degradation)");
 
     auto reporting = RunReporting(interlaced: cmd.interlaced, timings: true, dryRun: cmd.dryRun,
+        traceAdmission: cmd.traceAdmission,
         ci: CiLog.detect(&systemEnvironment));
     // CIC19: status lines through the console, and (TDO8) a live view
     // beneath them on a terminal outside CI; or the plain transcript.

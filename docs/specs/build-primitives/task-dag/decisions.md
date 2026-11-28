@@ -332,12 +332,15 @@ repository's 85 test legs, 146 compiles and 89 links, 2026-11-28:
 
 **Choice.**
 
-- A leg claims, and runs at, `ceil(1.25 p) + 1` threads, `p` its last run's
-  parallelism, at most as planned, and at least 8 when it is unmeasured,
-  shows no CPU, or took 30 s or more. The claim and the threads stay one
-  number, so the host is never oversubscribed by the claim's own legs; the
-  quarter and the one let a leg that used all it had grow, and the floor
-  keeps a long leg from being throttled into the critical path.
+- A leg claims `ceil(p)` tokens, `p` its last run's parallelism, at most
+  half the capacity so the claims of the two longest legs (wired, font) fit
+  together, and
+  runs `ceil(1.25 p) + 1` threads but at least its claim, and at least 8
+  after a run of 10 s or more, both at most as planned and the capacity;
+  unmeasured, or with no CPU, it runs 8 and claims as many, at most half the
+  capacity. The claim fills the CPU on average; the threads cover a leg's
+  bursts (wired took 84 s at 4 threads, 59 s at 8); the run's thread budget,
+  twice its capacity, bounds how far the bursts can oversubscribe the host.
 - A compile weighs one token (build-graph BGA8).
 - A cold default is a high percentile, not the most: 4 GiB for a test root's
   compile, 2 GiB for another compile, 1 GiB for a link. The few larger
@@ -350,9 +353,12 @@ repository's 85 test legs, 146 compiles and 89 links, 2026-11-28:
 
 **Alternatives rejected.**
 
-- A leg's claim from its CPU and its threads left at the plan's: the
-  closest fit to what a leg uses, but its bursts would oversubscribe the
-  host beyond the tokens.
+- A leg's claim from its CPU and its threads left at the plan's, unbounded:
+  the closest fit to what a leg uses, but nothing would bound the threads
+  of many legs running at once.
+- Its claim and threads one number: no oversubscription, but the CPU idle.
+  Measured so, the legs' tokens filled while the CPU sat at 30–45 % and the
+  warm test phase took 97–156 s against a 60–70 s floor.
 - A fixed smaller `-t` for every leg: font and base would be throttled, and
   legs that wait on timers would still take tokens they do not use.
 - The largest peak as the cold default: safe, but a cold build waits on

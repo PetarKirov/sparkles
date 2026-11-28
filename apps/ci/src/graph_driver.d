@@ -1747,8 +1747,17 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     // TDM10: the host's parallelism, its quotas and load folded in, read once:
     // what the run admits, and what each test leg's `$JOBS` is bound to (BGA8).
     layout.capacity = o.jobs ? o.jobs : hwParallelism();
+    layout.callerBindsJobs = true;
     g.into = o.into;
     auto nodes = executionNodes(g.plan.graph, layout, declared);
+    // CIC11: each test leg's claim and threads, from the timings earlier
+    // runs recorded: the one place a test's `$JOBS` is bound.
+    {
+        import run_resources : Timings, bindTestLegs, loadTimings;
+
+        const timings = o.cache.length ? loadTimings(o.cache) : Timings.init;
+        bindTestLegs(nodes, timings, layout.capacity);
+    }
     // D62: a test that declares `dub` runs with the real one first on its
     // `PATH`; every other test meets the trap.
     foreach (ref n; nodes)
@@ -1869,8 +1878,7 @@ GraphRun runGraph(string root, string only, RunOptions o)
         {
             const peaks = loadPeaks(o.cache);
             predict(p.nodes, peaks);
-            // TDM8, CIC11: predicted durations order admission, and each
-            // parallel test leg claims, and runs, the threads it uses.
+            // TDM8: predicted durations order admission.
             const timings = loadTimings(o.cache);
             predictTimes(p.nodes, timings);
             const bounding = limitingCgroup();
@@ -1880,6 +1888,13 @@ GraphRun runGraph(string root, string only, RunOptions o)
             info(i"$(budget)");
             info(i"disk at the start: $(watch.report())");
         }
+    }
+    // TDM10, CIC11: a leg's threads exceed its claim; together the running
+    // nodes' threads stay within a multiple of the capacity.
+    {
+        import run_resources : threadOversubscription;
+
+        o.reporting.resources.threadBudget = threadOversubscription * p.layout.capacity;
     }
     const r = runActions(p.nodes, p.run.plan.graph, p.layout, w, p.layout.capacity,
         &p.run.stats, o.failFast, p.handlers, o.reporting);
