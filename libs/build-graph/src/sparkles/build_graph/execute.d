@@ -424,6 +424,9 @@ struct RunStats
     /// (the run records of observability OD21 time each test leg).
     Duration[string] wallTimes;
     bool[string] succeeded; /// ditto
+    /// Per executed task: the CPU its processes used, user and system
+    /// together, from which ci predicts a test leg's tokens (CIC11).
+    Duration[string] cpuTimes;
     /// Every task's outcome at the end of the run, by its id.
     OutcomeKind[string] outcomes;
     MonoTime[string] startedAt; /// ditto: when it started
@@ -972,6 +975,11 @@ struct ActionDriver
             // its own limit; one that failed early, timed out or was stopped
             // peaked short of it.
             const rec = &process.record(ctx.task);
+            {
+                import sparkles.build_primitives.task.process : cpuOf;
+
+                stats.cpuTimes[id.text] = cpuOf(rec.usage);
+            }
             const ok = outcome.match!((ref Succeeded _) => true, (ref _) => false);
             const peak = rec.memoryLimitKilled ? rec.memoryLimit
                 : rec.usage.peakCgroupMemoryBytes > rec.usage.peakRssBytes ? rec.usage.peakCgroupMemoryBytes

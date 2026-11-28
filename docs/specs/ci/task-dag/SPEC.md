@@ -556,6 +556,14 @@ the test runner's core library, never through the standalone runner or dub
   sessions as supervised process groups (TDE1), places the binary's tests on
   them, and runs the `@serial` tests after the others. The `-t 1` leg has
   weight one and runs each test on its worker's main thread.
+- **Threads:** on Linux, a parallel leg planned at `-t P` runs, and claims,
+  twice the parallelism its last successful run reached (its workers' CPU,
+  user and system, over its wall time, `<cache>/sparkles/timings`), rounded
+  up, at least 1 and at most `P`; one no run has timed runs at `P` but at
+  most 8. A leg uses its threads in bursts, so claiming `P` let one leg take
+  every token while the host sat at a fifth of its CPU, and no two packages'
+  legs ran at once. The value is bound when the run starts, never planned,
+  so a plan does not change with it.
 - **Output:** the leg's output is the lines the core's plain-text renderer
   makes of its events, and its observations include the passed, failed and
   skipped counts and the failed tests' names (TDM11). ci's reporters render
@@ -783,7 +791,12 @@ least 512 MiB and at most the budget, and one on its kind's default at the
 budget alone (task-DAG TDM20): a default admits, but a guess must not kill an
 action that would have fit; a test leg's workers run in
 one run group under the leg's limit (Event Horizon §13.7), which counts their
-peak together. The run's gate (TDM19) holds while the bounding cgroup's
+peak together. Each action's predicted duration, which orders admission
+(task-DAG TDM8), is the wall time of its last successful run under the same
+identity, recorded with its CPU in `<cache>/sparkles/timings` as the peaks
+are, each run's replacing the last; one with no record takes its kind's
+typical time: 15 s for a test root's compile, 3 s for another compile, 5 s for
+a test leg, 1 s for a link, 500 ms for the rest. The run's gate (TDM19) holds while the bounding cgroup's
 `memory.pressure`, else the host's `/proc/pressure/memory`, reports `some` over
 10 % for the last 10 seconds. It watches the file systems the run writes: the
 store's, the run directory's and the temporary directory's, each at its

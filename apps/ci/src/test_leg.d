@@ -112,6 +112,7 @@ version (Posix):
 
 import sparkles.event_horizon.proc : ProcessEvent, ProcessEventKind, ProcessStream, SupervisedProcessConfig;
 import sparkles.event_horizon.supervise : StdinFeed, superviseFed;
+import sparkles.build_primitives.task.process : cpuOf;
 import sparkles.test_runner.model : Test;
 import sparkles.test_runner.options : RunnerOptions;
 import sparkles.test_runner.session : EventKind, RunnerEvent, WorkerSession, describeEnding, workerArguments;
@@ -158,6 +159,7 @@ private struct LegRun
     bool selfRun;         // the binary speaks no runner protocol: it ran its own tests
     bool selfRunOk;       // and exited zero
     string group;         // Linux: the run group its workers run in, under the leg's limit
+    Duration cpu;         // the CPU its workers used, user and system together
 
     // Takes the session's events: renders them and counts results.
     void drain(Worker w)
@@ -256,6 +258,8 @@ private struct LegRun
         }
         const argv = workerArguments(leg.binary, leg.druntime);
         auto got = (() @trusted => superviseFed(*sched, argv, cfg, &w.feed, &onEvent))();
+        if (got.hasValue)
+            cpu += cpuOf(got.value.usage);
         if (got.hasError || got.value.spawnError.code != 0)
         {
             broken = true;
@@ -312,6 +316,9 @@ TaskOutcome runTestLeg(ref TaskContext!Sched ctx, const ref InProcessAction acti
     run.emit = &say;
     run.verbose = options.verbose;
     run.callerMerges = leg.druntime.canFind!(o => o.canFind("merge:1"));
+    // CIC11: what the workers used predicts the next run's tokens.
+    scope (exit)
+        ctx.cpuTime = run.cpu;
     // TDM20, CIC23: the leg's workers run in one run group under the limit the
     // driver gives the leg, which counts their peak together and a kill at it.
     version (linux)

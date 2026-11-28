@@ -10,7 +10,7 @@ would answer; the reads themselves (`statvfs`, PSI, `/proc`) are thin.
 */
 module run_resources;
 
-import core.time : MonoTime, msecs, seconds;
+import core.time : Duration, MonoTime, msecs, seconds;
 import std.conv : text, to;
 
 import sparkles.build_graph.execute : MemoryPeak, RunResources, RunStats, memoryIdentity;
@@ -360,6 +360,234 @@ ulong limitOf(string text) @safe pure
     assert(limitOf("max\n") == 0 && limitOf("") == 0 && limitOf("lots") == 0);
 }
 
+/// What a run measured of one action: how long it ran, and the CPU its
+/// processes used, user and system together.
+struct Timing
+{
+    Duration wall; ///
+    Duration cpu;  ///
+}
+
+/// The timings recorded for each action identity (CIC11, CIC23).
+struct Timings
+{
+    Timing[string] times; ///
+
+    /**
+    Parses `text`: one `<wall ms> <cpu ms> <identity>` per line. A line that
+    is not one, or records no wall time, is skipped.
+    */
+    static Timings parse(string text) @safe pure
+    {
+        import std.algorithm.iteration : splitter;
+        import std.array : array;
+        import std.string : lineSplitter;
+
+        Timings t;
+        foreach (line; text.lineSplitter)
+        {
+            const fields = line.splitter(' ').array;
+            if (fields.length != 3)
+                continue;
+            ulong wall, cpu;
+            try
+            {
+                wall = fields[0].to!ulong;
+                cpu = fields[1].to!ulong;
+            }
+            catch (Exception)
+                continue;
+            if (wall && wall < long.max && cpu < long.max)
+                t.times[fields[2].idup] = Timing(msecs(cast(long) wall), msecs(cast(long) cpu));
+        }
+        return t;
+    }
+
+    /// The text `parse` reads, sorted by identity.
+    string text() const @safe pure
+    {
+        import std.algorithm.sorting : sort;
+        import std.array : appender;
+
+        auto keys = times.keys;
+        keys.sort();
+        auto s = appender!string;
+        foreach (k; keys)
+            s ~= times[k].wall.total!"msecs".to!string ~ " " ~ times[k].cpu.total!"msecs".to!string ~ " " ~ k ~ "\n";
+        return s[];
+    }
+
+    /// Records a run's timings, each replacing its identity's. Whether
+    /// anything changed.
+    bool merge(const Timing[string] run) @safe pure
+    {
+        bool changed;
+        foreach (k, v; run)
+        {
+            // Kept in milliseconds, as the file holds them.
+            const next = Timing(msecs(v.wall.total!"msecs"), msecs(v.cpu.total!"msecs"));
+            if (!next.wall.total!"msecs")
+                continue;
+            const old = k in times;
+            if (!old || *old != next)
+            {
+                times[k] = next;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    /**
+    How long the action `taskId` is predicted to run (TDM8): its recorded
+    wall time, else its kind's typical one.
+    */
+    Duration predictDuration(string taskId) const @safe pure
+    {
+        import std.algorithm.searching : canFind, startsWith;
+
+        if (auto known = memoryIdentity(taskId) in times)
+            return known.wall;
+        if (taskId.startsWith("compile:") && taskId.canFind(":test-root:"))
+            return 15.seconds;
+        if (taskId.startsWith("compile:"))
+            return 3.seconds;
+        if (taskId.startsWith("test:"))
+            return 5.seconds;
+        if (taskId.startsWith("link:"))
+            return 1.seconds;
+        return 500.msecs;
+    }
+
+    /**
+    The threads, and so the tokens, of the test leg `taskId` planned at
+    `planned` threads (CIC11): twice the parallelism its last run reached,
+    its CPU over its wall time, rounded up, at least one and at most
+    `planned`; without a record, `planned` but at most `unmeasuredLegThreads`.
+    */
+    uint legThreads(string taskId, uint planned) const @safe pure
+    {
+        if (planned <= 1)
+            return planned;
+        auto known = memoryIdentity(taskId) in times;
+        if (!known)
+            return planned < unmeasuredLegThreads ? planned : unmeasuredLegThreads;
+        const wall = known.wall.total!"msecs";
+        const cpu = known.cpu.total!"msecs";
+        const twice = (2 * cpu + wall - 1) / wall;
+        return twice < 1 ? 1 : twice > planned ? planned : cast(uint) twice;
+    }
+}
+
+/// The threads of a test leg no run has timed (CIC11).
+enum uint unmeasuredLegThreads = 8;
+
+///
+@("run_resources.Timings")
+@safe pure unittest
+{
+    auto t = Timings.parse("2000 1900 compile:sparkles.base:library:ldc\nbad line\n0 5 link:x:test-root:ldc\n"
+        ~ "10000 30000 test:sparkles.wired:test-root:ldc:parallel\n100 0 test:sparkles.tiny:test-root:ldc:parallel\n");
+    assert(t.predictDuration("compile:sparkles.base:library:ldc:0a7009e2bb3a") == 2.seconds, "recorded, any digest");
+    assert(t.predictDuration("link:x:test-root:ldc:abc") == 1.seconds, "no wall time is no record");
+    assert(t.predictDuration("compile:sparkles.ui:test-root:ldc:abc") == 15.seconds);
+    // 3 cores' worth, twice that: 6 threads.
+    assert(t.legThreads("test:sparkles.wired:test-root:ldc:8ef20d4bcc5f:parallel", 32) == 6);
+    assert(t.legThreads("test:sparkles.wired:test-root:ldc:8ef20d4bcc5f:parallel", 4) == 4, "at most as planned");
+    assert(t.legThreads("test:sparkles.tiny:test-root:ldc:8ef20d4bcc5f:parallel", 32) == 1, "at least one");
+    assert(t.legThreads("test:sparkles.new:test-root:ldc:8ef20d4bcc5f:parallel", 32) == unmeasuredLegThreads);
+    assert(t.legThreads("test:sparkles.new:test-root:ldc:8ef20d4bcc5f:parallel", 2) == 2);
+    assert(t.legThreads("test:sparkles.wired:test-root:ldc:8ef20d4bcc5f:serial", 1) == 1, "a serial leg stays serial");
+    assert(t.merge(["test:sparkles.tiny:test-root:ldc:parallel": Timing(200.msecs, 100.msecs)]));
+    assert(!t.merge(["test:sparkles.tiny:test-root:ldc:parallel": Timing(200.msecs, 100.msecs)]), "unchanged");
+    assert(Timings.parse(t.text).times == t.times);
+}
+
+/// The timings of `stats`' actions that ran and succeeded, by identity.
+Timing[string] timingsOf(const ref RunStats stats) @safe pure
+{
+    Timing[string] measured;
+    foreach (id, wall; stats.wallTimes)
+        if (stats.succeeded.get(id, false))
+            measured[memoryIdentity(id)] = Timing(wall, stats.cpuTimes.get(id, Duration.zero));
+    return measured;
+}
+
+/**
+Sets each node's predicted duration from `timings` (TDM8), and gives each
+parallel test leg the threads `Timings.legThreads` says, as its weight and
+as the value of its `-t` (CIC11), so the two agree.
+*/
+void predictTimes(TaskNode[] nodes, const ref Timings timings) @safe
+{
+    import std.algorithm.searching : startsWith;
+    import std.sumtype : match;
+    import sparkles.build_primitives.task.action : InProcessAction, ProcessAction, TaskAction;
+
+    foreach (ref n; nodes)
+    {
+        n.resources.predictedDuration = timings.predictDuration(n.id.text);
+        if (!n.id.text.startsWith("test:"))
+            continue;
+        const planned = n.resources.jobsWeight;
+        const threads = timings.legThreads(n.id.text, planned);
+        if (threads == planned)
+            continue;
+        auto action = n.action;
+        bool bound;
+        action.match!(
+            (ref ProcessAction pa) { bound = rebindThreads(pa.argv, planned, threads); },
+            (ref InProcessAction ia) { bound = rebindThreads(ia.arguments, planned, threads); },
+            (ref _) {});
+        if (!bound)
+            continue; // its `-t` is not the planned one: leave the leg as planned
+        (() @trusted { n.action = action; })();
+        n.resources.jobsWeight = threads;
+    }
+}
+
+// Replaces the value of the last `-t <planned>` in `args` with `threads`;
+// whether there was one.
+private bool rebindThreads(ref string[] args, uint planned, uint threads) @safe pure
+{
+    const want = planned.to!string;
+    foreach_reverse (i; 0 .. args.length)
+        if (i + 1 < args.length && args[i] == "-t" && args[i + 1] == want)
+        {
+            args = args.dup;
+            args[i + 1] = threads.to!string;
+            return true;
+        }
+    return false;
+}
+
+///
+@("run_resources.predictTimes")
+@system unittest
+{
+    import sparkles.build_primitives.task.action : InProcessAction, ProcessAction, TaskAction;
+    import sparkles.build_primitives.task.model : ResourceClaim, taskId;
+    import std.sumtype : match;
+
+    auto t = Timings.parse("10000 30000 test:sparkles.wired:test-root:ldc:parallel\n");
+    TaskNode leg, child, other;
+    leg.id = taskId("test", "sparkles.wired", "test-root", "ldc", "8ef20d4bcc5f", "parallel").value;
+    leg.resources = ResourceClaim(jobsWeight: 32);
+    leg.action = TaskAction(InProcessAction("test:leg", ["cwd=/r", "--", "/r/t", "-t", "32"]));
+    child = leg;
+    child.action = TaskAction(ProcessAction(argv: ["/r/t", "-t", "32"]));
+    other.id = taskId("compile", "sparkles.base", "library", "ldc", "0a7009e2bb3a").value;
+    auto nodes = [leg, child, other];
+    predictTimes(nodes, t);
+    assert(nodes[0].resources.jobsWeight == 6 && nodes[1].resources.jobsWeight == 6);
+    nodes[0].action.match!((ref const InProcessAction a) { assert(a.arguments[$ - 1] == "6"); }, (ref const _) { assert(false); });
+    nodes[1].action.match!((ref const ProcessAction a) { assert(a.argv == ["/r/t", "-t", "6"]); }, (ref const _) { assert(false); });
+    assert(nodes[0].resources.predictedDuration == 10.seconds);
+    assert(nodes[2].resources.predictedDuration == 3.seconds, "a compile's typical time");
+    // The original's argument vector is untouched.
+    leg.action.match!((ref const InProcessAction a) { assert(a.arguments[$ - 1] == "32"); }, (ref const _) {});
+}
+
 version (linux):
 
 /// What a run reads to bound its memory and disks, and the gate over them.
@@ -610,6 +838,24 @@ ulong residentBytes() @safe
         return 0;
 }
 
+/// The timings file's format: what a line holds, and the task identities it
+/// is keyed by. It names the file, as the peaks file's format does.
+enum uint timingsFormat = 1;
+
+/// The timings file beneath the cache directory: `timings-v<format>`.
+string timingsPath(string cacheDir) @safe pure => text(cacheDir, "/timings-v", timingsFormat);
+
+/// Reads the recorded timings; none when the file is missing or unreadable.
+Timings loadTimings(string cacheDir) @safe
+{
+    import std.file : readText;
+
+    try
+        return Timings.parse((() @trusted => readText(timingsPath(cacheDir)))());
+    catch (Exception)
+        return Timings.init;
+}
+
 /// The peaks file's format: what a line holds, and the task identities it
 /// is keyed by. It names the file, so revisions with another format keep
 /// their own beside this one's and never misread it.
@@ -622,6 +868,7 @@ string peaksPath(string cacheDir) @safe pure => text(cacheDir, "/memory/peaks-v"
 @safe pure unittest
 {
     assert(peaksPath("/c") == text("/c/memory/peaks-v", peaksFormat));
+    assert(timingsPath("/c") == text("/c/timings-v", timingsFormat));
 }
 
 /// Reads the recorded peaks; none when the file is missing or unreadable.
@@ -643,20 +890,53 @@ is written when the run measured nothing new.
 */
 void savePeaks(string cacheDir, const RunStats[] stats) @safe
 {
-    import core.sys.posix.fcntl : F_SETLKW, F_WRLCK, O_CLOEXEC, O_CREAT, O_RDWR, fcntl, flock, open;
-    import core.sys.posix.unistd : close;
-    import std.file : exists, mkdirRecurse, remove, rename, write;
-    import std.path : dirName;
-    import std.process : thisProcessID;
-    import std.random : uniform;
-    import std.string : toStringz;
-
     bool any;
     foreach (ref st; stats)
         any |= st.memoryPeaks.length > 0;
     if (!any)
         return;
-    const path = peaksPath(cacheDir);
+    rewriteLocked(peaksPath(cacheDir), (string current) {
+        auto peaks = MemoryPeaks.parse(current);
+        bool changed;
+        foreach (ref st; stats)
+            changed |= peaks.merge(st.memoryPeaks);
+        return changed ? peaks.text : null;
+    });
+}
+
+/**
+Records a run's timings (CIC11, CIC23) as `savePeaks` records peaks, under a
+lock on `timings.lock`: each action that succeeded replaces its identity's
+record.
+*/
+void saveTimings(string cacheDir, const RunStats[] stats) @safe
+{
+    Timing[string] measured;
+    foreach (ref st; stats)
+        foreach (k, v; timingsOf(st))
+            measured[k] = v;
+    if (!measured.length)
+        return;
+    rewriteLocked(timingsPath(cacheDir), (string current) {
+        auto timings = Timings.parse(current);
+        return timings.merge(measured) ? timings.text : null;
+    });
+}
+
+// Replaces the file at `path` with what `update` makes of its text (empty
+// when it is missing), under an exclusive lock on `<path>.lock`, through a
+// temporary file of its own renamed over it; `update` returning null writes
+// nothing. A failure to lock or write loses the record, never the run.
+private void rewriteLocked(string path, scope string delegate(string) @safe update) @safe
+{
+    import core.sys.posix.fcntl : F_SETLKW, F_WRLCK, O_CLOEXEC, O_CREAT, O_RDWR, fcntl, flock, open;
+    import core.sys.posix.unistd : close;
+    import std.file : exists, mkdirRecurse, readText, remove, rename, write;
+    import std.path : dirName;
+    import std.process : thisProcessID;
+    import std.random : uniform;
+    import std.string : toStringz;
+
     try
         mkdirRecurse(path.dirName);
     catch (Exception)
@@ -670,11 +950,14 @@ void savePeaks(string cacheDir, const RunStats[] stats) @safe
     lock.l_type = F_WRLCK;
     if ((() @trusted => fcntl(lockFd, F_SETLKW, &lock))() != 0)
         return;
-    auto peaks = loadPeaks(cacheDir);
-    bool changed;
-    foreach (ref st; stats)
-        changed |= peaks.merge(st.memoryPeaks);
-    if (!changed)
+    string current;
+    try
+        current = (() @trusted => readText(path))();
+    catch (Exception)
+    {
+    }
+    const next = update(current);
+    if (next is null)
         return;
     const tmp = path ~ "." ~ thisProcessID.to!string ~ "." ~ uniform!uint.to!string;
     try
@@ -682,7 +965,7 @@ void savePeaks(string cacheDir, const RunStats[] stats) @safe
         scope (failure)
             if (exists(tmp))
                 remove(tmp);
-        write(tmp, peaks.text);
+        write(tmp, next);
         rename(tmp, path);
     }
     catch (Exception)
