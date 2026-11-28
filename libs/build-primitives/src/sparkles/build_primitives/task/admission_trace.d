@@ -8,7 +8,8 @@ hold of the tokens, the threads and the memory, and what waits first, and
 why.
 
 Each line carries `t`, seconds since the run's first event, and `ev`, one
-of `admission`, `ready`, `start` and `finish`:
+of `admission`, `ready`, `lookup` (a task that looks up first starts its
+lookup, uncharged, TDM7), `start` (a task is charged its claim) and `finish`:
 
 ---
 {"t":0.012,"ev":"start","task":"a","weight":2,"threads":2,"memory":4,"cold":0,"predicted":1.5}
@@ -44,6 +45,12 @@ void writeTraceLine(W)(ref W w, const ref TaskGraph g, const ref TaskEvent e, Mo
             s ~= c == '"' || c == '\\' ? ['\\', c] : [c];
         return s ~ `"`;
     }
+    void writeStart(const ResourceClaim c, TaskIndex task)
+    {
+        w.formattedWrite!(`{"t":%.3f,"ev":"start","task":%s,"weight":%s,"threads":%s,"memory":%s,"cold":%s,"predicted":%.3f}`
+            ~ "\n")(t, idOf(task), c.jobsWeight, c.threads ? c.threads : c.jobsWeight, c.memoryBytes, c.coldBytes,
+            double(c.predictedDuration.total!"msecs") / 1e3);
+    }
     e.payload.match!(
         (const AdmissionState s) {
             w.formattedWrite!(`{"t":%.3f,"ev":"admission","ready":%s,"running":%s,"started":%s,"tokens":[%s,%s],`
@@ -56,9 +63,15 @@ void writeTraceLine(W)(ref W w, const ref TaskGraph g, const ref TaskEvent e, Mo
         },
         (const TaskStarted s) {
             const c = g[s.task].resources;
-            w.formattedWrite!(`{"t":%.3f,"ev":"start","task":%s,"weight":%s,"threads":%s,"memory":%s,"cold":%s,"predicted":%.3f}`
-                ~ "\n")(t, idOf(s.task), c.jobsWeight, c.threads ? c.threads : c.jobsWeight, c.memoryBytes, c.coldBytes,
-                double(c.predictedDuration.total!"msecs") / 1e3);
+            // TDM7: a task that looks up first starts its lookup, uncharged;
+            // its claim is traced when it is charged.
+            if (c.lookupFirst)
+                w.formattedWrite!(`{"t":%.3f,"ev":"lookup","task":%s}` ~ "\n")(t, idOf(s.task));
+            else
+                writeStart(c, s.task);
+        },
+        (const TaskCharged s) {
+            writeStart(g[s.task].resources, s.task);
         },
         (const TaskFinished f) {
             w.formattedWrite!(`{"t":%.3f,"ev":"finish","task":%s,"outcome":"%s","elapsed":%.3f}` ~ "\n")(t,

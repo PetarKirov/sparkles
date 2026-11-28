@@ -301,6 +301,17 @@ than either budget, is clamped to it, so it runs
 alone rather than deadlocking. A node whose fiber cannot be spawned
 fails at once as `Failed(spawnFailed)`, releasing what it claimed (T12).
 
+A node that looks up first (`lookupFirst`) is admitted twice. Its lookup
+starts once its exclusive keys are free and no conflicting node runs, holding
+those but none of its tokens, threads or memory, with at most `lookupSlots`
+such nodes between their start and their charge. Only when its driver says it
+executes (`TaskContext.execute`), after a lookup that found no stored result,
+is its claim considered, as a ready node's is, in admission order with the
+same backfill and reservation (TDM8), and charged (`TaskCharged`) before its
+action runs; a cancellation meanwhile ends it cancelled, unexecuted. So a run
+whose lookups hit charges nothing, and a lookup never waits for memory or
+tokens an execution would need.
+
 **TDM8: Admission order.** Ready nodes **must** be considered in admission
 order: by the longest chain of predicted durations from the node to the end of
 the graph, its own included, longest first, then in presentation order. The
@@ -348,10 +359,11 @@ budget and so runs alone, and with nothing running the first ready node starts
 whatever its threads. A single LDC compile is single-threaded and needs no cap.
 
 **TDM18: Admission by memory.** When the run has a memory budget, a node
-**must** start only when its `memoryBytes` fits beside what the running nodes
-hold. A claim above the budget runs alone: it starts only on an idle
-executor, and nothing else starts while it runs, a claim of zero included.
-With nothing running, the first ready node is admitted whatever its memory,
+**must** be charged only when its `memoryBytes` fits beside what the charged nodes
+hold, at its start or, for one that looks up first, when it executes (TDM7).
+A claim above the budget runs alone: it starts only when no node is charged,
+and nothing else is charged while it runs, a claim of zero included.
+With nothing charged, the first node waiting for its claim is charged whatever its memory,
 subject to the gate (TDM19), so a wrong prediction costs time and never stalls
 the run. A running node holds the larger of its charge at its start and the
 largest resident set it has reported (`TaskUsage`), at most the budget, so a
@@ -367,7 +379,8 @@ dimension is off. The predictions are the planner's: `ci` records each action's 
 predicts from it ([CIC23](../../ci/task-dag/SPEC.md#_5-8-commit-checks)).
 
 **TDM19: The admission gate.** A run **may** have a gate the executor asks
-before it admits a node, which answers open, hold or cancel:
+before it charges a node, which answers open, hold or cancel; a lookup (TDM7)
+starts under a hold, and "runs" below means charged:
 
 - **Hold, bounded (memory pressure while memory runs short):** no further
   node starts while one runs,
@@ -457,6 +470,7 @@ alias TaskEvent = SumType!(
     TaskReused,
     TaskNotice,
     AdmissionState, // TDO10
+    TaskCharged,    // TDM7
 );
 ```
 
@@ -710,7 +724,9 @@ admission order that did not start and why (`WaitReason`: tokens, threads,
 memory, a claim above the budget, a key or a conflicting writer, the gate),
 and the reserved node (TDM8), which is that first node while it waits; a
 pass that starts nothing reports only a change of state. With `TaskReady`,
-`TaskStarted` and `TaskFinished`, these events trace every decision; a
+`TaskStarted`, `TaskCharged` and `TaskFinished`, these events trace every
+decision (the ready count includes the nodes awaiting their charge, the
+running count only the charged ones); a
 reporter may consume them, and `TracingReporter` writes them one JSON object
 a line, naming tasks by id, beside another reporter's work.
 

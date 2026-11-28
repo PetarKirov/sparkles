@@ -875,7 +875,8 @@ struct ActionDriver
     */
     TaskOutcome run(ref TaskContext!Sched ctx)
     {
-        import sparkles.build_primitives.task.model : FailureReason, Failed, OutputStream, Succeeded;
+        import sparkles.build_primitives.task.model : CancelReason, Cancelled, FailureReason, Failed, OutputStream,
+            Succeeded;
 
         if (failure.length)
             return TaskOutcome(Failed(FailureReason.contract));
@@ -965,6 +966,10 @@ struct ActionDriver
                 ~ "and it would execute: " ~ missed);
             return TaskOutcome(Failed(FailureReason.contract));
         }
+        // TDM7: the action's claim is charged only now, as it executes; its
+        // lookup held none of it.
+        if (!ctx.execute())
+            return TaskOutcome(Cancelled(CancelReason.interrupted));
         if (stored && a !is null)
             if (const why = materializeInputs(**a, (string m) => ctx.notice(m), (string m) => ctx.output(OutputStream.stderr, m)))
             {
@@ -2574,7 +2579,12 @@ in (stats.length == parts.length, "one stats slot per part")
     // Under a thread budget, as many workers as it allows run at once.
     // Clamped: a capacity far above the host's needs no slab to match.
     const budget = reporting.resources.threadBudget < 1024 ? reporting.resources.threadBudget : 1024;
-    const fibers = budget * 10 + 256 > 1024 ? budget * 10 + 256 : 1024;
+    // TDM7: an action's lookup runs on its own fiber before its claim is
+    // charged, and a miss parks it there until it is; a lookup does not
+    // yield but to report, so more open at once than the capacity gains
+    // nothing.
+    const lookupSlots = capacity < 1024 ? capacity : 1024;
+    const fibers = budget * 10 + 256 + lookupSlots > 1024 ? budget * 10 + 256 + lookupSlots : 1024;
     if (Sched.create(s, SchedOptions(stackSize: 256 * 1024, maxFibers: fibers), LoopConfig()).hasError)
         return RunResult(exitCode: 2);
     // A driver per part, each over the whole run's nodes (its process driver
@@ -2599,7 +2609,7 @@ in (stats.length == parts.length, "one stats slot per part")
     {
         result = runGraph(s, clock, graph, *router, *sink, ExecutorOptions(capacity: capacity, failFast: failFast,
             memoryBudget: reporting.resources.memoryBudget, gate: reporting.resources.gate,
-            threadBudget: reporting.resources.threadBudget));
+            threadBudget: reporting.resources.threadBudget, lookupSlots: lookupSlots));
         foreach (driver; router.drivers)
             driver.finish();
     }

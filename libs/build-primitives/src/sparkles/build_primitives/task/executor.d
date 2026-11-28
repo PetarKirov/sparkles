@@ -34,6 +34,13 @@ however many light ones keep arriving. A task that waits only for a key or a
 conflict never holds back the rest. A task whose fiber cannot be spawned (the fiber
 slab is full) fails at once as `Failed(spawnFailed, ENOBUFS)`.
 
+A task that looks up first (`ResourceClaim.lookupFirst`, TDM7) is admitted
+twice. Its lookup starts once its keys and file claims are free, charged no
+tokens, threads or memory, with at most `lookupSlots` such tasks between their
+start and their charge; when its driver calls `TaskContext.execute`, it waits
+for its claim like a ready task, in the same order, with the same backfill and
+reservation, and is charged (`TaskCharged`) before its action executes.
+
 Freshness (TDM16): a driver with `freshness` says, before a task runs,
 whether a result recorded for the same action and inputs is reused. A fresh
 task emits `TaskFresh`, runs nothing and succeeds; a stale one emits
@@ -97,6 +104,17 @@ struct TaskContext(X)
     private void delegate(TaskIndex, ulong, Duration) usageFn;
     private void delegate(TaskIndex) reusedFn;
     private void delegate(TaskIndex, scope const(char)[]) noticeFn;
+    private bool delegate(TaskIndex) executeFn;
+
+    /**
+    TDM7: says the task's action executes now, after a lookup that found no
+    stored result, and waits until the executor charges its claim
+    (`ResourceClaim.lookupFirst`), in admission order like any node's start
+    (TDM8). True once charged, at once for a node that did not look up first
+    or is already charged; false when the run was cancelled meanwhile, and
+    the task then ends as cancelled without executing.
+    */
+    bool execute() => executeFn is null || executeFn(task);
 
     /// Reports one assembled output line (without its terminator); the
     /// executor numbers it and forwards it as a `TaskOutput` event.
@@ -177,6 +195,10 @@ struct ExecutorOptions
     /// TDM10: what the running nodes' threads (`ResourceClaim.threads`, else
     /// their weight) may add up to; zero turns the dimension off.
     uint threadBudget;
+    /// TDM7: how many tasks that look up first may be between their start
+    /// and their charge at once, each holding a fiber; zero is four times
+    /// the capacity.
+    uint lookupSlots;
 }
 
 /// What a run produced.
@@ -293,6 +315,8 @@ struct TaskExecutor(X, C, D, S)
         bypassed = new bool[n];
         memoryHeld = new ulong[n];
         peakUsed = new ulong[n];
+        phase = new Phase[n];
+        chargedAt = new MonoTime[n];
         order = admissionOrder(*graph);
     }
 
@@ -428,6 +452,15 @@ struct TaskExecutor(X, C, D, S)
 
 private:
     enum TaskState : ubyte { pending, ready, running, done }
+    // TDM7: where a running task that looks up first is between its start
+    // and its end. `charged` for every other running task.
+    enum Phase : ubyte
+    {
+        charged,   /// it holds its claim: its action executes
+        lookingUp, /// it holds its keys and file claims only
+        awaiting,  /// it missed and waits, parked, for its claim
+        denied,    /// the run was cancelled while it waited
+    }
 
     static struct Completion
     {
@@ -460,6 +493,10 @@ private:
     ulong memoryInUse;
     ulong[] memoryHeld; // per task, while it runs
     ulong[] peakUsed;   // TDM18: per task, the largest resident set it reported, clamped
+    Phase[] phase;          // TDM7: per running task
+    MonoTime[] chargedAt;   // TDM7: when a running task's claim was charged
+    uint lookupsOpen;       // TDM7: the tasks looking up or awaiting their charge
+    size_t executing;       // the running tasks that hold their claim
     uint[] order;       // TDM8: the indices in admission order
     MonoTime[] bypassedSince; // TDM8: when a ready task was first passed over
     bool[] bypassed;          // ditto: whether it was
@@ -632,9 +669,9 @@ private:
         static struct End { MonoTime at; uint task; }
         End[] ends;
         foreach (j, s; state)
-            if (s == TaskState.running)
+            if (s == TaskState.running && phase[j] == Phase.charged)
             {
-                const at = started[j] + predictedCost((*graph)[TaskIndex(cast(uint) j)]);
+                const at = chargedAt[j] + predictedCost((*graph)[TaskIndex(cast(uint) j)]);
                 ends ~= End(at > now ? at : now, cast(uint) j);
             }
         ends.sort!((a, b) => a.at < b.at);
@@ -731,7 +768,8 @@ private:
 
     // Starts ready tasks in admission order (TDM8): by the longest chain
     // to the end of the graph, then presentation order, backfilling past a
-    // task that does not fit until it has been passed over for the bound.
+    // task that does not fit until it has been passed over for the bound;
+    // then the lookups of the tasks that look up first (TDM7).
     void admit(scope void delegate(TaskIndex) spawn)
     {
         gateAsked = false;
@@ -741,6 +779,53 @@ private:
         reservedTask = TaskIndex.init;
         scope (exit)
             reportAdmission();
+        admitCharges(spawn);
+        admitLookups(spawn);
+    }
+
+    // TDM7: whether task `i` waits for its claim: ready and charged at its
+    // start, or past its lookup and parked for it.
+    bool wantsCharge(uint i) const @safe pure nothrow @nogc
+        => state[i] == TaskState.ready ? !(*graph)[TaskIndex(i)].resources.lookupFirst
+            : state[i] == TaskState.running && phase[i] == Phase.awaiting;
+
+    // TDM7: starts the lookups of ready tasks that look up first, in
+    // admission order, while their keys and file claims are free and a
+    // lookup slot is.
+    void admitLookups(scope void delegate(TaskIndex) spawn)
+    {
+        const slots = options.lookupSlots ? options.lookupSlots
+            : options.capacity < uint.max / 4 ? 4 * options.capacity : uint.max;
+        foreach (i; order)
+        {
+            const t = TaskIndex(i);
+            if (state[i] != TaskState.ready || !(*graph)[t].resources.lookupFirst)
+                continue;
+            if (cancelling && !isCleanup(t))
+            {
+                finish(t, TaskOutcome(Cancelled(CancelReason.notAdmitted)));
+                continue;
+            }
+            if (lookupsOpen >= slots || keyBusy(t))
+                continue;
+            foreach (key; (*graph)[t].resources.exclusiveKeys)
+                heldKeys[key] = true;
+            foreach (other; graph.conflicts(t))
+                ++conflictHeld[other.value];
+            phase[i] = Phase.lookingUp;
+            ++lookupsOpen;
+            ++startedInPass;
+            state[i] = TaskState.running;
+            ++running;
+            started[i] = clock.now();
+            emit(TaskEventPayload(TaskStarted(t)));
+            spawn(t);
+        }
+    }
+
+    // TDM8: charges ready and awaiting tasks in admission order.
+    void admitCharges(scope void delegate(TaskIndex) spawn)
+    {
         // TDM19: while nodes run the gate is asked each pass, ready node or
         // not, so a file system under its floor cancels a run whose ready
         // nodes all wait on tokens.
@@ -768,7 +853,7 @@ private:
                 const strict = pass == 0;
                 if (cancelling || reserving)
                     break;
-                if (state[i] != TaskState.ready || !bypassed[i] || keyBusy(TaskIndex(i)))
+                if (!wantsCharge(i) || !bypassed[i] || state[i] == TaskState.ready && keyBusy(TaskIndex(i)))
                     continue;
                 const aged = now - bypassedSince[i];
                 if (strict ? aged < 2 * options.starvationBound : aged < options.starvationBound)
@@ -793,7 +878,7 @@ private:
         passedOver.length = 0;
         foreach (i; order)
         {
-            if (state[i] != TaskState.ready)
+            if (!wantsCharge(i))
                 continue;
             // A backfill ends before the reserved task could start, and never
             // takes a key or a file it needs.
@@ -846,9 +931,9 @@ private:
     void reportAdmission()
     {
         uint ready;
-        foreach (s; state)
-            ready += s == TaskState.ready;
-        const s = AdmissionState(ready, cast(uint) running, startedInPass, options.capacity - free, options.capacity,
+        foreach (j, s; state)
+            ready += s == TaskState.ready || phase[j] == Phase.awaiting;
+        const s = AdmissionState(ready, cast(uint) executing, startedInPass, options.capacity - free, options.capacity,
             threadsInUse, options.threadBudget, memoryInUse, options.memoryBudget, head, headWaits, reservedTask);
         // A pass that started nothing reports a change of state only.
         AdmissionState unchanged = s;
@@ -896,12 +981,20 @@ private:
     Step consider(uint i, scope void delegate(TaskIndex) spawn)
     {
         const t = TaskIndex(i);
-        if (cancelling && !isCleanup(t))
+        // TDM7: a task past its lookup holds its keys and file claims, and
+        // its fiber waits; a cancellation denies it rather than deciding it.
+        const awaiting = state[i] == TaskState.running;
+        // Turns the task away: a ready one is decided, an awaiting one was
+        // denied by the cancellation and ends on its own fiber.
+        Step turnAway()
         {
-            finish(t, TaskOutcome(Cancelled(CancelReason.notAdmitted)));
+            if (!awaiting)
+                finish(t, TaskOutcome(Cancelled(CancelReason.notAdmitted)));
             return Step.next;
         }
-        if (keyBusy(t))
+        if (cancelling && !isCleanup(t))
+            return turnAway();
+        if (!awaiting && keyBusy(t))
         {
             lastWait = WaitReason.key;
             return Step.next;
@@ -911,7 +1004,7 @@ private:
         // TDM10: a node's threads may exceed its tokens; the threads of the
         // running nodes stay within the run's thread budget.
         const threads = options.threadBudget ? claim.admittedThreads(options.threadBudget) : 0;
-        // TDM18: with nothing running, the first ready node starts, so a
+        // TDM18: with nothing executing, the first ready node starts, so a
         // prediction above the budget runs alone and never stalls the run;
         // while it runs, nothing else starts, a zero claim included.
         const memory = memoryOf(claim);
@@ -919,7 +1012,7 @@ private:
         // A budget the running nodes' resident sets overdraw fits nothing, a
         // zero claim included.
         lastWait = weight > free ? WaitReason.tokens
-            : running == 0 ? WaitReason.none
+            : executing == 0 ? WaitReason.none
             : alone || aloneRunning ? WaitReason.alone
             : !memoryFits(memory, memoryInUse) ? WaitReason.memory
             : options.threadBudget && (threadsInUse > options.threadBudget || threads > options.threadBudget - threadsInUse)
@@ -947,26 +1040,22 @@ private:
                 // any cancellation.
                 gateCancel(gate.message);
                 if (!isCleanup(t))
-                {
-                    finish(t, TaskOutcome(Cancelled(CancelReason.notAdmitted)));
-                    return Step.next;
-                }
+                    return turnAway();
                 break;
             case AdmissionGate.Kind.holdUnbounded:
-                if (running > 0)
+                // A hold waits for an executing node to end; a lookup or a
+                // task awaiting its charge ends nothing the gate measures.
+                if (executing > 0)
                 {
                     hold();
                     return Step.stop;
                 }
                 gateCancel(gate.message);
                 if (!isCleanup(t))
-                {
-                    finish(t, TaskOutcome(Cancelled(CancelReason.notAdmitted)));
-                    return Step.next;
-                }
+                    return turnAway();
                 break;
             case AdmissionGate.Kind.holdBounded:
-                if (running > 0)
+                if (executing > 0)
                 {
                     if (!holding)
                     {
@@ -988,6 +1077,18 @@ private:
         memoryHeld[i] = memory;
         memoryInUse += memory;
         aloneRunning |= alone;
+        ++executing;
+        chargedAt[i] = clock.now();
+        if (awaiting)
+        {
+            // TDM7: its fiber, parked in `execute`, resumes charged.
+            phase[i] = Phase.charged;
+            --lookupsOpen;
+            emit(TaskEventPayload(TaskCharged(t)));
+            exec.wake(fibers[i]);
+            return Step.started;
+        }
+        phase[i] = Phase.charged;
         foreach (key; claim.exclusiveKeys)
             heldKeys[key] = true;
         foreach (other; graph.conflicts(t))
@@ -1000,6 +1101,26 @@ private:
         return Step.started;
     }
 
+    // TDM7: a task that looked up first says its action executes: it waits,
+    // parked, until `consider` charges its claim or a cancellation denies it.
+    bool onExecute(TaskIndex t)
+    {
+        const i = t.value;
+        if (phase[i] != Phase.lookingUp)
+            return phase[i] == Phase.charged;
+        if (cancelling && !isCleanup(t))
+        {
+            phase[i] = Phase.denied;
+            return false;
+        }
+        phase[i] = Phase.awaiting;
+        // Wake the scheduler to consider it; a full channel means it is
+        // awake, and it admits again before it parks.
+        cast(void) completions.tryPut(Completion(TaskIndex.init));
+        exec.park(); // exactly one wake: its charge or its denial
+        return phase[i] == Phase.charged;
+    }
+
     // The body of a task's fiber.
     void runTask(TaskIndex t)
     {
@@ -1010,7 +1131,8 @@ private:
             fibers[t.value] = null;
             cast(void) protect!(() => completions.put(*exec, Completion(t, outcome)))(*exec);
         }
-        auto ctx = TaskContext!X(exec, t, &(*graph)[t], &onOutput, &onUsage, &onReused, &onNotice);
+        auto ctx = TaskContext!X(exec, t, &(*graph)[t], &onOutput, &onUsage, &onReused, &onNotice,
+            &onExecute);
         if (isCleanup(t))
             outcome = protect!(() => driveCatching(ctx))(*exec);
         else if (cancelling)
@@ -1078,7 +1200,7 @@ private:
         // compile grows for most of its life, and an early sample says
         // little of its peak.
         const used = rss < options.memoryBudget ? rss : options.memoryBudget;
-        if (state[t.value] == TaskState.running && used > peakUsed[t.value])
+        if (state[t.value] == TaskState.running && phase[t.value] == Phase.charged && used > peakUsed[t.value])
         {
             peakUsed[t.value] = used;
             if (used > memoryHeld[t.value])
@@ -1119,14 +1241,23 @@ private:
                 && !interruptRequested(*exec.currentContext()))
                 outcome = TaskOutcome(Failed(FailureReason.contract));
             const claim = (*graph)[c.task].resources;
-            free += claim.admittedWeight(options.capacity);
-            if (options.threadBudget)
-                threadsInUse -= claim.admittedThreads(options.threadBudget);
-            memoryInUse -= memoryHeld[i];
-            memoryHeld[i] = 0;
-            if (options.memoryBudget && chargeOf(claim) > options.memoryBudget)
-                aloneRunning = false;
-            lastFinish = clock.now();
+            // TDM7: a task that ended in or after its lookup, uncharged,
+            // frees its lookup slot; a charged one its claim.
+            if (phase[i] != Phase.charged)
+                --lookupsOpen;
+            else
+            {
+                free += claim.admittedWeight(options.capacity);
+                if (options.threadBudget)
+                    threadsInUse -= claim.admittedThreads(options.threadBudget);
+                memoryInUse -= memoryHeld[i];
+                memoryHeld[i] = 0;
+                if (options.memoryBudget && chargeOf(claim) > options.memoryBudget)
+                    aloneRunning = false;
+                --executing;
+                lastFinish = clock.now();
+            }
+            phase[i] = Phase.charged;
             foreach (key; claim.exclusiveKeys)
                 heldKeys.remove(key);
             foreach (other; graph.conflicts(c.task))
@@ -1165,6 +1296,13 @@ private:
         foreach (i, s; state)
             if (s == TaskState.running && fibers[i] is null)
                 interrupted[i] = true;
+        // TDM7: a task parked for its charge is denied it, and ends.
+        foreach (i, p; phase)
+            if (p == Phase.awaiting && !isCleanup(TaskIndex(cast(uint) i)))
+            {
+                phase[i] = Phase.denied;
+                exec.wake(fibers[i]);
+            }
     }
 
     // After the scheduler itself was interrupted: collect every running
@@ -1439,6 +1577,97 @@ unittest
     foreach (k; 0 .. 10)
         all += burst.startedAt[text("c", k)] == MonoTime.zero;
     assert(all == 10);
+}
+
+/// TDM7: a warm run admits every lookup at once. Nodes that look up first
+/// hold none of their claim while they look up, so ten whose claims would
+/// run one at a time all look up together, and none is ever charged.
+@("build_primitives.task.executor.admission.warmRunAdmitsEveryLookupAtOnce")
+@system
+unittest
+{
+    import std.conv : text;
+
+    TaskNode[] nodes;
+    Script[string] scripts;
+    foreach (k; 0 .. 10)
+    {
+        nodes ~= tnode(text("c", k), 2);
+        nodes[$ - 1].resources.memoryBytes = 8;
+        nodes[$ - 1].resources.coldBytes = 10;
+        nodes[$ - 1].resources.lookupFirst = true;
+        scripts[text("c", k)] = Script(10.msecs, lookup: 1.msecs, hit: true);
+    }
+    const g = graphOf(nodes, null);
+    auto run = runFake(g, scripts, ExecutorOptions(capacity: 2, memoryBudget: 10, lookupSlots: 10));
+    assert(run.result.exitCode == 0);
+    foreach (k; 0 .. 10)
+    {
+        assert(run.startedAt[text("c", k)] == MonoTime.zero, text("c", k, " looked up at once"));
+        assert(run.finishedAt[text("c", k)] - MonoTime.zero == 1.msecs);
+    }
+    assert(run.chargedAt.length == 0, "a hit is never charged");
+    assert(run.events.countOf!((TaskCharged _) => true) == 0);
+    // The same nodes charged at their start run one at a time.
+    foreach (ref n; nodes)
+        n.resources.lookupFirst = false;
+    const charged = graphOf(nodes, null);
+    auto serial = runFake(charged, scripts, ExecutorOptions(capacity: 2, memoryBudget: 10));
+    assert(serial.finishedAt["c9"] - MonoTime.zero == 100.msecs);
+}
+
+/// TDM7, TDM8: a node that misses its lookup waits for its claim in
+/// admission order, as a ready node does, and holds it only while it
+/// executes; `lookupSlots` bounds the lookups open at once.
+@("build_primitives.task.executor.admission.missChargedInAdmissionOrder")
+@system
+unittest
+{
+    import std.conv : text;
+
+    // `long` heads the order; `a` and `b` miss, `h` hits. All four look up
+    // at once; `long` and `a`'s misses take both tokens in order, `b` waits
+    // for `a`, and `h` holds nothing.
+    auto nodes = [tnode("a"), tnode("b"), tnode("h"), tnode("long")];
+    nodes[3].resources.predictedDuration = 10.seconds;
+    foreach (ref n; nodes)
+        n.resources.lookupFirst = true;
+    const g = graphOf(nodes, null);
+    auto scripts = ["a": Script(5.msecs, lookup: 1.msecs), "b": Script(5.msecs, lookup: 1.msecs),
+        "h": Script(5.msecs, lookup: 1.msecs, hit: true), "long": Script(20.msecs, lookup: 1.msecs)];
+    auto run = runFake(g, scripts, ExecutorOptions(capacity: 2));
+    assert(run.result.exitCode == 0);
+    foreach (n; ["a", "b", "h", "long"])
+        assert(run.startedAt[n] == MonoTime.zero, n);
+    assert(run.chargedAt["long"] - MonoTime.zero == 1.msecs);
+    assert(run.chargedAt["a"] - MonoTime.zero == 1.msecs);
+    assert(run.chargedAt["b"] - MonoTime.zero == 6.msecs, "b is charged as a's claim ends");
+    assert("h" !in run.chargedAt);
+    assert(run.startOrder == ["long", "a", "b"], "the driver executes in admission order");
+    // One lookup slot: each looks up in turn, in admission order.
+    auto narrow = runFake(g, scripts, ExecutorOptions(capacity: 2, lookupSlots: 1));
+    assert(narrow.startedAt["long"] == MonoTime.zero);
+    assert(narrow.startedAt["a"] - MonoTime.zero == 1.msecs, "a looks up once long is charged");
+    assert(narrow.result.exitCode == 0);
+}
+
+/// TDM7, TDC2: a cancellation denies a node waiting for its charge: it ends
+/// cancelled without executing, and the run leaves no fiber behind.
+@("build_primitives.task.executor.admission.awaitingChargeIsCancelled")
+@system
+unittest
+{
+    // `f` fails at 5 ms under fail-fast while `w`, which missed at 1 ms,
+    // waits for the token `f` holds.
+    auto nodes = [tnode("f"), tnode("w")];
+    nodes[0].resources.predictedDuration = 10.seconds;
+    nodes[1].resources.lookupFirst = true;
+    const g = graphOf(nodes, null);
+    auto run = runFake(g, ["f": Script(5.msecs, TaskOutcome(Failed(FailureReason.exitStatus, 1))),
+        "w": Script(5.msecs, lookup: 1.msecs)], ExecutorOptions(capacity: 1, failFast: true));
+    assert(run.result.exitCode == 1);
+    assert(run.outcomeOf(g, "w") == "cancelled");
+    assert("w" !in run.chargedAt && run.startOrder == ["f"]);
 }
 
 /// TDM18: a running task that reports a resident set above its prediction

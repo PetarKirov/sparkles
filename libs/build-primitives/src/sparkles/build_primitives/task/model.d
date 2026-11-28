@@ -239,6 +239,11 @@ struct ResourceClaim
     /// low prediction, nor refill the budget as their first samples arrive.
     /// Zero charges `memoryBytes`.
     ulong coldBytes;
+    /// The node first looks up a stored result, holding its keys and file
+    /// claims but none of its tokens, threads or memory (TDM7): its claim is
+    /// charged only when its driver says it executes
+    /// (`TaskContext.execute`), so a run whose lookups hit charges nothing.
+    bool lookupFirst;
 
     /// The weight actually taken from `capacity` tokens: a claim larger than
     /// the capacity is clamped, so it runs alone rather than deadlocking.
@@ -597,6 +602,13 @@ struct TaskStarted
     TaskIndex task; ///
 }
 
+/// A node that looked up first (`ResourceClaim.lookupFirst`) missed, and its
+/// claim was charged: its action executes now (TDM7).
+struct TaskCharged
+{
+    TaskIndex task; ///
+}
+
 /// A task's output stream.
 @WireCase(CaseStyle.kebabCase)
 enum OutputStream
@@ -719,8 +731,8 @@ task, and after any other pass whose state differs from the last; with
 */
 struct AdmissionState
 {
-    uint ready;          /// ready tasks after the pass
-    uint running;        ///
+    uint ready;          /// ready tasks, and those awaiting their charge (TDM7), after the pass
+    uint running;        /// the running tasks that hold their claim
     uint started;        /// tasks the pass started
     uint tokensUsed;     ///
     uint capacity;       ///
@@ -776,7 +788,7 @@ struct RunFinished
 /// What happened ([SPEC TDM12, TDM13]).
 alias TaskEventPayload = SumType!(GraphPlanned, TaskReady, TaskStarted, TaskOutput,
     TaskUsage, TaskFinished, CancellationRequested, RunFinished, TaskFresh, TaskStale, TaskReused, TaskNotice,
-    AdmissionState);
+    AdmissionState, TaskCharged);
 
 /**
 An event: a run-local sequence number and monotonic timestamp around its

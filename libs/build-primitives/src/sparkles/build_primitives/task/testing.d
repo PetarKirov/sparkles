@@ -54,6 +54,10 @@ struct Script
     ulong rss;
     /// When the resident set is reported, after the start; zero: at once.
     Duration rssAfter;
+    /// For a node that looks up first (TDM7): how long its lookup takes, and
+    /// whether it finds a stored result, succeeding without executing.
+    Duration lookup;
+    bool hit; /// ditto
 }
 
 /// Sleeps each task's scripted duration on the virtual clock, then
@@ -70,6 +74,18 @@ struct FakeDriver
     {
         const id = ctx.node.id.text;
         const script = scripts.get(id, Script.init);
+        if (ctx.node.resources.lookupFirst)
+        {
+            if (script.lookup > Duration.zero)
+                cast(void) clock.sleep(script.lookup);
+            if (script.hit)
+            {
+                ctx.reused();
+                return TaskOutcome(Succeeded());
+            }
+            if (!ctx.execute())
+                return TaskOutcome(Cancelled(CancelReason.interrupted));
+        }
         startOrder ~= id;
         if (script.reused)
             ctx.reused();
@@ -157,6 +173,9 @@ struct Run
     string[] startOrder;
     uint peakWeight;
     MonoTime[string] startedAt, finishedAt;
+    /// When each task was charged its claim: at its start, or for one that
+    /// looks up first, when it missed and was charged (TDM7).
+    MonoTime[string] chargedAt;
 
     string outcomeOf(const ref TaskGraph g, string name) @safe
     {
@@ -189,7 +208,12 @@ Run runFake(const ref TaskGraph g, Script[string] scripts, ExecutorOptions optio
                     if (e.hasError)
                         break;
                     e.value.payload.match!(
-                        (TaskStarted s) { run.startedAt[g[s.task].id.text] = e.value.at; },
+                        (TaskStarted s) {
+                            run.startedAt[g[s.task].id.text] = e.value.at;
+                            if (!g[s.task].resources.lookupFirst)
+                                run.chargedAt[g[s.task].id.text] = e.value.at;
+                        },
+                        (TaskCharged s) { run.chargedAt[g[s.task].id.text] = e.value.at; },
                         (TaskFinished f) { run.finishedAt[g[f.task].id.text] = e.value.at; },
                         (_) {});
                     run.events ~= e.value;
