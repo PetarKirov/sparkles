@@ -1,0 +1,127 @@
+Using saved setting for 'extra-substituters = https://sparkles.cachix.org https://dlang-community.cachix.org https://cache.sparkles.petar-kirov.dev' from ~/.local/share/nix/trusted-settings.json.
+Using saved setting for 'extra-trusted-public-keys = sparkles.cachix.org-1:CPQ+GG8UKQCNUyvCrgZj8p7P+7cYqpjmGAmUPlLwbZc= dlang-community.cachix.org-1:eAX1RqX4PjTDPCAp/TvcZP+DYBco2nJBackkAJ2BsDQ= cache.sparkles.petar-kirov.dev-1:pyBtPO/Mcyi5aJExiz7yfqnj9GLd65djkPwENpLFY00=' from ~/.local/share/nix/trusted-settings.json.
+WARNING: git-hooks.nix: .git not found; skipping installation.
+             Generating test runner configuration 'ui-q9-grid-test-unittest' for 'unittest' (library).
+    Starting Performing "unittest" build using dmd for x86_64.
+  Up-to-date sparkles:metadata ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:reflection ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-attributes ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:base ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:profiling-counters ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-harness ~main: target for configuration [library] is up to date.
+    Building ui-q9-grid ~master: building configuration [ui-q9-grid-test-unittest]
+     Linking ui-q9-grid-test-unittest
+    Finished To force a rebuild of up-to-date targets, run again with --force
+     Running build/ui-q9-grid-test-unittest
+ ✓ fluid q2.fluid.lerpAndUtopia
+ ✓ fluid q2.fluid.rounding.edgesVsLargestRemainder
+ ✓ q2_tests q2.card.container.frameOneAndResize
+ ✓ q2_tests q2.grid.tracks.fixedAndFr
+ ✓ q2_tests q2.card.surface.followsTheSurfaceNotTheCard
+ ✓ q2_tests q2.grid.tracks.spanningItem.salasExample
+ ✓ q2_tests q2.grid.tracks.autoFitCollapsesAutoFillKeeps
+ ✓ q2_tests q2.grid.tracks.frWithMinContentFloor
+ ✓ q2_tests q2.grid.tracks.fitContentAndPercent
+ ✓ q2_tests q2.grid.placement.sparseVsDense
+ ✓ q2_tests q2.grid.placement.areasAndNegativeLines
+ ✓ q2_tests q2.breakpoint.atBuildFromTheSurface
+ ✓ q2_tests q2.grid.tracks.rowsTakeTheTallestAndBaselinesAlign
+ ✓ q2_tests q2.subgrid.form.labelColumnAlignsLikeASizeGroup
+ ✓ q2_tests q2.sizeGroup.participation.scopedAndFitAncestorCorrect
+ ✓ q2_tests q2.subgrid.cards.rowsAlignAcrossCards
+ ✓ q2_tests q2.grid.cell.overflowToolbarHidesByTrackWidth
+ ✓ q2_tests q2.determinism.sameInputSameLayout
+ ✓ q2_tests q2.dashboard.frameOne.areas
+ ✓ q9_tests q9.A.1.toolbar.frameOneAndResize
+ ✓ q9_tests q9.B.1.toolbar.lagsAndSettles
+ ✓ q9_tests q9.A.2.tooltip.onlyWhenTruncated
+ ✓ q9_tests q9.B.2.tooltip.lags
+ ✓ q9_tests q9.A.3.showMore.frameOne
+ ✓ q9_tests q9.B.3.showMore.lags
+ ✓ q9_tests q9.A.4.containerQuery.parentWidthNotWindow
+ ✓ q9_tests q9.B.4.containerQuery.lags
+ ✓ q2_tests q2.cache.nestedGrids.sameLayoutFewerQueries
+ ✓ q9_tests q9.A.5.scrollbar.text.frameOne
+ ✓ q9_tests q9.A.5.scrollbar.aspect.terminates
+ ✓ q2_tests q2.sweep.terminal.40to200.noLag
+ ✓ q9_tests q9.B.5.scrollbar.aspect.oscillates
+ ✓ q9_tests q9.A.7.virtual.revealBelowViewport
+ ✓ q9_tests q9.B.7.virtual.revealFromLaggedHeights
+ ✓ q9_tests q9.A.8.virtual.anchorSurvivesInsertAbove
+ ✓ q9_tests q9.B.8.virtual.insertAboveJumps
+ ✓ q9_tests q9.A.9.sticky.sameFrame
+ ✓ q9_tests q9.B.9.sticky.lags
+ ✓ q9_tests q9.A.10.diagram.edgesFromFinalRects
+ ✓ q9_tests q9.B.10.diagram.edgesLag
+ ✓ q9_tests q9.A.10.reorder.dropIndex
+ ✓ q9_tests q9.B.10.reorder.lagsWhenTheListMoves
+ ✓ q9_tests q9.A.11.labelColumn.frameOne
+ ✓ q9_tests q9.B.11.labelColumn.lags
+ ✓ q9_tests q9.A.12.splitter.dragAndResize
+ ✓ q9_tests q9.B.12.splitter.lags
+ ✓ q9_tests q9.A.13.flip.betweenParents
+ ✓ q9_tests q9.A.14.exit.fadesWhereItWas
+ ✓ tests primitives.settings.sameSemantics
+ ✓ tests primitives.settings.findToggleAndPress
+ ✓ tests primitives.settings.numberFieldPayload
+ ✓ tests primitives.settings.focusOrder
+ ✓ tests primitives.settings.virtualListScrolls
+ ✓ tests layouts.clock.protocol
+ ✓ tests layouts.clock.paintOnly
+ ✓ tests layouts.clock.layoutBuilder
+ ✓ tests layouts.clock.lastFrameBounds
+ ✓ tests layouts.clock.anchored
+ ✓ tests layouts.timeline.lanes
+ ✓ tests layouts.calendar.overlapColumns
+ ✓ tests layouts.calendar.keyedIdentity
+ ✓ tests primitives.settings.scrollViewScrollsAndClips
+ ✓ q2_tests q2.rounding.edgesStayPutLargestRemainderDrifts
+ ✓ q2_tests q2.sweep.gui.320to1600.noLag
+ ✓ q9_tests q9.B.6.virtual.resizeGap
+ ✓ q9_tests q9.A.6.virtual.frameOneAndResize
+
+## record sizes
+NodeRec 232 B (Q9: 192), LenRec 112 B, ICache 36 B, Len 20 B, Grid params 256 B, Track 56 B
+
+## nested grids: intrinsic queries per frame (terminal, 120 cells)
+| nesting | depth | nodes | cached: queries / computed | uncached: computed | measures cached / uncached | max measure depth |
+| --- | --- | --- | --- | --- | --- | --- |
+| grid | 1 | 8 | 76 / 33 | 119 | 9 / 16 | 2 |
+| grid | 2 | 11 | 127 / 49 | 330 | 16 / 51 | 3 |
+| grid | 3 | 14 | 178 / 65 | 797 | 23 / 132 | 4 |
+| grid | 4 | 17 | 229 / 81 | 1784 | 30 / 307 | 5 |
+| grid | 5 | 20 | 280 / 97 | 3819 | 37 / 672 | 6 |
+| grid | 6 | 23 | 331 / 113 | 7958 | 44 / 1419 | 7 |
+| grid | 7 | 26 | 382 / 129 | 16313 | 51 / 2932 | 8 |
+| grid | 8 | 29 | 433 / 145 | 33108 | 58 / 5979 | 9 |
+| subgrid | 1 | 8 | 49 / 35 | 63 | 5 / 8 | 2 |
+| subgrid | 2 | 11 | 79 / 59 | 102 | 9 / 15 | 3 |
+| subgrid | 3 | 14 | 115 / 89 | 149 | 14 / 24 | 4 |
+| subgrid | 4 | 17 | 157 / 125 | 204 | 20 / 35 | 5 |
+| subgrid | 5 | 20 | 205 / 167 | 267 | 27 / 48 | 6 |
+| subgrid | 6 | 23 | 259 / 215 | 338 | 35 / 63 | 7 |
+| subgrid | 7 | 26 | 319 / 269 | 417 | 44 / 80 | 8 |
+| subgrid | 8 | 29 | 385 / 329 | 504 | 54 / 99 | 9 |
+
+## per-frame counters on the pages (GUI 1280 / terminal 120)
+| page | nodes | lengths resolved | rebases | publishes | invalidations | min/max/height queries | computed | measures |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| dashboard (grid) | 56 | 87 | 6 | 0 | 6 | 11/38/55 | 72 | 5 |
+| dashboard (rows/columns) | 59 | 73 | 6 | 0 | 6 | 0/24/59 | 51 | 2 |
+| 24 fluid cards, auto-fit | 74 | 254 | 24 | 0 | 24 | 0/100/147 | 122 | 1 |
+| 24 fluid cards, auto-fit (terminal) | 74 | 156 | 24 | 0 | 24 | 0/0/147 | 74 | 1 |
+| form, subgrid fieldsets | 48 | 39 | 0 | 12 | 6 | 102/106/144 | 279 | 11 |
+| form, size group | 58 | 23 | 0 | 0 | 0 | 0/10/95 | 58 | 0 |
+| 12 subgrid cards | 98 | 208 | 12 | 12 | 24 | 204/204/159 | 458 | 1 |
+
+## shaping cache over a resize sweep (24 fluid cards + 12 subgrid cards, 320 → 1600 px, 1 px steps)
+| text size quantum | lookups | hit rate (all lookups) | (text, size) uses per frame | misses per frame | hit rate per frame | entries at the end |
+| --- | --- | --- | --- | --- | --- | --- |
+| none (1/64 px) | 676368 | 99.24% | 37.6 | 4.03 | 89.3% | 5168 |
+| 0.0625 px | 676368 | 99.73% | 36.1 | 1.43 | 96.1% | 1826 |
+| 0.25 px | 676368 | 99.93% | 35.5 | 0.37 | 99.0% | 470 |
+| 0.5 px | 676368 | 99.96% | 35.4 | 0.19 | 99.5% | 248 |
+| 1 px | 676368 | 99.98% | 35.3 | 0.10 | 99.7% | 131 |
+ ✓ q2_report q2.report.counts
+
+Summary: 67 passed, 0 failed, 4 benchmarks (run with --bench) in 1.3s
