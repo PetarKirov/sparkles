@@ -1702,7 +1702,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
 
 /**
 Plans the test root of the package `only` (every package's when null) with
-the toolchain table's tools (100 1 17 20 59 62 67 100 131 979 982 983 985 986 987 988 990 996LREF pathTools)), and runs it on the task-DAG
+the toolchain table's tools ($(LREF pathTools)), and runs it on the task-DAG
 executor into `o.into`, against the store beneath `o.cache` when one is
 named.
 */
