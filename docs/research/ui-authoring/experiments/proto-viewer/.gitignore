@@ -2,3 +2,4 @@ q9grid_sync
 .dub/
 build/
 *.json.tmp
+proto_viewer_shots

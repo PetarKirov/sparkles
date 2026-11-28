@@ -787,7 +787,7 @@ struct Proto
         sink(format("pad %s %s %s %s  border %s  gap %s  dir %s", r.pad.l, r.pad.t, r.pad.r, r.pad.b,
             r.border, r.gap, r.dir));
         if (r.kind == Kind.text)
-            sink(format("text %.2f px%s%s%s: \"%s\"", r.font64 / 64.0, r.words ? " words" : "",
+            sink(format("text %s%s%s%s: \"%s\"", r.font64 ? format("%.2f px", r.font64 / 64.0) : "in cells", r.words ? " words" : "",
                 r.nowrap ? " nowrap" : "", r.truncated ? " truncated" : "",
                 ui.textOf(Node(i)).length > 40 ? ui.textOf(Node(i))[0 .. 40] ~ "…" : ui.textOf(Node(i))));
         if (r.container)
