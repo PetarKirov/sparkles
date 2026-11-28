@@ -688,6 +688,29 @@ if (isImageSource!Images)
         return -1;
     }
 
+    /**
+    `text` in the interface face at `step`, its glyph box's top-left at
+    (`x`, `top`) device pixels from the frame origin plus any open offset:
+    `interfaceWidthPx`'s run, drawn. Returns its advance, unrounded, or -1
+    where the source has no interface face at `step` (nothing is drawn).
+    For a painter that places proportional text itself, at a free size
+    (`VulkanCanvas.interfaceSizeStep`).
+    */
+    double interfaceTextPx(scope const(char)[] text, int step, bool bold, int x, int top, vec4 colour)
+    {
+        static if (drawsText && hasInterfaceFace!GlyphSource)
+        {
+            if (interfaceFaces && textReady && step >= 0)
+            {
+                const s = images.interfaceStep(step);
+                if (s.present)
+                    return interfaceRun(text, step, s, bold, m_.originX + shiftX_ + x,
+                        m_.originY + shiftY_ + top, colour, v4(0), draw: true);
+            }
+        }
+        return -1;
+    }
+
     /// The interface face at type step `step`, as the source describes it;
     /// not `present` where there is none.
     InterfaceStep interfaceStep(int step)

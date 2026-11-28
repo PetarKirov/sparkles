@@ -300,6 +300,16 @@ struct VulkanCanvas(B)
     // step, and each step's box and baseline.
     private CellFace[2][TypeStep.max + 1] interfaceFaces_;
     private InterfaceStep[TypeStep.max + 1] interfaceSteps_;
+    // The interface face at free sizes (`interfaceSizeStep`): steps past the
+    // type steps, each the regular face at an exact em, the least recently
+    // asked for replaced first.
+    private enum freeSizes = 64;
+    private CellFace[freeSizes] freeFaces_;
+    private InterfaceStep[freeSizes] freeSteps_;
+    private int[freeSizes] freeSize64_;
+    private uint[freeSizes] freeAsked_;
+    private uint freeClock_;
+    private enum firstFreeStep = TypeStep.max + 1;
     private UniqueBuffer!GpuImage[2] atlasImages_; // the coverage sheet's pages, the colour sheet's
     private UniqueBuffer!ulong[2] atlasGenerations_;
     private Pipelines coveragePipelines_;
@@ -865,6 +875,9 @@ struct VulkanCanvas(B)
         {
             interfaceFaces_ = opened;
             interfaceSteps_ = steps;
+            // Free sizes are of the face just replaced.
+            freeFaces_ = typeof(freeFaces_).init;
+            freeSteps_ = typeof(freeSteps_).init;
         }
         static if (!canShape)
             return false;
@@ -942,7 +955,96 @@ struct VulkanCanvas(B)
     /// The interface face at type step `step` (`UVK20`); not `present` where
     /// none is bound.
     InterfaceStep interfaceStep(int step) const @safe pure nothrow @nogc
-        => step >= 0 && step < interfaceSteps_.length ? interfaceSteps_[step] : InterfaceStep.init;
+        => step >= 0 && step < interfaceSteps_.length ? interfaceSteps_[step]
+            : step >= firstFreeStep && step < firstFreeStep + freeSizes ? freeSteps_[step - firstFreeStep]
+            : InterfaceStep.init;
+
+    /**
+    A step that draws the interface face's regular style at exactly
+    `size64` / 64 pixels per em — not a type step's ascender-to-descender
+    rule — for a painter that lays proportional text out at free sizes (a
+    layout prototype's fluid type). It is a step wherever a type step is:
+    `interfaceWidthPx` measures with it and `interfaceTextPx` draws with it,
+    through the same shaping, so what was measured is what is drawn. Bold
+    at such a step is the regular face doubled. The canvas keeps
+    `freeSizes` of them and replaces the least recently asked for; a step
+    returned earlier may then name another size, so ask each frame. -1
+    where no interface face is bound.
+    */
+    int interfaceSizeStep(int size64) @system
+    {
+        static if (!canShape)
+            return -1;
+        else
+        {
+            import sparkles.base.text.layout_units : I128, Rational, U128;
+            import sparkles.font : hhea;
+
+            auto base = &interfaceFaces_[0][0];
+            if (size64 <= 0 || !interfaceSteps_[0].present || !base.bytes.length)
+                return -1;
+            ++freeClock_;
+            size_t victim;
+            foreach (i; 0 .. freeSizes)
+            {
+                if (freeSteps_[i].present && freeSize64_[i] == size64)
+                {
+                    freeAsked_[i] = freeClock_;
+                    return cast(int) (firstFreeStep + i);
+                }
+                if (!freeSteps_[victim].present)
+                    continue;
+                if (!freeSteps_[i].present || freeAsked_[i] < freeAsked_[victim])
+                    victim = i;
+            }
+            const em = Ppem.fromRational(Rational(I128(U128(cast(ulong) size64, 0)), U128(64, 0)));
+            if (!em.hasValue)
+                return -1;
+            auto face = CellFace.open(base.bytes, em.value, base.face.index, null, base, base.contentHash);
+            const hh = hhea(face.face);
+            if (!face.bytes.length || !hh.hasValue)
+                return -1;
+            face.serial = base.serial; // the same glyphs, at another em: their atlas entries are keyed by it
+            const upem = double(face.face.unitsPerEm) * 64;
+            const ascent = hh.value.ascender * size64 / upem;
+            const span = (long(hh.value.ascender) - hh.value.descender) * size64 / upem;
+            freeFaces_[victim] = face;
+            freeSteps_[victim] = InterfaceStep(true, cast(int) (span + 0.5), cast(int) (ascent + 0.5), false);
+            freeSize64_[victim] = size64;
+            freeAsked_[victim] = freeClock_;
+            pruneShapers();
+            return cast(int) (firstFreeStep + victim);
+        }
+    }
+
+    /**
+    The interface face's `hhea` ascender, descender (positive, below the
+    baseline) and line gap at `size64` / 64 px per em, in 1/64 px, unrounded
+    to the pixel: what a layout places a baseline by. All zero where no
+    interface face is bound.
+    */
+    int[3] interfaceSizeMetrics(int size64) @system
+    {
+        import sparkles.font : hhea;
+
+        auto base = &interfaceFaces_[0][0];
+        if (!interfaceSteps_[0].present || !base.bytes.length)
+            return [0, 0, 0];
+        const hh = hhea(base.face);
+        if (!hh.hasValue)
+            return [0, 0, 0];
+        const upem = long(base.face.unitsPerEm);
+        return [cast(int) (hh.value.ascender * long(size64) / upem),
+            cast(int) (-long(hh.value.descender) * size64 / upem),
+            cast(int) (hh.value.lineGap * long(size64) / upem)];
+    }
+
+    /// `text` in the interface face at `step`, its glyph box's top-left at
+    /// (`x`, `top`) device pixels; its advance, or -1 where nothing is drawn
+    /// (`Painter.interfaceTextPx`). Only between `beginFrame` and `endFrame`.
+    double interfaceTextPx(scope const(char)[] text, int step, bool bold, int x, int top, vec4 colour) @system
+    in (inFrame_, "drawing outside a frame")
+        => painter_.interfaceTextPx(text, step, bold, x, top, colour);
 
     /// Whether the interface face at `step` — its bold face, for a bold run,
     /// where there is one — has a glyph for `cp`.
@@ -972,6 +1074,8 @@ struct VulkanCanvas(B)
     // The face an interface run at `step` draws in, or null.
     private CellFace* interfaceFace(int step, bool bold) @safe pure nothrow @nogc return
     {
+        if (step >= firstFreeStep && step < firstFreeStep + freeSizes)
+            return freeSteps_[step - firstFreeStep].present ? &freeFaces_[step - firstFreeStep] : null;
         if (step < 0 || step >= interfaceSteps_.length || !interfaceSteps_[step].present)
             return null;
         return bold && interfaceFaces_[step][1].bytes.length ? &interfaceFaces_[step][1]
@@ -1423,6 +1527,7 @@ struct VulkanCanvas(B)
                 foreach (ref face; specimenFallbacks_) check(face);
                 foreach (ref step; interfaceFaces_)
                     foreach (ref face; step) check(face);
+                foreach (ref face; freeFaces_) check(face);
                 if (!bound) slot.release();
             }
         }

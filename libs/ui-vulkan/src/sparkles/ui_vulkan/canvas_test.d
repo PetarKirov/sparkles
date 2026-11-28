@@ -1891,6 +1891,71 @@ private ubyte[] twoColourImage()
     assert(i8[0] < 10 && w8[0] < 10, "started at the rect's left");
 }
 
+/// The interface face at a free size (`interfaceSizeStep`): a step at an
+/// exact em, measured and drawn through the same shaping, so the ink ends
+/// where the measured advance says; sizes scale the advance in proportion,
+/// and a size asked again is the same step.
+@("ui_vulkan.canvas.interfaceFaceAtAFreeSize")
+@system unittest
+{
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    import std.file : read;
+    import std.path : buildPath;
+    import std.process : environment;
+    import sparkles.shaders : v4;
+    import sparkles.ui_vulkan.painter : TextMetrics;
+
+    const dir = environment.get("SPARKLES_FONTS_PATH");
+    assert(dir !is null, "SPARKLES_FONTS_PATH is unset: run inside `nix develop`");
+    const mono = cast(const(ubyte)[]) read(dir.buildPath("DejaVuSansMono.ttf"));
+    const sans = cast(const(ubyte)[]) read(dir.buildPath("NotoSans.ttf"));
+    auto rig = new Rig;
+    rig.open("ui-vulkan-interface-free-size", 320, 80);
+    scope (success)
+        rig.close();
+    assert(rig.canvas.cellFont(mono, 18, TextMetrics(ascent: 16)));
+    assert(rig.canvas.interfaceSizeStep(18 * 64) < 0, "none until an interface face is bound");
+    const int[4] steps = [20, 17, 18, 24];
+    assert(rig.canvas.interfaceFont(sans, null, steps));
+
+    const a = rig.canvas.interfaceSizeStep(18 * 64 + 32); // 18.5 px a em
+    const b = rig.canvas.interfaceSizeStep(37 * 64);       // twice that
+    assert(a >= 0 && b >= 0 && a != b);
+    assert(rig.canvas.interfaceSizeStep(18 * 64 + 32) == a, "a size asked again is its step");
+    const s = rig.canvas.interfaceStep(a);
+    assert(s.present && s.ascent > 12 && s.ascent < 24, format("ascent %s", s.ascent));
+    const m = rig.canvas.interfaceSizeMetrics(18 * 64 + 32);
+    assert(abs(m[0] / 64.0 - s.ascent) < 1, "the metrics are the step's");
+    const small = rig.canvas.interfaceWidthPx("Wavy line", a, false);
+    const large = rig.canvas.interfaceWidthPx("Wavy line", b, false);
+    assert(small > 0 && abs(large - 2 * small) < 2, format("%s at 18.5 px, %s at 37", small, large));
+
+    double drawn;
+    const metrics = FrameMetrics(cellW: 11, cellH: 22);
+    FrameReport report;
+    const frame = rig.draw((ref Canvas c) {
+        drawn = c.interfaceTextPx("Wavy line", c.interfaceSizeStep(18 * 64 + 32), false, 10, 10, v4(1, 1, 1, 1));
+    }, metrics, black, report);
+    assert(abs(drawn - small) < 0.01, "drawn is measured");
+    int right;
+    foreach (y; 0 .. 80)
+        foreach (x; 0 .. 320)
+            if (pixel(frame, 320, x, y)[0] > 0 && x + 1 > right)
+                right = x + 1;
+    assert(abs(right - (10 + small)) < 3, format("ink ends at %s; measured %s", right, 10 + small));
+
+    // More sizes than slots: the oldest are replaced, and every step asked
+    // for still names its own size.
+    foreach (i; 0 .. 100)
+    {
+        const st = rig.canvas.interfaceSizeStep(10 * 64 + i * 16);
+        assert(st >= 0 && rig.canvas.interfaceWidthPx("W", st, false) > 0);
+    }
+    const again = rig.canvas.interfaceSizeStep(37 * 64);
+    assert(abs(rig.canvas.interfaceWidthPx("Wavy line", again, false) - large) < 0.01);
+}
+
 /// Measuring an interface run (`interfaceWidthPx`, a host's layout) shapes
 /// into the canvas's malloc-backed caches and allocates no GC memory — the
 /// fact a host relies on to hand the measurement to a `@nogc` wrap solver.
