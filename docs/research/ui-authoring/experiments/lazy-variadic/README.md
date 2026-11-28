@@ -13,10 +13,8 @@ specification says prevents a closure does not. This led to the fix tracked as
 > [!IMPORTANT]
 > Except as the failing case, these probes need a D frontend with the fix for
 > `scope` lazy variadic closures ([dlang/dmd#22885][issue]), carried by the
-> sparkles toolchain forks (UD8 for DMD, UL20 for LDC). The flake lock that
-> builds them is on branch `build/scope-lazy-variadic-toolchain`; until it is
-> merged, use that branch's development shell, or compilers patched the same
-> way.
+> sparkles toolchain forks (UD8 for DMD, UL20 for LDC). The repository's
+> development shell has carried them since pull request `#773`.
 
 | File          | What                                                                                                                                                                                                                                    |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

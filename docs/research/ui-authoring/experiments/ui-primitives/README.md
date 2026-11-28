@@ -20,8 +20,8 @@ children-stack builder
   anchored fractions (d) stay as conveniences or are rejected.
 
 Everything is `@safe pure nothrow @nogc`, built with compilers carrying the
-`scope` lazy-variadic closure fix (branch `build/scope-lazy-variadic-toolchain`
-at `a42bf923`, see the commands below). DMD and LDC give identical results.
+`scope` lazy-variadic closure fix: the repository's own since pull request
+`#773` (see the commands below). DMD and LDC give identical results.
 
 ## What was built
 
@@ -68,10 +68,9 @@ What `src/uicore.d` adds to `lazystack.d`:
   `scrollView`, `virtualList`). Every core site that dispatches on them is
   marked `HYBRID`.
 
-Commands, from the repository root, in the development shell of branch
-`build/scope-lazy-variadic-toolchain` (its compilers carry the fix for
-[dlang/dmd#22885](https://github.com/dlang/dmd/issues/22885)), or with
-compilers patched the same way:
+Commands, from the repository root, in its development shell (whose
+compilers carry the fix for
+[dlang/dmd#22885](https://github.com/dlang/dmd/issues/22885)):
 
 ```bash
 D=docs/research/ui-authoring/experiments/ui-primitives
