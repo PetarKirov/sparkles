@@ -1512,7 +1512,8 @@ Any entry that cannot be checked plans again. A reused plan **must** be the one
 planning would make: the same actions, edges and rendered plan. The reason a
 kept plan was not taken is reported. A dry run **must not** keep a plan, and a
 kept plan **must** be published whole, under a name no other writer uses
-before it is renamed into place.
+before it is renamed into place. A driver that keeps plans **must** keep the one a
+run makes while creating the cache, so the run after it does not plan again.
 
 ## 12. File-system access
 
