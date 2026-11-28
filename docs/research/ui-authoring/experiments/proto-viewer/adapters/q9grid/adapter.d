@@ -216,14 +216,14 @@ struct Proto
                 return ui.box(layout: Lay(dir: Dir.column, gap: cast(ushort) (unit == Unit.px ? 16 : 1),
                     w: Sizing.grow, h: Sizing.grow), children:
                     ui.overflowToolbar(items: tools6),
-                    ui.box(layout: Lay(w: Sizing.percent(50)), children: ui.truncLabel(text: longLabel)),
-                    ui.clampedText(text: para, lines: 3));
+                    ui.box(layout: Lay(w: Sizing.fixed(unit == Unit.px ? 220 : 20)), children: ui.truncLabel(text: longLabel)),
+                    ui.box(layout: Lay(w: Sizing.fixed(unit == Unit.px ? 420 : 40)), children: ui.clampedText(text: para, lines: 3)));
             case Page.virtualList:
                 return ui.box(layout: Lay(w: Sizing.grow, h: Sizing.grow), children:
                     ui.virtualRows(rows: rows, surfaceH: h, minRowH: unit == Unit.px ? 16 : 1,
                         estimate: unit == Unit.px ? 40 : 2));
             case Page.scroll:
-                return ui.box(layout: Lay(w: Sizing.percent(60), h: Sizing.percent(60)), children:
+                return ui.box(layout: Lay(w: Sizing.fixed(unit == Unit.px ? 420 : 40), h: Sizing.fixed(unit == Unit.px ? 300 : 12)), children:
                     ui.autoScroll(children: ui.text(text: para), ui.text(text: para), ui.text(text: para),
                         ui.aspectBox()));
             case Page.flip:
@@ -573,6 +573,31 @@ struct Proto
                 const base = r.y + ui.textBaseline(n);
                 scene.guide(GuideKind.baseline, r.x, base, r.x + r.w, base, i);
             }
+            // a flow box's gaps: between consecutive in-flow children (a custom
+            // layout's are its own business; a grid's come from its tracks)
+            if (r.gap > 0 && r.ext == none && (r.dir == Dir.row || r.dir == Dir.column))
+            {
+                bool have;
+                Rect prev;
+                foreach (c; ui.kidsOf(n))
+                {
+                    const k = Node(c);
+                    if ((*ui)[k].floating || !ui.shown(k))
+                        continue;
+                    const kr = ui.rectOf(k);
+                    if (have)
+                    {
+                        if (r.dir == Dir.row && kr.x > prev.x + prev.w)
+                            scene.put(waist.SceneOp(waist.OpCode.guide, GuideKind.gap, x: prev.x + prev.w, y: inset.y,
+                                w: kr.x - prev.x - prev.w, h: inset.h, node: i));
+                        else if (r.dir == Dir.column && kr.y > prev.y + prev.h)
+                            scene.put(waist.SceneOp(waist.OpCode.guide, GuideKind.gap, x: inset.x, y: prev.y + prev.h,
+                                w: inset.w, h: kr.y - prev.y - prev.h, node: i));
+                    }
+                    prev = kr;
+                    have = true;
+                }
+            }
         }
         const log = ui.trackLog;
         for (size_t at; at < log.length; )
@@ -589,6 +614,21 @@ struct Proto
             at += 2; // gaps
             const top = oy, bottom = oy + (nr ? rowsT[2 * nr - 2] + rowsT[2 * nr - 1] : r.h);
             const left = ox, right = ox + (nc ? cols[2 * nc - 2] + cols[2 * nc - 1] : r.w);
+            // the gutters between tracks
+            foreach (k; 1 .. nc)
+            {
+                const g0 = cols[2 * k - 2] + cols[2 * k - 1], g1 = cols[2 * k];
+                if (g1 > g0)
+                    scene.put(waist.SceneOp(waist.OpCode.guide, GuideKind.gap, x: ox + g0, y: top, w: g1 - g0,
+                        h: bottom - top, node: n.index));
+            }
+            foreach (k; 1 .. nr)
+            {
+                const g0 = rowsT[2 * k - 2] + rowsT[2 * k - 1], g1 = rowsT[2 * k];
+                if (g1 > g0)
+                    scene.put(waist.SceneOp(waist.OpCode.guide, GuideKind.gap, x: left, y: oy + g0, w: right - left,
+                        h: g1 - g0, node: n.index));
+            }
             foreach (k; 0 .. nc)
             {
                 scene.guide(GuideKind.track, ox + cols[2 * k], top, ox + cols[2 * k], bottom, n.index);

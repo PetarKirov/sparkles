@@ -63,6 +63,11 @@ struct ViewerCli
     double speed = 1;
     @(Option("paused", description: "Start with the clock paused (F8 steps a frame)."))
     bool paused;
+    @(Option("pointer", placeholder: "X,Y",
+        description: "Move the pointer here (window pixels, cells on a terminal) on the first frame: hover, scripted."))
+    string pointer;
+    @(Option("click", placeholder: "X,Y", description: "Click here on the second frame (window pixels or cells)."))
+    string click;
     @(Option("clock-step", description: "Advance the clock this many ms a frame instead of real time (deterministic)."))
     int clockStep;
 
@@ -219,6 +224,8 @@ struct Viewer(P)
     private int[] shotWidths, shotsTaken;
     private bool sweepEnding;
     private int cellW_ = 1, cellH_ = 1;
+    private int[2][2] scripted;   // --pointer, --click
+    private bool[2] hasScripted;
     private string shotDir;
     // what the user sees
     private bool inspect, hud = true;
@@ -290,6 +297,15 @@ struct Viewer(P)
         if (shotWidths.length && !sweep.length)
             return "--shot-at needs --sweep";
         shotDir = o.shotDir;
+        foreach (i, spec; [o.pointer, o.click])
+            if (spec.length)
+            {
+                const xy = spec.splitter(',').map!(to!int).array;
+                if (xy.length != 2)
+                    return "--pointer and --click take X,Y";
+                scripted[i] = [xy[0], xy[1]];
+                hasScripted[i] = true;
+            }
         if (o.dump.length)
             dumpFile = File(o.dump, "w");
         if (o.golden.length)
@@ -471,6 +487,20 @@ struct Viewer(P)
         }
         const clock = Clock(cast(int) clockMs, deltaMs, frameNo);
 
+        // the scripted pointer: a move on frame 1, a click on frame 2
+        {
+            import sparkles.input : Point, PointerAction, PointerButton;
+            if (frameNo == 1 && hasScripted[0])
+            {
+                pointerX = scripted[0][0];
+                pointerY = scripted[0][1];
+                pending ~= Event(PointerEvent(action: PointerAction.move, pos: Point(pointerX, pointerY)));
+            }
+            if (frameNo == 2 && hasScripted[1])
+                foreach (a; [PointerAction.press, PointerAction.release])
+                    pending ~= Event(PointerEvent(action: a, button: PointerButton.left,
+                        pos: Point(scripted[1][0], scripted[1][1])));
+        }
         // events into surface units
         foreach (ref e; pending)
             e = toSurface(e, toUnitX, toUnitY);
@@ -532,8 +562,11 @@ struct Viewer(P)
                 {
                     shotsTaken ~= s.w;
                     mkdirRecurse(shotDir);
-                    h.screenshot(buildPath(shotDir, format("%s-%s-%s.png", pageName,
-                        unit == Unit.px ? "px" : "cells", s.w)));
+                    const path = buildPath(shotDir, format("%s-%s-%s.png", pageName,
+                        unit == Unit.px ? "px" : "cells", s.w));
+                    h.screenshot(path);
+                    // the surface's part of the window, for a script that crops the shot
+                    stderr.writefln("shot: %s %sx%s", path, s.w * toUnitX, s.h * toUnitY);
                 }
             }
             // after the last width, one frame more, so its shot is written
