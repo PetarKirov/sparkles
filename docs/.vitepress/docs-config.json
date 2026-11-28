@@ -6,6 +6,7 @@
     "**/research/build-systems/PLAN.md",
     "**/research/iroh/prompt.md",
     "**/research/ui-authoring/experiments/**",
+    "**/specs/test-runner/experiments/**",
     "**/guidelines/d-language-features/AGENTS.md",
     "**/guidelines/d-language-features/grounding/**",
     "**/specs/fuzzy/adversarial-review.md",
