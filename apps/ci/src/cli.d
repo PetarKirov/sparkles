@@ -17,6 +17,7 @@ module cli;
 import cache_home : setCacheHome, sparklesCache;
 import std.algorithm : canFind;
 import std.array : join;
+import std.conv : text;
 
 import sparkles.base.logger : LogLevel, trace;
 
@@ -183,7 +184,9 @@ struct Ci
     @(Flatten("Global options")) GlobalOptions global;
 
     mixin addSubCommand!PipelineCommand;
+    mixin addSubCommand!BuildCommand;
     mixin addSubCommand!TestCommand;
+    mixin addSubCommand!RunCommand;
     mixin addSubCommand!PlacementsCommand;
     mixin addSubCommand!ExamplesCommand;
     mixin addSubCommand!CheckCommand;
@@ -341,9 +344,10 @@ enum Sanitizer
 
 @(Command("test",
     shortDescription: "Build and test the repository's packages",
-    description: "Runs dub test for each selected package (by default every one the root dub.sdl "
-    ~ "declares), with coverage. --special-modes runs the test runner's extracted modes, "
-    ~ "--sanitize runs the tests under a sanitizer, and --slow runs the @slow tests; "
+    description: "Builds each selected package's tests on the build graph, against the shared store, and "
+    ~ "runs them (by default every package the root dub.sdl declares), with coverage. One package takes what "
+    ~ "dub test takes: ci test :base -c unittest-portable -- -i sync. --special-modes runs the test runner's "
+    ~ "extracted modes, --sanitize runs the tests under a sanitizer, and --slow runs the @slow tests; "
     ~ "--build-only builds what any of them would run, and runs nothing.",
 ))
 struct TestCommand
@@ -466,20 +470,96 @@ struct TestCommand
         ~ "writes nothing."))
     bool dryRun;
 
+    @(Argument("package", optional: true,
+        description: "The package to test, as dub test takes it: :<name>, sparkles:<name> or its directory, "
+        ~ "the same as --from <name>. Arguments after -- go to each of its test legs' runner, unchanged "
+        ~ "(-i Buffer, -e slow)."))
+    string[] operands;
+
+    @(Option(`c|config`, placeholder: "CONFIGURATION",
+        description: "The configuration the package's test runner copies, as dub test -c names it "
+        ~ "(unittest-portable); one package only. Default: unittest, else the first library one."))
+    string configuration;
+
+    @(Option(`b|build`, placeholder: "TYPE",
+        description: "The build type of the tests, as dub test -b names it: one the package's recipe declares "
+        ~ "or a dub built-in. Default: unittest. Coverage is off under another build type."))
+    string buildType;
+
+    @(Option(`compiler`, placeholder: "DC",
+        description: "Build with the toolchain table's ldc2 or dmd, as $DC chooses (default: $DC, else ldc2)."))
+    string compiler;
+
+    /// The runner arguments after `--` (`dub test :x -- -i name`), filled
+    /// by `run` from the command line.
+    string[] runnerArguments;
+
     @(Flatten) HistoryOptions history;
     @(Flatten) LinuxHostOptions host;
     @(Flatten) ContainmentOptions containment;
 
     RunExpected!void run()
     {
-        if (const why = conflict())
+        import commands.package_ : graphCompiler;
+        import std.algorithm.searching : startsWith;
+        import std.string : indexOfAny;
+
+        // What follows `--` goes to the package's runner; core-cli puts it
+        // last among the positionals.
+        auto cmd = this;
+        cmd.runnerArguments = afterDashes(programArgs);
+        const tail = cmd.runnerArguments.length <= operands.length ? cmd.runnerArguments.length : operands.length;
+        cmd.operands = operands[0 .. $ - tail].dup;
+        if (const why = cmd.conflict())
             return failRun(why);
-        return onHost!(() => contained!(() => runTestCommand(this))(containment, dryRun))(host);
+        if (cmd.operands.length > 1)
+            return failRun("ci test takes one package (--from takes several); its runner's arguments follow --", 2);
+        // The positional package, as dub test names it, is `--from`'s name.
+        if (cmd.operands.length)
+        {
+            string name;
+            if (const why = testedSubPackage(cmd.operands[0], name))
+                return failRun("ci test: " ~ why, 2);
+            cmd.from = [name];
+        }
+        if (cmd.runnerArguments.length && (buildOnly || slow || specialModes != SpecialModes.off || watch))
+            return failRun("the arguments after -- go to the ordinary tests' runner: not --build-only, --slow, "
+                ~ "--special-modes or --watch", 2);
+        if (configuration.length && (cmd.from.length != 1 || since.length || dependencies || dependents
+                || cmd.from[0].indexOfAny("*?[/") >= 0))
+            return failRun("-c names one package's configuration: name the package, without --since, "
+                ~ "--dependencies, --dependents or a glob", 2);
+        // The leg runs the ordinary tests; a runner option that asks for
+        // another mode would be silently ignored (CIC26).
+        foreach (a; cmd.runnerArguments)
+            foreach (mode; ["--bench", "-l", "--list", "--ctfe-trace", "--list-metrics", "--list-datasets", "-h",
+                    "--help", "--better-c", "--wasm", "--wasm-bare", "--only-slow", "-t", "--threads"])
+                if (a == mode || a.startsWith(mode ~ "="))
+                    return failRun("ci test runs the ordinary tests through the runner core, whose legs choose "
+                        ~ "their own threads and skip the slow tests: it does not take " ~ mode ~ " (use --legs, "
+                        ~ "--slow or --special-modes, or run the test binary itself)", 2);
+        if (compiler.length)
+        {
+            const dc = graphCompiler(compiler);
+            if (dc is null)
+                return failRun("--compiler " ~ compiler ~ ": the build graph builds with the toolchain table's "
+                    ~ "ldc2 or dmd ($SPARKLES_TOOLCHAINS), not another compiler", 2);
+            import std.process : environment;
+
+            environment["DC"] = dc;
+        }
+        return onHost!(() => contained!(() => runTestCommand(cmd))(containment, dryRun))(host);
     }
 
     /// The combination of options this command cannot run, or `null`.
     string conflict() const @safe pure nothrow @nogc
     {
+        if (operands.length && from.length)
+            return "name the package once: as the positional package or with --from";
+        if ((configuration.length || buildType.length) && (slow || specialModes != SpecialModes.off || watch
+            || sanitize != Sanitizer.off || hosts.length || placement.length))
+            return "-c and -b choose the ordinary tests' or --build-only's configuration and build type: not "
+                ~ "--slow, --special-modes, --watch, --sanitize, --host or --placement";
         // `--build-only` combines with each mode: it builds what that mode runs.
         const modes = (specialModes != SpecialModes.off) + slow;
         if (modes > 1)
@@ -624,6 +704,147 @@ unittest
     // CIC12.
     assert(TestCommand(requireCached: ["compile", "link"]).conflict is null);
     assert(TestCommand(requireCached: ["test"]).conflict == "--require-cached takes compile, archive, link or generate");
+}
+
+/**
+The arguments after `args`' first `--`, verbatim: a program's (`ci run`) or
+a test runner's (`ci test`), as dub passes what follows its `--`. core-cli
+puts each of them last among the command's positional arguments.
+*/
+string[] afterDashes(const string[] args) @safe pure nothrow
+{
+    foreach (i, a; args)
+        if (a == "--")
+            return args[i + 1 .. $].dup;
+    return null;
+}
+
+@("cli.afterDashes")
+@safe pure nothrow unittest
+{
+    assert(afterDashes(["ci", "run", ":hue"]) is null);
+    assert(afterDashes(["ci", "run", ":hue", "--", "-x", "--", "y"]) == ["-x", "--", "y"]);
+}
+
+/**
+The sub-package `operand` names for `ci test` (CIC26), as `dub test` takes
+it: `:<name>`, `sparkles:<name>` or the package's directory, relative to the
+working directory ($(REF packageRequestOf, commands,package_)). A directory
+that is no sub-package of the root recipe, or a single file, is refused: the
+graph plans the test roots of the repository's packages. The error, or null.
+*/
+string testedSubPackage(string operand, out string name)
+{
+    import commands.files : detectRepoRoot;
+    import commands.package_ : packageRequestOf;
+    import dub_deps : repositoryWorkspace, subPackageDirectories;
+    import graph_driver : PackageRequest;
+    import std.file : exists, getcwd, isDir, isFile;
+    import std.path : buildPath;
+    import std.string : indexOfAny;
+
+    const root = detectRepoRoot();
+    if (root is null)
+        return "Could not detect repository root";
+    const workspace = repositoryWorkspace(root);
+    PackageRequest request;
+    bool fileAt(string p) @safe => (() @trusted => exists(p) && isFile(p))();
+    bool recipeAt(string p) @safe => (() @trusted => exists(p) && isDir(p)
+        && (exists(buildPath(p, "dub.sdl")) || exists(buildPath(p, "dub.json"))))();
+    if (const why = packageRequestOf(root, workspace is null ? "sparkles" : workspace.rootName,
+            subPackageDirectories(root), getcwd, operand, request, &fileAt, &recipeAt))
+        return why;
+    if (!request.subPackage.length || request.subPackage.indexOfAny("*?[") >= 0)
+        return "`" ~ operand ~ "` is no sub-package of the root recipe; ci test tests the repository's packages "
+            ~ "(--from takes globs)";
+    name = request.subPackage;
+    return null;
+}
+
+// === ci build, ci run ===
+
+/// The options `ci build` and `ci run` share: what `dub build` takes.
+struct PackageOptions
+{
+    @(Option(`c|config`, placeholder: "CONFIGURATION",
+        description: "The configuration to build, as dub -c names it. Default: the package's first one "
+        ~ "that suits the platform."))
+    string configuration;
+
+    @(Option(`b|build`, placeholder: "TYPE",
+        description: "The build type, as dub -b names it: one the recipe declares (checked, bench) or a dub "
+        ~ "built-in. Default: debug."))
+    string buildType;
+
+    @(Option(`compiler`, placeholder: "DC",
+        description: "Build with the toolchain table's ldc2 or dmd, as $DC chooses (default: $DC, else ldc2)."))
+    string compiler;
+
+    @(Option(`jobs`, description: "The weighted capacity running tasks may claim at once."))
+    string jobs;
+
+    @(Option(`output`,
+        description: "How the build reports: auto (status lines, and the running tasks on a terminal), "
+        ~ "live, lines, or plain (the build graph's ordered transcript: on stdout for ci build, on stderr for "
+        ~ "ci run, whose stdout is its program's)."))
+    TestOutput output;
+}
+
+@(Command("build",
+    shortDescription: "Build a package on the build graph, as dub build does",
+    description: "Plans the package, in its configuration and build type, on the build graph and builds it "
+    ~ "against the shared store, so an unchanged package costs a plan and its lookups. The artifact lands where "
+    ~ "dub puts it: the recipe's targetPath, else the package's directory; a single-file package's only when its "
+    ~ "recipe names a targetPath. A configuration or build type the graph cannot model is refused, naming the "
+    ~ "directive; nothing falls back to dub.",
+))
+struct BuildCommand
+{
+    @(Argument("package", optional: true,
+        description: "The package: :<name>, sparkles:<name>, a package directory, or a single-file package "
+        ~ "(file.d). Default: the working directory's."))
+    string[] operands;
+
+    @(Flatten) PackageOptions options;
+
+    RunExpected!void run() => runPackage(operands, options, false);
+}
+
+@(Command("run",
+    shortDescription: "Build and run a package or a single-file program on the build graph, as dub run does",
+    description: "Builds the package as ci build does, then runs it with the arguments after --, unchanged, in "
+    ~ "the recipe's workingDirectory (else this one), and exits with its status. A single-file program "
+    ~ "(a file.d with a dub shebang and an inline SDL or JSON recipe) is planned beside the repository "
+    ~ "packages it names by path=.",
+))
+struct RunCommand
+{
+    @(Argument("package", optional: true,
+        description: "The package: :<name>, sparkles:<name>, a package directory, or a single-file program "
+        ~ "(file.d). Default: the working directory's. The program's arguments follow --."))
+    string[] operands;
+
+    @(Flatten) PackageOptions options;
+
+    RunExpected!void run() => runPackage(operands, options, true);
+}
+
+private RunExpected!void runPackage(const string[] operands, const PackageOptions options, bool run)
+{
+    import commands.package_ : PackageInvocation, runPackageCommand;
+
+    const arguments = afterDashes(programArgs);
+    const named = operands[0 .. $ - (arguments.length <= operands.length ? arguments.length : operands.length)];
+    if (named.length > 1)
+        return failRun(text(run ? "ci run" : "ci build", " takes one package",
+            run ? "; the program's arguments follow --" : ""), 2);
+    if (!run && arguments.length)
+        return failRun("ci build runs nothing: there is no program to take arguments after --", 2);
+    if (options.jobs.length && !parseCapacity(options.jobs))
+        return failRun("--jobs takes a positive capacity", 2);
+    return runPackageCommand(PackageInvocation(operand: named.length ? named[0] : null,
+        configuration: options.configuration, buildType: options.buildType, compiler: options.compiler, run: run,
+        arguments: arguments.dup, jobs: options.jobs.length ? parseCapacity(options.jobs) : 0, output: options.output));
 }
 
 // === ci placements ===

@@ -48,7 +48,7 @@ import sparkles.build_primitives.workspace.discovery : ReadEntry, ReadKind, Read
 
 /// The cache's own format: any change to what it holds, or to how a request
 /// or an entry is checked, moves it.
-enum uint planCacheFormat = 2;
+enum uint planCacheFormat = 3;
 
 /// BGK5: the clock a plan was made by, as the file system holding the cache
 /// keeps it (the mtime of a file written as planning began), and that file
@@ -77,6 +77,22 @@ struct ReusablePlan
     string[][string] testTools; ///
     string[string] singleFileLinks;  ///
     string[string] singleFileErrors; ///
+    RequestArtifact[] artifacts;     ///
+}
+
+/**
+What a package command's request builds (`ci build`, `ci run`, build-graph
+E7): the action whose output is its artifact, and where dub would write and
+run it.
+*/
+struct RequestArtifact
+{
+    /// The action whose output it is; empty when the request makes none.
+    string task;
+    string file;             /// its name among the action's outputs
+    string targetPath;       /// the directory dub writes it to, absolute
+    string workingDirectory; /// where dub runs it, absolute; empty for the caller's directory
+    bool executable;         /// an executable, which `ci run` runs
 }
 
 // ── the stored form: plain fields, so the codec needs no access to any type's
@@ -156,6 +172,7 @@ private struct StoredPlan
     Pair[] testTools;
     Pair[] singleFileLinks;  // one value each
     Pair[] singleFileErrors; // ditto
+    RequestArtifact[] artifacts;
 }
 
 private string hex(const ubyte[32] d) @safe pure
@@ -319,6 +336,7 @@ string planText(const ref ReusablePlan p, string request, PlanClock clock,
     s.testTools = pairs(p.testTools);
     s.singleFileLinks = pairs(p.singleFileLinks);
     s.singleFileErrors = pairs(p.singleFileErrors);
+    s.artifacts = p.artifacts.dup;
     auto json = toJSON(s);
     return json.hasValue ? json.value[].idup : null;
 }
@@ -459,6 +477,7 @@ Checked reusePlan(string source, string request, scope ResolveTree delegate(cons
     foreach (ref t; s.singleFileErrors)
         if (t.values.length)
             p.singleFileErrors[t.key] = t.values[0];
+    p.artifacts = s.artifacts;
     return Checked(reused: true, plan: p, rehashed: c.rehashed);
 }
 
@@ -534,6 +553,7 @@ private string fieldsText(T)(const ref T value) @safe
     p.requests = 1;
     p.roots = ["/r"];
     p.testTools["a"] = ["dub"];
+    p.artifacts = [RequestArtifact(link.text, "a", "/r", null, true)];
     const kept = planText(p, "req", PlanClock.init, null);
     assert(kept.length);
 
@@ -551,6 +571,7 @@ private string fieldsText(T)(const ref T value) @safe
     assert(c.plan.graph.actions.length == 2 && c.plan.graph.actions[0].id == compile);
     assert(c.plan.graph.actions == p.graph.actions && c.plan.graph.edges == p.graph.edges);
     assert(c.plan.text == "plan" && c.plan.testTools["a"] == ["dub"] && c.plan.reads.entries == p.reads.entries);
+    assert(c.plan.artifacts == p.artifacts, "a package command's artifacts survive the round trip");
 
     // Each kind of entry, changed, plans again, naming it.
     assert(reusePlan(kept, "other", (const(string)[]) => same, &env, &holds).why == "the kept plan is another request's");

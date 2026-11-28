@@ -56,14 +56,18 @@ ci pipeline [--from SELECTOR...] [--since REF] [--dependencies] [--dependents]
 ci placements list [--provider github|circleci] [--github-output FILE]
                    [--history-remote URL]
 
-ci test [--build-only [--host CONFIG...]] [--special-modes off|betterc|wasm|all]
+ci build [PACKAGE] [-c CONFIGURATION] [-b TYPE] [--compiler DC]
+ci run [PACKAGE | FILE.d] [-c CONFIGURATION] [-b TYPE] [--compiler DC] [-- ARGS...]
+
+ci test [PACKAGE] [-c CONFIGURATION] [-b TYPE] [--compiler DC]
+        [--build-only [--host CONFIG...]] [--special-modes off|betterc|wasm|all]
         [--from SELECTOR...] [--since REF]
         [--dependencies] [--dependents]
         [--coverage | --no-coverage] [--sanitize off|address]
         [--slow [--tests NAME...]] [--backend local|nix]
         [--require-cached KIND...] [--watch]
         [--placement NAME --shard K/N [--history-tip COMMIT]]
-        [--history-remote URL]
+        [--history-remote URL] [-- RUNNER-ARGS...]
 
 ci examples run|verify|update [--include-files SELECTOR...] [--exclude-files SELECTOR...]
 ci examples standalone [--include-files SELECTOR...] [--exclude-files SELECTOR...]
@@ -106,20 +110,21 @@ ci perf append --records DIR --run-id ID [--run-attempt N] --run-date DATE
 ci perf show|compare|history|fetch [options]
 ```
 
-Every command that executes a graph accepts:
+Every command that executes a graph accepts these (`ci build` and `ci run`, of
+them, `--jobs`, `--output`, `--log-level` and `--cache-dir`):
 
-| Option              | Default                            | Meaning                                                                                                                                                                                       |
-| ------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--jobs N`          | host-derived capacity              | Positive weighted capacity available to running tasks. It is not a count of OS threads.                                                                                                       |
-| `--interlaced`      | off                                | Stream line-atomic, task-prefixed output as events arrive instead of replaying complete task blocks in presentation order.                                                                    |
-| `--dry-run`         | off                                | Discover, select, plan, validate, and print the DAG without running task actions, making network requests, creating directories, or writing files.                                            |
-| `--output MODE`     | `auto`                             | `ci test` only: status lines (CIC19), with the live view (CIC18) on a terminal outside CI (`auto`), always (`live`) or never (`lines`); `plain` writes the ordered transcript (TDO3) instead. |
-| `--table STYLE`     | `clean`                            | `ci test` only: the status lines' task rows in aligned columns (`clean`), or framed, separated and headed as well (`boxed`) (CIC19).                                                          |
-| `--no-timeline`     | timeline on                        | `ci test` only: leave the timeline out of the live view.                                                                                                                                      |
-| `--legs LEGS`       | `auto`                             | `ci test` only: the ordinary tests' legs (CIC6). `auto` runs the placement's, or `-t N` alone; `parallel`, `serial` or `both` overrides.                                                      |
-| `--fail-fast`       | off                                | On the first authoritative failure, stop admission and cancel the command scope.                                                                                                              |
-| `--log-level LEVEL` | `info`                             | Standard Sparkles logger level.                                                                                                                                                               |
-| `--cache-dir DIR`   | `$XDG_CACHE_HOME`, else `~/.cache` | The cache home: the store, the run directories and the perf history live beneath `DIR/sparkles`. An empty directory runs with nothing cached (CIC20).                                         |
+| Option              | Default                            | Meaning                                                                                                                                                                                                                                 |
+| ------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--jobs N`          | host-derived capacity              | Positive weighted capacity available to running tasks. It is not a count of OS threads.                                                                                                                                                 |
+| `--interlaced`      | off                                | Stream line-atomic, task-prefixed output as events arrive instead of replaying complete task blocks in presentation order.                                                                                                              |
+| `--dry-run`         | off                                | Discover, select, plan, validate, and print the DAG without running task actions, making network requests, creating directories, or writing files.                                                                                      |
+| `--output MODE`     | `auto`                             | `ci test`, `ci build` and `ci run`: status lines (CIC19), with the live view (CIC18) on a terminal outside CI (`auto`), always (`live`, never under `ci run`) or never (`lines`); `plain` writes the ordered transcript (TDO3) instead. |
+| `--table STYLE`     | `clean`                            | `ci test` only: the status lines' task rows in aligned columns (`clean`), or framed, separated and headed as well (`boxed`) (CIC19).                                                                                                    |
+| `--no-timeline`     | timeline on                        | `ci test` only: leave the timeline out of the live view.                                                                                                                                                                                |
+| `--legs LEGS`       | `auto`                             | `ci test` only: the ordinary tests' legs (CIC6). `auto` runs the placement's, or `-t N` alone; `parallel`, `serial` or `both` overrides.                                                                                                |
+| `--fail-fast`       | off                                | On the first authoritative failure, stop admission and cancel the command scope.                                                                                                                                                        |
+| `--log-level LEVEL` | `info`                             | Standard Sparkles logger level.                                                                                                                                                                                                         |
+| `--cache-dir DIR`   | `$XDG_CACHE_HOME`, else `~/.cache` | The cache home: the store, the run directories and the perf history live beneath `DIR/sparkles`. An empty directory runs with nothing cached (CIC20).                                                                                   |
 
 **CIC20: The cache home is an option.** Every `ci` command **must** accept
 `--cache-dir DIR`, before or after its name, and keep what it caches beneath
@@ -794,13 +799,66 @@ The other maintenance commands, `ci cache`, `ci host probe`, `ci github mirror-c
 and `ci github link-rot-issue`, are one-node graphs (CIC2) over their existing
 behaviour.
 
+### 5.10 Package commands
+
+```text
+name the package -> resolve its request -> plan it on the build graph
+                 -> refused(the directive the graph cannot model)
+build actions --onSuccess--> place the artifact -> run it (ci run)
+```
+
+`ci build`, `ci test` and `ci run` take what `dub build`, `dub test` and
+`dub run` take for a package of the repository, and plan it on the build graph
+([E7](../../build-primitives/build-graph/PLAN.md#e7-dub-retired)). A package
+is named as dub names it, relative to the working directory: `:<name>` or
+`sparkles:<name>`, or a package directory. `ci build` and `ci run` also take
+a single-file package, and with none, the working directory's package;
+`ci test` without one tests every package, as it always has.
+
+**CIC24: Builds as dub builds.** `ci build` and `ci run` **must** plan the
+named package's request, in the configuration `-c` names (else its default
+one) and under the build type `-b` names (else dub's default: `$DFLAGS` when
+that variable is set, `debug` otherwise), with the compiler `--compiler` names
+(the toolchain table's `ldc2` or `dmd`, else `$DC`), and execute it against
+the shared store; the request reads the process's environment, as dub does,
+and a plan kept for it is stale once a variable it read, or found unset,
+changes. The artifact, the root's binary or a library's archive, **must**
+land where dub writes it: the recipe's `targetPath`, else the package's
+directory. A single-file package's lands there only when its recipe names a
+`targetPath` other than its own directory, and otherwise stays in the run
+directory; `ci run` runs the run directory's copy when that directory is
+not writable. An artifact the store serves only by its digest record (BGS5)
+is built again. A single-file package's dependencies on the repository's
+packages by version resolve to the worktree (BGR6), as the examples' do. A request the graph cannot model, an unknown configuration or
+build type, `-c unittest` (the test runner's, `ci test`'s), what BGG7 refuses,
+another compiler, by `--compiler` or `$DC`, **must** be refused, naming what blocks it, with exit status 2. No command falls back to dub.
+
+**CIC25: Runs as dub runs.** `ci run` **must** run the executable it built
+with the arguments after `--`, unchanged, its standard streams `ci`'s own, in
+the recipe's `workingDirectory`, made when missing (else the caller's), with
+`$DC` as the caller set it, and exit with its status; a program a signal ended
+exits with 128 plus the signal's number. A library **must** be refused. The
+build's report, the plain transcript included, goes to standard error, so
+standard output is the program's alone.
+
+**CIC26: Tests as dub tests.** `ci test` **must** take one sub-package of the
+root recipe as its positional argument, as `--from <name>` takes it, and with
+one package `-c`, the configuration its test runner copies (BGV2); `-b` names
+the tests' build type for every selected package, and turns coverage off. The
+arguments after `--` **must** reach each of the package's test legs' runner
+unchanged, after the leg's own `-t` and `--skip-slow`. Unlike `dub test`, the
+test roots resolve without the process's environment, `DFLAGS` included, so a
+test's plan is the same in every shell. A second run with nothing changed
+**must** execute no compile, archive or link.
+
 ## 6. Build and coverage locations
 
 Compiled output lives in the build graph's shared store, never in a package's
 checked-in `build/` directory, the repository root or a private `DUB_HOME`.
 Each task that writes anything else gets a task directory under
 `<cache home>/sparkles/ci/runs/<run-id>/<task-key>/` (`--cache-dir`, CIC20), outside the worktree. The printable task id stays stable, and
-`run-id` is a filesystem name only, never an ordering input. A task directory
+`run-id` is a filesystem name only, never an ordering input. `ci build` and `ci run` copy their artifact out of the store to where dub
+writes it (CIC24): the copy is the command's output, not the store's. A task directory
 holds:
 
 - spilled output;
@@ -846,6 +904,7 @@ them; both are specified by
 | `cli.d`                  | Canonical subcommands, validation, and help.                                                                                                     |
 | `reporter_tty.d`         | The interactive reporter over `sparkles:ui`'s `TaskReporter`.                                                                                    |
 | `commands/test_.d`       | `test`, `slow-tests list` and `placements list`: build-only, ordinary, coverage-fallback, sanitizer, slow and special test planners.             |
+| `commands/package_.d`    | `build` and `run`: a package's request named as dub names it, its artifact placed, and its program run (CIC24, CIC25).                           |
 | `commands/pipeline.d`    | The union graph of every CI job.                                                                                                                 |
 | `commands/examples.d`    | `examples`: the Markdown run/verify/update graph and reducers, and the standalone example planner and directives.                                |
 | `commands/check.d`       | `check` and `fix`: commit-scope, reference, URL, sidebar, glossary, credits, spec-evidence, blob, SDL, recipe, pin-cache and WebAssembly checks. |

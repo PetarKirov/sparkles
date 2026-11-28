@@ -136,13 +136,21 @@ unittest
 
 /// The options of a test run that change what it runs, as its run record's
 /// `invocation.options` holds them (observability OBR7): not `--fail-fast`.
-private string[] recordedOptions(in string[] requested, bool coverage) @safe pure
+private string[] recordedOptions(in string[] requested, bool coverage, string configuration = null,
+    string buildType = null, in string[] runnerArguments = null) @safe pure
 {
     string[] options;
     if (requested.length)
         options ~= ["--from"] ~ requested.dup;
     if (coverage)
         options ~= "--coverage";
+    // E7: what changes the tests run, so a record says it.
+    if (configuration.length)
+        options ~= ["-c", configuration];
+    if (buildType.length)
+        options ~= ["-b", buildType];
+    if (runnerArguments.length)
+        options ~= ["--"] ~ runnerArguments.dup;
     return options;
 }
 
@@ -225,6 +233,12 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     bool serialLeg, parallelLeg;
     chooseLegs(cmd.legs, where.placement.length && !sanitize, placementSerial, placementParallel,
         serialLeg, parallelLeg);
+    // E7: `-b` names the tests' build type, which no `-cov` attempt pairs with.
+    if (coverage && cmd.buildType.length)
+    {
+        info(i"coverage is off under -b $(cmd.buildType)");
+        coverage = false;
+    }
     // CIC1: the capacity in weighted units: `--jobs`, `$SPARKLES_CI_JOBS`,
     // the host's processors.
     const jobs = cmd.jobs.length ? parseCapacity(cmd.jobs)
@@ -258,7 +272,8 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     RunRecorder recorder;
     if (!buildOnly)
         recorder = RunRecorder.open(repoRoot, sanitize ? "test --sanitize address" : "test",
-            recordedOptions(requested, coverage), where.placement, where.shard);
+            recordedOptions(requested, coverage, cmd.configuration, cmd.buildType,
+                cmd.runnerArguments), where.placement, where.shard);
     scope (exit)
         if (!cmd.dryRun && !buildOnly)
             if (const degradation = recorder.finish())
@@ -293,6 +308,11 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     string[][string] hostApplications;
     foreach (host; cmd.hosts)
         hostApplications[host] = names.dup;
+    // E7: what follows `--` goes to each selected package's runner.
+    string[][string] runnerArguments;
+    if (cmd.runnerArguments.length)
+        foreach (n; names)
+            runnerArguments["sparkles:" ~ n] = cmd.runnerArguments.dup;
     // CIC12 under a dry run: the actions that would fail, from BGS8's
     // explain, which executes and writes nothing.
     if (cmd.dryRun && cmd.requireCached.length)
@@ -301,7 +321,8 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
             packages: cmd.hosts.length ? null : names.dup, hostApplications: hostApplications, legs: legs,
             coverage: coverage, buildOnly: buildOnly, explain: true, reusePlan: true, jobs: jobs,
             extraFlags: sanitize ? [sanitizeCompilerFlags] : null,
-            runtimeEnvironment: sanitize ? [EnvEntry("ASAN_OPTIONS", sanitizeAsanOptions)] : null));
+            runtimeEnvironment: sanitize ? [EnvEntry("ASAN_OPTIONS", sanitizeAsanOptions)] : null,
+            testConfiguration: cmd.configuration, testBuildType: cmd.buildType));
         if (e.error.length)
             return failRun(e.error);
         size_t failing;
@@ -323,7 +344,8 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
         reporting: reporting, requireCached: cmd.requireCached.dup,
         extraFlags: sanitize ? [sanitizeCompilerFlags] : null,
         runtimeEnvironment: sanitize ? [EnvEntry("ASAN_OPTIONS", sanitizeAsanOptions)] : null,
-        reusePlan: true));
+        reusePlan: true,
+        testConfiguration: cmd.configuration, testBuildType: cmd.buildType, testArguments: runnerArguments));
     if (cmd.dryRun)
         return g.error.length ? failRun(g.error) : ranOk();
     if (g.error.length)
@@ -352,7 +374,8 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
 
         recordLastRun(cache, LastRun(names.dup, cmd.hosts.dup, legs, coverage, buildOnly, g.stats.resultKeys.dup,
             sanitize ? [sanitizeCompilerFlags] : null,
-            sanitize ? [EnvEntry("ASAN_OPTIONS", sanitizeAsanOptions)] : null));
+            sanitize ? [EnvEntry("ASAN_OPTIONS", sanitizeAsanOptions)] : null,
+            cmd.configuration, cmd.buildType));
     }
     // The status lines have said what failed.
     if (g.exitCode != 0 && statusLines)

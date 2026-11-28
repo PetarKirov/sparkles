@@ -725,6 +725,15 @@ TaskId actionId(ActionKind kind, ref const Variant v, size_t ordinal = 0) @safe
     return id.value;
 }
 
+/**
+The file `v`'s actions make for a dub build of it (build-graph PLAN E7), as
+dub names it: a linked root's binary (`hue`, `libterminal.so`), or a
+library's archive (`libsparkles_base.a`). Its link writes the one, its compile
+(LDC) or archive (DMD) the other.
+*/
+string artifactName(ref const Variant v) @safe pure nothrow
+    => v.role == Role.dependencyLibrary ? archiveName(v) : binaryName(v);
+
 private:
 
 // A copy of `a` that shares no array with it.

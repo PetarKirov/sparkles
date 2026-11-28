@@ -35,7 +35,7 @@ import sparkles.base.expected : Expected;
 import sparkles.build_graph.variants : LayoutCheck, PlanError, PlanOptions, Role, ToolchainIdentity,
     VariantPlan, planVariants;
 import sparkles.build_primitives.task.model : OutputPolicy, PlanExpected, TaskNode, planErr, planOk;
-import sparkles.build_primitives.resolve.configure : Resolution, ResolveRequest, resolve;
+import sparkles.build_primitives.resolve.configure : processEnvironment, Resolution, ResolveRequest, resolve;
 import sparkles.build_primitives.resolve.libraries : PkgConfigDriver, RecordingPkgConfig, SystemPkgConfig;
 import sparkles.build_primitives.resolve.platform : BuildPlatform;
 import sparkles.build_primitives.resolve.registry : nixRegistrySources, readDubLocks;
@@ -47,7 +47,7 @@ import sparkles.base.vfs.handles : Dir;
 import sparkles.base.vfs.types : Rights;
 import sparkles.event_horizon.sched : Sched;
 import sparkles.event_horizon.sys : BlockingVfs;
-import plan_reuse : PlanClock;
+import plan_reuse : PlanClock, RequestArtifact;
 import sparkles.build_primitives.workspace.discovery : ReadKind, ReadSet, readWorkspaceAt;
 import sparkles.build_primitives.workspace.package_graph : RecipeRole, buildPackageGraph;
 import sparkles.unittest_layout.lint : checkLayout;
@@ -322,6 +322,8 @@ struct Planned
     /// Why each single-file package that could not be resolved was left out:
     /// its own failure, not the run's (§5.5).
     string[string] singleFileErrors;
+    /// What each of the run's package requests makes (E7), in their order.
+    RequestArtifact[] artifacts;
 }
 
 LayoutCheck layoutLint() @safe
@@ -377,7 +379,8 @@ void marker(string name) @trusted
 Planned planRepository(string root, bool markers = false, string only = null, Tools tools = Tools.init,
     string toolchain = "dev-shell", bool lint = true, const string[] packages = null, bool coverage = false,
     const string[] singleFiles = null, const string[] applications = null,
-    const string[][string] hostApplications = null)
+    const string[][string] hostApplications = null, const PackageRequest[] requests = null,
+    string testConfiguration = null, string testBuildType = null)
 {
     // The platform the tools' compiler builds for (D19).
     auto platform = platformOf(tools.compiler).dup;
@@ -385,9 +388,9 @@ Planned planRepository(string root, bool markers = false, string only = null, To
     if (table.hasValue)
         platform.config = table.value.build;
     // The packages planned: `only`, else `packages`, else every one, unless
-    // only single-file packages are asked for.
+    // only single-file packages or other requests are asked for.
     bool chosen(string name) => only.length ? name == only : packages.length ? packages.canFind(name)
-        : !singleFiles.length && !applications.length && !hostApplications.length;
+        : !singleFiles.length && !applications.length && !hostApplications.length && !requests.length;
 
     const d = driverEnvironment();
     if (d.sources is null)
@@ -430,10 +433,13 @@ Planned planRepository(string root, bool markers = false, string only = null, To
             continue;
         // CIC7: with coverage, a `-cov` test whose plain one is its fallback.
         size_t[] mine;
-        foreach (buildType; coverage ? ["unittest-cov", "unittest"] : ["unittest"])
+        // `-b` names the plain test's build type (E7); the caller turns
+        // coverage off with it.
+        const plain = testBuildType.length ? testBuildType : "unittest";
+        foreach (buildType; coverage ? ["unittest-cov", plain] : [plain])
         {
-            auto request = ResolveRequest(directory: root, subPackage: pkg.shortName, buildType: buildType,
-                platform: platform, testRoot: true);
+            auto request = ResolveRequest(directory: root, subPackage: pkg.shortName,
+                configuration: testConfiguration, buildType: buildType, platform: platform, testRoot: true);
             foreach (n, s; registry.value)
                 request.registry[n] = s;
             auto r = resolve(request, tree);
@@ -509,6 +515,28 @@ Planned planRepository(string root, bool markers = false, string only = null, To
         singleFileOf[r.value.rootPackage] = file;
         rs ~= r.value;
     }
+    // E7: a package command's requests, each as `dub build` resolves it: a
+    // sub-package, a package directory or a single-file package, in its
+    // configuration and build type. A single file's in-tree dependencies by
+    // version are the worktree's, as an example's are.
+    size_t[] requestIndex;
+    foreach (ref pr; requests)
+    {
+        auto request = pr.singleFile.length
+            ? ResolveRequest(singleFile: pr.singleFile, configuration: pr.configuration, buildType: pr.buildType,
+                platform: platform, inTree: [read.value.rootName: root])
+            : ResolveRequest(directory: pr.subPackage.length ? root : pr.directory, subPackage: pr.subPackage,
+                configuration: pr.configuration, buildType: pr.buildType, platform: platform);
+        request.environment = processEnvironment();
+        foreach (n, s; registry.value)
+            request.registry[n] = s;
+        auto r = resolve(request, tree);
+        const name = pr.subPackage.length ? ":" ~ pr.subPackage : pr.singleFile.length ? pr.singleFile : pr.directory;
+        if (r.hasError)
+            return Planned(fault() ? fault() : text(name, ": ", r.error.message));
+        requestIndex ~= rs.length;
+        rs ~= r.value;
+    }
     // D61: the programs each test runs, declared beside its package's recipe,
     // planned as requests of their own whose tests do not run.
     TestProgram[] programs;
@@ -569,9 +597,18 @@ Planned planRepository(string root, bool markers = false, string only = null, To
     // requests pass none, a host's its entry's (BGH4). Each is recorded under
     // its platform (`recipe:<config>:NAME`): the table supplies it, not this
     // process's environment, and the plan request holds the table (BGP2).
-    foreach (ref r; rs)
+    // A package command's requests (E7) read this process's, as dub does:
+    // each such variable is recorded by its name, which a kept plan reads
+    // again.
+    foreach (ri, ref r; rs)
         foreach (name; r.environmentInputs)
         {
+            if (requestIndex.canFind(ri))
+            {
+                const value = environment.get(name);
+                tree.noteEnvironment(name, value, value !is null);
+                continue;
+            }
             const entry = table.hasValue && r.platform.config != table.value.build
                 ? table.value.host(r.platform.config) : null;
             const value = entry is null ? null : name in entry.environment;
@@ -640,9 +677,53 @@ Planned planRepository(string root, bool markers = false, string only = null, To
             foreach (file; singleFiles)
                 if (p.plan.variants[a.variant].settings.sourceFiles.canFind(file))
                     p.singleFileLinks[file] = a.id.text;
+    foreach (ri; requestIndex)
+        p.artifacts ~= artifactOf(p, ri, rs[ri]);
     p.text = render(p.graph, root);
     p.testTools = testTools;
     return p;
+}
+
+/**
+What request `ri` of `p`'s plan makes (E7), as dub names and places it: the
+link of its root variant, or for a library its archive, and the root's
+target and working directories.
+*/
+private RequestArtifact artifactOf(const ref Planned p, size_t ri, const ref Resolution r)
+{
+    import sparkles.build_graph.actions : artifactName;
+    import sparkles.build_primitives.resolve.settings : TargetType;
+
+    RequestArtifact artifact;
+    if (ri >= p.plan.requests.length || !p.plan.requests[ri].length)
+        return artifact;
+    const vi = p.plan.requests[ri][0];
+    const v = &p.plan.variants[vi];
+    const t = &r.targets[0];
+    artifact.targetPath = t.settings.targetPath.length ? t.settings.targetPath : t.directory;
+    artifact.workingDirectory = t.settings.workingDirectory;
+    artifact.executable = v.settings.targetType == TargetType.executable;
+    // A link's binary, or a library's archive: a compile's output under
+    // LDC, an archive action's under DMD.
+    const name = artifactName(*v);
+    int best = -1;
+    foreach (ref a; p.graph.actions)
+    {
+        if (a.variant != vi)
+            continue;
+        const rank = a.kind == ActionKind.link ? 2 : a.kind == ActionKind.archive ? 1
+            : a.kind == ActionKind.compile ? 0 : -1;
+        if (rank <= best)
+            continue;
+        foreach (ref o; a.outputs)
+            if (o.path == name)
+            {
+                artifact.task = a.id.text;
+                artifact.file = o.path;
+                best = rank;
+            }
+    }
+    return artifact;
 }
 
 // One process's `pkg-config` answers, which no worktree file decides: the
@@ -994,6 +1075,24 @@ enum Confinement
     tests,  /// those and the tests
 }
 
+/**
+One request of a package command (`ci build`, `ci run`, build-graph E7): a
+package, in a configuration and under a build type, as `dub build` builds it.
+Exactly one of `subPackage`, `directory` and `singleFile` names the package.
+*/
+struct PackageRequest
+{
+    string subPackage;    /// a sub-package of the root recipe, by its short name (`base`)
+    string directory;     /// a package's directory, absolute
+    string singleFile;    /// a single-file package (BGR6), absolute
+    string configuration; /// null for the package's default one
+    string buildType = "debug"; /// dub's default build type
+
+    /// The request as a plan request holds it (BGP2).
+    string toString() const @safe pure
+        => text(subPackage, "|", directory, "|", singleFile, "|", configuration, "|", buildType);
+}
+
 /// What a run asks for, beyond its package.
 struct RunOptions
 {
@@ -1055,6 +1154,13 @@ struct RunOptions
     /// by the host's `config` (build-graph SPEC BGH2): as `pkgsCross.<host>`
     /// builds them, with the toolchain table's entry for the host.
     string[][string] hostApplications;
+    /// A package command's requests (E7), each planned as `dub build` plans
+    /// it; the plan's `artifacts` say what each makes, in this order.
+    PackageRequest[] requests;
+    /// The configuration each test root copies (`ci test -c`, as `dub test
+    /// -c` names it), and its build type (`-b`); null for dub's defaults.
+    string testConfiguration;
+    string testBuildType; /// ditto
     /// The client's own in-process actions, by name.
     InProcessHandler[string] handlers;
     /// BGS8's explain: every action looked up, nothing executed or written;
@@ -1105,7 +1211,8 @@ private string[string] pkgConfigEnvironment() @safe
 // read again.
 private string planRequestOf(string root, string only, const ref Tools tools, string toolchain, bool lint,
     const string[] packages, bool coverage, const string[] singleFiles, const string[] applications,
-    const string[][string] hostApplications)
+    const string[][string] hostApplications, const PackageRequest[] requests, string testConfiguration,
+    string testBuildType)
 {
     import std.algorithm.sorting : sort;
     import std.array : join;
@@ -1124,6 +1231,10 @@ private string planRequestOf(string root, string only, const ref Tools tools, st
         "toolchains " ~ environment.get("SPARKLES_TOOLCHAINS", "") ~ " " ~ toolchainTableDigest(),
         "sources " ~ d.sources, "pkg-config " ~ d.pkgConfig,
     ];
+    foreach (ref r; requests)
+        parts ~= "request " ~ r.toString;
+    if (testConfiguration.length || testBuildType.length)
+        parts ~= "test " ~ testConfiguration ~ "|" ~ testBuildType;
     foreach (config; hostApplications.keys.sort.release)
         parts ~= "for " ~ config ~ " " ~ hostApplications[config].join(" ");
     const vars = pkgConfigEnvironment();
@@ -1408,6 +1519,7 @@ private bool takeKeptPlan(string file, string request, out Planned plan)
         plan.singleFileLinks[k] = v;
     foreach (k, v; c.plan.singleFileErrors)
         plan.singleFileErrors[k] = v;
+    plan.artifacts = c.plan.artifacts.dup;
     return true;
 }
 
@@ -1435,6 +1547,7 @@ private void keepPlan(string cache, string request, const ref Planned plan, Plan
         r.singleFileLinks[k] = v;
     foreach (k, v; plan.singleFileErrors)
         r.singleFileErrors[k] = v;
+    r.artifacts = plan.artifacts.dup;
     auto tree = rootedTree(r.roots);
     bool identity(string path, const ubyte[32] digest, out Stat st) @safe
     {
@@ -1500,7 +1613,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     if (reuse)
     {
         request = planRequestOf(root, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages, o.coverage,
-            o.singleFiles, o.applications, o.hostApplications);
+            o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration, o.testBuildType);
         reused = takeKeptPlan(buildPath(o.cache, "plans", request ~ ".json"), request, g.plan);
     }
     if (!reused)
@@ -1509,7 +1622,8 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         // two seconds of it is read on reuse (BGK5).
         const clock = reuse && !dry ? planClock(o.cache) : PlanClock.init;
         g.plan = planRepository(root, false, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages,
-            o.coverage, o.singleFiles, o.applications, o.hostApplications);
+            o.coverage, o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration,
+            o.testBuildType);
         if (reuse && !dry && !g.plan.error.length)
             keepPlan(o.cache, request, g.plan, clock);
     }
@@ -2557,6 +2671,8 @@ int explainTask(W)(string root, string cache, string task, ref W writer)
         o.buildOnly = last.buildOnly;
         o.extraFlags = last.extraFlags.dup;
         o.runtimeEnvironment = last.runtimeEnvironment.dup;
+        o.testConfiguration = last.configuration;
+        o.testBuildType = last.buildType;
         o.runnerCore = true;
     }
     auto g = runGraph(root, null, o);
@@ -2698,10 +2814,14 @@ struct LastRun
     /// (`--sanitize`, M8): a replay plans the variants it ran.
     string[] extraFlags;
     EnvEntry[] runtimeEnvironment; /// ditto
+    /// The configuration its test roots copied and their build type (`-c`,
+    /// `-b`); null for dub's defaults.
+    string configuration;
+    string buildType; /// ditto
 }
 
 /// The last run's format: any change to what it holds moves it.
-enum uint lastRunFormat = 2;
+enum uint lastRunFormat = 3;
 
 /// The last run's file beneath `cache`:
 /// `runs/last-ci-test-<format>-v<layout>-<store format>.json`.
@@ -2737,6 +2857,8 @@ void recordLastRun(string cache, const LastRun run)
     foreach (e; run.runtimeEnvironment)
         environment ~= JSONValue(["name": e.name, "value": e.value]);
     j["runtimeEnvironment"] = JSONValue(environment);
+    j["configuration"] = run.configuration;
+    j["buildType"] = run.buildType;
     mkdirRecurse(buildPath(cache, "runs"));
     // Renamed into place: a concurrent reader sees the old run or this one.
     const path = lastRunPath(cache);
@@ -2771,6 +2893,10 @@ LastRun lastRun(string cache, out string why)
                 l["name"].str);
         run.coverage = j["coverage"].type == JSONType.true_;
         run.buildOnly = j["buildOnly"].type == JSONType.true_;
+        if (auto c = "configuration" in j.object)
+            run.configuration = c.str;
+        if (auto b = "buildType" in j.object)
+            run.buildType = b.str;
         foreach (t, k; j["resultKeys"].object)
             run.resultKeys[t] = k.str;
         if (auto flags = "extraFlags" in j.object)
@@ -2811,6 +2937,10 @@ LastRun lastRun(string cache, out string why)
     assert(!why.length, why);
     assert(sanitized.extraFlags == ["-fsanitize=address"]
         && sanitized.runtimeEnvironment == [EnvEntry("ASAN_OPTIONS", "detect_leaks=1")]);
+    // `ci test -c`, `-b` (E7): re-planned with the configuration and build type.
+    recordLastRun(cache, LastRun(["base"], null, null, false, false, null, null, null, "unittest-portable", "bench"));
+    const configured = lastRun(cache, why);
+    assert(configured.configuration == "unittest-portable" && configured.buildType == "bench", why);
     mkdirRecurse(buildPath(cache, "runs"));
     write(lastRunPath(cache),
         `{"packages": ["base"], "legs": [], "coverage": false, "buildOnly": false, "resultKeys": {}}`);
@@ -2858,7 +2988,8 @@ int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref
         text("check-", Clock.currTime.toUnixTime, "-", thisProcessID)), cache: cache, check: true,
         checkTasks: sample, packages: run.hosts.length ? null : run.packages.dup,
         hostApplications: hostApplications, legs: run.legs.dup, coverage: run.coverage, buildOnly: true,
-        extraFlags: run.extraFlags.dup, runtimeEnvironment: run.runtimeEnvironment.dup));
+        extraFlags: run.extraFlags.dup, runtimeEnvironment: run.runtimeEnvironment.dup,
+        testConfiguration: run.configuration, testBuildType: run.buildType));
     if (g.error.length)
     {
         say("verify --rerun: " ~ g.error);
