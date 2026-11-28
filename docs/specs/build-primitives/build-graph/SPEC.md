@@ -476,7 +476,7 @@ so that measurements line up across toolchain bumps; BGA8 adopts it at E2
 (see [PLAN.md](./PLAN.md)). Edges between actions are ordinary `onSuccess`
 task edges. The default weights are:
 
-- `compile` 2;
+- `compile` 1, since one LDC compile runs one thread (task-DAG TDM10);
 - `archive` 1;
 - `link` 2;
 - `generate` 1;

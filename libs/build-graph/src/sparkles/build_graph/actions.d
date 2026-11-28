@@ -70,7 +70,7 @@ uint defaultWeight(ActionKind kind) @safe pure nothrow @nogc
 {
     final switch (kind)
     {
-        case ActionKind.compile: return 2;
+        case ActionKind.compile: return 1;
         case ActionKind.archive: return 1;
         case ActionKind.link: return 2;
         case ActionKind.generate: return 1;
