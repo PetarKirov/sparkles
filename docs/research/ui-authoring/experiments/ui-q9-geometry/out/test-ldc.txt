@@ -1,0 +1,57 @@
+             Generating test runner configuration 'ui-q9-geometry-test-unittest' for 'unittest' (library).
+    Starting Performing "unittest" build using ldc2 for x86_64.
+  Up-to-date sparkles:metadata ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:reflection ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-attributes ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:base ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:profiling-counters ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-harness ~main: target for configuration [library] is up to date.
+    Building ui-q9-geometry ~master: building configuration [ui-q9-geometry-test-unittest]
+     Linking ui-q9-geometry-test-unittest
+    Finished To force a rebuild of up-to-date targets, run again with --force
+     Running build/ui-q9-geometry-test-unittest
+ ✓ q9_tests q9.A.1.toolbar.frameOneAndResize
+ ✓ q9_tests q9.B.1.toolbar.lagsAndSettles
+ ✓ q9_tests q9.A.2.tooltip.onlyWhenTruncated
+ ✓ q9_tests q9.B.2.tooltip.lags
+ ✓ q9_tests q9.A.3.showMore.frameOne
+ ✓ q9_tests q9.B.3.showMore.lags
+ ✓ q9_tests q9.A.4.containerQuery.parentWidthNotWindow
+ ✓ q9_tests q9.B.4.containerQuery.lags
+ ✓ q9_tests q9.A.5.scrollbar.text.frameOne
+ ✓ q9_tests q9.A.5.scrollbar.aspect.terminates
+ ✓ q9_tests q9.B.5.scrollbar.aspect.oscillates
+ ✓ q9_tests q9.A.6.virtual.frameOneAndResize
+ ✓ q9_tests q9.B.6.virtual.resizeGap
+ ✓ q9_tests q9.A.7.virtual.revealBelowViewport
+ ✓ q9_tests q9.B.7.virtual.revealFromLaggedHeights
+ ✓ q9_tests q9.A.8.virtual.anchorSurvivesInsertAbove
+ ✓ q9_tests q9.B.8.virtual.insertAboveJumps
+ ✓ q9_tests q9.A.9.sticky.sameFrame
+ ✓ q9_tests q9.B.9.sticky.lags
+ ✓ q9_tests q9.A.10.diagram.edgesFromFinalRects
+ ✓ q9_tests q9.B.10.diagram.edgesLag
+ ✓ q9_tests q9.A.10.reorder.dropIndex
+ ✓ q9_tests q9.B.10.reorder.lagsWhenTheListMoves
+ ✓ q9_tests q9.A.11.labelColumn.frameOne
+ ✓ q9_tests q9.B.11.labelColumn.lags
+ ✓ q9_tests q9.A.12.splitter.dragAndResize
+ ✓ q9_tests q9.B.12.splitter.lags
+ ✓ q9_tests q9.A.13.flip.betweenParents
+ ✓ q9_tests q9.A.14.exit.fadesWhereItWas
+ ✓ tests primitives.settings.sameSemantics
+ ✓ tests primitives.settings.findToggleAndPress
+ ✓ tests primitives.settings.numberFieldPayload
+ ✓ tests primitives.settings.focusOrder
+ ✓ tests primitives.settings.virtualListScrolls
+ ✓ tests layouts.clock.protocol
+ ✓ tests layouts.clock.paintOnly
+ ✓ tests layouts.clock.layoutBuilder
+ ✓ tests layouts.clock.lastFrameBounds
+ ✓ tests layouts.clock.anchored
+ ✓ tests layouts.timeline.lanes
+ ✓ tests layouts.calendar.overlapColumns
+ ✓ tests layouts.calendar.keyedIdentity
+ ✓ tests primitives.settings.scrollViewScrollsAndClips
+
+Summary: 43 passed, 0 failed, 3 benchmarks (run with --bench) in 100ms
