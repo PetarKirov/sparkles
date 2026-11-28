@@ -1,9 +1,37 @@
 {
   "dependencies": {
+    "during": {
+      "version": "0.3.0",
+      "sha256": "1xkfwhvnr67k0vy664sadj0hjifbs0257cbfjw86jp7rvjkn0myi"
+    },
     "eve": {
       "version": "c72f75135de636987e91bcd8ec5a22d32d34a197",
       "repository": "https://codeberg.org/ddn/eve.git",
       "sha256": "sha256-mXGcKf5bf0furz5fzp0rE4aWX1za/DnzdS/4O4IujZc="
+    },
+    "eventcore": {
+      "version": "0.9.39",
+      "sha256": "0jqjs0x53f5759wrlwpvbnwkam56afpcs6y62hir06i4wdhz53wa"
+    },
+    "hunt-extra": {
+      "version": "1.2.3",
+      "sha256": "1wk5wblr07av6hlj4d7qwhdw90j5l18kwjrjnsx1m79za15qpxpm"
+    },
+    "hunt-net": {
+      "version": "0.7.1",
+      "sha256": "0m23f56mm04w1lfsjbgycaqdcixpnyj5cyrszxxzj8z5zsyd0k8i"
+    },
+    "hunt-openssl": {
+      "version": "1.0.5",
+      "sha256": "0psa9hjz216q1llyz5d4vhf8fq6q9c9a3d30kmf26c90myi66d3w"
+    },
+    "libasync": {
+      "version": "0.9.8",
+      "sha256": "09ky0rf2qhzha1d9b4z4zq8dvg2sqxv92nm9q7h0w6q3ssg70gi2"
+    },
+    "memutils": {
+      "version": "1.0.14",
+      "sha256": "1cbgca2qnd113a2awiakiq4phwzxyw8vsarldkbn8n8iz599gkhx"
     },
     "mir-algorithm": {
       "version": "3.22.4",
@@ -13,9 +41,33 @@
       "version": "1.7.4",
       "sha256": "1p3rjp9b1l90xz8j6rk5nak150qq93dhrdgff9s504px5y14gr9h"
     },
+    "photon": {
+      "version": "0.19.3",
+      "sha256": "1pqxngi55jnr02zmgxjnpcmvkncqxmxy3xvywnllrzj2gvgnxbhb"
+    },
+    "sharded-map": {
+      "version": "2.7.0",
+      "sha256": "0y0vi14sdlwznsdqgmfxmiz01w3ssf5vs1qqc830l31sbalmrx5x"
+    },
     "silly": {
       "version": "1.1.1",
       "sha256": "0fz7ib715sfk3w69i6xns5pwd4caahvfqjf32v13daxm1ms8xdzz"
+    },
+    "stdx-allocator": {
+      "version": "2.77.5",
+      "sha256": "1g8382wr49sjyar0jay8j7y2if7h1i87dhapkgxphnizp24d7kaj"
+    },
+    "taggedalgebraic": {
+      "version": "1.0.1",
+      "sha256": "1xwczhidhb4d6lw342fwx8da4vdwryv9gq8p41bh7184300aafl9"
+    },
+    "vibe-container": {
+      "version": "1.7.2",
+      "sha256": "1ns0gjdf25sxm10gb0jgk7vp5jmj7hsvlvvx63xa70xwa1rakgmv"
+    },
+    "vibe-core": {
+      "version": "2.14.0",
+      "sha256": "1sslrm78y41syrz68zbgvfpj0qns4kbpjq8i1a3rg763vx4lblgz"
     }
   }
 }
