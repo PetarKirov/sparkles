@@ -349,7 +349,9 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
             predict(part.nodes, peaks);
         const bounding = limitingCgroup();
         auto watch = new RunWatch(graphCache, graphCache, runs, bounding);
-        reporting.resources = resourcesFor(watch, bounding, actionsAccounted);
+        string budget;
+        reporting.resources = resourcesFor(watch, bounding, actionsAccounted, budget);
+        info(i"$(budget)");
         info(i"disk at the start: $(watch.report())");
     }
     import sparkles.base.hw_caps : hwParallelism;

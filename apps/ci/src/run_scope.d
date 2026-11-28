@@ -33,6 +33,23 @@ struct MemoryLimits
 {
     ulong max;  /// `MemoryMax`: the OOM killer acts, inside the scope, at it
     bool none;  ///
+    /// With `none`: a relative limit, which total memory unknown leaves
+    /// without a value, rather than `--memory-max=none`.
+    bool totalUnknown;
+}
+
+/// Why a run with `limits.none` makes no scope, for its log line.
+string noScopeReason(MemoryLimits limits) @safe pure nothrow @nogc
+    => limits.totalUnknown ? "no scope: total memory unknown" : "no scope: --memory-max=none";
+
+/// `--memory-max=none` and a relative limit without a total say apart why
+/// the run makes no scope; neither means the run has no memory budget.
+@("run_scope.noScopeReason")
+@safe pure unittest
+{
+    assert(noScopeReason(memoryLimits("none", 1UL << 34).value) == "no scope: --memory-max=none");
+    assert(noScopeReason(memoryLimits("", 0).value) == "no scope: total memory unknown");
+    assert(noScopeReason(memoryLimits("50%", 0).value) == "no scope: total memory unknown");
 }
 
 /// The smallest `MemoryMax` a run gets: `ci` itself needs about 2 GiB.
@@ -52,7 +69,7 @@ Expected!(MemoryLimits, string) memoryLimits(string spec, ulong total) @safe pur
         return ok(MemoryLimits(none: true));
     const relative = !spec.length || spec.endsWith("%");
     if (relative && total == 0)
-        return ok(MemoryLimits(none: true));
+        return ok(MemoryLimits(none: true, totalUnknown: true));
     ulong max;
     if (!spec.length)
         max = total / 100 * 85;
@@ -167,7 +184,7 @@ string enterScope(scope const string[] args, MemoryLimits limits) @system
         break;
     }
     if (limits.none)
-        return "unconfined: --memory-max=none, or total memory unknown";
+        return noScopeReason(limits);
     if (const limited = callerLimit())
         return "in the caller's cgroup " ~ limited ~ ", which already limits memory";
     const systemdRun = onPath("systemd-run");

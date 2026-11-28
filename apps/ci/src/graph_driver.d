@@ -1744,7 +1744,9 @@ GraphRun runGraph(string root, string only, RunOptions o)
             predict(p.nodes, peaks);
             const bounding = limitingCgroup();
             watch = new RunWatch(o.cache, o.cache, o.into, bounding);
-            o.reporting.resources = resourcesFor(watch, bounding, actionsAccounted);
+            string budget;
+            o.reporting.resources = resourcesFor(watch, bounding, actionsAccounted, budget);
+            info(i"$(budget)");
             info(i"disk at the start: $(watch.report())");
         }
     }
