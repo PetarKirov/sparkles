@@ -59,7 +59,8 @@ struct ResolveRequest
     string directory;
     /// The subpackage to resolve (`:base`), or null for the recipe's own package.
     string subPackage;
-    /// The root's configuration; null for its default one. Ignored for a test root.
+    /// The root's configuration; null for its default one. For a test root,
+    /// the configuration its test runner copies, as `dub test -c` names it.
     string configuration;
     /// The build type, resolved against the root's recipe.
     string buildType = "debug";
@@ -259,7 +260,7 @@ private Resolution resolveOrThrow(ref const ResolveRequest request, ResolveTree 
     string configuration = request.configuration;
     if (request.testRoot)
     {
-        resolution.testRoot = addTestRunnerConfiguration(project, platform);
+        resolution.testRoot = addTestRunnerConfiguration(project, platform, request.configuration);
         configuration = resolution.testRoot.configuration;
     }
     if (configuration.length == 0)
@@ -1131,6 +1132,22 @@ importPaths "include"
     assert(app.configuration == "r-app-test-unittest" && app.testRoot.generated);
     assert(app.testRoot.testedSources == ["source/app.d", "source/other.d"]);
     assert(app.target("r:app").settings.dflags.canFind("-checkaction=context"));
+}
+
+/// `dub test -c <base>`: the test runner copies the named configuration, not
+/// `unittest`, and a name the root does not declare is refused.
+@("build_primitives.resolve.configure.resolve.testRootBase")
+@safe unittest
+{
+    const app = resolved(ResolveRequest(directory: "/r", subPackage: ":app", configuration: "default",
+        buildType: "unittest", platform: linuxLdc, testRoot: true));
+    assert(app.configuration == "r-app-test-default" && app.testRoot.base == "default");
+    assert(app.target("r:app").settings.versions.canFind("AppOnly"));
+    assert(!app.target("r:app").settings.dflags.canFind("-checkaction=context"));
+
+    auto missing = resolve(ResolveRequest(directory: "/r", subPackage: ":app", configuration: "nope",
+        buildType: "unittest", platform: linuxLdc, testRoot: true), fixture);
+    assert(missing.hasError && missing.error.message.canFind("no configuration `nope`"), missing.error.message);
 }
 
 @("build_primitives.resolve.configure.resolve.errors")

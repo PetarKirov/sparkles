@@ -304,8 +304,11 @@ handles.
 **BGV2: Roles.** A variant has one of these roles:
 
 - **Test root:** the variant a package's unittest binary compiles its own
-  sources in, using its unittest configuration with `-unittest`.
-  - **Custom runner:** if that configuration's target type is `executable`,
+  sources in, with `-unittest`, in the configuration dub's test runner copies:
+  the one the request names, as `dub test -c` names it, else the package's
+  `unittest` configuration, else its first library configuration, else its
+  first executable one.
+  - **Custom runner:** if that configuration is `unittest` and its target type is `executable`,
     the configuration is a custom test runner. Its `mainSourceFile` is kept and
     no test-root module is generated.
   - **Generated entry point:** otherwise its `mainSourceFile` is excluded, and
