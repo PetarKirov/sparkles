@@ -73,6 +73,19 @@ dub --root /path/to/worktree test :ui  # another worktree, no cd
 dub build :twoslash-extract -b checked # build the way the flake does
 ```
 
+The same requests through `ci` plan on the build graph and reuse the shared
+store, so a repeat with nothing changed compiles nothing; each takes what dub
+takes (`:pkg` or a path, `-c`, `-b`, `--compiler`, arguments after `--`) and
+refuses what the graph cannot model instead of calling dub:
+
+```bash
+ci test :base -- -i "Buffer"                # dub test :base -- -i "Buffer"
+ci test :base -c unittest-portable          # dub test :base -c unittest-portable
+ci build :twoslash-extract -b checked       # artifact where dub puts it
+ci run :hue -- --help                       # exit status is the program's
+ci run apps/ci/tools/plan-graph.d -- --check # a single-file program (inline recipe)
+```
+
 `nix develop -c <cmd>` is slower and can rebuild `ci`; reserve it for
 reproducing CI exactly.
 
@@ -103,10 +116,8 @@ run `nix run --offline .#ci -- cache seed-dub` before using plain `dub` offline.
 The destination is `$DUB_HOME` or `~/.dub` (custom `settings.json` `dubHome` users
 must set `DUB_HOME` explicitly). Only sources are imported, not compiled caches,
 settings or local overrides. `ci` retains the Nix source bundle in its runtime
-closure and seeds each isolated Markdown example home too.
-For offline Markdown/standalone examples, `SPARKLES_CI_OFFLINE=1` adds
-`--skip-registry=all` to their DUB commands, suppressing metadata queries and
-warnings even when an example has no selections file.
+closure. The Markdown and standalone examples build on the graph from the
+locked sources and start no dub, so they verify offline.
 
 `nix/dub-lock.json` covers application dependencies; `nix/ci-dub-lock.json` adds
 example-only packages, including the pinned Eve Git revision. New dependencies
