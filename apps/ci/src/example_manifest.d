@@ -1,12 +1,12 @@
 /**
  * Reading a standalone example's embedded dub single-file manifest.
  *
- * `ci examples standalone` runs each tracked example with `dub run --single`. Some
+ * `ci examples standalone` builds and runs each tracked example on the build graph. Some
  * examples are platform-specific (e.g. the `io_uring` examples depend on the
  * Linux-only io_uring binding, `sparkles.event_horizon.sys.uring`). dub's
- * `platforms` directive is only advisory — it does not stop dub from
- * *building* a single-file package on an unlisted
- * platform — so the runner honors the declaration itself: an example whose
+ * `platforms` directive is only advisory — dub does not refuse to build a
+ * single-file package on an unlisted platform — so the runner honors the
+ * declaration itself: an example whose
  * manifest declares `platforms` the host does not satisfy is skipped rather than
  * built. This keeps the runner generic (it understands the standard dub
  * `platforms` field) instead of hard-coding any particular example's needs.
@@ -20,7 +20,7 @@ import sparkles.build_primitives.dub_manifest : hostPlatformTokens, parseEmbedde
  * Platform specifiers declared by an example's embedded `/+ dub.sdl: … +/`
  * manifest (the top-level `platforms "…"` directive). Returns an empty slice
  * when the example declares no platform restriction, or has no readable
- * manifest: dub itself then reports the problem when it builds the example.
+ * manifest: planning it then reports the problem.
  */
 string[] exampleDeclaredPlatforms(scope const(char)[] source) @safe pure
 {

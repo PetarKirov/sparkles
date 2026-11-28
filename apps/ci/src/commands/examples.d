@@ -73,7 +73,6 @@ module commands.examples;
 import cache_home : sparklesCache;
 import cli : ExampleAction, FileSelection;
 import commands.files : InputFiles, collectInputFiles, detectRepoRoot;
-import commands.maintenance : seedDubHome;
 import commands.output :
     FailureReplay, displayFailureReplay, displayResultBox, displaySummary, executeComparisonCommand,
     executeLogged, flushStdout, formatOutputLines, resultBox, uiWidth;
@@ -149,7 +148,6 @@ RunExpected!void runMarkdownExamplesCommand(ExampleAction action, in FileSelecti
 /// `ci examples standalone`.
 RunExpected!void runStandaloneExamplesCommand(in FileSelection files, bool failFast)
 {
-    seedDubHome();
     return collectInputFiles(files, InputFiles.standalone, "ci examples standalone")
         .andThen!(exampleFiles => runExampleFilesMode(exampleFiles, failFast));
 }
@@ -312,8 +310,7 @@ private ExecutionResult[] executeExamplesOnGraph(Example[] examples, string repo
     ExampleJob[] jobs;
     foreach (ref e; examples)
         jobs ~= ExampleJob(e.sourcePath.length ? absolutePath(e.sourcePath)
-            : extractedExamplePath(repoRoot, e.name, e.code), e.name,
-            dubBuildType: e.sourcePath.length ? "checked" : "debug");
+            : extractedExamplePath(repoRoot, e.name, e.code), e.name);
     string why;
     // Weighted units (CIC1): a compile claims two.
     const outcomes = runExamplesOnGraph(repoRoot, graphStore(), jobs, 2 * exampleJobCount(), exampleTimeout(),
@@ -1337,5 +1334,5 @@ private string formatExampleFileHeader(
 )
 {
     const argsSuffix = runArgs.length > 0 ? " -- " ~ runArgs.join(" ") : "";
-    return styledText(i"{dim $(progress)} {cyan $(exampleFile.baseName)} {dim › dub $(action) --single $(exampleFile)$(argsSuffix)}");
+    return styledText(i"{dim $(progress)} {cyan $(exampleFile.baseName)} {dim › ci $(action) $(exampleFile)$(argsSuffix)}");
 }

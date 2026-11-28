@@ -2310,8 +2310,29 @@ Verdict[] oracle5()
             "without a prefix map, the compile's key differs between the worktrees");
     }
 
-    // Step 5: examples through the graph.
-    vs ~= Verdict("step 5", "not run: `ci docs verify` builds its examples with dub, not through the graph", null);
+    // Step 5: an example, a single-file package the examples' runner plans
+    // (E7), built twice from empty stores: every compile's result key is the
+    // same.
+    {
+        RunOptions o;
+        o.singleFiles = [buildPath(root, "libs", "base", "examples", "build-mode-probe.d")];
+        auto first = run(null, freshCache("o5"), o);
+        auto second = run(null, freshCache("o5"), o);
+        string why;
+        size_t compiles;
+        if (first.exitCode != 0 || second.exitCode != 0)
+            why = "the example did not build:" ~ tailOf(first.log ~ second.log);
+        else
+            foreach (task, key; first.stats.resultKeys)
+                if (task.startsWith("compile:"))
+                {
+                    ++compiles;
+                    if (second.stats.resultKeys.get(task, null) != key)
+                        why ~= " " ~ task ~ "'s result key differs;";
+                }
+        vs ~= Verdict("step 5", why.length ? why : compiles ? null : "the example planned no compile",
+            text(compiles, " example compiles with equal result keys across two runs"));
+    }
 
     // Step 6: no output names the toolchain's druntime or Phobos sources.
     {
@@ -3392,10 +3413,11 @@ Verdict[] oracleE7()
             }
         return r;
     }
-    static string dubStarted(const string[] started)
+    string dubStarted(const string[] started)
     {
         foreach (s; started)
-            if (s.endsWith("/dub") || s == "dub")
+            // A program the graph built is no dub, whatever its name.
+            if ((s.endsWith("/dub") || s == "dub") && !s.startsWith(xdg))
                 return s;
         return null;
     }

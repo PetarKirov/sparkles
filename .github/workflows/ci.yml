@@ -331,7 +331,7 @@ jobs:
         if: matrix.system != 'aarch64-linux' && runner.os != 'Windows'
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            dub run --single apps/ci/tools/prepare-event-horizon-comparisons.d --temp-build -b checked
+            ci run apps/ci/tools/prepare-event-horizon-comparisons.d -b checked
           fi
           ci examples standalone --fail-fast
 
@@ -991,7 +991,7 @@ jobs:
           SPARKLES_CI_JOBS: '2'
         run: |
           # The pre-commit shell exposes the packaged verifier, not DUB.
-          nix develop .#ci --command dub run --single apps/ci/tools/prepare-event-horizon-comparisons.d --temp-build -b checked
+          nix develop .#ci --command ci run apps/ci/tools/prepare-event-horizon-comparisons.d -b checked
           # Inside the CI shell, so examples over a C library (tree-sitter,
           # through pkg-config) find its headers.
           nix develop .#ci --command ci examples verify --fail-fast --include-files '**.md' --exclude-files 'libs/syntax/test/data/**' 'libs/source-view/test/data/**'

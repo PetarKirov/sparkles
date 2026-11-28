@@ -634,6 +634,14 @@ removes assertions is never chosen. Its extracted source
 example is not recompiled. Input order defines presentation order even when
 execution is parallel.
 
+**CIC27: No example starts dub.** `ci examples run`, `verify`, `update` and
+`standalone` **must** build and run every example on the build graph, in one
+run that shares its dependencies' actions, and start no dub process. An
+example the graph cannot plan **must** fail with the reason planning gives;
+it is never built another way. An example that fails to resolve fails alone;
+one whose variants the graph refuses (BGG7, BGV5) fails the whole run, which
+plans every example together.
+
 ### 5.5 Standalone examples
 
 ```text
