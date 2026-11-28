@@ -732,7 +732,8 @@ string import root it searches: the input state id of its declared read set
 listing code of its own. Its result is published under that key and reported
 as conservatively keyed: the run's statistics name the task, and a failed
 compile keyed so because it wrote none of the dependency output it was asked
-for says so among its lines (BGA8).
+for says so among its lines (BGA8), and again when a hit replays them
+(BGA7).
 
 **BGK8: Reads outside the declared roots.** A compile whose manifest lists a
 file outside all of the following **must** fail, and its result **must not**

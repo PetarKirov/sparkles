@@ -875,9 +875,10 @@ struct ActionDriver
         const checking = layout.check && (layout.checkTasks.length == 0 || layout.checkTasks.canFind(id.text));
         const replacing = layout.replaceTasks.canFind(id.text);
         // BGS6: a corrupt entry a lookup moved to `trash/` is a notice.
+        bool keyedConservatively; // the hit, a failure under its BGK6 key
         const(ResultRecord)* lookupReporting()
         {
-            auto r = lookup(**a, declared);
+            auto r = lookup(**a, declared, keyedConservatively);
             // Taken before any notice: delivering one can park this fiber
             // while another task looks up.
             const discarded = store.discarded;
@@ -907,6 +908,10 @@ struct ActionDriver
                         foreach (l; log.lineSplitter)
                             ctx.output(OutputStream.stderr, l);
                     }
+                    // BGK6: the line that explained it when it ran, which the
+                    // driver wrote after the compiler's output was kept.
+                    if (keyedConservatively)
+                        ctx.output(OutputStream.stderr, conservativeFailure);
                     return TaskOutcome(Failed(FailureReason.exitStatus, hit.status));
                 }
             // BGS5: a result only its digest record holds serves its
@@ -1072,7 +1077,8 @@ struct ActionDriver
             say(stored ? "has no key, so it would run" : "would run: the run has no store");
             return TaskOutcome(Failed(FailureReason.contract));
         }
-        const hit = lookup(*a, declared);
+        bool conservative;
+        const hit = lookup(*a, declared, conservative);
         foreach (d; store.discarded)
             corrupt ~= " (" ~ d ~ ", moved to trash/)";
         store.discarded = null;
@@ -1080,7 +1086,7 @@ struct ActionDriver
             if (adopt(task, *hit))
             {
                 say(text("hit: result ", hit.resultKey, hit.status ? text(", a failure with status ", hit.status,
-                    ", replayed") : ""));
+                    conservative ? " keyed conservatively (BGK6)" : "", ", replayed") : ""));
                 return TaskOutcome(Succeeded());
             }
         if (auto r = recordedResult(*a, declared))
@@ -1121,7 +1127,7 @@ struct ActionDriver
             hasManifest = false;
             conservative = true;
             record.resultKey = failureKey(a, declared);
-            explain("a failure keyed conservatively: the compiler wrote no dependency output (BGK6)");
+            explain(conservativeFailure);
         }
         else if (hasManifest)
         {
@@ -1295,6 +1301,10 @@ struct ActionDriver
             return false;
         return true;
     }
+
+    // BGK6: the line a failure keyed so says among its own, when it runs
+    // and when it is replayed.
+    enum conservativeFailure = "a failure keyed conservatively: the compiler wrote no dependency output (BGK6)";
 
     // Whether `a` is a compile with the fork's dependency output, keyed by
     // its manifest (BGK2, BGK3); any other compile is keyed conservatively
@@ -1715,7 +1725,8 @@ struct ActionDriver
     // The result `a`'s declared key leads to, if the store holds one: for a
     // compile, through the most recently used manifest whose files hold the
     // digests it records and whose absent candidates are still absent (BGK3).
-    private const(ResultRecord)* lookup(ref const Action a, string declared)
+    // `conservative` says the hit is a failure under its BGK6 key.
+    private const(ResultRecord)* lookup(ref const Action a, string declared, out bool conservative)
     {
         if (!withManifest(a))
             return store.find(declared);
@@ -1733,7 +1744,10 @@ struct ActionDriver
         // conservative key of the roots it searched.
         if (auto r = store.find(failureKey(a, declared)))
             if (r.status != 0)
+            {
+                conservative = true;
                 return r;
+            }
         return null;
     }
 
@@ -2745,6 +2759,68 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     assert(stats.replaced == [id.text] && stats.trashed == [id.text] && !stats.replaceWaits.length,
         text(stats.replaced, stats.trashed, stats.replaceWaits));
     assert(readText(buildPath(result, "out", "done")) != made, "the replacement is published");
+}
+
+/// BGK6, BGA9: a failed compile the compiler wrote no dependency output for
+/// is published under a conservative key, and a hit on it replays the line
+/// that says so with the compiler's own output.
+@("build_graph.execute.conservativeFailure.replaysItsExplanation")
+@system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.algorithm.searching : count;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("conservative-failure-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            rmdirRecurse(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    mkdirRecurse(root);
+    const id = taskId("compile", "r.where", "library", "ldc", "abc").value;
+    ActionGraph g;
+    // A compile that asks for dependency digests, writes none, and fails.
+    g.actions ~= Action(ActionKind.compile, id, 0,
+        TaskAction(ProcessAction(argv: [sh, "-c", "echo 'where.d(1): Error: no' >&2; exit 1", "sh",
+            "--makedeps-digests=$OUT/digests"])),
+        [DeclaredOutput("where.o")], defaultWeight(ActionKind.compile));
+    RunStats stats;
+    string runOnce(string name)
+    {
+        const run = buildPath(cache, "runs", name);
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache);
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        assert(r.exitCode != 0, log[]);
+        return log[];
+    }
+
+    enum explanation = "a failure keyed conservatively: the compiler wrote no dependency output (BGK6)";
+    const first = runOnce("first");
+    assert(stats.conservativelyKeyed == [id.text], text(stats.conservativelyKeyed, "\n", first));
+    assert(first.canFind("Error: no") && first.count(explanation) == 1, first);
+    const second = runOnce("second");
+    assert(stats.reused.get("compile", 0) == 1 && !stats.executedTasks.length,
+        text(stats.reused, stats.executedTasks, "\n", second));
+    assert(second.canFind("Error: no"), second);
+    assert(second.count(explanation) == 1, second);
 }
 
 @("build_graph.execute.expand.outRelative")
