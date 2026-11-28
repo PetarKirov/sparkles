@@ -703,12 +703,14 @@ private string[] environmentDFlags(ref Variables variables) @safe
 {
     import std.array : split;
 
+    // Its absence is an input too: a plan made without it is stale once it
+    // is set.
+    variables.noteInput("DFLAGS");
     string dflags;
     if (auto found = "DFLAGS" in variables.request.environment)
         dflags = *found;
     else
         return null;
-    variables.noteInput("DFLAGS");
     return dflags.split;
 }
 
@@ -1201,7 +1203,7 @@ dflags "-a=$ARCH-$PLATFORM-$PLATFORM_POSIX-$BUILD_TYPE" "-b=$$HOME" "-c=$SDK"
     // Stated import paths replace the default `source/` one.
     assert(v.importPaths == ["/v/gen", "/v/x"], text(v.importPaths));
     assert(v.dflags == ["-a=x86_64-linux-posix-debug", "-b=$HOME", "-c=21"], text(v.dflags));
-    assert(r.value.environmentInputs == ["SDK"]);
+    assert(r.value.environmentInputs == ["DFLAGS", "SDK"], "an unset DFLAGS is an input too");
     files["/v/dub.sdl"] = "name \"v\"\ndflags \"$NOPE\"\n";
     tree = memoryTree(files);
     assert(resolve(ResolveRequest(directory: "/v", platform: linuxLdc), tree).hasError);
