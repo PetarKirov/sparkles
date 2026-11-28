@@ -1859,7 +1859,8 @@ GraphRun runGraph(string root, string only, RunOptions o)
     // limits, and the free space of the file systems it writes.
     version (linux)
     {
-        import run_resources : RunWatch, loadPeaks, predict, resourcesFor, savePeaks;
+        import run_resources : RunWatch, loadPeaks, loadTimings, predict, predictTimes, resourcesFor, savePeaks,
+            saveTimings;
         import run_scope : actionsAccounted, limitingCgroup;
         import sparkles.base.logger : error, info;
 
@@ -1868,6 +1869,10 @@ GraphRun runGraph(string root, string only, RunOptions o)
         {
             const peaks = loadPeaks(o.cache);
             predict(p.nodes, peaks);
+            // TDM8, CIC11: predicted durations order admission, and each
+            // parallel test leg claims, and runs, the threads it uses.
+            const timings = loadTimings(o.cache);
+            predictTimes(p.nodes, timings);
             const bounding = limitingCgroup();
             watch = new RunWatch(o.cache, o.cache, o.into, bounding);
             string budget;
@@ -1886,6 +1891,7 @@ GraphRun runGraph(string root, string only, RunOptions o)
 
             watch.finish();
             savePeaks(o.cache, [p.run.stats]);
+            saveTimings(o.cache, [p.run.stats]);
             if (r.cancelled && r.cancelCause == CancelCause.resources)
                 error(i"the run stopped: $(r.cancelMessage)");
             info(i"disk at the end: $(watch.report())");

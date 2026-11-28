@@ -172,6 +172,30 @@ struct ProcessRecord
     OutputSpool output;           /// the task's lines, bounded
 }
 
+/**
+The CPU a process tree used, user and system together: the larger of what
+`/proc` accumulated and what its run cgroup charged, both lower bounds
+(Event Horizon §13.8).
+*/
+Duration cpuOf(const ref ProcessResourceUsage u) @safe pure nothrow @nogc
+{
+    const tree = u.userTime + u.systemTime;
+    const charged = u.cgroupUserTime + u.cgroupSystemTime;
+    return charged > tree ? charged : tree;
+}
+
+///
+@("build_primitives.task.process.cpuOf")
+@safe pure nothrow @nogc unittest
+{
+    ProcessResourceUsage u;
+    u.userTime = 3.seconds;
+    u.systemTime = 1.seconds;
+    assert(cpuOf(u) == 4.seconds);
+    u.cgroupUserTime = 5.seconds;
+    assert(cpuOf(u) == 5.seconds, "the cgroup saw more");
+}
+
 /// An in-process handler: what an `InProcessAction` names.
 alias InProcessHandler = TaskOutcome delegate(ref TaskContext!Sched ctx, const ref InProcessAction action);
 
@@ -216,6 +240,7 @@ struct ProcessDriver
                     auto outcome = (*handler)(ctx, c);
                     auto rec = &records[ctx.task.value];
                     rec.usage.peakCgroupMemoryBytes = ctx.memoryPeak;
+                    rec.usage.userTime = ctx.cpuTime;
                     rec.memoryLimit = ctx.memoryLimitSet ? ctx.memoryLimit : 0;
                     rec.memoryLimitKilled = ctx.memoryLimitKilled;
                     if (ctx.memoryLimitKilled)

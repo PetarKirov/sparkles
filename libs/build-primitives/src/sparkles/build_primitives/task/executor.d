@@ -129,6 +129,10 @@ struct TaskContext(X)
     ulong memoryPeak;
     bool memoryLimitSet;    /// ditto
     bool memoryLimitKilled; /// ditto
+    /// What an in-process action reports of the CPU its processes used, user
+    /// and system together, which predicts how many tokens its next run
+    /// needs (ci CIC11).
+    Duration cpuTime;
 }
 
 /// The admission gate's answer (TDM19).
