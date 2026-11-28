@@ -12,14 +12,15 @@ in
   # The external dataset catalog's inputs, nix-on-droid (read only by the
   # `terminal-nix-*` outputs, nix/packages/android/terminal-nix.nix), the
   # upstream nixpkgs tree (read only by Darwin's glfw3, nix/d-toolchain.nix),
-  # and the UI research probes' toolkit sources (read only by
-  # nix/packages/ui-research-probes.nix):
+  # and the UI research probes' sources (read only by
+  # nix/packages/ui-research-probes.nix and the `ui-research` shell):
   excludedFlakeInputs = map (d: d.input) (builtins.filter (d: d ? input) datasets.external) ++ [
     "nix-on-droid"
     "nixpkgs-upstream-glfw"
     "clay-src"
     "imgui-src"
     "egui-src"
+    "taffy-src"
   ];
 
   # Packages excluded from the desktop CI build aggregate:

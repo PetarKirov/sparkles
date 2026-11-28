@@ -38,10 +38,10 @@ nix/packages/tree-sitter-fileset/tree-sitter.json
 # prettier would parse `.inc` as another language.
 docs/research/ui-authoring/experiments/**/*.inc
 
-# The UI-authoring experiments' benchmark and probe JSON: pretty-format-json's
+# The research experiments' benchmark and probe JSON: pretty-format-json's
 # canonical form.
-docs/research/ui-authoring/experiments/**/results/*.json
-docs/research/ui-authoring/experiments/**/probes/*.json
+docs/research/*/experiments/**/results/*.json
+docs/research/*/experiments/**/probes/*.json
 
 # The research experiments' HTML fixtures, which browsers lay out as written.
 docs/research/*/experiments/**/*.html

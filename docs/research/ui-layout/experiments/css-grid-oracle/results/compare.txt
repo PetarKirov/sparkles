@@ -1,0 +1,25 @@
+fixtures: 592  nodes: 2983
+
+pairwise fixture agreement (|delta| <= 0px on every node box):
+            chromium vs firefox            554/592
+            chromium vs webkit             573/592
+            chromium vs taffy-xml(chrome)  591/592
+             firefox vs webkit             538/592
+             firefox vs taffy-xml(chrome)  553/592
+              webkit vs taffy-xml(chrome)  572/592
+
+pairwise fixture agreement (|delta| <= 1px on every node box):
+            chromium vs firefox            555/592
+            chromium vs webkit             573/592
+            chromium vs taffy-xml(chrome)  591/592
+             firefox vs webkit             539/592
+             firefox vs taffy-xml(chrome)  554/592
+              webkit vs taffy-xml(chrome)  572/592
+
+all three engines agree exactly: 538; exactly 2-of-3 majority: 51; no majority: 3
+no-majority examples: ['grid_absolute_safe_static_outer_cb_tentative', 'grid_span_13_most_non_flex_with_minmax_indefinite', 'grid_span_13_most_non_flex_with_minmax_indefinite_hidden']
+odd-one-out counts in 2-of-3 cases: {'chromium': 0, 'firefox': 35, 'webkit': 16}
+disagreement by prefix: [('grid_span', 12), ('grid_minimum', 6), ('grid_absolute', 5), ('grid_overflow', 5), ('grid_fr', 4), ('grid_rerun', 4), ('grid_align', 3), ('grid_flex', 3), ('grid_fit', 2), ('grid_minmax', 2), ('grid_overlarge', 2), ('grid_baseline', 1), ('grid_intrinsic', 1), ('grid_max', 1), ('grid_percent', 1)]
+
+chromium-156 batch vs taffy xml mismatches:
+  grid_root_shrink_to_fit_excludes_margin (('0', 0, 0, 80, 30), ('0', 20, 0, 80, 30))

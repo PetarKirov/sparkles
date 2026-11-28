@@ -1,0 +1,10 @@
+{
+  "out": {
+    "a": 40,
+    "b": 80,
+    "check": true,
+    "status": [
+      "loaded"
+    ]
+  }
+}

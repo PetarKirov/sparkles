@@ -487,17 +487,27 @@
         ci = mkSparklesShell { tier = "ci"; };
         # Opt-in, for re-running the UI research probes that are not D: the
         # dev shell plus Flutter (the Flutter probe of
-        # docs/research/reactive-programming/experiments/flutter/) and the
+        # docs/research/reactive-programming/experiments/flutter/), the
         # toolkit sources the imgui-large probes build against
         # (docs/research/ui-virtualization/experiments/imgui-large/), which the
-        # default shell leaves unfetched (nix/flake-exclusions.nix). No CI job
-        # enters it.
+        # default shell leaves unfetched (nix/flake-exclusions.nix), and what
+        # the CSS Grid oracle harness
+        # (docs/research/ui-layout/experiments/css-grid-oracle/) needs beyond
+        # the dev shell's Chromium: Firefox, WebKitGTK's MiniBrowser as
+        # `$MINIBROWSER`, and Taffy's fixtures. No CI job enters it.
         ui-research = mkSparklesShell {
-          extraPackages = [ pkgs.flutter ];
+          extraPackages = [
+            pkgs.flutter
+            pkgs.firefox
+          ];
           extraShellHook = ''
             export SPARKLES_FLAKE_INPUT_CLAY_SRC=${inputs.clay-src}
             export SPARKLES_FLAKE_INPUT_IMGUI_SRC=${inputs.imgui-src}
             export SPARKLES_FLAKE_INPUT_EGUI_SRC=${inputs.egui-src}
+            export SPARKLES_FLAKE_INPUT_TAFFY_SRC=${inputs.taffy-src}
+            ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+              export MINIBROWSER=${pkgs.webkitgtk_4_1}/libexec/webkit2gtk-4.1/MiniBrowser
+            ''}
           '';
         };
       };

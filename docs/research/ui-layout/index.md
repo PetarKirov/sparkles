@@ -154,6 +154,7 @@ The following entries are analysed in depth.
 - **[CSS Normal Flow][normal-flow]** - block / inline formatting contexts, the box model, margin collapsing, floats, position
 - **[CSS Flexbox][flexbox]** - one-axis flex container; main / cross axes; the spec that birthed Yoga
 - **[CSS Grid][grid]** - two-axis grid with tracks, lines, areas, subgrid, `fr` unit, `minmax`, `auto-fill` / `auto-fit`
+- **[A CSS Grid oracle][grid-oracle]** - which browsers, corpora and harness give expected layouts for an integer CSS Grid Level 2 and subgrid engine; three engines measured on Taffy's 592 fixtures
 
 ### Modern declarative GUI framework layouts
 
@@ -204,6 +205,7 @@ Clay's element model measured against `sparkles:ui`'s own builders — its child
 [normal-flow]: css-normal-flow.md
 [flexbox]: css-flexbox.md
 [grid]: css-grid.md
+[grid-oracle]: css-grid-oracle.md
 [swiftui]: swiftui.md
 [compose]: jetpack-compose.md
 [flutter]: flutter.md
