@@ -359,10 +359,11 @@ at most the budget, so a node that outgrows its prediction keeps later ones
 waiting rather than sharing memory it already uses. Until a node first reports a
 resident set it is charged the larger of its prediction and its
 `unsampledBytes`, a conservative charge its planner gives a node on a
-kind's default, until it reports one past its warm-up, half its predicted
-duration and at most ten seconds (`ExecutorOptions.unsampledHold`): a compile
-grows over seconds and its first samples say little of its peak. That report
-brings the charge to the larger of its prediction and what it uses, and a
+kind's default, until it reports one after ten seconds of running
+(`ExecutorOptions.unsampledHold`): a compile grows over seconds and its first
+samples say little of its peak. That report brings the charge to the larger of
+its prediction and the largest resident set it has reported, a claim above
+the budget only by its conservative charge stops running alone, and a
 report of no resident set counts for nothing. So a burst of nodes on low defaults does not
 start together before any of them is measured. Without a budget the
 dimension is off. The predictions are the planner's: `ci` records each action's measured peak and
