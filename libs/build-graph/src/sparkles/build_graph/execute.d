@@ -361,8 +361,8 @@ string moduleNameOf(string relativePath, const(char)[] source, scope const(strin
 version (Posix):
 
 import sparkles.build_primitives.task.executor : RunResult, TaskContext;
-import sparkles.build_primitives.task.live_view : LiveView, TranscriptAndView, TranscriptLines, WithLiveView;
-import sparkles.build_primitives.task.model : OutcomeKind, TaskOutcome, kindOf;
+import sparkles.build_primitives.task.live_view : LiveView, Transcript, TranscriptAndView, TranscriptLines, WithLiveView;
+import sparkles.build_primitives.task.model : OutcomeKind, TaskEvent, TaskOutcome, kindOf;
 import sparkles.build_primitives.task.process : EventChannel, InProcessHandler, ProcessDriver, ProcessDriverOptions;
 import sparkles.event_horizon.sched : Sched;
 import sparkles.build_graph.probes : eachAbsent, isImmutableRoot, parseProbes, Probes;
@@ -2458,6 +2458,10 @@ struct RunReporting
     /// TDM8: a file the admission trace is written to, one JSON object a
     /// line (`TracingReporter`); empty writes none.
     string traceAdmission;
+    /// TDO11: a consumer that sees every event before the reporter does, and
+    /// ends before it, made once the graph is built: what a run's summary is
+    /// gathered from. `null` observes nothing.
+    Transcript delegate(const(TaskGraph)*) observer;
 }
 
 /**
@@ -2616,16 +2620,26 @@ in (stats.length == parts.length, "one stats slot per part")
             driver.finish();
     }
     bool ran;
+    // TDO11: the consumer's observer, which sees each event first; one that
+    // cannot be made leaves the run unobserved.
+    Transcript observer;
+    if (reporting.observer !is null)
+    {
+        try
+            observer = reporting.observer(&graph);
+        catch (Exception)
+            observer = null;
+    }
     if (reporting.transcript !is null)
     {
         auto view = reporting.live is null ? null : reporting.live(&graph);
         auto reporter = TranscriptAndView(reporting.transcript(&graph), view);
-        ran = runReported(s, reporter, sink, view, &work, &traceFile, &graph);
+        ran = runReported(s, reporter, sink, view, &work, &traceFile, &graph, observer);
     }
     else if (reporting.live is null)
     {
         auto reporter = PlainReporter!W(&writer, &graph, options);
-        ran = runReported(s, reporter, sink, null, &work, &traceFile, &graph);
+        ran = runReported(s, reporter, sink, null, &work, &traceFile, &graph, observer);
     }
     else
     {
@@ -2633,7 +2647,7 @@ in (stats.length == parts.length, "one stats slot per part")
         auto lines = TranscriptLines(view);
         auto transcript = PlainReporter!TranscriptLines(&lines, &graph, options);
         auto reporter = WithLiveView!(typeof(transcript))(&transcript, &lines, view);
-        ran = runReported(s, reporter, sink, view, &work, &traceFile, &graph);
+        ran = runReported(s, reporter, sink, view, &work, &traceFile, &graph, observer);
     }
     foreach (k, driver; router.drivers)
         stats[k] = driver.stats;
@@ -2680,14 +2694,18 @@ private struct PartRouter
 
 /// Runs `work` on `s` beside the fiber that hands the run's events to
 /// `reporter`, and, with a live `view`, one that redraws it between events.
+/// With an `observer` (TDO11), each event goes to it first, and it ends first.
 /// `false` when the scheduler failed.
-private bool runReported(R)(ref Sched s, ref R reporter, EventChannel* sink, LiveView view,
-    scope void delegate() work, std.stdio.File* trace = null, const(TaskGraph)* graph = null)
+private bool runReported(R)(ref Sched s, ref R inner, EventChannel* sink, LiveView view,
+    scope void delegate() work, std.stdio.File* trace = null, const(TaskGraph)* graph = null,
+    Transcript observer = null)
 {
     import sparkles.build_primitives.task.admission_trace : TracingReporter;
     import sparkles.build_primitives.task.reporter : consumeEvents;
     import sparkles.event_horizon.scope_ : withScope;
 
+    // TDO11: the observer sees each event first, before the trace too.
+    auto reporter = Observed!R(&inner, observer);
     // TDM8: the admission trace, beside the reporter, when asked for; the
     // caller opened it before the run took the console.
     const tracing = trace !is null && trace.isOpen;
@@ -2697,7 +2715,8 @@ private bool runReported(R)(ref Sched s, ref R reporter, EventChannel* sink, Liv
         // The writer holds the stream's lock until it is destroyed, at the
         // end of this block, before the stream is closed.
         auto lines = tracing ? trace.lockingTextWriter : typeof(trace.lockingTextWriter()).init;
-        auto traced = TracingReporter!(R, typeof(lines))(&reporter, &lines, graph);
+        auto tracer = TracingReporter!(R, typeof(lines))(&inner, &lines, graph);
+        auto traced = Observed!(typeof(tracer))(&tracer, observer);
         bool working = true;
         auto ran = s.run(() {
             cast(void) withScope!((ref sc) {
@@ -2715,7 +2734,7 @@ private bool runReported(R)(ref Sched s, ref R reporter, EventChannel* sink, Liv
             })(s);
         });
         ranOk = !ran.hasError;
-        failure = traced.failure;
+        failure = tracer.failure;
     }
     if (tracing)
     {
@@ -2736,6 +2755,41 @@ private bool runReported(R)(ref Sched s, ref R reporter, EventChannel* sink, Liv
     return ranOk;
 }
 
+// A reporter whose events an observer (TDO11), when there is one, sees
+// first; the observer ends before the reporter does. An observer that throws
+// is let go: the run and its report go on without it, and the reporter ends
+// whatever it did.
+private struct Observed(R)
+{
+    R* inner;
+    Transcript observer;
+
+    void onEvent(const ref TaskEvent e)
+    {
+        if (observer !is null)
+        {
+            try
+                observer.onEvent(e);
+            catch (Exception)
+                observer = null;
+        }
+        inner.onEvent(e);
+    }
+
+    void finish()
+    {
+        scope (exit)
+            inner.finish();
+        if (observer !is null)
+        {
+            try
+                observer.finish();
+            catch (Exception)
+                observer = null;
+        }
+    }
+}
+
 /// Redraws `view` every 100 ms while `*working`, so running times move when
 /// no event arrives; a cancellation ends the sleep, and with it the ticking.
 private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
@@ -2749,6 +2803,76 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
             return;
         if (*working)
             view.tick();
+    }
+}
+
+/// TDO11: the observer sees each event before the consumer's transcript and
+/// ends before it; one that throws is let go and the transcript still ends.
+@("build_graph.execute.runActions.observerFirst")
+@system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : defaultWeight;
+    import sparkles.build_primitives.task.model : taskId;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("observer-first-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            rmdirRecurse(top);
+    mkdirRecurse(buildPath(top, "run"));
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, taskId("generate", "r.o", "library", "ldc", "abc").value, 0,
+        TaskAction(ProcessAction(argv: [sh, "-c", "true"])), null, defaultWeight(ActionKind.generate));
+
+    static final class Recording : Transcript
+    {
+        string name;
+        string[]* log;
+        bool throws;
+        this(string name, string[]* log, bool throws = false) { this.name = name; this.log = log; this.throws = throws; }
+        override void onEvent(const ref TaskEvent e)
+        {
+            *log ~= text(name, " ", e.sequence);
+            if (throws)
+                throw new Exception("planted");
+        }
+        override void finish() { *log ~= name ~ " finish"; }
+    }
+
+    foreach (throws; [false, true])
+    {
+        string[] log;
+        RunReporting reporting;
+        reporting.transcript = (const(TaskGraph)*) => cast(Transcript) new Recording("transcript", &log);
+        reporting.observer = (const(TaskGraph)*) => cast(Transcript) new Recording("observer", &log, throws);
+        auto layout = RunLayout(top, buildPath(top, "run"));
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        auto discard = appender!string;
+        const r = runActions(nodes, g, layout, discard, 1, null, false, null, reporting);
+        assert(r.exitCode == 0, text(log));
+        assert(log[$ - 1] == "transcript finish", text(log));
+        if (throws)
+        {
+            assert(log[0] == "observer 0" && !log[1 .. $].canFind!(l => l.startsWith("observer")), text(log));
+            continue;
+        }
+        assert(log[$ - 2] == "observer finish", text(log));
+        // Each event, the observer's line, then the transcript's.
+        foreach (i; 0 .. (log.length - 2) / 2)
+            assert(log[2 * i].startsWith("observer ") && log[2 * i + 1] == "transcript" ~ log[2 * i]["observer".length .. $],
+                text(log));
     }
 }
 

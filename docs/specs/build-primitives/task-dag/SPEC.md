@@ -756,6 +756,16 @@ running count only the charged ones); a
 reporter may consume them, and `TracingReporter` writes them one JSON object
 a line, naming tasks by id, beside another reporter's work.
 
+**TDO11: An observer of the run.** A command **may** add an observer beside
+its reporter (the build graph's `RunReporting.observer`, a `Transcript`): it
+sees every event before the reporter does and ends before the reporter
+does, so what it gathers is complete when the reporter writes its last
+line; with the admission trace (TDO10), it sees each event before the trace
+does too. An observer that throws, or cannot be made, is let go: the run and
+its reporter go on and end without it. An observer writes nothing to the
+user-facing streams (TDO1); what it gathers is the command's to report, such
+as `ci test`'s summary of a run (ci task-DAG CIC29).
+
 ### 7.3 Non-TTY default
 
 **TDO3: Deterministic blocks.** Non-TTY output **must** contain no cursor
