@@ -19,7 +19,7 @@ import std.algorithm : any, canFind, endsWith, filter, map, sort, startsWith, un
 import std.array : array, join, replace, split;
 import std.conv : octal, text, to;
 import std.file : dirEntries, readText, SpanMode;
-import sparkles.base.hw_caps : hwParallelism;
+import sparkles.base.hw_caps : explainResourceCaps, hwLoadAverageCenti, hwParallelism, hwWorkerBudget;
 import std.path : absolutePath, baseName, buildNormalizedPath, buildPath, dirName;
 import std.process : environment;
 import std.string : indexOf;
@@ -1584,6 +1584,21 @@ struct PreparedRun
 }
 
 /**
+A run's capacity without `--jobs` (TDM10): the host's parallelism, its CPU
+quotas, memory, load and swap folded in; for a run with a memory budget
+(`budgeted`, on Linux), its CPU count under its quotas and load alone, since
+that budget follows the host's memory as the run goes (TDM18, CIC23) and a
+capacity cut by the memory free at the start would not.
+*/
+uint defaultCapacity(bool budgeted) @safe
+{
+    version (linux)
+        if (budgeted)
+            return (() @trusted => explainResourceCaps(hwWorkerBudget().cpus, 0, hwLoadAverageCenti()).workers)();
+    return (() @trusted => hwParallelism())();
+}
+
+/**
 The first half of $(LREF runGraph): plans `root` as it does and lowers the
 plan onto executor nodes in its run directory, running nothing. `ci commits
 build-each` prepares each commit's worktree and runs them all as one graph.
@@ -1746,7 +1761,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     layout.hashSample = o.hashSample;
     // TDM10: the host's parallelism, its quotas and load folded in, read once:
     // what the run admits, and what each test leg's `$JOBS` is bound to (BGA8).
-    layout.capacity = o.jobs ? o.jobs : hwParallelism();
+    layout.capacity = o.jobs ? o.jobs : defaultCapacity(o.cache.length > 0);
     layout.callerBindsJobs = true;
     g.into = o.into;
     auto nodes = executionNodes(g.plan.graph, layout, declared);
