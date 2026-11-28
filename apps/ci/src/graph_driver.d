@@ -2647,9 +2647,10 @@ Returns 0, 1 when the task failed or a lease held the replacement back, or 2
 when the task is unknown or ambiguous.
 */
 /**
-What `ci test` records of its last run beneath the cache (`runs/last-ci-test.json`)
-for `ci cache verify --rerun`: the selection it planned and each action's
-result key.
+What `ci test` records of its last run beneath the cache for `ci cache verify
+--rerun`: the selection it planned and each action's result key. Its file,
+`lastRunPath`, names its format and the store's layout, whose keys it holds,
+so revisions running at once never misread or overwrite each other's.
 */
 struct LastRun
 {
@@ -2663,10 +2664,26 @@ struct LastRun
     string[string] resultKeys; ///
 }
 
+/// The last run's format: any change to what it holds moves it.
+enum uint lastRunFormat = 1;
+
+/// The last run's file beneath `cache`:
+/// `runs/last-ci-test-<format>-v<layout>-<store format>.json`.
+string lastRunPath(string cache)
+{
+    import sparkles.build_graph.store : layoutVersion;
+
+    import sparkles.build_graph.store : formatVersion;
+
+    return buildPath(cache, "runs",
+        text("last-ci-test-", lastRunFormat, "-v", layoutVersion, "-", formatVersion, ".json"));
+}
+
 /// Writes `run` as the cache's last run.
 void recordLastRun(string cache, const LastRun run)
 {
-    import std.file : mkdirRecurse, write;
+    import std.file : mkdirRecurse, rename, write;
+    import std.process : thisProcessID;
     import std.json : JSONValue;
 
     JSONValue[] legs;
@@ -2680,7 +2697,11 @@ void recordLastRun(string cache, const LastRun run)
         "coverage": JSONValue(run.coverage), "buildOnly": JSONValue(run.buildOnly), "resultKeys": keys]);
     j["hosts"] = JSONValue(run.hosts);
     mkdirRecurse(buildPath(cache, "runs"));
-    write(buildPath(cache, "runs", "last-ci-test.json"), j.toString);
+    // Renamed into place: a concurrent reader sees the old run or this one.
+    const path = lastRunPath(cache);
+    const tmp = text(path, ".", thisProcessID);
+    write(tmp, j.toString);
+    rename(tmp, path);
 }
 
 /// The cache's last run; null `why` when there is one.
@@ -2690,7 +2711,7 @@ LastRun lastRun(string cache, out string why)
     import std.json : JSONException, JSONType, parseJSON;
 
     LastRun run;
-    const file = buildPath(cache, "runs", "last-ci-test.json");
+    const file = lastRunPath(cache);
     if (!exists(file))
     {
         why = "no `ci test` run is recorded beneath " ~ cache;
@@ -2712,7 +2733,7 @@ LastRun lastRun(string cache, out string why)
         foreach (t, k; j["resultKeys"].object)
             run.resultKeys[t] = k.str;
     }
-    catch (JSONException e)
+    catch (Exception e) // unreadable, or not the JSON it should be
         why = file ~ ": " ~ e.msg;
     return run;
 }
@@ -2735,10 +2756,13 @@ LastRun lastRun(string cache, out string why)
     assert(!why.length, why);
     assert(back.packages == ["text-wasm"] && back.hosts == ["wasm32-unknown-wasip1"] && back.buildOnly);
     mkdirRecurse(buildPath(cache, "runs"));
-    write(buildPath(cache, "runs", "last-ci-test.json"),
+    write(lastRunPath(cache),
         `{"packages": ["base"], "legs": [], "coverage": false, "buildOnly": false, "resultKeys": {}}`);
     const older = lastRun(cache, why);
     assert(!why.length && older.packages == ["base"] && !older.hosts.length, why);
+    // Another revision's file, in another format or layout, is not this one's.
+    write(buildPath(cache, "runs", "last-ci-test.json"), `{"packages": ["other"]}`);
+    assert(lastRun(cache, why).packages == ["base"], why);
 }
 
 /**

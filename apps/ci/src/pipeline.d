@@ -151,10 +151,14 @@ RunExpected!void runPipeline(in PipelineRequest r)
             {
                 const file = buildPath(cache, "runs", text("commit-", sha, ".msg"));
                 checks["commit-scope-" ~ sha] = () {
-                    import std.file : mkdirRecurse, write;
+                    import std.file : mkdirRecurse, rename, write;
+                    import std.process : thisProcessID;
 
                     mkdirRecurse(buildPath(cache, "runs"));
-                    write(file, message);
+                    // Renamed into place: another pipeline checking this
+                    // commit reads the whole message.
+                    write(text(file, ".", thisProcessID), message);
+                    rename(text(file, ".", thisProcessID), file);
                     return runCheckCommitScope(file);
                 };
             }

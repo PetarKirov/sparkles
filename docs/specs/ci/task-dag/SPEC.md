@@ -738,7 +738,9 @@ parent `ci` started it in — or, unbounded, the memory available at the start,
 less `ci`'s reserve: the larger of its resident set at the start and 2 GiB,
 which covers what it grows to over a run of every package, never more than half
 the limit. Each action's prediction is the largest peak recorded for it under
-its task identity without the key digest (`<cache>/sparkles/memory/peaks`):
+its task identity without the key digest
+(`<cache>/sparkles/memory/peaks-v<format>`, a file per format, so revisions
+running at once never misread each other's):
 its processes' cgroup `memory.peak` where they were accounted and their
 sampled resident set elsewhere, from an action that succeeded or was killed at
 its own limit, never one that failed early, timed out or was stopped. A kill

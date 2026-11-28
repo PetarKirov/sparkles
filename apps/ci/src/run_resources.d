@@ -11,7 +11,7 @@ would answer; the reads themselves (`statvfs`, PSI, `/proc`) are thin.
 module run_resources;
 
 import core.time : MonoTime, msecs, seconds;
-import std.conv : to;
+import std.conv : text, to;
 
 import sparkles.build_graph.execute : MemoryPeak, RunResources, RunStats, memoryIdentity;
 import sparkles.build_primitives.task.executor : AdmissionGate;
@@ -582,8 +582,19 @@ ulong residentBytes() @safe
         return 0;
 }
 
-/// The peaks file beneath the cache directory.
-string peaksPath(string cacheDir) @safe pure => cacheDir ~ "/memory/peaks";
+/// The peaks file's format: what a line holds, and the task identities it
+/// is keyed by. It names the file, so revisions with another format keep
+/// their own beside this one's and never misread it.
+enum uint peaksFormat = 1;
+
+/// The peaks file beneath the cache directory: `memory/peaks-v<format>`.
+string peaksPath(string cacheDir) @safe pure => text(cacheDir, "/memory/peaks-v", peaksFormat);
+
+@("run_resources.peaksPath.versioned")
+@safe pure unittest
+{
+    assert(peaksPath("/c") == text("/c/memory/peaks-v", peaksFormat));
+}
 
 /// Reads the recorded peaks; none when the file is missing or unreadable.
 MemoryPeaks loadPeaks(string cacheDir) @safe
@@ -598,7 +609,7 @@ MemoryPeaks loadPeaks(string cacheDir) @safe
 
 /**
 Records a run's peaks: the largest per identity, merged into what the file
-holds under an exclusive lock on `peaks.lock`, so runs sharing the cache never
+holds under an exclusive lock on its `.lock` file, so runs sharing the cache never
 lose each other's, written to a temporary file of its own and renamed. Nothing
 is written when the run measured nothing new.
 */
