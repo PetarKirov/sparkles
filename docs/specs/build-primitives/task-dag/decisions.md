@@ -346,12 +346,16 @@ repository's 85 test legs, 146 compiles and 89 links, 2026-11-28:
 - A cold default is about the 75th percentile, not the most: 1.5 GiB for a
   test root's compile, 256 MiB for a link, 2 GiB for another compile. At
   4 GiB, the 90th percentile, a cold build still waited on the memory budget
-  45-65 % of its time while its compiles used a quarter of it. Until it
-  first reports a resident set, such an action is charged more (4 GiB for a
-  test root's compile, 512 MiB for a link): at 1.5 GiB alone a cold run
-  admits about fifteen in one pass before any is measured, and the largest
-  sort first. Limiting how many unmeasured actions start per sampling
-  interval was the alternative; it bounds the count but not the bytes. The few larger
+  45-65 % of its time while its compiles used a quarter of it. Such an
+  action is charged more while it runs (4 GiB for a test root's compile,
+  512 MiB for a link): at 1.5 GiB alone a cold run admits about fifteen in
+  one pass before any is measured, and the largest sort first. Releasing the
+  extra charge at the first resident set reported after ten seconds let the
+  budget fill again while those compiles were still growing: under a 20 GiB
+  scope two runs lost three test roots' compiles to the OOM killer (hue's and
+  terminal's, coverage-instrumented, 22-29 s in). Limiting how many
+  unmeasured actions start per sampling interval was the alternative; it
+  bounds the count but not the bytes. The few larger
   compiles are caught by the resident sets the running nodes report
   (TDM18), by the gate's hold while memory runs short, and past those by the
   scope's OOM killer, whose victim's next prediction is at least twice what

@@ -1473,17 +1473,17 @@ void predict(TaskNode[] nodes, const ref MemoryPeaks peaks) @safe
         n.resources.memoryMeasured = known && known.bytes && !known.oom;
         // TDM18: one with no record is charged conservatively until it
         // reports a resident set.
-        n.resources.unsampledBytes = n.resources.memoryMeasured ? 0 : unsampledCharge(n.id.text);
+        n.resources.coldBytes = n.resources.memoryMeasured ? 0 : coldCharge(n.id.text);
     }
 }
 
 /**
-What an action with no record is charged until it first reports a resident
-set (CIC23, TDM18): a test root's compile 4 GiB, above the 90th percentile
+What an action with no record is charged more while it runs
+(CIC23, TDM18): a test root's compile 4 GiB, above the 90th percentile
 of what they measure (3.8 GiB), a link 512 MiB, about the largest; zero for
 the rest, charged their default from the start.
 */
-ulong unsampledCharge(string taskId) @safe pure nothrow
+ulong coldCharge(string taskId) @safe pure nothrow
 {
     import std.algorithm.searching : canFind, startsWith;
 
@@ -1495,12 +1495,12 @@ ulong unsampledCharge(string taskId) @safe pure nothrow
 }
 
 ///
-@("run_resources.unsampledCharge")
+@("run_resources.coldCharge")
 @safe pure nothrow unittest
 {
-    assert(unsampledCharge("compile:sparkles.ui:test-root:ldc:abc") == 4 * gib);
-    assert(unsampledCharge("link:sparkles.ui:test-root:ldc:abc") == 512 * mib);
-    assert(unsampledCharge("compile:sparkles.ui:library:ldc:abc") == 0);
+    assert(coldCharge("compile:sparkles.ui:test-root:ldc:abc") == 4 * gib);
+    assert(coldCharge("link:sparkles.ui:test-root:ldc:abc") == 512 * mib);
+    assert(coldCharge("compile:sparkles.ui:library:ldc:abc") == 0);
 }
 
 /**
