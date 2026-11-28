@@ -637,7 +637,19 @@ Planned planRepository(string root, bool markers = false, string only = null, To
     }
     // `lint` false only for oracle 8's revert check: without it a test can
     // misread a dependency's aggregate.
-    auto options = PlanOptions(ToolchainIdentity(platform.compiler, toolchain), lint ? layoutLint() : null, registry.value.keys,
+    // BGV5: the findings in a package that is not the repository's, the
+    // registry's or a clone outside the tree or in a `.deps` directory (the
+    // comparison snippets'), are reported without failing the plan.
+    string[] thirdParty = registry.value.keys;
+    foreach (ref r; rs)
+        foreach (ref t; r.targets)
+        {
+            const name = t.package_.split(":")[0];
+            const clone = !t.directory.startsWith(root ~ "/") || t.directory.canFind("/.deps/");
+            if (name != read.value.rootName && clone && !thirdParty.canFind(name))
+                thirdParty ~= name;
+        }
+    auto options = PlanOptions(ToolchainIdentity(platform.compiler, toolchain), lint ? layoutLint() : null, thirdParty,
         pkgConfig);
     options.build = platform;
     // BGH6, BGH7: each other host's toolchain, and its libraries through its

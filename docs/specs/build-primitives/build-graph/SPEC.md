@@ -372,8 +372,10 @@ also leaks into library code.
 
 **BGV5: The layout lint.** Planning **must** report every violation of BGV4 in
 the packages it plans, naming the file and line, and **must** fail the plan on
-one in an in-tree package. A violation in a registry package is reported and
-does not fail it: this repository cannot fix it. The lint works on the parsed
+one in a package of the repository. A violation in a registry package, or in
+a clone outside the tree or in a `.deps` directory that a single-file package
+names by path, is reported and does not fail it: this repository cannot fix
+it. The lint works on the parsed
 module before conditional compilation is resolved, so it sees both branches of
 every `version (unittest)` and every uninstantiated template body. Only the
 import rule reads the variant's own versions: an import in a branch of a
