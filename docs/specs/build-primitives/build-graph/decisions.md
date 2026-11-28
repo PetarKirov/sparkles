@@ -1880,8 +1880,10 @@ an operator into a constant in place and kept part of an operand's heap
 address in the constant's unwritten bytes, which a constant pushed as a stack
 argument carried into the object (`sparkles-test-runner.o`, CI run
 45970839226). The fork fixes it too (UD12, UD13 in the
-[upstreaming plan](../../toolchain/upstreaming.md#_2-dmd-sparkles-main));
-the dlang.nix pin moved to it on 2026-11-28.
+[upstreaming plan](../../toolchain/upstreaming.md#_2-dmd-sparkles-main)),
+and reads a constant stack argument from only its own bytes (UD14), so a
+future producer of such bytes cannot reach the object that way; the dlang.nix
+pin moved to it on 2026-11-28.
 
 **Revisit when** upstream DMD has `-ffile-prefix-map`, reproducible `-lib` and
-UD12 and UD13 in a release: build that instead, and drop the fork.
+UD12–UD14 in a release: build that instead, and drop the fork.
