@@ -1507,19 +1507,25 @@ ulong coldCharge(string taskId) @safe pure nothrow
 The resources of a run watched by `watch` (CIC23): its budget from the cgroup
 that bounds it (`limitCgroup`, or the memory available), a gate over `watch`,
 and, when its actions are accounted, limits at twice each prediction, never
-above the budget. `budgetLine` says the budget and where it came from.
+above what the cgroup allows less the reserve, however little other work left
+available at the start. `budgetLine` says the budget and where it came from.
 */
 RunResources resourcesFor(RunWatch watch, string limitCgroup, bool accounted, out string budgetLine) @safe
 {
     import sparkles.base.hw_caps : hwAvailableMemoryBytes;
 
     RunResources r;
-    const limit = sharedLimit(memoryLimitOf(limitCgroup), (() @trusted => hwAvailableMemoryBytes())());
-    r.memoryBudget = memoryBudget(limit.bytes, residentBytes());
+    const own = memoryLimitOf(limitCgroup);
+    const limit = sharedLimit(own, (() @trusted => hwAvailableMemoryBytes())());
+    const resident = residentBytes();
+    r.memoryBudget = memoryBudget(limit.bytes, resident);
     budgetLine = budgetText(r.memoryBudget, limit);
     r.gate = &watch.gate;
     watch.holdMargin = holdMarginOf(r.memoryBudget);
     r.memoryLimitFactor = accounted ? 2 : 0;
-    r.memoryLimitCeiling = r.memoryBudget;
+    // A limit is bounded by the cgroup's own, not by what other work held at
+    // the start: an action too large for the shared budget runs alone
+    // (TDM18), and is killed only past what the cgroup allows.
+    r.memoryLimitCeiling = memoryBudget(own.bytes, resident);
     return r;
 }
