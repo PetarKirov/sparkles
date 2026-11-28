@@ -341,12 +341,17 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
     // CIC23: predictions, the budget, the gate and limits, as `ci test` has.
     version (linux)
     {
-        import run_resources : RunWatch, loadPeaks, predict, resourcesFor, savePeaks;
+        import run_resources : RunWatch, loadPeaks, loadTimings, predict, predictTimes, resourcesFor, savePeaks,
+            saveTimings;
         import run_scope : actionsAccounted, limitingCgroup;
 
         const peaks = loadPeaks(graphCache);
+        const timings = loadTimings(graphCache);
         foreach (ref part; parts)
+        {
             predict(part.nodes, peaks);
+            predictTimes(part.nodes, timings);
+        }
         const bounding = limitingCgroup();
         auto watch = new RunWatch(graphCache, graphCache, runs, bounding);
         string budget;
@@ -364,6 +369,7 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
 
         watch.finish();
         savePeaks(graphCache, stats);
+        saveTimings(graphCache, stats);
         if (result.cancelled && result.cancelCause == CancelCause.resources)
             error(i"the run stopped: $(result.cancelMessage)");
         info(i"disk at the end: $(watch.report())");

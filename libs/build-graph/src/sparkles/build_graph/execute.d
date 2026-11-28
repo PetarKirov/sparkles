@@ -973,7 +973,10 @@ struct ActionDriver
         {
             // CIC23: what it needed, from an action that ran to its end or to
             // its own limit; one that failed early, timed out or was stopped
-            // peaked short of it.
+            // peaked short of it. One killed by SIGKILL, which no part of a
+            // run sends but the kernel's OOM killer at the run's scope, needed
+            // at least what it reached: recorded as a kill, so the next run
+            // predicts it and limits it at twice that.
             const rec = &process.record(ctx.task);
             {
                 import sparkles.build_primitives.task.process : cpuOf;
@@ -981,15 +984,28 @@ struct ActionDriver
                 stats.cpuTimes[id.text] = cpuOf(rec.usage);
             }
             const ok = outcome.match!((ref Succeeded _) => true, (ref _) => false);
+            enum sigkill = 9; // POSIX's number; no other system reports it
+            // Only one on a kind's default: a measured prediction already
+            // learns from its own limit, and a kill no OOM sent must not
+            // raise it for good.
+            const sigkilled = !ctx.node.resources.memoryMeasured && outcome.match!(
+                (ref Failed f) => f.reason == FailureReason.signal && f.status == sigkill, (ref _) => false);
+            const killed = rec.memoryLimitKilled || sigkilled;
+            const reached = rec.usage.peakCgroupMemoryBytes > rec.usage.peakRssBytes
+                ? rec.usage.peakCgroupMemoryBytes : rec.usage.peakRssBytes;
+            // A victim of the scope may have been killed early, beside a
+            // larger one: what it reached is a lower bound, and its next
+            // prediction is at least twice the one it ran under.
+            const doubled = ctx.node.resources.memoryBytes > ulong.max / 2 ? ulong.max
+                : 2 * ctx.node.resources.memoryBytes;
             const peak = rec.memoryLimitKilled ? rec.memoryLimit
-                : rec.usage.peakCgroupMemoryBytes > rec.usage.peakRssBytes ? rec.usage.peakCgroupMemoryBytes
-                : rec.usage.peakRssBytes;
-            if (peak && (ok || rec.memoryLimitKilled))
+                : sigkilled && doubled > reached ? doubled : reached;
+            if (peak && (ok || killed))
             {
                 const key = memoryIdentity(ownId.get(id.text, id).text);
                 auto known = key in stats.memoryPeaks;
                 stats.memoryPeaks[key] = MemoryPeak(known && known.bytes > peak ? known.bytes : peak,
-                    rec.memoryLimitKilled || known && known.killed);
+                    killed || known && known.killed);
             }
         }
         stats.startedAt[id.text] = began;
