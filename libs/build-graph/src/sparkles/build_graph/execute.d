@@ -1011,7 +1011,7 @@ struct ActionDriver
                 const key = memoryIdentity(ownId.get(id.text, id).text);
                 auto known = key in stats.memoryPeaks;
                 stats.memoryPeaks[key] = MemoryPeak(known && known.bytes > peak ? known.bytes : peak,
-                    killed || known && known.killed);
+                    killed || known && known.killed, !rec.memoryLimitKilled && sigkilled || known && known.oom);
             }
         }
         stats.startedAt[id.text] = began;
@@ -2381,6 +2381,9 @@ struct MemoryPeak
 {
     ulong bytes; ///
     bool killed; ///
+    /// The kill was not at the action's own limit but the scope's, a
+    /// `SIGKILL` (CIC23): `bytes` is a lower bound, which sets no limit.
+    bool oom;
 }
 
 /// An action's identity across edits: its task id without the key digest,

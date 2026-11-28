@@ -40,7 +40,8 @@ struct MemoryPeaks
         foreach (line; text.lineSplitter)
         {
             const fields = line.splitter(' ').array;
-            if (fields.length < 2 || fields.length > 3 || fields.length == 3 && fields[2] != "killed")
+            if (fields.length < 2 || fields.length > 3
+                || fields.length == 3 && fields[2] != "killed" && fields[2] != "oom")
                 continue;
             ulong bytes;
             try
@@ -48,7 +49,7 @@ struct MemoryPeaks
             catch (Exception)
                 continue;
             if (bytes)
-                p.peaks[fields[1].idup] = MemoryPeak(bytes, fields.length == 3);
+                p.peaks[fields[1].idup] = MemoryPeak(bytes, fields.length == 3, fields.length == 3 && fields[2] == "oom");
         }
         return p;
     }
@@ -63,7 +64,7 @@ struct MemoryPeaks
         keys.sort();
         auto s = appender!string;
         foreach (k; keys)
-            s ~= peaks[k].bytes.to!string ~ " " ~ k ~ (peaks[k].killed ? " killed\n" : "\n");
+            s ~= peaks[k].bytes.to!string ~ " " ~ k ~ (peaks[k].oom ? " oom\n" : peaks[k].killed ? " killed\n" : "\n");
         return s[];
     }
 
@@ -81,7 +82,7 @@ struct MemoryPeaks
         {
             const old = k in peaks;
             const next = old && old.killed && !v.killed ? v
-                : MemoryPeak(old && old.bytes > v.bytes ? old.bytes : v.bytes, v.killed);
+                : MemoryPeak(old && old.bytes > v.bytes ? old.bytes : v.bytes, v.killed, v.oom);
             if (!old || *old != next)
             {
                 peaks[k] = next;
@@ -100,17 +101,19 @@ struct MemoryPeaks
         if (auto known = memoryIdentity(taskId) in peaks)
             return known.bytes;
         // Measured on pc2-local, the repository's 86 test roots: a test
-        // root's compile peaks at 0.6 GiB at the median, 3.8 at the 90th
-        // percentile, 8.5 at most. The default is a high percentile, not the
-        // most: the largest are few, a running compile holds what it reports
-        // (TDM18), and a kill teaches the next run (CIC23).
+        // root's compile peaks at 0.6 GiB at the median, 1.4 at the 75th
+        // percentile, 3.8 at the 90th, 8.5 at most. The default is the 75th
+        // percentile: the larger are few, a running compile holds what it
+        // reports (TDM18), the scope's limit and the kill it records bound
+        // the rest, and the next run predicts it (CIC23, TDM20).
         if (taskId.startsWith("compile:") && taskId.canFind(":test-root:"))
-            return 4 * gib;
-        // Another compile peaks at 1.9 GiB at most, a link at 0.5.
+            return 3 * gib / 2;
+        // Another compile peaks at 1.9 GiB at most; a link at 0.17 at the
+        // 75th percentile, 0.5 at most.
         if (taskId.startsWith("compile:"))
             return 2 * gib;
         if (taskId.startsWith("link:"))
-            return gib;
+            return 256 * mib;
         // A test leg's workers together, a parallel leg's several.
         if (taskId.startsWith("test:"))
             return 4 * gib;
@@ -126,9 +129,9 @@ struct MemoryPeaks
         ~ "0 compile:sparkles.zero:library:ldc\n9 a b c\n");
     assert(p.predict("compile:sparkles.base:library:ldc:0a7009e2bb3a") == mib, "a recorded peak, any digest");
     assert(p.predict("compile:sparkles.zero:library:ldc:abc") == 2 * gib, "a zero record is none");
-    assert(p.predict("compile:sparkles.ui:test-root:ldc:abc") == 4 * gib, "a test root's compile");
+    assert(p.predict("compile:sparkles.ui:test-root:ldc:abc") == 3 * gib / 2, "a test root's compile");
     assert(p.predict("compile:sparkles.ui:library:ldc:abc") == 2 * gib);
-    assert(p.predict("link:sparkles.ui:test-root:ldc:abc") == gib);
+    assert(p.predict("link:sparkles.ui:test-root:ldc:abc") == 256 * mib);
     assert(p.predict("test:sparkles.ui:test-root:ldc:8ef20d4bcc5f:parallel") == 4 * gib);
     assert(p.predict("archive:sparkles.ui:library:ldc:abc") == 512 * mib);
     assert(p.predict("generate:sparkles.ui:test-root:abc") == 512 * mib);
@@ -139,6 +142,9 @@ struct MemoryPeaks
     // Killed at 1 GiB: the next prediction is that limit, so the next limit 2 GiB.
     assert(p.merge(["archive:x": MemoryPeak(gib, true)]) && p.predict("archive:x") == gib);
     assert(p.merge(["archive:x": MemoryPeak(mib)]) && p.predict("archive:x") == mib, "a success heals a kill");
+    // A scope's kill: a lower bound, written `oom`, read back as one.
+    assert(p.merge(["link:y": MemoryPeak(3 * gib, true, true)]) && p.predict("link:y") == 3 * gib);
+    assert(MemoryPeaks.parse(p.text).peaks["link:y"] == MemoryPeak(3 * gib, true, true));
     assert(MemoryPeaks.parse(p.text).peaks == p.peaks);
 }
 
@@ -202,11 +208,15 @@ string sizeText(ulong bytes) @safe pure
 }
 
 /**
-The gate's answer (TDM19, CIC23) for the file systems `disks` and the memory
-pressure `pressure` (PSI `some avg10`, in percent): a cancel under a floor, an
-unbounded hold under a reserve, a bounded hold over 10 % pressure, else open.
+The gate's answer (TDM19, CIC23) for the file systems `disks`, the memory
+pressure `pressure` (PSI `some avg10`, in percent) and the memory `available`
+to the run: a cancel under a floor, an unbounded hold under a reserve, a
+bounded hold over 10 % pressure while less than `margin` is available, else
+open; under half the margin, a bounded hold whatever the pressure. Pressure
+with memory to spare is reclaim, not a shortage, and holds nothing.
 */
-AdmissionGate decideGate(const DiskState[] disks, double pressure) @safe pure
+AdmissionGate decideGate(const DiskState[] disks, double pressure, ulong available = 0,
+    ulong margin = ulong.max) @safe pure
 {
     import std.conv : text;
 
@@ -218,8 +228,15 @@ AdmissionGate decideGate(const DiskState[] disks, double pressure) @safe pure
         if (d.free < diskReserve(d.size))
             return AdmissionGate(AdmissionGate.Kind.holdUnbounded, text(d.name, ": ", sizeText(d.free),
                 " free, under its reserve of ", sizeText(diskReserve(d.size))));
-    if (pressure > 10)
-        return AdmissionGate(AdmissionGate.Kind.holdBounded, text("memory pressure ", pressure, " %"));
+    // Under half the margin admission holds whatever the pressure, which
+    // lags a fast allocation by its ten-second average.
+    if (margin != ulong.max && available < margin / 2)
+        return AdmissionGate(AdmissionGate.Kind.holdBounded, text(sizeText(available), " available, under ",
+            sizeText(margin / 2)));
+    if (pressure > 10 && available < margin)
+        return AdmissionGate(AdmissionGate.Kind.holdBounded, margin == ulong.max
+            ? text("memory pressure ", pressure, " %")
+            : text("memory pressure ", pressure, " %, ", sizeText(available), " available"));
     return AdmissionGate.init;
 }
 
@@ -232,6 +249,13 @@ AdmissionGate decideGate(const DiskState[] disks, double pressure) @safe pure
     const roomy = DiskState("/home", 400 * gib, 100 * gib, true);
     assert(decideGate([roomy], 0).kind == AdmissionGate.Kind.open);
     assert(decideGate([roomy], 25).kind == AdmissionGate.Kind.holdBounded, "pressure holds, bounded");
+    assert(decideGate([roomy], 25, 40 * gib, 4 * gib).kind == AdmissionGate.Kind.open,
+        "pressure with memory to spare holds nothing");
+    assert(decideGate([roomy], 25, 3 * gib, 4 * gib).kind == AdmissionGate.Kind.holdBounded,
+        "pressure with too little available holds");
+    assert(decideGate([roomy], 5, gib, 4 * gib).kind == AdmissionGate.Kind.holdBounded,
+        "under half the margin, a hold whatever the pressure");
+    assert(decideGate([roomy], 5, 3 * gib, 4 * gib).kind == AdmissionGate.Kind.open, "over half, no pressure");
     const tight = DiskState("/home", 400 * gib, 4 * gib, true);
     const g = decideGate([tight], 0);
     assert(g.kind == AdmissionGate.Kind.holdUnbounded && g.message.canFind("/home"), "under its reserve");
@@ -347,6 +371,95 @@ ulong residentOf(string status) @safe pure
     assert(residentOf("Name:\tci\nVmRSS:\t  2048 kB\n") == 2 * mib);
     assert(residentOf("VmRSS:\n") == 0, "a short line is none, never a range error");
     assert(residentOf("") == 0);
+}
+
+/// The value of `key` in a cgroup's `memory.stat` text, in bytes; false when
+/// absent or not a count.
+bool statOf(string stat, string key, out ulong value) @safe pure
+{
+    import std.string : lineSplitter, split;
+
+    foreach (line; stat.lineSplitter)
+    {
+        const fields = line.split;
+        if (fields.length == 2 && fields[0] == key)
+        {
+            try
+            {
+                value = fields[1].to!ulong;
+                return true;
+            }
+            catch (Exception)
+                return false;
+        }
+    }
+    return false;
+}
+
+/**
+The memory a cgroup leaves its run (CIC23), from its `memory.max`, its
+`memory.current` and its `memory.stat` texts: its limit less what it charges,
+crediting only the inactive page cache and the reclaimable slab, which the
+kernel frees first. Shared memory, active cache, dirty pages and kernel
+memory are not credited. False when the limit is `max` or a text cannot be
+read as one.
+*/
+bool cgroupAvailable(string max, string current, string stat, out ulong available) @safe pure
+{
+    import std.string : strip;
+
+    const m = max.strip;
+    if (!m.length || m == "max")
+        return false;
+    ulong limit, used, inactive, slab;
+    try
+    {
+        limit = m.to!ulong;
+        used = current.strip.to!ulong;
+    }
+    catch (Exception)
+        return false;
+    if (!statOf(stat, "inactive_file", inactive) || !statOf(stat, "slab_reclaimable", slab))
+        return false;
+    const reclaimable = inactive + slab < used ? inactive + slab : used;
+    used -= reclaimable;
+    available = used < limit ? limit - used : 0;
+    return true;
+}
+
+///
+@("run_resources.cgroupAvailable")
+@safe pure unittest
+{
+    ulong a;
+    // 24 GiB, 23 charged of which 3 inactive cache and 1 reclaimable slab.
+    assert(cgroupAvailable("25769803776\n", "24696061952\n",
+        "anon 17179869184\ninactive_file 3221225472\nslab_reclaimable 1073741824\nshmem 2147483648\n", a));
+    assert(a == 5 * gib, "the limit less the charge, crediting only what reclaim frees first");
+    assert(!cgroupAvailable("max\n", "1\n", "inactive_file 0\nslab_reclaimable 0\n", a), "no limit");
+    assert(!cgroupAvailable("1024\n", "x\n", "inactive_file 0\nslab_reclaimable 0\n", a), "unreadable");
+    assert(!cgroupAvailable("1024\n", "1\n", "anon 1\n", a), "a stat without its counters");
+    assert(cgroupAvailable("1024\n", "2048\n", "inactive_file 0\nslab_reclaimable 0\n", a) && a == 0, "over");
+}
+
+/**
+The memory below which memory pressure holds admission (TDM19, CIC23): a
+fifth of the run's `budget`, at least 4 GiB and at most half the budget.
+Under half of it, admission holds whatever the pressure.
+*/
+ulong holdMarginOf(ulong budget) @safe pure nothrow @nogc
+{
+    const m = budget / 5 > 4 * gib ? budget / 5 : 4 * gib;
+    return budget && m > budget / 2 ? budget / 2 : m;
+}
+
+///
+@("run_resources.holdMarginOf")
+@safe pure nothrow @nogc unittest
+{
+    assert(holdMarginOf(50 * gib) == 10 * gib);
+    assert(holdMarginOf(15 * gib) == 4 * gib, "at least 4 GiB");
+    assert(holdMarginOf(6 * gib) == 3 * gib, "at most half the budget");
 }
 
 /// The limit a cgroup's `memory.max` text sets; zero for `max` or none.
@@ -929,6 +1042,10 @@ final class RunWatch
     private string storePath;       // the store's
     private string[] pressureFiles; // the bounding cgroup's, then the host's
     private string cache;           // the store's cache directory, for eviction
+    private string cgroupDir;       // the bounding cgroup's directory; empty: the host
+    /// TDM19: the memory below which pressure holds admission: a tenth of
+    /// the run's budget, at least 2 GiB (CIC23).
+    ulong holdMargin = ulong.max;
     private MonoTime lastAsked, lastEvicted;
     private bool asked, evictedOnce;
     private AdmissionGate last;
@@ -948,6 +1065,7 @@ final class RunWatch
         cache = cacheDir;
         storePath = storeDir;
         paths = [storeDir, runDir, tempDir];
+        cgroupDir = limitCgroup.length ? "/sys/fs/cgroup" ~ limitCgroup : null;
         pressureFiles = limitCgroup.length ? ["/sys/fs/cgroup" ~ limitCgroup ~ "/memory.pressure",
             "/proc/pressure/memory"] : ["/proc/pressure/memory"];
     }
@@ -1027,8 +1145,36 @@ final class RunWatch
             catch (Exception)
                 continue;
         }
-        last = decideGate(ds, pressure);
+        last = decideGate(ds, pressure, available(), holdMargin);
         return last;
+    }
+
+    /**
+    The memory available to the run: the host's (`MemAvailable`), and under a
+    bounding cgroup at most what it leaves (`cgroupAvailable`); zero when that
+    cgroup's counters cannot be read.
+    */
+    ulong available() @safe
+    {
+        import std.file : readText;
+        import sparkles.base.hw_caps : hwAvailableMemoryBytes;
+
+        ulong host = (() @trusted => hwAvailableMemoryBytes())();
+        if (!cgroupDir.length)
+            return host;
+        // A bounding cgroup whose counters cannot be read leaves nothing
+        // known to spare: the hold applies under pressure.
+        try
+        {
+            ulong left;
+            if (!cgroupAvailable((() @trusted => readText(cgroupDir ~ "/memory.max"))(),
+                    (() @trusted => readText(cgroupDir ~ "/memory.current"))(),
+                    (() @trusted => readText(cgroupDir ~ "/memory.stat"))(), left))
+                return 0;
+            return left < host ? left : host;
+        }
+        catch (Exception)
+            return 0;
     }
 
     /// The free space of each file system, for the run's report.
@@ -1297,7 +1443,8 @@ void predict(TaskNode[] nodes, const ref MemoryPeaks peaks) @safe
     {
         n.resources.memoryBytes = peaks.predict(n.id.text);
         const known = memoryIdentity(n.id.text) in peaks.peaks;
-        n.resources.memoryMeasured = known && known.bytes;
+        // A scope's kill bounds the need from below, and sets no limit.
+        n.resources.memoryMeasured = known && known.bytes && !known.oom;
     }
 }
 
@@ -1314,6 +1461,7 @@ RunResources resourcesFor(RunWatch watch, string limitCgroup, bool accounted, ou
     r.memoryBudget = memoryBudget(limit.bytes, residentBytes());
     budgetLine = budgetText(r.memoryBudget, limit);
     r.gate = &watch.gate;
+    watch.holdMargin = holdMarginOf(r.memoryBudget);
     r.memoryLimitFactor = accounted ? 2 : 0;
     r.memoryLimitCeiling = r.memoryBudget;
     return r;
