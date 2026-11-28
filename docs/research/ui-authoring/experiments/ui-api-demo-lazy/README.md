@@ -95,7 +95,10 @@ nix develop -c bash -c "cd $D && dub run --compiler=ldc2 -c app --skip-registry=
 nix develop -c bash -c "cd $D && dub run --compiler=ldc2 -c bad --skip-registry=all"
 nix develop -c bash -c "cd $D && dub run --compiler=ldc2 -c app -b checked --skip-registry=all"   # debug checks compiled out
 nix develop -c bash -c "cd $D/probes && dmd -preview=dip1000 -o- typed_node.d"
-# Clay's header, for the benchmark and bench/clay (git-ignored there):
+# Clay's header (zlib licence), for the benchmark and bench/clay (git-ignored
+# there): the pinned flake input `clay-src`, which the ui-research shell exports, or
+# the same file fetched at that revision:
+nix develop .#ui-research -c bash -c "install -m 644 \"\$SPARKLES_FLAKE_INPUT_CLAY_SRC/clay.h\" $D/bench/clay/"
 curl -fL -o $D/bench/clay/clay.h https://raw.githubusercontent.com/nicbarker/clay/e6cc36941ab2af5d81107617039d6f527a1c660b/clay.h
 # benchmark (`@benchCases`, case structs; configurations: unittest = HeapBuffer, unittest-rawbuf, unittest-nocache)
 nix develop -c bash -c "cd $D/bench && dub test -b bench --compiler=ldc2 --skip-registry=all && ./build/ui-build-bench-test-unittest --bench --perf --group-by=size"
@@ -618,7 +621,7 @@ ns/node (instructions/node):
 ## Clay (ImportC) (`bench/clay/`, builders `clay-build`, `clay-full`, `clay-side`)
 
 The same two views built with [Clay](https://github.com/nicbarker/clay/tree/e6cc36941ab2af5d81107617039d6f527a1c660b) (C,
-single header, rev e6cc369, v0.14; `bench/clay/clay.h` is fetched verbatim
+single header, zlib licence, rev e6cc369, v0.14; `bench/clay/clay.h` is the flake input `clay-src` or a verbatim fetch
 at that revision, see [Commands](#commands)),
 compiled by ImportC — the D compiler's own C front end — on LDC and DMD, and
 called from D. Files: `clay_impl.c` (the ImportC shim, imported as module
