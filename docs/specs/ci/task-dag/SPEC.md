@@ -798,7 +798,9 @@ sampled resident set elsewhere, from an action that succeeded or was killed at
 its own limit, never one that failed early, timed out or was stopped. A kill
 records the limit, so the next limit is twice that, up to the budget: a leak
 costs a few runs and stops at the budget, and a genuine need is met; a success
-after a kill replaces the kill, and a kill replaces only a smaller record. Runs
+after a kill, in a later run, replaces the kill, and a kill replaces only a
+smaller record; within one run a kill stands over a success of the same
+identity, a coverage compile's over its plain fallback's. Runs
 sharing the cache merge their peaks under a lock on the file, and a run that
 measured nothing new writes nothing. An action on its kind's default, or on a record
 of such a kill, killed by `SIGKILL`, which nothing in a run sends but the

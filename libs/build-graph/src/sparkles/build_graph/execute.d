@@ -1010,11 +1010,13 @@ struct ActionDriver
             {
                 const key = memoryIdentity(ownId.get(id.text, id).text);
                 auto known = key in stats.memoryPeaks;
-                // A success measures the need and replaces a kill; a kill
-                // replaces only a smaller record (ci CIC23).
+                // Within a run two actions of one identity are variants (a
+                // coverage compile and its plain fallback), not a retry: a
+                // kill stands over a success, and of two of a kind the larger
+                // (ci CIC23). Across runs a success replaces a kill.
                 const mine = MemoryPeak(peak, killed, !rec.memoryLimitKilled && sigkilled);
                 stats.memoryPeaks[key] = !known ? mine
-                    : !killed ? (known.killed || peak > known.bytes ? mine : *known)
+                    : killed != known.killed ? (killed ? mine : *known)
                     : peak > known.bytes ? mine : *known;
             }
         }
