@@ -112,7 +112,7 @@ interface Transcript
     void finish();
 }
 
-/// The reporter that drives a consumer's 100 1 17 20 59 62 67 100 131 979 982 983 985 986 987 988 990 996LREF Transcript) and, when not
+/// The reporter that drives a consumer's $(LREF Transcript) and, when not
 /// null, a live view after it.
 struct TranscriptAndView
 {
