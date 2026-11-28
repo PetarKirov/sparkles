@@ -476,7 +476,9 @@ so that measurements line up across toolchain bumps; BGA8 adopts it at E2
 (see [PLAN.md](./PLAN.md)). Edges between actions are ordinary `onSuccess`
 task edges. Every action but a `test` looks its result up first (task-DAG
 TDM7): it is charged its claim only when the lookup misses and it executes,
-so a run whose lookups hit admits them all at once. The default weights are:
+so the lookups of a run whose lookups hit run together, up to the run's
+capacity at once, as their prerequisites and file claims allow. The default
+weights are:
 
 - `compile` 1, since one LDC compile runs one thread (task-DAG TDM10);
 - `archive` 1;

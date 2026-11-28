@@ -314,7 +314,6 @@ struct TaskExecutor(X, C, D, S)
         bypassedSince = new MonoTime[n];
         bypassed = new bool[n];
         memoryHeld = new ulong[n];
-        peakUsed = new ulong[n];
         phase = new Phase[n];
         chargedAt = new MonoTime[n];
         order = admissionOrder(*graph);
@@ -489,10 +488,10 @@ private:
     uint free;
     uint threadsInUse; // TDM10: the running nodes' threads, under a thread budget
     // TDM18: what the running nodes hold of the budget, each the larger of
-    // its prediction and the resident set it last reported, clamped to it.
+    // its charge at its start and the largest resident set it reported,
+    // clamped to it.
     ulong memoryInUse;
     ulong[] memoryHeld; // per task, while it runs
-    ulong[] peakUsed;   // TDM18: per task, the largest resident set it reported, clamped
     Phase[] phase;          // TDM7: per running task
     MonoTime[] chargedAt;   // TDM7: when a running task's claim was charged
     uint lookupsOpen;       // TDM7: the tasks looking up or awaiting their charge
@@ -801,12 +800,24 @@ private:
             const t = TaskIndex(i);
             if (state[i] != TaskState.ready || !(*graph)[t].resources.lookupFirst)
                 continue;
+            // TDM19: a hold lets a lookup start, a cancel does not, and the
+            // gate is asked before the first even with nothing running: a
+            // hit writes to the store's file system.
+            if (options.gate !is null && !cancelling && !gateAsked)
+            {
+                gate = options.gate();
+                gateAsked = true;
+                if (gate.kind == AdmissionGate.Kind.cancel)
+                    gateCancel(gate.message);
+            }
             if (cancelling && !isCleanup(t))
             {
                 finish(t, TaskOutcome(Cancelled(CancelReason.notAdmitted)));
                 continue;
             }
-            if (lookupsOpen >= slots || keyBusy(t))
+            // TDM8: a lookup never takes a key or a file the reserved task
+            // needs, which it would hold until it ends.
+            if (lookupsOpen >= slots || keyBusy(t) || reservedTask.valid && contends(i, reservedTask.value))
                 continue;
             foreach (key; (*graph)[t].resources.exclusiveKeys)
                 heldKeys[key] = true;
@@ -1067,6 +1078,8 @@ private:
                         return Step.stop;
                     holdSince = clock.now(); // one more, then hold again
                 }
+                else
+                    holdSince = clock.now(), holding = true; // this one, then hold
                 break;
             }
         }
@@ -1084,8 +1097,10 @@ private:
             // TDM7: its fiber, parked in `execute`, resumes charged.
             phase[i] = Phase.charged;
             --lookupsOpen;
+            // Woken whatever delivering the event does, exactly once.
+            scope (exit)
+                exec.wake(fibers[i]);
             emit(TaskEventPayload(TaskCharged(t)));
-            exec.wake(fibers[i]);
             return Step.started;
         }
         phase[i] = Phase.charged;
@@ -1118,6 +1133,11 @@ private:
         // awake, and it admits again before it parks.
         cast(void) completions.tryPut(Completion(TaskIndex.init));
         exec.park(); // exactly one wake: its charge or its denial
+        // Charged, it still executes nothing once the run or its scope was
+        // cancelled while the charge was delivered; it ends, and its claim is
+        // released as any charged task's is.
+        if (!isCleanup(t) && (cancelling || externalRequested || interruptRequested(*exec.currentContext())))
+            return false;
         return phase[i] == Phase.charged;
     }
 
@@ -1200,14 +1220,10 @@ private:
         // compile grows for most of its life, and an early sample says
         // little of its peak.
         const used = rss < options.memoryBudget ? rss : options.memoryBudget;
-        if (state[t.value] == TaskState.running && phase[t.value] == Phase.charged && used > peakUsed[t.value])
+        if (state[t.value] == TaskState.running && phase[t.value] == Phase.charged && used > memoryHeld[t.value])
         {
-            peakUsed[t.value] = used;
-            if (used > memoryHeld[t.value])
-            {
-                memoryInUse += used - memoryHeld[t.value];
-                memoryHeld[t.value] = used;
-            }
+            memoryInUse += used - memoryHeld[t.value];
+            memoryHeld[t.value] = used;
         }
         emit(TaskEventPayload(TaskUsage(t, rss, cpu)));
     }
@@ -1241,6 +1257,9 @@ private:
                 && !interruptRequested(*exec.currentContext()))
                 outcome = TaskOutcome(Failed(FailureReason.contract));
             const claim = (*graph)[c.task].resources;
+            // A charged task that looked up first is timed from its charge,
+            // not its lookup and its wait for the claim.
+            const since = phase[i] == Phase.charged && (*graph)[c.task].resources.lookupFirst ? chargedAt[i] : started[i];
             // TDM7: a task that ended in or after its lookup, uncharged,
             // frees its lookup slot; a charged one its claim.
             if (phase[i] != Phase.charged)
@@ -1263,7 +1282,7 @@ private:
             foreach (other; graph.conflicts(c.task))
                 --conflictHeld[other.value];
             --running;
-            finish(c.task, outcome, clock.now() - started[i]);
+            finish(c.task, outcome, clock.now() - since);
             if (kindOf(outcome) == OutcomeKind.failed
                 && (*graph)[c.task].failurePolicy == FailurePolicy.authoritative
                 && (!firstFailure.valid || c.task < firstFailure))
@@ -2557,6 +2576,46 @@ unittest
     auto cancelled = runFake(g, scripts, ExecutorOptions(capacity: 4, gate: &full));
     assert(cancelled.result.exitCode == 1 && cancelled.result.cancelMessage.canFind("floor"));
     assert(cancelled.outcomeOf(g, "a") == "cancelled");
+}
+
+/// TDM7, TDM19: lookups start under a hold but not under a cancel, which the
+/// gate is asked for before the first lookup even with nothing running; a
+/// lookup takes no key the reserved task needs.
+@("build_primitives.task.executor.gate.lookupsUnderTheGate")
+@system
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    auto nodes = [tnode("a"), tnode("b")];
+    foreach (ref n; nodes)
+        n.resources.lookupFirst = true;
+    const g = graphOf(nodes, null);
+    auto scripts = ["a": Script(10.msecs, lookup: 1.msecs, hit: true), "b": Script(10.msecs, lookup: 1.msecs, hit: true)];
+    AdmissionGate full() => AdmissionGate(AdmissionGate.Kind.cancel, "/: 100 MiB free, under its floor");
+    auto cancelled = runFake(g, scripts, ExecutorOptions(capacity: 4, gate: &full));
+    assert(cancelled.result.exitCode == 1 && cancelled.result.cancelMessage.canFind("floor"));
+    assert(cancelled.outcomeOf(g, "a") == "cancelled" && cancelled.startOrder.length == 0);
+    AdmissionGate held() => AdmissionGate(AdmissionGate.Kind.holdUnbounded, "/tmp: under its reserve");
+    auto hits = runFake(g, scripts, ExecutorOptions(capacity: 4, gate: &held));
+    assert(hits.result.exitCode == 0, "hits under a hold charge nothing and finish");
+    assert(hits.startedAt["a"] == MonoTime.zero && hits.startedAt["b"] == MonoTime.zero);
+
+    // `r` waits for the token `t` holds while `s` starts past it, and is
+    // reserved once `s` ends, past the bound; `k`,
+    // which looks up first and shares `r`'s key, does not start its lookup
+    // until `r` has started.
+    auto keyed = [tnode("t"), tnode("r", 2, TaskKind.test, ["k"]), tnode("k", 1, TaskKind.test, ["k"]),
+        tnode("s")];
+    keyed[0].resources.predictedDuration = 10.seconds;
+    keyed[1].resources.predictedDuration = 5.seconds;
+    keyed[2].resources.lookupFirst = true;
+    const kg = graphOf(keyed, [tedge("s", "k")]);
+    auto ks = ["t": Script(50.msecs), "r": Script(5.msecs), "k": Script(1.msecs, lookup: 1.msecs, hit: true),
+        "s": Script(1.msecs)];
+    auto run = runFake(kg, ks, ExecutorOptions(capacity: 2, starvationBound: 1.msecs));
+    assert(run.result.exitCode == 0);
+    assert(run.startedAt["k"] >= run.startedAt["r"], "the lookup waits for the reserved task");
 }
 
 /// TDM18: a claim above the budget runs alone, whatever the others claim: a
