@@ -151,9 +151,9 @@ JSONValue probe(string package_, string config, string buildType, bool testRoot,
         gs.config = config;
         gs.cache = NativePath(cache);
         result["platform"] = platformJson(gs.platform);
-        // As `dub test` does; no main file is written.
+        // As `dub test [-c <config>]` does; no main file is written.
         if (testRoot)
-            gs.config = dub.project.addTestRunnerConfiguration(gs, false);
+            gs.config = dub.project.addTestRunnerConfiguration(gs, false, config);
         if (gs.config.length == 0)
             gs.config = dub.project.getDefaultConfiguration(gs.platform);
         result["configuration"] = gs.config;

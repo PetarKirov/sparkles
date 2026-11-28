@@ -852,14 +852,20 @@ struct TestRoot
 /**
 Adds the test-runner configuration `dub test` builds to `project`'s root, as
 dub's `addTestRunnerConfiguration` does, without writing the main file: the
-test-root module is generated later, from `TestRoot.testedSources`.
+test-root module is generated later, from `TestRoot.testedSources`. The
+configuration it copies is `requested`, as `dub test -c <base>` names it; with none,
+`unittest`, else the first library configuration, else the first executable
+one, as dub chooses.
 */
-TestRoot addTestRunnerConfiguration(Project project, const BuildPlatform platform) @safe
+TestRoot addTestRunnerConfiguration(Project project, const BuildPlatform platform, string requested = null) @safe
 {
     import std.path : baseName;
 
     auto root = project.root;
-    string baseConfiguration = root.configuration("unittest") !is null ? "unittest" : null;
+    if (requested.length && root.configuration(requested) is null)
+        fail(text("`", root.name, "` has no configuration `", requested, "`"));
+    string baseConfiguration = requested.length ? requested
+        : root.configuration("unittest") !is null ? "unittest" : null;
     if (baseConfiguration is null)
         baseConfiguration = defaultConfiguration(project, platform, false);
     if (baseConfiguration is null)
