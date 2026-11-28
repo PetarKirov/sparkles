@@ -321,9 +321,10 @@ repository's 85 test legs, 146 compiles and 89 links, 2026-11-28:
 - wired's leg, the longest, reached 2.1 cores' worth over 59 s at 8 threads
   and took 84 s at 4: a mean understates a leg's bursts.
 - A compile's CPU over its wall time was 0.7 to 0.99, a link's at most 1.2.
-- A test root's compile peaked at 0.6 GiB at the median, 3.8 GiB at the 90th
-  percentile and 8.5 GiB at most (hue, terminal, ci); another compile at
-  1.9 GiB at most, a link at 0.5 GiB. Admitting each test root's compile at
+- A test root's compile peaked at 0.6 GiB at the median, 1.4 GiB at the 75th
+  percentile, 3.8 GiB at the 90th and 8.5 GiB at most (hue, terminal, ci);
+  another compile at 1.9 GiB at most; a link at 0.17 GiB at the 75th
+  percentile, 0.5 GiB at most. Admitting each test root's compile at
   8 GiB, the largest, held a cold build to six at once under a 49.5 GiB
   budget while they used a quarter of it.
 - A compile took 0.1 to 0.3 s for each module it compiles; the kinds' means
@@ -342,10 +343,12 @@ repository's 85 test legs, 146 compiles and 89 links, 2026-11-28:
   bursts (wired took 84 s at 4 threads, 59 s at 8); the run's thread budget,
   twice its capacity, bounds how far the bursts can oversubscribe the host.
 - A compile weighs one token (build-graph BGA8).
-- A cold default is a high percentile, not the most: 4 GiB for a test root's
-  compile, 2 GiB for another compile, 1 GiB for a link. The few larger
+- A cold default is about the 75th percentile, not the most: 1.5 GiB for a
+  test root's compile, 256 MiB for a link, 2 GiB for another compile. At
+  4 GiB, the 90th percentile, a cold build still waited on the memory budget
+  45-65 % of its time while its compiles used a quarter of it. The few larger
   compiles are caught by the resident sets the running nodes report
-  (TDM18), by the gate's hold under memory pressure, and past those by the
+  (TDM18), by the gate's hold while memory runs short, and past those by the
   scope's OOM killer, whose victim's next prediction is at least twice what
   it ran under. A test leg's default stays 4 GiB: its workers report no
   resident set while they run.

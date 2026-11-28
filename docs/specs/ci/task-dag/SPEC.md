@@ -799,19 +799,21 @@ records the limit, so the next limit is twice that, up to the budget: a leak
 costs a few runs and stops at the budget, and a genuine need is met; a success
 after a kill replaces the kill. Runs
 sharing the cache merge their peaks under a lock on the file, and a run that
-measured nothing new writes nothing. An action on its kind's default killed by
-`SIGKILL`, which nothing in a run sends but the kernel's OOM killer, records
-a kill at the larger of the peak it reached and twice the prediction it ran
-under: a victim
-of the scope may have been killed early, beside a larger action, and its next
-run must not predict less. A test leg's workers are not covered: the leg ends
-as an ordinary failure. One with no record takes its kind's default: 4 GiB
-for a test root's compile, 2 GiB for another compile, 1 GiB for a link,
-4 GiB for a test leg, 512 MiB for the rest. A default is a high percentile
-of what its kind measures, not its largest: the few larger actions are
+measured nothing new writes nothing. An action on its kind's default, or on a record
+of such a kill, killed by `SIGKILL`, which nothing in a run sends but the
+kernel's OOM killer, records an `oom` kill at the larger of the peak it
+reached and twice the prediction it ran under: a victim of the scope may
+have been killed early, beside a larger action, so the record is a lower
+bound, which its next run is predicted at but which sets it no limit below
+the ceiling, and another such kill raises it again. A test leg's workers are not covered: the leg ends
+as an ordinary failure. One with no record takes its kind's default: 1.5 GiB
+for a test root's compile, 2 GiB for another compile, 256 MiB for a link,
+4 GiB for a test leg, 512 MiB for the rest. For a test root's compile and a link the default is
+about the 75th percentile of what the kind measures, not its largest; for
+another compile it is above the largest (1.9 GiB): the few larger actions are
 caught by the running nodes' reported resident sets, which stop further
-admission as they grow (task-DAG TDM18), by the gate's hold under memory
-pressure, and, past those, by the kill, which the next run learns from; a
+admission as they grow (task-DAG TDM18), by the gate's hold while memory runs
+short, and, past those, by the kill, which the next run learns from; a
 test leg's default is not lowered, since its workers report no resident set
 while they run (decision T18). Where the run's actions are
 accounted, each with a recorded peak runs with `memory.max` at twice it, at
@@ -829,7 +831,15 @@ any other action with no record, takes its kind's typical time: 6 s for a
 test root's compile, 3 s for another compile, 4 s for a test leg, 500 ms for
 a link, 100 ms for the rest (decision T18). The run's gate (TDM19) holds while the bounding cgroup's
 `memory.pressure`, else the host's `/proc/pressure/memory`, reports `some` over
-10 % for the last 10 seconds. It watches the file systems the run writes: the
+10 % for the last 10 seconds while the memory available to the run is under
+a margin, a fifth of the budget, at least 4 GiB and at most half the budget,
+and whatever the pressure while it is under half the margin: pressure with
+memory to spare is reclaim, not a shortage, and holds nothing, and the
+pressure's ten-second average lags a fast allocation. The memory available is
+the host's `MemAvailable` and, under a bounding cgroup, at most its limit less
+its charge (`memory.current`), crediting only its inactive page cache and
+reclaimable slab; none when that cgroup's counters cannot be read. Both are
+heuristics: neither stops what already runs. It watches the file systems the run writes: the
 store's, the run directory's and the temporary directory's, each at its
 deepest existing directory and told apart by device. Each has a reserve, the
 smaller of 5 GiB and 10 % of its size, and a floor of half that. Under the

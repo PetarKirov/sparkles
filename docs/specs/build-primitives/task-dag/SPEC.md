@@ -363,7 +363,8 @@ predicts from it ([CIC23](../../ci/task-dag/SPEC.md#_5-8-commit-checks)).
 **TDM19: The admission gate.** A run **may** have a gate the executor asks
 before it admits a node, which answers open, hold or cancel:
 
-- **Hold, bounded (memory pressure):** no further node starts while one runs,
+- **Hold, bounded (memory pressure while memory runs short):** no further
+  node starts while one runs,
   for at most 30 seconds since the hold began or a node last finished; with
   nothing running, one node is admitted. Nothing running is stopped.
 - **Hold, unbounded (a file system under its reserve):** no further node starts
