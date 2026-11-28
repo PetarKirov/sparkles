@@ -289,6 +289,8 @@ struct ResourceClaim
     string[] exclusiveKeys;
     Duration predictedDuration; // what the node's chain is measured in (TDM8)
     uint threads;               // the threads it runs, which may exceed its tokens (TDM10)
+    ulong coldBytes;            // a conservative charge while it runs, on a default prediction (TDM18)
+    bool lookupFirst;           // looks a stored result up before it is charged (TDM7)
 }
 ```
 
@@ -304,11 +306,14 @@ fails at once as `Failed(spawnFailed)`, releasing what it claimed (T12).
 A node that looks up first (`lookupFirst`) is admitted twice. Its lookup
 starts once its exclusive keys are free and no conflicting node runs, holding
 those but none of its tokens, threads or memory, with at most `lookupSlots`
-such nodes between their start and their charge. Only when its driver says it
+such nodes between their start and their charge; a lookup takes no key or
+file the reserved node needs (TDM8), and starts under the gate's hold but not
+its cancel (TDM19). Only when its driver says it
 executes (`TaskContext.execute`), after a lookup that found no stored result,
 is its claim considered, as a ready node's is, in admission order with the
 same backfill and reservation (TDM8), and charged (`TaskCharged`) before its
-action runs; a cancellation meanwhile ends it cancelled, unexecuted. So a run
+action runs; a cancellation meanwhile, or while the charge is delivered, ends
+it cancelled, unexecuted, and a charged node is timed from its charge. So a run
 whose lookups hit charges nothing, and a lookup never waits for memory or
 tokens an execution would need.
 
@@ -720,7 +725,8 @@ what TDO7 asks of child output on a CI service: masked values, fenced lines.
 the last one it emitted: the ready and running counts, how many nodes the pass
 started, what the running nodes hold of the tokens, the threads and the
 memory against the capacity and the budgets, the first ready node in
-admission order that did not start and why (`WaitReason`: tokens, threads,
+admission order that waited for its claim, a lookup never one, and why
+(`WaitReason`: tokens, threads,
 memory, a claim above the budget, a key or a conflicting writer, the gate),
 and the reserved node (TDM8), which is that first node while it waits; a
 pass that starts nothing reports only a change of state. With `TaskReady`,

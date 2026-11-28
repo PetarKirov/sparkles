@@ -2576,15 +2576,17 @@ in (stats.length == parts.length, "one stats slot per part")
     // A test leg runs a worker per thread it claims, each supervised by about
     // seven fibers (its drains, stdin, clock, sampler): room for a leg as
     // wide as a large host, beside the tasks' own.
-    // Under a thread budget, as many workers as it allows run at once.
-    // Clamped: a capacity far above the host's needs no slab to match.
-    const budget = reporting.resources.threadBudget < 1024 ? reporting.resources.threadBudget : 1024;
+    // Under a thread budget, as many workers as it allows run at once;
+    // without one, as many as the capacity. Clamped: a capacity far above
+    // the host's needs no slab to match.
+    const threads = reporting.resources.threadBudget ? reporting.resources.threadBudget : capacity;
+    const budget = threads < 1024 ? threads : 1024;
     // TDM7: an action's lookup runs on its own fiber before its claim is
     // charged, and a miss parks it there until it is; a lookup does not
     // yield but to report, so more open at once than the capacity gains
-    // nothing.
+    // nothing. Their fibers come on top of the execution's.
     const lookupSlots = capacity < 1024 ? capacity : 1024;
-    const fibers = budget * 10 + 256 + lookupSlots > 1024 ? budget * 10 + 256 + lookupSlots : 1024;
+    const fibers = (budget * 10 + 256 > 1024 ? budget * 10 + 256 : 1024) + lookupSlots;
     if (Sched.create(s, SchedOptions(stackSize: 256 * 1024, maxFibers: fibers), LoopConfig()).hasError)
         return RunResult(exitCode: 2);
     // A driver per part, each over the whole run's nodes (its process driver

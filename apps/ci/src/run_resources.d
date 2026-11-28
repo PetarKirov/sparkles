@@ -1471,8 +1471,8 @@ void predict(TaskNode[] nodes, const ref MemoryPeaks peaks) @safe
         const known = memoryIdentity(n.id.text) in peaks.peaks;
         // A scope's kill bounds the need from below, and sets no limit.
         n.resources.memoryMeasured = known && known.bytes && !known.oom;
-        // TDM18: one with no record is charged conservatively until it
-        // reports a resident set.
+        // TDM18: one with no record is charged conservatively while it
+        // runs.
         n.resources.coldBytes = n.resources.memoryMeasured ? 0 : coldCharge(n.id.text);
     }
 }
