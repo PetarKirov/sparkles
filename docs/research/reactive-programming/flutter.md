@@ -13,7 +13,7 @@ The rebuild model of Google's portable UI toolkit: `build` methods return cheap,
 | Core abstraction  | `Element.updateChild(child, newWidget, slot)`: identical widget → keep; same `runtimeType` and `key` → update in place; otherwise deactivate and inflate                                                                                |
 
 > [!NOTE]
-> This page covers how widgets are authored, rebuilt and rendered, read for a design question in [`sparkles:ui`][sparkles-ui]: JSX-like authoring over a per-frame rebuild, with subtree skipping by value. Three other pages cover adjacent parts of Flutter and are not repeated here: [the layout protocol][layout-flutter] (`BoxConstraints`, flex, slivers, the widget catalogue), [the engine's `DisplayList`][engine-flutter] (the op records below the layer tree), and [slivers and builder delegates][slivers-flutter] (virtualized lists). Its siblings in this survey are [Solid components][solid-components] (no re-render at all) and [Jetpack Compose][compose] (re-execution scoped by read tracking). Every claim was read at the pinned tag; each `probe (Flutter 3.47.4, flutter test)` block is a headless widget test run against that SDK on 2026-11-24.
+> This page covers how widgets are authored, rebuilt and rendered, read for a design question in [`sparkles:ui`][sparkles-ui]: JSX-like authoring over a per-frame rebuild, with subtree skipping by value. Three other pages cover adjacent parts of Flutter and are not repeated here: [the layout protocol][layout-flutter] (`BoxConstraints`, flex, slivers, the widget catalogue), [the engine's `DisplayList`][engine-flutter] (the op records below the layer tree), and [slivers and builder delegates][slivers-flutter] (virtualized lists). Its siblings in this survey are [Solid components][solid-components] (no re-render at all) and [Jetpack Compose][compose] (re-execution scoped by read tracking). Every claim was read at the pinned tag; each `probe (Flutter 3.47.4, flutter test)` block is a headless widget test run against that SDK on 2026-11-24; the [probes] are kept beside this page.
 
 ---
 
@@ -618,3 +618,4 @@ What does not go away: state storage and its init/dispose diff, the identity sch
 [compose]: ./jetpack-compose.md
 [index-umbrella]: ./index.md
 [sparkles-ui]: ../../libs/ui/index.md
+[probes]: ./experiments/flutter/README.md
