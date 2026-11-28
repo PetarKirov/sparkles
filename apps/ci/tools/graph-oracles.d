@@ -120,6 +120,8 @@ struct Oracle
 immutable Oracle[] oracles = [
     Oracle("2", &oracle2),
     Oracle("2-all", &oracle2All),
+    Oracle("2-configured-all", &oracle2ConfiguredAll),
+    Oracle("e7", &oracleE7),
     Oracle("3", &oracle3),
     Oracle("4", &oracle4),
     Oracle("5", &oracle5),
@@ -3176,13 +3178,27 @@ string[] verdictLines(string output)
     return lines.sort.release;
 }
 
-/// What differs between the graph's run of `pkg`'s tests and `dub test`'s;
-/// null when they agree. `tests` counts the verdicts compared.
-string equivalence(string pkg, out size_t tests)
+/**
+What differs between the graph's run of `pkg`'s tests and `dub test`'s, both
+in `configuration` and under `buildType` when named (`-c`, `-b`, E7); null
+when they agree. `tests` counts the verdicts compared, and `passed` says
+whether the graph's run passed.
+*/
+string equivalence(string pkg, out size_t tests, string configuration = null, string buildType = null)
+{
+    bool passed;
+    return equivalence(pkg, tests, passed, configuration, buildType);
+}
+
+/// ditto
+string equivalence(string pkg, out size_t tests, out bool passed, string configuration = null,
+    string buildType = null)
 {
     import std.process : execute;
 
     RunOptions o;
+    o.testConfiguration = configuration;
+    o.testBuildType = buildType;
     o.jobs = std.process.environment.get("ORACLE2_JOBS", "0").to!uint;
     // Every test's verdict, not only a passing leg's summary line (BGA8).
     o.replayOutput = true;
@@ -3193,14 +3209,20 @@ string equivalence(string pkg, out size_t tests)
             rmdirRecurse(cache);
     if (g.error.length)
         return "the graph could not plan it: " ~ g.error;
-    const d = execute(["dub", "test", "-q", "--skip-registry=all", ":" ~ pkg, "--", "--no-colors"], null,
-        std.process.Config.none, size_t.max, root);
+    string[] dubTest = ["dub", "test", "-q", "--skip-registry=all", ":" ~ pkg];
+    if (configuration.length)
+        dubTest ~= "--config=" ~ configuration;
+    if (buildType.length)
+        dubTest ~= "--build=" ~ buildType;
+    const d = execute(dubTest ~ ["--", "--no-colors"], null, std.process.Config.none, size_t.max, root);
+    passed = g.exitCode == 0;
     // Each side's whole output, kept for a difference to be read later.
     if (const logs = std.process.environment.get("ORACLE2_LOGS", null))
     {
+        const label = pkg ~ (configuration.length ? "." ~ configuration : "") ~ (buildType.length ? "." ~ buildType : "");
         mkdirRecurse(logs);
-        write(buildPath(logs, pkg ~ ".graph.log"), g.log);
-        write(buildPath(logs, pkg ~ ".dub.log"), d.output);
+        write(buildPath(logs, label ~ ".graph.log"), g.log);
+        write(buildPath(logs, label ~ ".dub.log"), d.output);
     }
     const graphLines = verdictLines(g.log), dubLines = verdictLines(d.output);
     tests = dubLines.length;
@@ -3286,6 +3308,335 @@ Verdict[] oracle2()
             ~ "@(\"o2.application\") unittest\n{\n    assert(twice(2) == 4);\n}\n",
     ]);
     compare("an application's mainSourceFile", app.name);
+
+    // E7: `-c` and `-b`, as `dub test` takes them. The test passes only in
+    // the configuration named or under the build type named, so a run that
+    // ignored either would fail where dub passes, or both would fail.
+    void configured(string scenario, string pkg, string configuration, string buildType)
+    {
+        size_t n;
+        bool passed;
+        const why = equivalence(pkg, n, passed, configuration, buildType);
+        vs ~= Verdict(scenario, why.length ? why : passed ? null : "both runs failed: the request was not honoured",
+            text(n, " verdict lines and the exit status agree, and the tests pass"));
+    }
+    auto cb = Fixture.add("o2c", [
+        "dub.sdl": `name "zz-oracle-o2c"
+targetPath "build"
+importPaths "src"
+dflags "-preview=in" "-preview=dip1000"
+configuration "library" {
+    targetType "library"
+}
+configuration "unittest" {
+    dependency "sparkles:test-runner" path="../.."
+}
+configuration "unittest-alt" {
+    dependency "sparkles:test-runner" path="../.."
+    versions "ZzO2Alt"
+}
+buildType "zz-o2" {
+    buildOptions "unittests" "debugMode" "debugInfo"
+    versions "ZzO2BuildType"
+}
+`,
+        "src/sparkles/zz_o2c/c.d": "module sparkles.zz_o2c.c;\n\n"
+            ~ "@(\"o2.requested\") unittest\n{\n    version (ZzO2Alt) {} else\n"
+            ~ "    version (ZzO2BuildType) {} else\n        assert(0, \"neither -c nor -b reached the test\");\n}\n",
+    ]);
+    configured("-c: the configuration the test runner copies", cb.name, "unittest-alt", null);
+    configured("-b: a build type the recipe declares", cb.name, null, "zz-o2");
+    return vs;
+}
+
+// === E7: the package commands ===
+
+/**
+E7's gate for `ci build`, `ci run` and `ci test`'s package form (build-graph
+PLAN E7; ci CIC24–CIC26), through the `ci` the worktree builds, against a
+scratch cache home: an application's artifact, built with `-c` and `-b`,
+behaves as dub's does; a library's archive defines what dub's defines; `ci
+run` passes its arguments and the exit status through, for a package and a
+single-file program (`dub.sdl` and `dub.json` recipes); a second build runs
+nothing; what the graph cannot model is refused; and no step starts dub.
+*/
+Verdict[] oracleE7()
+{
+    import std.algorithm : endsWith, uniq;
+    import std.process : execute;
+    import std.string : strip;
+
+    Verdict[] vs;
+    const built = execute(["dub", "build", "-q", "--root=" ~ root, ":ci"]);
+    if (built.status != 0)
+        return [Verdict("setup", "cannot build `ci`:\n" ~ built.output, null)];
+    const ci = buildPath(root, "apps", "ci", "build", "ci");
+    const xdg = freshCache("e7-xdg");
+    const string[string] env = ["XDG_CACHE_HOME": xdg];
+    const traceDir = freshCache("e7-trace");
+    size_t traced;
+    // `ci` with `args`, from `cwd`, every process creation traced: the
+    // programs it started.
+    auto ciRun(string[] args, out string[] started, string cwd = null, bool stdoutOnly = false)
+    {
+        const file = buildPath(traceDir, text("e7-", ++traced, ".trace"));
+        // Standard output alone: what a pipe from `ci run` reads.
+        const quiet = stdoutOnly ? ["sh", "-c", `exec "$@" 2>/dev/null`, "sh"] : null;
+        auto r = execute(quiet ~ ["strace", "-f", "-qq", "-e", "trace=execve", "-o", file, ci] ~ args, env,
+            std.process.Config.none, size_t.max, cwd.length ? cwd : root);
+        foreach (line; (exists(file) ? readText(file) : "").lineSplitter)
+            if (line.canFind("execve(\"") && !line.canFind("ENOENT"))
+            {
+                const from = line.indexOf("execve(\"") + "execve(\"".length;
+                started ~= line[from .. from + line[from .. $].indexOf("\"")].idup;
+            }
+        return r;
+    }
+    static string dubStarted(const string[] started)
+    {
+        foreach (s; started)
+            if (s.endsWith("/dub") || s == "dub")
+                return s;
+        return null;
+    }
+
+    auto lib = Fixture.add("e7p", [
+        "dub.sdl": `name "zz-oracle-e7p"
+targetType "library"
+targetPath "build"
+dflags "-preview=in" "-preview=dip1000"
+configuration "library" {
+}
+configuration "alt" {
+    versions "ZzE7Alt"
+}
+`,
+        "src/sparkles/zz_e7p/p.d": "module sparkles.zz_e7p.p;\n\n"
+            ~ "string flavour()\n{\n    version (ZzE7Alt) enum c = \"alt\"; else enum c = \"default\";\n"
+            ~ "    version (ZzE7Bt) return c ~ \"+zz\"; else return c;\n}\n\nint libraryOnly() { return 1; }\n",
+    ]);
+    auto app = Fixture.add("e7a", [
+        "dub.sdl": `name "zz-oracle-e7a"
+targetType "executable"
+targetPath "build"
+mainSourceFile "src/sparkles/zz_e7a/app.d"
+dflags "-preview=in" "-preview=dip1000"
+dependency "sparkles:zz-oracle-e7p" path="../.."
+configuration "application" {
+    targetType "executable"
+}
+configuration "alt" {
+    targetType "executable"
+    versions "ZzE7Alt"
+}
+buildType "zz-e7" {
+    buildOptions "debugMode" "debugInfo"
+    versions "ZzE7Bt"
+}
+`,
+        "src/sparkles/zz_e7a/app.d": "module sparkles.zz_e7a.app;\n\nimport sparkles.zz_e7p.p : flavour;\n"
+            ~ "import std.conv : to;\nimport std.stdio : writeln;\n\n"
+            ~ "int main(string[] args)\n{\n    writeln(flavour(), \" \", args[1 .. $]);\n"
+            ~ "    foreach (a; args[1 .. $])\n        if (a.length > 5 && a[0 .. 5] == \"exit=\")\n"
+            ~ "            return a[5 .. $].to!int;\n    return 0;\n}\n",
+        "prog.d": `#!/usr/bin/env dub
+/+ dub.sdl:
+    name "zz_e7_prog"
+    dependency "sparkles:zz-oracle-e7p" path="../.."
++/
+import sparkles.zz_e7p.p : flavour;
+import std.stdio : writeln;
+
+int main(string[] args)
+{
+    writeln(flavour(), " ", args[1 .. $]);
+    return cast(int) args.length - 1;
+}
+`,
+        "prog-json.d": `#!/usr/bin/env dub
+/+ dub.json: {
+    "name": "zz_e7_prog_json"
+} +/
+module prog_json;
+
+import std.stdio : writeln;
+
+void main(string[] args) { writeln("json ", args[1 .. $]); }
+`,
+    ]);
+    auto blocked = Fixture.add("e7x", [
+        "dub.sdl": `name "zz-oracle-e7x"
+targetType "library"
+preBuildCommands "echo before"
+`,
+        "src/sparkles/zz_e7x/x.d": "module sparkles.zz_e7x.x;\n",
+    ]);
+
+    // Steps 1 and 2: the application's artifact with -c and -b, run, against
+    // dub's; then a second build, which runs nothing.
+    {
+        string[] started;
+        const r = ciRun(["build", ":" ~ app.name, "-c", "alt", "-b", "zz-e7", "--output", "lines"], started);
+        const binary = buildPath(app.dir, "build", "sparkles_" ~ app.name);
+        const ours = exists(binary) ? execute([binary, "x"]).output : null;
+        if (exists(binary))
+            std.file.remove(binary);
+        const d = execute(["dub", "build", "-q", "--skip-registry=all", "--root=" ~ root, ":" ~ app.name,
+            "--config=alt", "--build=zz-e7"]);
+        const theirs = d.status == 0 && exists(binary) ? execute([binary, "x"]).output : null;
+        vs ~= Verdict("step 1", r.status != 0 ? "ci build failed:" ~ tailOf(r.output)
+            : dubStarted(started).length ? "ci build started " ~ dubStarted(started)
+            : d.status != 0 ? "dub build failed:" ~ tailOf(d.output)
+            : ours != "alt+zz [\"x\"]\n" ? "the graph's binary printed " ~ ours
+            : ours != theirs ? "dub's binary printed " ~ theirs ~ ", the graph's " ~ ours : null,
+            "-c alt -b zz-e7 builds " ~ binary ~ " as dub does, and it runs the same; no dub process");
+        string[] again;
+        const second = ciRun(["build", ":" ~ app.name, "-c", "alt", "-b", "zz-e7", "--output", "lines"], again);
+        const finished = second.output.lineSplitter.filter!(l => l.canFind("Finished")).join;
+        vs ~= Verdict("step 2", dubStarted(again).length ? "the second ci build started " ~ dubStarted(again)
+            : second.status != 0 ? "the second ci build failed:" ~ tailOf(second.output)
+            : !finished.canFind("reused") || finished.canFind(" ran") ? "the second build ran actions: " ~ finished
+            : null, "a second ci build reuses every action from the store: " ~ finished.strip);
+    }
+
+    // Step 3: the library's archive, with -c, defines what dub's does.
+    {
+        string[] started;
+        const r = ciRun(["build", ":" ~ lib.name, "-c", "alt"], started);
+        const archive = buildPath(lib.dir, "build", "libsparkles_" ~ lib.name ~ ".a");
+        string symbols(string file)
+        {
+            const nm = execute(["nm", "-g", "--defined-only", "-j", file]);
+            return nm.status == 0 ? nm.output.lineSplitter.filter!(l => l.length && !l.endsWith(":"))
+                .map!(l => l.idup).array.sort.uniq.join("\n") : null;
+        }
+        const ours = exists(archive) ? symbols(archive) : null;
+        if (exists(archive))
+            std.file.remove(archive);
+        const d = execute(["dub", "build", "-q", "--skip-registry=all", "--root=" ~ root, ":" ~ lib.name,
+            "--config=alt"]);
+        const theirs = d.status == 0 && exists(archive) ? symbols(archive) : null;
+        vs ~= Verdict("step 3", r.status != 0 ? "ci build failed:" ~ tailOf(r.output)
+            : dubStarted(started).length ? "ci build started " ~ dubStarted(started)
+            : !ours.canFind("libraryOnly") ? "the graph's archive " ~ archive ~ " defines no libraryOnly"
+            : ours != theirs ? "the archives define different symbols:\n" ~ ours ~ "\n---\n" ~ theirs : null,
+            "the library's archive lands at " ~ archive ~ ", defining what dub's defines");
+    }
+
+    // Steps 4 and 5: `ci run` passes the arguments and the exit status
+    // through, for a package and for single-file programs.
+    {
+        string[] started;
+        const r = ciRun(["run", ":" ~ app.name, "--output", "plain", "--", "a b", "--flag", "--", "exit=7"], started,
+            null, true);
+        vs ~= Verdict("step 4", dubStarted(started).length ? "ci run started " ~ dubStarted(started)
+            : r.status != 7 ? text("ci run exited ", r.status, ", not 7:", tailOf(r.output))
+            : r.output != `default ["a b", "--flag", "--", "exit=7"]` ~ "\n" ? "standard output is not the program's alone:"
+                ~ tailOf(r.output)
+            : null, "`ci run :<app> --output plain -- 'a b' --flag -- exit=7` passes the arguments unchanged, "
+                ~ "exits 7, and its standard output is the program's alone");
+        string[] fromFile, fromJson;
+        const f = ciRun(["run", "prog.d", "--", "x", "y"], fromFile, app.dir);
+        const j = ciRun(["run", buildPath(app.dir, "prog-json.d"), "--", "z"], fromJson);
+        vs ~= Verdict("step 5", dubStarted(fromFile ~ fromJson).length ? "ci run started dub"
+            : f.status != 2 || !f.output.canFind(`default ["x", "y"]`) ? text("the dub.sdl program exited ", f.status,
+                ":", tailOf(f.output))
+            : j.status != 0 || !j.output.canFind(`json ["z"]`) ? text("the dub.json program exited ", j.status, ":",
+                tailOf(j.output))
+            : exists(buildPath(app.dir, "zz_e7_prog")) ? "a program without a targetPath was written beside its file"
+            : null, "single-file programs (dub.sdl, dub.json) run with their arguments and exit status, beside the "
+                ~ "package they name by path=, and nothing lands beside them");
+    }
+
+    // Step 6: `ci test`'s package form through its command line: `-c` and
+    // `-b` reach the test, which fails without them, and the arguments after
+    // `--` reach its runner, with the package positional or by `--from`.
+    {
+        auto tested = Fixture.add("e7t", [
+            "dub.sdl": `name "zz-oracle-e7t"
+targetPath "build"
+dflags "-preview=in" "-preview=dip1000"
+configuration "library" {
+    targetType "library"
+}
+configuration "unittest" {
+    dependency "sparkles:test-runner" path="../.."
+}
+configuration "unittest-alt" {
+    dependency "sparkles:test-runner" path="../.."
+    versions "ZzE7Alt"
+}
+buildType "zz-e7t" {
+    buildOptions "unittests" "debugMode" "debugInfo"
+    versions "ZzE7Bt"
+}
+`,
+            "src/sparkles/zz_e7t/t.d": "module sparkles.zz_e7t.t;\n\n"
+                ~ "@(\"e7.requested\") unittest\n{\n    version (ZzE7Alt) {} else\n"
+                ~ "    version (ZzE7Bt) {} else\n        assert(0, \"neither -c nor -b reached the test\");\n}\n\n"
+                ~ "@(\"e7.other\") unittest\n{\n}\n",
+        ]);
+        string[] s1, s2, s3, s4;
+        const plain = ciRun(["test", ":" ~ tested.name, "--no-coverage", "--output", "lines"], s1);
+        const config = ciRun(["test", ":" ~ tested.name, "-c", "unittest-alt", "--no-coverage", "--output", "lines",
+            "--", "-i", "e7.requested"], s2);
+        const build = ciRun(["test", "--from", tested.name, "-b", "zz-e7t", "--output", "lines", "--", "-i",
+            "e7.requested"], s3);
+        const other = ciRun(["test", ":" ~ tested.name, "--no-coverage", "--output", "lines", "--", "-i", "e7.other"], s4);
+        vs ~= Verdict("step 6", dubStarted(s1 ~ s2 ~ s3 ~ s4).length ? "ci test started dub"
+            : plain.status == 0 ? "the test passed without -c or -b: the fixture proves nothing"
+            : config.status != 0 || !config.output.canFind("1 passed") ? "ci test -c unittest-alt -- -i:" ~ tailOf(config.output)
+            : build.status != 0 || !build.output.canFind("1 passed") ? "ci test --from -b zz-e7t -- -i:" ~ tailOf(build.output)
+            : other.status != 0 || !other.output.canFind("1 passed") ? "ci test -- -i e7.other:" ~ tailOf(other.output)
+            : null, "ci test's -c and -b reach the test, and -- -i selects exactly the test named, positional or --from");
+    }
+
+    // Step 7: what the graph cannot model is refused, naming it, with exit
+    // status 2.
+    {
+        string[] s1, s2, s3, s4;
+        const config = ciRun(["build", ":" ~ app.name, "-c", "nope"], s1);
+        const command = ciRun(["build", ":" ~ blocked.name], s2);
+        const compiler = ciRun(["build", ":" ~ app.name, "--compiler", "gdc"], s3);
+        const syntax = ciRun(["build", ":" ~ app.name, "-b", "syntax"], s4);
+        vs ~= Verdict("step 7", dubStarted(s1 ~ s2 ~ s3 ~ s4).length ? "a refusal started dub"
+            : config.status != 2 || !config.output.canFind("no configuration `nope`") ? "-c nope:" ~ tailOf(config.output)
+            : command.status != 2 || !command.output.canFind("preBuildCommands") ? "preBuildCommands:" ~ tailOf(command.output)
+            : compiler.status != 2 || !compiler.output.canFind("gdc") ? "--compiler gdc:" ~ tailOf(compiler.output)
+            : syntax.status != 2 || !syntax.output.canFind("syntaxOnly") ? "-b syntax:" ~ tailOf(syntax.output)
+            : null, "an unknown configuration, a preBuildCommands, another compiler and -b syntax are refused, "
+                ~ "naming each, with exit status 2");
+    }
+    return vs;
+}
+
+/**
+Oracle 2 with `-c` and `-b` over a representative set of the repository's
+requests (`--only=2-configured-all`): `ORACLE2_REQUESTS` names them as
+`<package>[,<configuration>[,<build type>]]`, separated by spaces; by default
+`base`'s portable synchronization, `versions` under `bench`, and `terminal`'s
+raylib tests.
+*/
+Verdict[] oracle2ConfiguredAll()
+{
+    import std.string : split;
+
+    Verdict[] vs;
+    auto requests = std.process.environment.get("ORACLE2_REQUESTS",
+        "base,unittest-portable versions,,bench terminal,unittest-raylib").split;
+    if (!requests.length)
+        return [Verdict("requests", "ORACLE2_REQUESTS names no request", null)];
+    foreach (r; requests)
+    {
+        const parts = r.split(",") ~ ["", ""];
+        size_t n;
+        bool passed;
+        const why = equivalence(parts[0], n, passed, parts[1], parts[2]);
+        const failure = why.length ? why : passed ? null : "both runs failed: the request was not honoured";
+        writeln(failure.length ? "FAIL " : "pass ", r, failure.length ? ": " ~ failure : "");
+        std.stdio.stdout.flush();
+        vs ~= Verdict(r, failure, text(n, " verdict lines and the exit status agree, and the tests pass"));
+    }
     return vs;
 }
 
