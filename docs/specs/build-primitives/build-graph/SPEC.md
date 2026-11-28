@@ -798,6 +798,12 @@ The store's layout is:
 machine, under `$XDG_CACHE_HOME/sparkles/build` (`~/.cache/sparkles/build` when
 unset), shared by every worktree and process. `<store>` is that directory's
 `v<N>/` subdirectory, where `<N>` is the store's layout version (BGS10).
+Revisions with different layouts run at once, each in its own `v<N>/`.
+Everything else `ci` keeps beneath `$XDG_CACHE_HOME/sparkles` is either
+inside a layout directory or names its own format (the kept plans, whose
+request digest names the `ci` binary; the memory peaks; the last `ci test`
+run, whose name also names the layout its keys are in), so no revision
+misreads or overwrites another's.
 
 **BGS2: Atomic publication.** A result **must** become visible only complete.
 
