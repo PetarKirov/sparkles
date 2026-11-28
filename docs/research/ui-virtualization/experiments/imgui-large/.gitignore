@@ -1,0 +1,5 @@
+# Probe binaries built in place (see README.md).
+/clay-probe/clay-probe
+/imgui-probe/imgui-probe
+/extent-probe/extent-probe
+/sparkles-probe/sparkles_large_view_probe

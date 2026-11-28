@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "clay-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1779243478,
+        "narHash": "sha256-xEQrBAkxgP74Zwwv6bf7hFBOV66rs3a3jePeHm2r4zM=",
+        "owner": "nicbarker",
+        "repo": "clay",
+        "rev": "e6cc36941ab2af5d81107617039d6f527a1c660b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nicbarker",
+        "repo": "clay",
+        "rev": "e6cc36941ab2af5d81107617039d6f527a1c660b",
+        "type": "github"
+      }
+    },
     "dlang-nix": {
       "inputs": {
         "dlang-tools-master": "dlang-tools-master",
@@ -153,6 +170,23 @@
         "owner": "tchaloupka",
         "repo": "during",
         "rev": "3cd81909a4204b94da7de9f7b9d8e707a7360e74",
+        "type": "github"
+      }
+    },
+    "egui-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795510553,
+        "narHash": "sha256-8iYbWCka/DH8h1VZUrWkY31GoN8UMCGp1tzZNMXT83A=",
+        "owner": "emilk",
+        "repo": "egui",
+        "rev": "90431d979ab1faae2de6d9f736e9d33ca0d31956",
+        "type": "github"
+      },
+      "original": {
+        "owner": "emilk",
+        "repo": "egui",
+        "rev": "90431d979ab1faae2de6d9f736e9d33ca0d31956",
         "type": "github"
       }
     },
@@ -357,6 +391,23 @@
       "original": {
         "owner": "nix-community",
         "repo": "home-manager",
+        "type": "github"
+      }
+    },
+    "imgui-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795455998,
+        "narHash": "sha256-vWk1i5Uq4f9iL6MCIcwQzPI6u5+v45yMyXvXxZdwvMA=",
+        "owner": "ocornut",
+        "repo": "imgui",
+        "rev": "bd4e3b0abccd653490d68beeb72f0750cde6d5f6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ocornut",
+        "repo": "imgui",
+        "rev": "bd4e3b0abccd653490d68beeb72f0750cde6d5f6",
         "type": "github"
       }
     },
@@ -669,6 +720,7 @@
     },
     "root": {
       "inputs": {
+        "clay-src": "clay-src",
         "dlang-nix": "dlang-nix",
         "dmd-src": "dmd-src",
         "dub-bolts": "dub-bolts",
@@ -676,6 +728,7 @@
         "dub-raylib-d": "dub-raylib-d",
         "dub-sdl-src": "dub-sdl-src",
         "during-src": "during-src",
+        "egui-src": "egui-src",
         "expected-src": "expected-src",
         "flake-compat": "flake-compat",
         "flake-parts": "flake-parts",
@@ -683,6 +736,7 @@
         "git-hooks-nix": "git-hooks-nix",
         "glfw": "glfw",
         "harfbuzz-src": "harfbuzz-src",
+        "imgui-src": "imgui-src",
         "json-test-suite": "json-test-suite",
         "libpng-src": "libpng-src",
         "maple-font": "maple-font",

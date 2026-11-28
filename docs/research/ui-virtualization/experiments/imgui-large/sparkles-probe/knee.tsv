@@ -1,0 +1,6 @@
+all	N=2000	frames=10	flat_rows=2000	nodes=6002	ops=194	first_us=38879	median_us=9798.1	build_us=4279.2	layout_us=5216.6	dl_us=35.2	flatten_us=170	widget_bytes=328
+all	N=3000	frames=10	flat_rows=3000	nodes=9002	ops=194	first_us=61670	median_us=24969.3	build_us=14342.1	layout_us=10353.7	dl_us=50.6	flatten_us=234	widget_bytes=328
+all	N=4000	frames=10	flat_rows=4000	nodes=12002	ops=194	first_us=92515	median_us=31168.3	build_us=13414.1	layout_us=12300.4	dl_us=69.3	flatten_us=286	widget_bytes=328
+all	N=5000	frames=10	flat_rows=5000	nodes=15002	ops=194	first_us=117921	median_us=37148.2	build_us=7799.5	layout_us=22536.1	dl_us=96.1	flatten_us=462	widget_bytes=328
+all	N=6000	frames=10	flat_rows=6000	nodes=18002	ops=194	first_us=142102	median_us=42049.2	build_us=14329.8	layout_us=23025.6	dl_us=140.4	flatten_us=496	widget_bytes=328
+all	N=8000	frames=10	flat_rows=8000	nodes=24002	ops=194	first_us=206787	median_us=71598.1	build_us=25805.3	layout_us=32778.7	dl_us=166.5	flatten_us=1145	widget_bytes=328

@@ -1,0 +1,24 @@
+all	N=1000	frames=200	first_us=552	median_us=204.8	render_cmds=53	measure_calls_f0=6000	f1=0	f2=0	last_frame_calls=
+all_scroll	N=1000	frames=200	first_us=525	median_us=206.6	render_cmds=53	measure_calls_f0=6000	f1=0	f2=0	last_frame_calls=
+windowed	N=1000	frames=200	first_us=47	median_us=15.9	render_cmds=53	measure_calls_f0=312	f1=0	f2=0	last_frame_calls=
+windowed_scroll	N=1000	frames=200	first_us=48	median_us=16.1	render_cmds=53	measure_calls_f0=312	f1=300	f2=300	last_frame_calls=
+all	N=10000	frames=200	first_us=6148	median_us=2519.1	render_cmds=53	measure_calls_f0=60000	f1=0	f2=0	last_frame_calls=
+all_scroll	N=10000	frames=200	first_us=5589	median_us=2541.5	render_cmds=53	measure_calls_f0=60000	f1=0	f2=0	last_frame_calls=
+windowed	N=10000	frames=200	first_us=50	median_us=16.0	render_cmds=53	measure_calls_f0=312	f1=0	f2=0	last_frame_calls=
+windowed_scroll	N=10000	frames=200	first_us=48	median_us=24.2	render_cmds=52	measure_calls_f0=312	f1=300	f2=300	last_frame_calls=
+clay error: An element with this ID was already previously declared during this layout.
+clay error: An element with this ID was already previously declared during this layout.
+windowed	N=100000	frames=20	first_us=58	median_us=17.1	render_cmds=53	measure_calls_f0=312	f1=0	f2=0	last_frame_calls=
+windowed_scroll	N=100000	frames=20	first_us=58	median_us=26.5	render_cmds=53	measure_calls_f0=312	f1=300	f2=300	last_frame_calls=
+clay error: An element with this ID was already previously declared during this layout.
+clay error: An element with this ID was already previously declared during this layout.
+windowed	N=1000000	frames=8	first_us=57	median_us=16.6	render_cmds=53	measure_calls_f0=312	f1=0	f2=0	last_frame_calls=
+windowed_scroll	N=1000000	frames=8	first_us=63	median_us=26.9	render_cmds=53	measure_calls_f0=312	f1=300	f2=300	last_frame_calls=
+clay error (type 4): An element with this ID was already previously declared during this layout.
+all	N=100000	frames=20	first_us=51258	median_us=21045.2	render_cmds=53	measure_calls_f0=599574	f1=0	f2=0	errors=689280
+clay error (type 4): An element with this ID was already previously declared during this layout.
+all_scroll	N=100000	frames=20	first_us=54298	median_us=20406.8	render_cmds=54	measure_calls_f0=599574	f1=0	f2=0	errors=689280
+clay error (type 4): An element with this ID was already previously declared during this layout.
+all	N=1000000	frames=8	first_us=568580	median_us=262152.0	render_cmds=53	measure_calls_f0=5983146	f1=0	f2=0	errors=7475712
+clay error (type 4): An element with this ID was already previously declared during this layout.
+all_scroll	N=1000000	frames=8	first_us=561772	median_us=319783.9	render_cmds=54	measure_calls_f0=5983146	f1=0	f2=0	errors=7475712

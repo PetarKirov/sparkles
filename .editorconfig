@@ -184,3 +184,8 @@ indent_size = unset
 # indentation is the tool's.
 [docs/research/{ui-authoring,ui-virtualization}/experiments/**/{out,results,probes}/*.{txt,log}]
 indent_size = unset
+
+# The immediate-mode large-view probes' C and C++ sources, as measured: their
+# continuation lines align under an opening parenthesis.
+[docs/research/ui-virtualization/experiments/imgui-large/*-probe/*.{c,cpp}]
+indent_size = unset

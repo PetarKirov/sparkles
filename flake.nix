@@ -114,6 +114,24 @@
       url = "github:googlefonts/roboto-3-classic/v3.015";
       flake = false;
     };
+    # The toolkits the immediate-mode large-view probes measure
+    # (docs/research/ui-virtualization/experiments/imgui-large/), at the
+    # revisions immediate-mode-large-views.md cites. Read only by the
+    # `imgui-large-*` packages and the `ui-research` shell
+    # (nix/packages/ui-research-probes.nix), so the default shell leaves them
+    # unfetched (nix/flake-exclusions.nix).
+    clay-src = {
+      url = "github:nicbarker/clay/e6cc36941ab2af5d81107617039d6f527a1c660b";
+      flake = false;
+    };
+    imgui-src = {
+      url = "github:ocornut/imgui/bd4e3b0abccd653490d68beeb72f0750cde6d5f6";
+      flake = false;
+    };
+    egui-src = {
+      url = "github:emilk/egui/90431d979ab1faae2de6d9f736e9d33ca0d31956";
+      flake = false;
+    };
     # Must stay in lockstep with nix/dub-lock.json's `dmd` entry (the frontend
     # the dmdserver-dub pin compiles against).
     dmd-src = {
@@ -293,6 +311,7 @@
         ./nix/packages/json-test-suite.nix
         ./nix/packages/snix-castore.nix
         ./nix/packages/bao-outboard.nix
+        ./nix/packages/ui-research-probes.nix
         ./nix/packages/sparkles-iroh-send.nix
         ./nix/packages/fsx.nix
         ./nix/packages/wired-bench-yyjson.nix

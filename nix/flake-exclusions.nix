@@ -10,11 +10,16 @@ let
 in
 {
   # The external dataset catalog's inputs, nix-on-droid (read only by the
-  # `terminal-nix-*` outputs, nix/packages/android/terminal-nix.nix), and the
-  # upstream nixpkgs tree (read only by Darwin's glfw3, nix/d-toolchain.nix):
+  # `terminal-nix-*` outputs, nix/packages/android/terminal-nix.nix), the
+  # upstream nixpkgs tree (read only by Darwin's glfw3, nix/d-toolchain.nix),
+  # and the UI research probes' toolkit sources (read only by
+  # nix/packages/ui-research-probes.nix):
   excludedFlakeInputs = map (d: d.input) (builtins.filter (d: d ? input) datasets.external) ++ [
     "nix-on-droid"
     "nixpkgs-upstream-glfw"
+    "clay-src"
+    "imgui-src"
+    "egui-src"
   ];
 
   # Packages excluded from the desktop CI build aggregate:
@@ -28,5 +33,11 @@ in
     # Built, checked and pushed by CI's `static-apps` job (nix/packages/static-apps.nix).
     "hue-static"
     "terminal-static"
+    # UI research probes in C, C++ and Rust (nix/packages/ui-research-probes.nix),
+    # built on request to re-run a measurement.
+    "imgui-large-clay-probe"
+    "imgui-large-imgui-probe"
+    "imgui-large-extent-probe"
+    "imgui-large-egui-probe"
   ];
 }

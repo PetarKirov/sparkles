@@ -1,0 +1,3 @@
+# The pinned egui checkout, linked in by ../run.sh; and cargo's output.
+/egui-src
+/target

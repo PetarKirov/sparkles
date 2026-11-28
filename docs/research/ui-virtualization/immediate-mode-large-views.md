@@ -42,15 +42,17 @@ section turns them into a verdict on option (b).
 
 Four headless programs, one per toolkit, each running a fixed scenario for many
 frames with no window, GPU or event loop and reporting the median CPU time per
-frame (first frame reported separately, as the cold-cache case).
+frame (first frame reported separately, as the cold-cache case). Their sources
+and recorded runs are in [`experiments/imgui-large/`][probes], which says how
+to build and re-run each from the repository.
 
-| Probe            | Location                                      | Frame measured                                                                                 | Build                                                                        |
-| ---------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| probe (egui)     | `$TMPCODE/imgui-large/egui-probe/src/main.rs` | `Context::run_ui` (begin → widgets → `end_pass`); `Context::tessellate` timed separately       | `cargo build --release` (rustc 1.99), `egui` as a path dependency on the pin |
-| probe (ImGui)    | `$TMPCODE/imgui-large/imgui-probe/main.cpp`   | `NewFrame` → widgets → `Render`, null backend, `io.DisplaySize = 1280×800`                     | `g++ -O2 -g` (GCC 16.2), asserts left on                                     |
-| probe (Clay)     | `$TMPCODE/imgui-large/clay-probe/main.c`      | `Clay_BeginLayout` → elements → `Clay_EndLayout`, measure callback `8 px × length`             | `gcc -O2 -g`, `clay.h` copied from the pin                                   |
-| probe (sparkles) | `$TMPCODE/imgui-large/sparkles-probe/probe.d` | `Builder.reset` → `treeView` → `layout(…, LayoutStore)` → `buildDisplayListInto(…, CmdBuffer)` | `dub build --single probe.d -b checked --compiler=ldc2` (LDC 1.43)           |
-| probe (extent)   | `$TMPCODE/imgui-large/extent-probe/main.cpp`  | locating the visible range over variable row heights                                           | `g++ -O2`                                                                    |
+| Probe            | Location                                   | Frame measured                                                                                 | Build                                                                        |
+| ---------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| probe (egui)     | [`egui-probe/src/main.rs`][probe-egui]     | `Context::run_ui` (begin → widgets → `end_pass`); `Context::tessellate` timed separately       | `cargo build --release` (rustc 1.99), `egui` as a path dependency on the pin |
+| probe (ImGui)    | [`imgui-probe/main.cpp`][probe-imgui]      | `NewFrame` → widgets → `Render`, null backend, `io.DisplaySize = 1280×800`                     | `g++ -O2 -g` (GCC 16.2), asserts left on                                     |
+| probe (Clay)     | [`clay-probe/main.c`][probe-clay]          | `Clay_BeginLayout` → elements → `Clay_EndLayout`, measure callback `8 px × length`             | `gcc -O2 -g`, `clay.h` from the pin                                          |
+| probe (sparkles) | [`sparkles-probe/probe.d`][probe-sparkles] | `Builder.reset` → `treeView` → `layout(…, LayoutStore)` → `buildDisplayListInto(…, CmdBuffer)` | `dub build --single probe.d -b checked --compiler=ldc2` (LDC 1.43)           |
+| probe (extent)   | [`extent-probe/main.cpp`][probe-extent]    | locating the visible range over variable row heights                                           | `g++ -O2`                                                                    |
 
 The tree is the same in every probe: node `i`'s children are
 `16i + 1 … 16i + 16`, so `N = 10⁶` is a tree of depth 5 with 62 500
@@ -553,12 +555,19 @@ does not spend.
   [`explorer.d`][explorer], [`member_tree.d`][member-tree],
   [`layout.d`][layout], [`wrap.d`][wrap], [`widget.d`][widget];
   [`layout.md` (`LAY13`)][lay13], [`feature-requirements.md` (`NFR4`)][nfr4]
-- Probes: `$TMPCODE/imgui-large/{egui-probe,imgui-probe,clay-probe,sparkles-probe,extent-probe}`,
-  each with a `results.tsv` of the runs quoted here
+- Probes: [`experiments/imgui-large/`][probes], one directory per probe,
+  each with a `results.tsv` of the runs quoted here; its README says how to
+  build and re-run each from the repository
 
 <!-- References -->
 
 [sparkles-ui]: ../../libs/ui/index.md
+[probes]: ./experiments/imgui-large/README.md
+[probe-egui]: ./experiments/imgui-large/egui-probe/src/main.rs
+[probe-imgui]: ./experiments/imgui-large/imgui-probe/main.cpp
+[probe-clay]: ./experiments/imgui-large/clay-probe/main.c
+[probe-sparkles]: ./experiments/imgui-large/sparkles-probe/probe.d
+[probe-extent]: ./experiments/imgui-large/extent-probe/main.cpp
 [tvcs]: ../tui-libraries/tree-view-case-study.md
 [tree-widget]: ../../../libs/ui/src/sparkles/ui/components/tree_widget.d
 [tree-view]: ../../../libs/ui/src/sparkles/ui/components/tree_view.d

@@ -1,0 +1,4 @@
+N=1000	walk_per_frame_us=0.6	prefix_build_us=1	bsearch_ns=4.4	fenwick_update_ns=2.6
+N=10000	walk_per_frame_us=6.6	prefix_build_us=6	bsearch_ns=6.0	fenwick_update_ns=6.9
+N=100000	walk_per_frame_us=66.4	prefix_build_us=61	bsearch_ns=6.2	fenwick_update_ns=23.4
+N=1000000	walk_per_frame_us=668.4	prefix_build_us=619	bsearch_ns=7.2	fenwick_update_ns=32.4

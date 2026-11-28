@@ -453,6 +453,8 @@
       mkSparklesShell =
         {
           greeting ? false,
+          extraPackages ? [ ],
+          extraShellHook ? "",
           tier ? "dev",
         }:
         pkgs.mkShell {
@@ -460,12 +462,14 @@
             ciPackages
             ++ lib.optionals (tier == "dev") devPackages
             ++ lib.optional greeting pkgs.figlet
-            ++ d-toolchain.packages;
+            ++ d-toolchain.packages
+            ++ extraPackages;
 
           shellHook =
             ciShellHook
             + lib.optionalString (tier == "dev") devShellHook
             + lib.optionalString greeting "figlet 'sparkles : *'\n"
+            + extraShellHook
             # Installs the git hooks into .git/. Wanted on a developer's
             # checkout, pointless on a runner that clones once and throws the
             # tree away — and it is what drags prek into the closure.
@@ -481,6 +485,21 @@
         # The CI floor: no browser, no profilers, no benchmark corpora, no
         # oracle libraries, no pre-commit tooling. See `ciPackages` above.
         ci = mkSparklesShell { tier = "ci"; };
+        # Opt-in, for re-running the UI research probes that are not D: the
+        # dev shell plus Flutter (the Flutter probe of
+        # docs/research/reactive-programming/experiments/flutter/) and the
+        # toolkit sources the imgui-large probes build against
+        # (docs/research/ui-virtualization/experiments/imgui-large/), which the
+        # default shell leaves unfetched (nix/flake-exclusions.nix). No CI job
+        # enters it.
+        ui-research = mkSparklesShell {
+          extraPackages = [ pkgs.flutter ];
+          extraShellHook = ''
+            export SPARKLES_FLAKE_INPUT_CLAY_SRC=${inputs.clay-src}
+            export SPARKLES_FLAKE_INPUT_IMGUI_SRC=${inputs.imgui-src}
+            export SPARKLES_FLAKE_INPUT_EGUI_SRC=${inputs.egui-src}
+          '';
+        };
       };
     };
 }
