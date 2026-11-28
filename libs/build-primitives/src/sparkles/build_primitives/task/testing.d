@@ -50,6 +50,8 @@ struct Script
     bool reused;
     /// The driver's own lines, reported apart from the output (TDM21).
     string[] notices;
+    /// A resident set to report as the task starts (TDM18); zero reports none.
+    ulong rss;
 }
 
 /// Sleeps each task's scripted duration on the virtual clock, then
@@ -81,6 +83,8 @@ struct FakeDriver
                 ctx.output(OutputStream.stdout, line);
         foreach (line; script.notices)
             ctx.notice(line);
+        if (script.rss)
+            ctx.usage(script.rss, Duration.zero);
         cast(void) clock.sleep(script.duration);
         foreach (_; 0 .. script.yields)
         {

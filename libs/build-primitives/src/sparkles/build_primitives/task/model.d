@@ -225,6 +225,10 @@ struct ResourceClaim
     /// default: only a measured prediction sets a limit below the run's
     /// ceiling (TDM20).
     bool memoryMeasured;
+    /// How long the node is predicted to run: what its chain to the end of
+    /// the graph is measured in when admission orders the ready nodes
+    /// (TDM8). Zero predicts nothing, and the node counts as one second.
+    Duration predictedDuration;
 
     /// The weight actually taken from `capacity` tokens: a claim larger than
     /// the capacity is clamped, so it runs alone rather than deadlocking.
