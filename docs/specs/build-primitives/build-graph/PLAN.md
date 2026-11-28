@@ -373,6 +373,29 @@ Stages, each measured as it lands:
    lookups at all: a process that keeps the plan and the store's answers
    between runs and learns what changed from the file system's events (the
    fileset workspace's watch).
+7. **Admission that keeps the host busy** (beside the warm path: the cold
+   build and the test phase). Ready nodes by the longest chain of predicted
+   durations, backfilling with a bounded reservation (task-DAG TDM8, T17);
+   each test leg claiming and running the threads its last run used (ci
+   CIC11, T18); a compile weighing one token; cold memory defaults at a
+   high percentile (CIC23). On pc2-local, one run each:
+
+   | Run                                     | Before  | After         |
+   | --------------------------------------- | ------- | ------------- |
+   | cold `ci test --build-only`             | 121.4 s | 112.9–113.6 s |
+   | the same, the store empty, timings kept | —       | 106.3–116.3 s |
+   | cold `--build-only` in a 25 GiB scope   | 230.1 s | 139.8–146.5 s |
+   | `ci test`'s test phase, warm            | 306.7 s | 96.9–155.9 s  |
+   | `ci test` right after `--build-only`    | 416.4 s | 296.1–310.2 s |
+
+   Legs now overlap (up to 8 at once, against 2), but the test phase stays
+   above its 60–70 s floor: a leg's claim equals its threads, and legs use
+   their threads in bursts, so the tokens fill while the CPU sits at
+   30–45 %. The cold build is held by the many compiles memory and SMT
+   share, not by order: the executor model (`sim2.awk`'s successor, fed the
+   runs' own durations) gives 89 s for the new policy against 142 s for the
+   old, and the runs themselves pay ~10 s of planning and 25–45 % more
+   compile time under contention.
 
 Gate:
 

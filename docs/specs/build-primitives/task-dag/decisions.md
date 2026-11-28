@@ -305,3 +305,58 @@ starts; the bound itself does not trust them.
 
 **Revisit when** a run shows a reserved node idling the host for long, or a
 prediction error delaying one past twice the bound.
+
+## T18: What a test leg claims, and cold predictions
+
+**Question.** How many tokens, and threads, does a test leg take, and what
+does `ci` predict for an action no run has measured (ci CIC11, CIC23)?
+
+**Evidence.** Measured on a 16-core, 32-thread host with 60 GiB, the
+repository's 85 test legs, 146 compiles and 89 links, 2026-11-28:
+
+- At `-t 32` and a claim of every token, the legs ran one after another,
+  306 s of legs in 306 s, at 18–20 % CPU. Their CPU over their wall time
+  ranged from 0 (legs that wait on timers) to 18.8 (font, whose tests run
+  their own thread pools); the mean was 5.3.
+- wired's leg, the longest, reached 2.1 cores' worth over 59 s at 8 threads
+  and took 84 s at 4: a mean understates a leg's bursts.
+- A compile's CPU over its wall time was 0.7 to 0.99, a link's at most 1.2.
+- A test root's compile peaked at 0.6 GiB at the median, 3.8 GiB at the 90th
+  percentile and 8.5 GiB at most (hue, terminal, ci); another compile at
+  1.9 GiB at most, a link at 0.5 GiB. Admitting each test root's compile at
+  8 GiB, the largest, held a cold build to six at once under a 49.5 GiB
+  budget while they used a quarter of it.
+- A compile took 0.1 to 0.3 s for each module it compiles; the kinds' means
+  were 6 s for a test root's compile, 3 s for another, 4 s for a test leg,
+  0.3 s for a link.
+
+**Choice.**
+
+- A leg claims, and runs at, `ceil(1.25 p) + 1` threads, `p` its last run's
+  parallelism, at most as planned, and at least 8 when it is unmeasured,
+  shows no CPU, or took 30 s or more. The claim and the threads stay one
+  number, so the host is never oversubscribed by the claim's own legs; the
+  quarter and the one let a leg that used all it had grow, and the floor
+  keeps a long leg from being throttled into the critical path.
+- A compile weighs one token (build-graph BGA8).
+- A cold default is a high percentile, not the most: 4 GiB for a test root's
+  compile, 2 GiB for another compile, 1 GiB for a link. The few larger
+  compiles are caught by the resident sets the running nodes report
+  (TDM18), by the gate's hold under memory pressure, and past those by the
+  scope's OOM killer, whose victim's next prediction is at least twice what
+  it ran under. A test leg's default stays 4 GiB: its workers report no
+  resident set while they run.
+- A compile's predicted duration, with no record, is 200 ms a module.
+
+**Alternatives rejected.**
+
+- A leg's claim from its CPU and its threads left at the plan's: the
+  closest fit to what a leg uses, but its bursts would oversubscribe the
+  host beyond the tokens.
+- A fixed smaller `-t` for every leg: font and base would be throttled, and
+  legs that wait on timers would still take tokens they do not use.
+- The largest peak as the cold default: safe, but a cold build waits on
+  memory it never uses.
+
+**Revisit when** a cold run on a small host loses an action to the scope's
+OOM killer twice, or a leg's threads oscillate between runs.

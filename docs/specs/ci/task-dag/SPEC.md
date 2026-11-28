@@ -556,14 +556,16 @@ the test runner's core library, never through the standalone runner or dub
   sessions as supervised process groups (TDE1), places the binary's tests on
   them, and runs the `@serial` tests after the others. The `-t 1` leg has
   weight one and runs each test on its worker's main thread.
-- **Threads:** on Linux, a parallel leg planned at `-t P` runs, and claims,
-  twice the parallelism its last successful run reached (its workers' CPU,
-  user and system, over its wall time, `<cache>/sparkles/timings`), rounded
-  up, at least 1 and at most `P`; one no run has timed runs at `P` but at
-  most 8. A leg uses its threads in bursts, so claiming `P` let one leg take
-  every token while the host sat at a fifth of its CPU, and no two packages'
-  legs ran at once. The value is bound when the run starts, never planned,
-  so a plan does not change with it.
+- **Threads:** on Linux, a parallel leg planned at `-t P` runs, and claims, a
+  thread count bound when the run starts, never planned, so a plan does not
+  change with it. With `p` the parallelism its last successful run reached,
+  its workers' CPU, user and system, over its wall time
+  (`<cache>/sparkles/timings`), the count is `ceil(1.25 p) + 1`, at most `P`.
+  A leg no run has timed, and one whose record shows no CPU, gets `min(P, 8)`;
+  one whose last run took 30 s or more gets at least that. The last `-t` whose
+  value is a count is the one rewritten, the one the runner obeys; a vector
+  that also sets the threads in another spelling (`-t4`, `--threads=4`) is
+  left as planned ([decision T18](../../build-primitives/task-dag/decisions.md#t18-what-a-test-leg-claims-and-cold-predictions)).
 - **Output:** the leg's output is the lines the core's plain-text renderer
   makes of its events, and its observations include the passed, failed and
   skipped counts and the failed tests' names (TDM11). ci's reporters render
@@ -781,11 +783,24 @@ its processes' cgroup `memory.peak` where they were accounted and their
 sampled resident set elsewhere, from an action that succeeded or was killed at
 its own limit, never one that failed early, timed out or was stopped. A kill
 records the limit, so the next limit is twice that, up to the budget: a leak
-costs a few runs and stops at the budget, and a genuine need is met. Runs
+costs a few runs and stops at the budget, and a genuine need is met; a success
+after a kill replaces the kill. Runs
 sharing the cache merge their peaks under a lock on the file, and a run that
-measured nothing new writes nothing. One with no record takes its kind's
-default: 8 GiB for a test root's compile, 2 GiB for another compile or a link,
-4 GiB for a test leg, 512 MiB for the rest. Where the run's actions are
+measured nothing new writes nothing. An action on its kind's default killed by
+`SIGKILL`, which nothing in a run sends but the kernel's OOM killer, records
+a kill at the larger of the peak it reached and twice the prediction it ran
+under: a victim
+of the scope may have been killed early, beside a larger action, and its next
+run must not predict less. A test leg's workers are not covered: the leg ends
+as an ordinary failure. One with no record takes its kind's default: 4 GiB
+for a test root's compile, 2 GiB for another compile, 1 GiB for a link,
+4 GiB for a test leg, 512 MiB for the rest. A default is a high percentile
+of what its kind measures, not its largest: the few larger actions are
+caught by the running nodes' reported resident sets, which stop further
+admission as they grow (task-DAG TDM18), by the gate's hold under memory
+pressure, and, past those, by the kill, which the next run learns from; a
+test leg's default is not lowered, since its workers report no resident set
+while they run (decision T18). Where the run's actions are
 accounted, each with a recorded peak runs with `memory.max` at twice it, at
 least 512 MiB and at most the budget, and one on its kind's default at the
 budget alone (task-DAG TDM20): a default admits, but a guess must not kill an
@@ -794,9 +809,12 @@ one run group under the leg's limit (Event Horizon §13.7), which counts their
 peak together. Each action's predicted duration, which orders admission
 (task-DAG TDM8), is the wall time of its last successful run under the same
 identity, recorded with its CPU in `<cache>/sparkles/timings` as the peaks
-are, each run's replacing the last; one with no record takes its kind's
-typical time: 15 s for a test root's compile, 3 s for another compile, 5 s for
-a test leg, 1 s for a link, 500 ms for the rest. The run's gate (TDM19) holds while the bounding cgroup's
+are, each run's replacing the last; of two actions sharing an identity in one
+run, the longer is kept. A compile with no record takes 200 ms for each D
+module its argument vector names, at least 500 ms; one that names none, and
+any other action with no record, takes its kind's typical time: 6 s for a
+test root's compile, 3 s for another compile, 4 s for a test leg, 500 ms for
+a link, 100 ms for the rest (decision T18). The run's gate (TDM19) holds while the bounding cgroup's
 `memory.pressure`, else the host's `/proc/pressure/memory`, reports `some` over
 10 % for the last 10 seconds. It watches the file systems the run writes: the
 store's, the run directory's and the temporary directory's, each at its
