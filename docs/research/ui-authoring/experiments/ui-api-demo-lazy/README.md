@@ -46,10 +46,8 @@ script and are kept as generated.
 > The `@nogc` views need a D frontend in which a `scope` lazy variadic array
 > of delegates allocates no closure: the fix for
 > [dlang/dmd#22885](https://github.com/dlang/dmd/issues/22885), carried by the
-> sparkles toolchain forks as UD8 (DMD) and UL20 (LDC). The flake lock that
-> builds those compilers is on branch `build/scope-lazy-variadic-toolchain`;
-> until it is merged, use that branch's development shell, or compilers
-> patched the same way. Stock DMD 2.115 and LDC 1.43 reject the port (below).
+> sparkles toolchain forks as UD8 (DMD) and UL20 (LDC). The repository's development
+> shell has carried those compilers since pull request `#773`. Stock DMD 2.115 and LDC 1.43 reject the port (below).
 
 The measurements below were taken with an earlier patch of the same
 frontend check (a lazy variadic argument's delegate literals got
