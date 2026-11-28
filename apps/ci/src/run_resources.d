@@ -481,68 +481,112 @@ struct Timings
     }
 
     /**
-    The threads, and so the tokens, of the test leg `taskId` planned at
-    `planned` threads (CIC11): a quarter more than the parallelism its last
-    run reached, its CPU over its wall time, rounded up, plus one, at least
-    one and at most `planned`; without a record, `planned` but at most
-    `unmeasuredLegThreads`. The headroom lets a leg that used every thread
-    it had grow on its next run. A leg whose last run took `longLegTime` or
-    longer gets at least as many as one never timed.
+    What the test leg `taskId` planned at `planned` threads claims and runs
+    on a run of `capacity` tokens (CIC11), with `p` its last run's
+    parallelism, its CPU over its wall time:
+
+    $(LIST
+        * its claim, the tokens it holds, `ceil(p)`, at least one: what it
+            uses on average;
+        * its threads, its `-t`, `ceil(1.25 p) + 1` but at least the claim,
+            and `unmeasuredLegThreads` after a run of `longLegTime` or more:
+            a leg uses its threads in bursts, and the headroom lets one that
+            used every thread it had grow.
+    )
+
+    Both are at most `planned` and `capacity`, and the claim at most half
+    the capacity, so the two longest legs run together. A leg no run has
+    timed, or whose record shows no CPU, runs `unmeasuredLegThreads` and
+    claims as many, at most half the capacity. A
+    serial leg (`planned` of one) stays as planned.
     */
-    uint legThreads(string taskId, uint planned) const @safe pure
+    LegBinding legBinding(string taskId, uint planned, uint capacity) const @safe pure
     {
-        if (planned <= 1)
-            return planned;
+        const cap = capacity && capacity < planned ? capacity : planned;
+        if (cap <= 1)
+            return LegBinding(cap ? cap : 1, cap ? cap : 1);
+        const floor = cap < unmeasuredLegThreads ? cap : unmeasuredLegThreads;
+        // A claim of at most half the capacity, so the two longest legs run
+        // together rather than one alone; the thread budget bounds their
+        // threads.
+        const whole = capacity ? capacity : planned;
+        const half = whole / 2 > 1 ? whole / 2 : 1;
         auto known = memoryIdentity(taskId) in times;
-        const floor = planned < unmeasuredLegThreads ? planned : unmeasuredLegThreads;
-        if (!known)
-            return floor;
-        const wall = known.wall.total!"msecs";
-        const cpu = known.cpu.total!"msecs";
+        const wall = known ? known.wall.total!"msecs" : 0;
+        const cpu = known ? known.cpu.total!"msecs" : 0;
         // No CPU measured is no evidence the leg is serial.
         if (wall <= 0 || cpu <= 0)
-            return floor;
-        const threads = (5 * cpu + 4 * wall - 1) / (4 * wall) + 1;
+            return LegBinding(floor < half ? floor : half, floor);
+        ulong claim = (cpu + wall - 1) / wall;
+        ulong threads = (5 * cpu + 4 * wall - 1) / (4 * wall) + 1;
+        if (claim < 1)
+            claim = 1;
+        if (claim > half)
+            claim = half;
+        if (claim > cap)
+            claim = cap;
         // A long leg bounds the test phase, and its mean understates its
-        // bursts: wired, 2.1 cores' worth over 59 s at 8 threads, took 84 s
-        // at 4.
-        if (known.wall >= longLegTime && threads < floor)
-            return floor;
-        return threads > planned ? planned : cast(uint) threads;
+        // bursts; a short one needs no headroom beyond its own.
+        if (threads < floor && known.wall >= longLegTime)
+            threads = floor;
+        if (threads < claim)
+            threads = claim;
+        if (threads > cap)
+            threads = cap;
+        return LegBinding(cast(uint) claim, cast(uint) threads);
     }
 }
 
-/// The threads of a test leg no run has timed (CIC11).
+/// A test leg's claim and threads (CIC11).
+struct LegBinding
+{
+    uint claim;   /// the tokens it holds
+    uint threads; /// its `-t`
+}
+
+/// The threads, and the claim, of a test leg no run has timed (CIC11).
 enum uint unmeasuredLegThreads = 8;
 
-/// A leg that ran this long or longer keeps at least `unmeasuredLegThreads`
-/// threads (CIC11).
-enum longLegTime = 30.seconds;
+/// A leg whose last run took this long or longer runs at least
+/// `unmeasuredLegThreads` threads (CIC11).
+enum longLegTime = 10.seconds;
+
+/// The run's thread budget, a multiple of its capacity (TDM10, CIC11):
+/// what the running nodes' threads may add up to.
+enum uint threadOversubscription = 2;
 
 ///
 @("run_resources.Timings")
 @safe pure unittest
 {
     auto t = Timings.parse("2000 1900 compile:sparkles.base:library:ldc\nbad line\n0 5 link:x:test-root:ldc\n"
-        ~ "10000 30000 test:sparkles.wired:test-root:ldc:parallel\n100 1 test:sparkles.tiny:test-root:ldc:parallel\n");
+        ~ "10000 30000 test:sparkles.wired:test-root:ldc:parallel\n100 1 test:sparkles.tiny:test-root:ldc:parallel\n"
+        ~ "40000 760000 test:sparkles.font:test-root:ldc:parallel\n");
     assert(t.predictDuration("compile:sparkles.base:library:ldc:0a7009e2bb3a") == 2.seconds, "recorded, any digest");
     assert(t.predictDuration("link:x:test-root:ldc:abc") == 500.msecs, "no wall time is no record");
     assert(t.predictDuration("compile:sparkles.ui:test-root:ldc:abc") == 6.seconds);
     assert(t.predictDuration("compile:sparkles.ui:test-root:ldc:abc", 100) == 20.seconds, "by its modules");
     assert(t.predictDuration("compile:sparkles.ui:test-root:ldc:abc", 1) == 500.msecs);
     assert(t.predictDuration("compile:sparkles.base:library:ldc:0a7009e2bb3a", 100) == 2.seconds, "a record first");
-    // 3 cores' worth, a quarter more rounded up, plus one: 5 threads.
-    assert(t.legThreads("test:sparkles.wired:test-root:ldc:8ef20d4bcc5f:parallel", 32) == 5);
-    assert(t.legThreads("test:sparkles.wired:test-root:ldc:8ef20d4bcc5f:parallel", 4) == 4, "at most as planned");
-    assert(t.legThreads("test:sparkles.tiny:test-root:ldc:8ef20d4bcc5f:parallel", 32) == 2, "almost serial: one, plus one");
-    assert(Timings.parse("100 0 test:sparkles.idle:test-root:ldc:parallel\n").legThreads(
-        "test:sparkles.idle:test-root:ldc:8ef20d4bcc5f:parallel", 32) == unmeasuredLegThreads, "no CPU measured");
-    assert(t.legThreads("test:sparkles.new:test-root:ldc:8ef20d4bcc5f:parallel", 32) == unmeasuredLegThreads);
-    assert(t.legThreads("test:sparkles.new:test-root:ldc:8ef20d4bcc5f:parallel", 2) == 2);
-    assert(t.legThreads("test:sparkles.wired:test-root:ldc:8ef20d4bcc5f:serial", 1) == 1, "a serial leg stays serial");
-    auto long_ = Timings.parse("60000 120000 test:sparkles.wired:test-root:ldc:parallel\n");
-    assert(long_.legThreads("test:sparkles.wired:test-root:ldc:8ef20d4bcc5f:parallel", 32) == unmeasuredLegThreads,
-        "a long leg keeps the unmeasured threads");
+    enum id = "test:sparkles.%s:test-root:ldc:8ef20d4bcc5f:parallel";
+    import std.format : format;
+
+    // 3 cores' worth over 10 s: claims 3, runs 8 (`ceil(1.25 × 3) + 1` is 5;
+    // a leg of `longLegTime` or more runs at least 8).
+    assert(t.legBinding(format!id("wired"), 32, 32) == LegBinding(3, 8));
+    // 19 cores' worth: claims half the capacity, 16, runs `ceil(1.25 × 19) + 1`, 25.
+    assert(t.legBinding(format!id("font"), 32, 32) == LegBinding(16, 25));
+    assert(t.legBinding(format!id("font"), 32, 16) == LegBinding(8, 16), "the claim at most half the capacity, the threads at most all of it");
+    assert(t.legBinding(format!id("wired"), 4, 32) == LegBinding(3, 4), "at most as planned");
+    assert(t.legBinding(format!id("font"), 4, 32) == LegBinding(4, 4), "a claim at most as planned, too");
+    assert(t.legBinding(format!id("tiny"), 32, 32) == LegBinding(1, 2), "almost serial and short: one token, two threads");
+    assert(Timings.parse("100 0 test:sparkles.idle:test-root:ldc:parallel\n").legBinding(format!id("idle"), 32, 32)
+        == LegBinding(unmeasuredLegThreads, unmeasuredLegThreads), "no CPU measured");
+    assert(t.legBinding(format!id("new"), 32, 32) == LegBinding(unmeasuredLegThreads, unmeasuredLegThreads));
+    assert(t.legBinding(format!id("new"), 2, 32) == LegBinding(2, 2));
+    assert(t.legBinding(format!id("new"), 32, 12) == LegBinding(6, 8), "unmeasured: half of 12 claimed");
+    assert(t.legBinding("test:sparkles.wired:test-root:ldc:8ef20d4bcc5f:serial", 1, 32) == LegBinding(1, 1),
+        "a serial leg stays serial");
     assert(t.merge(["test:sparkles.tiny:test-root:ldc:parallel": Timing(200.msecs, 100.msecs)]));
     assert(!t.merge(["test:sparkles.tiny:test-root:ldc:parallel": Timing(200.msecs, 100.msecs)]), "unchanged");
     assert(Timings.parse(t.text).times == t.times);
@@ -592,16 +636,11 @@ Timing[string] timingsOf(const ref RunStats stats) @safe pure
     assert(t["compile:x:library:ldc"] == Timing(3.seconds, 3.seconds), "the longer of two variants");
 }
 
-/**
-Sets each node's predicted duration from `timings` (TDM8), and gives each
-parallel test leg the threads `Timings.legThreads` says, as its weight and
-as the value of its `-t` (CIC11), so the two agree.
-*/
+/// Sets each node's predicted duration from `timings` (TDM8).
 void predictTimes(TaskNode[] nodes, const ref Timings timings) @safe
 {
-    import std.algorithm.searching : startsWith;
     import std.sumtype : match;
-    import sparkles.build_primitives.task.action : InProcessAction, ProcessAction, TaskAction;
+    import sparkles.build_primitives.task.action : ProcessAction;
 
     foreach (ref n; nodes)
     {
@@ -614,14 +653,40 @@ void predictTimes(TaskNode[] nodes, const ref Timings timings) @safe
             },
             (ref const _) {});
         n.resources.predictedDuration = timings.predictDuration(n.id.text, sources);
+    }
+}
+
+/**
+Binds each test leg's threads and its claim (CIC11), the one place a test's
+`$JOBS` is bound: its weight becomes `Timings.legBinding`'s claim, its
+`ResourceClaim.threads` and its `-t` the binding's threads, on a run of
+`capacity` tokens. A leg whose argument vector also sets the threads in
+another spelling (`-t4`, `--threads=4`) keeps its planned claim, and its
+`$JOBS` is bound to it, clamped to the capacity.
+*/
+void bindTestLegs(TaskNode[] nodes, const ref Timings timings, uint capacity) @safe
+{
+    import std.algorithm.searching : startsWith;
+    import std.sumtype : match;
+    import sparkles.build_primitives.task.action : InProcessAction, ProcessAction, TaskAction;
+
+    foreach (ref n; nodes)
+    {
         if (!n.id.text.startsWith("test:"))
             continue;
         const planned = n.resources.jobsWeight;
-        const threads = timings.legThreads(n.id.text, planned);
+        auto binding = timings.legBinding(n.id.text, planned, capacity);
+        const asPlanned = LegBinding(n.resources.admittedWeight(capacity ? capacity : planned),
+            n.resources.admittedWeight(capacity ? capacity : planned));
         auto action = n.action;
-        bool bound;
+        bool bound, spelled;
+        uint callers;
         action.match!(
-            (ref ProcessAction pa) { bound = rebindThreads(pa.argv, threads); },
+            (ref ProcessAction pa) {
+                spelled = spellsThreads(pa.argv);
+                bound = rebindThreads(pa.argv, spelled ? asPlanned.threads : binding.threads, !spelled);
+                callers = callerThreads(pa.argv);
+            },
             (ref InProcessAction ia) {
                 // A leg through the runner core (`test_leg`): its argument
                 // vector follows `--`.
@@ -633,29 +698,113 @@ void predictTimes(TaskNode[] nodes, const ref Timings timings) @safe
                 if (sep == ia.arguments.length)
                     return;
                 auto argv = ia.arguments[sep + 1 .. $].dup;
-                bound = rebindThreads(argv, threads);
+                spelled = spellsThreads(argv);
+                bound = rebindThreads(argv, spelled ? asPlanned.threads : binding.threads, !spelled);
+                callers = callerThreads(argv);
                 if (bound)
                     ia.arguments = ia.arguments[0 .. sep + 1] ~ argv;
             },
             (ref _) {});
-        if (!bound)
+        if (!bound && !spelled)
             continue; // no `-t` of the plan's own: left as planned
+        // The caller's threads are the ones that run, the last count of the
+        // bound vector, as the runner reads it: the thread budget counts
+        // them, the planned claim the tokens. A count of zero, the runner's
+        // own choice, is charged as planned.
+        if (spelled)
+            binding = LegBinding(asPlanned.claim, callers ? callers : asPlanned.threads);
         (() @trusted { n.action = action; })();
-        n.resources.jobsWeight = threads;
+        n.resources.jobsWeight = binding.claim;
+        n.resources.threads = binding.threads;
     }
 }
 
-// Replaces the value of the last `-t` in `args`, the one the runner obeys,
-// with `threads`; whether there was one. An argument vector that also sets
-// the threads in another spelling (`-t4`, `--threads=4`) is the caller's
-// choice, and is left alone.
-private bool rebindThreads(ref string[] args, uint threads) @safe pure
+// The thread count the runner reads from `args`: the last of `-t N`, `-tN`,
+// `-t=N`, `--threads N` and `--threads=N` whose value is a count, the
+// runner's last-wins rule; zero when there is none, or when it is zero, the
+// runner's own choice.
+private uint callerThreads(const string[] args) @safe pure nothrow
 {
     import std.algorithm.searching : startsWith;
 
-    foreach (a; args)
+    // -1 when `s` is not a count.
+    static long count(string s) @safe pure nothrow @nogc
+    {
+        if (!s.length)
+            return -1;
+        ulong v;
+        foreach (char c; s)
+        {
+            if (c < '0' || c > '9' || v > uint.max / 10)
+                return -1;
+            v = v * 10 + (c - '0');
+        }
+        return v <= uint.max ? cast(long) v : -1;
+    }
+
+    long last;
+    for (size_t i = 0; i < args.length; ++i)
+    {
+        const a = args[i];
+        long v = -1;
+        if ((a == "-t" || a == "--threads") && i + 1 < args.length)
+        {
+            v = count(args[i + 1]);
+            if (v >= 0)
+                ++i; // its operand is consumed
+        }
+        else if (a.startsWith("--threads="))
+            v = count(a["--threads=".length .. $]);
+        else if (a.startsWith("-t="))
+            v = count(a[3 .. $]);
+        else if (a.startsWith("-t") && a.length > 2 && !a.startsWith("--"))
+            v = count(a[2 .. $]);
+        if (v >= 0)
+            last = v;
+    }
+    return cast(uint) last;
+}
+
+// Whether `args` sets the threads itself: in a spelling other than `-t N`,
+// or as a `-t <count>` beside the plan's `-t $JOBS`.
+private bool spellsThreads(const string[] args) @safe pure nothrow
+{
+    import std.algorithm.searching : startsWith;
+
+    bool placeholder, count;
+    foreach (i, a; args)
+    {
         if (a != "-t" && (a.startsWith("-t") || a.startsWith("--threads")))
-            return false;
+            return true;
+        if (a == "-t" && i + 1 < args.length)
+        {
+            placeholder |= args[i + 1] == "$JOBS";
+            bool digits = args[i + 1].length > 0;
+            foreach (char c; args[i + 1])
+                digits &= c >= '0' && c <= '9';
+            count |= digits;
+        }
+    }
+    return placeholder && count;
+}
+
+// Binds every `-t $JOBS` in `args` to `threads`; without one, replaces the
+// value of the last `-t` whose value is a count, the one the runner obeys.
+// Whether it bound anything.
+private bool rebindThreads(ref string[] args, uint threads, bool orLastCount = true) @safe pure
+{
+    // Every `-t $JOBS` first: none may reach the runner unbound.
+    bool any;
+    foreach (i; 0 .. args.length)
+        if (i + 1 < args.length && args[i] == "-t" && args[i + 1] == "$JOBS")
+        {
+            if (!any)
+                args = args.dup;
+            args[i + 1] = threads.to!string;
+            any = true;
+        }
+    if (any || !orLastCount)
+        return any;
     // A count, or the placeholder a plan binds at execution: another value
     // after `-t` is some other option's (`-i -t`).
     static bool isThreadCount(string s) @safe pure nothrow @nogc
@@ -679,7 +828,7 @@ private bool rebindThreads(ref string[] args, uint threads) @safe pure
 }
 
 ///
-@("run_resources.predictTimes")
+@("run_resources.bindTestLegs")
 @system unittest
 {
     import sparkles.build_primitives.task.action : InProcessAction, ProcessAction, TaskAction;
@@ -690,38 +839,82 @@ private bool rebindThreads(ref string[] args, uint threads) @safe pure
     TaskNode leg, child, other;
     leg.id = taskId("test", "sparkles.wired", "test-root", "ldc", "8ef20d4bcc5f", "parallel").value;
     leg.resources = ResourceClaim(jobsWeight: 32);
-    leg.action = TaskAction(InProcessAction("test:leg", ["cwd=/r", "--", "/r/t", "-t", "32"]));
+    leg.action = TaskAction(InProcessAction("test:leg", ["cwd=/r", "--", "/r/t", "-t", "$JOBS"]));
     child = leg;
-    child.action = TaskAction(ProcessAction(argv: ["/r/t", "-t", "32"]));
+    child.action = TaskAction(ProcessAction(argv: ["/r/t", "-t", "$JOBS"]));
     other.id = taskId("compile", "sparkles.base", "library", "ldc", "0a7009e2bb3a").value;
     auto nodes = [leg, child, other];
+    bindTestLegs(nodes, t, 32);
     predictTimes(nodes, t);
-    assert(nodes[0].resources.jobsWeight == 5 && nodes[1].resources.jobsWeight == 5);
-    nodes[0].action.match!((ref const InProcessAction a) { assert(a.arguments[$ - 1] == "5"); }, (ref const _) { assert(false); });
-    nodes[1].action.match!((ref const ProcessAction a) { assert(a.argv == ["/r/t", "-t", "5"]); }, (ref const _) { assert(false); });
+    // 3 cores' worth: 3 tokens, 8 threads.
+    assert(nodes[0].resources.jobsWeight == 3 && nodes[0].resources.threads == 8);
+    assert(nodes[1].resources.jobsWeight == 3 && nodes[1].resources.threads == 8);
+    nodes[0].action.match!((ref const InProcessAction a) { assert(a.arguments[$ - 1] == "8"); }, (ref const _) { assert(false); });
+    nodes[1].action.match!((ref const ProcessAction a) { assert(a.argv == ["/r/t", "-t", "8"]); }, (ref const _) { assert(false); });
     assert(nodes[0].resources.predictedDuration == 10.seconds);
-    assert(nodes[2].resources.predictedDuration == 3.seconds, "a compile's typical time");
+    assert(nodes[2].resources.predictedDuration == 3.seconds, "a compile's typical time, no modules named");
     // The original's argument vector is untouched.
-    leg.action.match!((ref const InProcessAction a) { assert(a.arguments[$ - 1] == "32"); }, (ref const _) {});
+    leg.action.match!((ref const InProcessAction a) { assert(a.arguments[$ - 1] == "$JOBS"); }, (ref const _) {});
 
-    // Threads set in another spelling, and another handler's arguments, are
-    // left as planned.
+    // Threads set in another spelling keep the planned claim, clamped to the
+    // capacity; another handler's arguments are left alone.
     auto spelled = leg, other_ = leg;
-    spelled.action = TaskAction(ProcessAction(argv: ["/r/t", "-t", "32", "--threads=12"]));
+    spelled.action = TaskAction(ProcessAction(argv: ["/r/t", "-t", "$JOBS", "--threads=12"]));
     other_.action = TaskAction(InProcessAction("example", ["--", "-t", "32"]));
     auto left = [spelled, other_];
-    predictTimes(left, t);
-    assert(left[0].resources.jobsWeight == 32 && left[1].resources.jobsWeight == 32);
+    bindTestLegs(left, t, 16);
+    assert(left[0].resources.jobsWeight == 16 && left[0].resources.threads == 12, "charged what the runner reads, the last count");
+    left[0].action.match!((ref const ProcessAction a) { assert(a.argv[2] == "16"); }, (ref const _) { assert(false); });
+    assert(left[1].resources.jobsWeight == 32);
+    // The caller's own threads are what the thread budget counts.
+    auto wider = leg;
+    wider.action = TaskAction(ProcessAction(argv: ["/r/t", "-t", "$JOBS", "--threads=32"]));
+    auto w = [wider];
+    bindTestLegs(w, t, 16);
+    assert(w[0].resources.jobsWeight == 16 && w[0].resources.threads == 32);
+    // A caller's `-t 4` after the plan's: every `$JOBS` is still bound, and
+    // the caller's count is left as it is.
+    auto twice = leg;
+    twice.action = TaskAction(ProcessAction(argv: ["/r/t", "-t", "$JOBS", "-t", "4"]));
+    auto both = [twice];
+    bindTestLegs(both, t, 16);
+    both[0].action.match!((ref const ProcessAction a) { assert(a.argv == ["/r/t", "-t", "16", "-t", "4"]); },
+        (ref const _) { assert(false); });
+    assert(both[0].resources.threads == 4);
+    // Threads the caller sets without the placeholder are charged too.
+    auto own = leg;
+    own.action = TaskAction(ProcessAction(argv: ["/r/t", "--threads=32"]));
+    auto o = [own];
+    bindTestLegs(o, t, 16);
+    assert(o[0].resources.jobsWeight == 16 && o[0].resources.threads == 32);
     left[1].action.match!((ref const InProcessAction a) { assert(a.arguments[$ - 1] == "32"); }, (ref const _) {});
 
     // Of several `-t`, the last whose value is a count is the runner's: in
     // `-i -t`, `-t` is the value of `-i`.
     auto several = leg;
-    several.action = TaskAction(ProcessAction(argv: ["/r/t", "-t", "32", "-i", "-t", "-v"]));
+    several.action = TaskAction(ProcessAction(argv: ["/r/t", "-t", "$JOBS", "-i", "-t", "-v"]));
     auto last = [several];
-    predictTimes(last, t);
-    last[0].action.match!((ref const ProcessAction a) { assert(a.argv == ["/r/t", "-t", "5", "-i", "-t", "-v"]); },
+    bindTestLegs(last, t, 32);
+    last[0].action.match!((ref const ProcessAction a) { assert(a.argv == ["/r/t", "-t", "8", "-i", "-t", "-v"]); },
         (ref const _) { assert(false); });
+}
+
+/// The timings file's format: what a line holds, and the task identities it
+/// is keyed by. It names the file, as the peaks file's format does.
+enum uint timingsFormat = 1;
+
+/// The timings file beneath the cache directory: `timings-v<format>`.
+string timingsPath(string cacheDir) @safe pure => text(cacheDir, "/timings-v", timingsFormat);
+
+/// Reads the recorded timings; none when the file is missing or unreadable.
+Timings loadTimings(string cacheDir) @safe
+{
+    import std.file : readText;
+
+    try
+        return Timings.parse((() @trusted => readText(timingsPath(cacheDir)))());
+    catch (Exception)
+        return Timings.init;
 }
 
 version (linux):
@@ -974,24 +1167,6 @@ ulong residentBytes() @safe
         return 0;
 }
 
-/// The timings file's format: what a line holds, and the task identities it
-/// is keyed by. It names the file, as the peaks file's format does.
-enum uint timingsFormat = 1;
-
-/// The timings file beneath the cache directory: `timings-v<format>`.
-string timingsPath(string cacheDir) @safe pure => text(cacheDir, "/timings-v", timingsFormat);
-
-/// Reads the recorded timings; none when the file is missing or unreadable.
-Timings loadTimings(string cacheDir) @safe
-{
-    import std.file : readText;
-
-    try
-        return Timings.parse((() @trusted => readText(timingsPath(cacheDir)))());
-    catch (Exception)
-        return Timings.init;
-}
-
 /// The peaks file's format: what a line holds, and the task identities it
 /// is keyed by. It names the file, so revisions with another format keep
 /// their own beside this one's and never misread it.
@@ -1042,7 +1217,7 @@ void savePeaks(string cacheDir, const RunStats[] stats) @safe
 
 /**
 Records a run's timings (CIC11, CIC23) as `savePeaks` records peaks, under a
-lock on `timings.lock`: each action that succeeded replaces its identity's
+lock on `timings-v<format>.lock`: each action that succeeded replaces its identity's
 record.
 */
 void saveTimings(string cacheDir, const RunStats[] stats) @safe

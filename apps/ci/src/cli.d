@@ -426,13 +426,20 @@ struct TestCommand
 
     @(Option(`jobs`,
         description: "The weighted capacity running tasks may claim at once, not a count of threads "
-        ~ "(a test leg claims its -t). Default: $SPARKLES_CI_JOBS, else the host's processors."))
+        ~ "(a test leg claims the CPU it uses, and runs more threads within twice the capacity). "
+        ~ "Default: $SPARKLES_CI_JOBS, else the host's processors."))
     string jobs;
 
     @(Option(`interlaced`,
         description: "Stream each task's lines as they arrive, prefixed with the task, instead of "
         ~ "replaying whole task blocks in order."))
     bool interlaced;
+
+    @(Option(`trace-admission`, placeholder: "FILE",
+        description: "Write each admission decision to FILE, one JSON object a line: the ready "
+        ~ "tasks, what the running ones hold of the tokens, threads and memory, the first that "
+        ~ "waits and why, and each task's start and finish."))
+    string traceAdmission;
 
     @(Option(`legs`,
         description: "Which legs the ordinary tests run: auto (the default) runs the --placement's "
@@ -611,6 +618,9 @@ struct TestCommand
             return "--dry-run has no task output to interlace";
         if (dryRun && output == TestOutput.live)
             return "--dry-run runs nothing to draw live";
+        if (traceAdmission.length && (dryRun || slow || specialModes != SpecialModes.off || watch))
+            return "--trace-admission traces a run on the build graph: the ordinary or sanitized tests or "
+                ~ "--build-only";
         if ((dryRun || interlaced || jobs.length) && (slow || specialModes != SpecialModes.off || watch))
             return "--jobs, --interlaced and --dry-run run on the build graph: the ordinary or sanitized "
                 ~ "tests or --build-only";
@@ -689,6 +699,8 @@ unittest
     assert(TestCommand(jobs: "-2").conflict == "--jobs takes a positive capacity");
     assert(TestCommand(jobs: "4").conflict is null);
     assert(TestCommand(dryRun: true, interlaced: true).conflict == "--dry-run has no task output to interlace");
+    assert(TestCommand(slow: true, traceAdmission: "t.jsonl").conflict !is null);
+    assert(TestCommand(buildOnly: true, traceAdmission: "t.jsonl").conflict is null);
     assert(TestCommand(dryRun: true, output: TestOutput.live).conflict !is null);
     assert(TestCommand(slow: true, output: TestOutput.plain).conflict !is null);
     assert(TestCommand(output: TestOutput.live, timeline: false).conflict is null);

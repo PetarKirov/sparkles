@@ -43,6 +43,8 @@ import std.sumtype : match;
 import sparkles.build_graph.actions : Action, ActionGraph, ActionKind;
 import sparkles.build_primitives.task.action : EnvEntry, InProcessAction, InertAction, ProcessAction,
     TaskAction;
+import sparkles.build_primitives.task.graph : TaskGraph;
+static import std.stdio;
 import sparkles.build_primitives.task.model : TaskEdge, TaskId, TaskNode;
 
 /// Where a run puts what its actions make.
@@ -81,6 +83,10 @@ struct RunLayout
     /// claim to, and so the capacity its nodes must run at. Zero leaves the
     /// claim as it is.
     uint capacity;
+    /// Whether a test's `$JOBS` is left for the caller to bind, after it
+    /// decides the threads and the claim apart (ci CIC11); `executionNodes`
+    /// binds it to the admitted claim otherwise.
+    bool callerBindsJobs;
 
     /// The output directory of action `id`: its `$OUT`.
     string outOf(TaskId id) const @safe pure nothrow => runDirectory ~ "/out/" ~ idPath(id);
@@ -143,7 +149,7 @@ TaskNode[] executionNodes(ref const ActionGraph g, const RunLayout layout, const
         // `$JOBS` right after a `-t`. Any other argument keeps a `$JOBS` it
         // carries as written, as its key holds it, a test argument `$JOBS` too.
         const admitted = layout.capacity ? n.resources.admittedWeight(layout.capacity) : n.resources.jobsWeight;
-        const jobs = a.kind != ActionKind.test ? 0 : admitted ? admitted : 1;
+        const jobs = a.kind != ActionKind.test || layout.callerBindsJobs ? 0 : admitted ? admitted : 1;
         const build = a.kind == ActionKind.compile || a.kind == ActionKind.archive || a.kind == ActionKind.link;
         auto concrete = a.action.match!(
             (ref const ProcessAction p) {
@@ -2365,6 +2371,8 @@ struct RunResources
     AdmissionGate delegate() gate; /// TDM19; null admits by tokens and memory
     uint memoryLimitFactor;        /// TDM20: a limit at the prediction times this; zero sets none
     ulong memoryLimitCeiling;      /// TDM20: no limit above this; zero bounds nothing
+    /// TDM10: what the running nodes' threads may add up to; zero bounds nothing.
+    uint threadBudget;
 }
 
 /// An action's recorded memory (CIC23): its peak, and whether that is the
@@ -2433,6 +2441,9 @@ struct RunReporting
     Transcript delegate(const(TaskGraph)*) transcript;
     /// The run's memory bounds (CIC23); the default bounds nothing.
     RunResources resources;
+    /// TDM8: a file the admission trace is written to, one JSON object a
+    /// line (`TracingReporter`); empty writes none.
+    string traceAdmission;
 }
 
 /**
@@ -2521,11 +2532,41 @@ in (stats.length == parts.length, "one stats slot per part")
         return RunResult(exitCode: 0);
     }
 
+    // TDM8: the admission trace's file, opened before any driver takes a
+    // lease or a live view the console.
+    import std.stdio : File;
+
+    File traceFile;
+    if (reporting.traceAdmission.length)
+    {
+        try
+        {
+            traceFile = File(reporting.traceAdmission, "w");
+            // No action's process inherits it.
+            version (Posix)
+            {
+                import core.sys.posix.fcntl : F_SETFD, FD_CLOEXEC, fcntl;
+
+                cast(void) (() @trusted => fcntl(traceFile.fileno, F_SETFD, FD_CLOEXEC))();
+            }
+        }
+        catch (Exception e)
+        {
+            import std.stdio : stderr;
+
+            stderr.writeln("cannot write the admission trace: ", e.msg);
+            return RunResult(exitCode: 2);
+        }
+    }
     Sched s;
     // A test leg runs a worker per thread it claims, each supervised by about
     // seven fibers (its drains, stdin, clock, sampler): room for a leg as
     // wide as a large host, beside the tasks' own.
-    if (Sched.create(s, SchedOptions(stackSize: 256 * 1024, maxFibers: 1024), LoopConfig()).hasError)
+    // Under a thread budget, as many workers as it allows run at once.
+    // Clamped: a capacity far above the host's needs no slab to match.
+    const budget = reporting.resources.threadBudget < 1024 ? reporting.resources.threadBudget : 1024;
+    const fibers = budget * 10 + 256 > 1024 ? budget * 10 + 256 : 1024;
+    if (Sched.create(s, SchedOptions(stackSize: 256 * 1024, maxFibers: fibers), LoopConfig()).hasError)
         return RunResult(exitCode: 2);
     // A driver per part, each over the whole run's nodes (its process driver
     // keeps a record per task of the run), routed by the part a task is in.
@@ -2548,7 +2589,8 @@ in (stats.length == parts.length, "one stats slot per part")
     void work()
     {
         result = runGraph(s, clock, graph, *router, *sink, ExecutorOptions(capacity: capacity, failFast: failFast,
-            memoryBudget: reporting.resources.memoryBudget, gate: reporting.resources.gate));
+            memoryBudget: reporting.resources.memoryBudget, gate: reporting.resources.gate,
+            threadBudget: reporting.resources.threadBudget));
         foreach (driver; router.drivers)
             driver.finish();
     }
@@ -2557,12 +2599,12 @@ in (stats.length == parts.length, "one stats slot per part")
     {
         auto view = reporting.live is null ? null : reporting.live(&graph);
         auto reporter = TranscriptAndView(reporting.transcript(&graph), view);
-        ran = runReported(s, reporter, sink, view, &work);
+        ran = runReported(s, reporter, sink, view, &work, &traceFile, &graph);
     }
     else if (reporting.live is null)
     {
         auto reporter = PlainReporter!W(&writer, &graph, options);
-        ran = runReported(s, reporter, sink, null, &work);
+        ran = runReported(s, reporter, sink, null, &work, &traceFile, &graph);
     }
     else
     {
@@ -2570,7 +2612,7 @@ in (stats.length == parts.length, "one stats slot per part")
         auto lines = TranscriptLines(view);
         auto transcript = PlainReporter!TranscriptLines(&lines, &graph, options);
         auto reporter = WithLiveView!(typeof(transcript))(&transcript, &lines, view);
-        ran = runReported(s, reporter, sink, view, &work);
+        ran = runReported(s, reporter, sink, view, &work, &traceFile, &graph);
     }
     foreach (k, driver; router.drivers)
         stats[k] = driver.stats;
@@ -2619,23 +2661,58 @@ private struct PartRouter
 /// `reporter`, and, with a live `view`, one that redraws it between events.
 /// `false` when the scheduler failed.
 private bool runReported(R)(ref Sched s, ref R reporter, EventChannel* sink, LiveView view,
-    scope void delegate() work)
+    scope void delegate() work, std.stdio.File* trace = null, const(TaskGraph)* graph = null)
 {
+    import sparkles.build_primitives.task.admission_trace : TracingReporter;
     import sparkles.build_primitives.task.reporter : consumeEvents;
     import sparkles.event_horizon.scope_ : withScope;
 
-    bool working = true;
-    auto ran = s.run(() {
-        cast(void) withScope!((ref sc) {
-            sc.spawn(() { consumeEvents(s, *sink, reporter); });
-            if (view !is null)
-                sc.spawn(() { tickLiveView(s, view, &working); });
-            work();
-            working = false;
-            sink.close();
-        })(s);
-    });
-    return !ran.hasError;
+    // TDM8: the admission trace, beside the reporter, when asked for; the
+    // caller opened it before the run took the console.
+    const tracing = trace !is null && trace.isOpen;
+    string failure;
+    bool ranOk;
+    {
+        // The writer holds the stream's lock until it is destroyed, at the
+        // end of this block, before the stream is closed.
+        auto lines = tracing ? trace.lockingTextWriter : typeof(trace.lockingTextWriter()).init;
+        auto traced = TracingReporter!(R, typeof(lines))(&reporter, &lines, graph);
+        bool working = true;
+        auto ran = s.run(() {
+            cast(void) withScope!((ref sc) {
+                sc.spawn(() {
+                    if (tracing)
+                        consumeEvents(s, *sink, traced);
+                    else
+                        consumeEvents(s, *sink, reporter);
+                });
+                if (view !is null)
+                    sc.spawn(() { tickLiveView(s, view, &working); });
+                work();
+                working = false;
+                sink.close();
+            })(s);
+        });
+        ranOk = !ran.hasError;
+        failure = traced.failure;
+    }
+    if (tracing)
+    {
+        import std.stdio : stderr;
+
+        try
+            trace.close();
+        catch (Exception e)
+            failure = failure.length ? failure : e.msg;
+        // Best effort: a diagnostic that cannot be written changes no result.
+        if (failure.length)
+            try
+                stderr.writeln("the admission trace is incomplete: ", failure);
+            catch (Exception)
+            {
+            }
+    }
+    return ranOk;
 }
 
 /// Redraws `view` every 100 ms while `*working`, so running times move when
@@ -2918,6 +2995,12 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     const filtered = executionNodes(g, layout, [EnvEntry("PATH", "/bin")])[1].action.match!(
         (ref const ProcessAction p) => p.argv.dup, (_) => string[].init);
     assert(filtered == ["t", "-i", "case$JOBS", "-i", "$JOBS", "-t", "8"], text(filtered));
+    // A caller that binds the threads itself (ci CIC11) gets the placeholder.
+    layout.callerBindsJobs = true;
+    const deferred = executionNodes(g, layout, [EnvEntry("PATH", "/bin")])[1].action.match!(
+        (ref const ProcessAction p) => p.argv.dup, (_) => string[].init);
+    assert(deferred[$ - 2 .. $] == ["-t", "$JOBS"], text(deferred));
+    layout.callerBindsJobs = false;
     // Another action keeps a `$JOBS` its recipe wrote, as its key does.
     assert(expand("-J=x$JOBS", layout, compile) == "-J=x$JOBS");
     // `SumType` assignment is `@system` only for what its members could hold.

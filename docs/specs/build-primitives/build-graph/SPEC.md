@@ -482,9 +482,10 @@ task edges. The default weights are:
 - `generate` 1;
 - `test` 2.
 
-A `test` action **must** pass the weight a run admits of its claim (the claim
-clamped to the run's capacity) as the test runner's maximum thread count, and
-a `link` action its claimed weight as the linker's thread count (`--threads`
+A `test` action **must** pass, as the test runner's maximum thread count, the
+weight a run admits of its claim (the claim clamped to the run's capacity), or
+the thread count its caller binds in its place, which may exceed the claim
+(`ResourceClaim.threads`; ci CIC11), and a `link` action its claimed weight as the linker's thread count (`--threads`
 on `ld.lld`). The plan names a test's thread count by a placeholder that the
 run replaces as it lowers the action, so neither the action's key nor a kept
 plan (BGP2) changes with the capacity, which follows the host's load. The
