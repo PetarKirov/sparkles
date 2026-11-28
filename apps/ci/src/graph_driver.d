@@ -1300,14 +1300,20 @@ private final class QueryCheck
     }
 }
 
-// The cache's `plans` directory, opened with every right; false when it
-// cannot be made.
+// The cache's `plans` directory, opened with every right, the cache made
+// first when it is missing: a run on a fresh cache keeps its plan too (BGP2).
+// False when it cannot be made.
 private bool openPlans(string cache, out Dir!(BlockingVfs, Rights.all) plans) @safe
 {
     import core.lifetime : move;
+    import std.file : mkdirRecurse;
     import sparkles.base.vfs.handles : ambientAuthority, openRoot;
     import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
 
+    try
+        mkdirRecurse(cache);
+    catch (Exception)
+        return false;
     auto root = openRoot!(Rights.all)(new BlockingVfs, cache, ambientAuthority(),
         ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
     if (root.hasError)
@@ -1332,6 +1338,26 @@ private PlanClock planClock(string cache) @safe
     if (st.hasError || !st.value.hasMtime)
         return PlanClock.init;
     return PlanClock(true, st.value.mtimeNs, st.value.device);
+}
+
+/// A cache that does not exist yet is made, so the first run on it reads the
+/// clock and keeps its plan (BGP2) instead of leaving the second run to plan.
+@("graph_driver.planClock.freshCache")
+@system unittest
+{
+    import std.file : exists, rmdirRecurse, tempDir;
+    import std.path : dirName;
+    import std.process : thisProcessID;
+
+    const cache = buildPath(tempDir, text("sparkles-plan-clock-", thisProcessID), "sparkles");
+    scope (exit)
+        if (exists(cache.dirName))
+            rmdirRecurse(cache.dirName);
+    if (exists(cache.dirName))
+        rmdirRecurse(cache.dirName);
+    const clock = planClock(cache);
+    assert(clock.known && clock.nowNs > 0);
+    assert(exists(buildPath(cache, "plans", "clock-probe")));
 }
 
 // Takes the plan kept in `file` for `request` into `plan` when nothing it

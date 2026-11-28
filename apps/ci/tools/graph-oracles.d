@@ -1989,6 +1989,19 @@ Verdict[] oracleBgp2()
         : !again.planReused ? "the second request planned again" : differs(fresh, again),
         "the second request took the kept plan, equal to the fresh one");
 
+    // A cache directory that does not exist yet: the first run makes it and
+    // keeps its plan, so the second does not plan again.
+    {
+        const absent = buildPath(freshCache("bgp2-absent"), "sparkles");
+        auto first = run(pkg.name, absent, o);
+        auto second = run(pkg.name, absent, o);
+        vs ~= Verdict("step 1, a fresh cache", failed(first, "planning") ? failed(first, "planning")
+            : failed(second, "the second request") ? failed(second, "the second request")
+            : first.planReused ? "the first request on a missing cache found a kept plan"
+            : !second.planReused ? "the request after the first on a fresh cache planned again"
+            : differs(first, second), "the first run on a missing cache kept its plan, and the second took it");
+    }
+
     pkg.put("src/sparkles/zz_op2/m.d", "module sparkles.zz_op2.m;\n\nunittest\n{\n    assert(true);\n}\n");
     auto edited = run(pkg.name, cache, o);
     auto editedAgain = run(pkg.name, cache, o);
