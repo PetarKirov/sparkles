@@ -155,6 +155,28 @@ ScopeState scopeState(string value) @safe pure nothrow @nogc
     assert(scopeState("sparkles-ci-42-1a2b+adopted") == ScopeState.adopted);
 }
 
+/// A cgroup's `memory.max` as every size `ci` shows is written (`writeBytes`:
+/// `51.5GiB`); what is not a byte count, as it is.
+string limitText(string memoryMax) @safe pure
+{
+    import std.conv : to;
+    import sparkles.base.text.writers : formatted, writeBytes;
+
+    try
+        return formatted!writeBytes(memoryMax.to!ulong).toString;
+    catch (Exception)
+        return memoryMax;
+}
+
+///
+@("run_scope.limitText")
+@safe pure unittest
+{
+    assert(limitText("55253995520") == "51.5GiB");
+    assert(limitText("536870912") == "512.0MiB");
+    assert(limitText("max") == "max");
+}
+
 version (linux):
 
 /**
@@ -264,7 +286,7 @@ string adoptScope() @system
     const children = control("cgroup.subtree_control").split;
     const accounted = children.canFind("memory") && children.canFind("pids");
     actionsAccounted = accounted;
-    return text("contained by ", name, limit.length && limit != "max" ? ", MemoryMax " ~ limit ~ " bytes"
+    return text("contained by ", name, limit.length && limit != "max" ? ", MemoryMax " ~ limitText(limit)
         : ", with no memory limit enforced", accounted ? ", each action accounted"
         : ", actions not accounted (its children have: " ~ (children.length ? children.join(" ") : "nothing") ~ ")");
 }

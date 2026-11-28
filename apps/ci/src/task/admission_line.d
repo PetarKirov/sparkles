@@ -35,6 +35,19 @@ struct AdmissionView
     const(char)[] head;        /// the first ready task that did not start, by name; empty: none
     ulong memoryFree = unknown; /// the memory available to the run
     ulong diskFree = unknown;   /// free on the store's file system
+    /// What the memory budget may grow to, when it follows the memory
+    /// available (CIC23); 0, or the budget itself, shows none.
+    ulong memoryCap;
+
+    /// The view of `state`, the waiting task named `head`: the budget's cap
+    /// taken from the state when the executor reports one.
+    static AdmissionView of(const AdmissionState state, const(char)[] head) @safe pure nothrow @nogc
+    {
+        auto v = AdmissionView(state, head);
+        static if (__traits(hasMember, AdmissionState, "memoryCap"))
+            v.memoryCap = state.memoryCap;
+        return v;
+    }
 }
 
 /// The free memory and disk the line shows, read at most once a `period`
@@ -142,9 +155,9 @@ void writeAdmissionLine(W)(ref W w, const ref AdmissionView v, size_t width)
         ~ " · 8 running, 5 ready · waits on a claim above the memory budget");
     checkWriter!((ref b) => writeAdmissionLine(b, v, 100))(
         "tokens 12/32 · threads 20/64 · RAM 14.0GiB/49.0GiB · disk 210.0GiB free · waits on alone");
-    checkWriter!((ref b) => writeAdmissionLine(b, v, 60))("12/32 tok · 20/64 thr · 14.0/49.0GiB · wait: alone");
-    checkWriter!((ref b) => writeAdmissionLine(b, v, 40))("12/32 tok · 14.0/49.0GiB · wait: alone");
-    checkWriter!((ref b) => writeAdmissionLine(b, v, 20))("12/32 tok · 14.0/49…");
+    checkWriter!((ref b) => writeAdmissionLine(b, v, 60))("12/32 tok · 20/64 thr · 14.0GiB/49.0GiB · wait: alone");
+    checkWriter!((ref b) => writeAdmissionLine(b, v, 42))("12/32 tok · 14.0GiB/49.0GiB · wait: alone");
+    checkWriter!((ref b) => writeAdmissionLine(b, v, 20))("12/32 tok · 14.0GiB…");
 }
 
 /// Without budgets or a waiting task the line says only what it knows.
@@ -160,6 +173,31 @@ void writeAdmissionLine(W)(ref W w, const ref AdmissionView v, size_t width)
     // A reading of zero shows: a full disk is news.
     const empty = AdmissionView(AdmissionState(ready: 0, running: 3, tokensUsed: 3, capacity: 8), null, 0, 0);
     checkWriter!((ref b) => writeAdmissionLine(b, empty, 100))("tokens 3/8 · RAM 0B free · disk 0B free · 3 running, 0 ready");
+}
+
+/// A budget that follows the memory available shows its cap beside it, only
+/// when the two differ.
+@("task.admission_line.writeAdmissionLine.cap")
+@safe pure nothrow @nogc unittest
+{
+    import sparkles.base.buffer : checkWriter;
+
+    enum ulong gib = 1UL << 30;
+    auto v = AdmissionView(AdmissionState(ready: 0, running: 2, tokensUsed: 2, capacity: 8, memoryUsed: 8 * gib,
+        memoryBudget: 9 * gib + 2 * gib / 5));
+    v.memoryCap = 23 * gib + gib / 10;
+    checkWriter!((ref b) => writeAdmissionLine(b, v, 200))(
+        "tokens 2/8 · RAM 8.0GiB/9.4GiB (cap 23.1GiB) held · 2 running, 0 ready");
+    // Narrower, the cap stays while the counts go, then in the short form; a
+    // small charge keeps its own unit.
+    checkWriter!((ref b) => writeAdmissionLine(b, v, 50))("tokens 2/8 · RAM 8.0GiB/9.4GiB (cap 23.1GiB)");
+    checkWriter!((ref b) => writeAdmissionLine(b, v, 40))("2/8 tok · 8.0GiB/9.4GiB cap 23.1GiB");
+    auto small = v;
+    small.state.memoryUsed = 32UL << 20;
+    small.memoryCap = 0;
+    checkWriter!((ref b) => writeAdmissionLine(b, small, 30))("2/8 tok · 32.0MiB/9.4GiB");
+    v.memoryCap = v.state.memoryBudget;
+    checkWriter!((ref b) => writeAdmissionLine(b, v, 200))("tokens 2/8 · RAM 8.0GiB/9.4GiB held · 2 running, 0 ready");
 }
 
 /// A wide task name takes two cells a character, and a cut never splits one.
@@ -232,13 +270,30 @@ void writeForm(W)(ref W w, const ref AdmissionView v, size_t form)
     {
         sep();
         if (terse)
-            writeGibPair(w, s.memoryUsed, s.memoryBudget);
+        {
+            writeBytes(w, s.memoryUsed);
+            put(w, '/');
+            writeBytes(w, s.memoryBudget);
+            if (form == 3 && v.memoryCap && v.memoryCap != s.memoryBudget)
+            {
+                put(w, " cap ");
+                writeBytes(w, v.memoryCap);
+            }
+        }
         else
         {
             put(w, "RAM ");
             writeBytes(w, s.memoryUsed);
             put(w, '/');
             writeBytes(w, s.memoryBudget);
+            // A budget that follows the memory available shows what it may
+            // grow to, when that differs.
+            if (v.memoryCap && v.memoryCap != s.memoryBudget)
+            {
+                put(w, " (cap ");
+                writeBytes(w, v.memoryCap);
+                put(w, ')');
+            }
             if (form <= 1)
             {
                 put(w, " held");
@@ -292,20 +347,6 @@ void writeForm(W)(ref W w, const ref AdmissionView v, size_t form)
             }
         }
     }
-}
-
-// `used/of` in GiB with one decimal each, the unit once: `14.2/49.5GiB`.
-void writeGibPair(W)(ref W w, ulong used, ulong of)
-{
-    import std.range.primitives : put;
-    import sparkles.base.text.writers : writeFixedPoint;
-
-    enum ulong gib = 1UL << 30;
-    static ulong tenths(ulong b) => (b / gib) * 10 + ((b % gib) * 10 + gib / 2) / gib;
-    writeFixedPoint(w, tenths(used), 1);
-    put(w, '/');
-    writeFixedPoint(w, tenths(of), 1);
-    put(w, "GiB");
 }
 
 // The terminal cells `s` takes: a wide character two, a combining mark none.

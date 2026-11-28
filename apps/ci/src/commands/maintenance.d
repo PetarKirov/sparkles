@@ -22,6 +22,7 @@ import std.path : baseName, buildPath;
 import std.process : environment, execute;
 import std.stdio : writeln;
 import std.string : lineSplitter, strip;
+import sparkles.base.text.writers : formatted, writeBytes;
 
 /// Seed DUB's source cache from the Nix bundle, for the commands that run dub.
 void seedDubHome()
@@ -437,7 +438,7 @@ RunExpected!void runGcR2Command(int keepCommits, int graceDays, bool dryRun)
     import r2_gc : Bucket, deleteObject, getObject, keptRoots, listAll, markLive, plan,
         storeHash, youngNarinfos;
 
-    static string gib(ulong bytes) => format("%.2f GiB", bytes / 1024.0 / 1024 / 1024);
+    static string gib(ulong bytes) => formatted!writeBytes(bytes).toString;
 
     const bucket = Bucket.fromEnvironment();
     if (bucket.hasError)

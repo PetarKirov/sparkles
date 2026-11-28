@@ -40,6 +40,7 @@ import std.array : join, replace;
 import std.conv : text;
 import std.sumtype : match;
 
+import sparkles.base.text.writers : formatted, writeBytes;
 import sparkles.build_graph.actions : Action, ActionGraph, ActionKind;
 import sparkles.build_primitives.task.action : EnvEntry, InProcessAction, InertAction, ProcessAction,
     TaskAction;
@@ -3496,13 +3497,17 @@ int storeOperation(W)(string cache, string op, ref W writer)
             const entries = store.entries;
             foreach (ref e; entries)
                 bytes += e.bytes;
-            line(text(entries.length, " results, ", bytes, " bytes; records ", store.recordBytes, " bytes"));
+            // The exact count first (`resultBytesOf` reads it), then as every
+            // size `ci` shows is written.
+            const records = store.recordBytes; // a walk: read once
+            line(text(entries.length, " results, ", bytes, " bytes (", formatted!writeBytes(bytes), "); records ",
+                records, " bytes (", formatted!writeBytes(records), ")"));
             // BGS10: every layout, this one among them; `size` stays cheap.
             // Its own holder file aside: whether another process uses each.
             bool others(string h) => h != self && holderRuns(h);
             if (name == "stats")
                 foreach (ref l; layouts(build.value, &others, sizes: true))
-                    line(text("layout ", l.name, ": ", l.bytes, " bytes, last used ",
+                    line(text("layout ", l.name, ": ", formatted!writeBytes(l.bytes), ", last used ",
                         l.lastUsedNs ? usedAt(l.lastUsedNs) : "unknown",
                         l.version_ == layoutVersion ? ", this one's" : "", l.live ? ", in use" : ""));
             return 0;
@@ -3557,7 +3562,8 @@ int storeOperation(W)(string cache, string op, ref W writer)
             // `reclaim` frees the evicted results' bytes before it returns.
             const r = store.evict(bound, 1UL << 30, &alive, name == "reclaim");
             line(text(r.evicted.length, " evicted, ", r.leased.length, " held by leases, ", r.recordsDropped,
-                " records dropped; ", r.resultBytes, " result bytes, ", r.recordBytes, " record bytes"));
+                " records dropped; ", formatted!writeBytes(r.resultBytes), " of results, ", formatted!writeBytes(r.recordBytes),
+                " of records"));
             return 0;
         case "remove-key", "remove-task", "remove-package", "remove-toolchain":
             bool which(ref const ResultRecord r)

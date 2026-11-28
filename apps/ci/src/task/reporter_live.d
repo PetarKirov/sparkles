@@ -258,7 +258,7 @@ private:
     {
         import sparkles.base.buffer : Buffer;
 
-        auto v = AdmissionView(admission, admission.head.valid ? taskName(*graph, admission.head) : null);
+        auto v = AdmissionView.of(admission, admission.head.valid ? taskName(*graph, admission.head) : null);
         options.hostFree.fill(v, now);
         Buffer!(char, 512) b;
         writeAdmissionLine(b, v, width > 0 ? cast(size_t) width : 0);

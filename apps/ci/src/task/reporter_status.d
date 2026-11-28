@@ -191,7 +191,7 @@ private:
             return;
         admissionSaid = at;
         admissionSaidOnce = true;
-        auto v = AdmissionView(s, s.head.valid ? taskName(*graph, s.head) : null);
+        auto v = AdmissionView.of(s, s.head.valid ? taskName(*graph, s.head) : null);
         options.hostFree.fill(v, at);
         // The columns the line has: past the verb and its gutter, or boxed,
         // the cell its row spans.

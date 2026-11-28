@@ -167,6 +167,9 @@ struct RunSummary
     uint threadBudget;                       ///
     uint threadsPeak;                        ///
     ulong memoryBudget;                      ///
+    /// What the budget may grow to, when it follows the memory available
+    /// (CIC23); 0 when the executor reports none.
+    ulong memoryCap;
     /// The most memory the running tasks were charged at an admission pass
     /// (TDM18: each its prediction, or its sampled peak when larger).
     ulong memoryChargedPeak;
@@ -378,6 +381,8 @@ private:
         gathered.capacity = s.capacity;
         gathered.threadBudget = s.threadBudget;
         gathered.memoryBudget = s.memoryBudget;
+        static if (__traits(hasMember, AdmissionState, "memoryCap"))
+            gathered.memoryCap = s.memoryCap;
         if (s.tokensUsed > gathered.tokensPeak)
             gathered.tokensPeak = s.tokensUsed;
         if (s.threadsUsed > gathered.threadsPeak)
@@ -593,6 +598,7 @@ string summaryJson(const ref RunSummary s) @safe
     // A peak not measured is null, not zero.
     j["memory"] = JSONValue(["budget": JSONValue(s.memoryBudget), "chargedPeak": JSONValue(s.memoryChargedPeak),
         "measuredPeak": s.memoryMeasuredPeak ? JSONValue(s.memoryMeasuredPeak) : JSONValue(null)]);
+    j["memory"]["cap"] = s.memoryCap ? JSONValue(s.memoryCap) : JSONValue(null);
     JSONValue[] disks;
     foreach (d; s.disks)
         disks ~= JSONValue(["name": JSONValue(d.name), "size": JSONValue(d.size),
@@ -1155,6 +1161,12 @@ void writeMemory(W)(ref W w, const ref RunSummary s)
         writeBytes(w, s.memoryBudget);
     else
         put(w, "none");
+    if (s.memoryCap && s.memoryCap != s.memoryBudget)
+    {
+        put(w, " (cap ");
+        writeBytes(w, s.memoryCap);
+        put(w, ')');
+    }
 }
 
 ///
@@ -1172,6 +1184,10 @@ void writeMemory(W)(ref W w, const ref RunSummary s)
     s.memoryMeasuredPeak = 0;
     s.memoryBudget = 0;
     checkWriter!((ref b) => writeMemory(b, s))("scope peak not measured · tasks charged 30.0GiB at most · budget none");
+    s.memoryBudget = 9 * gib;
+    s.memoryCap = 23 * gib;
+    checkWriter!((ref b) => writeMemory(b, s))(
+        "scope peak not measured · tasks charged 30.0GiB at most · budget 9.0GiB (cap 23.0GiB)");
 }
 
 /**
