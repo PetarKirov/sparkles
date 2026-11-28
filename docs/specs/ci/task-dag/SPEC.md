@@ -811,10 +811,10 @@ bound, which its next run is predicted at but which sets it no limit below
 the ceiling, and another such kill raises it again. A test leg's workers are not covered: the leg ends
 as an ordinary failure. One with no record takes its kind's default: 1.5 GiB
 for a test root's compile, 2 GiB for another compile, 256 MiB for a link,
-4 GiB for a test leg, 512 MiB for the rest. Until it reports a resident set past its warm-up (task-DAG TDM18), an action with no
+4 GiB for a test leg, 512 MiB for the rest. While it runs (task-DAG TDM18), an action with no
 record, or with only an `oom` kill's, is charged more: a test root's compile 4 GiB, above the 90th percentile, and a link
-512 MiB, about the largest (task-DAG TDM18), so the prediction speeds the
-admission that follows a sample, not a cold burst of them. For a test root's compile and a link the default is
+512 MiB, about the largest (task-DAG TDM18), so a cold burst of them
+does not fill the budget on the low default, nor refill it as their first samples arrive. For a test root's compile and a link the default is
 about the 75th percentile of what the kind measures, not its largest; for
 another compile it is above the largest (1.9 GiB): the few larger actions are
 caught by the running nodes' reported resident sets, which stop further

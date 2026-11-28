@@ -353,19 +353,16 @@ hold. A claim above the budget runs alone: it starts only on an idle
 executor, and nothing else starts while it runs, a claim of zero included.
 With nothing running, the first ready node is admitted whatever its memory,
 subject to the gate (TDM19), so a wrong prediction costs time and never stalls
-the run. A running node holds the larger
-of its prediction and the largest resident set it has reported (`TaskUsage`),
-at most the budget, so a node that outgrows its prediction keeps later ones
-waiting rather than sharing memory it already uses. Until a node first reports a
-resident set it is charged the larger of its prediction and its
-`unsampledBytes`, a conservative charge its planner gives a node on a
-kind's default, until it reports one after ten seconds of running
-(`ExecutorOptions.unsampledHold`): a compile grows over seconds and its first
-samples say little of its peak. That report brings the charge to the larger of
-its prediction and the largest resident set it has reported, a claim above
-the budget only by its conservative charge stops running alone, and a
-report of no resident set counts for nothing. So a burst of nodes on low defaults does not
-start together before any of them is measured. Without a budget the
+the run. A running node holds the larger of its charge at its start and the
+largest resident set it has reported (`TaskUsage`), at most the budget, so a
+node that outgrows its prediction keeps later ones waiting rather than sharing
+memory it already uses. A node's charge at its start is the larger of its
+prediction and its `coldBytes`, a conservative charge its planner gives a
+node on a kind's default, and it holds that charge while it runs, whatever it
+reports below it: a compile grows for most of its life, and an early sample
+says little of its peak. So a burst of nodes on low defaults does not start
+together, nor fill the budget again once each reports its first resident set.
+A report of no resident set counts for nothing. Without a budget the
 dimension is off. The predictions are the planner's: `ci` records each action's measured peak and
 predicts from it ([CIC23](../../ci/task-dag/SPEC.md#_5-8-commit-checks)).
 
