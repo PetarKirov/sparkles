@@ -34,11 +34,12 @@ one on every run.
 
 This package models every unit of work as a task node in a directed acyclic
 graph whose edges carry conditions. A single executor fiber owns all graph
-state: it admits ready tasks in a fixed presentation order against a weighted
-capacity, resolves edges as prerequisites finish, and publishes typed events.
+state: it admits ready tasks by their longest chain to the end of the graph
+against a weighted capacity and a memory budget, resolves edges as prerequisites finish, and publishes typed events.
 Task actions run on any scheduler worker and report back over bounded
-cross-worker channels. Because decisions are made by one owner, in presentation
-order, outcomes and the primary failure do not depend on completion order.
+cross-worker channels. Because decisions are made by one owner, and outcomes and the
+primary failure are decided by presentation order, neither depends on
+completion order.
 
 The task DAG does not know any particular command. Commands, their graphs, and
 the CLI belong to the consumer; the reference consumer is `apps/ci`, specified
@@ -286,6 +287,7 @@ struct ResourceClaim
     uint jobsWeight;   // >= 1 for runnable work
     ulong memoryBytes; // the predicted peak: the second dimension under a memory budget (TDM18)
     string[] exclusiveKeys;
+    Duration predictedDuration; // what the node's chain is measured in (TDM8)
 }
 ```
 
@@ -297,12 +299,26 @@ larger than total capacity, or than the budget, is clamped to it, so it runs
 alone rather than deadlocking. A node whose fiber cannot be spawned
 fails at once as `Failed(spawnFailed)`, releasing what it claimed (T12).
 
-**TDM8: Admission order.** Ready nodes **must** be admitted in presentation order.
-A node that waits only for an exclusive key or a conflicting writer does not
-hold back later nodes. A
-node that waits for capacity, tokens or memory, stops admission of every later
-node until it starts. There is no backfilling past it, so a stream of light nodes cannot
-starve a heavy one.
+**TDM8: Admission order.** Ready nodes **must** be considered in admission
+order: by the longest chain of predicted durations from the node to the end of
+the graph, its own included, longest first, then in presentation order. The
+chain follows every edge but a fallback's (`onFailure`), which a run that goes
+well never takes. A node with no prediction (`predictedDuration`) counts as
+one second, so a graph without predictions is ordered by depth. A node that
+does not fit the tokens or the memory left **must not** hold back a later node
+that fits: that one starts past it (backfilling). A node is aged once the
+starvation bound, 30 seconds unless the run sets another, has passed since a
+later node first started past it. Each admission pass considers the aged nodes
+first, in admission order, skipping one that waits for a key or a conflicting
+writer. The first that does not fit is reserved: until twice the bound has
+passed, another node starts only if it fits, shares no key or file with it, and
+is predicted to end before the reserved one could start, were the running nodes to end as predicted (a node
+without a prediction counting a second); after it, no other node starts while
+it does not fit. So a heavy node waits at most twice the bound and then until
+enough running nodes end, however many light ones keep arriving. The longest chain is a
+heuristic under the tokens and the memory, not an optimum. A node that
+waits only for an exclusive key or a conflicting writer holds back nothing
+([decision T17](./decisions.md#t17-admission-by-the-longest-chain-with-bounded-backfilling)).
 
 **TDM9: Default weights.** Default weights are declared by work kind. A planner
 **may** override them for documented packages:
@@ -324,12 +340,16 @@ thread count from its claim, so task-level parallelism does not multiply into
 unbounded threads. A single LDC compile is single-threaded and needs no cap.
 
 **TDM18: Admission by memory.** When the run has a memory budget, a node
-**must** start only when the `memoryBytes` of the running nodes and its own
-fit it. A claim above the budget runs alone: it starts only on an idle
+**must** start only when its `memoryBytes` fits beside what the running nodes
+hold. A claim above the budget runs alone: it starts only on an idle
 executor, and nothing else starts while it runs, a claim of zero included.
-With nothing running, the first ready node is always admitted, so a wrong
-prediction costs time and never stalls the run. Without a budget the dimension is off. The
-predictions are the planner's: `ci` records each action's measured peak and
+With nothing running, the first ready node is admitted whatever its memory,
+subject to the gate (TDM19), so a wrong prediction costs time and never stalls
+the run. A running node holds the larger
+of its prediction and the largest resident set it has reported (`TaskUsage`),
+at most the budget, so a node that outgrows its prediction keeps later ones
+waiting rather than sharing memory it already uses. Without a budget the
+dimension is off. The predictions are the planner's: `ci` records each action's measured peak and
 predicts from it ([CIC23](../../ci/task-dag/SPEC.md#_5-8-commit-checks)).
 
 **TDM19: The admission gate.** A run **may** have a gate the executor asks

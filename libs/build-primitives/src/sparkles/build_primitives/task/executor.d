@@ -20,14 +20,18 @@ $(LIST
         producer; it never closes it.
 )
 
-Admission ([SPEC TDM8]): ready tasks are considered in presentation
-order — the graph's index order, by `PresentationKey` then `TaskId`. A task
-starts when its exclusive keys are free, no task whose file claims conflict
-with its own runs (TDM15), and its weight, clamped to the capacity, fits. A
-ready task that waits for $(I capacity) stops admission of every later task
-until it starts — no backfilling past it — so a heavy task cannot be starved
-by a stream of light ones. A task that waits only for a key or a conflict
-does not hold back the rest. A task whose fiber cannot be spawned (the fiber
+Admission ([SPEC TDM8]): ready tasks are considered in admission order
+($(LREF admissionOrder)): the longest chain of predicted durations to the
+end of the graph first, then presentation order. A task starts when its
+exclusive keys are free, no task whose file claims conflict with its own runs
+(TDM15), its weight, clamped to the capacity, fits, and so does its memory
+(TDM18). A later task that fits starts past one that does not — backfilling —
+until `starvationBound` has passed since a later task first started past it.
+From then on it is considered first and reserved: only a task predicted to
+end before it could start, sharing no key or file with it, starts beside it,
+and after twice the bound none does, so a heavy task waits a bounded time,
+however many light ones keep arriving. A task that waits only for a key or a
+conflict never holds back the rest. A task whose fiber cannot be spawned (the fiber
 slab is full) fails at once as `Failed(spawnFailed, ENOBUFS)`.
 
 Freshness (TDM16): a driver with `freshness` says, before a task runs,
@@ -161,6 +165,11 @@ struct ExecutorOptions
     /// TDM19: how long a bounded hold keeps a ready node waiting, since it
     /// began or a node last finished, before one more is admitted.
     Duration holdBound = 30.seconds;
+    /// TDM8: how long after a later node first started past it a ready node
+    /// that does not fit is reserved: considered first, with only nodes
+    /// predicted to end before it could start beside it; past twice this,
+    /// none.
+    Duration starvationBound = 30.seconds;
 }
 
 /// What a run produced.
@@ -194,6 +203,55 @@ if (isFiberExecutor!X && isActionDriver!(D, X) && isEventSink!(S, X))
 }
 
 /**
+The order in which admission considers ready nodes (TDM8): by the longest
+chain of predicted durations from the node to the end of the graph, its own
+included, longest first, then by presentation order. The chain follows every
+edge but a fallback's (`onFailure`), which a run that goes well never takes;
+a node with no `predictedDuration` counts as one second, so a graph without
+predictions is ordered by depth.
+*/
+uint[] admissionOrder(const ref TaskGraph graph) @safe pure nothrow
+{
+    import std.algorithm.sorting : sort;
+
+    const n = graph.nodes.length;
+    auto chain = new ulong[n];
+    foreach_reverse (t; graph.topologicalOrder)
+    {
+        const own = graph[t].resources.predictedDuration;
+        const cost = own > Duration.zero ? cast(ulong) own.total!"hnsecs" : 10_000_000;
+        ulong longest;
+        foreach (e; graph.outgoing(t))
+            if (e.condition != EdgeCondition.onFailure && chain[e.dependent.value] > longest)
+                longest = chain[e.dependent.value];
+        chain[t.value] = cost + longest;
+    }
+    auto order = new uint[n];
+    foreach (i; 0 .. n)
+        order[i] = cast(uint) i;
+    order.sort!((a, b) => chain[a] > chain[b] || chain[a] == chain[b] && a < b);
+    return order;
+}
+
+///
+@("build_primitives.task.executor.admissionOrder.longestChainFirst")
+@safe pure nothrow unittest
+{
+    import core.time : seconds;
+    import sparkles.build_primitives.task.testing : graphOf, tedge, tnode;
+
+    // `a` → `b` is 1 + 1 = 2 s; `c` alone is 5 s; `d` and `e` 1 s each,
+    // ties in presentation order; `f`'s fallback edge to `d` does not count.
+    auto nodes = [tnode("a"), tnode("b"), tnode("c"), tnode("d"), tnode("e"), tnode("f")];
+    nodes[2].resources.predictedDuration = 5.seconds;
+    const g = graphOf(nodes, [tedge("a", "b"), tedge("f", "d", EdgeCondition.onFailure)]);
+    string[] names;
+    foreach (i; admissionOrder(g))
+        names ~= g.nodes[i].id.text;
+    assert(names == ["c", "a", "b", "d", "e", "f"]);
+}
+
+/**
 The executor's state for one run: address-pinned, so it can hand its own
 methods to task fibers as delegates. $(LREF runGraph) is the usual entry;
 hold an instance to call $(LREF cancel) from another fiber (a signal
@@ -224,6 +282,10 @@ struct TaskExecutor(X, C, D, S)
         started = new MonoTime[n];
         conflictHeld = new uint[n];
         ran = new bool[n];
+        bypassedSince = new MonoTime[n];
+        bypassed = new bool[n];
+        memoryHeld = new ulong[n];
+        order = admissionOrder(*graph);
     }
 
     /**
@@ -247,7 +309,6 @@ struct TaskExecutor(X, C, D, S)
     {
         emit(TaskEventPayload(GraphPlanned(graph.nodes.length, graph.edges.length, options.capacity)));
         free = options.capacity;
-        freeMemory = options.memoryBudget;
         lastFinish = clock.now();
 
         auto scoped = withScope!((ref sc) {
@@ -274,10 +335,16 @@ struct TaskExecutor(X, C, D, S)
                 {
                     // Under cancellation `admit` cancels the ready tasks it
                     // turns away, after `resolve` passed their dependents:
-                    // decide those before the run ends. Another pass cancels
-                    // nothing more; it can only start cleanup.
-                    resolve();
-                    admit((TaskIndex t) { spawnTask(sc, t); });
+                    // decide those before the run ends, pass after pass
+                    // until one decides nothing more and starts nothing.
+                    size_t before;
+                    do
+                    {
+                        before = progress();
+                        resolve();
+                        admit((TaskIndex t) { spawnTask(sc, t); });
+                    }
+                    while (running == 0 && progress() != before);
                     if (running == 0)
                         break;
                 }
@@ -379,7 +446,14 @@ private:
     uint[] conflictHeld;   // per task: how many running tasks conflict with it
     bool[] ran;            // per task: its action ran (it was not fresh)
     uint free;
-    ulong freeMemory;   // TDM18: the budget less the running nodes' memory
+    // TDM18: what the running nodes hold of the budget, each the larger of
+    // its prediction and the resident set it last reported, clamped to it.
+    ulong memoryInUse;
+    ulong[] memoryHeld; // per task, while it runs
+    uint[] order;       // TDM8: the indices in admission order
+    MonoTime[] bypassedSince; // TDM8: when a ready task was first passed over
+    bool[] bypassed;          // ditto: whether it was
+    uint[] passedOver;        // TDM8: this pass's tasks that did not fit
     bool holding;       // TDM19: the gate holds a ready node back
     bool runOver;       // the gate's timer stops
     bool aloneRunning;  // TDM18: a claim above the budget runs, so nothing else starts
@@ -525,6 +599,67 @@ private:
         }
     }
 
+    // TDM18: whether `memory` fits beside `inUse`; a budget the running
+    // tasks' resident sets overdraw fits nothing, a zero claim included.
+    bool memoryFits(ulong memory, ulong inUse) const @safe pure nothrow @nogc
+        => !options.memoryBudget || inUse <= options.memoryBudget && memory <= options.memoryBudget - inUse;
+
+    // A task's predicted duration, a second without a prediction (TDM8).
+    static Duration predictedCost(const ref TaskNode node) @safe pure nothrow @nogc
+    {
+        import core.time : seconds;
+
+        return node.resources.predictedDuration > Duration.zero ? node.resources.predictedDuration : 1.seconds;
+    }
+
+    // TDM8: when the reserved task `r` could start, were the running tasks to
+    // end as predicted: each at its start plus its prediction, or now if that
+    // has passed.
+    MonoTime reservedStart(uint r, MonoTime now)
+    {
+        import std.algorithm.sorting : sort;
+
+        static struct End { MonoTime at; uint task; }
+        End[] ends;
+        foreach (j, s; state)
+            if (s == TaskState.running)
+            {
+                const at = started[j] + predictedCost((*graph)[TaskIndex(cast(uint) j)]);
+                ends ~= End(at > now ? at : now, cast(uint) j);
+            }
+        ends.sort!((a, b) => a.at < b.at);
+        const claim = (*graph)[TaskIndex(r)].resources;
+        const weight = claim.admittedWeight(options.capacity);
+        const memory = memoryOf(claim);
+        // A claim above the budget starts only on an idle executor, and
+        // nothing starts beside one (TDM18).
+        const alone = options.memoryBudget && claim.memoryBytes > options.memoryBudget;
+        bool aloneLeft = aloneRunning;
+        ulong tokens = free, inUse = memoryInUse;
+        foreach (k, e; ends)
+        {
+            const ended = (*graph)[TaskIndex(e.task)].resources;
+            tokens += ended.admittedWeight(options.capacity);
+            inUse -= memoryHeld[e.task] < inUse ? memoryHeld[e.task] : inUse;
+            if (options.memoryBudget && ended.memoryBytes > options.memoryBudget)
+                aloneLeft = false;
+            const idle = k + 1 == ends.length;
+            if (idle || !alone && !aloneLeft && weight <= tokens && memoryFits(memory, inUse))
+                return e.at;
+        }
+        return now;
+    }
+
+    // How far the tasks have progressed, each state counting more than the
+    // one before it: an idle pass that changes nothing leaves it as it was.
+    size_t progress() const @safe pure nothrow @nogc
+    {
+        size_t n;
+        foreach (s; state)
+            n += s;
+        return n;
+    }
+
     // TDM18: what a claim takes from the memory budget: clamped to it, so a
     // claim above the budget runs alone; nothing without a budget.
     ulong memoryOf(const ref ResourceClaim claim) const @safe pure nothrow @nogc
@@ -571,7 +706,9 @@ private:
     AdmissionGate gate;
     bool gateAsked;
 
-    // Starts ready tasks in index (presentation) order.
+    // Starts ready tasks in admission order (TDM8): by the longest chain
+    // to the end of the graph, then presentation order, backfilling past a
+    // task that does not fit until it has been passed over for the bound.
     void admit(scope void delegate(TaskIndex) spawn)
     {
         gateAsked = false;
@@ -585,93 +722,191 @@ private:
             if (gate.kind == AdmissionGate.Kind.cancel)
                 gateCancel(gate.message);
         }
-        foreach (i; 0 .. cast(uint) state.length)
+        // TDM8: the tasks passed over for the bound are considered first, in
+        // order. The first of them that does not fit is reserved: until twice
+        // the bound, a later task starts only if it is predicted to end
+        // before the reserved one could start, as the running tasks are
+        // predicted to end; after it, nothing else starts. A gate that
+        // cancels the run turns them away like any other, below.
+        const now = clock.now();
+        bool reserving;
+        uint reserved;
+        MonoTime shadow;
+        // Those past twice the bound first, then the rest.
+        foreach (pass; 0 .. 2)
+            foreach (i; order)
+            {
+                const strict = pass == 0;
+                if (cancelling || reserving)
+                    break;
+                if (state[i] != TaskState.ready || !bypassed[i] || keyBusy(TaskIndex(i)))
+                    continue;
+                const aged = now - bypassedSince[i];
+                if (strict ? aged < 2 * options.starvationBound : aged < options.starvationBound)
+                    continue;
+                const step = consider(i, spawn);
+                if (step == Step.stop || step == Step.waits && strict)
+                    return;
+                if (step == Step.waits)
+                {
+                    reserving = true;
+                    reserved = i;
+                    shadow = reservedStart(i, now);
+                }
+            }
+        passedOver.length = 0;
+        foreach (i; order)
         {
             if (state[i] != TaskState.ready)
                 continue;
-            const t = TaskIndex(i);
-            if (cancelling && !isCleanup(t))
-            {
-                finish(t, TaskOutcome(Cancelled(CancelReason.notAdmitted)));
+            // A backfill ends before the reserved task could start, and never
+            // takes a key or a file it needs.
+            if (reserving && (now + predictedCost((*graph)[TaskIndex(i)]) > shadow || contends(i, reserved)))
                 continue;
-            }
-            const claim = (*graph)[t].resources;
-            bool keyBusy = conflictHeld[i] > 0;
-            foreach (key; claim.exclusiveKeys)
-                if (key in heldKeys)
-                    keyBusy = true;
-            if (keyBusy)
-                continue;
-            const weight = claim.admittedWeight(options.capacity);
-            if (weight > free)
-                break; // no backfilling past a task waiting for capacity
-            // TDM18: with nothing running, the first ready node starts, so a
-            // prediction above the budget runs alone and never stalls the run;
-            // while it runs, nothing else starts, a zero claim included.
-            const memory = memoryOf(claim);
-            const alone = options.memoryBudget && claim.memoryBytes > options.memoryBudget;
-            if (running > 0 && (memory > freeMemory || alone || aloneRunning))
-                break;
-            if (options.gate !is null && !cancelling)
+            final switch (consider(i, spawn))
             {
-                if (!gateAsked)
-                {
-                    gate = options.gate();
-                    gateAsked = true;
-                }
-                final switch (gate.kind)
-                {
-                case AdmissionGate.Kind.open:
-                    holding = false;
+                case Step.started:
+                    // TDM8: every task that did not fit was passed over.
+                    foreach (p; passedOver)
+                        if (!bypassed[p])
+                        {
+                            bypassed[p] = true;
+                            bypassedSince[p] = now;
+                        }
+                    passedOver.length = 0;
                     break;
-                case AdmissionGate.Kind.cancel:
-                    // The rest of this pass turns every ready node away, as
-                    // any cancellation does, so their dependents are decided;
-                    // a cleanup node still runs, protected, as it would under
-                    // any cancellation.
-                    gateCancel(gate.message);
-                    if (!isCleanup(t))
-                    {
-                        finish(t, TaskOutcome(Cancelled(CancelReason.notAdmitted)));
-                        continue;
-                    }
+                case Step.waits:
+                    passedOver ~= i;
                     break;
-                case AdmissionGate.Kind.holdUnbounded:
-                    if (running > 0)
-                        return hold();
-                    gateCancel(gate.message);
-                    if (!isCleanup(t))
-                    {
-                        finish(t, TaskOutcome(Cancelled(CancelReason.notAdmitted)));
-                        continue;
-                    }
+                case Step.next:
                     break;
-                case AdmissionGate.Kind.holdBounded:
-                    if (running > 0)
-                    {
-                        if (!holding)
-                            return hold();
-                        const since = holdSince > lastFinish ? holdSince : lastFinish;
-                        if (clock.now() - since < options.holdBound)
-                            return;
-                        holdSince = clock.now(); // one more, then hold again
-                    }
-                    break;
-                }
+                case Step.stop:
+                    return;
             }
-            free -= weight;
-            freeMemory -= memory < freeMemory ? memory : freeMemory;
-            aloneRunning |= alone;
-            foreach (key; claim.exclusiveKeys)
-                heldKeys[key] = true;
-            foreach (other; graph.conflicts(t))
-                ++conflictHeld[other.value];
-            state[i] = TaskState.running;
-            ++running;
-            started[i] = clock.now();
-            emit(TaskEventPayload(TaskStarted(t)));
-            spawn(t);
         }
+    }
+
+    enum Step : ubyte
+    {
+        started, /// it started
+        waits,   /// it does not fit the tokens or the memory left
+        next,    /// it was decided, or waits for a key or a conflict
+        stop,    /// the gate stops this pass
+    }
+
+    // Whether tasks `a` and `b` share an exclusive key or their file claims
+    // conflict (TDM7, TDM15).
+    bool contends(uint a, uint b) const
+    {
+        foreach (other; graph.conflicts(TaskIndex(a)))
+            if (other.value == b)
+                return true;
+        foreach (k; (*graph)[TaskIndex(a)].resources.exclusiveKeys)
+            foreach (l; (*graph)[TaskIndex(b)].resources.exclusiveKeys)
+                if (k == l)
+                    return true;
+        return false;
+    }
+
+    bool keyBusy(TaskIndex t)
+    {
+        if (conflictHeld[t.value] > 0)
+            return true;
+        foreach (key; (*graph)[t].resources.exclusiveKeys)
+            if (key in heldKeys)
+                return true;
+        return false;
+    }
+
+    // Admits the ready task `i` if it can start now.
+    Step consider(uint i, scope void delegate(TaskIndex) spawn)
+    {
+        const t = TaskIndex(i);
+        if (cancelling && !isCleanup(t))
+        {
+            finish(t, TaskOutcome(Cancelled(CancelReason.notAdmitted)));
+            return Step.next;
+        }
+        if (keyBusy(t))
+            return Step.next;
+        const claim = (*graph)[t].resources;
+        const weight = claim.admittedWeight(options.capacity);
+        // TDM18: with nothing running, the first ready node starts, so a
+        // prediction above the budget runs alone and never stalls the run;
+        // while it runs, nothing else starts, a zero claim included.
+        const memory = memoryOf(claim);
+        const alone = options.memoryBudget && claim.memoryBytes > options.memoryBudget;
+        // A budget the running nodes' resident sets overdraw fits nothing, a
+        // zero claim included.
+        if (weight > free || running > 0 && (!memoryFits(memory, memoryInUse) || alone || aloneRunning))
+            return Step.waits;
+        if (options.gate !is null && !cancelling)
+        {
+            if (!gateAsked)
+            {
+                gate = options.gate();
+                gateAsked = true;
+            }
+            final switch (gate.kind)
+            {
+            case AdmissionGate.Kind.open:
+                holding = false;
+                break;
+            case AdmissionGate.Kind.cancel:
+                // The rest of this pass turns every ready node away, as
+                // any cancellation does, so their dependents are decided;
+                // a cleanup node still runs, protected, as it would under
+                // any cancellation.
+                gateCancel(gate.message);
+                if (!isCleanup(t))
+                {
+                    finish(t, TaskOutcome(Cancelled(CancelReason.notAdmitted)));
+                    return Step.next;
+                }
+                break;
+            case AdmissionGate.Kind.holdUnbounded:
+                if (running > 0)
+                {
+                    hold();
+                    return Step.stop;
+                }
+                gateCancel(gate.message);
+                if (!isCleanup(t))
+                {
+                    finish(t, TaskOutcome(Cancelled(CancelReason.notAdmitted)));
+                    return Step.next;
+                }
+                break;
+            case AdmissionGate.Kind.holdBounded:
+                if (running > 0)
+                {
+                    if (!holding)
+                    {
+                        hold();
+                        return Step.stop;
+                    }
+                    const since = holdSince > lastFinish ? holdSince : lastFinish;
+                    if (clock.now() - since < options.holdBound)
+                        return Step.stop;
+                    holdSince = clock.now(); // one more, then hold again
+                }
+                break;
+            }
+        }
+        free -= weight;
+        memoryHeld[i] = memory;
+        memoryInUse += memory;
+        aloneRunning |= alone;
+        foreach (key; claim.exclusiveKeys)
+            heldKeys[key] = true;
+        foreach (other; graph.conflicts(t))
+            ++conflictHeld[other.value];
+        state[i] = TaskState.running;
+        ++running;
+        started[i] = clock.now();
+        emit(TaskEventPayload(TaskStarted(t)));
+        spawn(t);
+        return Step.started;
     }
 
     // The body of a task's fiber.
@@ -746,6 +981,13 @@ private:
 
     void onUsage(TaskIndex t, ulong rss, Duration cpu)
     {
+        // TDM18: a node that outgrows its prediction holds what it uses.
+        const used = rss < options.memoryBudget ? rss : options.memoryBudget;
+        if (state[t.value] == TaskState.running && used > memoryHeld[t.value])
+        {
+            memoryInUse += used - memoryHeld[t.value];
+            memoryHeld[t.value] = used;
+        }
         emit(TaskEventPayload(TaskUsage(t, rss, cpu)));
     }
 
@@ -779,9 +1021,8 @@ private:
                 outcome = TaskOutcome(Failed(FailureReason.contract));
             const claim = (*graph)[c.task].resources;
             free += claim.admittedWeight(options.capacity);
-            freeMemory += memoryOf(claim);
-            if (freeMemory > options.memoryBudget)
-                freeMemory = options.memoryBudget;
+            memoryInUse -= memoryHeld[i];
+            memoryHeld[i] = 0;
             if (options.memoryBudget && claim.memoryBytes > options.memoryBudget)
                 aloneRunning = false;
             lastFinish = clock.now();
@@ -905,18 +1146,219 @@ unittest
     assert(serial.startOrder == ["a", "b", "c", "d", "e", "f"]);
 }
 
-@("build_primitives.task.executor.admission.noStarvationOfAHeavyTask")
+/// TDM8: a task that does not fit the tokens left holds nothing back: the
+/// light tasks after it start beside the running one.
+@("build_primitives.task.executor.admission.backfillsPastAWaitingTask")
 @system
 unittest
 {
-    // `a` holds half the capacity; `b` needs all of it; the light tasks
-    // after `b` would fit beside `a` but must not overtake `b`.
+    // `a` holds half the capacity; `b` needs all of it; `c`, `d` and `e`
+    // fit beside `a`, so they start past `b`.
     const g = graphOf([tnode("a", 2), tnode("b", 4), tnode("c"), tnode("d"), tnode("e")], null);
     auto run = runFake(g, ["a": Script(10.msecs), "b": Script(5.msecs), "c": Script(1.msecs),
         "d": Script(1.msecs), "e": Script(1.msecs)], ExecutorOptions(capacity: 4));
-    assert(run.startOrder == ["a", "b", "c", "d", "e"]);
+    assert(run.startOrder == ["a", "c", "d", "e", "b"]);
+    assert(run.startedAt["c"] - MonoTime.zero == 0.msecs && run.startedAt["d"] - MonoTime.zero == 0.msecs);
+    assert(run.startedAt["e"] - MonoTime.zero == 1.msecs);
+    assert(run.startedAt["b"] - MonoTime.zero == 10.msecs, "it starts once the tokens are free");
+}
+
+/// TDM8: backfilling past a task that needs memory the running tasks hold.
+@("build_primitives.task.executor.admission.backfillsPastAWaitForMemory")
+@system
+unittest
+{
+    auto nodes = [tnode("a"), tnode("b"), tnode("c")];
+    nodes[0].resources.memoryBytes = 4;
+    nodes[1].resources.memoryBytes = 8;
+    nodes[2].resources.memoryBytes = 4;
+    const g = graphOf(nodes, null);
+    auto run = runFake(g, ["a": Script(10.msecs), "b": Script(5.msecs), "c": Script(10.msecs)],
+        ExecutorOptions(capacity: 8, memoryBudget: 10));
+    assert(run.startedAt["c"] - MonoTime.zero == 0.msecs, "c fits beside a while b waits");
     assert(run.startedAt["b"] - MonoTime.zero == 10.msecs);
-    assert(run.startedAt["c"] - MonoTime.zero == 15.msecs);
+    assert(peakMemory(g, run) <= 10);
+}
+
+/// TDM8: ready tasks start by the longest chain of predicted durations to
+/// the end of the graph, then in presentation order.
+@("build_primitives.task.executor.admission.criticalPathFirst")
+@system
+unittest
+{
+    // One token: `b` heads the longest chain, so it starts before `a`, which
+    // sorts first; then `c` (two to go) before `a`; then `a` before `d`.
+    const g = graphOf([tnode("a"), tnode("b"), tnode("c"), tnode("d")], [tedge("b", "c"), tedge("c", "d")]);
+    auto scripts = ["a": Script(1.msecs), "b": Script(1.msecs), "c": Script(1.msecs), "d": Script(1.msecs)];
+    assert(runFake(g, scripts, ExecutorOptions(capacity: 1)).startOrder == ["b", "c", "a", "d"]);
+
+    // Predicted durations outweigh the count of nodes: `a`'s 10 s is longer
+    // than `b`, `c` and `d` at a second each.
+    auto nodes = [tnode("a"), tnode("b"), tnode("c"), tnode("d")];
+    nodes[0].resources.predictedDuration = 10.seconds;
+    const timed = graphOf(nodes, [tedge("b", "c"), tedge("c", "d")]);
+    assert(runFake(timed, scripts, ExecutorOptions(capacity: 1)).startOrder == ["a", "b", "c", "d"]);
+}
+
+/// TDM8: a task passed over by later ones is reserved after the starvation
+/// bound: nothing predicted to end after it could start starts before it.
+@("build_primitives.task.executor.admission.boundedWaitForAHeavyTask")
+@system
+unittest
+{
+    // `h` needs all four tokens and heads the longest chain; two chains of
+    // light tasks, 10 ms and 7 ms each, keep a token busy at every moment, so
+    // without the bound `h` would wait for both to end.
+    TaskNode[] nodes = [tnode("s"), tnode("h", 4)];
+    nodes[1].resources.predictedDuration = 100.seconds;
+    TaskEdge[] edges = [tedge("s", "h")];
+    Script[string] scripts = ["s": Script(1.msecs), "h": Script(10.msecs)];
+    foreach (chain; ["x", "y"])
+        foreach (k; 0 .. 10)
+        {
+            import std.conv : text;
+
+            const name = text(chain, k);
+            nodes ~= tnode(name);
+            nodes[$ - 1].resources.predictedDuration = chain == "x" ? 10.msecs : 7.msecs;
+            scripts[name] = Script(chain == "x" ? 10.msecs : 7.msecs);
+            if (k)
+                edges ~= tedge(text(chain, k - 1), name);
+        }
+    const g = graphOf(nodes, edges);
+    auto bounded = runFake(g, scripts, ExecutorOptions(capacity: 4, starvationBound: 25.msecs));
+    assert(bounded.result.exitCode == 0);
+    // First passed over at 7 ms, when `y1` started; reserved at 35 ms, the
+    // first pass after 32 ms; started once `x3` ended at 40 ms.
+    assert(bounded.startedAt["h"] - MonoTime.zero == 40.msecs);
+    assert(bounded.startedAt["y5"] >= bounded.finishedAt["h"], "nothing started while it waited for its reservation");
+    auto unbounded = runFake(g, scripts, ExecutorOptions(capacity: 4, starvationBound: 1.seconds));
+    assert(unbounded.startedAt["h"] - MonoTime.zero == 70.msecs, "passed over until nothing runs, when both chains end a task at once");
+}
+
+/// TDM8: while a reserved task waits, a task predicted to end before it
+/// could start still starts, until twice the bound.
+@("build_primitives.task.executor.admission.reservationBackfillsWhatEndsBeforeIt")
+@system
+unittest
+{
+    import std.conv : text;
+
+    // Capacity 4: `a` (3 tokens, 20 ms) and `s` start; `h` (4 tokens),
+    // ready at 1 ms, is passed over by `b0`. From 7 ms `h` is reserved; it
+    // could start when `a` ends at 20 ms, so the 2 ms `b` tasks still start
+    // until 10 ms, twice the bound; then nothing does before `h`.
+    TaskNode[] nodes = [tnode("a", 3), tnode("h", 4), tnode("s")];
+    nodes[0].resources.predictedDuration = 20.msecs;
+    nodes[1].resources.predictedDuration = 100.seconds;
+    TaskEdge[] edges = [tedge("s", "h")];
+    Script[string] scripts = ["a": Script(20.msecs), "h": Script(10.msecs), "s": Script(1.msecs)];
+    foreach (k; 0 .. 10)
+    {
+        nodes ~= tnode(text("b", k));
+        nodes[$ - 1].resources.predictedDuration = 2.msecs;
+        scripts[text("b", k)] = Script(2.msecs);
+        if (k)
+            edges ~= tedge(text("b", k - 1), text("b", k));
+    }
+    const g = graphOf(nodes, edges);
+    auto run = runFake(g, scripts, ExecutorOptions(capacity: 4, starvationBound: 5.msecs));
+    assert(run.result.exitCode == 0);
+    assert(run.startedAt["b3"] - MonoTime.zero == 7.msecs && run.startedAt["b4"] - MonoTime.zero == 9.msecs,
+        "reserved, and backfilled with what ends before it could start");
+    assert(run.startedAt["h"] - MonoTime.zero == 20.msecs, "started as a ended");
+    assert(run.startedAt["b5"] >= run.finishedAt["h"], "past twice the bound, nothing else started");
+}
+
+/// TDM8, TDM19: a gate that cancels the run when a reserved task is
+/// considered turns every ready task away, and their dependents and cleanup
+/// are still decided.
+@("build_primitives.task.executor.admission.reservedTaskMeetsACancellingGate")
+@system
+unittest
+{
+    // Capacity 2: `a` starts, `h` (weight 2) waits, `l` starts past it. At
+    // 10 ms nothing runs and `h`, passed over for the bound, is considered
+    // first: the gate cancels. `q`, ready since `a` ended, is turned away;
+    // `d` behind it is decided and the cleanup `z` runs.
+    const g = graphOf([tnode("a"), tnode("d"), tnode("h", 2), tnode("l"), tnode("q"),
+        tnode("z", 1, TaskKind.cleanup)],
+        [tedge("a", "q"), tedge("q", "d"), tedge("q", "z", EdgeCondition.always)]);
+    int asked;
+    AdmissionGate cancelsSecond() => ++asked == 1 ? AdmissionGate.init
+        : AdmissionGate(AdmissionGate.Kind.cancel, "/tmp: under its floor");
+    auto run = runFake(g, ["a": Script(10.msecs), "h": Script(1.msecs), "l": Script(10.msecs),
+        "q": Script(1.msecs), "d": Script(1.msecs), "z": Script(1.msecs)],
+        ExecutorOptions(capacity: 2, gate: &cancelsSecond, starvationBound: 5.msecs));
+    assert(run.result.cancelled && run.result.cancelCause == CancelCause.resources);
+    assert(run.startedAt["l"] - MonoTime.zero == 0.msecs, "l started past h");
+    assert(run.outcomeOf(g, "h") == "cancelled" && run.outcomeOf(g, "q") == "cancelled");
+    assert(run.outcomeOf(g, "d") == "cancelled", "the dependent of a task turned away is decided");
+    assert(run.outcomeOf(g, "z") == "succeeded", "the cleanup ran");
+}
+
+/// TDM18: a running task that reports a resident set above its prediction
+/// holds that much of the budget.
+@("build_primitives.task.executor.admission.reportedMemoryOutgrowsThePrediction")
+@system
+unittest
+{
+    // `a` predicts 2 and reports 9 at once; `b`, ready a millisecond later,
+    // predicts 2: it fits the prediction, not what `a` uses. `c` runs
+    // throughout, so `b` starts by fitting once `a` releases what it held.
+    auto nodes = [tnode("a"), tnode("b"), tnode("c"), tnode("s")];
+    nodes[0].resources.memoryBytes = 2;
+    nodes[1].resources.memoryBytes = 2;
+    nodes[2].resources.memoryBytes = 1;
+    nodes[2].resources.predictedDuration = 10.seconds; // first in order
+    const g = graphOf(nodes, [tedge("s", "b")]);
+    auto scripts = ["a": Script(10.msecs, rss: 9), "b": Script(1.msecs), "c": Script(30.msecs),
+        "s": Script(1.msecs)];
+    auto run = runFake(g, scripts, ExecutorOptions(capacity: 8, memoryBudget: 10));
+    assert(run.startedAt["b"] - MonoTime.zero == 10.msecs, "b waits for what a uses, then fits beside c");
+
+    // A budget the resident sets overdraw fits nothing, a zero claim
+    // included, until the overdraft ends.
+    auto zero = [tnode("a"), tnode("c"), tnode("s"), tnode("z")];
+    zero[0].resources.memoryBytes = 2;
+    zero[1].resources.memoryBytes = 1;
+    zero[1].resources.predictedDuration = 10.seconds;
+    const gz = graphOf(zero, [tedge("s", "z")]);
+    auto overdrawn = runFake(gz, ["a": Script(10.msecs, rss: 12), "c": Script(30.msecs), "s": Script(1.msecs),
+        "z": Script(1.msecs)], ExecutorOptions(capacity: 8, memoryBudget: 10));
+    assert(overdrawn.startedAt["z"] - MonoTime.zero == 10.msecs, "a zero claim waits while the budget is overdrawn");
+    scripts["a"] = Script(10.msecs);
+    auto predicted = runFake(g, scripts, ExecutorOptions(capacity: 8, memoryBudget: 10));
+    assert(predicted.startedAt["b"] - MonoTime.zero == 1.msecs);
+}
+
+/// TDM8: a package's test starts the moment its link lands, beside the
+/// compiles still ready or running, rather than after the last of them.
+@("build_primitives.task.executor.admission.testsOverlapCompiles")
+@system
+unittest
+{
+    import std.conv : text;
+
+    // `a`'s chain is the longest; ten more compiles of 20 ms each keep the
+    // build going past 60 ms. `test-a` takes two of the six tokens.
+    TaskNode[] nodes = [tnode("compile-a", 2), tnode("link-a", 2), tnode("test-a", 2)];
+    nodes[0].resources.predictedDuration = 5.msecs;
+    nodes[1].resources.predictedDuration = 5.msecs;
+    nodes[2].resources.predictedDuration = 30.msecs;
+    TaskEdge[] edges = [tedge("compile-a", "link-a"), tedge("link-a", "test-a")];
+    Script[string] scripts = ["compile-a": Script(5.msecs), "link-a": Script(5.msecs), "test-a": Script(30.msecs)];
+    foreach (k; 0 .. 10)
+    {
+        nodes ~= tnode(text("compile-", k), 2);
+        nodes[$ - 1].resources.predictedDuration = 20.msecs;
+        scripts[text("compile-", k)] = Script(20.msecs);
+    }
+    const g = graphOf(nodes, edges);
+    auto run = runFake(g, scripts, ExecutorOptions(capacity: 6));
+    assert(run.result.exitCode == 0);
+    assert(run.startedAt["test-a"] - MonoTime.zero == 10.msecs, "the test starts as its link ends");
+    assert(run.finishedAt["test-a"] < run.startedAt["compile-9"], "and runs beside the compiles");
 }
 
 @("build_primitives.task.executor.admission.overCapacityClaimRunsAlone")
@@ -1128,7 +1570,10 @@ unittest
     // Capacity 1: `a` runs, `l` is ready and waits for room. `a` fails, the
     // run cancels `l` unadmitted with nothing left running, and `t`, which
     // waits on `l`, is decided too, not left undecided.
-    const g = graphOf([tnode("a"), tnode("l"), tnode("t")], [tedge("l", "t")]);
+    // `a` is predicted to head the longest chain, so it starts first.
+    auto nodes = [tnode("a"), tnode("l"), tnode("t")];
+    nodes[0].resources.predictedDuration = 10.seconds;
+    const g = graphOf(nodes, [tedge("l", "t")]);
     auto run = runFake(g, ["a": Script(5.msecs, TaskOutcome(Failed(FailureReason.exitStatus, 2))),
         "l": Script(5.msecs), "t": Script(5.msecs)], ExecutorOptions(capacity: 1, failFast: true));
     assert(run.result.exitCode == 1);
@@ -1562,7 +2007,10 @@ unittest
         }
     }
 
-    const g = graphOf([tnode("a"), tnode("b"), tnode("c")], [tedge("b", "c")]);
+    // `a` is predicted to head the longest chain, so it takes the one fiber.
+    auto nodes = [tnode("a"), tnode("b"), tnode("c")];
+    nodes[0].resources.predictedDuration = 10.seconds;
+    const g = graphOf(nodes, [tedge("b", "c")]);
     foreach (failFast; [false, true])
     {
         TestSched sched;

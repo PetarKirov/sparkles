@@ -65,10 +65,14 @@ until the end. What should a CI log show?
 - A new package for the layers would duplicate the dependency on Event Horizon
   that `sparkles:build-primitives` already plans for its filesets.
 
-## T5: No backfilling past a capacity-blocked task
+## T5: No backfilling past a capacity-blocked task (superseded)
 
 **Choice.** A ready task that waits for capacity stops admission of later
 tasks. A task that waits only for an exclusive key does not.
+
+Superseded by [T17](#t17-admission-by-the-longest-chain-with-bounded-backfilling):
+in presentation order, it held every link and generator behind a test root's
+compile waiting for memory, and every test behind the last compile.
 
 ## T6: An interrupted failure is a cancellation
 
@@ -260,3 +264,44 @@ The owner settled the details in the same interview:
   commits.
 
 **Revisit when** never: the flags it removes do not return (CIC4).
+
+## T17: Admission by the longest chain, with bounded backfilling
+
+**Question.** In which order are ready nodes admitted, and may a node that
+fits start past one that does not?
+
+**Evidence.** A cold `ci test --build-only` of the repository on a 32-core,
+60 GiB host took 150 s against a 61 s critical path, at 22 % CPU: in
+presentation order, alphabetical by task id, every `compile:` sorted before
+every `generate:` and `link:`, so the shader compiler's link, on the critical
+path, waited 64 s behind test roots' compiles; and a test root's compile
+waiting for memory held back every link and generator that fitted. A model of
+the executor fed that run's durations gave 130 s for presentation order
+without backfilling, 108 s for the longest chain first with backfilling.
+
+**Alternatives.**
+
+- Presentation order without backfilling (T5): no starvation, but the head of
+  the queue sets the pace, and a 58 ms generator waits as long as a 40 s
+  compile ahead of it.
+- Backfilling with reservations sized by predicted durations (EASY): admits
+  a node only if it ends before the reserved one could start. Tighter, but a
+  wrong prediction delays the reserved node, and the predictions are recorded
+  wall times under varying contention.
+- The longest chain first, backfilling freely, and a bound after which a node
+  that was passed over is reserved.
+
+**Choice.** The third (TDM8), with the second inside the bound. The order
+follows the critical path, which bounds the makespan when resources do not,
+so the nodes that start late tend to be the ones with slack; under the tokens
+and the memory the longest chain is a heuristic, not an optimum. Backfilling
+keeps the tokens and the memory busy. Once a node is reserved, a node
+predicted to end before it could start still starts, until twice the bound;
+then nothing does. A strict reservation from the first moment idled the host:
+in a `ci test` on that host, the font leg (22 tokens) was reserved behind
+wired's 59 s leg, and the CPU sat at 17–23 % for 20 s while short legs
+waited. Predictions decide only when within the bound the reserved node
+starts; the bound itself does not trust them.
+
+**Revisit when** a run shows a reserved node idling the host for long, or a
+prediction error delaying one past twice the bound.
