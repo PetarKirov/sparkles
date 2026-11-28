@@ -1167,6 +1167,17 @@ import, so a declared key alone would miss an edit to an imported one.
 **must** be built as an application variant for the build platform (§8.1),
 whatever the host platform of the variant that reads its outputs.
 
+**BGG7: Commands the graph does not run.** Planning **must** refuse a variant
+whose settings carry `postGenerateCommands`, `preBuildCommands`,
+`postBuildCommands`, `preRunCommands` or `postRunCommands`, or `copyFiles`,
+`frameworks`, `environments`, `buildEnvironments` or `runEnvironments`; a
+target of type `object`; a root of type `none`; a dynamic library a dependent
+links; and a target built with the `syntaxOnly` option (dub's `syntax`).
+Its diagnostic names the package and the directive. dub runs such a command,
+copies such files and sets such variables around a build or a run, and builds
+no binary under `syntax` or for a `none` root: a graph that built past any of them would make an
+artifact, or run a program, that dub does not.
+
 ## 8. Toolchain identity
 
 **BGT1: Identity.** The toolchain identity **must** cover:

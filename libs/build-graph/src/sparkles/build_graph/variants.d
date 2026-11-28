@@ -534,6 +534,70 @@ string directoryOf(string path) @safe pure nothrow @nogc
     return slash > 1 ? path[0 .. slash - 1] : "/";
 }
 
+/**
+BGG7: why the graph cannot build `t` as dub does, naming the directive that
+blocks it, or null. dub runs a build or run command around the build, which
+no action of the graph does, and builds no binary under the `syntax` build
+type; building past either would make an artifact dub does not.
+*/
+string unmodelled(ref const ResolvedTarget t, bool isRoot) @safe pure
+{
+    import sparkles.build_primitives.resolve.settings : BuildOption;
+
+    static immutable string[] commands = ["postGenerateCommands", "preBuildCommands", "postBuildCommands",
+        "preRunCommands", "postRunCommands"];
+    static foreach (name; commands)
+        if (__traits(getMember, t.settings, name).length)
+            return text("`", t.package_, "` declares ", name, " `", __traits(getMember, t.settings, name)[0],
+                "`, which the build graph does not run");
+    // What dub does around the binary: files it copies beside it, the
+    // environment it builds and runs it in, and macOS frameworks it links.
+    static immutable string[] around = ["copyFiles", "frameworks"];
+    static foreach (name; around)
+        if (__traits(getMember, t.settings, name).length)
+            return text("`", t.package_, "` declares ", name, " `", __traits(getMember, t.settings, name)[0],
+                "`, which the build graph does not model");
+    static foreach (name; ["environments", "buildEnvironments", "runEnvironments"])
+        if (__traits(getMember, t.settings, name).length)
+            return text("`", t.package_, "` declares ", name, ", which the build graph does not model");
+    if (isRoot && t.settings.targetType == TargetType.none)
+        return text("`", t.package_, "` has target type none, which builds no binary for the build graph to make");
+    if (t.settings.targetType == TargetType.object)
+        return text("`", t.package_, "` has target type object, which the build graph does not build");
+    if (!isRoot && t.settings.targetType == TargetType.dynamicLibrary)
+        return text("`", t.package_, "` is a dynamic library dependency, which the build graph does not build");
+    if (t.settings.options & BuildOption.syntaxOnly)
+        return text("`", t.package_, "` is requested under a build type with the syntaxOnly option (dub's ",
+            "`syntax`), which builds no binary for the build graph to make");
+    return null;
+}
+
+@("build_graph.variants.unmodelled")
+@safe pure unittest
+{
+    import sparkles.build_primitives.resolve.settings : BuildOption;
+
+    ResolvedTarget t;
+    t.package_ = "r:app";
+    assert(unmodelled(t, true) is null);
+    t.settings.postBuildCommands = ["strip $$TARGET"];
+    assert(unmodelled(t, false) == "`r:app` declares postBuildCommands `strip $$TARGET`, which the build graph "
+        ~ "does not run");
+    t.settings.postBuildCommands = null;
+    t.settings.options = BuildOption.syntaxOnly;
+    assert(unmodelled(t, false).canFind("syntaxOnly"), "a dependency builds no binary either");
+    assert(unmodelled(t, true).canFind("syntaxOnly"));
+    t.settings.options = 0;
+    t.settings.copyFiles = ["assets/x"];
+    assert(unmodelled(t, true).canFind("copyFiles"));
+    t.settings.copyFiles = null;
+    t.settings.runEnvironments = ["MODE": "production"];
+    assert(unmodelled(t, true).canFind("runEnvironments"));
+    t.settings.runEnvironments = null;
+    t.settings.targetType = TargetType.object;
+    assert(unmodelled(t, true).canFind("object"));
+}
+
 PlanExpected!(Variant, PlanError) variantOf(ref const Resolution r, ref const ResolvedTarget t, bool isRoot,
     const PlanOptions options, PkgConfigDriver pkgConfig, ref SourceScans scans) @safe
 {
@@ -545,6 +609,8 @@ PlanExpected!(Variant, PlanError) variantOf(ref const Resolution r, ref const Re
     v.directory = t.directory;
     v.packages = t.packages.dup;
     v.settings = t.settings.dup;
+    if (const why = unmodelled(t, isRoot))
+        return planErr!Variant(PlanError(why));
     // BGH6: a host's libraries resolve through its own `pkg-config` (the
     // caller's choice, `pkgConfigFor`), and a host without one has none.
     const otherHost = options.isOtherHost(r.platform);
