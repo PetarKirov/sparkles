@@ -208,8 +208,9 @@ unused makes incremental builds wrong without failing any of them.
    every fixture it opens through `__FILE_FULL_PATH__` must be B's.
 4. With a compiler that has no prefix map, the keys must differ by the root
    path.
-5. Two runs of `ci docs verify` on unchanged examples must produce equal
-   result keys for every example compile.
+5. Two builds of an unchanged example, a single-file package as `ci examples`
+   plans it, from empty stores must produce equal result keys for every
+   compile.
 6. **Toolchain paths (BGA11):** no output of an LDC build, test binaries and
    applications included, may contain a store path of the toolchain's
    druntime or Phobos sources. Each shipped application's Nix closure is

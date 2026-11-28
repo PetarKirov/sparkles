@@ -241,7 +241,7 @@ Dropping the union is what makes the elements provably frame-derived:
 ```d
 #!/usr/bin/env dub
 /+ dub.sdl:
-    name "buffer_escape_rejection"
+    name "buffer_escape_rejection_spec"
     dependency "sparkles:base" version="*"
     dflags "-preview=in" "-preview=dip1000"
 +/
@@ -294,7 +294,7 @@ heap only   : escape rejected = false
 ```d
 #!/usr/bin/env dub
 /+ dub.sdl:
-    name "buffer_try_write"
+    name "buffer_try_write_spec"
     dependency "sparkles:base" version="*"
     dflags "-preview=in" "-preview=dip1000"
 +/

@@ -1066,14 +1066,13 @@ dub build :core-cli --skip-registry=all
 
 `ci` retains the source bundle in its runtime closure, so Nix garbage collection
 keeps it while the build result remains rooted. `DUB_HOME` selects the destination
-(default `~/.dub`). CI also seeds each isolated example cache from this bundle.
-The bundle covers `nix/dub-lock.json` and additional pinned examples in
+(default `~/.dub`). The bundle covers `nix/dub-lock.json` and additional pinned examples in
 `nix/ci-dub-lock.json`; new or unlocked dependencies can still require downloads.
 Packages and source bundles are distributed through `sparkles.cachix.org` as Nix
 store objects. DUB does not use Cachix as a registry or Git server.
-For offline Markdown/standalone example verification, set `SPARKLES_CI_OFFLINE=1`
-to skip DUB's registry metadata queries too. Examples that need network access or
-dependencies outside the bundle still need those resources.
+The Markdown and standalone examples build on `ci`'s build graph, which reads the
+locked sources from the bundle and queries no registry: they verify offline, but
+for an example that needs network access itself.
 
 ## Documentation
 

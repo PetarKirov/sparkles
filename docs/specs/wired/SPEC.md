@@ -279,7 +279,7 @@ unambiguous wire shape.
 ```d
 #!/usr/bin/env dub
 /+ dub.sdl:
-    name "wired_showcase"
+    name "wired_showcase_spec"
     dependency "sparkles:wired" version="*"
 +/
 import std.stdio : writefln;
@@ -1048,7 +1048,7 @@ prepend file context while preserving the nested error path.
 ```d
 #!/usr/bin/env dub
 /+ dub.sdl:
-    name "wired_errors"
+    name "wired_errors_spec"
     dependency "sparkles:wired" version="*"
 +/
 import std.stdio : writeln;
