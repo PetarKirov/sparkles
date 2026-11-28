@@ -363,14 +363,17 @@ private:
 
     void failed(TaskIndex t, const Parts p, string label, const Failed f, string time) @safe
     {
-        if (p.pkg.length && !failedPackages.canFind(p.pkg))
+        // A coverage attempt's failure is provisional (CIC7): the plain retry
+        // decides the package, so the row warns and the package has not failed.
+        const provisional = (*graph)[t].failurePolicy == FailurePolicy.provisional;
+        if (!provisional && p.pkg.length && !failedPackages.canFind(p.pkg))
             failedPackages ~= p.pkg;
         const counts = p.kind == "test" ? testCounts(tails[t.value]) : null;
         // A build failure names its kind: the row's verb says only that it failed.
         const note = counts.length ? counts : p.kind.length && p.kind != "test"
             ? p.kind ~ ": " ~ failureText(f) : failureText(f);
-        row(LogLevel.info, "Failed", Tone.failure, p.pkg.length ? p.pkg : label, p.variant, time, p.handle,
-            [plain(note)]);
+        row(LogLevel.info, provisional ? "Fell back" : "Failed", provisional ? Tone.warning : Tone.failure,
+            p.pkg.length ? p.pkg : label, p.variant, time, p.handle, [plain(note)]);
         quote(t);
     }
 
@@ -775,6 +778,49 @@ public string taskName(const ref TaskGraph graph, TaskIndex t) @safe pure
     assert(run.info[$ - 1].startsWith("      Failed ui (1 of 2 packages) in "), run.info[$ - 1]);
     foreach (l; run.info[1 .. $ - 1])
         assert(visibleWidth(l) == 95, l);
+}
+
+/// A coverage attempt that fails is a warning row: its plain retry passed,
+/// so the run finishes, its package not failed (CIC7).
+@("task.reporter_status.StatusTranscript.provisionalFailure")
+@system unittest
+{
+    import core.time : msecs;
+    import std.algorithm.searching : any;
+    import sparkles.base.status_line : writeStatusLine;
+    import sparkles.build_primitives.task.action : InertAction, TaskAction;
+    import sparkles.build_primitives.task.executor : ExecutorOptions;
+    import sparkles.build_primitives.task.testing : graphOf, runFake, Script;
+
+    enum cov = "compile:sparkles.ui:test-root:ldc:5b1166bbbbbb";
+    enum plainLink = "link:sparkles.ui:test-root:ldc:8e4499eeeeee";
+    static TaskNode node(string id, FailurePolicy policy)
+    {
+        auto n = TaskNode(taskId(id.split(":")).value, TaskKind.build, null, PresentationKey(0, id),
+            ResourceClaim(1), TaskAction(InertAction(id)));
+        n.failurePolicy = policy;
+        return n;
+    }
+
+    auto g = new TaskGraph;
+    *g = graphOf([node(cov, FailurePolicy.provisional), node(plainLink, FailurePolicy.authoritative)], null);
+    auto run = runFake(*g, [
+        cov: Script(1.msecs, TaskOutcome(Failed(FailureReason.exitStatus, 1)), ["planted: no coverage build"]),
+        plainLink: Script(2.msecs),
+    ], ExecutorOptions(capacity: 1));
+    string[] info;
+    auto transcript = new StatusTranscript(g, StatusOptions(packages: ["ui"]),
+        (LogLevel level, const(char)[] verb, Tone tone, scope const(StatusSpan)[] spans) @safe {
+            auto w = appender!string;
+            writeStatusLine(w, StatusLine(verb, tone, spans), false);
+            if (level == LogLevel.info)
+                info ~= w[];
+        });
+    foreach (ref e; run.events)
+        transcript.onEvent(e);
+    transcript.finish();
+    assert(info.any!(l => l.canFind("Fell back") && l.canFind("compile: ")), info.join("\n"));
+    assert(info[$ - 1].canFind("Finished") && !info.any!(l => l.canFind("Failed")), info.join("\n"));
 }
 
 version (unittest)

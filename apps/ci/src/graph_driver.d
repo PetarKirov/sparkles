@@ -2553,6 +2553,8 @@ int explainTask(W)(string root, string cache, string task, ref W writer)
         o.legs = last.legs.dup;
         o.coverage = last.coverage;
         o.buildOnly = last.buildOnly;
+        o.extraFlags = last.extraFlags.dup;
+        o.runtimeEnvironment = last.runtimeEnvironment.dup;
         o.runnerCore = true;
     }
     auto g = runGraph(root, null, o);
@@ -2690,10 +2692,14 @@ struct LastRun
     bool coverage;      ///
     bool buildOnly;     ///
     string[string] resultKeys; ///
+    /// Its sanitizer's compile and link flags and its tests' variables
+    /// (`--sanitize`, M8): a replay plans the variants it ran.
+    string[] extraFlags;
+    EnvEntry[] runtimeEnvironment; /// ditto
 }
 
 /// The last run's format: any change to what it holds moves it.
-enum uint lastRunFormat = 1;
+enum uint lastRunFormat = 2;
 
 /// The last run's file beneath `cache`:
 /// `runs/last-ci-test-<format>-v<layout>-<store format>.json`.
@@ -2724,6 +2730,11 @@ void recordLastRun(string cache, const LastRun run)
     auto j = JSONValue(["packages": JSONValue(run.packages), "legs": JSONValue(legs),
         "coverage": JSONValue(run.coverage), "buildOnly": JSONValue(run.buildOnly), "resultKeys": keys]);
     j["hosts"] = JSONValue(run.hosts);
+    j["extraFlags"] = JSONValue(run.extraFlags);
+    JSONValue[] environment;
+    foreach (e; run.runtimeEnvironment)
+        environment ~= JSONValue(["name": e.name, "value": e.value]);
+    j["runtimeEnvironment"] = JSONValue(environment);
     mkdirRecurse(buildPath(cache, "runs"));
     // Renamed into place: a concurrent reader sees the old run or this one.
     const path = lastRunPath(cache);
@@ -2760,6 +2771,12 @@ LastRun lastRun(string cache, out string why)
         run.buildOnly = j["buildOnly"].type == JSONType.true_;
         foreach (t, k; j["resultKeys"].object)
             run.resultKeys[t] = k.str;
+        if (auto flags = "extraFlags" in j.object)
+            foreach (f; flags.array)
+                run.extraFlags ~= f.str;
+        if (auto environment = "runtimeEnvironment" in j.object)
+            foreach (e; environment.array)
+                run.runtimeEnvironment ~= EnvEntry(e["name"].str, e["value"].str);
     }
     catch (Exception e) // unreadable, or not the JSON it should be
         why = file ~ ": " ~ e.msg;
@@ -2783,6 +2800,15 @@ LastRun lastRun(string cache, out string why)
     const back = lastRun(cache, why);
     assert(!why.length, why);
     assert(back.packages == ["text-wasm"] && back.hosts == ["wasm32-unknown-wasip1"] && back.buildOnly);
+    assert(!back.extraFlags.length && !back.runtimeEnvironment.length);
+    // A sanitized run's flags and variables survive it, so a replay plans
+    // the sanitized variants (M8).
+    recordLastRun(cache, LastRun(["base"], null, null, false, true, ["a": "k"], ["-fsanitize=address"],
+        [EnvEntry("ASAN_OPTIONS", "detect_leaks=1")]));
+    const sanitized = lastRun(cache, why);
+    assert(!why.length, why);
+    assert(sanitized.extraFlags == ["-fsanitize=address"]
+        && sanitized.runtimeEnvironment == [EnvEntry("ASAN_OPTIONS", "detect_leaks=1")]);
     mkdirRecurse(buildPath(cache, "runs"));
     write(lastRunPath(cache),
         `{"packages": ["base"], "legs": [], "coverage": false, "buildOnly": false, "resultKeys": {}}`);
@@ -2829,7 +2855,8 @@ int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref
     auto g = runGraph(root, null, RunOptions(into: buildPath(cache, "runs",
         text("check-", Clock.currTime.toUnixTime, "-", thisProcessID)), cache: cache, check: true,
         checkTasks: sample, packages: run.hosts.length ? null : run.packages.dup,
-        hostApplications: hostApplications, legs: run.legs.dup, coverage: run.coverage, buildOnly: true));
+        hostApplications: hostApplications, legs: run.legs.dup, coverage: run.coverage, buildOnly: true,
+        extraFlags: run.extraFlags.dup, runtimeEnvironment: run.runtimeEnvironment.dup));
     if (g.error.length)
     {
         say("verify --rerun: " ~ g.error);

@@ -250,7 +250,8 @@ Progress: delivered on the build graph, beside M7b.
   whose fallback passed is reported uncovered (`Degraded(noCoverage)`), and
   the listings merge (`coverage.mergeListings`) into a sibling directory
   that replaces `build/coverage` by rename. Oracle `m8` checks the degraded
-  and the failing fallback.
+  and the failing fallback, and that a test run after `--build-only` takes
+  its plan and executes no build action, with coverage and without it.
 - **`--sanitize address`:** `-fsanitize=address` in every compile and link
   and `ASAN_OPTIONS` in every test and generator (`Tools.extraFlags`,
   `Tools.runtimeEnvironment`), one leg keeping the `@slow` tests.
