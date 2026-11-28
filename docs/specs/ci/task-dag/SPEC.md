@@ -782,24 +782,29 @@ repository's own CI sets `none`: a runner is disposable and runs nothing else,
 and 85 % of a runner's memory is less than its jobs had before containment.
 
 **CIC23: A run fits its memory and its disks.** On Linux a run **must** admit
-its actions by memory (task-DAG TDM18). Its budget is the `memory.max` of the
-cgroup that bounds it — the nearest of its own and its ancestors below the user
-manager with one: its scope (CIC22), a caller's limited cgroup, or the run a
-parent `ci` started it in, but no more than the memory available at the
-start, which other work on a shared host may hold — or, unbounded, the memory
-available at the start, less `ci`'s reserve: the larger of its resident set at the start and 2 GiB,
-which covers what it grows to over a run of every package, never more than half
-the limit. Each action's prediction is the largest peak recorded for it under
+its actions by memory (task-DAG TDM18), under a budget that follows the host.
+Its cap, computed once, is the `memory.max` of the cgroup that bounds it — the
+nearest of its own and its ancestors below the user manager with one: its
+scope (CIC22), a caller's limited cgroup, or the run a parent `ci` started it
+in — or, unbounded, 85 % of the host's memory, in both cases less `ci`'s
+reserve: the larger of its resident set at the start and 2 GiB, which covers
+what it grows to over a run of every package, never more than half the limit.
+Below the cap, the budget is bounded each time the gate samples (every
+200 ms) by what the run's charged actions use, by the resident sets they last
+reported, plus the memory available to the run less the margin below which
+pressure holds (both below), without swap: it rises within a sample of memory
+being freed, and when it shrinks it only stops admitting, never stopping
+what runs; the scope stays the hard stop. The admission events carry both the
+budget and its cap (task-DAG TDO10). Each action's prediction is the largest peak recorded for it under
 its task identity without the key digest
 (`<cache>/sparkles/memory/peaks-v<format>`, a file per format, so revisions
 running at once never misread each other's):
 its processes' cgroup `memory.peak` where they were accounted and their
 sampled resident set elsewhere, from an action that succeeded or was killed at
 its own limit, never one that failed early, timed out or was stopped. A kill
-records the limit, so the next limit is twice that, up to the bounding
-cgroup's limit less the reserve (never lowered by what other work held at the
-start, so an action too large for the shared budget runs alone, TDM18, rather
-than fail at it): a leak
+records the limit, so the next limit is twice that, up to the cap (never
+lowered by what other work holds, so an action too large for what the host
+has free runs alone, TDM18, rather than fail at it): a leak
 costs a few runs and stops at that limit, and a genuine need is met; a success
 after a kill, in a later run, replaces the kill, and a kill replaces only a
 smaller record; within one run a kill stands over a success of the same
@@ -841,7 +846,7 @@ test root's compile, 3 s for another compile, 4 s for a test leg, 500 ms for
 a link, 100 ms for the rest (decision T18). The run's gate (TDM19) holds while the bounding cgroup's
 `memory.pressure`, else the host's `/proc/pressure/memory`, reports `some` over
 10 % for the last 10 seconds while the memory available to the run is under
-a margin, a fifth of the budget, at least 4 GiB and at most half the budget,
+a margin, a fifth of the cap, at least 4 GiB and at most half the cap,
 and whatever the pressure while it is under half the margin: pressure with
 memory to spare is reclaim, not a shortage, and holds nothing, and the
 pressure's ten-second average lags a fast allocation. The memory available is

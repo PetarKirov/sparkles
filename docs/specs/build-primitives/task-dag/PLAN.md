@@ -218,13 +218,15 @@ and the build graph's BGS5, before any code.
    host. It is recorded with the run's records under the task's identity
    without its key digest, so an edited package keeps its history; an action
    with none takes a default per kind (a compile of a test root more than a
-   library's). The budget is the `memory.max` of the cgroup that bounds the
+   library's). The budget's cap is the `memory.max` of the cgroup that bounds the
    run (item 1's scope, a caller's, or a parent `ci`'s run), or, unbounded,
-   the memory available at the start, less `ci`'s own reserve: the larger of
+   85 % of the host's memory, less `ci`'s own reserve: the larger of
    its resident set at the start and 2 GiB, what it grows to over a run of
    every package, and never more than half the limit, so a small
    `--memory-max` still admits one action. A claim above the budget runs
-   alone, nothing beside it. TDM10's memory unit per job goes.
+   alone, nothing beside it. Below the cap the budget follows the host:
+   what the charged actions use plus what is free beyond the pressure
+   margin, re-read as the gate samples. TDM10's memory unit per job goes.
 5. **Back-off under pressure.** While the run cgroup's `memory.pressure`
    (unconfined: `/proc/pressure/memory`) reports `some` over a threshold for
    the last 10 seconds, the executor admits no further node, and resumes once

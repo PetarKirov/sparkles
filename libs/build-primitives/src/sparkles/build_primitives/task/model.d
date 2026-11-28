@@ -739,10 +739,13 @@ struct AdmissionState
     uint threadsUsed;    ///
     uint threadBudget;   /// zero: no thread budget
     ulong memoryUsed;    ///
-    ulong memoryBudget;  /// zero: no memory budget
+    ulong memoryBudget;  /// the effective budget (TDM18); zero: no memory budget
     TaskIndex head;      /// the first ready task that did not start; invalid: none
     WaitReason headWaits; ///
     TaskIndex reserved;  /// the reserved task (TDM8); invalid: none
+    /// TDM18: the cap the budget follows the host's memory under;
+    /// `memoryBudget` is the effective budget, at most this.
+    ulong memoryCap;
 }
 
 /// A resource-usage observation of a running task.
