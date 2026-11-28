@@ -21,11 +21,11 @@
         "phobos-master": "phobos-master"
       },
       "locked": {
-        "lastModified": 1795826896,
-        "narHash": "sha256-52jFGMR3O2R4B/0PcpijA49zOlNUhfF+fwXS963uD5w=",
+        "lastModified": 1795869160,
+        "narHash": "sha256-i5WxlUyApdpTjT5O+PQ/9B8HRD1hneLmEqLmIf9bcg0=",
         "owner": "PetarKirov",
         "repo": "dlang.nix",
-        "rev": "d44f7b766f27d2086dd8c12d3f9f6caab2561505",
+        "rev": "87a65d3cd002ec3fbef78bbb72925c92b5601649",
         "type": "github"
       },
       "original": {
@@ -55,11 +55,11 @@
     "dmd-sparkles": {
       "flake": false,
       "locked": {
-        "lastModified": 1795826623,
-        "narHash": "sha256-0JoBCDj1tFFSrFk4NTxfH6FySu95i1rGGJqSr0CQ2UQ=",
+        "lastModified": 1795868920,
+        "narHash": "sha256-LOiPeKkUSED3hxD1Qt0mitczJWvkYzcKZPZkIEjjE2Q=",
         "owner": "PetarKirov",
         "repo": "dmd",
-        "rev": "c95151e5022cba4c0b1781596cffd7a2734969c3",
+        "rev": "e245294ceb16b057b03b55814d410e9f77bfdf9c",
         "type": "github"
       },
       "original": {
