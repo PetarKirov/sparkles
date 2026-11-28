@@ -81,8 +81,12 @@ struct MemoryPeaks
         foreach (k, v; run)
         {
             const old = k in peaks;
-            const next = old && old.killed && !v.killed ? v
-                : MemoryPeak(old && old.bytes > v.bytes ? old.bytes : v.bytes, v.killed, v.oom);
+            // A success measures the need: it replaces a kill, and of two
+            // successes the larger stands. A kill bounds it from below: it
+            // replaces only a smaller record, with its own kind.
+            const next = !old ? v
+                : !v.killed ? (old.killed || v.bytes > old.bytes ? v : *old)
+                : v.bytes > old.bytes ? v : *old;
             if (!old || *old != next)
             {
                 peaks[k] = next;
@@ -145,6 +149,8 @@ struct MemoryPeaks
     // A scope's kill: a lower bound, written `oom`, read back as one.
     assert(p.merge(["link:y": MemoryPeak(3 * gib, true, true)]) && p.predict("link:y") == 3 * gib);
     assert(MemoryPeaks.parse(p.text).peaks["link:y"] == MemoryPeak(3 * gib, true, true));
+    assert(p.merge(["z": MemoryPeak(5 * gib)]) && !p.merge(["z": MemoryPeak(3 * gib, true, true)]),
+        "a smaller kill leaves a larger success");
     assert(MemoryPeaks.parse(p.text).peaks == p.peaks);
 }
 
@@ -450,7 +456,9 @@ Under half of it, admission holds whatever the pressure.
 ulong holdMarginOf(ulong budget) @safe pure nothrow @nogc
 {
     const m = budget / 5 > 4 * gib ? budget / 5 : 4 * gib;
-    return budget && m > budget / 2 ? budget / 2 : m;
+    if (!budget)
+        return ulong.max; // no budget: the pressure alone decides
+    return m > budget / 2 ? budget / 2 : m;
 }
 
 ///
@@ -460,6 +468,7 @@ ulong holdMarginOf(ulong budget) @safe pure nothrow @nogc
     assert(holdMarginOf(50 * gib) == 10 * gib);
     assert(holdMarginOf(15 * gib) == 4 * gib, "at least 4 GiB");
     assert(holdMarginOf(6 * gib) == 3 * gib, "at most half the budget");
+    assert(holdMarginOf(0) == ulong.max, "no budget, no margin");
 }
 
 /// The limit a cgroup's `memory.max` text sets; zero for `max` or none.
@@ -1043,8 +1052,8 @@ final class RunWatch
     private string[] pressureFiles; // the bounding cgroup's, then the host's
     private string cache;           // the store's cache directory, for eviction
     private string cgroupDir;       // the bounding cgroup's directory; empty: the host
-    /// TDM19: the memory below which pressure holds admission: a tenth of
-    /// the run's budget, at least 2 GiB (CIC23).
+    /// TDM19: the memory below which pressure holds admission: a fifth of
+    /// the run's budget, at least 4 GiB and at most half of it (CIC23).
     ulong holdMargin = ulong.max;
     private MonoTime lastAsked, lastEvicted;
     private bool asked, evictedOnce;
@@ -1163,7 +1172,7 @@ final class RunWatch
         if (!cgroupDir.length)
             return host;
         // A bounding cgroup whose counters cannot be read leaves nothing
-        // known to spare: the hold applies under pressure.
+        // known to spare: admission holds, under half the margin.
         try
         {
             ulong left;
@@ -1283,6 +1292,23 @@ MemoryLimit memoryLimitOf(string limitCgroup) @safe
     return MemoryLimit((() @trusted => hwAvailableMemoryBytes())());
 }
 
+/**
+The limit a run's budget comes from on a host it shares (CIC23): its bounding
+cgroup's, but no more than the memory `available` at the start, which other
+work on the host may already hold.
+*/
+MemoryLimit sharedLimit(MemoryLimit limit, ulong available) @safe pure nothrow @nogc
+    => limit.cgroup.length && available && available < limit.bytes ? MemoryLimit(available) : limit;
+
+///
+@("run_resources.sharedLimit")
+@safe pure nothrow @nogc unittest
+{
+    assert(sharedLimit(MemoryLimit(24 * gib, "/s.scope"), 18 * gib) == MemoryLimit(18 * gib), "others hold 6 GiB");
+    assert(sharedLimit(MemoryLimit(24 * gib, "/s.scope"), 40 * gib).cgroup == "/s.scope", "the limit binds");
+    assert(sharedLimit(MemoryLimit(7 * gib), 5 * gib) == MemoryLimit(7 * gib), "no cgroup: already the available");
+}
+
 /// The log line of a run's memory budget `budget`, from `limit`.
 string budgetText(ulong budget, MemoryLimit limit) @safe pure
     => !limit.bytes ? "memory budget: none, the available memory unknown"
@@ -1316,7 +1342,7 @@ ulong residentBytes() @safe
 /// The peaks file's format: what a line holds, and the task identities it
 /// is keyed by. It names the file, so revisions with another format keep
 /// their own beside this one's and never misread it.
-enum uint peaksFormat = 1;
+enum uint peaksFormat = 2;
 
 /// The peaks file beneath the cache directory: `memory/peaks-v<format>`.
 string peaksPath(string cacheDir) @safe pure => text(cacheDir, "/memory/peaks-v", peaksFormat);
@@ -1445,7 +1471,36 @@ void predict(TaskNode[] nodes, const ref MemoryPeaks peaks) @safe
         const known = memoryIdentity(n.id.text) in peaks.peaks;
         // A scope's kill bounds the need from below, and sets no limit.
         n.resources.memoryMeasured = known && known.bytes && !known.oom;
+        // TDM18: one with no record is charged conservatively until it
+        // reports a resident set.
+        n.resources.unsampledBytes = n.resources.memoryMeasured ? 0 : unsampledCharge(n.id.text);
     }
+}
+
+/**
+What an action with no record is charged until it first reports a resident
+set (CIC23, TDM18): a test root's compile 4 GiB, above the 90th percentile
+of what they measure (3.8 GiB), a link 512 MiB, about the largest; zero for
+the rest, charged their default from the start.
+*/
+ulong unsampledCharge(string taskId) @safe pure nothrow
+{
+    import std.algorithm.searching : canFind, startsWith;
+
+    if (taskId.startsWith("compile:") && taskId.canFind(":test-root:"))
+        return 4 * gib;
+    if (taskId.startsWith("link:"))
+        return 512 * mib;
+    return 0;
+}
+
+///
+@("run_resources.unsampledCharge")
+@safe pure nothrow unittest
+{
+    assert(unsampledCharge("compile:sparkles.ui:test-root:ldc:abc") == 4 * gib);
+    assert(unsampledCharge("link:sparkles.ui:test-root:ldc:abc") == 512 * mib);
+    assert(unsampledCharge("compile:sparkles.ui:library:ldc:abc") == 0);
 }
 
 /**
@@ -1456,8 +1511,10 @@ above the budget. `budgetLine` says the budget and where it came from.
 */
 RunResources resourcesFor(RunWatch watch, string limitCgroup, bool accounted, out string budgetLine) @safe
 {
+    import sparkles.base.hw_caps : hwAvailableMemoryBytes;
+
     RunResources r;
-    const limit = memoryLimitOf(limitCgroup);
+    const limit = sharedLimit(memoryLimitOf(limitCgroup), (() @trusted => hwAvailableMemoryBytes())());
     r.memoryBudget = memoryBudget(limit.bytes, residentBytes());
     budgetLine = budgetText(r.memoryBudget, limit);
     r.gate = &watch.gate;

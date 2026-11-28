@@ -11,7 +11,7 @@ Each line carries `t`, seconds since the run's first event, and `ev`, one
 of `admission`, `ready`, `start` and `finish`:
 
 ---
-{"t":0.012,"ev":"start","task":"a","weight":2,"threads":2,"memory":4,"predicted":1.5}
+{"t":0.012,"ev":"start","task":"a","weight":2,"threads":2,"memory":4,"unsampled":0,"predicted":1.5}
 {"t":0.012,"ev":"admission","ready":3,"running":2,"started":2,"tokens":[3,4],"threads":[3,8],"memory":[4,10],"head":"b","waits":"tokens","reserved":null}
 {"t":0.020,"ev":"finish","task":"a","outcome":"succeeded","elapsed":0.008}
 ---
@@ -56,8 +56,8 @@ void writeTraceLine(W)(ref W w, const ref TaskGraph g, const ref TaskEvent e, Mo
         },
         (const TaskStarted s) {
             const c = g[s.task].resources;
-            w.formattedWrite!(`{"t":%.3f,"ev":"start","task":%s,"weight":%s,"threads":%s,"memory":%s,"predicted":%.3f}`
-                ~ "\n")(t, idOf(s.task), c.jobsWeight, c.threads ? c.threads : c.jobsWeight, c.memoryBytes,
+            w.formattedWrite!(`{"t":%.3f,"ev":"start","task":%s,"weight":%s,"threads":%s,"memory":%s,"unsampled":%s,"predicted":%.3f}`
+                ~ "\n")(t, idOf(s.task), c.jobsWeight, c.threads ? c.threads : c.jobsWeight, c.memoryBytes, c.unsampledBytes,
                 double(c.predictedDuration.total!"msecs") / 1e3);
         },
         (const TaskFinished f) {

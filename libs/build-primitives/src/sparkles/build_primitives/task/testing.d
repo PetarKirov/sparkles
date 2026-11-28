@@ -52,6 +52,8 @@ struct Script
     string[] notices;
     /// A resident set to report as the task starts (TDM18); zero reports none.
     ulong rss;
+    /// When the resident set is reported, after the start; zero: at once.
+    Duration rssAfter;
 }
 
 /// Sleeps each task's scripted duration on the virtual clock, then
@@ -83,9 +85,18 @@ struct FakeDriver
                 ctx.output(OutputStream.stdout, line);
         foreach (line; script.notices)
             ctx.notice(line);
-        if (script.rss)
+        if (script.rss && script.rssAfter > Duration.zero && script.rssAfter < script.duration)
+        {
+            cast(void) clock.sleep(script.rssAfter);
             ctx.usage(script.rss, Duration.zero);
-        cast(void) clock.sleep(script.duration);
+            cast(void) clock.sleep(script.duration - script.rssAfter);
+        }
+        else
+        {
+            if (script.rss)
+                ctx.usage(script.rss, Duration.zero);
+            cast(void) clock.sleep(script.duration);
+        }
         foreach (_; 0 .. script.yields)
         {
             ctx.exec.wake(ctx.exec.currentContext());
