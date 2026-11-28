@@ -38,6 +38,7 @@ the code under test.
 | 22. shared verdicts                 | BGX4                                |
 | 23. recorded test inputs            | D42                                 |
 | 24. VFS confinement                 | BGF1–BGF6, invariant 6              |
+| E7. package commands                | BGG7, BGV2; ci CIC24–CIC26          |
 
 ## Oracles
 
@@ -50,6 +51,10 @@ the code under test.
 1. List every request the repository's commands make for every package in
    scope: test root, dependency library under the `unittest` and `checked`
    build types, application, and each `subConfiguration` a consumer selects.
+   Under E7 also every configuration a package declares under `checked`, each
+   `unittest-*` configuration as a test root, and the test root under each
+   `bench*` and `unittest-debug` build type a package declares: what
+   `ci build -c`, `ci test -c` and `ci test -b` request.
 2. For each, run `dub describe` with the same root, configuration, build type
    and compiler. Where `dub describe` omits a field, obtain dub's resolved
    build settings for the same request by using dub as a library.
@@ -99,7 +104,8 @@ noted in [decisions.md](./decisions.md).
 **Source of truth:** a dub build of the same request.
 
 **Method:** for each package, build its test root and run the test binary once
-through the build graph and once through `dub test`.
+through the build graph and once through `dub test`. With `-c` or `-b`, both
+runs take the same configuration and build type (E7).
 
 **Expected:** the same test names, verdicts and exit status. Binary identity is
 not required, because dub orders objects differently.
@@ -111,6 +117,8 @@ not required, because dub orders objects differently.
 - a test whose dependency is a `sourceLibrary`;
 - an application package whose `mainSourceFile` must be excluded from its test
   root.
+- a test that passes only in the configuration `-c` names, and one that
+  passes only under the build type `-b` names.
 
 ### Oracle 3: manifest completeness
 
@@ -626,6 +634,38 @@ call trace of its own process, excluding the processes its actions start.
    the entry corrupt, and the trace must show no access outside `<store>`.
 6. **Identity:** replace a file by a hard link to another with the same size
    and modification time. The digest cache must rehash it (BGF6).
+
+### Oracle E7: package commands
+
+**Source of truth:** dub, at the revision the flake pins, building the same
+request; and the process tree, traced.
+
+**Method:** over fixture packages, through the `ci` the worktree builds,
+against a scratch cache home, with every process creation traced
+(`strace -f -e trace=execve`):
+
+1. `ci build -c <configuration> -b <build type>` of an application, then
+   `dub build` of the same request. Both binaries land at the recipe's
+   target path and print the same output, which only that configuration and
+   build type produce.
+2. The same `ci build` again executes no action.
+3. `ci build -c` of a library, then `dub build`: both archives land at the
+   target path and define the same global symbols.
+4. `ci run` of the application with `--output plain -- 'a b' --flag -- exit=7`
+   prints the arguments unchanged and exits 7, and its standard output holds
+   the program's output alone.
+5. `ci run` of single-file programs, one with a `dub.sdl` and one with a
+   `dub.json` recipe, beside the library they name by `path=`: their
+   arguments and exit status pass through, and nothing is written beside a
+   file whose recipe names no `targetPath`.
+6. `ci test` of a fixture whose test passes only in a `-c` configuration or
+   under a `-b` build type fails without them and passes with each, the package
+   named positionally or by `--from`, and `-- -i <name>` runs exactly that
+   test.
+7. An unknown configuration, a `preBuildCommands`, another compiler and
+   `-b syntax` are each refused, naming it, with exit status 2.
+
+**Expected:** every step as stated, and no traced process is dub.
 
 ## The recipe vocabulary
 

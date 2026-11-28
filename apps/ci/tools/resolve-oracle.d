@@ -28,6 +28,10 @@ $(LIST
     * its default configuration under the `checked` build type;
     * each configuration of it that some recipe selects with
         `subConfiguration`, under `checked`.
+    * with `--configured`, or with no selection: every configuration it
+        declares under `checked` (`ci build -c`), each `unittest-*` one as a
+        test root (`ci test -c`), and the test root under each `bench*` or
+        `unittest-debug` build type it declares (`ci test -b`).
 )
 and every single-file package `ci` runs is one request under `debug`, as
 `ci` runs it: each example `ci examples standalone` runs, and each fence of a
@@ -53,7 +57,7 @@ that accepts it.
 Usage (from the repository root, inside the dev shell):
 ---
 dub run --single apps/ci/tools/resolve-oracle.d -- [--package=:base]… [--single-file=<file.d>]…
-    [--markdown=<file.md>]… [--compiler=ldc2] [--verbose]
+    [--markdown=<file.md>]… [--configured] [--compiler=ldc2] [--verbose]
 ---
 With no selection, every request in scope is made. Exits non-zero on any
 unaccepted disagreement.
@@ -270,6 +274,36 @@ string[][string] selectedConfigurations(string repoRoot)
     return selected;
 }
 
+/**
+The `-c` and `-b` requests (build-graph E7) of each in-repo package, by its
+`:name`: every configuration its recipe declares under `checked`, as `ci
+build -c` builds it; each `unittest-*` configuration as a test root, as `ci
+test -c` builds it; and the test root under each benchmark or debugging
+build type the recipe declares, as `ci test -b` builds it.
+*/
+Request[] configuredRequests(string repoRoot)
+{
+    static immutable testBuildTypes = ["bench", "bench-unchecked", "bench-static", "unittest-debug"];
+    Request[] requests;
+    const root = readDubManifest(repoRoot.buildPath("dub.sdl"));
+    foreach (sub; root.value.subPackages)
+    {
+        const manifest = readDubManifest(repoRoot.buildPath(sub.path, "dub.sdl")).value;
+        const name = ":" ~ manifest.name;
+        foreach (ref c; manifest.configurations)
+        {
+            if (c.name != "unittest")
+                requests ~= Request(name, c.name, "checked", false);
+            if (c.name.startsWith("unittest-"))
+                requests ~= Request(name, c.name, "unittest", true);
+        }
+        foreach (ref b; manifest.buildTypes)
+            if (testBuildTypes.canFind(b.name))
+                requests ~= Request(name, null, b.name, true);
+    }
+    return requests;
+}
+
 /// The tracked files matching `pathspecs`.
 string[] gitLsFiles(string[] pathspecs)
 {
@@ -280,14 +314,14 @@ string[] gitLsFiles(string[] pathspecs)
 }
 
 /// The single-file examples `ci examples standalone` runs: the globs of
-/// `standaloneExampleGlobs` in `apps/ci/src/app.d`, read from the source so
+/// `standaloneExampleGlobs` in `apps/ci/src/commands/files.d`, read from the source so
 /// the oracle follows that list.
 string[] exampleFiles()
 {
-    const source = readText("apps/ci/src/app.d");
+    const source = readText("apps/ci/src/commands/files.d");
     const start = source.indexOf("string[] standaloneExampleGlobs()");
     if (start < 0)
-        throw new Exception("standaloneExampleGlobs not found in apps/ci/src/app.d");
+        throw new Exception("standaloneExampleGlobs not found in apps/ci/src/commands/files.d");
     const end = start + source[start .. $].indexOf("];");
     string[] globs;
     foreach (line; source[start .. end].lineSplitter)
@@ -414,9 +448,9 @@ int main(string[] args)
     string[] packages, singleFiles, markdownFiles;
     string compilerName = "ldc2";
     string probe = "apps/ci/tools/build/dub_resolve_probe";
-    bool verbose;
+    bool verbose, configured;
     getopt(args, "package", &packages, "single-file", &singleFiles, "markdown", &markdownFiles,
-        "compiler", &compilerName, "probe", &probe, "verbose", &verbose);
+        "compiler", &compilerName, "probe", &probe, "verbose", &verbose, "configured", &configured);
     // No selection selects everything in scope.
     const everything = packages.length == 0 && singleFiles.length == 0 && markdownFiles.length == 0;
 
@@ -465,6 +499,12 @@ int main(string[] args)
         foreach (c; selected.get(p, null))
             requests ~= Request(p, c, "checked", false);
     }
+    // E7: every configuration and test build type `ci build -c`, `ci test -c`
+    // and `-b` take, each once.
+    if (everything || configured)
+        foreach (r; configuredRequests(repoRoot))
+            if (packages.canFind(r.package_) && !requests.canFind!(q => q.probeArgument == r.probeArgument))
+                requests ~= r;
     // Single-file packages, under the build type `ci` runs them with.
     foreach (file; singleFiles)
     {
