@@ -175,7 +175,9 @@ of every variant key.
   flat SHA-256, and a git checkout against its NAR hash, which the build graph
   computes itself.
 
-A dependency missing from the lockfiles is a resolution error, and so is a
+A path dependency a package states at its top level stands for its package
+below that package: a dependency below it that asks for the package by
+version resolves to that path, and no lock is asked, as dub selects it. A dependency missing from the lockfiles is a resolution error, and so is a
 locked source that a version range or repository pin naming it does not
 admit: every one, from every package depending on it, at the top level or in
 any configuration, whichever configuration the request builds. The resolver

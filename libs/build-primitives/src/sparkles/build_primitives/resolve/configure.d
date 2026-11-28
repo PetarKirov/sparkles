@@ -1150,6 +1150,24 @@ importPaths "include"
     assert(missing.hasError && missing.error.message.canFind("no configuration `nope`"), missing.error.message);
 }
 
+/// A dependency asked for by version resolves to the path a dependent names,
+/// whichever of the two is met first, as dub selects one package per name.
+@("build_primitives.resolve.configure.resolve.pathWinsOverVersion")
+@safe unittest
+{
+    auto tree = memoryTree([
+        "/s/dub.sdl": "name \"s\"\ntargetType \"executable\"\ndependency \"a\" path=\"a\"\ndependency \"k\" path=\"k\"\n",
+        "/s/source/app.d": "void main() {}",
+        "/s/a/dub.sdl": "name \"a\"\ndependency \"k\" version=\"~>0.4.2\"\n",
+        "/s/a/source/a.d": "",
+        "/s/k/dub.sdl": "name \"k\"\n",
+        "/s/k/source/k.d": "",
+    ]);
+    auto r = resolve(ResolveRequest(directory: "/s", platform: linuxLdc), tree);
+    assert(r.hasValue, r.error.message);
+    assert(r.value.target("k").directory == "/s/k");
+}
+
 @("build_primitives.resolve.configure.resolve.errors")
 @safe unittest
 {
