@@ -474,7 +474,9 @@ executor can run them (see [task DAG](../task-dag/SPEC.md)). Their form is
 the one [observability OBD2](../observability/SPEC.md#_11-run-records) states,
 so that measurements line up across toolchain bumps; BGA8 adopts it at E2
 (see [PLAN.md](./PLAN.md)). Edges between actions are ordinary `onSuccess`
-task edges. The default weights are:
+task edges. Every action but a `test` looks its result up first (task-DAG
+TDM7): it is charged its claim only when the lookup misses and it executes,
+so a run whose lookups hit admits them all at once. The default weights are:
 
 - `compile` 1, since one LDC compile runs one thread (task-DAG TDM10);
 - `archive` 1;

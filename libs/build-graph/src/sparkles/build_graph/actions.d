@@ -658,7 +658,10 @@ TaskNode[] taskNodes(ref const ActionGraph g) @safe
             kind: a.kind == ActionKind.test ? TaskKind.test : TaskKind.build,
             label: shortLabel(a.id),
             order: PresentationKey(1, a.id.text, a.kind, 0),
-            resources: ResourceClaim(jobsWeight: a.weight, exclusiveKeys: a.exclusiveKeys.dup),
+            // TDM7, BGA8: a build action looks its result up first, charged
+            // nothing until it misses; a test runs on every request (BGX2).
+            resources: ResourceClaim(jobsWeight: a.weight, exclusiveKeys: a.exclusiveKeys.dup,
+                lookupFirst: a.kind != ActionKind.test),
             action: copyOf(a.action),
             failurePolicy: a.provisional ? FailurePolicy.provisional : FailurePolicy.authoritative,
             // A build action's output (deprecations, cache notes) matters
@@ -1241,7 +1244,11 @@ version (unittest)
     // The executor accepts the nodes: no cycle, no unknown endpoint.
     TaskGraphBuilder builder;
     foreach (n; taskNodes(a))
+    {
+        // TDM7: every action but a test looks its result up first.
+        assert(n.resources.lookupFirst == (n.kind != TaskKind.test), n.id.text);
         builder.add(n);
+    }
     foreach (e; a.edges)
         builder.add(e);
     const built = builder.build();
