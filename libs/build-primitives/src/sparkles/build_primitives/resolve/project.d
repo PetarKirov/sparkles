@@ -153,6 +153,9 @@ final class Project
 {
     Package root;            ///
     Package[string] byName;  /// every package reached, by full name
+    /// The packages a path dependency named, by root name: each stands for
+    /// its package, and its sub-packages, below the package that named it.
+    Package[string] byPath;
     private Package[string] byRecipe; // root packages by recipe directory
     private Package[string] subPackages; // subpackages by full name, once read
     private ParsedRecipe[string] recipesRead; // by directory: each recipe read and parsed once
@@ -466,26 +469,64 @@ private Package resolveSubPackage(Project project, Package base, string sub) @sa
 }
 
 // dub's `collectDependenciesRec`: every dependency of every configuration.
+// A package's path dependencies load before its other ones, so one that a
+// dependency asks for by version resolves to the path its dependent names,
+// as dub selects a path dependency for the whole graph (a comparison snippet
+// names `kiss` by path, and the `collie` it names asks for `kiss` by version).
 private void collectDependencies(Project project, Package p) @safe
 {
     project.byName[p.name] = p;
-    foreach (name; p.allDependencyNames)
+    // Every range `p` gives `name`: the top level's and each configuration's.
+    DependencySpec[] specsOf(string name)
     {
-        // Every range `p` gives `name`: the top level's and each
-        // configuration's.
         DependencySpec[] specs;
         foreach (ref c; [p.settings] ~ configurationSettings(p))
             if (auto s = name in c.dependencies)
                 if (!s.optional || optionalSelected(project, p, name))
                     specs ~= *s;
+        return specs;
+    }
+    // The path dependencies its top level states first, each loaded before
+    // any is collected: a configuration's does not displace another's.
+    Package[string] pending;
+    foreach (name; p.allDependencyNames)
+    {
+        const top = name in p.settings.dependencies;
+        if (top is null || !top.path.length || top.repository.length || name in project.byName)
+            continue;
+        if (top.optional && !optionalSelected(project, p, name))
+            continue;
+        {
+            auto dependency = loadDependency(project, p, name, *top);
+            if (dependency.name !in project.byName)
+            {
+                project.byName[dependency.name] = dependency;
+                pending[dependency.name] = dependency;
+                project.byPath[rootNameOf(name)] = dependency.base;
+            }
+        }
+    }
+    foreach (name; p.allDependencyNames)
+    {
+        const specs = specsOf(name);
         if (specs.length == 0)
             continue;
         // Every range must admit the locked version: each of this
         // dependent's, and each later dependent's, not only the one that
         // loaded the package.
+        // A package a path named already stands for it here: no lock is asked.
+        const byPath = loadedByPath(project, name);
         foreach (ref spec; specs)
             if (auto source = lockedSource(project, p, name, spec))
-                checkLocked(p, name, spec, *source);
+                if (!byPath)
+                    checkLocked(p, name, spec, *source);
+        if (auto loaded = name in pending)
+        {
+            auto dependency = *loaded;
+            pending.remove(name);
+            collectDependencies(project, dependency);
+            continue;
+        }
         if (name in project.byName)
             continue;
         auto dependency = loadDependency(project, p, name, specs[0]);
@@ -493,6 +534,10 @@ private void collectDependencies(Project project, Package p) @safe
             collectDependencies(project, dependency);
     }
 }
+
+// Whether a path dependency named `name`'s package.
+private bool loadedByPath(Project project, string name) @safe pure nothrow
+    => (rootNameOf(name) in project.byPath) !is null;
 
 // Whether dub uses the optional dependency `name` of `from`. dub's
 // `collectDependenciesRec` wants one only when the selections pick its
@@ -561,6 +606,10 @@ private Package loadDependency(Project project, Package from, string name, const
         base = loadRecipe(project, normalizedPath(from.directory, spec.path), rootName);
     else if (auto inTreeDirectory = rootName in project.inTree)
         base = loadRecipe(project, normalizedPath(*inTreeDirectory), rootName);
+    // A package a path already named stands for it, a sub-package of it too
+    // (BGR4).
+    else if (auto byPath = rootName in project.byPath)
+        base = *byPath;
     // A repository dependency is pinned by the locks like a registry one,
     // and the locks must pin what the recipe asks for.
     else if (auto source = lockedSource(project, from, name, spec))
