@@ -175,10 +175,14 @@ task's handle, a note and the time — each column as wide as its widest
 entry in the planned graph, so every row lines up with the first. The time
 is always the last column, right-aligned to the terminal's right edge as
 the live view's durations are, and always has one decimal (`423.0ms`,
-`8.9s`, `2.6m`). The handle, `kind:key[:leg]` with the key
-cut to six digits, names the task to `ci cache explain`. The rows are laid
-out by the table component (`sparkles.ui.components.table`): `--table clean`
-aligns them alone, `--table boxed` frames them under a header, with a
+`8.9s`, `2.6m`). Every size `ci` writes, in a status line or a log record,
+is in binary units, with one decimal from KiB up, as
+`sparkles.base.text.writers.writeBytes` writes it (`512B`, `512.0MiB`,
+`51.5GiB`); a line that also serves a script, such as `ci cache stats`'s, gives
+the exact count first. The handle, `kind:key[:leg]`
+with the key cut to six digits, names the task to `ci cache explain`. The
+rows are laid out by the table component (`sparkles.ui.components.table`):
+`--table clean` aligns them alone, `--table boxed` frames them under a header, with a
 failure's lines spanning the columns beneath its row. By default the console
 **must** show:
 
@@ -206,9 +210,11 @@ failed run says so in its lines and writes no further error message.
 **CIC28: The admission line.** While `ci test` runs, the live view (CIC18)
 **must** draw beneath its tally one line of what the executor admits (task-DAG
 TDO10): the tokens, the threads and the memory the running tasks are charged
-(task-DAG TDM18) against the capacity and the budgets, the memory available
-to the run (CIC23) and the free space of the store's file system, the running
-and ready counts, and, when a ready task waits, why (`WaitReason`) and which
+(task-DAG TDM18) against the capacity and the budgets, with the budget's
+cap beside it when the budget follows the memory available and the two
+differ (`RAM 8.0GiB/9.4GiB (cap 23.1GiB)`), the memory available to the run
+(CIC23) and the free space of the store's file system, the running and ready
+counts, and, when a ready task waits, why (`WaitReason`) and which
 task, named as the status lines name it. The line **must** fit the terminal's
 width in cells (a wide character takes two), or with `--table boxed` the cell
 its row spans: too wide, it drops the task's name, then the free memory and
@@ -259,7 +265,8 @@ own and report neither.)
     store's eviction, and the change (CIC23);
   - `Memory`: the run scope's measured peak (its `memory.peak`, CIC22), the
     most the running tasks were charged at an admission pass (task-DAG TDM18:
-    each its prediction, or its sampled peak when larger), and the budget.
+    each its prediction, or its sampled peak when larger), and the budget,
+    with its cap when that differs.
 
 The summary **must** be gathered from the run's events by an observer
 (task-DAG TDO11) and the phases' clocks, reading nothing else while the run
@@ -268,7 +275,8 @@ counts **must** be the driver's (`RunStats`), which knows what the events
 cannot: an action that failed before its process started ran nothing, and a
 result its digest record served (BGS5) may be made later all the same. It
 **must** be kept as JSON (`format` 1; durations in seconds, sizes in bytes, a
-value not measured `null`, with the run's exit code) in the run directory as
+value not measured `null`, with the run's exit code and the budget's cap,
+`null` when the executor reports none) in the run directory as
 `summary.json` and beneath the cache home as
 `sparkles/runs/last-summary-1.json`, for `ci stats` or a CI step to read,
 under `--output plain` too, which writes no lines of it. A run whose events

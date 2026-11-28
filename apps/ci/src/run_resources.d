@@ -197,20 +197,21 @@ ulong diskReserve(ulong size) @safe pure nothrow @nogc => size / 10 < 5 * gib ? 
 /// ditto
 ulong diskFloor(ulong size) @safe pure nothrow @nogc => diskReserve(size) / 2;
 
-/// `bytes` for a message: MiB below 1 GiB, else GiB with one decimal.
+/// `bytes` for a message, as every size `ci` shows is written: binary units
+/// with one decimal (`512.0MiB`, `3.5GiB`, `sparkles.base.text.writers.writeBytes`).
 string sizeText(ulong bytes) @safe pure
 {
-    import std.format : format;
+    import sparkles.base.text.writers : formatted, writeBytes;
 
-    return bytes < gib ? format!"%s MiB"(bytes / mib) : format!"%.1f GiB"(double(bytes) / gib);
+    return formatted!writeBytes(bytes).toString;
 }
 
 ///
 @("run_resources.sizeText")
 @safe pure unittest
 {
-    assert(sizeText(512 * mib) == "512 MiB", "a small tmpfs is not 0 GiB");
-    assert(sizeText(3 * gib + gib / 2) == "3.5 GiB");
+    assert(sizeText(512 * mib) == "512.0MiB", "a small tmpfs is not 0 GiB");
+    assert(sizeText(3 * gib + gib / 2) == "3.5GiB");
 }
 
 /**
@@ -285,7 +286,7 @@ private AdmissionGate decideGateKind(const DiskState[] disks, double pressure, u
     // A small tmpfs gets a small reserve: 1 GiB has 100 MiB.
     assert(diskReserve(gib) == gib / 10 && diskFloor(gib) == gib / 20);
     assert(decideGate([DiskState("/tmp", gib, 200 * mib)], 0).kind == AdmissionGate.Kind.open);
-    assert(decideGate([DiskState("/tmp", gib, 40 * mib)], 0).message.canFind("40 MiB free"));
+    assert(decideGate([DiskState("/tmp", gib, 40 * mib)], 0).message.canFind("40.0MiB free"));
     // TDM18: the headroom is what is available past the margin, whatever
     // the answer; none without a margin.
     assert(decideGate([roomy], 0, 10 * gib, 4 * gib).headroom == 6 * gib);
@@ -335,6 +336,9 @@ ulong resultBytesOf(string line) @safe pure
 @safe pure unittest
 {
     assert(resultBytesOf("1378 results, 6119084032 bytes; records 965726711 bytes\n") == 6_119_084_032);
+    // The line `size` writes, each count also in binary units.
+    assert(resultBytesOf("1378 results, 6119084032 bytes (5.7GiB); records 965726711 bytes (921.0MiB)\n")
+        == 6_119_084_032);
     assert(resultBytesOf("nothing") == 0);
 }
 
@@ -1342,10 +1346,10 @@ string budgetText(ulong cap, MemoryLimit limit) @safe pure
 @safe pure unittest
 {
     assert(budgetText(17 * gib, MemoryLimit(20 * gib, "/user.slice/sparkles-ci-1-2.scope"))
-        == "memory budget: at most 17.0 GiB, from the memory.max of /user.slice/sparkles-ci-1-2.scope, 20.0 GiB; "
+        == "memory budget: at most 17.0GiB, from the memory.max of /user.slice/sparkles-ci-1-2.scope, 20.0GiB; "
         ~ "less while the host has less free");
     assert(budgetText(5 * gib, MemoryLimit(7 * gib))
-        == "memory budget: at most 5.0 GiB, from 85 % of the host's memory, 7.0 GiB; less while the host has less free");
+        == "memory budget: at most 5.0GiB, from 85 % of the host's memory, 7.0GiB; less while the host has less free");
     assert(budgetText(0, MemoryLimit(0)) == "memory budget: none, the host's memory unknown");
 }
 

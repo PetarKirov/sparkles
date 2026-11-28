@@ -16,9 +16,9 @@ program.
 ci test --build-only --from versions 2>&1 | grep 'memory:'
 ```
 
-`memory: contained by sparkles-ci-<pid>-<n>, MemoryMax <bytes> bytes, each
-action accounted` means the run is in its own scope: at `MemoryMax` the kernel
-kills only the run's processes. `memory: unconfined: …` says why it is not, most
+`memory: contained by sparkles-ci-<pid>-<n>, MemoryMax 51.5GiB, each action
+accounted` means the run is in its own scope: at `MemoryMax` the kernel kills
+only the run's processes. `memory: unconfined: …` says why it is not, most
 often a session without a systemd user manager (an SSH session without
 lingering, a container). Lower the limit with `--memory-max=20G`, or the
 `SPARKLES_CI_MEMORY_MAX` variable, when the host runs other heavy work.

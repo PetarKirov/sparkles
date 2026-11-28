@@ -393,12 +393,16 @@ never truncate each other's spill file — and an ordinary id reads as itself.
 // TDM20: the line a task killed at its own limit adds to its output.
 private string killedLine(ulong limit, ulong peak) @safe pure nothrow
 {
-    import std.conv : text;
+    import std.array : appender;
+    import sparkles.base.text.writers : writeBytes;
 
-    try
-        return text("killed at its memory limit of ", limit >> 20, " MiB (peak ", peak >> 20, " MiB)");
-    catch (Exception)
-        return "killed at its memory limit";
+    auto w = appender!string;
+    w.put("killed at its memory limit of ");
+    writeBytes(w, limit);
+    w.put(" (peak ");
+    writeBytes(w, peak);
+    w.put(")");
+    return w[];
 }
 
 string sandboxPath(const TaskId id) @safe pure nothrow
@@ -737,7 +741,7 @@ unittest
         auto run = runLive([big, small], null, ExecutorOptions(capacity: 2), null, 1024 * 1024, 2, 0);
         assert(kindOf(run.result.outcomes[0]) == OutcomeKind.failed);
         assert(run.result.outcomes[0].match!((Failed f) => f.reason == FailureReason.memoryLimit, _ => false));
-        assert(run.spooledText[0].canFind!(l => l.canFind("killed at its memory limit of 64 MiB")), run.spooledText[0].join("|"));
+        assert(run.spooledText[0].canFind!(l => l.canFind("killed at its memory limit of 64.0MiB")), run.spooledText[0].join("|"));
         assert(kindOf(run.result.outcomes[1]) == OutcomeKind.succeeded);
     }
     else
@@ -960,6 +964,6 @@ unittest
         ["leg": &leg]);
     assert(told["a-killed"] == 2UL << 30 && told["b-fits"] == 2UL << 30, "twice the prediction");
     assert(run.result.outcomes[0].match!((Failed f) => f.reason == FailureReason.memoryLimit, _ => false));
-    assert(run.linesOf[0].canFind!(l => l.canFind("killed at its memory limit of 2048 MiB (peak 3072 MiB)")));
+    assert(run.linesOf[0].canFind!(l => l.canFind("killed at its memory limit of 2.0GiB (peak 3.0GiB)")));
     assert(kindOf(run.result.outcomes[1]) == OutcomeKind.succeeded);
 }

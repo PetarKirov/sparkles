@@ -10,6 +10,7 @@ module docs_wasm;
 
 import std.conv : octal;
 import sparkles.core_cli.args : failRun, ranOk, RunExpected;
+import sparkles.base.text.writers : formatted, writeBytes;
 
 /// The modules the site loads, as `.#docs-wasm` installs them.
 immutable string[] docsWasmModules = ["spk-text.wasm", "spk-table.wasm", "spk-wired.wasm"];
@@ -62,7 +63,7 @@ RunExpected!void stageDocsWasm(string repoRoot)
         const target = buildPath(outDir, m);
         copy(buildPath(store, m), target);
         setAttributes(target, octal!644);
-        stderr.writeln("ci docs stage-wasm: wrote ", target, " (", getSize(target), " bytes)");
+        stderr.writeln("ci docs stage-wasm: wrote ", target, " (", formatted!writeBytes(getSize(target)), ")");
     }
     return ranOk();
 }

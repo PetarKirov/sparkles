@@ -34,6 +34,7 @@ import sparkles.base.expected : Expected, err, ok;
 import sparkles.build_primitives.git_env : gitChildEnvironment;
 
 import perf_record : isRunId, privacyRejection, Producer, recordSchema, recordVersion;
+import sparkles.base.text.writers : formatted, writeBytes;
 
 /// The ref the history lives on.
 enum historyRef = "refs/perf/data";
@@ -449,7 +450,8 @@ string validateRecord(in RecordFiles r, string expectedPrefix) @safe
             return path ~ " holds " ~ why;
     }
     if (total > recordSizeBound)
-        return format("%d bytes, over the %d-byte bound", total, recordSizeBound);
+        return format("%s (%d bytes), over the %s bound", formatted!writeBytes(total), total,
+            formatted!writeBytes(recordSizeBound));
     try
     {
         auto v = parseJSON(r.files["run.json"]);
