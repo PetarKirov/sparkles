@@ -356,7 +356,15 @@ subject to the gate (TDM19), so a wrong prediction costs time and never stalls
 the run. A running node holds the larger
 of its prediction and the largest resident set it has reported (`TaskUsage`),
 at most the budget, so a node that outgrows its prediction keeps later ones
-waiting rather than sharing memory it already uses. Without a budget the
+waiting rather than sharing memory it already uses. Until a node first reports a
+resident set it is charged the larger of its prediction and its
+`unsampledBytes`, a conservative charge its planner gives a node on a
+kind's default, until it reports one past its warm-up, half its predicted
+duration and at most ten seconds (`ExecutorOptions.unsampledHold`): a compile
+grows over seconds and its first samples say little of its peak. That report
+brings the charge to the larger of its prediction and what it uses, and a
+report of no resident set counts for nothing. So a burst of nodes on low defaults does not
+start together before any of them is measured. Without a budget the
 dimension is off. The predictions are the planner's: `ci` records each action's measured peak and
 predicts from it ([CIC23](../../ci/task-dag/SPEC.md#_5-8-commit-checks)).
 

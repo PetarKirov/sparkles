@@ -177,6 +177,9 @@ struct ExecutorOptions
     /// TDM10: what the running nodes' threads (`ResourceClaim.threads`, else
     /// their weight) may add up to; zero turns the dimension off.
     uint threadBudget;
+    /// TDM18: how long at most a node keeps its conservative charge
+    /// (`ResourceClaim.unsampledBytes`) before its resident set ends it.
+    Duration unsampledHold = 10.seconds;
 }
 
 /// What a run produced.
@@ -292,6 +295,7 @@ struct TaskExecutor(X, C, D, S)
         bypassedSince = new MonoTime[n];
         bypassed = new bool[n];
         memoryHeld = new ulong[n];
+        sampled = new bool[n];
         order = admissionOrder(*graph);
     }
 
@@ -458,6 +462,7 @@ private:
     // its prediction and the resident set it last reported, clamped to it.
     ulong memoryInUse;
     ulong[] memoryHeld; // per task, while it runs
+    bool[] sampled;     // TDM18: per task, whether it has reported a resident set
     uint[] order;       // TDM8: the indices in admission order
     MonoTime[] bypassedSince; // TDM8: when a ready task was first passed over
     bool[] bypassed;          // ditto: whether it was
@@ -641,7 +646,7 @@ private:
         const memory = memoryOf(claim);
         // A claim above the budget starts only on an idle executor, and
         // nothing starts beside one (TDM18).
-        const alone = options.memoryBudget && claim.memoryBytes > options.memoryBudget;
+        const alone = options.memoryBudget && chargeOf(claim) > options.memoryBudget;
         bool aloneLeft = aloneRunning;
         const threads = options.threadBudget ? claim.admittedThreads(options.threadBudget) : 0;
         ulong tokens = free, inUse = memoryInUse, threadsUsed = threadsInUse;
@@ -652,7 +657,7 @@ private:
             if (options.threadBudget)
                 threadsUsed -= ended.admittedThreads(options.threadBudget);
             inUse -= memoryHeld[e.task] < inUse ? memoryHeld[e.task] : inUse;
-            if (options.memoryBudget && ended.memoryBytes > options.memoryBudget)
+            if (options.memoryBudget && chargeOf(ended) > options.memoryBudget)
                 aloneLeft = false;
             const idle = k + 1 == ends.length;
             if (idle || !alone && !aloneLeft && weight <= tokens && memoryFits(memory, inUse)
@@ -674,9 +679,20 @@ private:
 
     // TDM18: what a claim takes from the memory budget: clamped to it, so a
     // claim above the budget runs alone; nothing without a budget.
+    // TDM18: what a node claims at its start, its conservative charge when
+    // that is the larger; a claim above the budget runs alone.
+    static ulong chargeOf(const ref ResourceClaim claim) @safe pure nothrow @nogc
+        => claim.unsampledBytes > claim.memoryBytes ? claim.unsampledBytes : claim.memoryBytes;
+
     ulong memoryOf(const ref ResourceClaim claim) const @safe pure nothrow @nogc
-        => !options.memoryBudget ? 0 : claim.memoryBytes < options.memoryBudget ? claim.memoryBytes
-        : options.memoryBudget;
+    {
+        if (!options.memoryBudget)
+            return 0;
+        // TDM18: until its first resident set, a node is charged its
+        // conservative charge when that is the larger.
+        const charge = chargeOf(claim);
+        return charge < options.memoryBudget ? charge : options.memoryBudget;
+    }
 
     // TDM19: the wait before the gate is asked again: the clock's, where it
     // sleeps (a test's virtual time), else the scheduler's timer.
@@ -904,7 +920,7 @@ private:
         // prediction above the budget runs alone and never stalls the run;
         // while it runs, nothing else starts, a zero claim included.
         const memory = memoryOf(claim);
-        const alone = options.memoryBudget && claim.memoryBytes > options.memoryBudget;
+        const alone = options.memoryBudget && chargeOf(claim) > options.memoryBudget;
         // A budget the running nodes' resident sets overdraw fits nothing, a
         // zero claim included.
         lastWait = weight > free ? WaitReason.tokens
@@ -1061,9 +1077,30 @@ private:
 
     void onUsage(TaskIndex t, ulong rss, Duration cpu)
     {
-        // TDM18: a node that outgrows its prediction holds what it uses.
+        // TDM18: a node that outgrows its prediction holds what it uses. A
+        // conservative charge ends with the first resident set reported once
+        // the node is past its warm-up, half its predicted duration and at
+        // most `unsampledHold`: a compile grows over seconds, and its first
+        // samples say little of its peak. A sample of no resident set counts
+        // for nothing.
         const used = rss < options.memoryBudget ? rss : options.memoryBudget;
-        if (state[t.value] == TaskState.running && used > memoryHeld[t.value])
+        const half = (*graph)[t].resources.predictedDuration / 2;
+        const warmup = half < options.unsampledHold ? half : options.unsampledHold;
+        if (state[t.value] == TaskState.running && !sampled[t.value] && rss
+            && clock.now() - started[t.value] >= warmup)
+        {
+            sampled[t.value] = true;
+            const predicted = (*graph)[t].resources.memoryBytes;
+            const floor = predicted < options.memoryBudget ? predicted : options.memoryBudget;
+            const target = used > floor ? used : floor;
+            const freed = target < memoryHeld[t.value];
+            memoryInUse = memoryInUse - memoryHeld[t.value] + target;
+            memoryHeld[t.value] = target;
+            // What it no longer holds may admit another: wake the scheduler.
+            if (freed)
+                cast(void) completions.tryPut(Completion(TaskIndex.init));
+        }
+        else if (state[t.value] == TaskState.running && used > memoryHeld[t.value])
         {
             memoryInUse += used - memoryHeld[t.value];
             memoryHeld[t.value] = used;
@@ -1105,7 +1142,7 @@ private:
                 threadsInUse -= claim.admittedThreads(options.threadBudget);
             memoryInUse -= memoryHeld[i];
             memoryHeld[i] = 0;
-            if (options.memoryBudget && claim.memoryBytes > options.memoryBudget)
+            if (options.memoryBudget && chargeOf(claim) > options.memoryBudget)
                 aloneRunning = false;
             lastFinish = clock.now();
             foreach (key; claim.exclusiveKeys)
@@ -1377,6 +1414,59 @@ unittest
     assert(run.outcomeOf(g, "h") == "cancelled" && run.outcomeOf(g, "q") == "cancelled");
     assert(run.outcomeOf(g, "d") == "cancelled", "the dependent of a task turned away is decided");
     assert(run.outcomeOf(g, "z") == "succeeded", "the cleanup ran");
+}
+
+/// TDM18: a node on a default prediction is charged its conservative charge
+/// until it reports a resident set, so a burst of them does not start
+/// together on the low prediction; its first sample brings the charge down.
+@("build_primitives.task.executor.admission.coldBurstChargedConservatively")
+@system
+unittest
+{
+    import std.conv : text;
+
+    // Ten cold compiles predicted at 1, charged 4 until sampled, on a budget
+    // of 20: five start at once, not ten. Each reports 1 after 5 ms, which
+    // brings its charge down and admits more.
+    TaskNode[] nodes;
+    Script[string] scripts;
+    foreach (k; 0 .. 10)
+    {
+        nodes ~= tnode(text("c", k));
+        nodes[$ - 1].resources.memoryBytes = 1;
+        nodes[$ - 1].resources.unsampledBytes = 4;
+        scripts[text("c", k)] = Script(10.msecs, rss: 1, rssAfter: 5.msecs);
+    }
+    const g = graphOf(nodes, null);
+    auto run = runFake(g, scripts, ExecutorOptions(capacity: 32, memoryBudget: 20));
+    assert(run.result.exitCode == 0);
+    size_t atOnce;
+    foreach (k; 0 .. 10)
+        atOnce += run.startedAt[text("c", k)] == MonoTime.zero;
+    assert(atOnce == 5, text(atOnce, " started before any sample"));
+    // At 5 ms the five sampled hold 1 each: three more fit at 4, and the
+    // last two once those report.
+    size_t atFirstSamples;
+    foreach (k; 0 .. 10)
+        atFirstSamples += run.startedAt[text("c", k)] - MonoTime.zero == 5.msecs;
+    assert(atFirstSamples == 3, text(atFirstSamples, " started as the first samples arrived"));
+    // A sample within the warm-up, half the predicted duration, ends nothing:
+    // predicted at 20 ms, the samples at 5 ms admit no one before 10 ms.
+    foreach (ref n; nodes)
+        n.resources.predictedDuration = 20.msecs;
+    const warm = graphOf(nodes, null);
+    auto held = runFake(warm, scripts, ExecutorOptions(capacity: 32, memoryBudget: 20));
+    foreach (k; 0 .. 10)
+        assert(held.startedAt[text("c", k)] - MonoTime.zero != 5.msecs, "no charge ends within the warm-up");
+    // Without the charge, all ten start on their predictions.
+    foreach (ref n; nodes)
+        n.resources.unsampledBytes = 0;
+    const loose = graphOf(nodes, null);
+    auto burst = runFake(loose, scripts, ExecutorOptions(capacity: 32, memoryBudget: 20));
+    size_t all;
+    foreach (k; 0 .. 10)
+        all += burst.startedAt[text("c", k)] == MonoTime.zero;
+    assert(all == 10);
 }
 
 /// TDM18: a running task that reports a resident set above its prediction

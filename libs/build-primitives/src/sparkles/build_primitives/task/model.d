@@ -233,6 +233,12 @@ struct ResourceClaim
     /// test leg's workers use their threads in bursts (TDM10). Zero runs as
     /// many as its weight. What a run's thread budget bounds.
     uint threads;
+    /// What the node is charged of the memory budget until it first reports
+    /// a resident set, when it is more than `memoryBytes` (TDM18): a
+    /// conservative charge for a node on a kind's default, so a burst of
+    /// them does not start together on a low prediction. Zero charges
+    /// `memoryBytes` from the start.
+    ulong unsampledBytes;
 
     /// The weight actually taken from `capacity` tokens: a claim larger than
     /// the capacity is clamped, so it runs alone rather than deadlocking.

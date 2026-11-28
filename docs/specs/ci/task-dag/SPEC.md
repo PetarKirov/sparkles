@@ -785,8 +785,9 @@ and 85 % of a runner's memory is less than its jobs had before containment.
 its actions by memory (task-DAG TDM18). Its budget is the `memory.max` of the
 cgroup that bounds it — the nearest of its own and its ancestors below the user
 manager with one: its scope (CIC22), a caller's limited cgroup, or the run a
-parent `ci` started it in — or, unbounded, the memory available at the start,
-less `ci`'s reserve: the larger of its resident set at the start and 2 GiB,
+parent `ci` started it in, but no more than the memory available at the
+start, which other work on a shared host may hold — or, unbounded, the memory
+available at the start, less `ci`'s reserve: the larger of its resident set at the start and 2 GiB,
 which covers what it grows to over a run of every package, never more than half
 the limit. Each action's prediction is the largest peak recorded for it under
 its task identity without the key digest
@@ -797,7 +798,7 @@ sampled resident set elsewhere, from an action that succeeded or was killed at
 its own limit, never one that failed early, timed out or was stopped. A kill
 records the limit, so the next limit is twice that, up to the budget: a leak
 costs a few runs and stops at the budget, and a genuine need is met; a success
-after a kill replaces the kill. Runs
+after a kill replaces the kill, and a kill replaces only a smaller record. Runs
 sharing the cache merge their peaks under a lock on the file, and a run that
 measured nothing new writes nothing. An action on its kind's default, or on a record
 of such a kill, killed by `SIGKILL`, which nothing in a run sends but the
@@ -808,7 +809,10 @@ bound, which its next run is predicted at but which sets it no limit below
 the ceiling, and another such kill raises it again. A test leg's workers are not covered: the leg ends
 as an ordinary failure. One with no record takes its kind's default: 1.5 GiB
 for a test root's compile, 2 GiB for another compile, 256 MiB for a link,
-4 GiB for a test leg, 512 MiB for the rest. For a test root's compile and a link the default is
+4 GiB for a test leg, 512 MiB for the rest. Until it reports a resident set past its warm-up (task-DAG TDM18), an action with no
+record, or with only an `oom` kill's, is charged more: a test root's compile 4 GiB, above the 90th percentile, and a link
+512 MiB, about the largest (task-DAG TDM18), so the prediction speeds the
+admission that follows a sample, not a cold burst of them. For a test root's compile and a link the default is
 about the 75th percentile of what the kind measures, not its largest; for
 another compile it is above the largest (1.9 GiB): the few larger actions are
 caught by the running nodes' reported resident sets, which stop further

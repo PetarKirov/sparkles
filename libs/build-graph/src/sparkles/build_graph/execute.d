@@ -1010,8 +1010,12 @@ struct ActionDriver
             {
                 const key = memoryIdentity(ownId.get(id.text, id).text);
                 auto known = key in stats.memoryPeaks;
-                stats.memoryPeaks[key] = MemoryPeak(known && known.bytes > peak ? known.bytes : peak,
-                    killed || known && known.killed, !rec.memoryLimitKilled && sigkilled || known && known.oom);
+                // A success measures the need and replaces a kill; a kill
+                // replaces only a smaller record (ci CIC23).
+                const mine = MemoryPeak(peak, killed, !rec.memoryLimitKilled && sigkilled);
+                stats.memoryPeaks[key] = !known ? mine
+                    : !killed ? (known.killed || peak > known.bytes ? mine : *known)
+                    : peak > known.bytes ? mine : *known;
             }
         }
         stats.startedAt[id.text] = began;
