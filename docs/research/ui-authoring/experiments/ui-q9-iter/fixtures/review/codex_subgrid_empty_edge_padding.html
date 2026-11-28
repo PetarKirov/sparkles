@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>codex_subgrid_empty_edge_padding</title>
+</head>
+<body>
+
+<div id="test-root" style="display: grid; width: 200px; grid-template-columns: 20px auto; justify-content: start;">
+  <div style="display: grid; grid-area: 1 / 1 / auto / span 2; grid-template-columns: subgrid; padding-left: 50px;"><div style="grid-column: 2;">HHHHHH</div></div>
+  <div style="grid-area: 2 / 2;"></div>
+</div>
+
+</body>
+</html>

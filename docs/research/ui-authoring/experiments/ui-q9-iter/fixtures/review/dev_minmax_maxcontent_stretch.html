@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>dev_minmax_maxcontent_stretch</title>
+</head>
+<body>
+
+<div id="test-root" style="display: grid; width: 300px; grid-template-columns: minmax(50px, max-content) 1fr fit-content(80px);">
+  <div>HHHHHHHH</div><div>H</div><div>HHH&ZeroWidthSpace;HHHHHH</div>
+</div>
+
+</body>
+</html>

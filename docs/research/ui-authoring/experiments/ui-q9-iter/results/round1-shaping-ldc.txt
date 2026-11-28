@@ -1,0 +1,8 @@
+## Round 1 shaping cache (realistic session)
+| size quantum | misses per frame | hit rate per frame | entries after 2,000 frames | frames whose line breaks differ from unquantised |
+| --- | --- | --- | --- | --- |
+| none (1/64 px) | 11.26 | 86.4% | 22516 | 0 of 2000 |
+| 1/16 px | 3.27 | 96.1% | 6535 | 35 of 2000 |
+| 1/4 px | 0.99 | 98.8% | 1982 | 130 of 2000 |
+| 1/2 px | 0.61 | 99.3% | 1211 | 230 of 2000 |
+| 1 px | 0.37 | 99.5% | 749 | 468 of 2000 |

@@ -1,0 +1,6 @@
+build/
+.dub/
+/ui-q9-iter-test-*
+/demo
+*.o
+fixtures/taffy-record.log

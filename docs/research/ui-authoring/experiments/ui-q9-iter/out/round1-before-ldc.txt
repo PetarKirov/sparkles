@@ -1,0 +1,1708 @@
+Using saved setting for 'extra-substituters = https://sparkles.cachix.org https://dlang-community.cachix.org https://cache.sparkles.petar-kirov.dev' from ~/.local/share/nix/trusted-settings.json.
+Using saved setting for 'extra-trusted-public-keys = sparkles.cachix.org-1:CPQ+GG8UKQCNUyvCrgZj8p7P+7cYqpjmGAmUPlLwbZc= dlang-community.cachix.org-1:eAX1RqX4PjTDPCAp/TvcZP+DYBco2nJBackkAJ2BsDQ= cache.sparkles.petar-kirov.dev-1:pyBtPO/Mcyi5aJExiz7yfqnj9GLd65djkPwENpLFY00=' from ~/.local/share/nix/trusted-settings.json.
+WARNING: git-hooks.nix: .git not found; skipping installation.
+             Generating test runner configuration 'ui-q9-iter-test-unittest' for 'unittest' (library).
+    Starting Performing "unittest" build using ldc2 for x86_64.
+  Up-to-date sparkles:metadata ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:reflection ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-attributes ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:base ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:profiling-counters ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-harness ~main: target for configuration [library] is up to date.
+    Building ui-q9-iter ~master: building configuration [ui-q9-iter-test-unittest]
+     Linking ui-q9-iter-test-unittest
+    Finished To force a rebuild of up-to-date targets, run again with --force
+     Running build/ui-q9-iter-test-unittest
+ ✓ fluid q2.fluid.lerpAndUtopia
+ ✓ fluid q2.fluid.rounding.edgesVsLargestRemainder
+ ✓ q2_tests q2.grid.tracks.autoFitCollapsesAutoFillKeeps
+ ✓ q2_tests q2.grid.tracks.rowsTakeTheTallestAndBaselinesAlign
+ ✓ q2_tests q2.subgrid.cards.rowsAlignAcrossCards
+ ✓ q2_tests q2.subgrid.form.labelColumnAlignsLikeASizeGroup
+ ✓ q2_tests q2.card.container.frameOneAndResize
+ ✓ q2_tests q2.grid.tracks.fitContentAndPercent
+ ✓ q2_tests q2.sizeGroup.participation.scopedAndFitAncestorCorrect
+ ✓ q2_tests q2.grid.tracks.fixedAndFr
+ ✓ q2_tests q2.grid.placement.areasAndNegativeLines
+ ✓ q2_tests q2.breakpoint.atBuildFromTheSurface
+ ✓ q2_tests q2.grid.cell.overflowToolbarHidesByTrackWidth
+ ✓ q2_tests q2.grid.tracks.frWithMinContentFloor
+ ✓ q2_tests q2.grid.tracks.spanningItem.salasExample
+ ✓ q2_tests q2.determinism.sameInputSameLayout
+ ✓ q9_tests q9.B.1.toolbar.lagsAndSettles
+ ✓ q9_tests q9.A.1.toolbar.frameOneAndResize
+ ✓ q2_tests q2.dashboard.frameOne.areas
+ ✓ q9_tests q9.A.2.tooltip.onlyWhenTruncated
+ ✓ q9_tests q9.B.2.tooltip.lags
+ ✓ q9_tests q9.A.3.showMore.frameOne
+ ✓ q9_tests q9.B.3.showMore.lags
+ ✓ q9_tests q9.A.4.containerQuery.parentWidthNotWindow
+ ✓ q2_tests q2.card.surface.followsTheSurfaceNotTheCard
+ ✓ q9_tests q9.B.4.containerQuery.lags
+ ✓ q9_tests q9.A.5.scrollbar.text.frameOne
+ ✓ q9_tests q9.A.5.scrollbar.aspect.terminates
+ ✓ q9_tests q9.B.5.scrollbar.aspect.oscillates
+ ✓ q2_tests q2.grid.placement.sparseVsDense
+ ✓ q9_tests q9.B.7.virtual.revealFromLaggedHeights
+ ✓ q9_tests q9.A.9.sticky.sameFrame
+ ✓ q9_tests q9.A.7.virtual.revealBelowViewport
+ ✓ q9_tests q9.B.8.virtual.insertAboveJumps
+ ✓ q9_tests q9.A.8.virtual.anchorSurvivesInsertAbove
+ ✓ q9_tests q9.B.9.sticky.lags
+ ✓ q9_tests q9.A.10.diagram.edgesFromFinalRects
+ ✓ q9_tests q9.B.10.diagram.edgesLag
+ ✓ q9_tests q9.A.11.labelColumn.frameOne
+ ✓ q9_tests q9.A.10.reorder.dropIndex
+ ✓ q9_tests q9.B.10.reorder.lagsWhenTheListMoves
+ ✓ q2_tests q2.sweep.terminal.40to200.noLag
+ ✓ q9_tests q9.B.11.labelColumn.lags
+ ✓ q9_tests q9.A.12.splitter.dragAndResize
+ ✓ q9_tests q9.B.12.splitter.lags
+ ✓ q9_tests q9.A.13.flip.betweenParents
+ ✓ q9_tests q9.A.14.exit.fadesWhereItWas
+ ✓ q2_tests q2.cache.nestedGrids.sameLayoutFewerQueries
+ ✓ q2_tests q2.rounding.edgesStayPutLargestRemainderDrifts
+ ✗ review_agy review.agy.1.paramsWithPointersAreRejected
+    core.exception.AssertError thrown from src/review_agy.d:81: a pointer in layout params
+    79 │ {
+    80 │     auto ui = new Ui;
+  > 81 │     assert(!__traits(compiles, (*ui).layout(PtrParams())), "a pointer in layout params");
+    82 │     assert(!__traits(compiles, (*ui).layout(DelegateParams())), "a delegate in layout params");
+    83 │     assert(!__traits(compiles, (*ui).layout(ClassParams())), "a class in layout params");
+    --- stack trace ---
+    src/review_agy.d:81 [0x55555568126b]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.12.cachedWorkIsBoundedByDistinctQuestions
+    core.exception.AssertError thrown from src/review_agy.d:210: d=2: 3-width 25 (≤ 9), 2-width containers 14 (≤ 6)
+    208 │             q2 += k;
+    209 │         }
+  > 210 │         assert(three <= q3 && two <= q2, format("d=%s: 3-width %s (≤ %s), 2-width containers %s (≤ %s)", d, three, q3, two, q2));
+    211 │     }
+    212 │ }
+    --- stack trace ---
+    src/review_agy.d:210 [0x555555683108]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.13.sizeGroupFollowsContainerAndIgnoresHidden
+    core.exception.AssertError thrown from src/review_agy.d:230: container 1280 font64=1792 group w=56
+    228 │     const cw = ui.rectOf(Node((*ui)[Node((*ui)[u].parent)].parent)).w;
+    229 │     const f = (*ui)[u].font64;
+  > 230 │     assert(ui.rectOf(u).w == (8 * (f / 2) + lu - 1) / lu, format("container %s font64=%s group w=%s", cw, f, ui.rectOf(u).w));
+    231 │
+    232 │     runStep(ui, 30, 20, Backend.terminal, (ref Ui ui) => ui.box(layout: Lay(w: Sizing.grow), sizeScope: true, children:
+    --- stack trace ---
+    src/review_agy.d:230 [0x555555683aab]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.11.baselineSameWithCacheOnAndOff
+    core.exception.AssertError thrown from src/review_agy.d:133: on const(Rect)(0, 0, 100, 40) off const(Rect)(0, 30, 100, 40)
+    131 │     const rTextOff = ui.rectOf(kid(*ui, gridOf(*ui), 0)), rAspOff = ui.rectOf(kid(*ui, gridOf(*ui), 1));
+    132 │     ui.intrinsicCache = true;
+  > 133 │     assert(hOn == hOff, format("on %s off %s", rTextOn, rTextOff));
+    134 │     // text ascent 0.8 × 32 = 26 (rounded); the aspect box has none: its bottom edge, 56
+    135 │     assert(rTextOff.y == 30 && rAspOff.y == 0, format("%s %s", rTextOff, rAspOff));
+    --- stack trace ---
+    src/review_agy.d:133 [0x55555568284b]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.1.paramsAreCopiedNotBorrowed
+    core.exception.AssertError thrown from src/review_agy.d:55: Rect(0, 0, 25, 1) Rect(25, 0, 25, 1)
+    53 │     ui.layOut(50, 10);
+    54 │     const g = kid(*ui, Node(0), 0);
+  > 55 │     assert(ui.rectOf(kid(*ui, g, 0)).w == 10 && ui.rectOf(kid(*ui, g, 1)).w == 20,
+    56 │         format("%s %s", ui.rectOf(kid(*ui, g, 0)), ui.rectOf(kid(*ui, g, 1))));
+    57 │ }
+    --- stack trace ---
+    src/review_agy.d:55 [0x555555680abe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.10.subgridRowsResolveOwnColumnsAtOwnBasis
+    core.exception.AssertError thrown from src/review_agy.d:108: t0=Rect(0, 0, 150, 3) sub=Rect(0, 0, 300, 3)
+    106 │     const sub = kid(*ui, gridOf(*ui), 0);
+    107 │     const t0 = kid(*ui, sub, 0);
+  > 108 │     assert(ui.rectOf(t0).w == 150 && ui.rectOf(sub).h == 1, format("t0=%s sub=%s", ui.rectOf(t0), ui.rectOf(sub)));
+    109 │ }
+    110 │
+    --- stack trace ---
+    src/review_agy.d:108 [0x555555681e63]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.14.memoKeyCoversStoreReads
+    core.exception.AssertError thrown from src/review_agy.d:300: it read hover, which changed
+    298 │     assert(ui.memoReusable(m), "nothing changed");
+    299 │     ui.store.put((*ui)[m].id).hover = true;
+  > 300 │     assert(!ui.memoReusable(m), "it read hover, which changed");
+    301 │     runStep(ui, 20, 5, Backend.terminal, b);
+    302 │     assert(ui.memoReusable(kid(*ui, Node(0), 0)));
+    --- stack trace ---
+    src/review_agy.d:300 [0x555555685439]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.17.zOrderPaintsAndHitsAlike
+    core.exception.AssertError thrown from src/review_agy.d:413: paint order [surface, thumb, none]
+    411 │         if (op.kind == OpKind.rect)
+    412 │             order[n++] = op.slot;
+  > 413 │     assert(n == 3 && order == [Slot.accent, Slot.thumb, Slot.surface], format("paint order %s", order));
+    414 │     assert(ui.hitTest(2, 0) == Node(ui.kidsOf(Node(0))[1]), "the topmost painted (z = 2) answers");
+    415 │ }
+    --- stack trace ---
+    src/review_agy.d:413 [0x555555687962]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.18.flipInterpolatesSizeAndGhostsStayBelowOverlays
+    core.exception.AssertError thrown from src/review_agy.d:448: halfway: 30
+    446 │         if (op.kind == OpKind.rect && op.slot == Slot.surface)
+    447 │             paintedW = op.w;
+  > 448 │     assert(paintedW == 20, format("halfway: %s", paintedW));
+    449 │
+    450 │     frameAt((ref Ui ui) => ui.box(layout: Lay(w: Sizing.fixed(40), h: Sizing.fixed(10)), children:
+    --- stack trace ---
+    src/review_agy.d:448 [0x555555688544]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.16.boundaries
+    core.exception.AssertError thrown from src/review_agy.d:345: padX 260: Rect(4, 0, 16, 20)
+    343 │         ui.box(layout: Lay(w: Sizing.fixed(600), padX: Len.px(260)), children: ui.text(text: "hi"))));
+    344 │     const inner = kid(*ui, kid(*ui, Node(0), 0), 0);
+  > 345 │     assert(ui.rectOf(inner).x == 260, format("padX 260: %s", ui.rectOf(inner)));
+    346 │
+    347 │     runStep(ui, 800, 100, Backend.gui, (ref Ui ui) => ui.box(layout: Lay(w: Sizing.grow), children:
+    --- stack trace ---
+    src/review_agy.d:345 [0x555555686f11]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.14.memoAndMapMsgAreTransparent
+    core.exception.AssertError thrown from src/review_agy.d:279: the memoised subgrid joined its grid
+    277 │     assert(ui.kidsOf(g).length == 2, "no wrapper nodes");
+    278 │     const subNode = kid(*ui, g, 0);
+  > 279 │     assert(ui.publishedOf(subNode).length > 0, "the memoised subgrid joined its grid");
+    280 │     const placed = kid(*ui, g, 1);
+    281 │     assert(ui.textOf(placed) == "PlacedInRow2" && ui.rectOf(placed).y == 1, format("%s", ui.rectOf(placed)));
+    --- stack trace ---
+    src/review_agy.d:279 [0x555555684b00]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.codex.10.nestedGroupMembersTerminate (stack budget exceeded)
+    sparkles.test_runner.stack_budget.StackBudgetExceeded thrown from ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:395: stack usage exceeded the 384 KiB test-worker budget
+    393 │     {
+    394 │         disarm();
+  > 395 │         throw new StackBudgetExceeded(budgetMessage);
+    396 │     }
+    397 │     tlsGuard.nesting = 1;
+    --- stack trace ---
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:395 [0x5555558b0d86]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.15.measureAgreesWithArrange
+    core.exception.AssertError thrown from src/review_agy.d:319: Rect(0, 0, 20, 1) Rect(0, 1, 40, 1)
+    317 │             ui.text(text: s50, w: Sizing.grow))));
+    318 │     const col = kid(*ui, Node(0), 0);
+  > 319 │     assert(ui.rectOf(kid(*ui, col, 0)) == Rect(0, 0, 20, 3) && ui.rectOf(kid(*ui, col, 1)) == Rect(0, 3, 40, 2),
+    320 │         format("%s %s", ui.rectOf(kid(*ui, col, 0)), ui.rectOf(kid(*ui, col, 1))));
+    321 │     assert(ui.rectOf(col).h == 5);
+    --- stack trace ---
+    src/review_agy.d:319 [0x555555686035]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.14b.animationStateDoesNotLeak
+    core.exception.AssertError thrown from src/review_agy.d:485: entries 50 ghosts 49
+    483 │         ui.commitStore();
+    484 │     }
+  > 485 │     assert(ui.anim.entryCount <= 4 && ui.anim.ghostCount <= 3, format("entries %s ghosts %s",
+    486 │         ui.anim.entryCount, ui.anim.ghostCount));
+    487 │ }
+    --- stack trace ---
+    src/review_agy.d:485 [0x555555688ef7]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.19.layoutOnlyRepeatsTheFrameWork
+    core.exception.AssertError thrown from src/review_agy.d:512: first const(LayoutStats)(0, 100, 147, 4, 0, 48, 74, 1, 24, 0, 24, 134, 0) repeat const(LayoutStats)(0, 100, 147, 4, 0, 48, 74, 1, 0, 0, 0, 14, 0)
+    510 │     ui.layOut(1280, 2000);
+    511 │     const sRepeat = ui.stats;
+  > 512 │     assert(sFirst.rebases == sRepeat.rebases && sFirst.lensResolved == sRepeat.lensResolved,
+    513 │         format("first %s repeat %s", sFirst, sRepeat));
+    514 │ }
+    --- stack trace ---
+    src/review_agy.d:512 [0x5555556898e9]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.22.emptyOverlayIsHidden
+    core.exception.AssertError thrown from src/review_agy.d:551: the tooltip layer hides itself when its target is not cut
+    549 │     const lblBox = kid(*ui, Node(0), 0);
+    550 │     const overlayBox = kid(*ui, lblBox, 1);
+  > 551 │     assert((*ui)[overlayBox].hidden, "the tooltip layer hides itself when its target is not cut");
+    552 │ }
+    553 │
+    --- stack trace ---
+    src/review_agy.d:551 [0x55555568a99f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.22.menuClosesWhenItsButtonHides
+    core.exception.AssertError thrown from src/review_agy.d:565: a hidden » leaves its menu closed
+    563 │     ui.store.put(moreId).open = true;
+    564 │     runStep(ui, 40, 10, Backend.terminal, b); // everything fits: » hides
+  > 565 │     assert(!ui.store.get(moreId).open, "a hidden » leaves its menu closed");
+    566 │ }
+    567 │
+    --- stack trace ---
+    src/review_agy.d:565 [0x55555568b213]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✓ q2_tests q2.sweep.gui.320to1600.noLag
+ ✗ review_agy review.agy.23.fragmentsKeepLabelValueOrder
+    core.exception.AssertError thrown from src/review_agy.d:580: header, body, header, body
+    578 │         children: ui.stickySections(sections: secs)));
+    579 │     const listN = kid(*ui, Node(0), 0);
+  > 580 │     assert(ui.labelOf(kid(*ui, listN, 0)) == "H0" && ui.labelOf(kid(*ui, listN, 2)) == "H1",
+    581 │         "header, body, header, body");
+    582 │
+    --- stack trace ---
+    src/review_agy.d:580 [0x55555568bf37]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.21.focusFollowsTheShownBranch
+    core.exception.AssertError thrown from src/review_agy.d:535: focus moves to the next focusable element in Tab order
+    533 │     runStep(ui, 60, 10, Backend.terminal, b);
+    534 │     const compactId = (*ui)[ui.find(Role.button, "Save")].id;
+  > 535 │     assert(wideId != compactId && !ui.store.get(wideId).focused && ui.store.get(compactId).focused,
+    536 │         "focus moves to the next focusable element in Tab order");
+    537 │ }
+    --- stack trace ---
+    src/review_agy.d:535 [0x55555568a1ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.24.subgridAndSizeGroupBoth
+    core.exception.AssertError thrown from src/review_agy.d:610: `assert((*ui)[sub].host == g.index && (ui.publishedOf(sub).length > 0))` failed
+    608 │     const g = gridOf(*ui);
+    609 │     const sub = kid(*ui, g, 0);
+  > 610 │     assert((*ui)[sub].host == g.index && ui.publishedOf(sub).length > 0);
+    611 │ }
+    612 │
+    --- stack trace ---
+    src/review_agy.d:610 [0x55555568c6d2]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_agy review.agy.25.deletedAnchorRecommits
+    core.exception.AssertError thrown from src/review_agy.d:629: the row now at the anchor's index is the new anchor
+    627 │     runStep(ui, 20, 10, Backend.terminal, (ref Ui ui) => ui.box(layout: Lay(w: Sizing.fixed(20), h: Sizing.fixed(10)),
+    628 │         children: ui.virtualRows(rows: rows, surfaceH: 10)));
+  > 629 │     assert(ui.store.get(listId).anchorKey == hashOf(rows[50].key), "the row now at the anchor's index is the new anchor");
+    630 │ }
+    --- stack trace ---
+    src/review_agy.d:629 [0x55555568d101]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.13.flexSpanHasZeroAutomaticMinimum
+    core.exception.AssertError thrown from src/review_codex.d:42: spanning flex item: expected second track (5, 5), got Rect(10, 1, 10, 0)
+    40 │             u.text(text: "abcdefghijklmnopqrst", wrap: Wrap.words, data: cell(col: 1, row: 1, colSpan: 2)),
+    41 │             u.box(data: cell(col: 2, row: 2)))));
+  > 42 │     assert(item(ui, 1).x == 5 && item(ui, 1).w == 5, format("spanning flex item: expected second track (5, 5), got %s", item(ui, 1)));
+    43 │ }
+    44 │
+    --- stack trace ---
+    src/review_codex.d:42 [0x55555568ee23]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.13.fitContentAutomaticMinimum
+    core.exception.AssertError thrown from src/review_codex.d:30: fit-content(4) with a min-content of 16: expected 16, got Rect(0, 0, 4, 4)
+    28 │         u.box(layout: Lay(w: Sizing.fixed(20)), custom: u.layout(Grid(cols: cols)), children:
+    29 │             u.text(text: "abcdefghijklmnop", wrap: Wrap.words))));
+  > 30 │     assert(item(ui, 0).w == 16, format("fit-content(4) with a min-content of 16: expected 16, got %s", item(ui, 0)));
+    31 │ }
+    32 │
+    --- stack trace ---
+    src/review_codex.d:30 [0x55555568e64b]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.18.largeFlexFactorPreservesSpace
+    core.exception.AssertError thrown from src/review_codex.d:52: single 10000fr track: expected 100, got Rect(0, 0, 0, 0)
+    50 │     step(ui, 100, 8, Backend.terminal, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+    51 │         u.box(layout: Lay(w: Sizing.fixed(100)), custom: u.layout(Grid(cols: cols)), children: u.box())));
+  > 52 │     assert(item(ui, 0).w == 100, format("single 10000fr track: expected 100, got %s", item(ui, 0)));
+    53 │ }
+    54 │
+    --- stack trace ---
+    src/review_codex.d:52 [0x55555568f5cb]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✓ review_codex review.codex.29.threeFrEdgesWithinHalf
+ ✗ review_codex review.codex.14.definitePlacementBeforeRowLocked
+    core.exception.AssertError thrown from src/review_codex.d:65: definite item reserves first cell: expected x=4, got Rect(0, 0, 4, 1)
+    63 │             u.box(data: cell(row: 1)),
+    64 │             u.box(data: cell(col: 1, row: 1)))));
+  > 65 │     assert(item(ui, 0).x == 4, format("definite item reserves first cell: expected x=4, got %s", item(ui, 0)));
+    66 │ }
+    67 │
+    --- stack trace ---
+    src/review_codex.d:65 [0x55555568fd68]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.12.threeWidthsOverDepth
+    core.exception.AssertError thrown from src/review_codex.d:183: depth 3: 57 height computations, 16 distinct questions
+    181 │         foreach (k; 1 .. depth + 2)
+    182 │             distinct += 2 * k - 1;
+  > 183 │         assert(ui.stats.heightC <= distinct, format("depth %s: %s height computations, %s distinct questions",
+    184 │             depth, ui.stats.heightC, distinct));
+    185 │     }
+    --- stack trace ---
+    src/review_codex.d:183 [0x555555691e43]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.18.zeroMinimumAutoFit
+    core.exception.AssertError thrown from src/review_codex.d:76: two auto-fit items should share the first row, got Rect(0, 0, 4, 0)
+    74 │         u.box(layout: Lay(w: Sizing.fixed(4)), custom: u.layout(Grid(colRepeat: AutoRepeat(RepeatMode.autoFit, 0, rep))),
+    75 │             children: u.box(), u.box())));
+  > 76 │     assert(item(ui, 1).x == 2 && item(ui, 1).y == 0, format("two auto-fit items should share the first row, got %s", item(ui, 1)));
+    77 │ }
+    78 │
+    --- stack trace ---
+    src/review_codex.d:76 [0x555555690543]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.29.largeLengthsSaturate
+    core.exception.AssertError thrown from src/review_codex.d:207: positive size should remain positive, got -33554432
+    205 │ {
+    206 │     const v = roundLu(resolve64(Len.px(33_554_432), 0, null));
+  > 207 │     assert(v > 0 && v >= 33_554_431, format("positive size should remain positive, got %s", v));
+    208 │     assert(roundLu(resolve64(Len.px(-40_000_000), 0, null)) < 0);
+    209 │ }
+    --- stack trace ---
+    src/review_codex.d:207 [0x555555692889]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.2.subgridBothAxesCannotGrowImplicitTracks
+    core.exception.ArrayIndexError thrown from src/grid.d:962: index [1] is out of bounds for array of length 1
+    960 │         foreach (k; it.s .. it.s + it.span)
+    961 │         {
+  > 962 │             it.crossesFlex = it.crossesFlex || t[k].maxK == TF.flex;
+    963 │             it.spansAutoMin = it.spansAutoMin || t[k].minK == TF.auto_;
+    964 │             if (t[k].maxK == TF.fixed || t[k].maxK == TF.percent || t[k].maxK == TF.fitContent)
+    --- stack trace ---
+    src/grid.d:962 [0x55555580880d]
+    src/grid.d:1290 [0x5555558019a2]
+    src/grid.d:133 [0x5555556e1f72]
+    src/uicore.d:475 [0x5555556e1e0c]
+    src/uicore.d:2005 [0x5555556c408b]
+    src/uicore.d:1875 [0x5555556c4919]
+    src/uicore.d:1912 [0x5555556c556a]
+    src/uicore.d:3117 [0x5555556ab34a]
+    src/review_codex.d:86 [0x555555737441]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1911 [0x5555556c5521]
+    src/uicore.d:3117 [0x5555556ab34a]
+    src/review_codex.d:85 [0x555555736dd8]
+    src/q2_tests.d:31 [0x5555557aabc7]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1268 [0x5555556c0a53]
+    src/q2_tests.d:31 [0x555555730c34]
+    src/review_codex.d:85 [0x555555690c71]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.8.publishInvalidatesAncestorDependency
+    core.exception.AssertError thrown from src/review_codex.d:132: after publishing 9, cached=true, got Rect(0, 0, 1, 0)
+    130 │             u.box(custom: u.layout(PublishThroughWrapper()), children:
+    131 │                 u.box(children: u.box(custom: u.layout(PublishedWidth()))))));
+  > 132 │         assert(item(ui, 0).w == 9, format("after publishing 9, cached=%s, got %s", cached, item(ui, 0)));
+    133 │     }
+    134 │ }
+    --- stack trace ---
+    src/review_codex.d:132 [0x55555569161d]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.1.occupancyBoundedByExtent
+    core.exception.AssertError thrown from src/uicore.d:1107: scratch request too large
+    1105 │         import core.memory : pureMalloc;
+    1106 │         const bytes = (n * T.sizeof + 15) & ~cast(size_t) 15;
+  > 1107 │         assert(bytes <= chunk, "scratch request too large");
+    1108 │         if (chunks.length == 0)
+    1109 │             chunks ~= cast(ubyte*) pureMalloc(chunk);
+    --- stack trace ---
+    src/uicore.d:1107 [0x5555556e39df]
+    src/uicore.d:418 [0x5555556e386e]
+    src/grid.d:543 [0x5555558047bb]
+    src/grid.d:1229 [0x5555558012b5]
+    src/grid.d:133 [0x5555556e1f72]
+    src/uicore.d:475 [0x5555556e1e0c]
+    src/uicore.d:2005 [0x5555556c408b]
+    src/uicore.d:1875 [0x5555556c4919]
+    src/uicore.d:1912 [0x5555556c556a]
+    src/uicore.d:3117 [0x5555556ab34a]
+    src/review_codex.d:195 [0x55555573de40]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1911 [0x5555556c5521]
+    src/uicore.d:3117 [0x5555556ab34a]
+    src/review_codex.d:194 [0x55555573d8db]
+    src/q2_tests.d:31 [0x5555557aabc7]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1268 [0x5555556c0a53]
+    src/q2_tests.d:31 [0x555555730c34]
+    src/review_codex.d:194 [0x5555556925d6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.16.baselineCachePreservesFallback
+    core.exception.AssertError thrown from src/review_codex.d:256: bottom-edge fallback at y=3, cached=true, got Rect(0, 2, 4, 3) and Rect(4, 0, 4, 1)
+    254 │             u.box(layout: Lay(w: Sizing.fixed(8)), custom: u.layout(Grid(cols: cols, alignItems: GA.baseline)), children:
+    255 │                 u.box(custom: u.layout(NoExplicitBaseline())), u.text(text: "x"))));
+  > 256 │         assert(item(ui, 0).y == 0 && item(ui, 1).y == 2,
+    257 │             format("bottom-edge fallback at y=3, cached=%s, got %s and %s", cached, item(ui, 0), item(ui, 1)));
+    258 │     }
+    --- stack trace ---
+    src/review_codex.d:256 [0x555555693a23]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✓ q9_tests q9.A.6.virtual.frameOneAndResize
+ ✓ q9_tests q9.B.6.virtual.resizeGap
+ ✗ review_codex review.codex.9.heightHitRestoresContainerBasis
+    core.exception.AssertError thrown from src/review_codex.d:288: queried at 10, 20, 10; cached=true; expected text max-content=10, got Rect(0, 0, 20, 20)
+    286 │             u.box(custom: u.layout(RepeatedContainerProbe()), children:
+    287 │                 u.box(layout: Lay(w: Sizing.grow, container: true), children: u.text(text: "xx", size: font)))));
+  > 288 │         assert(item(ui, 0).w == 10, format("queried at 10, 20, 10; cached=%s; expected text max-content=10, got %s", cached, item(ui, 0)));
+    289 │     }
+    290 │     ui.intrinsicCache = true;
+    --- stack trace ---
+    src/review_codex.d:288 [0x555555694242]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.29.fractionalGapsNeedCumulativeRounding
+    core.exception.AssertError thrown from src/review_codex.d:301: third edge exact is 1+.5+1+.5=3, got Rect(4, 0, 1, 0)
+    299 │         u.box(layout: Lay(w: Sizing.fixed(6)), custom: u.layout(Grid(cols: cols, colGap: Len.px64(32))), children:
+    300 │             u.box(), u.box(), u.box())));
+  > 301 │     assert(item(ui, 2).x == 3, format("third edge exact is 1+.5+1+.5=3, got %s", item(ui, 2)));
+    302 │ }
+    303 │
+    --- stack trace ---
+    src/review_codex.d:301 [0x555555694a03]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.32.subgridUnoccupiedEdgeStillContributesPadding
+    core.exception.AssertError thrown from src/review_codex.d:318: second track must fit 6 cells and 3 cells of excess subgrid padding, got Rect(2, 2, 6, 0)
+    316 │                 u.text(text: "abcdef", data: cell(col: 2))),
+    317 │             u.box(data: cell(col: 2, row: 2)))));
+  > 318 │     assert(item(ui, 1).w == 9, format("second track must fit 6 cells and 3 cells of excess subgrid padding, got %s", item(ui, 1)));
+    319 │ }
+    320 │
+    --- stack trace ---
+    src/review_codex.d:318 [0x5555556951a3]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.32.rtlMirrorsColumns
+    core.exception.AssertError thrown from src/review_codex.d:344: Rect(0, 0, 4, 0) Rect(4, 0, 8, 0)
+    342 │         u.box(layout: Lay(w: Sizing.fixed(12)), custom: u.layout(Grid(cols: cols, rtl: true)), children:
+    343 │             u.box(data: cell(col: 1, row: 1)), u.box(data: cell(col: 2, row: 1)))));
+  > 344 │     assert(item(ui, 0) == Rect(8, 0, 4, 0) && item(ui, 1) == Rect(0, 0, 8, 0), format("%s %s", item(ui, 0), item(ui, 1)));
+    345 │ }
+    346 │
+    --- stack trace ---
+    src/review_codex.d:344 [0x555555696230]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.17.subgridAlignsInStandaloneAxis
+    core.exception.AssertError thrown from src/review_codex.d:332: only inherited rows stretch; expected (8,0,4,2), got Rect(0, 0, 12, 2)
+    330 │             u.box(layout: Lay(w: Sizing.fixed(4)), custom: u.layout(Grid(rows: subRows, subRows: true)),
+    331 │                 data: cell(justify: GA.end), children: u.text(text: "x")))));
+  > 332 │     assert(item(ui, 0) == Rect(8, 0, 4, 2), format("only inherited rows stretch; expected (8,0,4,2), got %s", item(ui, 0)));
+    333 │ }
+    334 │
+    --- stack trace ---
+    src/review_codex.d:332 [0x555555695981]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.3.emptyListWithStaleSelection
+    core.exception.ArrayIndexError thrown from src/q9_a.d:429: index [0] is out of bounds for array of length 0
+    427 │     const anchor = findKey(rows, s.anchorKey, s.anchorIdx);
+    428 │     const want = selected && hashOf(selected) != s.revealed ? findKey(rows, hashOf(selected), anchor) : -1;
+  > 429 │     const reveal = want >= 0 && hashOf(rows[want].key) == hashOf(selected) ? want : -1;
+    430 │     const cap = surfaceH / minRowH + 1;
+    431 │     int first = anchor;
+    --- stack trace ---
+    src/q9_a.d:429 [0x55555570c6d2]
+    src/review_codex.d:368 [0x55555574b47a]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1911 [0x5555556c5521]
+    src/uicore.d:3117 [0x5555556ab34a]
+    src/review_codex.d:367 [0x55555574b416]
+    src/review_codex.d:355 [0x55555574afe7]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1268 [0x5555556c0a53]
+    src/review_codex.d:355 [0x55555574af95]
+    src/review_codex.d:367 [0x55555569696d]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.15.duplicateKeysCannotShareState
+    core.exception.AssertError thrown from src/review_codex.d:484: two sibling keys alias the element store
+    482 │     frame(ui, list, 20, 10, (ref Ui u) => u.box(children: repeated[].toUi(u).mapKeyed!(k => k, k => u.box(children: u.box()))));
+    483 │     const children = ui.kidsOf(Node(0));
+  > 484 │     assert((*ui)[Node(children[0])].id != (*ui)[Node(children[1])].id, "two sibling keys alias the element store");
+    485 │     const g0 = (*ui)[Node(ui.kidsOf(Node(children[0]))[0])].id, g1 = (*ui)[Node(ui.kidsOf(Node(children[1]))[0])].id;
+    486 │     assert(g0 != g1, "nor do their descendants");
+    --- stack trace ---
+    src/review_codex.d:484 [0x55555569a86b]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.7.anchorOffsetAfterWidthChange
+    core.exception.AssertError thrown from src/review_codex.d:391: resize to 100: expected visible rows, got 0
+    389 │         foreach (k; ui.kidsOf(n)[0 .. $ - 1])
+    390 │             visible += ui.shown(Node(k));
+  > 391 │         assert(visible > 0, format("resize to %s: expected visible rows, got %s", w, visible));
+    392 │     }
+    393 │ }
+    --- stack trace ---
+    src/review_codex.d:391 [0x5555556975b1]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.11.placedIsNotPublished
+    core.exception.AssertError thrown from src/review_codex.d:512: a later sibling's result is not known before it arranges
+    510 │         u.box(layout: Lay(w: Sizing.grow, h: Sizing.fixed(1)), custom: u.layout(ReadsLater(Ui.childId(root, 1)))),
+    511 │         u.overflowToolbar(items: items[])));
+  > 512 │     assert((*ui)[Node(ui.kidsOf(Node(0))[0])].result == 0, "a later sibling's result is not known before it arranges");
+    513 │ }
+    --- stack trace ---
+    src/review_codex.d:512 [0x55555569b181]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✓ tests primitives.settings.sameSemantics
+ ✓ tests primitives.settings.findToggleAndPress
+ ✓ tests primitives.settings.numberFieldPayload
+ ✓ tests primitives.settings.focusOrder
+ ✗ review_codex review.codex.4.flipPointerMatchesVisibleButton
+    core.exception.AssertError thrown from src/review_codex.d:413: at 1000 ms, painted at x=0 but x=0 has no press target
+    411 │             paintedAtOrigin |= op.kind == OpKind.rect && op.x == 0 && op.y == 0 && op.w == 4;
+    412 │         assert(paintedAtOrigin);
+  > 413 │         assert(ui.pressTarget(0, 0).isSet, format("at %s ms, painted at x=0 but x=0 has no press target", now));
+    414 │         if (now == 1000)
+    415 │             assert(!ui.pressTarget(20, 0).isSet, "nothing is painted at its target yet");
+    --- stack trace ---
+    src/review_codex.d:413 [0x555555697fe5]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✓ tests layouts.clock.paintOnly
+ ✓ tests layouts.clock.protocol
+ ✓ tests layouts.clock.layoutBuilder
+ ✓ tests layouts.clock.lastFrameBounds
+ ✓ tests primitives.settings.virtualListScrolls
+ ✗ review_codex review.codex.6.clippedAnchorCannotActivateOverlay
+    core.exception.AssertError thrown from src/review_codex.d:471: an overlay attached to a fully clipped trigger answered outside the scrollport
+    469 │                 u.box(layout: Lay(w: Sizing.fixed(6), h: Sizing.fixed(1)), floating: Floating(active: true, overlay: true),
+    470 │                     bg: Slot.surface, onPress: u.on(Q9Msg(PressItem(5))))))));
+  > 471 │     assert(!ui.pressTarget(0, 3).isSet, "an overlay attached to a fully clipped trigger answered outside the scrollport");
+    472 │     foreach (op; list.ops[])
+    473 │         assert(!(op.kind == OpKind.rect && op.slot == Slot.surface), "and it is not painted");
+    --- stack trace ---
+    src/review_codex.d:471 [0x555555699d3b]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✓ tests layouts.clock.anchored
+ ✓ tests layouts.timeline.lanes
+ ✓ tests layouts.calendar.overlapColumns
+ ✓ tests layouts.calendar.keyedIdentity
+ ✓ tests primitives.settings.scrollViewScrollsAndClips
+ ✗ review_codex review.codex.5.hiddenFocusCannotDispatch
+    core.exception.AssertError thrown from src/review_codex.d:437: focused button at width 5: delivered=true
+    435 │         bool delivered;
+    436 │         ui.dispatch!Q9Msg(focused, (Q9Msg msg) { delivered = true; });
+  > 437 │         assert(delivered == (w == 30), format("focused button at width %s: delivered=%s", w, delivered));
+    438 │     }
+    439 │ }
+    --- stack trace ---
+    src/review_codex.d:437 [0x555555698a2f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_codex review.codex.5.focusReconciledOnHide
+    core.exception.AssertError thrown from src/review_codex.d:457: focus moved to »
+    455 │     frame(ui, list, 5, 10, b);
+    456 │     const more = ui.find(Role.button, "»");
+  > 457 │     assert(!ui.store.get(betaId).focused && ui.store.get((*ui)[more].id).focused, "focus moved to »");
+    458 │ }
+    459 │
+    --- stack trace ---
+    src/review_codex.d:457 [0x555555699466]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_invariants invariants.fuzz.cacheAndAgreement
+    core.exception.AssertError thrown from src/review_invariants.d:285: seed 1 w 7: cache on/off differ
+    283 │             auto ui2 = new Ui;
+    284 │             const off = run(ui2, w, 40, Backend.terminal, b, false);
+  > 285 │             assert(on.layout == off.layout && on.draw == off.draw, format("seed %s w %s: cache on/off differ", seed, w));
+    286 │             assert(on.violations.length == 0, format("seed %s w %s: measure/arrange disagree:\n  %-(%s\n  %)",
+    287 │                 seed, w, on.violations));
+    --- stack trace ---
+    src/review_invariants.d:285 [0x55555569d385]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_invariants invariants.pages.cacheAndAgreement
+    core.exception.AssertError thrown from src/review_invariants.d:66: subgridForm at 12: measure/arrange disagree:
+        node 6 (box column): content 1, inner height 2
+        node 20 (box column): content 1, inner height 2
+    64 │     const off = run(ui2, w, h, b, build, false);
+    65 │     assert(on.layout == off.layout && on.draw == off.draw, format("%s at %s: cache on/off differ", name, w));
+  > 66 │     assert(on.violations.length == 0, format("%s at %s: measure/arrange disagree:\n  %-(%s\n  %)", name, w, on.violations));
+    67 │     const again = run(ui, w, h, b, build, true);
+    68 │     assert(again.layout == on.layout && again.draw == on.draw, format("%s at %s: not deterministic", name, w));
+    --- stack trace ---
+    src/review_invariants.d:66 [0x5555556fde0a]
+    src/review_invariants.d:133 [0x55555570eced]
+    /nix/store/9nwrqv8lqd2c18g2xaaxi977ws9mkvdh-ldc-1.43.0-sparkles/include/d/core/internal/newaa.d:804 [0x55555570eb31]
+    src/review_invariants.d:130 [0x55555569c3d2]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+ ✗ review_fixtures fixtures.review.firefox
+    core.exception.ArrayIndexError thrown from src/grid.d:962: index [1] is out of bounds for array of length 1
+    960 │         foreach (k; it.s .. it.s + it.span)
+    961 │         {
+  > 962 │             it.crossesFlex = it.crossesFlex || t[k].maxK == TF.flex;
+    963 │             it.spansAutoMin = it.spansAutoMin || t[k].minK == TF.auto_;
+    964 │             if (t[k].maxK == TF.fixed || t[k].maxK == TF.percent || t[k].maxK == TF.fitContent)
+    --- stack trace ---
+    src/grid.d:962 [0x55555580880d]
+    src/grid.d:1290 [0x5555558019a2]
+    src/grid.d:133 [0x5555556e1f72]
+    src/uicore.d:475 [0x5555556e1e0c]
+    src/uicore.d:2005 [0x5555556c408b]
+    src/uicore.d:1875 [0x5555556c4919]
+    src/uicore.d:1912 [0x5555556c556a]
+    src/uicore.d:3117 [0x5555556ab34a]
+    src/css_fixtures.d:696 [0x55555581ecf1]
+    src/css_fixtures.d:741 [0x555555820746]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1911 [0x5555556c5521]
+    src/uicore.d:3117 [0x5555556ab34a]
+    src/css_fixtures.d:740 [0x55555582070c]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1268 [0x5555556c0a53]
+    src/css_fixtures.d:740 [0x55555581fdb6]
+    src/css_fixtures.d:778 [0x555555822811]
+    /nix/store/9nwrqv8lqd2c18g2xaaxi977ws9mkvdh-ldc-1.43.0-sparkles/include/d/core/internal/newaa.d:804 [0x5555558226a1]
+    src/css_fixtures.d:773 [0x55555571d4b5]
+    src/review_fixtures.d:51 [0x55555569b4d6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+taffy grid fixtures in Firefox: pass 127, fail 50, skip 417 (of 594)
+ ✓ review_fixtures fixtures.taffy.firefox
+
+## record sizes
+NodeRec 232 B (Q9: 192), LenRec 112 B, ICache 36 B, Len 20 B, Grid params 264 B, Track 56 B
+
+## nested grids: intrinsic queries per frame (terminal, 120 cells)
+| nesting | depth | nodes | cached: queries / computed | uncached: computed | measures cached / uncached | max measure depth |
+| --- | --- | --- | --- | --- | --- | --- |
+| grid | 1 | 8 | 76 / 33 | 119 | 9 / 16 | 2 |
+| grid | 2 | 11 | 127 / 49 | 330 | 16 / 51 | 3 |
+| grid | 3 | 14 | 178 / 65 | 797 | 23 / 132 | 4 |
+| grid | 4 | 17 | 229 / 81 | 1784 | 30 / 307 | 5 |
+| grid | 5 | 20 | 280 / 97 | 3819 | 37 / 672 | 6 |
+| grid | 6 | 23 | 331 / 113 | 7958 | 44 / 1419 | 7 |
+| grid | 7 | 26 | 382 / 129 | 16313 | 51 / 2932 | 8 |
+| grid | 8 | 29 | 433 / 145 | 33108 | 58 / 5979 | 9 |
+| subgrid | 1 | 8 | 49 / 35 | 63 | 5 / 8 | 2 |
+| subgrid | 2 | 11 | 79 / 59 | 102 | 9 / 15 | 3 |
+| subgrid | 3 | 14 | 115 / 89 | 149 | 14 / 24 | 4 |
+| subgrid | 4 | 17 | 157 / 125 | 204 | 20 / 35 | 5 |
+| subgrid | 5 | 20 | 205 / 167 | 267 | 27 / 48 | 6 |
+| subgrid | 6 | 23 | 259 / 215 | 338 | 35 / 63 | 7 |
+| subgrid | 7 | 26 | 319 / 269 | 417 | 44 / 80 | 8 |
+| subgrid | 8 | 29 | 385 / 329 | 504 | 54 / 99 | 9 |
+
+## per-frame counters on the pages (GUI 1280 / terminal 120)
+| page | nodes | lengths resolved | rebases | publishes | invalidations | min/max/height queries | computed | measures |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| dashboard (grid) | 56 | 87 | 6 | 0 | 6 | 11/38/55 | 72 | 5 |
+| dashboard (rows/columns) | 59 | 73 | 6 | 0 | 6 | 0/24/59 | 51 | 2 |
+| 24 fluid cards, auto-fit | 74 | 254 | 24 | 0 | 24 | 0/100/147 | 122 | 1 |
+| 24 fluid cards, auto-fit (terminal) | 74 | 156 | 24 | 0 | 24 | 0/0/147 | 74 | 1 |
+| form, subgrid fieldsets | 48 | 39 | 0 | 12 | 6 | 102/106/144 | 279 | 11 |
+| form, size group | 58 | 23 | 0 | 0 | 0 | 0/10/95 | 58 | 0 |
+| 12 subgrid cards | 98 | 208 | 12 | 12 | 24 | 204/204/159 | 458 | 1 |
+
+## shaping cache over a resize sweep (24 fluid cards + 12 subgrid cards, 320 → 1600 px, 1 px steps)
+| text size quantum | lookups | hit rate (all lookups) | (text, size) uses per frame | misses per frame | hit rate per frame | entries at the end |
+| --- | --- | --- | --- | --- | --- | --- |
+| none (1/64 px) | 676368 | 99.24% | 37.6 | 4.03 | 89.3% | 5168 |
+| 0.0625 px | 676368 | 99.73% | 36.1 | 1.43 | 96.1% | 1826 |
+| 0.25 px | 676368 | 99.93% | 35.5 | 0.37 | 99.0% | 470 |
+| 0.5 px | 676368 | 99.96% | 35.4 | 0.19 | 99.5% | 248 |
+| 1 px | 676368 | 99.98% | 35.3 | 0.10 | 99.7% | 131 |
+ ✓ q2_report q2.report.counts
+
+Summary: 69 passed, 48 failed, 4 benchmarks (run with --bench) in 1.4s
+
+Failed tests (48):
+ ✗ review_agy review.agy.11.baselineSameWithCacheOnAndOff
+    core.exception.AssertError thrown from src/review_agy.d:133: on const(Rect)(0, 0, 100, 40) off const(Rect)(0, 30, 100, 40)
+    131 │     const rTextOff = ui.rectOf(kid(*ui, gridOf(*ui), 0)), rAspOff = ui.rectOf(kid(*ui, gridOf(*ui), 1));
+    132 │     ui.intrinsicCache = true;
+  > 133 │     assert(hOn == hOff, format("on %s off %s", rTextOn, rTextOff));
+    134 │     // text ascent 0.8 × 32 = 26 (rounded); the aspect box has none: its bottom edge, 56
+    135 │     assert(rTextOff.y == 30 && rAspOff.y == 0, format("%s %s", rTextOff, rAspOff));
+    --- stack trace ---
+    src/review_agy.d:133 [0x55555568284b]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.12.cachedWorkIsBoundedByDistinctQuestions
+    core.exception.AssertError thrown from src/review_agy.d:210: d=2: 3-width 25 (≤ 9), 2-width containers 14 (≤ 6)
+    208 │             q2 += k;
+    209 │         }
+  > 210 │         assert(three <= q3 && two <= q2, format("d=%s: 3-width %s (≤ %s), 2-width containers %s (≤ %s)", d, three, q3, two, q2));
+    211 │     }
+    212 │ }
+    --- stack trace ---
+    src/review_agy.d:210 [0x555555683108]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.13.sizeGroupFollowsContainerAndIgnoresHidden
+    core.exception.AssertError thrown from src/review_agy.d:230: container 1280 font64=1792 group w=56
+    228 │     const cw = ui.rectOf(Node((*ui)[Node((*ui)[u].parent)].parent)).w;
+    229 │     const f = (*ui)[u].font64;
+  > 230 │     assert(ui.rectOf(u).w == (8 * (f / 2) + lu - 1) / lu, format("container %s font64=%s group w=%s", cw, f, ui.rectOf(u).w));
+    231 │
+    232 │     runStep(ui, 30, 20, Backend.terminal, (ref Ui ui) => ui.box(layout: Lay(w: Sizing.grow), sizeScope: true, children:
+    --- stack trace ---
+    src/review_agy.d:230 [0x555555683aab]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.codex.10.nestedGroupMembersTerminate (stack budget exceeded)
+    sparkles.test_runner.stack_budget.StackBudgetExceeded thrown from ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:395: stack usage exceeded the 384 KiB test-worker budget
+    393 │     {
+    394 │         disarm();
+  > 395 │         throw new StackBudgetExceeded(budgetMessage);
+    396 │     }
+    397 │     tlsGuard.nesting = 1;
+    --- stack trace ---
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:395 [0x5555558b0d86]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.14.memoAndMapMsgAreTransparent
+    core.exception.AssertError thrown from src/review_agy.d:279: the memoised subgrid joined its grid
+    277 │     assert(ui.kidsOf(g).length == 2, "no wrapper nodes");
+    278 │     const subNode = kid(*ui, g, 0);
+  > 279 │     assert(ui.publishedOf(subNode).length > 0, "the memoised subgrid joined its grid");
+    280 │     const placed = kid(*ui, g, 1);
+    281 │     assert(ui.textOf(placed) == "PlacedInRow2" && ui.rectOf(placed).y == 1, format("%s", ui.rectOf(placed)));
+    --- stack trace ---
+    src/review_agy.d:279 [0x555555684b00]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.14.memoKeyCoversStoreReads
+    core.exception.AssertError thrown from src/review_agy.d:300: it read hover, which changed
+    298 │     assert(ui.memoReusable(m), "nothing changed");
+    299 │     ui.store.put((*ui)[m].id).hover = true;
+  > 300 │     assert(!ui.memoReusable(m), "it read hover, which changed");
+    301 │     runStep(ui, 20, 5, Backend.terminal, b);
+    302 │     assert(ui.memoReusable(kid(*ui, Node(0), 0)));
+    --- stack trace ---
+    src/review_agy.d:300 [0x555555685439]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.15.measureAgreesWithArrange
+    core.exception.AssertError thrown from src/review_agy.d:319: Rect(0, 0, 20, 1) Rect(0, 1, 40, 1)
+    317 │             ui.text(text: s50, w: Sizing.grow))));
+    318 │     const col = kid(*ui, Node(0), 0);
+  > 319 │     assert(ui.rectOf(kid(*ui, col, 0)) == Rect(0, 0, 20, 3) && ui.rectOf(kid(*ui, col, 1)) == Rect(0, 3, 40, 2),
+    320 │         format("%s %s", ui.rectOf(kid(*ui, col, 0)), ui.rectOf(kid(*ui, col, 1))));
+    321 │     assert(ui.rectOf(col).h == 5);
+    --- stack trace ---
+    src/review_agy.d:319 [0x555555686035]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.16.boundaries
+    core.exception.AssertError thrown from src/review_agy.d:345: padX 260: Rect(4, 0, 16, 20)
+    343 │         ui.box(layout: Lay(w: Sizing.fixed(600), padX: Len.px(260)), children: ui.text(text: "hi"))));
+    344 │     const inner = kid(*ui, kid(*ui, Node(0), 0), 0);
+  > 345 │     assert(ui.rectOf(inner).x == 260, format("padX 260: %s", ui.rectOf(inner)));
+    346 │
+    347 │     runStep(ui, 800, 100, Backend.gui, (ref Ui ui) => ui.box(layout: Lay(w: Sizing.grow), children:
+    --- stack trace ---
+    src/review_agy.d:345 [0x555555686f11]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.17.zOrderPaintsAndHitsAlike
+    core.exception.AssertError thrown from src/review_agy.d:413: paint order [surface, thumb, none]
+    411 │         if (op.kind == OpKind.rect)
+    412 │             order[n++] = op.slot;
+  > 413 │     assert(n == 3 && order == [Slot.accent, Slot.thumb, Slot.surface], format("paint order %s", order));
+    414 │     assert(ui.hitTest(2, 0) == Node(ui.kidsOf(Node(0))[1]), "the topmost painted (z = 2) answers");
+    415 │ }
+    --- stack trace ---
+    src/review_agy.d:413 [0x555555687962]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.18.flipInterpolatesSizeAndGhostsStayBelowOverlays
+    core.exception.AssertError thrown from src/review_agy.d:448: halfway: 30
+    446 │         if (op.kind == OpKind.rect && op.slot == Slot.surface)
+    447 │             paintedW = op.w;
+  > 448 │     assert(paintedW == 20, format("halfway: %s", paintedW));
+    449 │
+    450 │     frameAt((ref Ui ui) => ui.box(layout: Lay(w: Sizing.fixed(40), h: Sizing.fixed(10)), children:
+    --- stack trace ---
+    src/review_agy.d:448 [0x555555688544]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.1.paramsAreCopiedNotBorrowed
+    core.exception.AssertError thrown from src/review_agy.d:55: Rect(0, 0, 25, 1) Rect(25, 0, 25, 1)
+    53 │     ui.layOut(50, 10);
+    54 │     const g = kid(*ui, Node(0), 0);
+  > 55 │     assert(ui.rectOf(kid(*ui, g, 0)).w == 10 && ui.rectOf(kid(*ui, g, 1)).w == 20,
+    56 │         format("%s %s", ui.rectOf(kid(*ui, g, 0)), ui.rectOf(kid(*ui, g, 1))));
+    57 │ }
+    --- stack trace ---
+    src/review_agy.d:55 [0x555555680abe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.14b.animationStateDoesNotLeak
+    core.exception.AssertError thrown from src/review_agy.d:485: entries 50 ghosts 49
+    483 │         ui.commitStore();
+    484 │     }
+  > 485 │     assert(ui.anim.entryCount <= 4 && ui.anim.ghostCount <= 3, format("entries %s ghosts %s",
+    486 │         ui.anim.entryCount, ui.anim.ghostCount));
+    487 │ }
+    --- stack trace ---
+    src/review_agy.d:485 [0x555555688ef7]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.19.layoutOnlyRepeatsTheFrameWork
+    core.exception.AssertError thrown from src/review_agy.d:512: first const(LayoutStats)(0, 100, 147, 4, 0, 48, 74, 1, 24, 0, 24, 134, 0) repeat const(LayoutStats)(0, 100, 147, 4, 0, 48, 74, 1, 0, 0, 0, 14, 0)
+    510 │     ui.layOut(1280, 2000);
+    511 │     const sRepeat = ui.stats;
+  > 512 │     assert(sFirst.rebases == sRepeat.rebases && sFirst.lensResolved == sRepeat.lensResolved,
+    513 │         format("first %s repeat %s", sFirst, sRepeat));
+    514 │ }
+    --- stack trace ---
+    src/review_agy.d:512 [0x5555556898e9]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.21.focusFollowsTheShownBranch
+    core.exception.AssertError thrown from src/review_agy.d:535: focus moves to the next focusable element in Tab order
+    533 │     runStep(ui, 60, 10, Backend.terminal, b);
+    534 │     const compactId = (*ui)[ui.find(Role.button, "Save")].id;
+  > 535 │     assert(wideId != compactId && !ui.store.get(wideId).focused && ui.store.get(compactId).focused,
+    536 │         "focus moves to the next focusable element in Tab order");
+    537 │ }
+    --- stack trace ---
+    src/review_agy.d:535 [0x55555568a1ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.22.emptyOverlayIsHidden
+    core.exception.AssertError thrown from src/review_agy.d:551: the tooltip layer hides itself when its target is not cut
+    549 │     const lblBox = kid(*ui, Node(0), 0);
+    550 │     const overlayBox = kid(*ui, lblBox, 1);
+  > 551 │     assert((*ui)[overlayBox].hidden, "the tooltip layer hides itself when its target is not cut");
+    552 │ }
+    553 │
+    --- stack trace ---
+    src/review_agy.d:551 [0x55555568a99f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.22.menuClosesWhenItsButtonHides
+    core.exception.AssertError thrown from src/review_agy.d:565: a hidden » leaves its menu closed
+    563 │     ui.store.put(moreId).open = true;
+    564 │     runStep(ui, 40, 10, Backend.terminal, b); // everything fits: » hides
+  > 565 │     assert(!ui.store.get(moreId).open, "a hidden » leaves its menu closed");
+    566 │ }
+    567 │
+    --- stack trace ---
+    src/review_agy.d:565 [0x55555568b213]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.23.fragmentsKeepLabelValueOrder
+    core.exception.AssertError thrown from src/review_agy.d:580: header, body, header, body
+    578 │         children: ui.stickySections(sections: secs)));
+    579 │     const listN = kid(*ui, Node(0), 0);
+  > 580 │     assert(ui.labelOf(kid(*ui, listN, 0)) == "H0" && ui.labelOf(kid(*ui, listN, 2)) == "H1",
+    581 │         "header, body, header, body");
+    582 │
+    --- stack trace ---
+    src/review_agy.d:580 [0x55555568bf37]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.24.subgridAndSizeGroupBoth
+    core.exception.AssertError thrown from src/review_agy.d:610: `assert((*ui)[sub].host == g.index && (ui.publishedOf(sub).length > 0))` failed
+    608 │     const g = gridOf(*ui);
+    609 │     const sub = kid(*ui, g, 0);
+  > 610 │     assert((*ui)[sub].host == g.index && ui.publishedOf(sub).length > 0);
+    611 │ }
+    612 │
+    --- stack trace ---
+    src/review_agy.d:610 [0x55555568c6d2]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.25.deletedAnchorRecommits
+    core.exception.AssertError thrown from src/review_agy.d:629: the row now at the anchor's index is the new anchor
+    627 │     runStep(ui, 20, 10, Backend.terminal, (ref Ui ui) => ui.box(layout: Lay(w: Sizing.fixed(20), h: Sizing.fixed(10)),
+    628 │         children: ui.virtualRows(rows: rows, surfaceH: 10)));
+  > 629 │     assert(ui.store.get(listId).anchorKey == hashOf(rows[50].key), "the row now at the anchor's index is the new anchor");
+    630 │ }
+    --- stack trace ---
+    src/review_agy.d:629 [0x55555568d101]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.1.paramsWithPointersAreRejected
+    core.exception.AssertError thrown from src/review_agy.d:81: a pointer in layout params
+    79 │ {
+    80 │     auto ui = new Ui;
+  > 81 │     assert(!__traits(compiles, (*ui).layout(PtrParams())), "a pointer in layout params");
+    82 │     assert(!__traits(compiles, (*ui).layout(DelegateParams())), "a delegate in layout params");
+    83 │     assert(!__traits(compiles, (*ui).layout(ClassParams())), "a class in layout params");
+    --- stack trace ---
+    src/review_agy.d:81 [0x55555568126b]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_agy review.agy.10.subgridRowsResolveOwnColumnsAtOwnBasis
+    core.exception.AssertError thrown from src/review_agy.d:108: t0=Rect(0, 0, 150, 3) sub=Rect(0, 0, 300, 3)
+    106 │     const sub = kid(*ui, gridOf(*ui), 0);
+    107 │     const t0 = kid(*ui, sub, 0);
+  > 108 │     assert(ui.rectOf(t0).w == 150 && ui.rectOf(sub).h == 1, format("t0=%s sub=%s", ui.rectOf(t0), ui.rectOf(sub)));
+    109 │ }
+    110 │
+    --- stack trace ---
+    src/review_agy.d:108 [0x555555681e63]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.8.publishInvalidatesAncestorDependency
+    core.exception.AssertError thrown from src/review_codex.d:132: after publishing 9, cached=true, got Rect(0, 0, 1, 0)
+    130 │             u.box(custom: u.layout(PublishThroughWrapper()), children:
+    131 │                 u.box(children: u.box(custom: u.layout(PublishedWidth()))))));
+  > 132 │         assert(item(ui, 0).w == 9, format("after publishing 9, cached=%s, got %s", cached, item(ui, 0)));
+    133 │     }
+    134 │ }
+    --- stack trace ---
+    src/review_codex.d:132 [0x55555569161d]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.12.threeWidthsOverDepth
+    core.exception.AssertError thrown from src/review_codex.d:183: depth 3: 57 height computations, 16 distinct questions
+    181 │         foreach (k; 1 .. depth + 2)
+    182 │             distinct += 2 * k - 1;
+  > 183 │         assert(ui.stats.heightC <= distinct, format("depth %s: %s height computations, %s distinct questions",
+    184 │             depth, ui.stats.heightC, distinct));
+    185 │     }
+    --- stack trace ---
+    src/review_codex.d:183 [0x555555691e43]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.1.occupancyBoundedByExtent
+    core.exception.AssertError thrown from src/uicore.d:1107: scratch request too large
+    1105 │         import core.memory : pureMalloc;
+    1106 │         const bytes = (n * T.sizeof + 15) & ~cast(size_t) 15;
+  > 1107 │         assert(bytes <= chunk, "scratch request too large");
+    1108 │         if (chunks.length == 0)
+    1109 │             chunks ~= cast(ubyte*) pureMalloc(chunk);
+    --- stack trace ---
+    src/uicore.d:1107 [0x5555556e39df]
+    src/uicore.d:418 [0x5555556e386e]
+    src/grid.d:543 [0x5555558047bb]
+    src/grid.d:1229 [0x5555558012b5]
+    src/grid.d:133 [0x5555556e1f72]
+    src/uicore.d:475 [0x5555556e1e0c]
+    src/uicore.d:2005 [0x5555556c408b]
+    src/uicore.d:1875 [0x5555556c4919]
+    src/uicore.d:1912 [0x5555556c556a]
+    src/uicore.d:3117 [0x5555556ab34a]
+    src/review_codex.d:195 [0x55555573de40]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1911 [0x5555556c5521]
+    src/uicore.d:3117 [0x5555556ab34a]
+    src/review_codex.d:194 [0x55555573d8db]
+    src/q2_tests.d:31 [0x5555557aabc7]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1268 [0x5555556c0a53]
+    src/q2_tests.d:31 [0x555555730c34]
+    src/review_codex.d:194 [0x5555556925d6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.29.largeLengthsSaturate
+    core.exception.AssertError thrown from src/review_codex.d:207: positive size should remain positive, got -33554432
+    205 │ {
+    206 │     const v = roundLu(resolve64(Len.px(33_554_432), 0, null));
+  > 207 │     assert(v > 0 && v >= 33_554_431, format("positive size should remain positive, got %s", v));
+    208 │     assert(roundLu(resolve64(Len.px(-40_000_000), 0, null)) < 0);
+    209 │ }
+    --- stack trace ---
+    src/review_codex.d:207 [0x555555692889]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.13.fitContentAutomaticMinimum
+    core.exception.AssertError thrown from src/review_codex.d:30: fit-content(4) with a min-content of 16: expected 16, got Rect(0, 0, 4, 4)
+    28 │         u.box(layout: Lay(w: Sizing.fixed(20)), custom: u.layout(Grid(cols: cols)), children:
+    29 │             u.text(text: "abcdefghijklmnop", wrap: Wrap.words))));
+  > 30 │     assert(item(ui, 0).w == 16, format("fit-content(4) with a min-content of 16: expected 16, got %s", item(ui, 0)));
+    31 │ }
+    32 │
+    --- stack trace ---
+    src/review_codex.d:30 [0x55555568e64b]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.16.baselineCachePreservesFallback
+    core.exception.AssertError thrown from src/review_codex.d:256: bottom-edge fallback at y=3, cached=true, got Rect(0, 2, 4, 3) and Rect(4, 0, 4, 1)
+    254 │             u.box(layout: Lay(w: Sizing.fixed(8)), custom: u.layout(Grid(cols: cols, alignItems: GA.baseline)), children:
+    255 │                 u.box(custom: u.layout(NoExplicitBaseline())), u.text(text: "x"))));
+  > 256 │         assert(item(ui, 0).y == 0 && item(ui, 1).y == 2,
+    257 │             format("bottom-edge fallback at y=3, cached=%s, got %s and %s", cached, item(ui, 0), item(ui, 1)));
+    258 │     }
+    --- stack trace ---
+    src/review_codex.d:256 [0x555555693a23]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.9.heightHitRestoresContainerBasis
+    core.exception.AssertError thrown from src/review_codex.d:288: queried at 10, 20, 10; cached=true; expected text max-content=10, got Rect(0, 0, 20, 20)
+    286 │             u.box(custom: u.layout(RepeatedContainerProbe()), children:
+    287 │                 u.box(layout: Lay(w: Sizing.grow, container: true), children: u.text(text: "xx", size: font)))));
+  > 288 │         assert(item(ui, 0).w == 10, format("queried at 10, 20, 10; cached=%s; expected text max-content=10, got %s", cached, item(ui, 0)));
+    289 │     }
+    290 │     ui.intrinsicCache = true;
+    --- stack trace ---
+    src/review_codex.d:288 [0x555555694242]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.29.fractionalGapsNeedCumulativeRounding
+    core.exception.AssertError thrown from src/review_codex.d:301: third edge exact is 1+.5+1+.5=3, got Rect(4, 0, 1, 0)
+    299 │         u.box(layout: Lay(w: Sizing.fixed(6)), custom: u.layout(Grid(cols: cols, colGap: Len.px64(32))), children:
+    300 │             u.box(), u.box(), u.box())));
+  > 301 │     assert(item(ui, 2).x == 3, format("third edge exact is 1+.5+1+.5=3, got %s", item(ui, 2)));
+    302 │ }
+    303 │
+    --- stack trace ---
+    src/review_codex.d:301 [0x555555694a03]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.32.subgridUnoccupiedEdgeStillContributesPadding
+    core.exception.AssertError thrown from src/review_codex.d:318: second track must fit 6 cells and 3 cells of excess subgrid padding, got Rect(2, 2, 6, 0)
+    316 │                 u.text(text: "abcdef", data: cell(col: 2))),
+    317 │             u.box(data: cell(col: 2, row: 2)))));
+  > 318 │     assert(item(ui, 1).w == 9, format("second track must fit 6 cells and 3 cells of excess subgrid padding, got %s", item(ui, 1)));
+    319 │ }
+    320 │
+    --- stack trace ---
+    src/review_codex.d:318 [0x5555556951a3]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.17.subgridAlignsInStandaloneAxis
+    core.exception.AssertError thrown from src/review_codex.d:332: only inherited rows stretch; expected (8,0,4,2), got Rect(0, 0, 12, 2)
+    330 │             u.box(layout: Lay(w: Sizing.fixed(4)), custom: u.layout(Grid(rows: subRows, subRows: true)),
+    331 │                 data: cell(justify: GA.end), children: u.text(text: "x")))));
+  > 332 │     assert(item(ui, 0) == Rect(8, 0, 4, 2), format("only inherited rows stretch; expected (8,0,4,2), got %s", item(ui, 0)));
+    333 │ }
+    334 │
+    --- stack trace ---
+    src/review_codex.d:332 [0x555555695981]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.32.rtlMirrorsColumns
+    core.exception.AssertError thrown from src/review_codex.d:344: Rect(0, 0, 4, 0) Rect(4, 0, 8, 0)
+    342 │         u.box(layout: Lay(w: Sizing.fixed(12)), custom: u.layout(Grid(cols: cols, rtl: true)), children:
+    343 │             u.box(data: cell(col: 1, row: 1)), u.box(data: cell(col: 2, row: 1)))));
+  > 344 │     assert(item(ui, 0) == Rect(8, 0, 4, 0) && item(ui, 1) == Rect(0, 0, 8, 0), format("%s %s", item(ui, 0), item(ui, 1)));
+    345 │ }
+    346 │
+    --- stack trace ---
+    src/review_codex.d:344 [0x555555696230]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.13.flexSpanHasZeroAutomaticMinimum
+    core.exception.AssertError thrown from src/review_codex.d:42: spanning flex item: expected second track (5, 5), got Rect(10, 1, 10, 0)
+    40 │             u.text(text: "abcdefghijklmnopqrst", wrap: Wrap.words, data: cell(col: 1, row: 1, colSpan: 2)),
+    41 │             u.box(data: cell(col: 2, row: 2)))));
+  > 42 │     assert(item(ui, 1).x == 5 && item(ui, 1).w == 5, format("spanning flex item: expected second track (5, 5), got %s", item(ui, 1)));
+    43 │ }
+    44 │
+    --- stack trace ---
+    src/review_codex.d:42 [0x55555568ee23]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.3.emptyListWithStaleSelection
+    core.exception.ArrayIndexError thrown from src/q9_a.d:429: index [0] is out of bounds for array of length 0
+    427 │     const anchor = findKey(rows, s.anchorKey, s.anchorIdx);
+    428 │     const want = selected && hashOf(selected) != s.revealed ? findKey(rows, hashOf(selected), anchor) : -1;
+  > 429 │     const reveal = want >= 0 && hashOf(rows[want].key) == hashOf(selected) ? want : -1;
+    430 │     const cap = surfaceH / minRowH + 1;
+    431 │     int first = anchor;
+    --- stack trace ---
+    src/q9_a.d:429 [0x55555570c6d2]
+    src/review_codex.d:368 [0x55555574b47a]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1911 [0x5555556c5521]
+    src/uicore.d:3117 [0x5555556ab34a]
+    src/review_codex.d:367 [0x55555574b416]
+    src/review_codex.d:355 [0x55555574afe7]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1268 [0x5555556c0a53]
+    src/review_codex.d:355 [0x55555574af95]
+    src/review_codex.d:367 [0x55555569696d]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.7.anchorOffsetAfterWidthChange
+    core.exception.AssertError thrown from src/review_codex.d:391: resize to 100: expected visible rows, got 0
+    389 │         foreach (k; ui.kidsOf(n)[0 .. $ - 1])
+    390 │             visible += ui.shown(Node(k));
+  > 391 │         assert(visible > 0, format("resize to %s: expected visible rows, got %s", w, visible));
+    392 │     }
+    393 │ }
+    --- stack trace ---
+    src/review_codex.d:391 [0x5555556975b1]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.4.flipPointerMatchesVisibleButton
+    core.exception.AssertError thrown from src/review_codex.d:413: at 1000 ms, painted at x=0 but x=0 has no press target
+    411 │             paintedAtOrigin |= op.kind == OpKind.rect && op.x == 0 && op.y == 0 && op.w == 4;
+    412 │         assert(paintedAtOrigin);
+  > 413 │         assert(ui.pressTarget(0, 0).isSet, format("at %s ms, painted at x=0 but x=0 has no press target", now));
+    414 │         if (now == 1000)
+    415 │             assert(!ui.pressTarget(20, 0).isSet, "nothing is painted at its target yet");
+    --- stack trace ---
+    src/review_codex.d:413 [0x555555697fe5]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.5.hiddenFocusCannotDispatch
+    core.exception.AssertError thrown from src/review_codex.d:437: focused button at width 5: delivered=true
+    435 │         bool delivered;
+    436 │         ui.dispatch!Q9Msg(focused, (Q9Msg msg) { delivered = true; });
+  > 437 │         assert(delivered == (w == 30), format("focused button at width %s: delivered=%s", w, delivered));
+    438 │     }
+    439 │ }
+    --- stack trace ---
+    src/review_codex.d:437 [0x555555698a2f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.5.focusReconciledOnHide
+    core.exception.AssertError thrown from src/review_codex.d:457: focus moved to »
+    455 │     frame(ui, list, 5, 10, b);
+    456 │     const more = ui.find(Role.button, "»");
+  > 457 │     assert(!ui.store.get(betaId).focused && ui.store.get((*ui)[more].id).focused, "focus moved to »");
+    458 │ }
+    459 │
+    --- stack trace ---
+    src/review_codex.d:457 [0x555555699466]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.6.clippedAnchorCannotActivateOverlay
+    core.exception.AssertError thrown from src/review_codex.d:471: an overlay attached to a fully clipped trigger answered outside the scrollport
+    469 │                 u.box(layout: Lay(w: Sizing.fixed(6), h: Sizing.fixed(1)), floating: Floating(active: true, overlay: true),
+    470 │                     bg: Slot.surface, onPress: u.on(Q9Msg(PressItem(5))))))));
+  > 471 │     assert(!ui.pressTarget(0, 3).isSet, "an overlay attached to a fully clipped trigger answered outside the scrollport");
+    472 │     foreach (op; list.ops[])
+    473 │         assert(!(op.kind == OpKind.rect && op.slot == Slot.surface), "and it is not painted");
+    --- stack trace ---
+    src/review_codex.d:471 [0x555555699d3b]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.18.largeFlexFactorPreservesSpace
+    core.exception.AssertError thrown from src/review_codex.d:52: single 10000fr track: expected 100, got Rect(0, 0, 0, 0)
+    50 │     step(ui, 100, 8, Backend.terminal, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+    51 │         u.box(layout: Lay(w: Sizing.fixed(100)), custom: u.layout(Grid(cols: cols)), children: u.box())));
+  > 52 │     assert(item(ui, 0).w == 100, format("single 10000fr track: expected 100, got %s", item(ui, 0)));
+    53 │ }
+    54 │
+    --- stack trace ---
+    src/review_codex.d:52 [0x55555568f5cb]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.15.duplicateKeysCannotShareState
+    core.exception.AssertError thrown from src/review_codex.d:484: two sibling keys alias the element store
+    482 │     frame(ui, list, 20, 10, (ref Ui u) => u.box(children: repeated[].toUi(u).mapKeyed!(k => k, k => u.box(children: u.box()))));
+    483 │     const children = ui.kidsOf(Node(0));
+  > 484 │     assert((*ui)[Node(children[0])].id != (*ui)[Node(children[1])].id, "two sibling keys alias the element store");
+    485 │     const g0 = (*ui)[Node(ui.kidsOf(Node(children[0]))[0])].id, g1 = (*ui)[Node(ui.kidsOf(Node(children[1]))[0])].id;
+    486 │     assert(g0 != g1, "nor do their descendants");
+    --- stack trace ---
+    src/review_codex.d:484 [0x55555569a86b]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.11.placedIsNotPublished
+    core.exception.AssertError thrown from src/review_codex.d:512: a later sibling's result is not known before it arranges
+    510 │         u.box(layout: Lay(w: Sizing.grow, h: Sizing.fixed(1)), custom: u.layout(ReadsLater(Ui.childId(root, 1)))),
+    511 │         u.overflowToolbar(items: items[])));
+  > 512 │     assert((*ui)[Node(ui.kidsOf(Node(0))[0])].result == 0, "a later sibling's result is not known before it arranges");
+    513 │ }
+    --- stack trace ---
+    src/review_codex.d:512 [0x55555569b181]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.14.definitePlacementBeforeRowLocked
+    core.exception.AssertError thrown from src/review_codex.d:65: definite item reserves first cell: expected x=4, got Rect(0, 0, 4, 1)
+    63 │             u.box(data: cell(row: 1)),
+    64 │             u.box(data: cell(col: 1, row: 1)))));
+  > 65 │     assert(item(ui, 0).x == 4, format("definite item reserves first cell: expected x=4, got %s", item(ui, 0)));
+    66 │ }
+    67 │
+    --- stack trace ---
+    src/review_codex.d:65 [0x55555568fd68]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.18.zeroMinimumAutoFit
+    core.exception.AssertError thrown from src/review_codex.d:76: two auto-fit items should share the first row, got Rect(0, 0, 4, 0)
+    74 │         u.box(layout: Lay(w: Sizing.fixed(4)), custom: u.layout(Grid(colRepeat: AutoRepeat(RepeatMode.autoFit, 0, rep))),
+    75 │             children: u.box(), u.box())));
+  > 76 │     assert(item(ui, 1).x == 2 && item(ui, 1).y == 0, format("two auto-fit items should share the first row, got %s", item(ui, 1)));
+    77 │ }
+    78 │
+    --- stack trace ---
+    src/review_codex.d:76 [0x555555690543]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_codex review.codex.2.subgridBothAxesCannotGrowImplicitTracks
+    core.exception.ArrayIndexError thrown from src/grid.d:962: index [1] is out of bounds for array of length 1
+    960 │         foreach (k; it.s .. it.s + it.span)
+    961 │         {
+  > 962 │             it.crossesFlex = it.crossesFlex || t[k].maxK == TF.flex;
+    963 │             it.spansAutoMin = it.spansAutoMin || t[k].minK == TF.auto_;
+    964 │             if (t[k].maxK == TF.fixed || t[k].maxK == TF.percent || t[k].maxK == TF.fitContent)
+    --- stack trace ---
+    src/grid.d:962 [0x55555580880d]
+    src/grid.d:1290 [0x5555558019a2]
+    src/grid.d:133 [0x5555556e1f72]
+    src/uicore.d:475 [0x5555556e1e0c]
+    src/uicore.d:2005 [0x5555556c408b]
+    src/uicore.d:1875 [0x5555556c4919]
+    src/uicore.d:1912 [0x5555556c556a]
+    src/uicore.d:3117 [0x5555556ab34a]
+    src/review_codex.d:86 [0x555555737441]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1911 [0x5555556c5521]
+    src/uicore.d:3117 [0x5555556ab34a]
+    src/review_codex.d:85 [0x555555736dd8]
+    src/q2_tests.d:31 [0x5555557aabc7]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1268 [0x5555556c0a53]
+    src/q2_tests.d:31 [0x555555730c34]
+    src/review_codex.d:85 [0x555555690c71]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_fixtures fixtures.review.firefox
+    core.exception.ArrayIndexError thrown from src/grid.d:962: index [1] is out of bounds for array of length 1
+    960 │         foreach (k; it.s .. it.s + it.span)
+    961 │         {
+  > 962 │             it.crossesFlex = it.crossesFlex || t[k].maxK == TF.flex;
+    963 │             it.spansAutoMin = it.spansAutoMin || t[k].minK == TF.auto_;
+    964 │             if (t[k].maxK == TF.fixed || t[k].maxK == TF.percent || t[k].maxK == TF.fitContent)
+    --- stack trace ---
+    src/grid.d:962 [0x55555580880d]
+    src/grid.d:1290 [0x5555558019a2]
+    src/grid.d:133 [0x5555556e1f72]
+    src/uicore.d:475 [0x5555556e1e0c]
+    src/uicore.d:2005 [0x5555556c408b]
+    src/uicore.d:1875 [0x5555556c4919]
+    src/uicore.d:1912 [0x5555556c556a]
+    src/uicore.d:3117 [0x5555556ab34a]
+    src/css_fixtures.d:696 [0x55555581ecf1]
+    src/css_fixtures.d:741 [0x555555820746]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1911 [0x5555556c5521]
+    src/uicore.d:3117 [0x5555556ab34a]
+    src/css_fixtures.d:740 [0x55555582070c]
+    src/uicore.d:1328 [0x5555556b3f25]
+    src/uicore.d:1268 [0x5555556c0a53]
+    src/css_fixtures.d:740 [0x55555581fdb6]
+    src/css_fixtures.d:778 [0x555555822811]
+    /nix/store/9nwrqv8lqd2c18g2xaaxi977ws9mkvdh-ldc-1.43.0-sparkles/include/d/core/internal/newaa.d:804 [0x5555558226a1]
+    src/css_fixtures.d:773 [0x55555571d4b5]
+    src/review_fixtures.d:51 [0x55555569b4d6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_invariants invariants.fuzz.cacheAndAgreement
+    core.exception.AssertError thrown from src/review_invariants.d:285: seed 1 w 7: cache on/off differ
+    283 │             auto ui2 = new Ui;
+    284 │             const off = run(ui2, w, 40, Backend.terminal, b, false);
+  > 285 │             assert(on.layout == off.layout && on.draw == off.draw, format("seed %s w %s: cache on/off differ", seed, w));
+    286 │             assert(on.violations.length == 0, format("seed %s w %s: measure/arrange disagree:\n  %-(%s\n  %)",
+    287 │                 seed, w, on.violations));
+    --- stack trace ---
+    src/review_invariants.d:285 [0x55555569d385]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+ ✗ review_invariants invariants.pages.cacheAndAgreement
+    core.exception.AssertError thrown from src/review_invariants.d:66: subgridForm at 12: measure/arrange disagree:
+        node 6 (box column): content 1, inner height 2
+        node 20 (box column): content 1, inner height 2
+    64 │     const off = run(ui2, w, h, b, build, false);
+    65 │     assert(on.layout == off.layout && on.draw == off.draw, format("%s at %s: cache on/off differ", name, w));
+  > 66 │     assert(on.violations.length == 0, format("%s at %s: measure/arrange disagree:\n  %-(%s\n  %)", name, w, on.violations));
+    67 │     const again = run(ui, w, h, b, build, true);
+    68 │     assert(again.layout == on.layout && again.draw == on.draw, format("%s at %s: not deterministic", name, w));
+    --- stack trace ---
+    src/review_invariants.d:66 [0x5555556fde0a]
+    src/review_invariants.d:133 [0x55555570eced]
+    /nix/store/9nwrqv8lqd2c18g2xaaxi977ws9mkvdh-ldc-1.43.0-sparkles/include/d/core/internal/newaa.d:804 [0x55555570eb31]
+    src/review_invariants.d:130 [0x55555569c3d2]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586bbe6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558b0dbe]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x5555558b0c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x55555586b61f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x5555558c2afc]
+
+To rerun:
+  dub test :ui-q9-iter -- -i "review.agy.11.baselineSameWithCacheOnAndOff"
+  dub test :ui-q9-iter -- -i "review.agy.12.cachedWorkIsBoundedByDistinctQuestions"
+  dub test :ui-q9-iter -- -i "review.agy.13.sizeGroupFollowsContainerAndIgnoresHidden"
+  dub test :ui-q9-iter -- -i "review.codex.10.nestedGroupMembersTerminate"
+  dub test :ui-q9-iter -- -i "review.agy.14.memoAndMapMsgAreTransparent"
+  dub test :ui-q9-iter -- -i "review.agy.14.memoKeyCoversStoreReads"
+  dub test :ui-q9-iter -- -i "review.agy.15.measureAgreesWithArrange"
+  dub test :ui-q9-iter -- -i "review.agy.16.boundaries"
+  dub test :ui-q9-iter -- -i "review.agy.17.zOrderPaintsAndHitsAlike"
+  dub test :ui-q9-iter -- -i "review.agy.18.flipInterpolatesSizeAndGhostsStayBelowOverlays"
+  dub test :ui-q9-iter -- -i "review.agy.1.paramsAreCopiedNotBorrowed"
+  dub test :ui-q9-iter -- -i "review.agy.14b.animationStateDoesNotLeak"
+  dub test :ui-q9-iter -- -i "review.agy.19.layoutOnlyRepeatsTheFrameWork"
+  dub test :ui-q9-iter -- -i "review.agy.21.focusFollowsTheShownBranch"
+  dub test :ui-q9-iter -- -i "review.agy.22.emptyOverlayIsHidden"
+  dub test :ui-q9-iter -- -i "review.agy.22.menuClosesWhenItsButtonHides"
+  dub test :ui-q9-iter -- -i "review.agy.23.fragmentsKeepLabelValueOrder"
+  dub test :ui-q9-iter -- -i "review.agy.24.subgridAndSizeGroupBoth"
+  dub test :ui-q9-iter -- -i "review.agy.25.deletedAnchorRecommits"
+  dub test :ui-q9-iter -- -i "review.agy.1.paramsWithPointersAreRejected"
+  dub test :ui-q9-iter -- -i "review.agy.10.subgridRowsResolveOwnColumnsAtOwnBasis"
+  dub test :ui-q9-iter -- -i "review.codex.8.publishInvalidatesAncestorDependency"
+  dub test :ui-q9-iter -- -i "review.codex.12.threeWidthsOverDepth"
+  dub test :ui-q9-iter -- -i "review.codex.1.occupancyBoundedByExtent"
+  dub test :ui-q9-iter -- -i "review.codex.29.largeLengthsSaturate"
+  dub test :ui-q9-iter -- -i "review.codex.13.fitContentAutomaticMinimum"
+  dub test :ui-q9-iter -- -i "review.codex.16.baselineCachePreservesFallback"
+  dub test :ui-q9-iter -- -i "review.codex.9.heightHitRestoresContainerBasis"
+  dub test :ui-q9-iter -- -i "review.codex.29.fractionalGapsNeedCumulativeRounding"
+  dub test :ui-q9-iter -- -i "review.codex.32.subgridUnoccupiedEdgeStillContributesPadding"
+  dub test :ui-q9-iter -- -i "review.codex.17.subgridAlignsInStandaloneAxis"
+  dub test :ui-q9-iter -- -i "review.codex.32.rtlMirrorsColumns"
+  dub test :ui-q9-iter -- -i "review.codex.13.flexSpanHasZeroAutomaticMinimum"
+  dub test :ui-q9-iter -- -i "review.codex.3.emptyListWithStaleSelection"
+  dub test :ui-q9-iter -- -i "review.codex.7.anchorOffsetAfterWidthChange"
+  dub test :ui-q9-iter -- -i "review.codex.4.flipPointerMatchesVisibleButton"
+  dub test :ui-q9-iter -- -i "review.codex.5.hiddenFocusCannotDispatch"
+  dub test :ui-q9-iter -- -i "review.codex.5.focusReconciledOnHide"
+  dub test :ui-q9-iter -- -i "review.codex.6.clippedAnchorCannotActivateOverlay"
+  dub test :ui-q9-iter -- -i "review.codex.18.largeFlexFactorPreservesSpace"
+  dub test :ui-q9-iter -- -i "review.codex.15.duplicateKeysCannotShareState"
+  dub test :ui-q9-iter -- -i "review.codex.11.placedIsNotPublished"
+  dub test :ui-q9-iter -- -i "review.codex.14.definitePlacementBeforeRowLocked"
+  dub test :ui-q9-iter -- -i "review.codex.18.zeroMinimumAutoFit"
+  dub test :ui-q9-iter -- -i "review.codex.2.subgridBothAxesCannotGrowImplicitTracks"
+  dub test :ui-q9-iter -- -i "fixtures.review.firefox"
+  dub test :ui-q9-iter -- -i "invariants.fuzz.cacheAndAgreement"
+  dub test :ui-q9-iter -- -i "invariants.pages.cacheAndAgreement"
+Error Program exited with code 1

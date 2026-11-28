@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>dev_named_lines</title>
+</head>
+<body>
+
+<div id="test-root" style="display: grid; width: 200px; grid-template-columns: [a] 40px [b] 60px [c] 100px [d];">
+  <div style="grid-column: b / d;"></div>
+  <div style="grid-column: a / span b;"></div>
+</div>
+
+</body>
+</html>

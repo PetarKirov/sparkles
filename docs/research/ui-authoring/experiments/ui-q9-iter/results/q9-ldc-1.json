@@ -1,0 +1,593 @@
+{
+  "columns": [
+    {
+      "class": "diagnostic",
+      "format": "count",
+      "header": "instr/iter",
+      "name": "instr",
+      "source": "perf"
+    },
+    {
+      "class": "quantitative",
+      "format": "count",
+      "header": "node/s",
+      "name": "node/s",
+      "source": "client"
+    },
+    {
+      "class": "diagnostic",
+      "format": "ratio",
+      "header": "IPC",
+      "name": "ipc",
+      "source": "perf"
+    },
+    {
+      "class": "diagnostic",
+      "format": "percent",
+      "header": "br-miss",
+      "name": "br-miss",
+      "source": "perf"
+    },
+    {
+      "class": "diagnostic",
+      "format": "percent",
+      "header": "cache-miss",
+      "name": "cache-miss",
+      "source": "perf"
+    },
+    {
+      "class": "diagnostic",
+      "format": "count",
+      "header": "cycles/iter",
+      "name": "cycles",
+      "source": "perf"
+    },
+    {
+      "class": "diagnostic",
+      "format": "count",
+      "header": "branch/iter",
+      "name": "branches",
+      "source": "perf"
+    },
+    {
+      "class": "diagnostic",
+      "format": "count",
+      "header": "pgflt/iter",
+      "name": "page-faults",
+      "source": "perf"
+    }
+  ],
+  "meta": {
+    "arch": "x86_64",
+    "compiler": "LDC (front-end 2.113)",
+    "cpu": "AMD Ryzen 9 7940HX with Radeon Graphics",
+    "date": "2026-11-26",
+    "hostname": "petar-kirov-minisforum-bd790i0-se-001",
+    "minSampleTimeMs": 5,
+    "os": "linux",
+    "sampleCount": 32
+  },
+  "rows": [
+    {
+      "countIterations": 1445,
+      "deviationNs": 20,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "1 toolbar-30",
+        "group": "q9",
+        "nodes": "64"
+      },
+      "maxNs": 8988,
+      "medianNs": 3427,
+      "metrics": {
+        "br-miss": 0.872656,
+        "branches": 8488.27,
+        "cache-miss": null,
+        "cycles": 24512,
+        "instr": 63716.4,
+        "ipc": 2.5994,
+        "node/s": 18675200.0,
+        "page-faults": 0.000692042
+      },
+      "minNs": 3367,
+      "name": "A",
+      "samples": 1445
+    },
+    {
+      "countIterations": 2325,
+      "deviationNs": 20,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "1 toolbar-30",
+        "group": "q9",
+        "nodes": "32"
+      },
+      "maxNs": 6031,
+      "medianNs": 2114,
+      "metrics": {
+        "br-miss": 1.17373,
+        "branches": 6343.71,
+        "cache-miss": null,
+        "cycles": 18595.6,
+        "instr": 42689.1,
+        "ipc": 2.29566,
+        "node/s": 15137200.0,
+        "page-faults": 0.00215054
+      },
+      "minNs": 2054,
+      "name": "B",
+      "samples": 2325
+    },
+    {
+      "countIterations": 191,
+      "deviationNs": 350,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "10 diagram-200n-400e",
+        "group": "q9",
+        "nodes": "403"
+      },
+      "maxNs": 30640,
+      "medianNs": 26120,
+      "metrics": {
+        "br-miss": 0.136909,
+        "branches": 64467.4,
+        "cache-miss": null,
+        "cycles": 134027,
+        "instr": 489487,
+        "ipc": 3.65216,
+        "node/s": 15428800.0,
+        "page-faults": 0
+      },
+      "minNs": 25389,
+      "name": "A",
+      "samples": 191
+    },
+    {
+      "countIterations": 93,
+      "deviationNs": 561,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "10 diagram-200n-400e",
+        "group": "q9",
+        "nodes": "802"
+      },
+      "maxNs": 58464,
+      "medianNs": 54065,
+      "metrics": {
+        "br-miss": 0.0881362,
+        "branches": 120317,
+        "cache-miss": null,
+        "cycles": 264470,
+        "instr": 903883,
+        "ipc": 3.41771,
+        "node/s": 14834000.0,
+        "page-faults": 0
+      },
+      "minNs": 52973,
+      "name": "B",
+      "samples": 93
+    },
+    {
+      "countIterations": 1071,
+      "deviationNs": 50,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "11 form-3x10",
+        "group": "q9",
+        "nodes": "97"
+      },
+      "maxNs": 8527,
+      "medianNs": 4639,
+      "metrics": {
+        "br-miss": 0.543359,
+        "branches": 14030.7,
+        "cache-miss": null,
+        "cycles": 29904.5,
+        "instr": 95652.8,
+        "ipc": 3.19861,
+        "node/s": 20909700.0,
+        "page-faults": 0
+      },
+      "minNs": 4519,
+      "name": "A",
+      "samples": 1071
+    },
+    {
+      "countIterations": 967,
+      "deviationNs": 30,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "11 form-3x10",
+        "group": "q9",
+        "nodes": "98"
+      },
+      "maxNs": 8827,
+      "medianNs": 5140,
+      "metrics": {
+        "br-miss": 0.4828,
+        "branches": 15517.3,
+        "cache-miss": null,
+        "cycles": 33448,
+        "instr": 106170,
+        "ipc": 3.17418,
+        "node/s": 19066100.0,
+        "page-faults": 0
+      },
+      "minNs": 5040,
+      "name": "B",
+      "samples": 967
+    },
+    {
+      "countIterations": 300,
+      "deviationNs": 75.5,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "13 cards-100",
+        "group": "q9",
+        "nodes": "201"
+      },
+      "maxNs": 21501,
+      "medianNs": 16587.5,
+      "metrics": {
+        "br-miss": 0.19131,
+        "branches": 64242.9,
+        "cache-miss": null,
+        "cycles": 88204.1,
+        "instr": 345773,
+        "ipc": 3.92014,
+        "node/s": 12117600.0,
+        "page-faults": 0
+      },
+      "minNs": 16332,
+      "name": "A anim",
+      "samples": 300
+    },
+    {
+      "countIterations": 447,
+      "deviationNs": 111,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "13 cards-100",
+        "group": "q9",
+        "nodes": "201"
+      },
+      "maxNs": 16843,
+      "medianNs": 10972,
+      "metrics": {
+        "br-miss": 0.261115,
+        "branches": 30342.2,
+        "cache-miss": null,
+        "cycles": 60670.8,
+        "instr": 210811,
+        "ipc": 3.47468,
+        "node/s": 18319400.0,
+        "page-faults": 0
+      },
+      "minNs": 10711,
+      "name": "no anim",
+      "samples": 447
+    },
+    {
+      "countIterations": 188,
+      "deviationNs": 165.5,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "2 tooltips-200",
+        "group": "q9",
+        "nodes": "401"
+      },
+      "maxNs": 33164,
+      "medianNs": 26366.5,
+      "metrics": {
+        "br-miss": 0.144992,
+        "branches": 61837.8,
+        "cache-miss": null,
+        "cycles": 134740,
+        "instr": 481500,
+        "ipc": 3.57356,
+        "node/s": 15208700.0,
+        "page-faults": 0
+      },
+      "minNs": 25910,
+      "name": "A",
+      "samples": 188
+    },
+    {
+      "countIterations": 164,
+      "deviationNs": 110,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "2 tooltips-200",
+        "group": "q9",
+        "nodes": "401"
+      },
+      "maxNs": 34817,
+      "medianNs": 30479,
+      "metrics": {
+        "br-miss": 0.128233,
+        "branches": 66414.1,
+        "cache-miss": null,
+        "cycles": 155877,
+        "instr": 516282,
+        "ipc": 3.31212,
+        "node/s": 13156600.0,
+        "page-faults": 0
+      },
+      "minNs": 30149,
+      "name": "B",
+      "samples": 164
+    },
+    {
+      "countIterations": 188,
+      "deviationNs": 75.5,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "3 showMore-100",
+        "group": "q9",
+        "nodes": "401"
+      },
+      "maxNs": 30760,
+      "medianNs": 26476.5,
+      "metrics": {
+        "br-miss": 0.15943,
+        "branches": 60227.8,
+        "cache-miss": null,
+        "cycles": 135677,
+        "instr": 462110,
+        "ipc": 3.40594,
+        "node/s": 15145500.0,
+        "page-faults": 0
+      },
+      "minNs": 26261,
+      "name": "A",
+      "samples": 188
+    },
+    {
+      "countIterations": 269,
+      "deviationNs": 80,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "3 showMore-100",
+        "group": "q9",
+        "nodes": "249"
+      },
+      "maxNs": 23596,
+      "medianNs": 18476,
+      "metrics": {
+        "br-miss": 0.198558,
+        "branches": 42632.6,
+        "cache-miss": null,
+        "cycles": 97246.3,
+        "instr": 319095,
+        "ipc": 3.28131,
+        "node/s": 13476900.0,
+        "page-faults": 0
+      },
+      "minNs": 18296,
+      "name": "B",
+      "samples": 269
+    },
+    {
+      "countIterations": 113,
+      "deviationNs": 111,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "4 panels-100",
+        "group": "q9",
+        "nodes": "801"
+      },
+      "maxNs": 48625,
+      "medianNs": 44186,
+      "metrics": {
+        "br-miss": 0.0894738,
+        "branches": 103872,
+        "cache-miss": null,
+        "cycles": 217723,
+        "instr": 788134,
+        "ipc": 3.6199,
+        "node/s": 18127900.0,
+        "page-faults": 0
+      },
+      "minNs": 43785,
+      "name": "A",
+      "samples": 113
+    },
+    {
+      "countIterations": 153,
+      "deviationNs": 111,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "4 panels-100",
+        "group": "q9",
+        "nodes": "501"
+      },
+      "maxNs": 47543,
+      "medianNs": 32623,
+      "metrics": {
+        "br-miss": 0.113151,
+        "branches": 78089.7,
+        "cache-miss": null,
+        "cycles": 163633,
+        "instr": 569687,
+        "ipc": 3.48148,
+        "node/s": 15357300.0,
+        "page-faults": 0
+      },
+      "minNs": 32282,
+      "name": "B",
+      "samples": 153
+    },
+    {
+      "countIterations": 772,
+      "deviationNs": 19,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "5 autoScroll-100",
+        "group": "q9",
+        "nodes": "104"
+      },
+      "maxNs": 10720,
+      "medianNs": 6443,
+      "metrics": {
+        "br-miss": 0.440397,
+        "branches": 17209.5,
+        "cache-miss": null,
+        "cycles": 38934.3,
+        "instr": 124242,
+        "ipc": 3.19107,
+        "node/s": 16141500.0,
+        "page-faults": 0
+      },
+      "minNs": 6342,
+      "name": "A",
+      "samples": 772
+    },
+    {
+      "countIterations": 815,
+      "deviationNs": 30,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "5 autoScroll-100",
+        "group": "q9",
+        "nodes": "104"
+      },
+      "maxNs": 10069,
+      "medianNs": 6062,
+      "metrics": {
+        "br-miss": 0.506623,
+        "branches": 15804.6,
+        "cache-miss": null,
+        "cycles": 38426.6,
+        "instr": 117606,
+        "ipc": 3.06055,
+        "node/s": 17156100.0,
+        "page-faults": 0.00245399
+      },
+      "minNs": 5981,
+      "name": "B",
+      "samples": 815
+    },
+    {
+      "countIterations": 845,
+      "deviationNs": 30,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "6 virtual-1e5",
+        "group": "q9",
+        "nodes": "105"
+      },
+      "maxNs": 10571,
+      "medianNs": 5881,
+      "metrics": {
+        "br-miss": 0.483449,
+        "branches": 15783.8,
+        "cache-miss": null,
+        "cycles": 37341.1,
+        "instr": 112386,
+        "ipc": 3.00971,
+        "node/s": 17854100.0,
+        "page-faults": 0
+      },
+      "minNs": 5731,
+      "name": "A",
+      "samples": 845
+    },
+    {
+      "countIterations": 1144,
+      "deviationNs": 29,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "6 virtual-1e5",
+        "group": "q9",
+        "nodes": "66"
+      },
+      "maxNs": 32113,
+      "medianNs": 4219,
+      "metrics": {
+        "br-miss": 0.618188,
+        "branches": 12151,
+        "cache-miss": null,
+        "cycles": 29942.6,
+        "instr": 82139.4,
+        "ipc": 2.74323,
+        "node/s": 15643500.0,
+        "page-faults": 0
+      },
+      "minNs": 4098,
+      "name": "B",
+      "samples": 1144
+    },
+    {
+      "countIterations": 107,
+      "deviationNs": 270,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "9 sticky-20x50",
+        "group": "q9",
+        "nodes": "1062"
+      },
+      "maxNs": 50799,
+      "medianNs": 46641,
+      "metrics": {
+        "br-miss": 0.0751561,
+        "branches": 147854,
+        "cache-miss": null,
+        "cycles": 234131,
+        "instr": 946185,
+        "ipc": 4.04126,
+        "node/s": 22769700.0,
+        "page-faults": 0
+      },
+      "minNs": 46069,
+      "name": "A",
+      "samples": 107
+    },
+    {
+      "countIterations": 97,
+      "deviationNs": 251,
+      "error": "",
+      "iterations": 1,
+      "labels": {
+        "case": "9 sticky-20x50",
+        "group": "q9",
+        "nodes": "1082"
+      },
+      "maxNs": 55949,
+      "medianNs": 51720,
+      "metrics": {
+        "br-miss": 0.0729852,
+        "branches": 165702,
+        "cache-miss": null,
+        "cycles": 253484,
+        "instr": 1038670.0,
+        "ipc": 4.09759,
+        "node/s": 20920300.0,
+        "page-faults": 0
+      },
+      "minNs": 51160,
+      "name": "B",
+      "samples": 97
+    }
+  ],
+  "schema": 2
+}

@@ -1,0 +1,191 @@
+warning: Git tree '/home/zlx/code/repos/mine/sparkles-ui-authoring-spec' is dirty
+Using saved setting for 'extra-substituters = https://sparkles.cachix.org https://dlang-community.cachix.org https://cache.sparkles.petar-kirov.dev' from ~/.local/share/nix/trusted-settings.json.
+Using saved setting for 'extra-trusted-public-keys = sparkles.cachix.org-1:CPQ+GG8UKQCNUyvCrgZj8p7P+7cYqpjmGAmUPlLwbZc= dlang-community.cachix.org-1:eAX1RqX4PjTDPCAp/TvcZP+DYBco2nJBackkAJ2BsDQ= cache.sparkles.petar-kirov.dev-1:pyBtPO/Mcyi5aJExiz7yfqnj9GLd65djkPwENpLFY00=' from ~/.local/share/nix/trusted-settings.json.
+             Generating test runner configuration 'ui-q9-iter-test-unittest' for 'unittest' (library).
+    Starting Performing "unittest" build using dmd for x86_64.
+  Up-to-date sparkles:metadata ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:reflection ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-attributes ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:base ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:profiling-counters ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-harness ~master: target for configuration [library] is up to date.
+    Building ui-q9-iter ~master: building configuration [ui-q9-iter-test-unittest]
+     Linking ui-q9-iter-test-unittest
+    Finished To force a rebuild of up-to-date targets, run again with --force
+     Running build/ui-q9-iter-test-unittest
+ ✓ fluid q2.fluid.lerpAndUtopia
+ ✓ fluid q2.fluid.rounding.edgesVsLargestRemainder
+ ✓ q2_tests q2.grid.tracks.fixedAndFr
+ ✓ q2_tests q2.card.container.frameOneAndResize
+ ✓ q2_tests q2.card.surface.followsTheSurfaceNotTheCard
+ ✓ q2_tests q2.grid.tracks.rowsTakeTheTallestAndBaselinesAlign
+ ✓ q2_tests q2.subgrid.form.labelColumnAlignsLikeASizeGroup
+ ✓ q2_tests q2.sizeGroup.participation.scopedAndFitAncestorCorrect
+ ✓ q2_tests q2.grid.placement.sparseVsDense
+ ✓ q2_tests q2.subgrid.cards.rowsAlignAcrossCards
+ ✓ q2_tests q2.breakpoint.atBuildFromTheSurface
+ ✓ q2_tests q2.grid.cell.overflowToolbarHidesByTrackWidth
+ ✓ q2_tests q2.grid.tracks.autoFitCollapsesAutoFillKeeps
+ ✓ q2_tests q2.determinism.sameInputSameLayout
+ ✓ q2_tests q2.grid.tracks.spanningItem.salasExample
+ ✓ q2_tests q2.dashboard.frameOne.areas
+ ✓ q9_tests q9.A.1.toolbar.frameOneAndResize
+ ✓ q9_tests q9.A.2.tooltip.onlyWhenTruncated
+ ✓ q9_tests q9.B.1.toolbar.lagsAndSettles
+ ✓ q9_tests q9.B.2.tooltip.lags
+ ✓ q2_tests q2.grid.tracks.frWithMinContentFloor
+ ✓ q2_tests q2.grid.placement.areasAndNegativeLines
+ ✓ q2_tests q2.grid.tracks.fitContentAndPercent
+ ✓ q9_tests q9.A.3.showMore.frameOne
+ ✓ q9_tests q9.B.3.showMore.lags
+ ✓ q9_tests q9.A.4.containerQuery.parentWidthNotWindow
+ ✓ q9_tests q9.A.5.scrollbar.text.frameOne
+ ✓ q9_tests q9.B.4.containerQuery.lags
+ ✓ q9_tests q9.A.5.scrollbar.aspect.terminates
+ ✓ q9_tests q9.B.5.scrollbar.aspect.oscillates
+ ✓ q9_tests q9.A.7.virtual.revealBelowViewport
+ ✓ q9_tests q9.A.8.virtual.anchorSurvivesInsertAbove
+ ✓ q9_tests q9.A.9.sticky.sameFrame
+ ✓ q9_tests q9.B.8.virtual.insertAboveJumps
+ ✓ q2_tests q2.cache.nestedGrids.sameLayoutFewerQueries
+ ✓ q9_tests q9.B.9.sticky.lags
+ ✓ q9_tests q9.A.10.diagram.edgesFromFinalRects
+ ✓ q9_tests q9.B.7.virtual.revealFromLaggedHeights
+ ✓ q9_tests q9.B.10.diagram.edgesLag
+ ✓ q9_tests q9.A.10.reorder.dropIndex
+ ✓ q9_tests q9.A.11.labelColumn.frameOne
+ ✓ q9_tests q9.B.10.reorder.lagsWhenTheListMoves
+ ✓ q9_tests q9.B.11.labelColumn.lags
+ ✓ q9_tests q9.A.12.splitter.dragAndResize
+ ✓ q9_tests q9.B.12.splitter.lags
+ ✓ q9_tests q9.A.14.exit.fadesWhereItWas
+ ✓ review_agy review.agy.1.paramsWithPointersAreRejected
+ ✓ q9_tests q9.A.13.flip.betweenParents
+ ✓ review_agy review.agy.1.paramsAreCopiedNotBorrowed
+ ✓ review_agy review.agy.10.subgridRowsResolveOwnColumnsAtOwnBasis
+ ✓ review_agy review.agy.11.baselineSameWithCacheOnAndOff
+ ✓ review_agy review.codex.10.nestedGroupMembersTerminate
+ ✓ review_agy review.agy.13.sizeGroupFollowsContainerAndIgnoresHidden
+ ✓ review_agy review.agy.14.memoAndMapMsgAreTransparent
+ ✓ review_agy review.agy.12.cachedWorkIsBoundedByDistinctQuestions
+ ✓ review_agy review.agy.14.memoKeyCoversStoreReads
+ ✓ review_agy review.agy.15.measureAgreesWithArrange
+ ✓ review_agy review.agy.17.zOrderPaintsAndHitsAlike
+ ✓ review_agy review.agy.18.flipInterpolatesSizeAndGhostsStayBelowOverlays
+ ✓ review_agy review.agy.14b.animationStateDoesNotLeak
+ ✓ review_agy review.agy.21.focusFollowsTheShownBranch
+ ✓ review_agy review.agy.22.emptyOverlayIsHidden
+ ✓ review_agy review.agy.22.menuClosesWhenItsButtonHides
+ ✓ review_agy review.agy.19.layoutOnlyRepeatsTheFrameWork
+ ✓ review_agy review.agy.24.subgridAndSizeGroupBoth
+ ✓ review_agy review.agy.23.fragmentsKeepLabelValueOrder
+ ✓ review_codex review.codex.13.fitContentAutomaticMinimum
+ ✓ review_agy review.agy.25.deletedAnchorRecommits
+ ✓ review_codex review.codex.13.flexSpanHasZeroAutomaticMinimum
+ ✓ review_codex review.codex.18.largeFlexFactorPreservesSpace
+ ✓ review_codex review.codex.14.definitePlacementBeforeRowLocked
+ ✓ review_codex review.codex.18.zeroMinimumAutoFit
+ ✓ review_codex review.codex.2.subgridBothAxesCannotGrowImplicitTracks
+ ✓ review_codex review.codex.8.publishInvalidatesAncestorDependency
+ ✓ review_codex review.codex.29.largeLengthsSaturate
+ ✓ review_codex review.codex.12.threeWidthsOverDepth
+ ✓ review_codex review.codex.16.baselineCachePreservesFallback
+ ✓ review_codex review.codex.9.queriesLeaveNoContext
+ ✓ review_codex review.codex.29.threeFrEdgesWithinHalf
+ ✓ review_codex review.codex.29.fractionalGapsNeedCumulativeRounding
+ ✓ review_codex review.codex.32.subgridUnoccupiedEdgeStillContributesPadding
+ ✓ review_codex review.codex.17.subgridAlignsInStandaloneAxis
+ ✓ review_codex review.codex.3.emptyListWithStaleSelection
+ ✓ review_codex review.codex.32.rtlMirrorsColumns
+ ✓ review_codex review.codex.7.anchorOffsetAfterWidthChange
+ ✓ q2_tests q2.sweep.terminal.40to200.noLag
+ ✓ review_codex review.codex.4.flipPointerMatchesVisibleButton
+ ✓ review_codex review.codex.5.focusReconciledOnHide
+ ✓ review_codex review.codex.5.hiddenFocusCannotDispatch
+ ✓ review_codex review.codex.6.clippedAnchorCannotActivateOverlay
+ ✓ review_codex review.codex.15.duplicateKeysCannotShareState
+ ✓ review_codex review.codex.11.placedIsNotPublished
+ ✓ review_codex review.codex.1.occupancyBoundedByExtent
+ ✓ review_invariants invariants.fuzz.debugOne
+ ✓ review_agy review.agy.16.boundaries
+ ✓ review_fixtures fixtures.review.firefox
+ ✓ tests primitives.settings.sameSemantics
+ ✓ tests primitives.settings.findToggleAndPress
+ ✓ tests primitives.settings.numberFieldPayload
+ ✓ tests primitives.settings.focusOrder
+ ✓ tests primitives.settings.virtualListScrolls
+ ✓ tests layouts.clock.protocol
+ ✓ tests layouts.clock.paintOnly
+ ✓ tests layouts.clock.layoutBuilder
+ ✓ tests layouts.clock.lastFrameBounds
+ ✓ tests layouts.clock.anchored
+ ✓ tests layouts.timeline.lanes
+ ✓ tests layouts.calendar.overlapColumns
+ ✓ review_invariants invariants.complexity.flatGrid
+ ✓ tests layouts.calendar.keyedIdentity
+ ✓ tests primitives.settings.scrollViewScrollsAndClips
+ ✓ q2_tests q2.rounding.edgesStayPutLargestRemainderDrifts
+ ✓ review_invariants invariants.pages.cacheAndAgreement
+ ✓ q2_tests q2.sweep.gui.320to1600.noLag
+ ✓ q9_tests q9.A.6.virtual.frameOneAndResize
+ ✓ q9_tests q9.B.6.virtual.resizeGap
+ ✓ review_invariants invariants.fuzz.cacheAndAgreement
+
+## Round 1 shaping cache (realistic session)
+| size quantum | misses per frame | hit rate per frame | entries after 2,000 frames | frames whose line breaks differ from unquantised |
+| --- | --- | --- | --- | --- |
+| none (1/64 px) | 11.26 | 86.4% | 22516 | 0 of 2000 |
+| 1/16 px | 3.27 | 96.1% | 6535 | 35 of 2000 |
+| 1/4 px | 0.99 | 98.8% | 1982 | 130 of 2000 |
+| 1/2 px | 0.61 | 99.3% | 1211 | 230 of 2000 |
+| 1 px | 0.37 | 99.5% | 749 | 468 of 2000 |
+
+ ✓ round1_bench round1.shaping
+
+## record sizes
+NodeRec 256 B (Q9: 192), LenRec 112 B, Len 20 B, Grid params 264 B, Track 56 B
+
+## nested grids: intrinsic queries per frame (terminal, 120 cells)
+| nesting | depth | nodes | cached: queries / computed | uncached: computed | measures cached / uncached | max measure depth |
+| --- | --- | --- | --- | --- | --- | --- |
+| grid | 1 | 8 | 52 / 15 | 86 | 6 / 15 | 2 |
+| grid | 2 | 11 | 81 / 22 | 223 | 10 / 43 | 2 |
+| grid | 3 | 14 | 110 / 29 | 471 | 14 / 96 | 2 |
+| grid | 4 | 17 | 146 / 37 | 876 | 19 / 185 | 2 |
+| grid | 5 | 20 | 189 / 46 | 1492 | 25 / 323 | 4 |
+| grid | 6 | 23 | 232 / 55 | 2381 | 31 / 525 | 6 |
+| grid | 7 | 26 | 268 / 63 | 3613 | 36 / 808 | 7 |
+| grid | 8 | 29 | 311 / 72 | 5266 | 42 / 1191 | 9 |
+| subgrid | 1 | 8 | 43 / 14 | 41 | 5 / 8 | 2 |
+| subgrid | 2 | 11 | 67 / 21 | 64 | 9 / 15 | 3 |
+| subgrid | 3 | 14 | 93 / 28 | 91 | 13 / 24 | 4 |
+| subgrid | 4 | 17 | 121 / 35 | 122 | 17 / 35 | 5 |
+| subgrid | 5 | 20 | 151 / 42 | 157 | 21 / 48 | 6 |
+| subgrid | 6 | 23 | 183 / 49 | 196 | 25 / 63 | 7 |
+| subgrid | 7 | 26 | 217 / 56 | 239 | 29 / 80 | 8 |
+| subgrid | 8 | 29 | 253 / 63 | 286 | 33 / 99 | 9 |
+
+## per-frame counters on the pages (GUI 1280 / terminal 120)
+| page | nodes | lengths resolved | rebases | publishes | invalidations | min/max/height queries | computed | measures |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| dashboard (grid) | 56 | 175 | 22 | 0 | 0 | 11/38/57 | 47 | 5 |
+| dashboard (rows/columns) | 59 | 133 | 18 | 0 | 0 | 0/24/61 | 26 | 2 |
+| 24 fluid cards, auto-fit | 74 | 518 | 76 | 0 | 0 | 0/98/147 | 74 | 1 |
+| 24 fluid cards, auto-fit (terminal) | 74 | 316 | 76 | 0 | 0 | 0/0/147 | 26 | 1 |
+| form, subgrid fieldsets | 48 | 51 | 0 | 12 | 15 | 49/86/141 | 118 | 11 |
+| form, size group | 58 | 23 | 0 | 0 | 0 | 0/10/184 | 82 | 0 |
+| 12 subgrid cards | 98 | 380 | 60 | 12 | 12 | 156/156/171 | 206 | 1 |
+
+## shaping cache over a resize sweep (24 fluid cards + 12 subgrid cards, 320 → 1600 px, 1 px steps)
+| text size quantum | lookups | hit rate (all lookups) | (text, size) uses per frame | misses per frame | hit rate per frame | entries at the end |
+| --- | --- | --- | --- | --- | --- | --- |
+| none (1/64 px) | 660996 | 99.22% | 36.9 | 4.03 | 89.1% | 5168 |
+| 0.0625 px | 660996 | 99.72% | 35.8 | 1.43 | 96.0% | 1826 |
+| 0.25 px | 660996 | 99.93% | 35.4 | 0.37 | 99.0% | 470 |
+| 0.5 px | 660996 | 99.96% | 35.4 | 0.19 | 99.5% | 248 |
+| 1 px | 660996 | 99.98% | 35.3 | 0.10 | 99.7% | 131 |
+ ✓ q2_report q2.report.counts
+taffy grid fixtures in Firefox: pass 224, fail 23, skip 345 (of 592)
+ ✓ review_fixtures fixtures.taffy.firefox
+
+Summary: 120 passed, 0 failed, 6 benchmarks (run with --bench) in 2.5s

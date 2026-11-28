@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>codex_fit_content_span</title>
+</head>
+<body>
+
+<div id="test-root" style="display: grid; width: 180px; grid-template-columns: fit-content(40px) minmax(0, max-content);">
+  <div style="grid-area: 1 / 1 / auto / span 2;">HHHHHHHHHHHHHHHHHHHH</div>
+  <div style="grid-area: 2 / 2;"></div>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Grid review browser oracles</title>
+<style>
+  .grid, .sub { display: grid; }
+  .item { min-block-size: 1px; }
+  .min16 { display: inline-block; width: 16px; height: 1px; }
+  .min20 { display: inline-block; width: 20px; height: 1px; }
+</style>
+<div id="fit" class="grid" style="width:20px; grid-template-columns:fit-content(4px)">
+  <div class="item"><span class="min16"></span></div>
+</div>
+<div id="span" class="grid" style="width:10px; grid-template-columns:1fr 1fr">
+  <div class="item" style="grid-area:1 / 1 / auto / span 2"><span class="min20"></span></div>
+  <div class="item" style="grid-area:2 / 2"></div>
+</div>
+<div id="fraction" class="grid" style="width:100px; grid-template-columns:minmax(0, 10000fr)">
+  <div class="item"></div>
+</div>
+<div id="placement" class="grid" style="width:8px; grid-template-columns:4px 4px; grid-template-rows:1px">
+  <div class="item" style="grid-row:1"></div>
+  <div class="item" style="grid-area:1 / 1"></div>
+</div>
+<div id="repeat" class="grid" style="width:4px; grid-template-columns:repeat(auto-fit,minmax(0,1fr))">
+  <div class="item"></div><div class="item"></div>
+</div>
+<div id="subgrid" class="grid" style="width:4px; grid-template-columns:4px; grid-template-rows:2px">
+  <div class="sub" style="grid-template:subgrid / subgrid"><div class="item"></div><div class="item"></div></div>
+</div>
+<div id="rtl" class="grid" dir="rtl" style="width:12px; grid-template-columns:4px 8px">
+  <div class="item" style="grid-area:1 / 1"></div><div class="item" style="grid-area:1 / 2"></div>
+</div>
+<div id="fitspan" class="grid" style="width:18px; grid-template-columns:fit-content(4px) minmax(0, max-content)">
+  <div class="item" style="grid-area:1 / 1 / auto / span 2"><span class="min20"></span></div>
+  <div class="item" style="grid-area:2 / 2"></div>
+</div>
+<div id="subpad" class="grid" style="width:20px; grid-template-columns:2px auto; justify-content:start">
+  <div class="sub" style="grid-area:1 / 1 / auto / span 2; grid-template-columns:subgrid; padding-left:5px">
+    <div class="item" style="grid-column:2"><span style="display:inline-block;width:6px"></span></div>
+  </div>
+  <div class="item" style="grid-area:2 / 2"></div>
+</div>
+<div id="subalign" class="grid" style="width:12px; grid-template-columns:12px; grid-template-rows:2px">
+  <div class="sub" style="grid-template-rows:subgrid; width:4px; justify-self:end"><div class="item"></div></div>
+</div>
+<pre id="report"></pre>
+<script>
+const report = {};
+for (const grid of document.querySelectorAll(".grid")) {
+  const outer = grid.getBoundingClientRect();
+  const items = grid.id === "subgrid" ? grid.firstElementChild.children : grid.children;
+  report[grid.id] = {
+    columns: getComputedStyle(grid).gridTemplateColumns,
+    items: Array.from(items, item => {
+      const rect = item.getBoundingClientRect();
+      return [rect.x - outer.x, rect.y - outer.y, rect.width, rect.height];
+    })
+  };
+}
+const json = JSON.stringify(report, null, 2);
+document.querySelector("#report").textContent = json;
+if (location.protocol === "http:") fetch("/result", {method: "POST", body: json});
+</script>
