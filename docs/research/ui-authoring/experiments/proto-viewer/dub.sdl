@@ -1,0 +1,119 @@
+name "proto-viewer"
+description "A narrow-waist viewer for the sparkles:ui layout prototypes, on the native arm and the terminal"
+targetType "executable"
+targetPath "build"
+
+// The viewer and the waist; each configuration adds one prototype: its
+// adapter (`module adapter`) and the prototype's own sources, by path.
+sourcePaths "src"
+importPaths "src"
+mainSourceFile "src/app.d"
+
+dflags "-preview=in" "-preview=dip1000"
+dflags "-enable-cross-module-inlining" "-linkonce-templates" platform="ldc"
+
+dependency "sparkles:base" path="../../../../.."
+dependency "sparkles:core-cli" path="../../../../.."
+dependency "sparkles:input" path="../../../../.."
+dependency "sparkles:profiling" path="../../../../.."
+dependency "sparkles:ui" path="../../../../.."
+dependency "sparkles:ui-app" path="../../../../.."
+dependency "sparkles:ui-vulkan" path="../../../../.."
+dependency "sparkles:shaders" path="../../../../.."
+// The terminal and the native arm (`wsi` windows drawn by `ui-vulkan`).
+subConfiguration "sparkles:ui-app" "full-vulkan"
+
+// The q9-grid prototype (../ui-q9-grid): its core and grid with the viewer's
+// hooks (adapters/q9grid/core/, made by adapters/q9grid/sync.d), the rest as is.
+configuration "q9-grid" {
+    targetName "proto-viewer"
+    importPaths "adapters/q9grid" "adapters/q9grid/core"
+    sourceFiles "adapters/q9grid/adapter.d" "adapters/q9grid/core/uicore.d" "adapters/q9grid/core/grid.d" \
+        "../ui-q9-grid/src/fluid.d" "../ui-q9-grid/src/rawbuf.d" "../ui-q9-grid/src/widgets_common.d" \
+        "../ui-q9-grid/src/widgets_pure.d" "../ui-q9-grid/src/views_pure.d" "../ui-q9-grid/src/model.d" \
+        "../ui-q9-grid/src/q9_model.d" "../ui-q9-grid/src/q9_a.d" "../ui-q9-grid/src/q2_pages.d"
+    stringImportPaths "../ui-q9-grid/src"
+}
+
+// The ui-primitives prototype (../ui-primitives): a cell-only core, as is.
+configuration "primitives" {
+    targetName "proto-viewer-primitives"
+    importPaths "adapters/primitives"
+    sourceFiles "adapters/primitives/adapter.d" \
+        "../ui-primitives/src/uicore.d" "../ui-primitives/src/rawbuf.d" "../ui-primitives/src/widgets_common.d" \
+        "../ui-primitives/src/widgets_pure.d" "../ui-primitives/src/widgets_hybrid.d" \
+        "../ui-primitives/src/views_pure.d" "../ui-primitives/src/views_hybrid.d" "../ui-primitives/src/model.d" \
+        "../ui-primitives/src/layouts.d"
+    stringImportPaths "../ui-primitives/src"
+}
+
+configuration "unittest" {
+    targetType "library"
+    excludedSourceFiles "src/app.d"
+    sourceFiles "tests/agreement.d"
+    importPaths "tests" "adapters/q9grid" "adapters/q9grid/core"
+    sourceFiles "adapters/q9grid/adapter.d" "adapters/q9grid/core/uicore.d" "adapters/q9grid/core/grid.d" \
+        "../ui-q9-grid/src/fluid.d" "../ui-q9-grid/src/rawbuf.d" "../ui-q9-grid/src/widgets_common.d" \
+        "../ui-q9-grid/src/widgets_pure.d" "../ui-q9-grid/src/views_pure.d" "../ui-q9-grid/src/model.d" \
+        "../ui-q9-grid/src/q9_model.d" "../ui-q9-grid/src/q9_a.d" "../ui-q9-grid/src/q2_pages.d"
+    stringImportPaths "../ui-q9-grid/src"
+    dependency "sparkles:test-runner" path="../../../../.."
+    dflags "-checkaction=context" "-allinst" platform="ldc"
+}
+
+// BEGIN managed build types — apps/ci/tools/standardize-build-settings.d
+dflags "--linker=lld" platform="linux-ldc"
+dflags "-L-fuse-ld=lld" platform="linux-dmd"
+
+buildType "unittest" {
+    buildOptions "unittests" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-debug" {
+    buildOptions "unittests" "debugMode" "debugInfo"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-cov" {
+    buildOptions "unittests" "coverage" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-cov-ctfe" {
+    buildOptions "unittests" "coverageCTFE" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "checked" {
+    buildOptions "optimize" "inline" "debugInfo"
+}
+buildType "bench" {
+    buildOptions "unittests" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "bench-unchecked" {
+    buildOptions "unittests" "releaseMode" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "bench-static" {
+    buildOptions "unittests" "releaseMode" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "--link-defaultlib-shared=false" platform="linux-ldc"
+    dflags "-defaultlib=libphobos2.a" platform="linux-dmd"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+// END managed build types
