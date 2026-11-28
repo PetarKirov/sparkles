@@ -34,7 +34,9 @@ docs/.vitepress/theme/spk.css
 # The fileset grammar's tree-sitter.json: pretty-format-json's canonical form.
 nix/packages/tree-sitter-fileset/tree-sitter.json
 
-# D fragments the lazy-variadic probes and the primitives prototype mix in;
+# D fragments the UI-authoring experiments mix in (`mixin(import("….inc"))`);
 # prettier would parse `.inc` as another language.
-docs/research/ui-authoring/experiments/lazy-variadic/base.inc
-docs/research/ui-authoring/experiments/ui-primitives/src/views.inc
+docs/research/ui-authoring/experiments/**/*.inc
+
+# The UI-authoring experiments' benchmark JSON: pretty-format-json's canonical form.
+docs/research/ui-authoring/experiments/**/results/*.json
