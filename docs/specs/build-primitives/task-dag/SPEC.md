@@ -351,7 +351,10 @@ waits only for an exclusive key or a conflicting writer holds back nothing
 
 **TDM10: Capacity.** Without `--jobs`, capacity **must** be
 `sparkles.base.hw_caps.hwParallelism()`, which already folds in CPU quotas,
-available memory, load and swap. Tokens count parallelism only: memory is
+available memory, load and swap, or, for a run with a memory budget, the CPU
+count under its quotas and load alone, read once: the budget follows the
+host's memory as the run goes (TDM18), and a capacity cut by the memory free
+at the start would not. Tokens count parallelism only: memory is
 admitted by its own dimension (TDM18), never by a unit per GiB. Explicit `--jobs` sets capacity exactly. Work that
 starts its own threads, such as the test runner's `-t N` or a linker, takes its
 thread count from its claim, or, when it uses its threads in bursts, states
