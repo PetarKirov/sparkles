@@ -1618,6 +1618,9 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     layout.checkTasks = o.checkTasks.dup;
     layout.replaceTasks = o.replaceTasks.dup;
     layout.hashSample = o.hashSample;
+    // TDM10: the host's parallelism, its quotas and load folded in, read once:
+    // what the run admits, and what each test leg's `$JOBS` is bound to (BGA8).
+    layout.capacity = o.jobs ? o.jobs : hwParallelism();
     g.into = o.into;
     auto nodes = executionNodes(g.plan.graph, layout, declared);
     // D62: a test that declares `dub` runs with the real one first on its
@@ -1745,8 +1748,7 @@ GraphRun runGraph(string root, string only, RunOptions o)
             info(i"disk at the start: $(watch.report())");
         }
     }
-    // TDM10: the host's parallelism, its quotas and load folded in.
-    const r = runActions(p.nodes, p.run.plan.graph, p.layout, w, o.jobs ? o.jobs : hwParallelism(),
+    const r = runActions(p.nodes, p.run.plan.graph, p.layout, w, p.layout.capacity,
         &p.run.stats, o.failFast, p.handlers, o.reporting);
     p.run.exitCode = r.exitCode;
     version (linux)

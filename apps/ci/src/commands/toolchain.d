@@ -2,7 +2,7 @@
 /// sanitizer and `DFLAGS` environments, and per-package commands.
 module commands.toolchain;
 
-import sparkles.base.hw_caps : hwParallelism, describe;
+import sparkles.base.hw_caps : describe, hwParallelism, hwWorkerBudget, WorkerBudget;
 import sparkles.base.logger : error;
 import sparkles.build_primitives.dub_manifest : DubManifest;
 import std.algorithm : any, canFind, startsWith;
@@ -154,6 +154,32 @@ package string[] dubBuildCommand(string repoRoot, string packagePath, string pkg
 /// cannot hide on the 8 MiB main thread.
 uint parallelTestThreads(uint hw) @safe pure nothrow @nogc
     => hw < 2 ? 2 : hw;
+
+/**
+The parallel leg's claim: $(LREF parallelTestThreads) of the processors this
+process may run on and its quota pays for, without the load and memory caps
+of `hwParallelism`. A plan holds the claim (build-graph BGP2), so it does not
+change with the host's load; a run passes the leg the claim clamped to its
+capacity, which follows the load (TDM10, build-graph BGA8).
+*/
+uint nominalTestThreads(in WorkerBudget budget = hwWorkerBudget()) @safe pure nothrow @nogc
+    => parallelTestThreads(budget.cpus);
+
+/// The claim follows the processors, not the load: a loaded host plans the
+/// same legs as an idle one.
+@("ci.nominalTestThreads.loadFree")
+@safe pure nothrow @nogc
+unittest
+{
+    import sparkles.base.hw_caps : explainResourceCaps, ResourceCap;
+
+    enum gib = 1UL << 30;
+    const idle = explainResourceCaps(32, 40 * gib, 0);
+    const loaded = explainResourceCaps(32, 40 * gib, 28_00);
+    assert(loaded.cap == ResourceCap.load && loaded.workers < idle.workers);
+    assert(nominalTestThreads(idle) == 32 && nominalTestThreads(loaded) == 32);
+    assert(nominalTestThreads(explainResourceCaps(1, 40 * gib, 0)) == 2);
+}
 
 @("ci.parallelTestThreads.atLeastTwo")
 @safe pure nothrow @nogc

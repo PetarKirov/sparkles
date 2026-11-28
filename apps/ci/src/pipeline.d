@@ -121,11 +121,10 @@ RunExpected!void runPipeline(in PipelineRequest r)
     // The build graph's run: tests, extracted-mode legs, checks, commit scope.
     if (mode == "all" || mode == "test")
     {
-        import commands.toolchain : parallelTestThreads;
-        import sparkles.base.hw_caps : hwParallelism;
+        import commands.toolchain : nominalTestThreads;
 
-        const hostN = cast(uint) parallelTestThreads(hwParallelism());
-        const parallelN = hostN < capacity ? hostN : capacity;
+        // The leg claims the processors; the run clamps it to its capacity (BGA8).
+        const parallelN = nominalTestThreads();
         TestLeg[] legs;
         if (serialLeg)
             legs ~= TestLeg(1, true, "serial");

@@ -350,9 +350,12 @@ Stages, each measured as it lands:
    link made again; a variable read; a `pkg-config` query unasked while all it
    searches lies in the Nix store, else asked again. A warm run 17.1 s →
    4.4 s: 2,680 entries checked and no file read, the kept plan 11.7 MB of
-   JSON; the graph run is 3.7 s of it. The parallel test leg's `-t` follows
-   the host's load (`hwParallelism`), and a test action carries it, so a run
-   right after a heavy one can plan again.
+   JSON; the graph run is 3.7 s of it. A test leg's `-t` is bound by the run
+   (BGA8), so the host's load is no part of the request, and the first run on
+   a fresh cache keeps its plan too: the warm `--build-only` right after a cold
+   one 10.4 s → 2.2 s, and so at 24, 19 and 11 workers (the last under forced
+   load) and at `--jobs 5`, one plan throughout (8.7 s of planning each
+   before).
 3. **The run's cost per hit.** What each of the 406 lookups still costs: the
    lease, the manifest check, linking the outputs into the run directory, the
    preimage, and the run's records. Listings validated parent first through kept
@@ -374,8 +377,9 @@ Gate:
 - Oracle `bgp2`: a second request with nothing changed takes the kept plan,
   equal to the fresh one; an edited module, a module added to a listed
   directory, a path planning found absent appearing, a changed variable and a
-  changed `.pc` file outside the Nix store each plan again; a dry run keeps no
-  plan.
+  changed `.pc` file outside the Nix store each plan again; the first request
+  on a missing cache keeps its plan, and one at another capacity takes it; a
+  dry run keeps no plan.
 - A warm `ci test --build-only` of every package on pc2-local within 200 ms,
   its phases recorded here at each stage.
 
