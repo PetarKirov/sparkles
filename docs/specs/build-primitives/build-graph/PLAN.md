@@ -386,6 +386,58 @@ Gate:
 - A warm `ci test --build-only` of every package on pc2-local within 200 ms,
   its phases recorded here at each stage.
 
+## E7: dub retired
+
+Every build, test and run the repository asks for goes through `ci` and the
+graph; dub stays only as the resolver of registry packages' recipes, a library
+`ci` reads, never a process a workflow starts. Three surfaces carry the
+replacement:
+
+1. **The package commands.** `ci build`, `ci test` and `ci run` take what
+   `dub build|test|run` takes for an in-repository package: `:<package>` (or a
+   path), `-c <configuration>`, `-b <build type>`, `--compiler`, and for `run`
+   the arguments after `--`, handed to the program unchanged. Each plans that
+   one request on the graph and executes it against the shared store, so a
+   second invocation with nothing changed costs a warm run (E6), and its
+   exit status is the program's own. A configuration or build type the graph
+   cannot model is refused with the directive that blocks it, never built
+   with dub behind the user's back.
+2. **Single-file packages.** A file carrying an inline recipe (`/+ dub.sdl:`
+   or `/+ dub.json:` after a `#!/usr/bin/env dub` shebang) is a package of its
+   own: `ci run <file.d> [-- args]` resolves its recipe, plans it beside the
+   repository's packages it names by `path=`, and runs it. Every runner of
+   such files in the repository — the Markdown examples (`ci examples`), the
+   standalone examples, `ci docs verify`, the tools under `apps/ci/tools`, the
+   guideline snippets — plans them on the graph, one run for all of them,
+   sharing their dependencies' actions.
+3. **A `dub` in the development shell.** The shells put a `dub` on `PATH` that
+   forwards `build`, `test` and `run` (and `dub run --single`, and a shebang
+   file executed directly) to `ci`, so the commands this repository's
+   documents and habits use keep working and build on the graph. Any other
+   subcommand, or a request outside the repository, reaches the pinned dub
+   unchanged.
+
+Order: the package commands first, then single-file packages, then the
+forwarding `dub`, which waits for E6's warm path: every forwarded invocation
+pays `ci`'s warm cost, so it must be within E6's bound before habits move onto
+it.
+
+Gate:
+
+- For every in-repository package, configuration and build type the repository
+  uses, `ci build`/`ci test` produce the artifact and the test verdict that
+  `dub` produces (oracles 1 and 2, dub agreement and build
+  equivalence, extended to `-c` and `-b`), and `ci run`
+  passes arguments and the exit status through.
+- Every single-file example in the tree runs through `ci run`, and
+  `ci examples verify` and `ci docs verify` run no dub process (checked by
+  tracing process creation over a full run).
+- Within the development shell, `dub test :base`, `dub run :ci -- …` and a
+  shebang example executed directly each start no dub process and hit the
+  store on a second invocation.
+- No workflow, hook or Nix derivation that builds repository code starts dub,
+  except the Nix backend's own builds until E4 replaces them.
+
 ## Progress
 
 | Milestone | State       |
@@ -398,3 +450,4 @@ Gate:
 | E4        | not started |
 | E5        | in progress |
 | E6        | in progress |
+| E7        | not started |
