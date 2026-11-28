@@ -50,16 +50,15 @@ RunExpected!void runTestCommand(in TestCommand cmd)
 {
     seedDubHome();
     const where = PlacementArgs(cmd.placement, cmd.shard, cmd.historyTip, cmd.history.historyRemote);
-    if (cmd.buildOnly)
-        return cmd.watch ? runWatchMode(WatchAction.build, cmd.failFast)
-            : runTestsOnGraph(cmd.failFast, false, cmd.from, where, buildOnly: true, cmd);
+    // `--build-only` builds what the same command without it runs, so the
+    // run that follows it executes no build action (`--watch` refuses it).
     if (cmd.slow)
-        return runSlowTestsMode(cmd.from, cmd.tests, cmd.failFast);
+        return runSlowTestsMode(cmd.from, cmd.tests, cmd.failFast, cmd.buildOnly);
     if (cmd.specialModes != SpecialModes.off)
         return runExtractedTestsMode(cmd.failFast, cmd.from, where,
             ExtractedModes(
                 betterC: cmd.specialModes != SpecialModes.wasm,
-                wasm: cmd.specialModes != SpecialModes.betterc));
+                wasm: cmd.specialModes != SpecialModes.betterc), cmd.buildOnly);
     if (cmd.sanitize == Sanitizer.address)
     {
         // ASan and `-cov` both instrument every function, and the listings
@@ -71,11 +70,11 @@ RunExpected!void runTestCommand(in TestCommand cmd)
             return failRun("ci test --sanitize address requires LDC (set DC=ldc2)");
         if (!sanitizePlatformSupported())
             return failRun("ci test --sanitize address is Linux-only: nixpkgs LDC has no ASan runtime on Darwin");
-        return runTestsOnGraph(cmd.failFast, false, cmd.from, where, buildOnly: false, cmd, sanitize: true);
+        return runTestsOnGraph(cmd.failFast, false, cmd.from, where, cmd.buildOnly, cmd, sanitize: true);
     }
     if (cmd.watch)
         return runWatchMode(WatchAction.test, cmd.failFast);
-    return runTestsOnGraph(cmd.failFast, cmd.coverage, cmd.from, where, buildOnly: false, cmd);
+    return runTestsOnGraph(cmd.failFast, cmd.coverage, cmd.from, where, cmd.buildOnly, cmd);
 }
 
 /**
@@ -226,7 +225,6 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     bool serialLeg, parallelLeg;
     chooseLegs(cmd.legs, where.placement.length && !sanitize, placementSerial, placementParallel,
         serialLeg, parallelLeg);
-    coverage = coverage && !buildOnly;
     // CIC1: the capacity in weighted units: `--jobs`, `$SPARKLES_CI_JOBS`,
     // the host's processors.
     const jobs = cmd.jobs.length ? parseCapacity(cmd.jobs)
@@ -255,11 +253,14 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     const into = buildPath(cache, "runs", text("ci-test-", Clock.currTime.toUnixTime, "-", thisProcessID));
     trace(i"$(names.length) package(s) to $(buildOnly ? "build" : "test") through the build graph; run directory $(into)");
 
-    // A dry run records nothing either.
-    auto recorder = RunRecorder.open(repoRoot, sanitize ? "test --sanitize address" : "test",
-        recordedOptions(requested, coverage), where.placement, where.shard);
+    // A dry run records nothing either, and nor does `--build-only`, which
+    // runs no test to record.
+    RunRecorder recorder;
+    if (!buildOnly)
+        recorder = RunRecorder.open(repoRoot, sanitize ? "test --sanitize address" : "test",
+            recordedOptions(requested, coverage), where.placement, where.shard);
     scope (exit)
-        if (!cmd.dryRun)
+        if (!cmd.dryRun && !buildOnly)
             if (const degradation = recorder.finish())
                 warning(i"$(degradation)");
 
@@ -298,7 +299,9 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     {
         auto e = runGraph(repoRoot, null, RunOptions(into: into, cache: cache,
             packages: cmd.hosts.length ? null : names.dup, hostApplications: hostApplications, legs: legs,
-            coverage: coverage, buildOnly: buildOnly, explain: true, reusePlan: true));
+            coverage: coverage, buildOnly: buildOnly, explain: true, reusePlan: true, jobs: jobs,
+            extraFlags: sanitize ? [sanitizeCompilerFlags] : null,
+            runtimeEnvironment: sanitize ? [EnvEntry("ASAN_OPTIONS", sanitizeAsanOptions)] : null));
         if (e.error.length)
             return failRun(e.error);
         size_t failing;
@@ -341,13 +344,15 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
         if (!ok && !failedPackages.canFind(pkg))
             failedPackages ~= pkg;
     }
-    if (coverage)
+    if (coverage && !buildOnly)
         mergeCoverage(repoRoot, g, failedPackages, subPackages);
     // What `ci cache verify --rerun` checks (CIC13).
     {
         import graph_driver : LastRun, recordLastRun;
 
-        recordLastRun(cache, LastRun(names.dup, cmd.hosts.dup, legs, coverage, buildOnly, g.stats.resultKeys.dup));
+        recordLastRun(cache, LastRun(names.dup, cmd.hosts.dup, legs, coverage, buildOnly, g.stats.resultKeys.dup,
+            sanitize ? [sanitizeCompilerFlags] : null,
+            sanitize ? [EnvEntry("ASAN_OPTIONS", sanitizeAsanOptions)] : null));
     }
     // The status lines have said what failed.
     if (g.exitCode != 0 && statusLines)
@@ -379,7 +384,9 @@ private string focusedPackages(string repoRoot, in TestCommand cmd, out string[]
     options.sinceRef = cmd.since;
     options.dependencies = cmd.dependencies;
     options.dependents = cmd.dependents;
-    auto planned = planPackages(repoRoot, cmd.buildOnly ? RecipeRole.build : RecipeRole.test, options,
+    // A test run's selection, `--build-only`'s too: it builds what that run
+    // tests. Only `--host` builds default configurations.
+    auto planned = planPackages(repoRoot, cmd.hosts.length ? RecipeRole.build : RecipeRole.test, options,
         hostPlatformTokens());
     if (planned.hasError)
         return text("selection: ", planned.error.detail);
@@ -693,7 +700,7 @@ private ExtractedModes extractedModesOf(string repoRoot, string packagePath)
 /// exactly wrong here — without it a missing linker would leave this reporting
 /// success having run nothing.
 private RunExpected!void runExtractedTestsMode(bool failFast, in string[] requested,
-    in PlacementArgs where, ExtractedModes wanted)
+    in PlacementArgs where, ExtractedModes wanted, bool buildOnly = false)
 {
     info(i"resolving repository root");
     const repoRoot = detectRepoRoot();
@@ -751,16 +758,20 @@ private RunExpected!void runExtractedTestsMode(bool failFast, in string[] reques
     foreach (pkg, ref args; arguments)
         args ~= "--require-toolchain";
     info(i"$(jobs.length) extracted-test mode(s) in $(packages.length) package(s)");
-    auto recorder = RunRecorder.open(repoRoot, "test --special-modes",
-        recordedOptions(requested, false), where.placement, where.shard);
+    // `--build-only` runs no test to record.
+    RunRecorder recorder;
+    if (!buildOnly)
+        recorder = RunRecorder.open(repoRoot, "test --special-modes",
+            recordedOptions(requested, false), where.placement, where.shard);
     scope (exit)
-        if (const degradation = recorder.finish())
-            warning(i"$(degradation)");
+        if (!buildOnly)
+            if (const degradation = recorder.finish())
+                warning(i"$(degradation)");
     const cache = sparklesCache();
     auto g = runGraph(repoRoot, null, RunOptions(into: buildPath(cache, "runs",
         text("ci-test-special-", Clock.currTime.toUnixTime, "-", thisProcessID)), cache: cache, runnerCore: true,
         packages: packages, legs: [TestLeg(1, false, "special")], testArguments: arguments,
-        failFast: failFast, echo: true));
+        failFast: failFast, echo: true, buildOnly: buildOnly));
     if (g.error.length)
         return failRun(g.error);
     foreach (task, wall; g.stats.wallTimes)
@@ -771,7 +782,9 @@ private RunExpected!void runExtractedTestsMode(bool failFast, in string[] reques
             const began = g.stats.startedAt.get(task, MonoTime.init);
             recorder.add(testTaskId(pkg, "special", true), g.stats.succeeded.get(task, false), began, began + wall);
         }
-    return g.exitCode != 0 ? failRun("the extracted-test modes failed") : ranOk();
+    if (g.exitCode != 0)
+        return failRun(buildOnly ? "the extracted-test modes' builds failed" : "the extracted-test modes failed");
+    return ranOk();
 }
 
 /// The `@slow` tests that the sources of each sub-package integrating the
@@ -850,7 +863,8 @@ RunExpected!void runListSlowTestsMode()
 /// `ci test --slow`: run the `@slow` tests of each selected package, after
 /// checking that its test binary agrees with the source scan about which
 /// tests those are.
-private RunExpected!void runSlowTestsMode(in string[] packageNames, in string[] testNames, bool failFast)
+private RunExpected!void runSlowTestsMode(in string[] packageNames, in string[] testNames, bool failFast,
+    bool buildOnly = false)
 {
     const repoRoot = detectRepoRoot();
     if (repoRoot is null)
@@ -894,10 +908,10 @@ private RunExpected!void runSlowTestsMode(in string[] packageNames, in string[] 
     auto g = runGraph(repoRoot, null, RunOptions(into: buildPath(cache, "runs",
         text("ci-test-slow-", Clock.currTime.toUnixTime, "-", thisProcessID)), cache: cache, runnerCore: true,
         packages: packages, legs: [TestLeg(threads, false, "slow")], testArguments: arguments,
-        failFast: failFast, echo: true));
+        failFast: failFast, echo: true, buildOnly: buildOnly));
     if (g.error.length)
         return failRun(g.error);
-    return g.exitCode != 0 ? failRun("the slow tests failed") : ranOk();
+    return g.exitCode != 0 ? failRun(buildOnly ? "the slow tests' builds failed" : "the slow tests failed") : ranOk();
 }
 
 /**

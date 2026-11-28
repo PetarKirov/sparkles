@@ -342,13 +342,14 @@ enum Sanitizer
 @(Command("test",
     shortDescription: "Build and test the repository's packages",
     description: "Runs dub test for each selected package (by default every one the root dub.sdl "
-    ~ "declares), with coverage. --build-only builds instead, --special-modes runs the test "
-    ~ "runner's extracted modes, --sanitize runs the tests under a sanitizer, and --slow runs "
-    ~ "the @slow tests.",
+    ~ "declares), with coverage. --special-modes runs the test runner's extracted modes, "
+    ~ "--sanitize runs the tests under a sanitizer, and --slow runs the @slow tests; "
+    ~ "--build-only builds what any of them would run, and runs nothing.",
 ))
 struct TestCommand
 {
-    @(Option(`build-only`, description: "Run each package's dub build instead of its tests."))
+    @(Option(`build-only`, description: "Build the test binaries the same command without it would run "
+        ~ "(the coverage variants unless --no-coverage, the sanitized ones under --sanitize), and run none."))
     bool buildOnly;
 
     @(Option(`host`, placeholder: "CONFIG",
@@ -399,8 +400,8 @@ struct TestCommand
     string[] tests;
 
     @(Option(`watch`,
-        description: "Wait for a change to the packages' inputs, then test (with --build-only, "
-        ~ "build) the packages it reaches, again after each change, until interrupted."))
+        description: "Wait for a change to the packages' inputs, then test the packages it reaches, again "
+        ~ "after each change, until interrupted. Not with --build-only."))
     bool watch;
 
     @(Option(`placement`,
@@ -479,11 +480,14 @@ struct TestCommand
     /// The combination of options this command cannot run, or `null`.
     string conflict() const @safe pure nothrow @nogc
     {
-        const modes = buildOnly + (specialModes != SpecialModes.off) + slow;
+        // `--build-only` combines with each mode: it builds what that mode runs.
+        const modes = (specialModes != SpecialModes.off) + slow;
         if (modes > 1)
-            return "--build-only, --special-modes and --slow are mutually exclusive";
+            return "--special-modes and --slow are mutually exclusive";
         if (hosts.length && !buildOnly)
             return "--host needs --build-only: a host's tests do not run yet (build-graph BGH8)";
+        if (hosts.length && (modes || sanitize != Sanitizer.off))
+            return "--host builds each package's default configuration, not a mode's test binaries";
         if (hosts.length && watch)
             return "--host builds once, on the graph, not in --watch's rounds";
         // The closures and the change set are judged on the build platform's
@@ -492,11 +496,16 @@ struct TestCommand
             return "--host takes packages by --from: --since, --dependencies and --dependents judge the "
                 ~ "build platform's graph";
         if (sanitize != Sanitizer.off && modes)
-            return "--sanitize runs the ordinary tests, not --build-only, --special-modes or --slow";
+            return "--sanitize runs the ordinary tests, not --special-modes or --slow";
         if (tests.length && !slow)
             return "--tests needs --slow";
         if (watch && (specialModes != SpecialModes.off || slow || sanitize != Sanitizer.off))
-            return "--watch runs the ordinary tests or --build-only";
+            return "--watch runs the ordinary tests";
+        // The watch's rounds run dub, whose builds are not the test binaries
+        // a `ci test` run builds: `--build-only` there would warm nothing.
+        if (watch && buildOnly)
+            return "--build-only builds once, on the graph, what `ci test` runs; --watch's rounds run dub "
+                ~ "test, so they do not combine";
         if (shard.length && !placement.length)
             return "--shard needs --placement";
         if (placement.length && (buildOnly || slow || watch))
@@ -566,18 +575,29 @@ unittest
 @safe pure nothrow
 unittest
 {
+    import std.algorithm.searching : startsWith;
+
     assert(TestCommand().conflict is null);
-    assert(TestCommand(buildOnly: true, slow: true).conflict
-        == "--build-only, --special-modes and --slow are mutually exclusive");
+    assert(TestCommand(slow: true, specialModes: SpecialModes.all).conflict
+        == "--special-modes and --slow are mutually exclusive");
     assert(TestCommand(sanitize: Sanitizer.address, specialModes: SpecialModes.all).conflict
-        == "--sanitize runs the ordinary tests, not --build-only, --special-modes or --slow");
+        == "--sanitize runs the ordinary tests, not --special-modes or --slow");
+    // `--build-only` builds what each mode would run.
+    assert(TestCommand(buildOnly: true, slow: true).conflict is null);
+    assert(TestCommand(buildOnly: true, specialModes: SpecialModes.all).conflict is null);
+    assert(TestCommand(buildOnly: true, sanitize: Sanitizer.address).conflict is null);
+    assert(TestCommand(buildOnly: true, coverage: false).conflict is null);
+    assert(TestCommand(hosts: ["wasm32-unknown-wasip1"], buildOnly: true, slow: true).conflict !is null);
+    assert(TestCommand(hosts: ["wasm32-unknown-wasip1"], buildOnly: true, sanitize: Sanitizer.address).conflict
+        !is null);
     assert(TestCommand(tests: ["x"]).conflict == "--tests needs --slow");
     assert(TestCommand(slow: true, tests: ["x"]).conflict is null);
     assert(TestCommand(shard: "1/2").conflict == "--shard needs --placement");
     assert(TestCommand(placement: "p", shard: "1/2", historyTip: "abc").conflict is null);
     assert(TestCommand(placement: "p", historyTip: "abc").conflict == "--history-tip needs --shard");
-    assert(TestCommand(buildOnly: true, watch: true).conflict is null);
-    assert(TestCommand(slow: true, watch: true).conflict == "--watch runs the ordinary tests or --build-only");
+    assert(TestCommand(buildOnly: true, watch: true).conflict.startsWith("--build-only builds once"));
+    assert(TestCommand(watch: true).conflict is null);
+    assert(TestCommand(slow: true, watch: true).conflict == "--watch runs the ordinary tests");
     assert(TestCommand(hosts: ["wasm32-unknown-wasip1"]).conflict
         == "--host needs --build-only: a host's tests do not run yet (build-graph BGH8)");
     assert(TestCommand(hosts: ["wasm32-unknown-wasip1"], buildOnly: true, watch: true).conflict

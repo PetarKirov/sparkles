@@ -1679,6 +1679,89 @@ Verdict[] oracleM8()
             failing ? "a coverage build that failed, then a failing plain test, failed the run"
                 : "a coverage build that failed fell back to the plain test, which passed, and the run exited zero");
     }
+
+    // `ci test --build-only` builds what `ci test` runs: after it, the tests
+    // execute no build action, with coverage or without it, whether the
+    // coverage build compiles or falls back.
+    foreach (covers; [true, false])
+        foreach (coverage; [true, false])
+        {
+            const name = covers ? "m8b" : "m8c";
+            auto f = Fixture.add(name, [
+                "dub.sdl": recipeOf(name),
+                "src/sparkles/zz_" ~ name ~ "/t.d": "module sparkles.zz_" ~ name ~ ".t;\n\n" ~ (covers ? "" : covOnly)
+                    ~ "unittest { assert(true); }\n",
+            ]);
+            RunOptions o;
+            o.runnerCore = true;
+            o.coverage = coverage;
+            o.reusePlan = true;
+            o.legs = [TestLeg(2, true, "parallel")];
+            const cache = freshCache("m8-build-only");
+            RunOptions build = o;
+            build.buildOnly = true;
+            auto built = run(f.name, cache, build);
+            auto tested = run(f.name, cache, o);
+            const rebuilt = tested.stats.executedTasks.filter!(t => !t.startsWith("test:")).array;
+            const ran = tested.stats.executedTasks.count!(t => t.startsWith("test:"));
+            const builtTests = built.stats.executedTasks.count!(t => t.startsWith("test:"));
+            vs ~= Verdict(text("step 3, build-only", coverage ? " with coverage" : " without coverage",
+                covers ? "" : coverage ? ", falling back" : ", a package -cov cannot build"),
+                built.error.length ? built.error : built.exitCode != 0 ? text("--build-only failed (exit ",
+                    built.exitCode, ")") : builtTests ? text("--build-only ran ", builtTests, " tests")
+                : tested.error.length ? tested.error
+                : tested.exitCode != 0 ? text("the test run after --build-only failed (exit ", tested.exitCode, ")")
+                : !tested.planReused ? "the test run planned again after --build-only"
+                : rebuilt.length ? text("the test run after --build-only executed ", rebuilt)
+                : ran != 1 ? text("the test run ran ", ran, " tests, not one") : null,
+                "the test run after --build-only took its plan and executed its one test and no build action");
+        }
+
+    // The same through `ci test` itself, whose options decide what
+    // `--build-only` builds: after it, the tests run and nothing else does.
+    {
+        import std.process : execute;
+        import std.regex : matchFirst, regex;
+
+        auto f = Fixture.add("m8e", [
+            "dub.sdl": recipeOf("m8e"),
+            "src/sparkles/zz_m8e/t.d": "module sparkles.zz_m8e.t;\n\nunittest { assert(true); }\n",
+        ]);
+        const built = execute(["dub", "build", "-q", "--root=" ~ root, ":ci"]);
+        const ci = buildPath(root, "apps", "ci", "build", "ci");
+        const xdg = freshCache("m8-ci");
+        string[string] env = ["XDG_CACHE_HOME": xdg];
+        // A coverage run replaces the worktree's `build/coverage`: kept aside
+        // meanwhile, and put back.
+        const listings = buildPath(root, "build", "coverage"), kept = listings ~ ".oracle-m8";
+        if (exists(listings))
+            std.file.rename(listings, kept);
+        scope (exit)
+        {
+            if (exists(listings))
+                rmdirRecurse(listings);
+            if (exists(kept))
+                std.file.rename(kept, listings);
+        }
+        foreach (coverage; [true, false])
+        {
+            string[] args = [ci, "test", "--output", "lines", "--from", f.name];
+            if (!coverage)
+                args ~= "--no-coverage";
+            const b = execute(args ~ "--build-only", env);
+            const t = execute(args, env);
+            // The summary: `Finished 1 package in … N reused, M ran`.
+            const m = matchFirst(t.output, regex(`Finished 1 package .* (\d+) reused(, (\d+) ran)?`));
+            const ran = m.empty || !m[3].length ? 0 : m[3].to!int;
+            vs ~= Verdict(text("step 4, ci test", coverage ? "" : " --no-coverage"),
+                built.status ? "cannot build `ci`:\n" ~ built.output
+                : b.status ? "--build-only failed:" ~ tailOf(b.output)
+                : t.status ? "the test run failed:" ~ tailOf(t.output)
+                : m.empty ? "no summary in the test run's output:" ~ tailOf(t.output)
+                : ran != 1 ? text("the test run after --build-only ran ", ran, " tasks, not its one test:", tailOf(t.output))
+                : null, "`ci test` after `ci test --build-only` ran its one test and reused every build action");
+        }
+    }
     return vs;
 }
 

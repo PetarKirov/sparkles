@@ -355,7 +355,10 @@ Stages, each measured as it lands:
    a fresh cache keeps its plan too: the warm `--build-only` right after a cold
    one 10.4 s → 2.2 s, and so at 24, 19 and 11 workers (the last under forced
    load) and at `--jobs 5`, one plan throughout (8.7 s of planning each
-   before).
+   before). `--build-only` builds the `-cov` attempts `ci test` runs, so the
+   `ci test` after it takes that plan and executes no build action: 188
+   compiles and 85 links (105 s) and a 10.6 s plan → none. A warm
+   `--build-only` so looks up 593 actions, not 406: 1.5 s of its 2.2 s.
 3. **The run's cost per hit.** What each of the 406 lookups still costs: the
    lease, the manifest check, linking the outputs into the run directory, the
    preimage, and the run's records. Listings validated parent first through kept

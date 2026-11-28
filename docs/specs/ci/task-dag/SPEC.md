@@ -56,7 +56,7 @@ ci pipeline [--from SELECTOR...] [--since REF] [--dependencies] [--dependents]
 ci placements list [--provider github|circleci] [--github-output FILE]
                    [--history-remote URL]
 
-ci test [--build-only [--host CONFIG...] | --special-modes off|betterc|wasm|all]
+ci test [--build-only [--host CONFIG...]] [--special-modes off|betterc|wasm|all]
         [--from SELECTOR...] [--since REF]
         [--dependencies] [--dependents]
         [--coverage | --no-coverage] [--sanitize off|address]
@@ -227,10 +227,19 @@ returns a bare status integer. A command that runs a child process, such as
 With no mode option, `ci test` creates ordinary unittest tasks. Coverage is on
 by default for this mode and can be disabled with `--no-coverage`.
 
-`ci test --build-only` builds, for each selected package, its test binary, its
-dependency-library variant when a selected package depends on it, and its
-application variant when it is an executable. It runs nothing. Coverage is
-invalid.
+`ci test --build-only` builds what the same command without it runs, and runs
+nothing: for each package that command selects, its test binary as it builds it,
+the dependency-library variants it links, and the programs its tests run
+(build-graph D61). The test binary is the `-cov`
+attempt with its plain fallback (CIC7) while coverage is on, the sanitized
+variant under `--sanitize`, and the plain binary under `--no-coverage`,
+`--slow` and `--special-modes`. So the same command after it, its inputs
+unchanged and the results still in the store, **must** execute no compile,
+archive or link of the build graph; the ordinary and sanitized tests also take
+the plan it kept (build-graph BGP2). The programs an extracted mode compiles
+while its leg runs are the test runner's, outside the graph, and are not built
+ahead. `--build-only` and `--watch` do not combine: a watch's rounds run
+`dub test`, whose builds are not the graph's.
 
 `ci test --special-modes MODE` creates the test runner's extracted special-mode
 tasks:
@@ -250,12 +259,14 @@ AddressSanitizer, as a separate variant; it requires LDC on Linux. `--slow` runs
 the `@slow` tests instead of the ordinary ones, optionally only those named by
 `--tests`.
 
-`--build-only` and `--special-modes` are mutually exclusive.
+`--special-modes` and `--slow` are mutually exclusive; `--build-only` combines
+with either, and with `--sanitize`.
 
 `--host CONFIG`, with `--build-only`, builds each selected package's default
 configuration for that host platform, named by its nixpkgs `config`, instead of
 its test root (build-graph BGH2); it may be repeated. Its tests do not run
-(build-graph BGH8), so without `--build-only` it is an error.
+(build-graph BGH8), so without `--build-only` it is an error, and so is `--host`
+beside `--sanitize`, `--slow` or `--special-modes`.
 
 **CIC12: Required hits.** `--require-cached KIND...` **must** fail every
 build-graph action of a listed kind (`compile`, `archive`, `link`, `generate`)
@@ -395,7 +406,7 @@ no legacy parser, alias, precedence table, or fallback dispatch.
 | `--ci-stats`, `-C`                | `ci stats`                            |
 | `--report-link-rot`               | `ci github link-rot-issue`            |
 | `--watch` (with `--test`)         | `ci test --watch`                     |
-| `--watch` (with `--build`)        | `ci test --build-only --watch`        |
+| `--watch` (with `--build`)        | none; `--build-only` builds once      |
 | `--list-placements`               | `ci placements list`                  |
 | `--check-adhoc-sdl`               | `ci check adhoc-sdl`                  |
 | `--check-opaque-recipes`          | `ci check opaque-recipes`             |
