@@ -550,11 +550,20 @@ private bool statPath(string path, out ulong device, out ulong size, out ulong f
     return true;
 }
 
+/// The memory limit a run's budget starts from, and where it was read.
+struct MemoryLimit
+{
+    ulong bytes;   /// 0 when none could be read
+    /// The bounding cgroup whose `memory.max` it is; empty for the memory
+    /// available at the start.
+    string cgroup;
+}
+
 /**
 The memory limit the run's budget starts from (CIC23): the `memory.max` of the
 cgroup `limitCgroup` that bounds the run, else the memory available now.
 */
-ulong memoryLimitOf(string limitCgroup) @safe
+MemoryLimit memoryLimitOf(string limitCgroup) @safe
 {
     import std.file : readText;
     import sparkles.base.hw_caps : hwAvailableMemoryBytes;
@@ -563,12 +572,31 @@ ulong memoryLimitOf(string limitCgroup) @safe
         try
         {
             if (const limit = limitOf((() @trusted => readText("/sys/fs/cgroup" ~ limitCgroup ~ "/memory.max"))()))
-                return limit;
+                return MemoryLimit(limit, limitCgroup);
         }
         catch (Exception)
         {
         }
-    return (() @trusted => hwAvailableMemoryBytes())();
+    return MemoryLimit((() @trusted => hwAvailableMemoryBytes())());
+}
+
+/// The log line of a run's memory budget `budget`, from `limit`.
+string budgetText(ulong budget, MemoryLimit limit) @safe pure
+    => !limit.bytes ? "memory budget: none, the available memory unknown"
+    : limit.cgroup.length ? "memory budget: " ~ sizeText(budget) ~ ", from the memory.max of " ~ limit.cgroup
+        ~ ", " ~ sizeText(limit.bytes)
+    : "memory budget: " ~ sizeText(budget) ~ ", from the memory available at the start, " ~ sizeText(limit.bytes);
+
+/// The budget names where it came from: a cgroup's limit, the memory
+/// available, or nothing; never "unknown total memory" for a run that has one.
+@("run_resources.budgetText")
+@safe pure unittest
+{
+    assert(budgetText(17 * gib, MemoryLimit(20 * gib, "/user.slice/sparkles-ci-1-2.scope"))
+        == "memory budget: 17.0 GiB, from the memory.max of /user.slice/sparkles-ci-1-2.scope, 20.0 GiB");
+    assert(budgetText(5 * gib, MemoryLimit(7 * gib))
+        == "memory budget: 5.0 GiB, from the memory available at the start, 7.0 GiB");
+    assert(budgetText(0, MemoryLimit(0)) == "memory budget: none, the available memory unknown");
 }
 
 /// This process's resident set, in bytes.
@@ -677,12 +705,14 @@ void predict(TaskNode[] nodes, const ref MemoryPeaks peaks) @safe
 The resources of a run watched by `watch` (CIC23): its budget from the cgroup
 that bounds it (`limitCgroup`, or the memory available), a gate over `watch`,
 and, when its actions are accounted, limits at twice each prediction, never
-above the budget.
+above the budget. `budgetLine` says the budget and where it came from.
 */
-RunResources resourcesFor(RunWatch watch, string limitCgroup, bool accounted) @safe
+RunResources resourcesFor(RunWatch watch, string limitCgroup, bool accounted, out string budgetLine) @safe
 {
     RunResources r;
-    r.memoryBudget = memoryBudget(memoryLimitOf(limitCgroup), residentBytes());
+    const limit = memoryLimitOf(limitCgroup);
+    r.memoryBudget = memoryBudget(limit.bytes, residentBytes());
+    budgetLine = budgetText(r.memoryBudget, limit);
     r.gate = &watch.gate;
     r.memoryLimitFactor = accounted ? 2 : 0;
     r.memoryLimitCeiling = r.memoryBudget;
