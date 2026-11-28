@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>dev_subgrid_own_gap</title>
+</head>
+<body>
+
+<div id="test-root" style="display: grid; width: 100px; grid-template-columns: 40px 40px; column-gap: 20px;">
+  <div style="display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 0px;"><div></div><div></div></div>
+</div>
+
+</body>
+</html>

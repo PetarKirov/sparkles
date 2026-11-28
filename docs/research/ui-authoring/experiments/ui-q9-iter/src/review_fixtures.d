@@ -1,0 +1,121 @@
+/**
+Round 1: the CSS Grid fixture corpora (`css_fixtures.d`).
+
+- `fixtures/review-expected.jsonl`: the reviewers' CSS cases and one fixture
+    per former "deliberate deviation", recorded in Firefox 150. Every fixture
+    must pass, except those listed in `knownGaps` (each one an open
+    compliance gap, with what closing it needs; the test fails if a listed gap
+    starts passing, so the list only shrinks).
+- `fixtures/taffy-grid/shard-*.jsonl`: Taffy's gentest grid fixtures (592 recorded of 595)
+    (`~/code/repos/rust/taffy/test_fixtures/grid` at 497de49c), recorded in the
+    same Firefox. Reported, and ratcheted: the pass count may not drop below
+    `taffyFloor`.
+
+Where Firefox and the spec disagree the expectation follows the spec, from
+`fixtures/spec-overrides.jsonl` (reasons in NOTES.md).
+*/
+module review_fixtures;
+
+import std.algorithm : sort;
+import std.array : array;
+import std.format : format;
+import std.json;
+import std.stdio : File;
+
+import css_fixtures;
+
+/// Open compliance gaps: fixture → what closing it needs.
+immutable string[string] knownGaps;
+
+shared static this()
+{
+    knownGaps = [
+        "dev_named_lines": "named lines: placement by name needs a placement record wider than LayoutData's four ints",
+        "dev_last_baseline": "last-baseline alignment: needs a last-baseline out-field beside the first",
+    ];
+}
+
+/// Taffy corpus: passes may not drop below this (raise it as gaps close).
+enum taffyFloor = 224;
+
+private JSONValue overrides() @trusted
+{
+    import std.file : exists, readText;
+    import std.string : lineSplitter, strip;
+    const f = fixtureDir ~ "spec-overrides.jsonl";
+    JSONValue o = parseJSON("{}");
+    if (exists(f))
+        foreach (line; readText(f).lineSplitter)
+            if (line.strip.length)
+            {
+                const e = parseJSON(line);
+                o[e["name"].str] = e;
+            }
+    return o;
+}
+
+@("fixtures.review.firefox") @system
+unittest
+{
+    auto r = runCorpus("review-expected.jsonl", overrides());
+    {
+        auto log = File(fixtureDir ~ "../out/review-fixtures.txt", "w");
+        size_t pass;
+        foreach (name; r.keys.sort)
+        {
+            log.writefln("%s %s%s", r[name].status, name, r[name].why.length ? ": " ~ r[name].why : "");
+            pass += r[name].status == FxResult.Status.pass;
+        }
+        log.writefln("pass %s of %s", pass, r.length);
+    }
+    string[] failed, skipped, gapsPassing;
+    foreach (name; r.keys.sort)
+    {
+        const res = r[name];
+        const gap = (name in knownGaps) !is null;
+        if (res.status == FxResult.Status.pass && gap)
+            gapsPassing ~= name;
+        else if (res.status == FxResult.Status.fail && !gap)
+            failed ~= name ~ ":" ~ res.why;
+        else if (res.status == FxResult.Status.skip && !gap)
+            skipped ~= name ~ " (" ~ res.why ~ ")";
+    }
+    assert(failed.length == 0 && skipped.length == 0 && gapsPassing.length == 0,
+        format("failed %s:\n  %-(%s\n  %)\nskipped %s:\n  %-(%s\n  %)\nlisted gaps now passing: %s",
+            failed.length, failed, skipped.length, skipped, gapsPassing));
+}
+
+@("fixtures.taffy.firefox") @system
+unittest
+{
+    import std.file : exists;
+    import std.file : dirEntries, SpanMode;
+    import std.path : baseName;
+    if (!exists(fixtureDir ~ "taffy-grid"))
+        return;
+    FxResult[string] r;
+    foreach (string f; dirEntries(fixtureDir ~ "taffy-grid", "shard-*.jsonl", SpanMode.shallow))
+        foreach (k, v; runCorpus("taffy-grid/" ~ baseName(f)))
+            r[k] = v;
+    size_t pass, fail, skip;
+    size_t[string] skipWhy;
+    auto log = File(fixtureDir ~ "../out/taffy-fixtures.txt", "w");
+    foreach (name; r.keys.sort)
+    {
+        const res = r[name];
+        final switch (res.status)
+        {
+            case FxResult.Status.pass: pass++; break;
+            case FxResult.Status.fail: fail++; log.writefln("FAIL %s:%s", name, res.why); break;
+            case FxResult.Status.skip:
+                skip++;
+                skipWhy[res.why]++;
+                log.writefln("SKIP %s: %s", name, res.why);
+                break;
+        }
+    }
+    log.writefln("pass %s fail %s skip %s of %s", pass, fail, skip, r.length);
+    import std.stdio : writefln;
+    writefln("taffy grid fixtures in Firefox: pass %s, fail %s, skip %s (of %s)", pass, fail, skip, r.length);
+    assert(pass >= taffyFloor, format("%s passing, floor %s", pass, taffyFloor));
+}

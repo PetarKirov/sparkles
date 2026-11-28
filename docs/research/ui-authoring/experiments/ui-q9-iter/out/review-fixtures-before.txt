@@ -1,0 +1,47 @@
+fail agy_auto_fill_with_intrinsic_sibling:  [0] got (0,0,1000,20) want (0,0,1000,40) [1] got (0,0,900,10) want (0,0,1000,10) [2] got (900,0,100,10) want (0,10,1000,10) [3] got (0,10,900,10) want (0,20,1000,10) [4] got (900,10,100,10) want (0,30,1000,10)
+fail agy_auto_min_under_max_content:  [0] got (0,0,50,20) want (0,0,100,20)
+pass agy_baseline_mixed
+fail agy_many_fr_total:  [1] got (0,0,998,0) want (0,0,1000,0)
+fail agy_negative_line_before_start:  [2] got (40,0,40,0) want (0,0,0,0)
+fail agy_non_affected_space:  [1] got (0,0,300,10) want (0,0,500,10) [2] got (0,0,300,10) want (0,0,500,10)
+fail agy_non_affected_space_definite:  [1] got (0,0,350,10) want (0,0,500,10)
+fail agy_percent_width_item:  [1] got (0,0,400,20) want (0,0,200,20)
+fail agy_placement_step_order:  [1] got (0,0,50,0) want (50,0,50,0)
+fail agy_span1_plus_span2_flex:  [2] got (0,10,320,10) want (0,10,240,10)
+fail agy_subgrid_rows_auto_fit_collapse:  [0] got (0,0,3000,30) want (0,0,3000,10) [1] got (0,0,3000,30) want (0,0,3000,10) [2] got (0,0,3000,30) want (0,0,3000,10)
+pass codex_baseline_no_explicit
+fail codex_definite_before_row_locked:  [1] got (0,0,40,10) want (40,0,40,10)
+fail codex_fit_content_automatic_minimum:  [1] got (0,0,40,10) want (0,0,160,10)
+pass codex_fit_content_span
+fail codex_flex_span_zero_automatic_minimum:  [1] got (0,0,200,10) want (0,0,100,10) [2] got (100,10,100,0) want (50,10,50,0)
+pass codex_fractional_gaps
+fail codex_large_flex_factor:  [1] got (0,0,0,0) want (0,0,100,0)
+pass codex_occupancy_far_row
+fail codex_rtl:  [1] got (0,0,40,0) want (80,0,40,0) [2] got (40,0,80,0) want (0,0,80,0)
+fail codex_subgrid_both_axes_one_cell: crash: index [1] is out of bounds for array of length 1
+fail codex_subgrid_empty_edge_padding:  [1] got (0,0,80,10) want (0,0,110,10) [2] got (50,0,30,10) want (20,0,90,10) [3] got (20,10,60,0) want (20,10,90,0)
+fail codex_subgrid_standalone_axis_alignment:  [1] got (0,0,120,20) want (80,0,40,20) [2] got (0,0,120,20) want (80,0,40,20)
+pass codex_three_fr_narrow
+pass codex_three_fr_narrow2
+fail codex_zero_minimum_auto_fit:  [1] got (0,0,40,0) want (0,0,20,0) [2] got (0,0,40,0) want (20,0,20,0)
+pass dev_areas
+fail dev_auto_min_scroll_container:  [1] got (0,0,200,10) want (0,0,100,10)
+pass dev_column_flow
+pass dev_dense_flow
+fail dev_fit_content_beyond_limits:  [1] got (0,0,200,10) want (0,0,300,10)
+pass dev_flex_sum_below_one
+pass dev_flex_sum_below_one_content
+fail dev_implicit_before_by_span:  [1] got (0,0,100,0) want (0,0,0,0)
+pass dev_indefinite_fr_rows
+skip dev_last_baseline: alignment last baseline
+pass dev_minmax_maxcontent_stretch
+skip dev_named_lines: named lines
+fail dev_non_stretch_fit_content:  [1] got (0,0,40,20) want (0,0,60,20)
+pass dev_percent_indefinite
+pass dev_repeat_integer
+pass dev_safe_center
+fail dev_space_between_remainder:  [2] got (34,0,10,0) want (33,0,10,0)
+fail dev_spanning_baseline:  [0] got (0,0,200,40) want (0,0,200,50) [2] got (100,0,100,10) want (100,30,100,10) [3] got (100,20,100,10) want (100,40,100,10)
+fail dev_subgrid_own_gap:  [2] got (0,0,40,0) want (0,0,50,0) [3] got (60,0,40,0) want (50,0,50,0)
+fail dev_unsafe_center:  [1] got (0,0,60,0) want (-10,0,60,0)
+pass 17 of 46
