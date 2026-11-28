@@ -221,8 +221,7 @@ Progress, by the gate's items:
   revert check, and the replay of the last 50 commits of `main` for
   `versions` and `build-graph`) and 24 pass, on this repository's
   development hosts, but for the steps no host here can stage: oracle 4's
-  two clock steps (a file system whose clock is set apart), oracle 5 step 5
-  (`ci docs verify` still builds its examples with dub) and oracle 16 step 6
+  two clock steps (a file system whose clock is set apart) and oracle 16 step 6
   (a power cut between a rename and the next write). Oracle 7 requires its
   races to have been reached, and they are: on one run, 50 of 2,636
   verifications began with a publication in flight. The oracles found, and
@@ -233,11 +232,11 @@ Progress, by the gate's items:
   (BGS6), and `dmd-lsp`'s tests calling dub, which a test may now declare
   (D62).
 
-The gate is met. The three steps above are gaps until a NixOS VM test
+The gate is met. The two steps above are gaps until a NixOS VM test
 stages them, a follow-up of its own: oracle 4's clock steps against an NFS
 server whose clock is set apart, and oracle 16 step 6 by replaying a
 `dm-log-writes` log of a build's writes to every flush point. Oracle 5 step 5
-waits for `ci docs verify` to build through the graph.
+runs since the examples build on the graph (E7).
 
 Follow-up, after the gate: **`ci commits build-each` through the graph.** At
 each commit of the range it plans the packages it builds, their application
@@ -438,6 +437,57 @@ Gate:
 - No workflow, hook or Nix derivation that builds repository code starts dub,
   except the Nix backend's own builds until E4 replaces them.
 
+Progress, by the gate's items (`ci docs verify` names `ci examples verify`,
+the Markdown runner):
+
+- **Package commands: delivered.** `ci build` and `ci run` plan one request
+  (`:<package>`, a package directory or a single-file package; `-c`, `-b`,
+  `--compiler`) and place its artifact where dub does; `ci run` passes the
+  arguments after `--` and the exit status through; `ci test` takes one
+  package, `-c`, `-b`, `--compiler` and runner arguments. What the graph
+  cannot model is refused with the directive (BGG7, ci CIC24–CIC26). Oracle 1
+  resolves every configuration a package declares under `checked`, each
+  `unittest-*` configuration as a test root and each `bench*` and
+  `unittest-debug` build type (`--configured`): over base, terminal, hue,
+  ui-gallery, diagram, versions, fsx, profiling and text-lab, 83 requests and
+  1,793 targets with no disagreement. Oracle 2 compares `-c` and `-b` runs with `dub test`'s over
+  fixtures that pass only as requested (`--only=2-configured-all` over a
+  representative set of the repository's requests: `base -c
+unittest-portable`, `versions -b bench` and `terminal -c unittest-raylib`
+  agree, 1,082, 168 and 210 verdict lines), and oracle E7 drives
+  `ci` itself: artifacts and their behaviour against `dub build`'s, a second
+  build reusing everything, argument and exit-status passthrough with a
+  clean standard output, `ci test`'s command line, the refusals, and no dub
+  process. On a development host, `ci build :versions` takes 8.7 s from an
+  empty store and 0.89 s again, every action reused.
+- **Single-file packages: delivered for the example runners and the tools.**
+  `ci examples verify|run|update` and `ci examples standalone` plan every
+  example on the graph, in one run, and an example the graph cannot plan
+  fails with planning's reason. The comparison snippets' registry
+  dependencies are pinned (D25, revisited), so on pc2-local a full
+  `ci examples verify` passes (exit 0) and, traced
+  (`strace -f -e trace=execve`), starts 2,519 processes, none of them dub; a
+  traced standalone run starts 704, none dub, and all 290 of its examples
+  pass untraced (the seven LeakSanitizer ones cannot run under a tracer). A
+  second, identical `ci examples verify` starts no compile, archive or link,
+  only the toolchain probes (`--version`, `--help-hidden`, the platform
+  probe, the C driver's `-print-file-name`): every build action is a store
+  hit; it takes 75 s, the examples' own runs. Of the
+  391 tracked files with a dub shebang and an inline recipe, `ci build`
+  builds 371; of the other 20, 19 fail under `dub build --single` too (other
+  platforms' examples, stale tools, a deliberately broken demo, test
+  fixtures), and `cursor-shapes.d` is refused because its `raylib-d` range
+  admits no locked version. The workflows run
+  `prepare-event-horizon-comparisons.d` through `ci run`. Oracle 5 step 5
+  runs: an example built twice from empty stores gives every compile the
+  same result key.
+- **Remaining for the gate's items 1 and 2:** the requests beyond the
+  representative set in `--only=2-configured-all`; a fence with a
+  `/+ dub.json:` recipe, which the Markdown extractor does not take; and the
+  workflow steps that run a single file where no `ci` is built
+  (`check-sync-*.d` in the jobs without the helper, the Windows smokes),
+  which item 4 covers. Items 3 and 4 wait for part 3, the forwarding `dub`.
+
 ## Progress
 
 | Milestone | State       |
@@ -450,4 +500,4 @@ Gate:
 | E4        | not started |
 | E5        | in progress |
 | E6        | in progress |
-| E7        | not started |
+| E7        | in progress |
