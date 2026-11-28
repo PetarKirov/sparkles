@@ -178,3 +178,9 @@ indent_style = unset
 [docs/research/ui-authoring/experiments/**/{out,results}/*.txt]
 indent_style = unset
 indent_size = unset
+
+# Captured runs of the UI-authoring and UI-virtualization experiments
+# (compiler, test-runner and benchmark output): verbatim logs, whose
+# indentation is the tool's.
+[docs/research/{ui-authoring,ui-virtualization}/experiments/**/{out,results,probes}/*.{txt,log}]
+indent_size = unset

@@ -1,0 +1,86 @@
+Using saved setting for 'extra-substituters = https://sparkles.cachix.org https://dlang-community.cachix.org https://cache.sparkles.petar-kirov.dev' from ~/.local/share/nix/trusted-settings.json.
+Using saved setting for 'extra-trusted-public-keys = sparkles.cachix.org-1:CPQ+GG8UKQCNUyvCrgZj8p7P+7cYqpjmGAmUPlLwbZc= dlang-community.cachix.org-1:eAX1RqX4PjTDPCAp/TvcZP+DYBco2nJBackkAJ2BsDQ= cache.sparkles.petar-kirov.dev-1:pyBtPO/Mcyi5aJExiz7yfqnj9GLd65djkPwENpLFY00=' from ~/.local/share/nix/trusted-settings.json.
+WARNING: git-hooks.nix: .git not found; skipping installation.
+             Generating test runner configuration 'ui-q9-grid-test-unittest' for 'unittest' (library).
+    Starting Performing "bench" build using ldc2 for x86_64.
+  Up-to-date sparkles:metadata ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:reflection ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-attributes ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:base ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:profiling-counters ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-harness ~main: target for configuration [library] is up to date.
+    Building ui-q9-grid ~master: building configuration [ui-q9-grid-test-unittest]
+     Linking ui-q9-grid-test-unittest
+    Finished To force a rebuild of up-to-date targets, run again with --force
+     Running build/ui-q9-grid-test-unittest -i ui.q9 --bench --perf --group-by=case
+--perf: kernel+user; LLC events dropped (would multiplex — NMI watchdog holds a counter?)
+warning: assert-enabled build — benchmark numbers may be meaningless; use an optimized unittest buildType (e.g. dub test -b bench)
+╭──╼ benchmark: 1 toolbar-30 ╾───┬──────┬──────────────┬─────┬─────┬────────────┬────────┬──────┬─────────┬────────────╮
+│ implementation │ group │ nodes │    n │  median/iter │ min │ max │ instr/iter │ node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━┿━━━━━━━━━━━━━━┿━━━━━┿━━━━━┿━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ B              │ q9    │ 32    │ 1844 │ 3µs ±21.00ns │ 3µs │ 6µs │     47.28k │ 11.87M │ 2.23 │   0.98% │          — │
+│ A              │ q9    │ 64    │ 1105 │ 5µs ±21.00ns │ 4µs │ 9µs │     70.40k │ 14.20M │ 2.42 │   0.74% │          — │
+╰────────────────┴───────┴───────┴──────┴──────────────┴─────┴─────┴────────────┴────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: 10 diagram-200n-400e ╾──┬────────────────┬──────┬──────┬────────────┬────────┬──────┬─────────┬────────────╮
+│ implementation │ group │ nodes │    n │    median/iter │  min │  max │ instr/iter │ node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ A              │ q9    │ 403   │  153 │ 33µs ±450.00ns │ 32µs │ 48µs │    530.46k │ 12.39M │ 3.25 │   0.12% │          — │
+│ B              │ q9    │ 802   │   75 │ 67µs ±281.00ns │ 66µs │ 71µs │    985.61k │ 11.98M │ 3.03 │   0.08% │          — │
+╰────────────────┴───────┴───────┴──────┴────────────────┴──────┴──────┴────────────┴────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: 11 form-3x10 ╾───┬──────┬────────────────┬──────┬──────┬────────────┬────────┬──────┬─────────┬────────────╮
+│ implementation │ group │ nodes │    n │    median/iter │  min │  max │ instr/iter │ node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ B              │ q9    │ 98    │  734 │   7µs ±30.00ns │  7µs │ 12µs │    116.99k │ 14.45M │ 2.92 │   0.43% │          — │
+│ A              │ q9    │ 97    │  688 │   7µs ±50.00ns │  7µs │ 11µs │    127.05k │ 13.45M │ 2.98 │   0.37% │          — │
+╰────────────────┴───────┴───────┴──────┴────────────────┴──────┴──────┴────────────┴────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: 13 cards-100 ╾───┬──────┬────────────────┬──────┬──────┬────────────┬────────┬──────┬─────────┬────────────╮
+│ implementation │ group │ nodes │    n │    median/iter │  min │  max │ instr/iter │ node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ no anim        │ q9    │ 201   │  365 │  14µs ±60.00ns │ 13µs │ 18µs │    240.71k │ 14.77M │ 3.21 │   0.21% │          — │
+│ A anim         │ q9    │ 201   │  252 │ 20µs ±210.00ns │ 19µs │ 24µs │    375.86k │ 10.22M │ 3.47 │   0.20% │          — │
+╰────────────────┴───────┴───────┴──────┴────────────────┴──────┴──────┴────────────┴────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: 2 tooltips-200 ╾─┬──────┬────────────────┬──────┬──────┬────────────┬────────┬──────┬─────────┬────────────╮
+│ implementation │ group │ nodes │    n │    median/iter │  min │  max │ instr/iter │ node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ A              │ q9    │ 401   │  156 │ 32µs ±556.00ns │ 31µs │ 36µs │    529.19k │ 12.56M │ 3.28 │   0.12% │          — │
+│ B              │ q9    │ 401   │  139 │ 36µs ±221.00ns │ 35µs │ 40µs │    563.58k │ 11.21M │ 3.01 │   0.11% │          — │
+╰────────────────┴───────┴───────┴──────┴────────────────┴──────┴──────┴────────────┴────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: 3 showMore-100 ╾─┬──────┬────────────────┬──────┬──────┬────────────┬────────┬──────┬─────────┬────────────╮
+│ implementation │ group │ nodes │    n │    median/iter │  min │  max │ instr/iter │ node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ B              │ q9    │ 249   │  224 │ 22µs ±125.50ns │ 22µs │ 26µs │    356.08k │ 11.20M │ 2.97 │   0.16% │          — │
+│ A              │ q9    │ 401   │  144 │ 35µs ±230.00ns │ 34µs │ 39µs │    522.74k │ 11.56M │ 2.93 │   0.14% │          — │
+╰────────────────┴───────┴───────┴──────┴────────────────┴──────┴──────┴────────────┴────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: 4 panels-100 ╾───┬──────┬────────────────┬──────┬──────┬────────────┬────────┬──────┬─────────┬────────────╮
+│ implementation │ group │ nodes │    n │    median/iter │  min │  max │ instr/iter │ node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ B              │ q9    │ 501   │  127 │ 39µs ±100.00ns │ 39µs │ 44µs │    633.54k │ 12.78M │ 3.16 │   0.09% │          — │
+│ A              │ q9    │ 801   │   86 │ 58µs ±150.00ns │ 58µs │ 62µs │    889.79k │ 13.77M │ 3.12 │   0.07% │          — │
+╰────────────────┴───────┴───────┴──────┴────────────────┴──────┴──────┴────────────┴────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: 5 autoScroll-100 ╾──────┬────────────────┬──────┬──────┬────────────┬────────┬──────┬─────────┬────────────╮
+│ implementation │ group │ nodes │    n │    median/iter │  min │  max │ instr/iter │ node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ B              │ q9    │ 104   │  627 │   8µs ±39.00ns │  8µs │ 12µs │    140.60k │ 13.11M │ 3.06 │   0.38% │          — │
+│ A              │ q9    │ 104   │  574 │   9µs ±31.00ns │  9µs │ 13µs │    158.78k │ 11.99M │ 3.20 │   0.34% │          — │
+╰────────────────┴───────┴───────┴──────┴────────────────┴──────┴──────┴────────────┴────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: 6 virtual-1e5 ╾──┬──────┬────────────────┬──────┬──────┬────────────┬────────┬──────┬─────────┬────────────╮
+│ implementation │ group │ nodes │    n │    median/iter │  min │  max │ instr/iter │ node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ B              │ q9    │ 66    │  909 │   5µs ±30.00ns │  5µs │ 10µs │     92.33k │ 12.06M │ 2.68 │   0.54% │          — │
+│ A              │ q9    │ 105   │  647 │   8µs ±40.00ns │  8µs │ 12µs │    129.54k │ 13.63M │ 2.83 │   0.38% │          — │
+╰────────────────┴───────┴───────┴──────┴────────────────┴──────┴──────┴────────────┴────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: 9 sticky-20x50 ╾─┬──────┬────────────────┬──────┬───────┬────────────┬────────┬──────┬─────────┬────────────╮
+│ implementation │ group │ nodes │    n │    median/iter │  min │   max │ instr/iter │ node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ B              │ q9    │ 1082  │   73 │ 68µs ±661.00ns │ 67µs │  72µs │      1.18M │ 15.80M │ 3.62 │   0.07% │          — │
+│ A              │ q9    │ 1062  │   69 │ 70µs ±451.00ns │ 69µs │ 105µs │      1.15M │ 15.24M │ 3.63 │   0.07% │          — │
+╰────────────────┴───────┴───────┴──────┴────────────────┴──────┴───────┴────────────┴────────┴──────┴─────────┴────────────╯

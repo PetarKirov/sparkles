@@ -1,0 +1,572 @@
+Using saved setting for 'extra-substituters = https://sparkles.cachix.org https://dlang-community.cachix.org https://cache.sparkles.petar-kirov.dev' from ~/.local/share/nix/trusted-settings.json.
+Using saved setting for 'extra-trusted-public-keys = sparkles.cachix.org-1:CPQ+GG8UKQCNUyvCrgZj8p7P+7cYqpjmGAmUPlLwbZc= dlang-community.cachix.org-1:eAX1RqX4PjTDPCAp/TvcZP+DYBco2nJBackkAJ2BsDQ= cache.sparkles.petar-kirov.dev-1:pyBtPO/Mcyi5aJExiz7yfqnj9GLd65djkPwENpLFY00=' from ~/.local/share/nix/trusted-settings.json.
+WARNING: git-hooks.nix: .git not found; skipping installation.
+             Generating test runner configuration 'ui-q9-grid-test-unittest' for 'unittest' (library).
+    Starting Performing "unittest" build using ldc2 for x86_64.
+  Up-to-date sparkles:metadata ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:reflection ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-attributes ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:base ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:profiling-counters ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-harness ~main: target for configuration [library] is up to date.
+    Building ui-q9-grid ~master: building configuration [ui-q9-grid-test-unittest]
+     Linking ui-q9-grid-test-unittest
+    Finished To force a rebuild of up-to-date targets, run again with --force
+     Running build/ui-q9-grid-test-unittest -i review
+ ✗ review_grid_oracles review.grid.fitContentAutomaticMinimum
+    core.exception.AssertError thrown from src/review_grid_oracles.d:20: fit-content(4) with a min-content of 16: expected 16, got Rect(0, 0, 4, 4)
+    18 │         u.box(layout: Lay(w: Sizing.fixed(20)), custom: u.layout(g), children:
+    19 │             u.text(text: "abcdefghijklmnop", wrap: Wrap.words))));
+  > 20 │     assert(item(ui, 0).w == 16, format("fit-content(4) with a min-content of 16: expected 16, got %s", item(ui, 0)));
+    21 │ }
+    22 │
+    --- stack trace ---
+    src/review_grid_oracles.d:20 [0x55555566df40]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+ ✗ review_grid_oracles review.grid.flexSpanHasZeroAutomaticMinimum
+    core.exception.AssertError thrown from src/review_grid_oracles.d:32: spanning flex item: expected second track (5, 5), got Rect(10, 1, 10, 0)
+    30 │             u.text(text: "abcdefghijklmnopqrst", wrap: Wrap.words, data: cell(col: 1, row: 1, colSpan: 2)),
+    31 │             u.box(data: cell(col: 2, row: 2)))));
+  > 32 │     assert(item(ui, 1).x == 5 && item(ui, 1).w == 5, format("spanning flex item: expected second track (5, 5), got %s", item(ui, 1)));
+    33 │ }
+    34 │
+    --- stack trace ---
+    src/review_grid_oracles.d:32 [0x55555566e718]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+ ✗ review_grid_oracles review.grid.largeFlexFactorPreservesSpace
+    core.exception.AssertError thrown from src/review_grid_oracles.d:42: single 10000fr track: expected 100, got Rect(0, 0, 0, 0)
+    40 │     step(ui, 100, 8, Backend.terminal, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+    41 │         u.box(layout: Lay(w: Sizing.fixed(100)), custom: u.layout(g), children: u.box())));
+  > 42 │     assert(item(ui, 0).w == 100, format("single 10000fr track: expected 100, got %s", item(ui, 0)));
+    43 │ }
+    44 │
+    --- stack trace ---
+    src/review_grid_oracles.d:42 [0x55555566eeb0]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+ ✗ review_grid_oracles review.grid.definitePlacementBeforeRowLocked
+    core.exception.AssertError thrown from src/review_grid_oracles.d:54: definite item reserves first cell: expected x=4, got Rect(0, 0, 4, 1)
+    52 │             u.box(data: cell(row: 1)),
+    53 │             u.box(data: cell(col: 1, row: 1)))));
+  > 54 │     assert(item(ui, 0).x == 4, format("definite item reserves first cell: expected x=4, got %s", item(ui, 0)));
+    55 │ }
+    56 │
+    --- stack trace ---
+    src/review_grid_oracles.d:54 [0x55555566f64d]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+ ✗ review_grid_oracles review.grid.zeroMinimumAutoFit
+    core.exception.AssertError thrown from src/review_grid_oracles.d:64: two auto-fit items should share the first row, got Rect(0, 0, 4, 0)
+    62 │     step(ui, 4, 8, Backend.terminal, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+    63 │         u.box(layout: Lay(w: Sizing.fixed(4)), custom: u.layout(g), children: u.box(), u.box())));
+  > 64 │     assert(item(ui, 1).x == 2 && item(ui, 1).y == 0, format("two auto-fit items should share the first row, got %s", item(ui, 1)));
+    65 │ }
+    66 │
+    --- stack trace ---
+    src/review_grid_oracles.d:64 [0x55555566fe18]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+ ✗ review_grid_oracles review.grid.subgridBothAxesCannotGrowImplicitTracks
+    core.exception.ArrayIndexError thrown from src/grid.d:960: index [1] is out of bounds for array of length 1
+    958 │         foreach (k; it.s .. it.s + it.span)
+    959 │         {
+  > 960 │             it.crossesFlex = it.crossesFlex || t[k].maxK == TF.flex;
+    961 │             it.spansAutoMin = it.spansAutoMin || t[k].minK == TF.auto_;
+    962 │             if (t[k].maxK == TF.fixed || t[k].maxK == TF.percent || t[k].maxK == TF.fitContent)
+    --- stack trace ---
+    src/grid.d:960 [0x555555797cdd]
+    src/grid.d:1288 [0x555555790e72]
+    src/grid.d:131 [0x5555556a79c2]
+    src/uicore.d:474 [0x5555556a785c]
+    src/uicore.d:2000 [0x55555569ac2b]
+    src/uicore.d:1870 [0x55555569b4b9]
+    src/uicore.d:1907 [0x55555569c10a]
+    src/uicore.d:3065 [0x55555568200a]
+    src/review_grid_oracles.d:74 [0x5555556d4935]
+    src/uicore.d:1323 [0x55555568abe5]
+    src/uicore.d:1906 [0x55555569c0c1]
+    src/uicore.d:3065 [0x55555568200a]
+    src/review_grid_oracles.d:73 [0x5555556d4068]
+    src/q2_tests.d:31 [0x55555572ef27]
+    src/uicore.d:1323 [0x55555568abe5]
+    src/uicore.d:1263 [0x5555556975f3]
+    src/q2_tests.d:31 [0x5555556cd384]
+    src/review_grid_oracles.d:73 [0x555555670536]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+ ✗ review_grid_oracles review.cache.publishInvalidatesAncestorDependency
+    core.exception.AssertError thrown from src/review_grid_oracles.d:120: after publishing 9, cached=true, got Rect(0, 0, 1, 0)
+    118 │             u.box(custom: u.layout(PublishThroughWrapper()), children:
+    119 │                 u.box(children: u.box(custom: u.layout(PublishedWidth()))))));
+  > 120 │         assert(item(ui, 0).w == 9, format("after publishing 9, cached=%s, got %s", cached, item(ui, 0)));
+    121 │     }
+    122 │ }
+    --- stack trace ---
+    src/review_grid_oracles.d:120 [0x555555670e72]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+three-width chain height computations with cache enabled at depths 3,5,7: [57, 177, 401]
+ ✗ review_grid_oracles review.cache.threeWidthsOverDepth
+    core.exception.AssertError thrown from src/review_grid_oracles.d:165: height computations grow superlinearly: [57, 177, 401]
+    163 │     import std.stdio : writeln;
+    164 │     writeln("three-width chain height computations with cache enabled at depths 3,5,7: ", counts);
+  > 165 │     assert(counts[2] - counts[1] == counts[1] - counts[0], format("height computations grow superlinearly: %s", counts));
+    166 │ }
+    167 │
+    --- stack trace ---
+    src/review_grid_oracles.d:165 [0x5555556716f1]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+ ✗ review_grid_oracles review.grid.occupancyUsesSumOfCoordinates
+    core.exception.AssertError thrown from src/uicore.d:1102: scratch request too large
+    1100 │         import core.memory : pureMalloc;
+    1101 │         const bytes = (n * T.sizeof + 15) & ~cast(size_t) 15;
+  > 1102 │         assert(bytes <= chunk, "scratch request too large");
+    1103 │         if (chunks.length == 0)
+    1104 │             chunks ~= cast(ubyte*) pureMalloc(chunk);
+    --- stack trace ---
+    src/uicore.d:1102 [0x5555556a4a6f]
+    src/uicore.d:417 [0x5555556a48fe]
+    src/grid.d:541 [0x555555793c8b]
+    src/grid.d:1227 [0x555555790785]
+    src/grid.d:131 [0x5555556a79c2]
+    src/uicore.d:474 [0x5555556a785c]
+    src/uicore.d:2000 [0x55555569ac2b]
+    src/uicore.d:1870 [0x55555569b4b9]
+    src/uicore.d:1907 [0x55555569c10a]
+    src/uicore.d:3065 [0x55555568200a]
+    src/review_grid_oracles.d:175 [0x5555556e191d]
+    src/uicore.d:1323 [0x55555568abe5]
+    src/uicore.d:1906 [0x55555569c0c1]
+    src/uicore.d:3065 [0x55555568200a]
+    src/review_grid_oracles.d:174 [0x5555556e11eb]
+    src/q2_tests.d:31 [0x55555572ef27]
+    src/uicore.d:1323 [0x55555568abe5]
+    src/uicore.d:1263 [0x5555556975f3]
+    src/q2_tests.d:31 [0x5555556cd384]
+    src/review_grid_oracles.d:174 [0x555555671e6d]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+ ✗ review_grid_oracles review.fluid.wrapsLargePositiveLengths
+    core.exception.AssertError thrown from src/review_grid_oracles.d:183: positive size should remain positive, got -33554432
+    181 │ {
+    182 │     const v = roundLu(resolve64(Len.px(33_554_432), 0, null));
+  > 183 │     assert(v == 33_554_432, format("positive size should remain positive, got %s", v));
+    184 │ }
+    185 │
+    --- stack trace ---
+    src/review_grid_oracles.d:183 [0x55555567200f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+ ✗ review_grid_oracles review.rounding.middleTrackShrinks
+    core.exception.AssertError thrown from src/review_grid_oracles.d:195: middle track should keep its cell when widening to 2, got Rect(1, 0, 0, 0)
+    193 │         step(ui, w, 8, Backend.terminal, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+    194 │             u.box(layout: Lay(w: Sizing.fixed(w)), custom: u.layout(g), children: u.box(), u.box(), u.box())));
+  > 195 │         assert(item(ui, 1).w == 1, format("middle track should keep its cell when widening to %s, got %s", w, item(ui, 1)));
+    196 │     }
+    197 │ }
+    --- stack trace ---
+    src/review_grid_oracles.d:195 [0x5555556727ed]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+ ✗ review_grid_oracles review.grid.baselineCachePreservesFallback
+    core.exception.AssertError thrown from src/review_grid_oracles.d:219: bottom-edge fallback at y=3, cached=true, got Rect(0, 2, 4, 3) and Rect(4, 0, 4, 1)
+    217 │             u.box(layout: Lay(w: Sizing.fixed(8)), custom: u.layout(g), children:
+    218 │                 u.box(custom: u.layout(NoExplicitBaseline())), u.text(text: "x"))));
+  > 219 │         assert(item(ui, 0).y == 0 && item(ui, 1).y == 2,
+    220 │             format("bottom-edge fallback at y=3, cached=%s, got %s and %s", cached, item(ui, 0), item(ui, 1)));
+    221 │     }
+    --- stack trace ---
+    src/review_grid_oracles.d:219 [0x555555673088]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+ ✗ review_grid_oracles review.cache.heightHitLeavesWrongContainerBasis
+    core.exception.AssertError thrown from src/review_grid_oracles.d:250: queried at 10, 20, 10; cached=true; expected text max-content=10, got Rect(0, 0, 20, 20)
+    248 │             u.box(custom: u.layout(RepeatedContainerProbe()), children:
+    249 │                 u.box(layout: Lay(w: Sizing.grow, container: true), children: u.text(text: "xx", size: font)))));
+  > 250 │         assert(item(ui, 0).w == 10, format("queried at 10, 20, 10; cached=%s; expected text max-content=10, got %s", cached, item(ui, 0)));
+    251 │     }
+    252 │ }
+    --- stack trace ---
+    src/review_grid_oracles.d:250 [0x555555673897]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+ ✗ review_grid_oracles review.grid.fractionalGapsNeedCumulativeRounding
+    core.exception.AssertError thrown from src/review_grid_oracles.d:261: third edge exact is 1+.5+1+.5=3, got Rect(4, 0, 1, 0)
+    259 │     step(ui, 6, 8, Backend.terminal, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+    260 │         u.box(layout: Lay(w: Sizing.fixed(6)), custom: u.layout(g), children: u.box(), u.box(), u.box())));
+  > 261 │     assert(item(ui, 2).x == 3, format("third edge exact is 1+.5+1+.5=3, got %s", item(ui, 2)));
+    262 │ }
+    263 │
+    --- stack trace ---
+    src/review_grid_oracles.d:261 [0x555555674048]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+ ✗ review_grid_oracles review.grid.subgridUnoccupiedEdgeStillContributesPadding
+    core.exception.AssertError thrown from src/review_grid_oracles.d:276: second track must fit 6 cells and 3 cells of excess subgrid padding, got Rect(2, 2, 6, 0)
+    274 │                 u.text(text: "abcdef", data: cell(col: 2))),
+    275 │             u.box(data: cell(col: 2, row: 2)))));
+  > 276 │     assert(item(ui, 1).w == 9, format("second track must fit 6 cells and 3 cells of excess subgrid padding, got %s", item(ui, 1)));
+    277 │ }
+    278 │
+    --- stack trace ---
+    src/review_grid_oracles.d:276 [0x5555556747d8]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+ ✗ review_grid_oracles review.grid.subgridAlignsInStandaloneAxis
+    core.exception.AssertError thrown from src/review_grid_oracles.d:289: only inherited rows stretch; expected (8,0,4,2), got Rect(0, 0, 12, 2)
+    287 │             u.box(layout: Lay(w: Sizing.fixed(4)), custom: u.layout(sub),
+    288 │                 data: cell(justify: GA.end), children: u.text(text: "x")))));
+  > 289 │     assert(item(ui, 0) == Rect(8, 0, 4, 2), format("only inherited rows stretch; expected (8,0,4,2), got %s", item(ui, 0)));
+    290 │ }
+    --- stack trace ---
+    src/review_grid_oracles.d:289 [0x555555674fa6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+Summary: 0 passed, 16 failed in 106ms
+
+Failed tests (16):
+ ✗ review_grid_oracles review.cache.publishInvalidatesAncestorDependency
+    core.exception.AssertError thrown from src/review_grid_oracles.d:120: after publishing 9, cached=true, got Rect(0, 0, 1, 0)
+    118 │             u.box(custom: u.layout(PublishThroughWrapper()), children:
+    119 │                 u.box(children: u.box(custom: u.layout(PublishedWidth()))))));
+  > 120 │         assert(item(ui, 0).w == 9, format("after publishing 9, cached=%s, got %s", cached, item(ui, 0)));
+    121 │     }
+    122 │ }
+    --- stack trace ---
+    src/review_grid_oracles.d:120 [0x555555670e72]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.grid.fitContentAutomaticMinimum
+    core.exception.AssertError thrown from src/review_grid_oracles.d:20: fit-content(4) with a min-content of 16: expected 16, got Rect(0, 0, 4, 4)
+    18 │         u.box(layout: Lay(w: Sizing.fixed(20)), custom: u.layout(g), children:
+    19 │             u.text(text: "abcdefghijklmnop", wrap: Wrap.words))));
+  > 20 │     assert(item(ui, 0).w == 16, format("fit-content(4) with a min-content of 16: expected 16, got %s", item(ui, 0)));
+    21 │ }
+    22 │
+    --- stack trace ---
+    src/review_grid_oracles.d:20 [0x55555566df40]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.cache.threeWidthsOverDepth
+    core.exception.AssertError thrown from src/review_grid_oracles.d:165: height computations grow superlinearly: [57, 177, 401]
+    163 │     import std.stdio : writeln;
+    164 │     writeln("three-width chain height computations with cache enabled at depths 3,5,7: ", counts);
+  > 165 │     assert(counts[2] - counts[1] == counts[1] - counts[0], format("height computations grow superlinearly: %s", counts));
+    166 │ }
+    167 │
+    --- stack trace ---
+    src/review_grid_oracles.d:165 [0x5555556716f1]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.grid.occupancyUsesSumOfCoordinates
+    core.exception.AssertError thrown from src/uicore.d:1102: scratch request too large
+    1100 │         import core.memory : pureMalloc;
+    1101 │         const bytes = (n * T.sizeof + 15) & ~cast(size_t) 15;
+  > 1102 │         assert(bytes <= chunk, "scratch request too large");
+    1103 │         if (chunks.length == 0)
+    1104 │             chunks ~= cast(ubyte*) pureMalloc(chunk);
+    --- stack trace ---
+    src/uicore.d:1102 [0x5555556a4a6f]
+    src/uicore.d:417 [0x5555556a48fe]
+    src/grid.d:541 [0x555555793c8b]
+    src/grid.d:1227 [0x555555790785]
+    src/grid.d:131 [0x5555556a79c2]
+    src/uicore.d:474 [0x5555556a785c]
+    src/uicore.d:2000 [0x55555569ac2b]
+    src/uicore.d:1870 [0x55555569b4b9]
+    src/uicore.d:1907 [0x55555569c10a]
+    src/uicore.d:3065 [0x55555568200a]
+    src/review_grid_oracles.d:175 [0x5555556e191d]
+    src/uicore.d:1323 [0x55555568abe5]
+    src/uicore.d:1906 [0x55555569c0c1]
+    src/uicore.d:3065 [0x55555568200a]
+    src/review_grid_oracles.d:174 [0x5555556e11eb]
+    src/q2_tests.d:31 [0x55555572ef27]
+    src/uicore.d:1323 [0x55555568abe5]
+    src/uicore.d:1263 [0x5555556975f3]
+    src/q2_tests.d:31 [0x5555556cd384]
+    src/review_grid_oracles.d:174 [0x555555671e6d]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.fluid.wrapsLargePositiveLengths
+    core.exception.AssertError thrown from src/review_grid_oracles.d:183: positive size should remain positive, got -33554432
+    181 │ {
+    182 │     const v = roundLu(resolve64(Len.px(33_554_432), 0, null));
+  > 183 │     assert(v == 33_554_432, format("positive size should remain positive, got %s", v));
+    184 │ }
+    185 │
+    --- stack trace ---
+    src/review_grid_oracles.d:183 [0x55555567200f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.rounding.middleTrackShrinks
+    core.exception.AssertError thrown from src/review_grid_oracles.d:195: middle track should keep its cell when widening to 2, got Rect(1, 0, 0, 0)
+    193 │         step(ui, w, 8, Backend.terminal, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+    194 │             u.box(layout: Lay(w: Sizing.fixed(w)), custom: u.layout(g), children: u.box(), u.box(), u.box())));
+  > 195 │         assert(item(ui, 1).w == 1, format("middle track should keep its cell when widening to %s, got %s", w, item(ui, 1)));
+    196 │     }
+    197 │ }
+    --- stack trace ---
+    src/review_grid_oracles.d:195 [0x5555556727ed]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.grid.baselineCachePreservesFallback
+    core.exception.AssertError thrown from src/review_grid_oracles.d:219: bottom-edge fallback at y=3, cached=true, got Rect(0, 2, 4, 3) and Rect(4, 0, 4, 1)
+    217 │             u.box(layout: Lay(w: Sizing.fixed(8)), custom: u.layout(g), children:
+    218 │                 u.box(custom: u.layout(NoExplicitBaseline())), u.text(text: "x"))));
+  > 219 │         assert(item(ui, 0).y == 0 && item(ui, 1).y == 2,
+    220 │             format("bottom-edge fallback at y=3, cached=%s, got %s and %s", cached, item(ui, 0), item(ui, 1)));
+    221 │     }
+    --- stack trace ---
+    src/review_grid_oracles.d:219 [0x555555673088]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.cache.heightHitLeavesWrongContainerBasis
+    core.exception.AssertError thrown from src/review_grid_oracles.d:250: queried at 10, 20, 10; cached=true; expected text max-content=10, got Rect(0, 0, 20, 20)
+    248 │             u.box(custom: u.layout(RepeatedContainerProbe()), children:
+    249 │                 u.box(layout: Lay(w: Sizing.grow, container: true), children: u.text(text: "xx", size: font)))));
+  > 250 │         assert(item(ui, 0).w == 10, format("queried at 10, 20, 10; cached=%s; expected text max-content=10, got %s", cached, item(ui, 0)));
+    251 │     }
+    252 │ }
+    --- stack trace ---
+    src/review_grid_oracles.d:250 [0x555555673897]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.grid.flexSpanHasZeroAutomaticMinimum
+    core.exception.AssertError thrown from src/review_grid_oracles.d:32: spanning flex item: expected second track (5, 5), got Rect(10, 1, 10, 0)
+    30 │             u.text(text: "abcdefghijklmnopqrst", wrap: Wrap.words, data: cell(col: 1, row: 1, colSpan: 2)),
+    31 │             u.box(data: cell(col: 2, row: 2)))));
+  > 32 │     assert(item(ui, 1).x == 5 && item(ui, 1).w == 5, format("spanning flex item: expected second track (5, 5), got %s", item(ui, 1)));
+    33 │ }
+    34 │
+    --- stack trace ---
+    src/review_grid_oracles.d:32 [0x55555566e718]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.grid.fractionalGapsNeedCumulativeRounding
+    core.exception.AssertError thrown from src/review_grid_oracles.d:261: third edge exact is 1+.5+1+.5=3, got Rect(4, 0, 1, 0)
+    259 │     step(ui, 6, 8, Backend.terminal, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+    260 │         u.box(layout: Lay(w: Sizing.fixed(6)), custom: u.layout(g), children: u.box(), u.box(), u.box())));
+  > 261 │     assert(item(ui, 2).x == 3, format("third edge exact is 1+.5+1+.5=3, got %s", item(ui, 2)));
+    262 │ }
+    263 │
+    --- stack trace ---
+    src/review_grid_oracles.d:261 [0x555555674048]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.grid.subgridUnoccupiedEdgeStillContributesPadding
+    core.exception.AssertError thrown from src/review_grid_oracles.d:276: second track must fit 6 cells and 3 cells of excess subgrid padding, got Rect(2, 2, 6, 0)
+    274 │                 u.text(text: "abcdef", data: cell(col: 2))),
+    275 │             u.box(data: cell(col: 2, row: 2)))));
+  > 276 │     assert(item(ui, 1).w == 9, format("second track must fit 6 cells and 3 cells of excess subgrid padding, got %s", item(ui, 1)));
+    277 │ }
+    278 │
+    --- stack trace ---
+    src/review_grid_oracles.d:276 [0x5555556747d8]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.grid.subgridAlignsInStandaloneAxis
+    core.exception.AssertError thrown from src/review_grid_oracles.d:289: only inherited rows stretch; expected (8,0,4,2), got Rect(0, 0, 12, 2)
+    287 │             u.box(layout: Lay(w: Sizing.fixed(4)), custom: u.layout(sub),
+    288 │                 data: cell(justify: GA.end), children: u.text(text: "x")))));
+  > 289 │     assert(item(ui, 0) == Rect(8, 0, 4, 2), format("only inherited rows stretch; expected (8,0,4,2), got %s", item(ui, 0)));
+    290 │ }
+    --- stack trace ---
+    src/review_grid_oracles.d:289 [0x555555674fa6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.grid.largeFlexFactorPreservesSpace
+    core.exception.AssertError thrown from src/review_grid_oracles.d:42: single 10000fr track: expected 100, got Rect(0, 0, 0, 0)
+    40 │     step(ui, 100, 8, Backend.terminal, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+    41 │         u.box(layout: Lay(w: Sizing.fixed(100)), custom: u.layout(g), children: u.box())));
+  > 42 │     assert(item(ui, 0).w == 100, format("single 10000fr track: expected 100, got %s", item(ui, 0)));
+    43 │ }
+    44 │
+    --- stack trace ---
+    src/review_grid_oracles.d:42 [0x55555566eeb0]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.grid.definitePlacementBeforeRowLocked
+    core.exception.AssertError thrown from src/review_grid_oracles.d:54: definite item reserves first cell: expected x=4, got Rect(0, 0, 4, 1)
+    52 │             u.box(data: cell(row: 1)),
+    53 │             u.box(data: cell(col: 1, row: 1)))));
+  > 54 │     assert(item(ui, 0).x == 4, format("definite item reserves first cell: expected x=4, got %s", item(ui, 0)));
+    55 │ }
+    56 │
+    --- stack trace ---
+    src/review_grid_oracles.d:54 [0x55555566f64d]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.grid.zeroMinimumAutoFit
+    core.exception.AssertError thrown from src/review_grid_oracles.d:64: two auto-fit items should share the first row, got Rect(0, 0, 4, 0)
+    62 │     step(ui, 4, 8, Backend.terminal, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+    63 │         u.box(layout: Lay(w: Sizing.fixed(4)), custom: u.layout(g), children: u.box(), u.box())));
+  > 64 │     assert(item(ui, 1).x == 2 && item(ui, 1).y == 0, format("two auto-fit items should share the first row, got %s", item(ui, 1)));
+    65 │ }
+    66 │
+    --- stack trace ---
+    src/review_grid_oracles.d:64 [0x55555566fe18]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+ ✗ review_grid_oracles review.grid.subgridBothAxesCannotGrowImplicitTracks
+    core.exception.ArrayIndexError thrown from src/grid.d:960: index [1] is out of bounds for array of length 1
+    958 │         foreach (k; it.s .. it.s + it.span)
+    959 │         {
+  > 960 │             it.crossesFlex = it.crossesFlex || t[k].maxK == TF.flex;
+    961 │             it.spansAutoMin = it.spansAutoMin || t[k].minK == TF.auto_;
+    962 │             if (t[k].maxK == TF.fixed || t[k].maxK == TF.percent || t[k].maxK == TF.fitContent)
+    --- stack trace ---
+    src/grid.d:960 [0x555555797cdd]
+    src/grid.d:1288 [0x555555790e72]
+    src/grid.d:131 [0x5555556a79c2]
+    src/uicore.d:474 [0x5555556a785c]
+    src/uicore.d:2000 [0x55555569ac2b]
+    src/uicore.d:1870 [0x55555569b4b9]
+    src/uicore.d:1907 [0x55555569c10a]
+    src/uicore.d:3065 [0x55555568200a]
+    src/review_grid_oracles.d:74 [0x5555556d4935]
+    src/uicore.d:1323 [0x55555568abe5]
+    src/uicore.d:1906 [0x55555569c0c1]
+    src/uicore.d:3065 [0x55555568200a]
+    src/review_grid_oracles.d:73 [0x5555556d4068]
+    src/q2_tests.d:31 [0x55555572ef27]
+    src/uicore.d:1323 [0x55555568abe5]
+    src/uicore.d:1263 [0x5555556975f3]
+    src/q2_tests.d:31 [0x5555556cd384]
+    src/review_grid_oracles.d:73 [0x555555670536]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f36f6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x5555558388ce]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555583877c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557f312f]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555584c2fc]
+
+To rerun:
+  dub test :ui-q9-grid -- -i "review.cache.publishInvalidatesAncestorDependency"
+  dub test :ui-q9-grid -- -i "review.grid.fitContentAutomaticMinimum"
+  dub test :ui-q9-grid -- -i "review.cache.threeWidthsOverDepth"
+  dub test :ui-q9-grid -- -i "review.grid.occupancyUsesSumOfCoordinates"
+  dub test :ui-q9-grid -- -i "review.fluid.wrapsLargePositiveLengths"
+  dub test :ui-q9-grid -- -i "review.rounding.middleTrackShrinks"
+  dub test :ui-q9-grid -- -i "review.grid.baselineCachePreservesFallback"
+  dub test :ui-q9-grid -- -i "review.cache.heightHitLeavesWrongContainerBasis"
+  dub test :ui-q9-grid -- -i "review.grid.flexSpanHasZeroAutomaticMinimum"
+  dub test :ui-q9-grid -- -i "review.grid.fractionalGapsNeedCumulativeRounding"
+  dub test :ui-q9-grid -- -i "review.grid.subgridUnoccupiedEdgeStillContributesPadding"
+  dub test :ui-q9-grid -- -i "review.grid.subgridAlignsInStandaloneAxis"
+  dub test :ui-q9-grid -- -i "review.grid.largeFlexFactorPreservesSpace"
+  dub test :ui-q9-grid -- -i "review.grid.definitePlacementBeforeRowLocked"
+  dub test :ui-q9-grid -- -i "review.grid.zeroMinimumAutoFit"
+  dub test :ui-q9-grid -- -i "review.grid.subgridBothAxesCannotGrowImplicitTracks"
+Error Program exited with code 1
