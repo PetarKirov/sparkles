@@ -2002,6 +2002,54 @@ Verdict[] oracleBgp2()
             : differs(first, second), "the first run on a missing cache kept its plan, and the second took it");
     }
 
+    // The capacity a run admits, which follows the host's load (TDM10), is
+    // no input of the plan: a leg's `-t` is the run's to bind (BGA8).
+    {
+        import sparkles.build_graph.actions : TestLeg;
+
+        RunOptions legs = o;
+        legs.legs = [TestLeg(1, true, "serial"), TestLeg(32, true, "parallel")];
+        legs.jobs = 31;
+        cast(void) run(pkg.name, cache, legs);
+        legs.jobs = 3;
+        auto narrow = run(pkg.name, cache, legs);
+        // Each leg's `-t`: in the plan, and as the run lowers it at capacity 3.
+        string[string] planned, lowered;
+        static string threadsOf(const string[] argv)
+        {
+            foreach (i, x; argv)
+                if (x == "-t" && i + 1 < argv.length)
+                    return argv[i + 1];
+            return "none";
+        }
+        foreach (ref a; narrow.plan.graph.actions)
+            if (a.kind == ActionKind.test)
+                planned[a.id.text] = a.action.match!((ref const ProcessAction p) => threadsOf(p.argv),
+                    (ref const _) => "not a process");
+        RunOptions lower = legs;
+        lower.planOnly = false;
+        lower.cache = cache;
+        lower.into = buildPath(cache, "runs", "bgp2-capacity");
+        auto prepared = prepareGraph(root, pkg.name, lower);
+        foreach (ref n; prepared.nodes)
+            if (n.id.text.startsWith("test:"))
+                lowered[n.id.text] = n.action.match!((ref const ProcessAction p) => threadsOf(p.argv),
+                    (ref const _) => "not a process");
+        string bound;
+        foreach (id, t; lowered)
+            if (t != (id.endsWith(":serial") ? "1" : "3"))
+                bound = id ~ " runs at -t " ~ t;
+        vs ~= Verdict("step 1, the capacity", failed(narrow, "the narrower request")
+            ? failed(narrow, "the narrower request") : !narrow.planReused ? "a narrower capacity planned again"
+            : planned.length != 2 ? text("the plan has ", planned.length, " test legs, not 2")
+            : planned.byValue.any!(t => t != "$JOBS") ? text("a leg names its thread count in the plan: ", planned)
+            : prepared.run.error.length ? prepared.run.error
+            : lowered.length != 2 ? text("the run lowered ", lowered.length, " test legs, not 2")
+            : bound.length ? bound : null,
+            "a run at another capacity took the kept plan, whose legs name `$JOBS`; at capacity 3 the run "
+            ~ "binds the serial leg to -t 1 and the parallel one to -t 3");
+    }
+
     pkg.put("src/sparkles/zz_op2/m.d", "module sparkles.zz_op2.m;\n\nunittest\n{\n    assert(true);\n}\n");
     auto edited = run(pkg.name, cache, o);
     auto editedAgain = run(pkg.name, cache, o);

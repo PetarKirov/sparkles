@@ -7,8 +7,10 @@ executor.
 $(LREF executionNodes) replaces each action's placeholders: `$ROOT` by the
 worktree, `$OUT` by the action's output directory beneath the run
 directory (`$OUTREL` by the same directory relative to the run directory,
-for an action that runs there), `$MEASURE` by its measurement directory, and `$IN(<id>)` by
-another action's output directory. It gives each action a complete
+for an action that runs there), `$MEASURE` by its measurement directory, `$IN(<id>)` by
+another action's output directory; and a test's `-t` operand, the argument
+`$JOBS`, by the weight the run admits of its claim: the claim clamped to the
+run's capacity (BGA8). It gives each action a complete
 environment (BGA4): compiles, archives and links run with a fixed
 `SOURCE_DATE_EPOCH`, `TERM` and `NO_COLOR` and an empty `PATH`, and inherit
 nothing; generators and tests run with the environment the caller declares
@@ -75,6 +77,10 @@ struct RunLayout
     /// execute fails before it starts, with its miss's explanation; the
     /// determinism check's own executions are exempt.
     string[] requireCached;
+    /// The weight the run admits at once (TDM9): what `$JOBS` clamps a test's
+    /// claim to, and so the capacity its nodes must run at. Zero leaves the
+    /// claim as it is.
+    uint capacity;
 
     /// The output directory of action `id`: its `$OUT`.
     string outOf(TaskId id) const @safe pure nothrow => runDirectory ~ "/out/" ~ idPath(id);
@@ -133,12 +139,18 @@ TaskNode[] executionNodes(ref const ActionGraph g, const RunLayout layout, const
         const a = g.find(n.id);
         assert(a !is null);
         const id = n.id;
+        // Only a test's `-t` operand is the run's (BGA8): it is the argument
+        // `$JOBS` right after a `-t`. Any other argument keeps a `$JOBS` it
+        // carries as written, as its key holds it, a test argument `$JOBS` too.
+        const admitted = layout.capacity ? n.resources.admittedWeight(layout.capacity) : n.resources.jobsWeight;
+        const jobs = a.kind != ActionKind.test ? 0 : admitted ? admitted : 1;
         const build = a.kind == ActionKind.compile || a.kind == ActionKind.archive || a.kind == ActionKind.link;
         auto concrete = a.action.match!(
             (ref const ProcessAction p) {
                 ProcessAction q;
-                foreach (arg; p.argv)
-                    q.argv ~= expand(arg, layout, id);
+                foreach (i, arg; p.argv)
+                    q.argv ~= jobs && arg == "$JOBS" && i && p.argv[i - 1] == "-t" ? text(jobs)
+                        : expand(arg, layout, id);
                 q.cwd = p.cwd.length ? expand(p.cwd, layout, id) : layout.root;
                 if (q.cwd.length && !q.cwd.startsWith("/"))
                     q.cwd = layout.root ~ "/" ~ q.cwd;
@@ -2851,9 +2863,9 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
         TaskAction(ProcessAction(argv: ["ldc2", "--ffile-prefix-map=$ROOT=.", "-of=$OUT/leaf.o"])),
         [DeclaredOutput("leaf.o")], defaultWeight(ActionKind.compile));
     g.actions ~= Action(ActionKind.test, test, 1,
-        TaskAction(ProcessAction(argv: ["$IN(" ~ compile.text ~ ")/leaf.o", "-t", "2"], cwd: "t1")),
-        null, defaultWeight(ActionKind.test));
-    const layout = RunLayout("/w", "/run");
+        TaskAction(ProcessAction(argv: ["$IN(" ~ compile.text ~ ")/leaf.o", "-t", "$JOBS"], cwd: "t1")),
+        null, 8);
+    auto layout = RunLayout("/w", "/run");
     const nodes = executionNodes(g, layout, [EnvEntry("PATH", "/bin")]);
     const c = nodes[0].action.match!((ref const ProcessAction p) => p, (_) => ProcessAction.init);
     assert(c.argv == ["ldc2", "--ffile-prefix-map=/w=.", "-of=/run/out/compile/r.leaf/library/ldc/abc/leaf.o"],
@@ -2863,6 +2875,32 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     const t = nodes[1].action.match!((ref const ProcessAction p) => p, (_) => ProcessAction.init);
     assert(t.argv[0] == "/run/out/compile/r.leaf/library/ldc/abc/leaf.o" && t.cwd == "/w/t1");
     assert(t.envDelta == [EnvEntry("PATH", "/bin")]);
+
+    // `$JOBS` is the weight the run admits: the claim, clamped to the run's
+    // capacity; the plan, and so the key, holds the placeholder.
+    assert(t.argv[$ - 2 .. $] == ["-t", "8"], text(t.argv));
+    layout.capacity = 3;
+    const narrow = executionNodes(g, layout, [EnvEntry("PATH", "/bin")])[1].action.match!(
+        (ref const ProcessAction p) => p.argv.dup, (_) => string[].init);
+    assert(narrow[$ - 2 .. $] == ["-t", "3"], text(narrow));
+    layout.capacity = 32;
+    const wide = executionNodes(g, layout, [EnvEntry("PATH", "/bin")])[1].action.match!(
+        (ref const ProcessAction p) => p.argv.dup, (_) => string[].init);
+    assert(wide[$ - 2 .. $] == ["-t", "8"], text(wide));
+    // Only the `-t` operand: a test filter naming `$JOBS`, or one that is
+    // `$JOBS`, selects the same tests at every capacity.
+    (() @trusted { g.actions[1].action = TaskAction(ProcessAction(argv: ["t", "-i", "case$JOBS", "-i", "$JOBS",
+        "-t", "$JOBS"])); })();
+    const filtered = executionNodes(g, layout, [EnvEntry("PATH", "/bin")])[1].action.match!(
+        (ref const ProcessAction p) => p.argv.dup, (_) => string[].init);
+    assert(filtered == ["t", "-i", "case$JOBS", "-i", "$JOBS", "-t", "8"], text(filtered));
+    // Another action keeps a `$JOBS` its recipe wrote, as its key does.
+    assert(expand("-J=x$JOBS", layout, compile) == "-J=x$JOBS");
+    // `SumType` assignment is `@system` only for what its members could hold.
+    (() @trusted { g.actions[0].action = TaskAction(ProcessAction(argv: ["ldc2", "-J=x$JOBS"])); })();
+    const kept = executionNodes(g, layout, [EnvEntry("PATH", "/bin")])[0].action.match!(
+        (ref const ProcessAction p) => p.argv.dup, (_) => string[].init);
+    assert(kept == ["ldc2", "-J=x$JOBS"], text(kept));
 }
 
 /// The test root lists each module by its declared name, or by its path.

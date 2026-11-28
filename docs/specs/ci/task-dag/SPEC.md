@@ -532,7 +532,11 @@ the test runner's core library, never through the standalone runner or dub
 ([test-runner §9](../../test-runner/process-model.md#_9-two-clients-the-standalone-runner-and-ci)):
 
 - **Nodes:** each leg is one test action and one node, the build graph's unit
-  of reuse. Its claimed weight `N` is its `-t N`: it runs up to `N` worker
+  of reuse. The `-t N` leg claims the processors the run may use and its
+  quota pays for, not what their load leaves, and its `-t N` is the weight
+  the run admits of that claim: the claim clamped to the run's capacity
+  (TDM10, build-graph BGA8). So a kept plan holds whatever the host's load
+  (build-graph BGP2). It runs up to `N` worker
   sessions as supervised process groups (TDE1), places the binary's tests on
   them, and runs the `@serial` tests after the others. The `-t 1` leg has
   weight one and runs each test on its worker's main thread.

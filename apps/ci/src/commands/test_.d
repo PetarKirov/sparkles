@@ -12,7 +12,7 @@ import commands.output :
     RunMonitor, displayTestRunSummary, flushStdout, resultFooterRight, resultVerdict,
     streamResultBox, uiWidth;
 import commands.toolchain :
-    compilerIsLdc, dubTestCommand, mergeEnv, parallelTestThreads,
+    compilerIsLdc, dubTestCommand, mergeEnv, nominalTestThreads,
     resolvedCompiler, sanitizeAsanOptions, sanitizeChildEnv, sanitizeCompilerFlags, sanitizePlatformSupported,
     testBinaryRan, testBuildType, withLdcDflags, withTestArgs;
 import sparkles.build_primitives.task.action : EnvEntry;
@@ -232,10 +232,10 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     const jobs = cmd.jobs.length ? parseCapacity(cmd.jobs)
         : parseCapacity(environment.get("SPARKLES_CI_JOBS", "")) ? parseCapacity(environment.get("SPARKLES_CI_JOBS", ""))
         : hwParallelism(); // TDM10: quotas and load folded in
-    // A leg claims its `-t` (CIC11), so no wider than the capacity: on a
-    // container whose processors are the host's, it would never be admitted.
-    const hostN = cast(uint) parallelTestThreads(hwParallelism());
-    const parallelN = hostN < jobs ? hostN : jobs;
+    // A leg claims the processors (CIC11), not what their load leaves: the
+    // claim is part of the kept plan (BGP2), and the run passes the leg its
+    // claim clamped to the capacity as its `-t` (BGA8).
+    const parallelN = nominalTestThreads();
     TestLeg[] legs;
     // Sanitize runs one leg, which keeps the `@slow` tests: the `-t 1` leg
     // contrasts with the stack watermark ASan turns off, and the runner sizes
@@ -890,7 +890,7 @@ private RunExpected!void runSlowTestsMode(in string[] packageNames, in string[] 
     }
     info(i"the slow tests of $(packages.length) package(s): $(packages.join(", "))");
     const cache = sparklesCache();
-    const threads = cast(uint) parallelTestThreads(hwParallelism());
+    const threads = nominalTestThreads();
     auto g = runGraph(repoRoot, null, RunOptions(into: buildPath(cache, "runs",
         text("ci-test-slow-", Clock.currTime.toUnixTime, "-", thisProcessID)), cache: cache, runnerCore: true,
         packages: packages, legs: [TestLeg(threads, false, "slow")], testArguments: arguments,

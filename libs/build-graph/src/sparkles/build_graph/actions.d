@@ -129,7 +129,8 @@ struct ActionGraph
 
 /**
 One leg of a package's tests (ci task-DAG CIC11, CIC14): one test action
-that runs the binary with `-t threads`, claiming that weight. A named leg's
+that claims the weight `threads` and runs the binary with `-t $JOBS`, the
+weight a run admits of that claim (BGA8). A named leg's
 action id carries its name as a last segment; the unnamed one's is the
 test root's own.
 */
@@ -570,7 +571,10 @@ PlanExpected!(ActionGraph, ActionError) planActions(ref const VariantPlan plan,
                 testArgv ~= testRunnerArguments(*v, root, tools);
                 if (leg.skipSlow)
                     testArgv ~= "--skip-slow";
-                testArgv ~= ["-t", text(leg.threads)];
+                // The thread count is the run's to bind (`$JOBS`, BGA8): a
+                // run admits the claim clamped to its capacity, so neither
+                // the key nor a kept plan (BGP2) follows the host's load.
+                testArgv ~= ["-t", "$JOBS"];
                 if (auto more = v.package_ in tools.testArguments)
                     testArgv ~= (*more).dup;
                 auto id = actionId(ActionKind.test, *v);
@@ -1209,8 +1213,8 @@ version (unittest)
     assert(compile.kind == ActionKind.compile && compile.id.text.startsWith("compile:r.t1:test-root:ldc:"),
         compile.id.text);
 
-    // A test run carries its claimed thread count, and so does a link that
-    // names lld; the C driver's own linker is given none.
+    // A test run names the thread count its run admits (`$JOBS`), and a link
+    // that names lld carries its claim; the C driver's own linker is given none.
     import std.algorithm.searching : startsWith;
 
     const withLld = graphWith([[":t1", "unittest"]], null, Tools(linker: "/lld/bin/ld.lld"));
@@ -1222,7 +1226,7 @@ version (unittest)
                 assert(lld ? argv.canFind("-L--threads=2")
                     : !argv.canFind!(f => f.startsWith("-L--threads")), text(argv));
             if (act.kind == ActionKind.test)
-                assert(argv[$ - 2 .. $] == ["-t", "2"]);
+                assert(argv[$ - 2 .. $] == ["-t", "$JOBS"] && act.weight == 2);
         }
 
     // The executor accepts the nodes: no cycle, no unknown endpoint.
@@ -1530,7 +1534,7 @@ version (unittest)
         const argv = a.action.match!((ref const ProcessAction p) => p.argv, (_) => null);
         const serial = a.id.text.endsWith(":serial");
         assert(argv.canFind("--skip-slow"), text(argv));
-        assert(argv[$ - 2 .. $] == ["-t", serial ? "1" : "8"], text(argv));
+        assert(argv[$ - 2 .. $] == ["-t", "$JOBS"], text(argv));
         assert(a.weight == (serial ? 1 : 8));
     }
     assert(legs[0].id.text.endsWith(":serial") != legs[1].id.text.endsWith(":serial"));

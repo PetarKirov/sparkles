@@ -475,9 +475,18 @@ task edges. The default weights are:
 - `generate` 1;
 - `test` 2.
 
-A `test` action **must** pass its claimed weight as the test runner's
-maximum thread count, and a `link` action as the linker's thread count
-(`--threads` on `ld.lld`).
+A `test` action **must** pass the weight a run admits of its claim (the claim
+clamped to the run's capacity) as the test runner's maximum thread count, and
+a `link` action its claimed weight as the linker's thread count (`--threads`
+on `ld.lld`). The plan names a test's thread count by a placeholder that the
+run replaces as it lowers the action, so neither the action's key nor a kept
+plan (BGP2) changes with the capacity, which follows the host's load. The
+count selects no test: through the runner core every non-serial test runs on
+a worker whatever the count, and a test that needs the process to itself is
+`@serial`, run after the others whatever the count
+([test-runner TRS2](../../test-runner/process-model.md#_5-scheduling-and-coverage)). A test's
+key holds the placeholder, not the count: a verdict reused under BGX3 stands
+for every count, as the tests it selects do.
 
 A node's label is `<kind> <package>:<role>`, a test leg's name after the role,
 and the first six digits of its variant key (`compile doc-view:test-root
@@ -1489,7 +1498,8 @@ set still holds:
   the arguments, the tools and their toolchain's identity (BGT2), the toolchain
   table's digest (BGH4), the store's layout and format versions, the driver's
   own program, and the environment it reads before planning, every variable
-  `pkg-config` or its wrapper may read among it.
+  `pkg-config` or its wrapper may read among it. The capacity a run admits is
+  no part of it: a test's thread count is bound by the run (BGA8).
 - **A file:** its identity (device, inode, size, modification and change times)
   is the one recorded, found through the tree planning reads through under its
   rules (BGF3); it lies on the file system whose clock was read as planning
