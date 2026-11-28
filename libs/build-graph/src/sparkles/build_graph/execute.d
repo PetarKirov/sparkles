@@ -351,8 +351,8 @@ import sparkles.build_graph.probes : eachAbsent, isImmutableRoot, parseProbes, P
 import sparkles.build_graph.listings : DirectoryListings;
 import sparkles.build_graph.store : Manifest, ManifestEntry, OutputRecord, ResultRecord, Store,
     preimageDifferences, differences,
-    cacheDirTag, declaredKeyOf, formatVersion, hexOf, layoutVersion, parseHex, readAll, readBytes, resultKey,
-    statPath, resolvedPath;
+    cacheDirTag, declaredKeyOf, formatVersion, hexOf, layoutDir, layoutVersion, parseHex, readAll, readBytes,
+    resultKey, statPath, resolvedPath;
 
 // A producer a digest record served, and what its publication needs (BGS5).
 private struct Recorded
@@ -513,24 +513,78 @@ private string leaseHolder() @safe
     import core.sys.posix.unistd : getpid;
     import std.datetime.systime : Clock;
 
-    return text((() @trusted => getpid())(), "-", Clock.currStdTime);
+    const ns = pidNamespace();
+    return text((() @trusted => getpid())(), "-", Clock.currStdTime, ns ? text("n", ns) : "");
 }
 
-/// Whether a lease holder, `<pid>-<start>`, still runs (BGS4).
+// This process's PID namespace, by the inode of `/proc/self/ns/pid`; 0
+// where there is none to read.
+private ulong pidNamespace() @trusted nothrow
+{
+    version (linux)
+    {
+        import core.sys.posix.sys.stat : stat, stat_t;
+
+        stat_t st;
+        return stat("/proc/self/ns/pid", &st) == 0 ? st.st_ino : 0;
+    }
+    else
+        return 0;
+}
+
+/**
+Whether a lease holder, `<pid>-<start>` or `<pid>-<start>n<namespace>`, still
+runs (BGS4). Its pid means a process only in the namespace it names: a
+holder in another PID namespace, such as a container sharing the cache,
+counts as running, since no signal here can tell.
+*/
 bool holderRuns(string holder) @trusted nothrow
 {
+    import core.stdc.errno : EPERM, errno;
     import core.sys.posix.signal : kill;
 
     int pid;
-    foreach (c; holder)
+    size_t i;
+    for (; i < holder.length && holder[i] != '-'; ++i)
     {
-        if (c == '-')
-            break;
+        const c = holder[i];
         if (c < '0' || c > '9')
             return false;
         pid = pid * 10 + (c - '0');
     }
-    return pid > 0 && kill(pid, 0) == 0;
+    foreach (j, c; holder[i .. $])
+        if (c == 'n')
+        {
+            ulong ns;
+            foreach (d; holder[i + j + 1 .. $])
+            {
+                if (d < '0' || d > '9')
+                    return true; // a namespace this cannot read: running
+                ns = ns * 10 + (d - '0');
+            }
+            if (ns != pidNamespace())
+                return true;
+            break;
+        }
+    // EPERM: it runs, as another user.
+    return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM);
+}
+
+@("build_graph.execute.holderRuns.namespaces")
+@safe unittest
+{
+    import core.sys.posix.unistd : getpid;
+
+    const me = (() @trusted => getpid())();
+    assert(holderRuns(leaseHolder()), "this process runs");
+    assert(holderRuns(text(me, "-1")), "a holder named without a namespace is by pid");
+    assert(!holderRuns("2147483646-1"), "no such process");
+    const ns = pidNamespace();
+    if (ns)
+    {
+        assert(holderRuns(text(me, "-1n", ns)) && !holderRuns(text("2147483646-1n", ns)));
+        assert(holderRuns(text("2147483646-1n", ns + 1)), "another namespace's holder runs");
+    }
 }
 
 private string parentOf(string path) @safe pure nothrow @nogc
@@ -741,6 +795,7 @@ struct ActionDriver
                     if (stored)
                     {
                         store.hashSample = layout.hashSample;
+                        store.holderAlive = &holderRuns;
                         clocked = store.probeClock(clockNs, clockDevice);
                     }
                 }
@@ -782,11 +837,12 @@ struct ActionDriver
     /// Whether results are looked up and published (§6).
     bool hasStore() const @safe pure nothrow @nogc => stored;
 
-    /// Ends the leases the run holds (BGS4).
+    /// Ends the leases the run holds, and its hold on the layout (BGS4,
+    /// BGS10).
     void finish()
     {
         if (stored)
-            store.releaseLeases();
+            store.close();
         listings.close();
     }
 
@@ -2784,7 +2840,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
         r.task = task;
         r.resultKey = task ~ "-key";
         r.outputs = [OutputRecord("f", 100, false, blake3(cast(const(ubyte)[]) bytes[]))];
-        assert(store.publish(out_.value, task, r, "../../../build/v2/results/{}/out") !is null, store.note);
+        assert(store.publish(out_.value, task, r, "../../../build/" ~ layoutDir ~ "/results/{}/out") !is null, store.note);
         return r;
     }
 
@@ -2823,11 +2879,11 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     assert(store.find("b-key") is null && store.find("a-key") !is null);
     store.releaseLeases();
     string record;
-    assert(readAll(build.value, "v2/records/b-key", record) && record.canFind("output "));
+    assert(readAll(build.value, layoutDir ~ "/records/b-key", record) && record.canFind("output "));
 
     // A flipped byte, same size: a lookup that rehashes no hit misses it, and
     // verification sees it (BGS6).
-    auto published = build.value.walk("v2/results/a-key/out");
+    auto published = build.value.walk(layoutDir ~ "/results/a-key/out");
     char[100] flipped = 'a';
     flipped[50] = 'z';
     assert(!published.value.writeFileAtomic("f", flipped[]).hasError);
@@ -2840,7 +2896,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     // With the sample at one, the lookup rehashes every hit and finds it.
     publishOne("d", 'd');
     store.releaseLeases();
-    auto dOut = build.value.walk("v2/results/d-key/out");
+    auto dOut = build.value.walk(layoutDir ~ "/results/d-key/out");
     flipped[] = 'd';
     flipped[7] = 'x';
     assert(!dOut.value.writeFileAtomic("f", flipped[]).hasError);
@@ -3006,10 +3062,23 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     assert(readAll(top.value, resolvedPath(top.value, "b/l"), text_) && text_ == "x");
 }
 
+// A time in ns since the epoch, in UTC to the second.
+private string usedAt(long ns) @safe
+{
+    import std.datetime.systime : SysTime, unixTimeToStdTime;
+    import std.datetime.timezone : UTC;
+
+    return SysTime(unixTimeToStdTime(ns / 1_000_000_000), UTC()).toISOExtString;
+}
+
 /**
 BGS7's operations on the store beneath the cache directory `cache`, as
-`ci cache store` exposes them, reporting to `writer`: `size`, `list`, `gc`,
-`verify`, `evict` (to the default bound, or `evict=<bytes>`), and
+`ci cache` exposes them, reporting to `writer`: `size`, `stats` (`size`
+and each layout directory, its bytes and last use), `list`, `gc`, `verify`,
+`evict` (to the default bound, or `evict=<bytes>`), `prune-layouts` (the
+older layouts idle for BGS10's week, or `prune-layouts=<seconds>`, never
+one used within the hour; `prune-layouts-force=<seconds>` drops that hour,
+so 0 takes every one no live process holds), and
 `remove-key=`, `remove-task=`, `remove-package=` or `remove-toolchain=` a
 value. A removal waits for no lease another live process holds; it leaves
 that result and names it. Returns the command's exit status: 0, 1 when
@@ -3019,6 +3088,7 @@ for an unknown operation or a store that cannot be opened.
 int storeOperation(W)(string cache, string op, ref W writer)
 {
     import std.conv : to;
+    import sparkles.build_graph.store : layouts;
     import std.range.primitives : put;
     import std.string : indexOf;
     import sparkles.base.vfs.handles : ambientAuthority, openRoot;
@@ -3040,36 +3110,66 @@ int storeOperation(W)(string cache, string op, ref W writer)
     }
     auto build = top.value.walkAll("build");
     Store!(typeof(build.value)) store;
-    if (build.hasError || !Store!(typeof(build.value)).open(build.value, leaseHolder(), store))
+    const self = leaseHolder();
+    if (build.hasError || !Store!(typeof(build.value)).open(build.value, self, store))
     {
         line("cannot open the store at " ~ cache);
         return 2;
     }
+    store.holderAlive = &holderRuns;
+    scope (exit)
+        store.close();
     const eq = op.indexOf('=');
     const name = eq >= 0 ? op[0 .. eq] : op;
     const value = eq >= 0 ? op[eq + 1 .. $] : null;
     bool alive(string holder) => holderRuns(holder);
     switch (name)
     {
-        case "size":
+        case "size", "stats":
             ulong bytes;
             const entries = store.entries;
             foreach (ref e; entries)
                 bytes += e.bytes;
             line(text(entries.length, " results, ", bytes, " bytes; records ", store.recordBytes, " bytes"));
+            // BGS10: every layout, this one among them; `size` stays cheap.
+            // Its own holder file aside: whether another process uses each.
+            bool others(string h) => h != self && holderRuns(h);
+            if (name == "stats")
+                foreach (ref l; layouts(build.value, &others, sizes: true))
+                    line(text("layout ", l.name, ": ", l.bytes, " bytes, last used ",
+                        l.lastUsedNs ? usedAt(l.lastUsedNs) : "unknown",
+                        l.version_ == layoutVersion ? ", this one's" : "", l.live ? ", in use" : ""));
             return 0;
         case "list":
             foreach (ref e; store.entries)
                 line(text(e.key, " ", e.bytes, " ", e.recency, " ", e.task));
             return 0;
         case "gc":
-        {
-            import sparkles.build_graph.store : collectOlderLayouts;
-
             line(text(store.collectGarbage(&alive), " entries collected"));
-            // BGS10: an older layout's directory, once no live lease is in it.
-            foreach (old; collectOlderLayouts(build.value, &alive))
+            return 0;
+        case "prune-layouts", "prune-layouts-force":
+        {
+            import sparkles.build_graph.store : collectOlderLayouts, defaultLayoutIdleNs;
+
+            long idleNs = defaultLayoutIdleNs;
+            if (value.length)
+            {
+                ulong seconds;
+                try
+                    seconds = value.to!ulong;
+                catch (Exception)
+                {
+                    line(name ~ " takes an age in seconds: " ~ value);
+                    return 2;
+                }
+                // An age past what a long holds in ns keeps every layout.
+                idleNs = seconds > long.max / 1_000_000_000 ? long.max : cast(long) seconds * 1_000_000_000;
+            }
+            const removed = collectOlderLayouts(build.value, &alive, layoutVersion, idleNs,
+                name == "prune-layouts-force");
+            foreach (old; removed)
                 line("removed the older layout " ~ old);
+            line(text(removed.length, " older layouts removed"));
             return 0;
         }
         case "verify":

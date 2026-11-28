@@ -86,6 +86,8 @@ else.
 and the temporary directory's, and stops admitting work under a reserve of the
 smaller of 5 GiB and 10 % of the file system (it evicts the store first when
 the store is there), and cancels the run under half of it. When a run stops for
-that, `ci cache gc` empties the store's `trash/`, collects older layouts and
-evicts its results down to 20 GiB (`--bound` sets another), freeing their
-bytes in the same command; `nix-collect-garbage -d` frees the Nix store.
+that, `ci cache gc` empties the store's `trash/`, collects older layouts
+unused for a week and evicts its results down to 20 GiB (`--bound` sets
+another), freeing their bytes in the same command; `ci cache prune-layouts
+--older-than 0` removes every older layout no running process uses, and
+`ci cache stats` shows what each holds; `nix-collect-garbage -d` frees the Nix store.
