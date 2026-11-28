@@ -1,0 +1,219 @@
+Using saved setting for 'extra-substituters = https://sparkles.cachix.org https://dlang-community.cachix.org https://cache.sparkles.petar-kirov.dev' from ~/.local/share/nix/trusted-settings.json.
+Using saved setting for 'extra-trusted-public-keys = sparkles.cachix.org-1:CPQ+GG8UKQCNUyvCrgZj8p7P+7cYqpjmGAmUPlLwbZc= dlang-community.cachix.org-1:eAX1RqX4PjTDPCAp/TvcZP+DYBco2nJBackkAJ2BsDQ= cache.sparkles.petar-kirov.dev-1:pyBtPO/Mcyi5aJExiz7yfqnj9GLd65djkPwENpLFY00=' from ~/.local/share/nix/trusted-settings.json.
+WARNING: git-hooks.nix: .git not found; skipping installation.
+             Generating test runner configuration 'ui-q9-geometry-test-unittest' for 'unittest' (library).
+    Starting Performing "unittest" build using ldc2 for x86_64.
+  Up-to-date sparkles:metadata ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:reflection ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-attributes ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:base ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:profiling-counters ~main: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-harness ~main: target for configuration [library] is up to date.
+    Building ui-q9-geometry ~master: building configuration [ui-q9-geometry-test-unittest]
+     Linking ui-q9-geometry-test-unittest
+    Finished To force a rebuild of up-to-date targets, run again with --force
+     Running build/ui-q9-geometry-test-unittest -i review
+ ✗ review_geometry_oracles review.geometry.emptyListWithStaleSelection
+    core.exception.ArrayIndexError thrown from src/q9_a.d:415: index [0] is out of bounds for array of length 0
+    413 │     const anchor = findKey(rows, s.anchorKey, s.anchorIdx);
+    414 │     const want = selected && hashOf(selected) != s.revealed ? findKey(rows, hashOf(selected), anchor) : -1;
+  > 415 │     const reveal = want >= 0 && hashOf(rows[want].key) == hashOf(selected) ? want : -1;
+    416 │     const cap = surfaceH / minRowH + 1;
+    417 │     int first = anchor;
+    --- stack trace ---
+    src/q9_a.d:415 [0x55555568dad2]
+    src/review_geometry_oracles.d:25 [0x55555568d8ca]
+    src/uicore.d:985 [0x5555556548d5]
+    src/uicore.d:1094 [0x555555660e0d]
+    src/uicore.d:2135 [0x55555564d6a1]
+    src/review_geometry_oracles.d:24 [0x55555568d869]
+    src/review_geometry_oracles.d:12 [0x55555568d587]
+    src/uicore.d:985 [0x5555556548d5]
+    src/uicore.d:935 [0x55555565f3b3]
+    src/review_geometry_oracles.d:12 [0x55555568d534]
+    src/review_geometry_oracles.d:24 [0x5555556404d6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x555555728796]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x55555576d96e]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555576d81c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557281cf]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555578189c]
+ ✗ review_geometry_oracles review.geometry.anchorOffsetAfterWidthChange
+    core.exception.AssertError thrown from src/review_geometry_oracles.d:47: resize to 100: expected visible rows, got 0
+    45 │         foreach (k; ui.kidsOf(n)[0 .. $ - 1])
+    46 │             visible += ui.shown(Node(k));
+  > 47 │         assert(visible > 0, format("resize to %s: expected visible rows, got %s", w, visible));
+    48 │     }
+    49 │ }
+    --- stack trace ---
+    src/review_geometry_oracles.d:47 [0x555555640e87]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x555555728796]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x55555576d96e]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555576d81c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557281cf]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555578189c]
+ ✗ review_geometry_oracles review.geometry.flipPointerMatchesVisibleButton
+    core.exception.AssertError thrown from src/review_geometry_oracles.d:67: at 1000 ms, painted at x=0 but x=0 has no press target
+    65 │             paintedAtOrigin |= op.kind == OpKind.rect && op.x == 0 && op.y == 0 && op.w == 4;
+    66 │         assert(paintedAtOrigin);
+  > 67 │         assert(ui.pressTarget(0, 0).isSet, format("at %s ms, painted at x=0 but x=0 has no press target", now));
+    68 │         x = 20;
+    69 │     }
+    --- stack trace ---
+    src/review_geometry_oracles.d:67 [0x55555564169a]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x555555728796]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x55555576d96e]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555576d81c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557281cf]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555578189c]
+ ✗ review_geometry_oracles review.geometry.hiddenFocusCannotDispatch
+    core.exception.AssertError thrown from src/review_geometry_oracles.d:90: focused button at width 5: delivered=true
+    88 │         bool delivered;
+    89 │         ui.dispatch!Q9Msg(focused, (Q9Msg msg) { delivered = true; });
+  > 90 │         assert(delivered == (w == 30), format("focused button at width %s: delivered=%s", w, delivered));
+    91 │     }
+    92 │ }
+    --- stack trace ---
+    src/review_geometry_oracles.d:90 [0x555555641f17]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x555555728796]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x55555576d96e]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555576d81c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557281cf]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555578189c]
+ ✗ review_geometry_oracles review.geometry.clippedAnchorCannotActivateOverlay
+    core.exception.AssertError thrown from src/review_geometry_oracles.d:105: an overlay attached to a fully clipped trigger answered outside the scrollport
+    103 │                 u.box(layout: Lay(w: Sizing.fixed(6), h: Sizing.fixed(1)), floating: Floating(active: true, overlay: true),
+    104 │                     bg: Slot.surface, onPress: u.on(Q9Msg(PressItem(5))))))));
+  > 105 │     assert(!ui.pressTarget(0, 3).isSet, "an overlay attached to a fully clipped trigger answered outside the scrollport");
+    106 │ }
+    107 │
+    --- stack trace ---
+    src/review_geometry_oracles.d:105 [0x55555564258a]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x555555728796]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x55555576d96e]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555576d81c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557281cf]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555578189c]
+ ✗ review_geometry_oracles review.geometry.duplicateKeysCannotShareState
+    core.exception.AssertError thrown from src/review_geometry_oracles.d:116: two sibling keys alias the element store
+    114 │     frame(ui, list, 20, 10, (ref Ui u) => u.box(children: repeated[].toUi(u).mapKeyed!(k => k, k => u.box())));
+    115 │     const children = ui.kidsOf(Node(0));
+  > 116 │     assert((*ui)[Node(children[0])].id != (*ui)[Node(children[1])].id, "two sibling keys alias the element store");
+    117 │ }
+    --- stack trace ---
+    src/review_geometry_oracles.d:116 [0x555555642c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x555555728796]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x55555576d96e]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555576d81c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557281cf]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555578189c]
+
+Summary: 0 passed, 6 failed in 50ms
+
+Failed tests (6):
+ ✗ review_geometry_oracles review.geometry.duplicateKeysCannotShareState
+    core.exception.AssertError thrown from src/review_geometry_oracles.d:116: two sibling keys alias the element store
+    114 │     frame(ui, list, 20, 10, (ref Ui u) => u.box(children: repeated[].toUi(u).mapKeyed!(k => k, k => u.box())));
+    115 │     const children = ui.kidsOf(Node(0));
+  > 116 │     assert((*ui)[Node(children[0])].id != (*ui)[Node(children[1])].id, "two sibling keys alias the element store");
+    117 │ }
+    --- stack trace ---
+    src/review_geometry_oracles.d:116 [0x555555642c6c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x555555728796]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x55555576d96e]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555576d81c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557281cf]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555578189c]
+
+ ✗ review_geometry_oracles review.geometry.emptyListWithStaleSelection
+    core.exception.ArrayIndexError thrown from src/q9_a.d:415: index [0] is out of bounds for array of length 0
+    413 │     const anchor = findKey(rows, s.anchorKey, s.anchorIdx);
+    414 │     const want = selected && hashOf(selected) != s.revealed ? findKey(rows, hashOf(selected), anchor) : -1;
+  > 415 │     const reveal = want >= 0 && hashOf(rows[want].key) == hashOf(selected) ? want : -1;
+    416 │     const cap = surfaceH / minRowH + 1;
+    417 │     int first = anchor;
+    --- stack trace ---
+    src/q9_a.d:415 [0x55555568dad2]
+    src/review_geometry_oracles.d:25 [0x55555568d8ca]
+    src/uicore.d:985 [0x5555556548d5]
+    src/uicore.d:1094 [0x555555660e0d]
+    src/uicore.d:2135 [0x55555564d6a1]
+    src/review_geometry_oracles.d:24 [0x55555568d869]
+    src/review_geometry_oracles.d:12 [0x55555568d587]
+    src/uicore.d:985 [0x5555556548d5]
+    src/uicore.d:935 [0x55555565f3b3]
+    src/review_geometry_oracles.d:12 [0x55555568d534]
+    src/review_geometry_oracles.d:24 [0x5555556404d6]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x555555728796]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x55555576d96e]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555576d81c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557281cf]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555578189c]
+
+ ✗ review_geometry_oracles review.geometry.anchorOffsetAfterWidthChange
+    core.exception.AssertError thrown from src/review_geometry_oracles.d:47: resize to 100: expected visible rows, got 0
+    45 │         foreach (k; ui.kidsOf(n)[0 .. $ - 1])
+    46 │             visible += ui.shown(Node(k));
+  > 47 │         assert(visible > 0, format("resize to %s: expected visible rows, got %s", w, visible));
+    48 │     }
+    49 │ }
+    --- stack trace ---
+    src/review_geometry_oracles.d:47 [0x555555640e87]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x555555728796]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x55555576d96e]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555576d81c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557281cf]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555578189c]
+
+ ✗ review_geometry_oracles review.geometry.flipPointerMatchesVisibleButton
+    core.exception.AssertError thrown from src/review_geometry_oracles.d:67: at 1000 ms, painted at x=0 but x=0 has no press target
+    65 │             paintedAtOrigin |= op.kind == OpKind.rect && op.x == 0 && op.y == 0 && op.w == 4;
+    66 │         assert(paintedAtOrigin);
+  > 67 │         assert(ui.pressTarget(0, 0).isSet, format("at %s ms, painted at x=0 but x=0 has no press target", now));
+    68 │         x = 20;
+    69 │     }
+    --- stack trace ---
+    src/review_geometry_oracles.d:67 [0x55555564169a]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x555555728796]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x55555576d96e]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555576d81c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557281cf]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555578189c]
+
+ ✗ review_geometry_oracles review.geometry.hiddenFocusCannotDispatch
+    core.exception.AssertError thrown from src/review_geometry_oracles.d:90: focused button at width 5: delivered=true
+    88 │         bool delivered;
+    89 │         ui.dispatch!Q9Msg(focused, (Q9Msg msg) { delivered = true; });
+  > 90 │         assert(delivered == (w == 30), format("focused button at width %s: delivered=%s", w, delivered));
+    91 │     }
+    92 │ }
+    --- stack trace ---
+    src/review_geometry_oracles.d:90 [0x555555641f17]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x555555728796]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x55555576d96e]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555576d81c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557281cf]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555578189c]
+
+ ✗ review_geometry_oracles review.geometry.clippedAnchorCannotActivateOverlay
+    core.exception.AssertError thrown from src/review_geometry_oracles.d:105: an overlay attached to a fully clipped trigger answered outside the scrollport
+    103 │                 u.box(layout: Lay(w: Sizing.fixed(6), h: Sizing.fixed(1)), floating: Floating(active: true, overlay: true),
+    104 │                     bg: Slot.surface, onPress: u.on(Q9Msg(PressItem(5))))))));
+  > 105 │     assert(!ui.pressTarget(0, 3).isSet, "an overlay attached to a fully clipped trigger answered outside the scrollport");
+    106 │ }
+    107 │
+    --- stack trace ---
+    src/review_geometry_oracles.d:105 [0x55555564258a]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x555555728796]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:405 [0x55555576d96e]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/stack_budget.d:79 [0x55555576d81c]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/execution.d:30 [0x5555557281cf]
+    ../../repos/mine/sparkles/libs/test-harness/src/sparkles/test_runner/workers.d:56 [0x55555578189c]
+
+To rerun:
+  dub test :ui-q9-geometry -- -i "review.geometry.duplicateKeysCannotShareState"
+  dub test :ui-q9-geometry -- -i "review.geometry.emptyListWithStaleSelection"
+  dub test :ui-q9-geometry -- -i "review.geometry.anchorOffsetAfterWidthChange"
+  dub test :ui-q9-geometry -- -i "review.geometry.flipPointerMatchesVisibleButton"
+  dub test :ui-q9-geometry -- -i "review.geometry.hiddenFocusCannotDispatch"
+  dub test :ui-q9-geometry -- -i "review.geometry.clippedAnchorCannotActivateOverlay"
+Error Program exited with code 1
