@@ -35,7 +35,7 @@ one on every run.
 This package models every unit of work as a task node in a directed acyclic
 graph whose edges carry conditions. A single executor fiber owns all graph
 state: it admits ready tasks by their longest chain to the end of the graph
-against a weighted capacity and a memory budget, resolves edges as prerequisites finish, and publishes typed events.
+against a weighted capacity, a thread budget and a memory budget, resolves edges as prerequisites finish, and publishes typed events.
 Task actions run on any scheduler worker and report back over bounded
 cross-worker channels. Because decisions are made by one owner, and outcomes and the
 primary failure are decided by presentation order, neither depends on
@@ -288,14 +288,16 @@ struct ResourceClaim
     ulong memoryBytes; // the predicted peak: the second dimension under a memory budget (TDM18)
     string[] exclusiveKeys;
     Duration predictedDuration; // what the node's chain is measured in (TDM8)
+    uint threads;               // the threads it runs, which may exceed its tokens (TDM10)
 }
 ```
 
 **TDM7: Weighted admission.** The executor **must** own `--jobs N` weighted tokens.
 A node starts only when all its exclusive keys are free, no node whose file
 claims conflict with its own is running (TDM15), `jobsWeight` tokens are
-available, and, under a memory budget, its `memoryBytes` fit (TDM18). A claim
-larger than total capacity, or than the budget, is clamped to it, so it runs
+available, under a memory budget its `memoryBytes` fit (TDM18), and under a
+thread budget its threads fit (TDM10). A claim larger than total capacity, or
+than either budget, is clamped to it, so it runs
 alone rather than deadlocking. A node whose fiber cannot be spawned
 fails at once as `Failed(spawnFailed)`, releasing what it claimed (T12).
 
@@ -305,7 +307,7 @@ the graph, its own included, longest first, then in presentation order. The
 chain follows every edge but a fallback's (`onFailure`), which a run that goes
 well never takes. A node with no prediction (`predictedDuration`) counts as
 one second, so a graph without predictions is ordered by depth. A node that
-does not fit the tokens or the memory left **must not** hold back a later node
+does not fit the tokens, the threads or the memory left **must not** hold back a later node
 that fits: that one starts past it (backfilling). A node is aged once the
 starvation bound, 30 seconds unless the run sets another, has passed since a
 later node first started past it. Each admission pass considers the aged nodes
@@ -316,7 +318,7 @@ is predicted to end before the reserved one could start, were the running nodes 
 without a prediction counting a second); after it, no other node starts while
 it does not fit. So a heavy node waits at most twice the bound and then until
 enough running nodes end, however many light ones keep arriving. The longest chain is a
-heuristic under the tokens and the memory, not an optimum. A node that
+heuristic under the tokens, the threads and the memory, not an optimum. A node that
 waits only for an exclusive key or a conflicting writer holds back nothing
 ([decision T17](./decisions.md#t17-admission-by-the-longest-chain-with-bounded-backfilling)).
 
@@ -336,8 +338,14 @@ waits only for an exclusive key or a conflicting writer holds back nothing
 available memory, load and swap. Tokens count parallelism only: memory is
 admitted by its own dimension (TDM18), never by a unit per GiB. Explicit `--jobs` sets capacity exactly. Work that
 starts its own threads, such as the test runner's `-t N` or a linker, takes its
-thread count from its claim, so task-level parallelism does not multiply into
-unbounded threads. A single LDC compile is single-threaded and needs no cap.
+thread count from its claim, or, when it uses its threads in bursts, states
+more threads than tokens (`ResourceClaim.threads`): its tokens are what it
+uses on average. Under a thread budget the running nodes' admitted threads,
+each node's `threads` or else its weight, clamped to the budget, **must** add
+up to at most the budget, so task-level parallelism does not multiply into
+unbounded threads; a node whose threads exceed the budget is charged the whole
+budget and so runs alone, and with nothing running the first ready node starts
+whatever its threads. A single LDC compile is single-threaded and needs no cap.
 
 **TDM18: Admission by memory.** When the run has a memory budget, a node
 **must** start only when its `memoryBytes` fits beside what the running nodes
@@ -441,6 +449,7 @@ alias TaskEvent = SumType!(
     TaskStale,
     TaskReused,
     TaskNotice,
+    AdmissionState, // TDO10
 );
 ```
 
@@ -685,6 +694,19 @@ and a live view, when there is one, sees each event after it and ends after
 it (`TranscriptAndView`). A command that draws its own transcript still owes
 what TDO7 asks of child output on a CI service: masked values, fenced lines.
 
+**TDO10: The admission trace.** The executor **must** emit an
+`AdmissionState` event after every admission pass whose state differs from
+the last one it emitted: the ready and running counts, how many nodes the pass
+started, what the running nodes hold of the tokens, the threads and the
+memory against the capacity and the budgets, the first ready node in
+admission order that did not start and why (`WaitReason`: tokens, threads,
+memory, a claim above the budget, a key or a conflicting writer, the gate),
+and the reserved node (TDM8), which is that first node while it waits; a
+pass that starts nothing reports only a change of state. With `TaskReady`,
+`TaskStarted` and `TaskFinished`, these events trace every decision; a
+reporter may consume them, and `TracingReporter` writes them one JSON object
+a line, naming tasks by id, beside another reporter's work.
+
 ### 7.3 Non-TTY default
 
 **TDO3: Deterministic blocks.** Non-TTY output **must** contain no cursor
@@ -811,18 +833,19 @@ planning error exits nonzero. A valid dry run exits zero and emits no
 
 ## 9. Module layout
 
-| Module                                          | Responsibility                                                                                    |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `sparkles.build_primitives.task.action`         | The closed action vocabulary and its redacted summary. A leaf.                                    |
-| `sparkles.build_primitives.task.model`          | Task ids, presentation keys, claims, nodes, edges, outcomes and events.                           |
-| `sparkles.build_primitives.task.graph`          | The graph builder, validation, stable topological order, edge resolution and the dry-run plan.    |
-| `sparkles.build_primitives.task.executor`       | Weighted admission, edge resolution, Event Horizon scopes and cancellation. No command knowledge. |
-| `sparkles.build_primitives.task.output`         | The bounded per-task output spool.                                                                |
-| `sparkles.build_primitives.task.process`        | The Event Horizon subprocess adapter.                                                             |
-| `sparkles.build_primitives.task.reporter`       | The reporter interface, the event consumer and ordered block buffering.                           |
-| `sparkles.build_primitives.task.reporter_plain` | The deterministic non-TTY and interlaced reporter.                                                |
-| `sparkles.build_primitives.task.testing`        | The fake action driver for executor and reporter tests.                                           |
-| `sparkles.build_primitives.workspace.*`         | Package discovery and focused selection (§2).                                                     |
+| Module                                           | Responsibility                                                                                    |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `sparkles.build_primitives.task.action`          | The closed action vocabulary and its redacted summary. A leaf.                                    |
+| `sparkles.build_primitives.task.model`           | Task ids, presentation keys, claims, nodes, edges, outcomes and events.                           |
+| `sparkles.build_primitives.task.graph`           | The graph builder, validation, stable topological order, edge resolution and the dry-run plan.    |
+| `sparkles.build_primitives.task.executor`        | Weighted admission, edge resolution, Event Horizon scopes and cancellation. No command knowledge. |
+| `sparkles.build_primitives.task.admission_trace` | The admission trace (TDO10): a reporter writing admission decisions as JSON lines.                |
+| `sparkles.build_primitives.task.output`          | The bounded per-task output spool.                                                                |
+| `sparkles.build_primitives.task.process`         | The Event Horizon subprocess adapter.                                                             |
+| `sparkles.build_primitives.task.reporter`        | The reporter interface, the event consumer and ordered block buffering.                           |
+| `sparkles.build_primitives.task.reporter_plain`  | The deterministic non-TTY and interlaced reporter.                                                |
+| `sparkles.build_primitives.task.testing`         | The fake action driver for executor and reporter tests.                                           |
+| `sparkles.build_primitives.workspace.*`          | Package discovery and focused selection (§2).                                                     |
 
 The CI-provider module is its own leaf package, `sparkles:ci-provider` (see
 [decisions.md](./decisions.md#t8-the-ci-provider-module-is-a-leaf-package)).

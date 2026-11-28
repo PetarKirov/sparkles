@@ -1417,6 +1417,11 @@ void writePlan(Writer)(ref Writer w, const ref TaskGraph graph, uint capacity)
         writeEnumMemberName!AnyFormat(w, n.kind);
         put(w, " weight=");
         writeValue(w, n.resources.jobsWeight);
+        if (n.resources.threads && n.resources.threads != n.resources.jobsWeight)
+        {
+            put(w, " threads=");
+            writeValue(w, n.resources.threads);
+        }
         if (n.resources.memoryBytes)
         {
             put(w, " memory=");

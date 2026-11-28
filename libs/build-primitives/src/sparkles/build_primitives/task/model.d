@@ -229,11 +229,23 @@ struct ResourceClaim
     /// the graph is measured in when admission orders the ready nodes
     /// (TDM8). Zero predicts nothing, and the node counts as one second.
     Duration predictedDuration;
+    /// The threads the node runs, which may exceed the tokens it claims: a
+    /// test leg's workers use their threads in bursts (TDM10). Zero runs as
+    /// many as its weight. What a run's thread budget bounds.
+    uint threads;
 
     /// The weight actually taken from `capacity` tokens: a claim larger than
     /// the capacity is clamped, so it runs alone rather than deadlocking.
     uint admittedWeight(uint capacity) const @safe pure nothrow @nogc
         => jobsWeight < capacity ? jobsWeight : capacity;
+
+    /// The threads taken from a thread `budget`: `threads`, else the weight,
+    /// clamped to the budget so a claim above it runs alone.
+    uint admittedThreads(uint budget) const @safe pure nothrow @nogc
+    {
+        const t = threads ? threads : jobsWeight;
+        return t < budget ? t : budget;
+    }
 }
 
 /**
@@ -679,6 +691,42 @@ struct TaskNotice
     TaskIndex task; ///
 }
 
+/// Why a ready task did not start in an admission pass (TDM8).
+@WireCase(CaseStyle.kebabCase)
+enum WaitReason : ubyte
+{
+    none,        /// it started, or no task waits
+    tokens,      /// its weight does not fit the tokens left
+    threads,     /// its threads do not fit the thread budget left
+    memory,      /// its memory does not fit the budget left (TDM18)
+    alone,       /// a claim above the memory budget runs, or it is one
+    key,         /// an exclusive key it needs is held, or a writer conflicts
+    gate,        /// the admission gate holds (TDM19)
+}
+
+/**
+What an admission pass saw (TDM8): the ready tasks, what the running ones
+hold of each dimension, and the first ready task in admission order that did
+not start, with why. The executor emits one after every pass that starts a
+task, and after any other pass whose state differs from the last; with
+`TaskStarted` and `TaskFinished` it traces every decision.
+*/
+struct AdmissionState
+{
+    uint ready;          /// ready tasks after the pass
+    uint running;        ///
+    uint started;        /// tasks the pass started
+    uint tokensUsed;     ///
+    uint capacity;       ///
+    uint threadsUsed;    ///
+    uint threadBudget;   /// zero: no thread budget
+    ulong memoryUsed;    ///
+    ulong memoryBudget;  /// zero: no memory budget
+    TaskIndex head;      /// the first ready task that did not start; invalid: none
+    WaitReason headWaits; ///
+    TaskIndex reserved;  /// the reserved task (TDM8); invalid: none
+}
+
 /// A resource-usage observation of a running task.
 struct TaskUsage
 {
@@ -721,7 +769,8 @@ struct RunFinished
 
 /// What happened ([SPEC TDM12, TDM13]).
 alias TaskEventPayload = SumType!(GraphPlanned, TaskReady, TaskStarted, TaskOutput,
-    TaskUsage, TaskFinished, CancellationRequested, RunFinished, TaskFresh, TaskStale, TaskReused, TaskNotice);
+    TaskUsage, TaskFinished, CancellationRequested, RunFinished, TaskFresh, TaskStale, TaskReused, TaskNotice,
+    AdmissionState);
 
 /**
 An event: a run-local sequence number and monotonic timestamp around its

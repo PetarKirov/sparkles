@@ -174,6 +174,9 @@ struct ExecutorOptions
     /// predicted to end before it could start beside it; past twice this,
     /// none.
     Duration starvationBound = 30.seconds;
+    /// TDM10: what the running nodes' threads (`ResourceClaim.threads`, else
+    /// their weight) may add up to; zero turns the dimension off.
+    uint threadBudget;
 }
 
 /// What a run produced.
@@ -450,6 +453,7 @@ private:
     uint[] conflictHeld;   // per task: how many running tasks conflict with it
     bool[] ran;            // per task: its action ran (it was not fresh)
     uint free;
+    uint threadsInUse; // TDM10: the running nodes' threads, under a thread budget
     // TDM18: what the running nodes hold of the budget, each the larger of
     // its prediction and the resident set it last reported, clamped to it.
     ulong memoryInUse;
@@ -639,16 +643,20 @@ private:
         // nothing starts beside one (TDM18).
         const alone = options.memoryBudget && claim.memoryBytes > options.memoryBudget;
         bool aloneLeft = aloneRunning;
-        ulong tokens = free, inUse = memoryInUse;
+        const threads = options.threadBudget ? claim.admittedThreads(options.threadBudget) : 0;
+        ulong tokens = free, inUse = memoryInUse, threadsUsed = threadsInUse;
         foreach (k, e; ends)
         {
             const ended = (*graph)[TaskIndex(e.task)].resources;
             tokens += ended.admittedWeight(options.capacity);
+            if (options.threadBudget)
+                threadsUsed -= ended.admittedThreads(options.threadBudget);
             inUse -= memoryHeld[e.task] < inUse ? memoryHeld[e.task] : inUse;
             if (options.memoryBudget && ended.memoryBytes > options.memoryBudget)
                 aloneLeft = false;
             const idle = k + 1 == ends.length;
-            if (idle || !alone && !aloneLeft && weight <= tokens && memoryFits(memory, inUse))
+            if (idle || !alone && !aloneLeft && weight <= tokens && memoryFits(memory, inUse)
+                && (!options.threadBudget || threadsUsed + threads <= options.threadBudget))
                 return e.at;
         }
         return now;
@@ -716,6 +724,12 @@ private:
     void admit(scope void delegate(TaskIndex) spawn)
     {
         gateAsked = false;
+        head = TaskIndex.init;
+        headWaits = WaitReason.none;
+        startedInPass = 0;
+        reservedTask = TaskIndex.init;
+        scope (exit)
+            reportAdmission();
         // TDM19: while nodes run the gate is asked each pass, ready node or
         // not, so a file system under its floor cancels a run whose ready
         // nodes all wait on tokens.
@@ -750,11 +764,18 @@ private:
                     continue;
                 const step = consider(i, spawn);
                 if (step == Step.stop || step == Step.waits && strict)
+                {
+                    noteHead(i);
+                    if (step == Step.waits)
+                        reservedTask = TaskIndex(i);
                     return;
+                }
                 if (step == Step.waits)
                 {
+                    noteHead(i);
                     reserving = true;
                     reserved = i;
+                    reservedTask = TaskIndex(i);
                     shadow = reservedStart(i, now);
                 }
             }
@@ -765,8 +786,8 @@ private:
                 continue;
             // A backfill ends before the reserved task could start, and never
             // takes a key or a file it needs.
-            if (reserving && (now + predictedCost((*graph)[TaskIndex(i)]) > shadow || contends(i, reserved)))
-                continue;
+            if (reserving && (i == reserved || now + predictedCost((*graph)[TaskIndex(i)]) > shadow || contends(i, reserved)))
+                continue; // the reserved task is the head; `reserved` names it
             final switch (consider(i, spawn))
             {
                 case Step.started:
@@ -780,20 +801,58 @@ private:
                     passedOver.length = 0;
                     break;
                 case Step.waits:
+                    noteHead(i);
                     passedOver ~= i;
                     break;
                 case Step.next:
+                    if (state[i] == TaskState.ready)
+                        noteHead(i);
                     break;
                 case Step.stop:
+                    noteHead(i);
                     return;
             }
         }
     }
 
+    // TDM8: the admission trace. What the pass left waiting first, and why.
+    TaskIndex head, reservedTask;
+    WaitReason headWaits, lastWait;
+    uint startedInPass;
+    AdmissionState lastReported;
+    bool reportedOnce;
+
+    void noteHead(uint i)
+    {
+        if (!head.valid)
+        {
+            head = TaskIndex(i);
+            headWaits = lastWait;
+        }
+    }
+
+    // Emits the pass's `AdmissionState` when it differs from the last one.
+    void reportAdmission()
+    {
+        uint ready;
+        foreach (s; state)
+            ready += s == TaskState.ready;
+        const s = AdmissionState(ready, cast(uint) running, startedInPass, options.capacity - free, options.capacity,
+            threadsInUse, options.threadBudget, memoryInUse, options.memoryBudget, head, headWaits, reservedTask);
+        // A pass that started nothing reports a change of state only.
+        AdmissionState unchanged = s;
+        unchanged.started = lastReported.started;
+        if (reportedOnce && !startedInPass && unchanged == lastReported)
+            return;
+        lastReported = s;
+        reportedOnce = true;
+        emit(TaskEventPayload(s));
+    }
+
     enum Step : ubyte
     {
         started, /// it started
-        waits,   /// it does not fit the tokens or the memory left
+        waits,   /// it does not fit the tokens, the threads or the memory left
         next,    /// it was decided, or waits for a key or a conflict
         stop,    /// the gate stops this pass
     }
@@ -832,9 +891,15 @@ private:
             return Step.next;
         }
         if (keyBusy(t))
+        {
+            lastWait = WaitReason.key;
             return Step.next;
+        }
         const claim = (*graph)[t].resources;
         const weight = claim.admittedWeight(options.capacity);
+        // TDM10: a node's threads may exceed its tokens; the threads of the
+        // running nodes stay within the run's thread budget.
+        const threads = options.threadBudget ? claim.admittedThreads(options.threadBudget) : 0;
         // TDM18: with nothing running, the first ready node starts, so a
         // prediction above the budget runs alone and never stalls the run;
         // while it runs, nothing else starts, a zero claim included.
@@ -842,8 +907,16 @@ private:
         const alone = options.memoryBudget && claim.memoryBytes > options.memoryBudget;
         // A budget the running nodes' resident sets overdraw fits nothing, a
         // zero claim included.
-        if (weight > free || running > 0 && (!memoryFits(memory, memoryInUse) || alone || aloneRunning))
+        lastWait = weight > free ? WaitReason.tokens
+            : running == 0 ? WaitReason.none
+            : alone || aloneRunning ? WaitReason.alone
+            : !memoryFits(memory, memoryInUse) ? WaitReason.memory
+            : options.threadBudget && (threadsInUse > options.threadBudget || threads > options.threadBudget - threadsInUse)
+                ? WaitReason.threads
+            : WaitReason.none;
+        if (lastWait != WaitReason.none)
             return Step.waits;
+        lastWait = WaitReason.gate; // until the gate lets it start
         if (options.gate !is null && !cancelling)
         {
             if (!gateAsked)
@@ -898,6 +971,9 @@ private:
             }
         }
         free -= weight;
+        threadsInUse += threads;
+        ++startedInPass;
+        lastWait = WaitReason.none;
         memoryHeld[i] = memory;
         memoryInUse += memory;
         aloneRunning |= alone;
@@ -1025,6 +1101,8 @@ private:
                 outcome = TaskOutcome(Failed(FailureReason.contract));
             const claim = (*graph)[c.task].resources;
             free += claim.admittedWeight(options.capacity);
+            if (options.threadBudget)
+                threadsInUse -= claim.admittedThreads(options.threadBudget);
             memoryInUse -= memoryHeld[i];
             memoryHeld[i] = 0;
             if (options.memoryBudget && claim.memoryBytes > options.memoryBudget)
@@ -1334,6 +1412,49 @@ unittest
     scripts["a"] = Script(10.msecs);
     auto predicted = runFake(g, scripts, ExecutorOptions(capacity: 8, memoryBudget: 10));
     assert(predicted.startedAt["b"] - MonoTime.zero == 1.msecs);
+}
+
+/// TDM10: a node's threads may exceed its tokens; the running nodes' threads
+/// stay within the thread budget, and a trace names what waits, and why.
+@("build_primitives.task.executor.admission.threadBudget")
+@system
+unittest
+{
+    // Capacity 8, threads 16: three legs of 2 tokens and 6 threads each. Two
+    // fit the threads at once; the third waits for one to end, though four
+    // tokens are free.
+    auto nodes = [tnode("a", 2), tnode("b", 2), tnode("c", 2)];
+    foreach (ref n; nodes)
+        n.resources.threads = 6;
+    const g = graphOf(nodes, null);
+    auto scripts = ["a": Script(10.msecs), "b": Script(10.msecs), "c": Script(10.msecs)];
+    auto run = runFake(g, scripts, ExecutorOptions(capacity: 8, threadBudget: 16));
+    assert(run.startedAt["b"] - MonoTime.zero == 0.msecs);
+    assert(run.startedAt["c"] - MonoTime.zero == 10.msecs, "c waits for the threads");
+    bool sawThreads;
+    foreach (ref e; run.events)
+        e.payload.match!(
+            (AdmissionState s) {
+                if (s.headWaits == WaitReason.threads && g[s.head].id.text == "c")
+                {
+                    assert(s.threadsUsed == 12 && s.threadBudget == 16 && s.tokensUsed == 4 && s.capacity == 8);
+                    sawThreads = true;
+                }
+            },
+            (_) {});
+    assert(sawThreads, "the trace names the thread budget");
+    // Without a budget the threads bound nothing: the tokens admit all three.
+    auto unbounded = runFake(g, scripts, ExecutorOptions(capacity: 8));
+    assert(unbounded.startedAt["c"] - MonoTime.zero == 0.msecs);
+
+    // Threads above the budget are clamped to it: the node runs alone,
+    // never deadlocks.
+    auto wide = [tnode("w"), tnode("x")];
+    wide[0].resources.threads = 40;
+    const gw = graphOf(wide, null);
+    auto alone = runFake(gw, ["w": Script(10.msecs), "x": Script(1.msecs)], ExecutorOptions(capacity: 8, threadBudget: 16));
+    assert(alone.result.exitCode == 0);
+    assert(alone.startedAt["x"] >= alone.finishedAt["w"] || alone.startedAt["w"] >= alone.finishedAt["x"]);
 }
 
 /// TDM8: a package's test starts the moment its link lands, beside the
@@ -1972,7 +2093,7 @@ unittest
     const g = graphOf(nodes, null);
     auto run = runFake(g, scripts, ExecutorOptions(capacity: 20));
     assert(run.result.exitCode == 0);
-    assert(run.events.length == 1 + 20 * (1 + 1 + 6 + 1) + 1);
+    assert(run.events.length - countOf!((AdmissionState _) => true)(run.events) == 1 + 20 * (1 + 1 + 6 + 1) + 1);
     foreach (i, e; run.events)
     {
         assert(e.sequence == i, "events arrive in sequence order");
