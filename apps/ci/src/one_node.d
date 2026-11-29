@@ -14,12 +14,44 @@ import sparkles.core_cli.args : failRun, ranOk, RunExpected;
 /**
 Runs `body` as the node `<kind>:<name>` of a one-node graph and returns its
 outcome: success when `body` succeeded, else a failure carrying its
-message and exit status.
+message and exit status. A `compact` run, a commit hook's (CIC2, §5.8),
+prints the executor's transcript only when it fails: a passing hook says
+nothing.
 */
-RunExpected!void runOneNode(string name, TaskKind kind, RunExpected!void delegate() body)
+RunExpected!void runOneNode(string name, TaskKind kind, RunExpected!void delegate() body, bool compact = false)
+{
+    import std.array : appender;
+    import std.stdio : stdout;
+
+    if (!compact)
+    {
+        auto writer = stdout.lockingTextWriter;
+        return runOneNodeInto(name, kind, body, writer);
+    }
+    auto transcript = appender!string;
+    auto result = runOneNodeInto(name, kind, body, transcript);
+    stdout.write(compactTranscript(transcript[], !result.hasError));
+    return result;
+}
+
+/// What a compact run prints of its `transcript`: nothing when it
+/// `passed`, all of it otherwise.
+string compactTranscript(string transcript, bool passed) @safe pure nothrow @nogc
+    => passed ? null : transcript;
+
+///
+@("one_node.compactTranscript.silentWhenPassing")
+@safe pure nothrow @nogc unittest
+{
+    assert(compactTranscript("check: succeeded\nexit: 0\n", true) is null);
+    assert(compactTranscript("check: failed\n", false) == "check: failed\n");
+}
+
+/// A one-node run whose plain transcript goes to `writer`.
+private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpected!void delegate() body,
+    ref W writer)
 {
     import std.conv : text;
-    import std.stdio : stdout;
     import sparkles.build_primitives.task.action : InProcessAction, TaskAction;
     import sparkles.build_primitives.task.executor : ExecutorOptions, runGraph, TaskContext;
     import sparkles.build_primitives.task.graph : TaskGraphBuilder;
@@ -68,8 +100,7 @@ RunExpected!void runOneNode(string name, TaskKind kind, RunExpected!void delegat
             : job.result.error.skipped ? TaskOutcome(Skipped(SkipReason.platform))
             : TaskOutcome(Failed(FailureReason.exitStatus, job.result.error.exitCode));
     });
-    auto writer = stdout.lockingTextWriter;
-    auto reporter = PlainReporter!(typeof(writer))(&writer, &graph,
+    auto reporter = PlainReporter!(W)(&writer, &graph,
         PlainOptions(timings: true, ci: CiLog.detect(&systemEnvironment)));
     auto sink = new EventChannel;
     MonotonicClock clock;

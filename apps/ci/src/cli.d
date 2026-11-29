@@ -998,7 +998,8 @@ struct CheckCommand
         @(Argument("message-file", optional: true, description: "The commit message file, or - for standard input."))
         string messageFile = "-";
 
-        RunExpected!void run() => runOneNode("check-commit-scope", TaskKind.scan, () => runCheckCommitScope(messageFile));
+        RunExpected!void run() => runOneNode("check-commit-scope", TaskKind.scan, () => runCheckCommitScope(messageFile),
+            compact: true);
     }
 
     @(Command("reference-links",

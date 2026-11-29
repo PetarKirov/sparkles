@@ -343,7 +343,25 @@ worktree per commit, an action a commit shares with the one before it
 waiting to reuse that one's result, each WebAssembly module planned for every
 host the toolchain table lists (build-graph E5), and any package planning
 refuses built by dub as tasks of the same run; `ci cache gc-r2` fans its
-requests out on threads. Open: the gate's fixtures.
+requests out on threads.
+
+The gate's fixtures run `ci stats` over canned GitHub responses
+(`ci_stats.fixtures.*`): a complete report has an empty `degradations[]`; one
+failed jobs page after complete runs remain is `partialPopulation`, naming
+the omitted run and counting only the complete ones, and exits zero, while
+no complete run fails; an empty comparison side fails and a split with both
+sides compares them; a 401 on the run list fails; jobs without runner labels
+and untimed steps degrade only their views, an untimed step never counted
+as zero. No progress line, error or JSON of theirs holds the token, which
+every request carries as its header, and a dry run of `ci github
+mirror-checks` writes nothing and keeps the token to its header
+(`check_mirror.mirrorChecks.dryRunWritesNothingAndKeepsTheToken`). `ci stats
+--json` prints the report with its `degradations[]`, and the human report
+warns of each. `ci check commit-scope` runs as a compact one-node graph, its
+transcript printed only when it fails (`one_node.compactTranscript`): a
+passing commit hook prints nothing. Open: `ci stats`' requests block the
+scheduler's thread of its one-node graph rather than running on the blocking
+pool.
 
 ## M12: `ci pipeline` and removal of the legacy path
 
