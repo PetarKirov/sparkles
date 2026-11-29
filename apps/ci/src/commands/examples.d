@@ -161,6 +161,7 @@ private RunExpected!void runExamplesForFiles(string[] mdFiles, ExampleAction act
     {
         string mdFile;
         Example[] examples;
+        string snapshot; /// the file as its examples were extracted from it
     }
 
     FileExamples[] gathered;
@@ -177,9 +178,10 @@ private RunExpected!void runExamplesForFiles(string[] mdFiles, ExampleAction act
         }
 
         Example[] examples;
+        string content;
         try
         {
-            const content = mdFile.readText;
+            content = mdFile.readText;
             examples = extractExamples(content);
             import comparison_examples : extractComparisons, validateMigrationComparisons,
                 migrationContractSources;
@@ -212,7 +214,7 @@ private RunExpected!void runExamplesForFiles(string[] mdFiles, ExampleAction act
             continue;
         }
 
-        gathered ~= FileExamples(mdFile, examples);
+        gathered ~= FileExamples(mdFile, examples, content);
     }
 
     if (gathered.length == 0)
@@ -283,7 +285,7 @@ private RunExpected!void runExamplesForFiles(string[] mdFiles, ExampleAction act
                 rc = runVerifyMode(g.examples, results, g.mdFile, failFast);
                 break;
             case ExampleAction.update:
-                rc = runUpdateMode(g.examples, results, g.mdFile, failFast);
+                rc = runUpdateMode(g.examples, results, g.mdFile, failFast, g.snapshot);
                 break;
         }
 
@@ -857,13 +859,22 @@ RunExpected!void runVerifyMode(Example[] examples, ExecutionResult[] results, st
 /// Update mode: rewrite the markdown file with actual output.
 /// Processes examples in reverse order so line indices remain valid.
 /// `results` holds the pre-computed execution result for each example.
-RunExpected!void runUpdateMode(Example[] examples, ExecutionResult[] results, string mdFile, bool failFast)
+/// `snapshot`, when given, is the file as `examples` were extracted from it: a
+/// file changed since is not written, since their positions no longer hold.
+RunExpected!void runUpdateMode(Example[] examples, ExecutionResult[] results, string mdFile, bool failFast,
+    string snapshot = null)
 {
     i"Updating $(examples.length) example(s) in $(mdFile)".text
         .drawHeader(HeaderProps(style: HeaderStyle.banner, width: uiWidth()))
         .writeln("\n");
 
-    auto lines = mdFile.readText.lineSplitter.array;
+    const current = mdFile.readText;
+    if (snapshot !is null && current != snapshot)
+    {
+        error(i"{red ✗} $(mdFile) changed while its examples ran; not updated");
+        return failRun(text(mdFile, " changed while its examples ran; not updated"));
+    }
+    auto lines = current.lineSplitter.array;
     int failures = 0;
     int updated = 0;
     size_t processed = 0;
@@ -957,14 +968,31 @@ RunExpected!void runUpdateMode(Example[] examples, ExecutionResult[] results, st
         processed = examples.length - i;
     }
 
-    if (updated > 0 && !stoppedEarly)
-        mdFile.write(lines.join("\n") ~ "\n");
+    // §5.4: a file is rewritten only when every example in it succeeded,
+    // whole, through a sibling renamed over it.
+    const writes = updated > 0 && !stoppedEarly && failures == 0;
+    if (writes)
+    {
+        import commands.check : writeAtomically;
+
+        // Checked again just before the rename: an edit made while the
+        // output blocks were laid out is kept, and this update is not.
+        if (mdFile.readText != current)
+        {
+            error(i"{red ✗} $(mdFile) changed while its update was prepared; not updated");
+            return failRun(text(mdFile, " changed while its update was prepared; not updated"));
+        }
+        writeAtomically(mdFile, lines.join("\n") ~ "\n");
+    }
 
     writeln();
-    if (updated > 0 && !stoppedEarly)
+    if (writes)
         info(i"{green ✓} Updated $(updated) output block(s) in $(mdFile)");
     else if (updated > 0)
-        warning(i"{yellow ⚠} Stopped before writing $(updated) pending output block update(s) in $(mdFile)");
+    {
+        const why = failures ? "an example in it failed" : "stopped early";
+        warning(i"{yellow ⚠} Not writing $(updated) pending output block update(s) in $(mdFile): $(why)");
+    }
     else
         info(i"{green ✓} All output blocks already up to date");
 
@@ -981,6 +1009,57 @@ RunExpected!void runUpdateMode(Example[] examples, ExecutionResult[] results, st
     return ranOk();
 }
 
+
+/// M9's multi-file update fixture (§5.4): over two files, the one whose
+/// examples all succeeded is rewritten whole — a changed block replaced, a
+/// missing one inserted, an unchanged one kept — and nothing else is left
+/// beside it; the one with a failing example is left byte for byte.
+@("ci.examples.update.multiFile")
+@system unittest
+{
+    import std.file : dirEntries, mkdirRecurse, readText, rmdirRecurse, SpanMode, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    const dir = buildPath(tempDir, text("ci-update-fixture-", thisProcessID));
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    enum fence = "```";
+    string program(string name)
+        => fence ~ "d\n#!/usr/bin/env dub\n/+ dub.sdl:\n    name \"" ~ name ~ "\"\n+/\nvoid main() {}\n" ~ fence ~ "\n";
+    const a = buildPath(dir, "a.md"), b = buildPath(dir, "b.md");
+    const aText = "# A\n\n" ~ program("one") ~ "\n" ~ fence ~ "ansi\nold\n" ~ fence ~ "\n\n" ~ program("two")
+        ~ "\nText.\n\n" ~ program("three") ~ "\n" ~ fence ~ "ansi\nsame\n" ~ fence ~ "\n";
+    const bText = "# B\n\n" ~ program("four") ~ "\n" ~ fence ~ "ansi\nold\n" ~ fence ~ "\n\n" ~ program("five");
+    write(a, aText);
+    write(b, bText);
+
+    auto ok(string output) => ExecutionResult(success: true, programOutput: output, rawOutput: output);
+    auto aExamples = extractExamples(aText);
+    assert(aExamples.length == 3);
+    assert(!runUpdateMode(aExamples, [ok("new"), ok("\x1b[31mred\x1b[39m"), ok("same")], a, false).hasError);
+    assert(readText(a) == "# A\n\n" ~ program("one") ~ "\n" ~ fence ~ "ansi\nnew\n" ~ fence ~ "\n\n" ~ program("two")
+        ~ "\n" ~ fence ~ "ansi\n\x1b[31mred\x1b[39m\n" ~ fence ~ "\n\nText.\n\n" ~ program("three") ~ "\n" ~ fence
+        ~ "ansi\nsame\n" ~ fence ~ "\n", readText(a));
+
+    auto bExamples = extractExamples(bText);
+    assert(bExamples.length == 2);
+    const failed = ExecutionResult(success: false, rawOutput: "error: no");
+    assert(runUpdateMode(bExamples, [ok("new"), failed], b, false).hasError, "a failing example fails the update");
+    assert(readText(b) == bText, "a file with a failing example is not written");
+
+    // A file changed while its examples ran keeps the change: the positions
+    // its examples were extracted at no longer hold.
+    write(b, bText ~ "\nAppended.\n");
+    assert(runUpdateMode(bExamples, [ok("new"), ok("x")], b, false, bText).hasError);
+    assert(readText(b) == bText ~ "\nAppended.\n", "a stale snapshot is not written over");
+
+    size_t files;
+    foreach (_; dirEntries(dir, SpanMode.shallow))
+        ++files;
+    assert(files == 2, "each rewrite is a rename: no staging file is left");
+}
 /// Checks if `actual` matches `expected`, treating `{{_}}` in `expected` as
 /// a wildcard that matches any non-empty sequence of non-newline characters.
 ///

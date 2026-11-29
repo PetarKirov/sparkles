@@ -1277,15 +1277,56 @@ private string[] fixDuplicateGroups(string[] mdFiles, DuplicateGroup[] groups, b
     return changedFiles;
 }
 
-/// Replaces `path` with `content` whole: written beside it, then renamed
+/// Replaces `pathGiven` with `content` whole: written beside it, then renamed
 /// over it, so a reader sees the old file or the new one (ci task-DAG §5.6).
-void writeAtomically(string path, scope const(char)[] content)
+/// A symlink stays one, its target replaced, and the file keeps its mode.
+void writeAtomically(string pathGiven, scope const(char)[] content)
 {
+    import core.atomic : atomicOp;
     import std.conv : text;
-    import std.file : rename, write;
+    import std.file : exists, getAttributes, isSymlink, readLink, remove, rename, setAttributes, write;
+    import std.path : absolutePath, buildNormalizedPath, dirName, isAbsolute;
     import std.process : thisProcessID;
 
-    const staging = text(path, ".ci-", thisProcessID, ".tmp");
+    // A symlink keeps being one: its target is what is replaced.
+    string path = pathGiven;
+    for (size_t hops; hops < 40 && exists(path) && isSymlink(path); ++hops)
+    {
+        const to = readLink(path);
+        path = to.isAbsolute ? to : buildNormalizedPath(path.absolutePath.dirName, to);
+    }
+
+    // A name of this call's own, removed should the write or rename fail.
+    static shared size_t made;
+    const staging = text(path, ".ci-", thisProcessID, "-", atomicOp!"+="(made, 1), ".tmp");
+    scope (failure)
+        if (exists(staging))
+            remove(staging);
     write(staging, content);
+    // The replacement keeps the file's permissions.
+    if (exists(path))
+        setAttributes(staging, getAttributes(path));
     rename(staging, path);
+}
+
+@("ci.check.writeAtomically.symlinkAndMode")
+@system unittest
+{
+    import std.conv : octal, text;
+    import std.file : getAttributes, isSymlink, mkdirRecurse, readText, rmdirRecurse, setAttributes, symlink,
+        tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    const dir = buildPath(tempDir, text("ci-write-atomically-", thisProcessID));
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    const target = buildPath(dir, "target.md"), link = buildPath(dir, "link.md");
+    write(target, "old\n");
+    setAttributes(target, octal!640);
+    symlink("target.md", link);
+    writeAtomically(link, "new\n");
+    assert(isSymlink(link), "the link stays a link");
+    assert(readText(target) == "new\n" && (getAttributes(target) & octal!777) == octal!640);
 }
