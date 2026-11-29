@@ -136,6 +136,9 @@ string thisBinaryIdentity() @safe
     try
     {
         const path = thisExePath;
+        // A store path fixes its bytes: a copy or a relink of it is the same code.
+        if (path.startsWith("/nix/store/"))
+            return known = path;
         auto e = DirEntry(path);
         known = text(path, " ", e.size, " ", e.timeLastModified.stdTime);
         version (Posix)
@@ -689,10 +692,13 @@ bool holderRuns(string holder) @trusted nothrow
 // Whether a bare argument names a linker input by its suffix (`libfoo.a`).
 private bool isLinkerInputName(string a) @safe pure nothrow @nogc
 {
+    import std.algorithm.searching : canFind;
+
     foreach (suffix; [".a", ".o", ".so", ".dylib", ".tbd", ".lib", ".obj"])
         if (a.length > suffix.length && a[$ - suffix.length .. $] == suffix)
             return true;
-    return false;
+    return a.canFind(".so."); // a versioned shared library
+
 }
 
 // `path` with every link resolved, or null when it does not resolve.
@@ -1608,21 +1614,22 @@ struct ActionDriver
         const replacing = layout.replaceTasks.canFind(id.text);
         // BGS6: a corrupt entry a lookup moved to `trash/` is a notice.
         bool keyedConservatively; // the hit, a failure under its BGK6 key
-        bool lookupUnsettled; // the lookup met a corrupt, unreadable or moving entry
+        bool lookupUnsettled; // the lookup met a corrupt or unreadable entry (not a mark)
         const(ResultRecord)* lookupReporting()
         {
             const sample = store.hashSample;
             if (rehashHit)
                 store.hashSample = 1;
+            store.brokenSeen = false;
             auto r = lookup(**a, declared, keyedConservatively);
             store.hashSample = sample;
+            lookupUnsettled = store.brokenSeen;
             // Taken before any notice: delivering one can park this fiber
             // while another task looks up.
             const discarded = store.discarded;
             store.discarded = null;
             if (store.unsettled)
             {
-                lookupUnsettled = true;
                 spoil("the lookup of " ~ id.text ~ " met a mark, a lease it could not make or a corrupt entry");
                 store.unsettled = false;
             }
@@ -2247,17 +2254,21 @@ struct ActionDriver
             // Read where its links lead, which the key names: no open follows
             // one. BGS12 keeps no fact of a link, so a run that reads through
             // one keeps no whole-run record.
+            // Resolved as the tool resolves it, `..` after a link included;
+            // normalized only to tell a link from a plain `..`.
             const target = realPathOf(named);
             if (!target.length)
                 return false;
-            if (target != named)
+            import std.path : buildNormalizedPath;
+
+            if (target != buildNormalizedPath(named))
             {
                 spoil(named ~ " is read through a link");
                 s ~= "link " ~ named ~ " -> " ~ target ~ "\n";
                 if (target.startsWith("/nix/store/"))
                     return true;
-                named = target;
             }
+            named = target; // no `..` the system root would refuse
             break;
         }
         ubyte[32] d;
@@ -2419,18 +2430,10 @@ struct ActionDriver
                     if (n == 0 && arg.startsWith("/"))
                         continue;
                     // A configuration a recipe adds after the toolchain's, which
-                    // LDC takes, as a directory of files outside the store: no
-                    // walk here reads it.
+                    // LDC takes, outside the store: the import and library
+                    // directories it names are no input any key here reads.
                     if (arg.startsWith("-conf=") && confs++ && !arg["-conf=".length .. $].startsWith("/nix/store/"))
-                    {
-                        import std.file : isDir;
-
-                        try
-                            known = known && !isDir(arg["-conf=".length .. $]);
-                        catch (Exception)
-                        {
-                        }
-                    }
+                        known = false;
                     foreach (file; fileOperands(arg))
                         if ((atRoot || file.startsWith("/") || file.startsWith("$ROOT/")) && !inputLine(s, file))
                             known = false;
@@ -2726,11 +2729,11 @@ struct ActionDriver
                 if (static_)
                     archiveOnly[arg[4 .. $]] = true;
             }
-            else if (arg == "-L-Bstatic")
+            else if (arg == "-L-Bstatic" || arg == "-L-static" || arg == "-L-dn" || arg == "-L-non_shared")
                 static_ = true;
-            else if (arg == "-L-static" || arg == "-static")
+            else if (arg == "-static")
                 allStatic = true;
-            else if (arg == "-L-Bdynamic")
+            else if (arg == "-L-Bdynamic" || arg == "-L-dy" || arg == "-L-call_shared")
                 static_ = false;
         foreach (arg; concrete)
             if ((arg.endsWith(".o") || arg.endsWith(".a")) && layout.cache.length
@@ -2756,9 +2759,15 @@ struct ActionDriver
                     dependentLibrariesOf[arg] = dependentLibraries(cast(const(ubyte)[]) bytes);
                     known = arg in dependentLibrariesOf;
                 }
+                // The linker meets them with the objects, in the mode the
+                // arguments end in.
                 foreach (name; *known)
                     if (!names.canFind(name))
+                    {
                         names ~= name;
+                        if (static_)
+                            archiveOnly[name] = true;
+                    }
             }
         foreach (name; names)
         {
@@ -2802,7 +2811,9 @@ struct ActionDriver
                 ubyte[32] d;
                 // BGS12 keeps no fact of where a link leads: a run resolving a
                 // library through one keeps no whole-run record.
-                if (target != found)
+                import std.path : buildNormalizedPath;
+
+                if (target != (found.startsWith("/") ? buildNormalizedPath(found) : found))
                     spoil("library " ~ found ~ " resolves through a link");
                 if (target.startsWith("/nix/store/"))
                     bytes = " -> " ~ target;
@@ -2904,15 +2915,29 @@ struct ActionDriver
         import sparkles.base.vfs.types : EntryKind;
 
         string[] lines;
-        void walk(string path)
+        void walk(string path, bool top = false)
         {
+            import sparkles.base.io.errors : ErrorKind;
+
             auto d = worktree.walk(path);
+            // A root that is a link is walked where it leads in the worktree
+            // (BGF3); one that leads out of it is more than a key describes.
+            if (top && d.hasError && d.error.kind == ErrorKind.symlinkRefused)
+            {
+                const target = resolvedPath(worktree, path);
+                if (!target.length || target == path)
+                {
+                    complete = false;
+                    return;
+                }
+                spoil("root " ~ path ~ " is a link");
+                return walk(target);
+            }
             if (d.hasError)
             {
-                import sparkles.base.io.errors : ErrorKind;
-
-                // Gone is a fact; refused (a link, a permission) is unknown.
-                if (d.error.kind != ErrorKind.notFound)
+                // Gone (or a file where a directory was) is a fact; refused (a
+                // link beneath, a permission) is unknown.
+                if (d.error.kind != ErrorKind.notFound && d.error.kind != ErrorKind.notADirectory)
                     complete = false;
                 if (recording)
                     fact(Fact(FactKind.treeGone, FactRoot.worktree, path));
@@ -2985,7 +3010,7 @@ struct ActionDriver
                 }
             }
         }
-        walk(dir);
+        walk(dir, true);
         return hexOf(blake3(lines.sort.release.join("\n")));
     }
 
@@ -4379,8 +4404,16 @@ private struct FactChecker
         case FactKind.storeGone:
             return statPath(held, f.path).hasError ? null : f.path ~ " appeared";
         case FactKind.treeGone:
-            // As the walk opened it: through the worktree's own root.
-            return worktree.walk(f.path).hasError ? null : f.path ~ " appeared";
+            // As the walk opened it: through the worktree's own root. Absent as
+            // the walk took absence: gone, or a file where it was; a link now
+            // there (which the walk follows) or a refusal is a change.
+            {
+                import sparkles.base.io.errors : ErrorKind;
+
+                auto w = worktree.walk(f.path);
+                return w.hasError && (w.error.kind == ErrorKind.notFound || w.error.kind == ErrorKind.notADirectory)
+                    ? null : f.path ~ " appeared";
+            }
         case FactKind.entries:
             // As a listing gives them, links refused.
             const sys = f.root == FactRoot.system;
@@ -6400,7 +6433,7 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
         if (exists(top))
             rmdirRecurse(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), ext = buildPath(top, "ext");
-    foreach (d; ["lib", "lib2", "src", "gen", "other", "inc2", "inc3", "pkg/src"])
+    foreach (d; ["lib", "lib2", "lib3", "src", "gen", "other", "other2", "inc2", "inc3", "pkg/src"])
         mkdirRecurse(buildPath(root, d));
     mkdirRecurse(buildPath(ext, "inc"));
     void put(string path, string bytes) { write(buildPath(root, path), bytes); }
@@ -6418,11 +6451,19 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     put("src/a.c", "int a;");
     put("other/target.d", "module target;");
     put("pkg/src/m.d", "module m;");
+    put("other2/f.d", "module f;");
+    put("afile", "not a directory");
+    put("libver.so.1", "ver 1");
+    foreach (lib; ["pre", "post"])
+        foreach (suffix; [".so", ".a"])
+            put("lib3/lib" ~ lib ~ suffix, lib ~ suffix ~ " 1");
+    write(buildPath(ext, "ldc2.conf"), "default: {};");
     write(buildPath(ext, "libbar.a"), "bar 1");
     write(buildPath(ext, "libsym.a.1"), "sym 1");
-    write(buildPath(ext, "libsym.a.2"), "sym 2");
+    write(buildPath(ext, "libsym.a.2"), "sym 1"); // the same bytes: only the link changes
     assert(symlink("libsym.a.1".toStringz, buildPath(ext, "libsym.a").toStringz) == 0);
     assert(symlink("../other/target.d".toStringz, buildPath(root, "inc3/link.d").toStringz) == 0);
+    assert(symlink("other2".toStringz, buildPath(root, "inc4").toStringz) == 0);
 
     TaskId id(string kind, string name, string role = "library")
         => taskId(kind, name, role, "ldc", "abc").value;
@@ -6430,6 +6471,8 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     const p = id("generate", "r.p"), q = id("generate", "r.q"), f = id("generate", "r.f");
     const rt = id("generate", "r.rt", "test-root");
     const k = id("compile", "r.k"), k2 = id("compile", "r.k2"), c = id("compile", "r.c");
+    const k3 = id("compile", "r.k3"), k4 = id("compile", "r.k4"), k5 = id("compile", "r.k5");
+    const l3 = id("link", "r.l3", "test-root");
     const c2 = id("compile", "r.c2"), c3 = id("compile", "r.c3");
     const t = id("test", "r.t", "test-root");
     ActionGraph g;
@@ -6447,6 +6490,9 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
         "-Llib/script.ld", "-L-Tlib/other.ld", "-L--version-script=lib/exports.map", "@lib/flags.rsp",
         "$ROOT/lib/darwin.a", buildPath(ext, "libsym.a")]);
     process(ActionKind.link, l2, "printf l > $OUT/o", ["-L-Llib2", "-L-Bstatic", "-L-lbaz", "-L-Bdynamic", "-L-lqux"]);
+    // `-static` given to the linker is positional too; and a bare versioned
+    // shared library at the root is an operand.
+    process(ActionKind.link, l3, "printf l > $OUT/o", ["-L-Llib3", "-L-lpre", "-L-static", "-L-lpost", "libver.so.1"]);
     // A generator, and one whose environment names its outputs.
     process(ActionKind.generate, p, "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/o", ["gen/in.txt"]);
     process(ActionKind.generate, q, "IFS= read -r x < \"$FROM/o\"; printf %s \"$x\" > $OUT/o", null,
@@ -6462,6 +6508,13 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     // (unkeyed), one whose root holds a link to a worktree file.
     process(ActionKind.compile, k, "printf k > $OUT/o", ["-I=" ~ buildPath(ext, "inc")]);
     process(ActionKind.compile, k2, "printf k > $OUT/o", ["-I=inc3"]);
+    // A root that is a link to a worktree directory, one that is a file (no
+    // directory: absent), and a recipe's configuration after the toolchain's
+    // (unkeyed).
+    process(ActionKind.compile, k3, "printf k > $OUT/o", ["-I=inc4"]);
+    process(ActionKind.compile, k4, "printf k > $OUT/o", ["-I=afile/sub"]);
+    process(ActionKind.compile, k5, "printf k > $OUT/o", ["-conf=/nix/store/toolchain.conf",
+        "-conf=" ~ buildPath(ext, "ldc2.conf")]);
     // ImportC compiles: C include roots outside the worktree in DMD's and the
     // `-isystem` spelling (unkeyed), and one in the worktree named absolutely.
     process(ActionKind.compile, c, "printf c > $OUT/o", ["src/a.c", "-P=-I" ~ buildPath(ext, "inc")]);
@@ -6494,7 +6547,7 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     void runsAgain(string why, const TaskId[] changed...)
     {
         string[] want;
-        foreach (x; changed ~ [k, c, c3, t])
+        foreach (x; changed ~ [k, c, c3, k5, t])
             want ~= x.text;
         const got = ran();
         assert(got == want.sort.release, why ~ ": " ~ text(got));
@@ -6502,8 +6555,10 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
 
     cast(void) ran(); // cold
     runsAgain("warm");
-    foreach (x; [k, c, c3])
+    foreach (x; [k, c, c3, k5])
         assert(x.text !in stats.declaredKeys, x.text);
+    foreach (x; [k3, k4])
+        assert(x.text in stats.declaredKeys, x.text);
     // A library the link resolved, rewritten in place (BGK9).
     put("lib/libfoo.a", "foo 2");
     runsAgain("a resolved library's bytes", l);
@@ -6531,6 +6586,20 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
         assert(symlink("libsym.a.2".toStringz, buildPath(ext, "libsym.a").toStringz) == 0);
     }
     runsAgain("a retargeted link", l);
+    // Before `-static`, the shared library; after it, the archive alone.
+    put("lib3/libpre.a", "pre.a 2");
+    runsAgain("an archive passed over before -static");
+    put("lib3/libpre.so", "pre.so 2");
+    runsAgain("the shared library before -static", l3);
+    put("lib3/libpost.so", "post.so 2");
+    runsAgain("a shared library passed over after -static");
+    put("lib3/libpost.a", "post.a 2");
+    runsAgain("the archive after -static", l3);
+    put("libver.so.1", "ver 2");
+    runsAgain("a bare versioned shared library", l3);
+    // A file beneath a root that is a link.
+    put("other2/f.d", "module g;");
+    runsAgain("a file beneath a linked root", k3);
     // A producer's outputs, named through its consumer's environment.
     put("gen/in.txt", "in 2");
     runsAgain("a producer named in the environment", p, q);
@@ -6602,11 +6671,13 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     size_t runs;
     // Whether the action ran; the run succeeds and its output is the input's
     // either way.
-    bool ran()
+    string lastLog;
+    bool ran(string[] replacing = null)
     {
         const run = buildPath(cache, "runs", text(++runs));
         mkdirRecurse(run);
         auto layout = RunLayout(root, run, cache, "t1");
+        layout.replaceTasks = replacing;
         auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
         foreach (ref n; nodes)
             n.outputPolicy = OutputPolicy.tailOnFailure;
@@ -6615,6 +6686,7 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
         assert(r.exitCode == 0, log[]);
         assert(readText(buildPath(run, "out", RunLayout.idPath(a), "x")) == readText(buildPath(root, "src/in.txt")),
             "the output is the input's: " ~ log[]);
+        lastLog = log[];
         return stats.executedTasks.length > 0;
     }
 
@@ -6664,6 +6736,20 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     assert(readText(buildPath(entry, "record")) == foreign, "another format's record stays");
     write(buildPath(entry, "record"), record);
     assert(!ran(), "this format again");
+
+    // A broken entry beside the digest record eviction leaves (BGS5): the
+    // record serves no consumer in its place; the action runs and publishes.
+    write(buildPath(v, "records", key), readText(buildPath(entry, "record")));
+    remove(buildPath(entry, "out", "x"));
+    assert(ran(), "a broken entry with a digest record");
+    assert(!lastLog.canFind("served from its digest record"), lastLog);
+    assert(!ran(), "published again after a broken entry with a digest record");
+    // A replacement meeting a broken entry it did not look up: the lookup in
+    // its publication moves it aside, and the replacement takes the key.
+    remove(buildPath(entry, "record"));
+    assert(ran([a.text]), "a replacement over a broken entry");
+    assert(exists(buildPath(entry, "record")), "the replacement was published: " ~ lastLog);
+    assert(!ran(), "the replacement serves the next run");
 
     // What a crashed run leaves: a staging entry, a journal ending in half a
     // line, and the mark of a process that is gone; and a half-written older

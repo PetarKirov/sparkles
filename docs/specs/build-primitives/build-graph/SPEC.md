@@ -593,7 +593,10 @@ computed in two steps, as ccache's direct mode does.
   bare linker input such as `libfoo.a`), a response file
   (`@file`), `-conf=`, and a linker's files through `-L` and `-Xcc=-Wl,` (an
   operand, a script, a version script, a dynamic list, a response file); but
-  the program it runs, which the toolchain identity covers. One that is there
+  the program it runs, which the toolchain identity covers. A configuration
+  outside the store that an argument names after the toolchain's (`-conf=`),
+  whose import and library directories no key reads, leaves the action
+  without a declared key. One that is there
   but cannot be read, or that a link leads to outside the worktree, leaves
   the action without a declared key: it runs every time. A file outside the
   worktree is read where its links lead, the link named in the key, and a run
@@ -782,8 +785,9 @@ string import root it searches: the input state id of its declared read set
 (BGW7 and BGW9 of the
 [fileset-native workspace](./fileset-native-workspace.md)), which needs no
 listing code of its own. Its roots are those `-I=`, `-I`, `-J=` and `-J` name,
-one named absolutely beneath the worktree among them; a link beneath a root is
-read where it leads in the worktree. A root outside the worktree and the Nix
+one named absolutely beneath the worktree among them; a root that is a link,
+and a link beneath a root, is read where it leads in the worktree, and a run
+that walks a linked root keeps no whole-run record (BGS12). A root outside the worktree and the Nix
 store, whose files the key would have to digest from elsewhere, or a walk that
 could not read every entry (a link out of the worktree or to a directory, an
 entry it could not list, stat or read), leaves the compile without a declared
@@ -826,8 +830,10 @@ what their searches did not find, as compiles do (BGK2):
   to and the digest of its bytes when it lies outside the Nix store, and the
   candidates absent before it in that order. The candidates are the
   linker's: `lib<name>.so`, then `.a` (`.dylib`, `.tbd`, then `.a` on
-  Darwin), only the archive for a `-l` after `-Bstatic` and before the next
-  `-Bdynamic`, or under `-static`, and the file itself for `-l:<file>`. A
+  Darwin), only the archive for a `-l` after `-Bstatic` (or `-static`, `-dn`,
+  `-non_shared`) and before the next `-Bdynamic`, and for a `pragma(lib)` name
+  in the mode the arguments end in, or for every one under the driver's
+  `-static`, and the file itself for `-l:<file>`. A
   library outside the store is read where its links lead, and a run that
   resolves one through a link keeps no whole-run record (BGS12), which holds
   no fact of a link. A library found where its bytes cannot be read, or
@@ -1080,7 +1086,9 @@ rehashes, as a lookup does (BGS4). Corruption is detected at three points:
   run unpublished. A corrupt entry's publication in place takes its key once
   it moved. The move is checked to have moved the entry examined: one that
   took its place meanwhile, which a concurrent repair's rename could reach,
-  goes back.
+  goes back. Between the two renames a reader leasing that result can find
+  it missing, and misses or fails as it would on a removed result: repair
+  and publication of one key are not serialized.
 - **A sample of hits,** one in 64 by default and chosen at random, also has
   every recorded digest rehashed. The fraction is configurable, and a value of
   one rehashes every hit.
@@ -1381,8 +1389,9 @@ artifact, or run a program, that dub does not.
   linking, the C library, startup objects and system headers;
 - the linker;
 - every generator tool, and for an in-process generator (§7), the code that
-  runs it: the identity of the binary that holds it, its path, size and
-  modification time (and on POSIX its device, inode and status-change time),
+  runs it: the identity the caller gives (`RunLayout.handlers`), else that of
+  the binary that holds it, its store path when it lies in the Nix store, else its path, size and modification time (and on
+  POSIX its device, inode and status-change time),
   so a rebuilt binary runs its generators again while their consumers, keyed
   on the outputs' digest, still hit when the bytes are the same;
 - for a test action, the **runner core** that runs it: the identity of the

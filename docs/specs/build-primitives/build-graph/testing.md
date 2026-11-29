@@ -330,7 +330,11 @@ keeps the input out of the action instead.
 | whole-run record (BGS12)                    | every fact a key or lookup read; the plan and selection; the toolchain with the in-process code, worktree, cache, secret                                                                                              | the run key and the record's fields and facts                                                                                                             | `build_graph.execute.fastPath.fallsBackOnEachChange`, `build_graph.execute.fastPath.noRecordOverTheRunsOwnPaths` |
 
 Residual gaps, which no key covers: a linker script's own `INPUT` and `GROUP`
-files; a library a linker script or `-Xcc=-l` names, or a split `-L` `-l` pair;
+files; a library a linker script or `-Xcc=-l` names, a split `-L` `-l` pair,
+and a split script option (`-L-T -Lfoo.ld`); a linking mode set through
+`-Xcc=-Wl,`; one library linked in both modes (`-Bstatic -lfoo -Bdynamic
+-lfoo`), keyed as an archive only; a recipe's `-conf=` when the toolchain names
+no configuration of its own, which is taken as the toolchain's;
 a response file a response file names; a relative operand of an action that
 runs elsewhere than the root; Darwin's Mach-O linker options, which name
 libraries the way `pragma(lib)` does on ELF; and a D module that imports a C
