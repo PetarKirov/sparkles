@@ -320,6 +320,50 @@ Gate:
 - `ci commits build-each` over a range builds the modules on the graph, and a
   second run reuses every action.
 
+Done: every gate bullet holds on x86_64-linux (2026-11-30). BGH8, the skip a
+host's tests report, is deferred, and no gate bullet names it: `--host` needs
+`--build-only` (`cli.TestCommand.conflict`), so no test of another host is
+planned, and none can pass in place of a skip.
+
+- **One plan, its refusals:** `build_graph.actions.planActions.hostPlatform`
+  plans a WebAssembly request with the generator its library reads: the
+  request's actions on the host's compiler, triple and archiver under the
+  host's toolchain identity, the generator's tool on the build platform's;
+  `build_graph.variants.hostPlatforms` keeps the two WASI previews' variant
+  keys apart, and refuses a host without a toolchain (`no toolchain`) and a
+  library its host's entry cannot resolve (naming `freetype2` and the host);
+  `build_graph.platforms.parseToolchainTable.refusals` covers a malformed
+  table. Through `ci`, `ci test --build-only` refuses
+  `--host wasm32-unknown-wasip3`, naming the hosts the table has, and
+  `nix-eval` for `wasm32-unknown-wasip1`, naming the six Nix libraries the
+  host's toolchain cannot resolve; an Android plan of hue holds the shader
+  compiler for the build platform beside the host's variants.
+- **The modules:** `ci commits build-each`, given the four modules by
+  `--packages`, plans every one on the graph over two commits, dub building
+  none: 37 compiles and 7 links. `wasm-tools validate` (1.239) passes all
+  seven: the four wasip1 modules, and the three wasip2 ones, which are
+  components.
+- **Android:** `ci test --build-only -b checked --from hue --from terminal`,
+  with `--host` naming `aarch64-unknown-linux-android` and
+  `x86_64-unknown-linux-android` and the Android toolchain table, links all
+  four libraries; `-b` builds them `checked`, as the Nix packages do (the
+  `debug` build that `--host` builds without it differs from them by some
+  7 % of the D symbols). Each needs the same system libraries as
+  `libhue-android` and `libterminal-android`, and exports exactly their
+  dynamic symbols: hue 28,228 on x86_64 and 27,596 on arm64, terminal 27,799
+  and 27,166. The graph maps the worktree to `.` in source paths
+  (`--ffile-prefix-map`, so a result does not depend on where the worktree
+  is), and `buildSparklesAndroidLib` maps its source root the same way: with
+  absolute paths, `prettyprint`'s type-name links resolve at compile time,
+  and with relative ones at run time through `sparkles.base.source_uri`, which
+  then links that module in; terminal's Nix library exported 29 symbols fewer
+  before. `.#hue-apk` and `.#terminal-apk` build with the mapped libraries. The
+  Android shell (`.#android`) has neither `ci` nor the shader compiler's
+  LDC, so the graph's Android builds run in the default shell with
+  `SPARKLES_TOOLCHAINS` set to the `toolchainTableAndroid` package.
+- **Reuse:** a second `ci commits build-each` over the same range executed
+  nothing: each commit's 37 compiles and 7 links were reused, in 74 ms.
+
 ## E6: A warm run in 100–200 ms
 
 A warm `ci test --build-only` of every package, all 406 actions served by the
@@ -657,6 +701,6 @@ unittest-portable`, `versions -b bench` and `terminal -c unittest-raylib`
 | E2        | done        |
 | E3        | done        |
 | E4        | not started |
-| E5        | in progress |
+| E5        | done        |
 | E6        | in progress |
 | E7        | in progress |
