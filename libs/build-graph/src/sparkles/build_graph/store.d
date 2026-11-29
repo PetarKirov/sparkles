@@ -64,10 +64,12 @@ import sparkles.build_graph.probes : parseProbes, Probes;
 // The system's random source (glibc 2.36 and later, the BSDs, macOS).
 private extern (C) void arc4random_buf(void* buf, size_t nbytes) nothrow @nogc;
 
-/// The store's layout version: the name of its directory, `v4` (BGS1, BGS10).
+/// The store's layout version: the name of its directory, `v5` (BGS1, BGS10).
 /// 3: a key is marked while its result moves (BGS5). 4: a lease is a line in
 /// its holder's journal, and recency comes from the journals (BGS4, BGS5).
-enum uint layoutVersion = 4;
+/// 5: a record ends with an `end` line (format 3), and a result whose record is
+/// broken is replaced; format 2's maintenance would drop format 3's lists.
+enum uint layoutVersion = 5;
 
 /// Every field a file's identity is compared by (BGK5, BGS12): its device
 /// and inode, size, and modification and status-change times.
@@ -277,7 +279,7 @@ bool parseRecord(scope const(char)[] source, out ResultRecord r) @safe pure
     import std.conv : ConvException, to;
     import std.string : lineSplitter;
 
-    bool formatSeen, ended;
+    bool formatSeen, ended, statusSeen, taskSeen, declaredSeen;
     foreach (line; source.lineSplitter)
     {
         string rest;
@@ -292,15 +294,22 @@ bool parseRecord(scope const(char)[] source, out ResultRecord r) @safe pure
         if (word(line, "format", rest))
             formatSeen = rest == formatVersion.text;
         else if (word(line, "task", rest))
+        {
+            taskSeen = true;
             r.task = rest;
+        }
         else if (word(line, "toolchain", rest))
             r.toolchain = rest;
-        else if (word(line, "declared", rest))
+        else if (word(line, "declared", rest) || line == "declared ")
+        {
+            declaredSeen = true;
             r.declaredKey = rest;
+        }
         else if (word(line, "result", rest))
             r.resultKey = rest;
         else if (word(line, "status", rest))
         {
+            statusSeen = true;
             try
                 r.status = rest.to!int;
             catch (ConvException)
@@ -341,7 +350,8 @@ bool parseRecord(scope const(char)[] source, out ResultRecord r) @safe pure
             r.outputs[$ - 1].librariesKnown = true;
         }
     }
-    return formatSeen && ended && r.resultKey.length;
+    // The lines `text` writes for every result, which outputs may not follow.
+    return formatSeen && ended && statusSeen && taskSeen && declaredSeen && r.resultKey.length;
 }
 
 /// Parses a manifest list: manifests separated by `--` lines, after a
@@ -2690,7 +2700,9 @@ bool readBytes(D)(ref D dir, scope const(char)[] path, out ubyte[] bytes, out St
     {
         import std.array : uninitializedArray;
 
-        auto file = d.openFile!(OpenMode.read)(name);
+        // A regular file only: a FIFO left where a record was would block the
+        // open, and a lookup with it (BGS6, VFO12).
+        auto file = d.openFile!(OpenMode.regularRead)(name);
         if (file.hasError)
             return false;
         // Sized from the open file, one byte over so the read that finds the

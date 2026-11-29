@@ -2375,6 +2375,16 @@ Toolchain toolchainOf(const Tools tools)
         files ~= tool[1];
     string[] mentioned;
     string[] trees = configDirectories(t.config, &mentioned);
+    // A file outside the store the configuration names (an archive `-L`
+    // links in) is read by every action: its bytes are part of the identity.
+    // One in the store is its store path's, which the closure holds.
+    {
+        import std.file : exists, isFile;
+
+        foreach (m; mentioned)
+            if (!m.startsWith("/nix/store/") && exists(m) && isFile(m) && !files.canFind(m))
+                files ~= m;
+    }
     string[] runtime, includes, ignored;
     bool runtimeAnswered = true, includesAnswered = true;
     if (tools.cc.length)
@@ -2636,13 +2646,11 @@ string identityListing(const string[] files, const string[] trees, scope string[
     }
 
     string[] store, host;
-    bool[string] isTree;
-    foreach (i, p; files ~ trees)
+    foreach (p; files ~ trees)
     {
         if (!p.length)
             continue;
         const r = resolved(p);
-        isTree[r] = i >= files.length;
         (r.startsWith("/nix/store/") ? store : host) ~= r;
     }
     string[] lines;
@@ -2656,7 +2664,7 @@ string identityListing(const string[] files, const string[] trees, scope string[
     }
     foreach (p; host)
         lines ~= !exists(p) ? "absent " ~ p
-            : isTree[p] && isDir(p) ? "tree " ~ treeDigest(p) ~ " " ~ p
+            : isDir(p) ? "tree " ~ treeDigest(p) ~ " " ~ p // a configuration may be a directory
             : "file " ~ fileDigest(p) ~ " " ~ p;
     return lines.sort.uniq.array.join("\n");
 }

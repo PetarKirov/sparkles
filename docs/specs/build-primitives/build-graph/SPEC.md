@@ -589,12 +589,15 @@ computed in two steps, as ccache's direct mode does.
   scanned (BGV1). For a link or archive, they are the outputs it consumes;
 - the content digest of every regular file an argument names outside the Nix
   store, in the worktree (by a path relative to the working directory, by
-  `$ROOT/…` or absolutely) or not: a plain operand, a response file
+  `$ROOT/…` or absolutely) or not: a plain operand (one with a `/`, or a
+  bare linker input such as `libfoo.a`), a response file
   (`@file`), `-conf=`, and a linker's files through `-L` and `-Xcc=-Wl,` (an
   operand, a script, a version script, a dynamic list, a response file); but
   the program it runs, which the toolchain identity covers. One that is there
   but cannot be read, or that a link leads to outside the worktree, leaves
-  the action without a declared key: it runs every time;
+  the action without a declared key: it runs every time. A file outside the
+  worktree is read where its links lead, the link named in the key, and a run
+  that reads one so keeps no whole-run record (BGS12);
 - a format version. It changes with any change to this specification's key
   layout, to how a manifest is extracted from the compiler's dependency
   output, or to argument normalization (BGA6).
@@ -823,8 +826,11 @@ what their searches did not find, as compiles do (BGK2):
   to and the digest of its bytes when it lies outside the Nix store, and the
   candidates absent before it in that order. The candidates are the
   linker's: `lib<name>.so`, then `.a` (`.dylib`, `.tbd`, then `.a` on
-  Darwin), only the archive under `-Bstatic` or `-static`, and the file
-  itself for `-l:<file>`. A library found where its bytes cannot be read, or
+  Darwin), only the archive for a `-l` after `-Bstatic` and before the next
+  `-Bdynamic`, or under `-static`, and the file itself for `-l:<file>`. A
+  library outside the store is read where its links lead, and a run that
+  resolves one through a link keeps no whole-run record (BGS12), which holds
+  no fact of a link. A library found where its bytes cannot be read, or
   a search directory that climbs out of the worktree, leaves the link without
   a declared key. Each library is resolved over the search order as
   the linker does: a `-l` library at planning, and a library that
@@ -1060,8 +1066,11 @@ rehashes, as a lookup does (BGS4). Corruption is detected at three points:
 
 - **Every lookup** checks that each of the entry's declared outputs exists,
   with its recorded type and size, and that the entry is a directory whose
-  record is a regular file that parses as its key's, through its last line,
-  `end`. Publication renames an entry in whole, its record written first,
+  record is a regular file that parses as its key's: its `task`, `declared`,
+  `result` and `status` lines, through its last line, `end`. Every file the
+  store reads it opens as a regular file only, so a FIFO never blocks a
+  lookup. A digest record (BGS5) serves a success only, and not for an action
+  whose published entry the lookup found corrupt or could not read. Publication renames an entry in whole, its record written first,
   and every key names the record format (BGK1), so an entry or record of
   another kind, a record missing, malformed, cut short or another key's, and
   an output gone or of another size are corruption. A record in another

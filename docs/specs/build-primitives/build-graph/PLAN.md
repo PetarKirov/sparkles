@@ -257,15 +257,21 @@ the toolchain table lists.
 Follow-up: **the key audit.** Oracle 9's key audit lists every input of each
 action kind, of toolchain identity, of plan reuse and of the whole-run record,
 with where its key covers it and the test that changes it alone. It found
-five inputs no key covered, each now covered: a library's bytes outside the
-Nix store (BGK9), a file an argument names outside the worktree or by `-L`
-(BGK1), a producer named in a generator's environment (BGK1), an in-process
-generator's code (BGT1), and roots outside the worktree and the store, which
-leave a compile without a key (BGK2, BGK6). A coverage build instruments the
-repository's packages only (ci CIC7).
-Oracle 17 step 9 runs the store's odd states, each a miss or ignored; a
-result whose record is missing, malformed or another key's now moves to
-`trash/` and is published again, where it was missed on every run (BGS6).
+inputs no key covered, each now covered: a library's bytes outside the Nix
+store and the linker's static, exact-name and Darwin candidates (BGK9), the
+files arguments name (response files, linker scripts and version scripts,
+`$ROOT/` operands, files outside the worktree; BGK1), a generator's
+environment (BGK1), an in-process generator's code (BGT1), the C include
+roots' other spellings and links beneath a root, and roots outside the
+worktree and the store, which leave a compile without a key (BGK2, BGK6);
+the audit lists what remains. A coverage build instruments the repository's
+packages only (ci CIC7).
+
+Oracle 17 step 9 runs the store's odd states, each a miss or ignored. A
+result whose record is missing, malformed, cut short or another key's, or of
+another kind, now moves to `trash/` and is published again, where it was
+missed on every run (BGS6); records end with an `end` line (format 3), in
+store layout 5.
 
 ## E4: The Nix backend
 
