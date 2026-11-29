@@ -1842,13 +1842,14 @@ struct ActionDriver
     {
         if (!withManifest(a))
             return store.find(declared);
-        foreach (ref m; store.manifests(declared))
+        auto list = store.manifests(declared);
+        foreach (ref m; list)
             if (holds(m))
             {
                 const key = resultKey(declared, m);
                 if (auto r = store.find(key))
                 {
-                    store.useManifest(declared, m, key);
+                    store.useManifest(declared, m, key, list);
                     return r;
                 }
             }
@@ -2176,15 +2177,25 @@ struct ActionDriver
     private bool adopt(TaskId id, const ref ResultRecord r)
     {
         const name = layout.outOf(id);
-        auto parent = run_.walkAll(relativeToRun(parentOf(name)));
-        if (parent.hasError || run_.walkAll(relativeToRun(layout.measureOf(id))).hasError)
+        // A hit measures nothing: it needs no `measure/` directory, and the
+        // parents of its link, which other actions share, are made once.
+        const parentPath = relativeToRun(parentOf(name));
+        // One gone since is made again.
+        const made = (parentPath in madeParents) !is null;
+        auto parent = made ? run_.walk(parentPath) : run_.walkAll(parentPath);
+        if (made && parent.hasError)
+            parent = run_.walkAll(parentPath);
+        if (parent.hasError)
             return false;
+        madeParents[parentPath] = true;
         if (parent.value.symlinkAt(baseNameOf(name), linkTo(name).replace("{}", r.resultKey)).hasError)
             return false;
         outputsDigestOf[id.text] = r.outputsDigest;
         noteLibraries(id, r);
         return true;
     }
+
+    private bool[string] madeParents; // the run directory's link parents made this run
 
     // The regular files beneath `id`'s output directory, its `output.log`
     // aside, sorted by path.
