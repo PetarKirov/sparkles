@@ -1387,7 +1387,9 @@ struct StatsCommand
             catch (Exception e)
                 return failRun("--split: " ~ e.msg);
         auto self = this;
-        return runOneNode("stats", TaskKind.fetch, () => runCiStatsCommand(self));
+        // With --json, standard output holds the JSON alone: the transcript
+        // goes to standard error, and only when the command fails.
+        return runOneNode("stats", TaskKind.fetch, () => runCiStatsCommand(self), compact: json, toStderr: json);
     }
 }
 

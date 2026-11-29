@@ -16,21 +16,23 @@ Runs `body` as the node `<kind>:<name>` of a one-node graph and returns its
 outcome: success when `body` succeeded, else a failure carrying its
 message and exit status. A `compact` run, a commit hook's (CIC2, §5.8),
 prints the executor's transcript only when it fails: a passing hook says
-nothing.
+nothing. `toStderr` sends the transcript to standard error, so standard
+output holds only what `body` prints (`ci stats --json`).
 */
-RunExpected!void runOneNode(string name, TaskKind kind, RunExpected!void delegate() body, bool compact = false)
+RunExpected!void runOneNode(string name, TaskKind kind, RunExpected!void delegate() body, bool compact = false,
+    bool toStderr = false)
 {
     import std.array : appender;
-    import std.stdio : stdout;
+    import std.stdio : stderr, stdout;
 
     if (!compact)
     {
-        auto writer = stdout.lockingTextWriter;
+        auto writer = (toStderr ? stderr : stdout).lockingTextWriter;
         return runOneNodeInto(name, kind, body, writer);
     }
     auto transcript = appender!string;
     auto result = runOneNodeInto(name, kind, body, transcript);
-    stdout.write(compactTranscript(transcript[], !result.hasError));
+    (toStderr ? stderr : stdout).write(compactTranscript(transcript[], !result.hasError));
     return result;
 }
 
