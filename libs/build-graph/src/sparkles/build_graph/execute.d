@@ -686,6 +686,21 @@ bool holderRuns(string holder) @trusted nothrow
     }
 }
 
+// `path` with every link resolved, or null when it does not resolve.
+private string realPathOf(string path) @trusted
+{
+    import core.stdc.stdlib : free;
+    import core.sys.posix.stdlib : realpath;
+    import std.string : fromStringz, toStringz;
+
+    auto r = realpath(path.toStringz, null);
+    if (r is null)
+        return null;
+    scope (exit)
+        free(r);
+    return r.fromStringz.idup;
+}
+
 private string parentOf(string path) @safe pure nothrow @nogc
 {
     size_t slash = path.length;
@@ -1884,14 +1899,16 @@ struct ActionDriver
             // whatever the compiler's status. BGA9: a failed compile the
             // compiler wrote no dependency output for is keyed
             // conservatively (BGK6), so its failure replays too.
-            if (record.status == 0 || why.startsWith(unstableInput))
+            const conservativeKey = failureKey(a, declared);
+            if (record.status == 0 || why.startsWith(unstableInput) || !conservativeKey.length)
             {
-                notice("not published: " ~ why);
+                notice("not published: " ~ (conservativeKey.length || record.status == 0 ? why
+                    : "a failure whose roots lie outside the worktree and the store has no conservative key (BGK6)"));
                 return true;
             }
             hasManifest = false;
             conservative = true;
-            record.resultKey = failureKey(a, declared);
+            record.resultKey = conservativeKey;
             explain(conservativeFailure);
         }
         else if (hasManifest)
@@ -2080,6 +2097,202 @@ struct ActionDriver
             (ref const ProcessAction p) => p.argv.canFind!(x => x.startsWith("--makedeps-digests=")),
             (ref const _) => false);
 
+    // Where a path an argument names lies, for its key (BGK1, BGK2, BGK6).
+    private enum Place
+    {
+        worktree,    // named relative to the root, normalized
+        store,       // in the Nix store: its bytes are its name's
+        placeholder, // the run's (`$OUT`, `$IN(…)`), keyed by normalization
+        external,    // anywhere else: outside the worktree and the store
+    }
+
+    // `path`'s place, and `named` as a key names it: a worktree path relative
+    // to the root (`$ROOT/…` and an absolute path beneath the root
+    // included), any other as given. A relative path that climbs, or does not
+    // normalize, is external: no walk of the worktree reads it.
+    private Place placeOf(string path, out string named) const @safe pure
+    {
+        import std.path : buildNormalizedPath;
+
+        named = path;
+        if (path.startsWith("$ROOT/"))
+            path = path["$ROOT/".length .. $];
+        else if (path == "$ROOT")
+            path = ".";
+        else if (path.startsWith("$"))
+            return Place.placeholder;
+        else if (path.startsWith("/nix/store/"))
+            return Place.store;
+        else if (path.startsWith("/"))
+        {
+            if (path == layout.root)
+                path = ".";
+            else if (path.startsWith(layout.root ~ "/"))
+                path = path[layout.root.length + 1 .. $];
+            else
+                return Place.external;
+        }
+        if (!path.length)
+            return Place.external;
+        const n = buildNormalizedPath(path);
+        if (n == ".." || n.startsWith("../") || n.startsWith("/"))
+            return Place.external;
+        named = n;
+        return Place.worktree;
+    }
+
+    /*
+    BGK1: the files argument `arg` names as operands: a plain path (one with a
+    `/`, or `$ROOT/…`), a response file (`@file`), the value of `-conf=`, and
+    a linker's files through `-L` and `-Xcc=-Wl,…`: a plain operand, a script
+    (`-T`, `--script=`), a version script, a dynamic list and a response file.
+    Directories and missing paths are filtered by the caller.
+    */
+    private static string[] fileOperands(string arg) @safe pure
+    {
+        import std.algorithm.iteration : splitter;
+
+        static bool plain(string a) @safe pure
+            => a.length && a[0] != '-' && (a[0] == '/' || a.startsWith("$ROOT/") || (a[0] != '$' && a.canFind('/')));
+        // A linker's own argument: a file it reads, or none.
+        static string linkerFile(string a) @safe pure
+        {
+            if (a.startsWith("@"))
+                return a[1 .. $];
+            if (plain(a))
+                return a;
+            foreach (opt; ["--script=", "--version-script=", "--dynamic-list=", "-T=", "-T"])
+                if (a.startsWith(opt) && a.length > opt.length)
+                    return a[opt.length .. $];
+            return null;
+        }
+        if (arg.startsWith("@"))
+            return [arg[1 .. $]];
+        if (plain(arg))
+            return [arg];
+        if (arg.startsWith("-conf="))
+            return [arg["-conf=".length .. $]];
+        if (arg.startsWith("-L") && arg.length > 2)
+        {
+            const f = linkerFile(arg[2 .. $]);
+            return f.length ? [f] : null;
+        }
+        if (arg.startsWith("-Xcc=-Wl,"))
+        {
+            string[] files;
+            foreach (part; arg["-Xcc=-Wl,".length .. $].splitter(','))
+                if (const f = linkerFile(part))
+                    files ~= f;
+            return files;
+        }
+        if (arg.startsWith("-Xcc=@"))
+            return [arg["-Xcc=@".length .. $]];
+        return null;
+    }
+
+    // BGK1: `path`'s digest as an `input` line of `s`, when it names a regular
+    // file outside the store; `false` when it names something there that
+    // cannot be read, or reached only through a link out of the worktree,
+    // which no key can describe. A directory, a special file or nothing at
+    // all adds nothing: no tool reads it as a file.
+    private bool inputLine(R)(ref R s, string path)
+    {
+        import std.file : DirEntry, FileException;
+        import sparkles.base.vfs.types : EntryKind;
+
+        string named;
+        final switch (placeOf(path, named))
+        {
+        case Place.store:
+        case Place.placeholder:
+            return true;
+        case Place.worktree:
+            auto st = statPath(worktree, named);
+            if (st.hasError)
+                return true; // nothing there
+            const resolved = st.value.kind == EntryKind.symlink ? resolvedPath(worktree, named) : named;
+            if (!resolved.length)
+                return false; // a link out of the worktree
+            auto target = statPath(worktree, resolved);
+            if (target.hasError || target.value.kind != EntryKind.regular)
+                return true;
+            break;
+        case Place.external:
+            if (named.length < 2 || named.startsWith("/dev/") || named.startsWith("/proc/"))
+                return true;
+            try
+            {
+                if (!DirEntry(named).isFile)
+                    return true;
+            }
+            catch (FileException)
+                return true;
+            break;
+        }
+        ubyte[32] d;
+        if (!digestOf(named, d))
+            return false;
+        s ~= "input ";
+        s ~= hexOf(d);
+        s ~= " ";
+        s ~= named;
+        s ~= "\n";
+        return true;
+    }
+
+    /*
+    BGK2, BGK6: the roots a compile searches, from its arguments: `d` the D
+    import and string-import roots (`-I=`, `-I`, `-J=`, `-J`), `c` the C
+    preprocessor's (`-P-I`, `-P=-I` and the `-isystem`, `-idirafter`,
+    `-iquote` forms), and the directories of its C sources and forced
+    includes (`-P-include`), with `cFiles` the forced includes themselves.
+    */
+    private static void searchRoots(const string[] argv, out string[] d, out string[] c, out string[] cFiles,
+        out bool hasC) @safe pure
+    {
+        foreach (arg; argv)
+        {
+            foreach (prefix; ["-I=", "-J="])
+                if (arg.startsWith(prefix))
+                {
+                    d ~= arg[prefix.length .. $];
+                    goto next;
+                }
+            foreach (prefix; ["-I", "-J"])
+                if (arg.startsWith(prefix) && arg.length > 2)
+                {
+                    d ~= arg[prefix.length .. $];
+                    goto next;
+                }
+            foreach (pp; ["-P-", "-P=-"])
+                if (arg.startsWith(pp))
+                {
+                    const rest = arg[pp.length .. $];
+                    if (rest.startsWith("include") && rest.length > "include".length)
+                    {
+                        const f = rest["include".length .. $];
+                        cFiles ~= f;
+                        c ~= parentOf(f) == "/" && !f.startsWith("/") ? "." : parentOf(f);
+                        hasC = true;
+                    }
+                    else
+                        foreach (opt; ["isystem", "idirafter", "iquote", "I"])
+                            if (rest.startsWith(opt) && rest.length > opt.length)
+                            {
+                                c ~= rest[opt.length .. $];
+                                break;
+                            }
+                    goto next;
+                }
+            if (arg.length > 2 && arg[0] != '-' && (arg.endsWith(".c") || arg.endsWith(".i")))
+            {
+                hasC = true;
+                const p = parentOf(arg);
+                c ~= p == "/" && !arg.startsWith("/") ? "." : p;
+            }
+        next:
+        }
+    }
     /*
     BGK1: the declared key's preimage, one component per line: the format
     version, the kind, the argument vector with each `$IN(<id>)` naming the
@@ -2159,47 +2372,86 @@ struct ActionDriver
                 s ~= "\n";
             }
         }
-        // A file an argument names: a worktree path, or one outside the
-        // worktree and the Nix store (a library `sourceFiles` names). A store
-        // path's bytes are fixed by its name.
-        static bool namesFile(string arg) @safe pure
-            => arg.length && arg[0] != '-' && arg[0] != '$'
-                && (arg[0] == '/' ? !arg.startsWith("/nix/store/") && arg.length > 1 : arg.canFind('/'));
         a.action.match!(
             (ref const ProcessAction p) {
+                // A relative path is the working directory's: the root's
+                // unless the action runs elsewhere (a Darwin link in `$RUN`).
+                const atRoot = !p.cwd.length || p.cwd == "$ROOT";
                 foreach (n, arg; p.argv)
                 {
                     s ~= "arg ";
                     putNormalized(s, arg);
                     s ~= "\n";
-                    // The program itself is the toolchain's (§8), which
-                    // its identity covers.
-                    if ((n || arg[0] != '/') && namesFile(arg))
-                        input(arg);
-                    // A linker input `lflags` names (`-L<path>`), which the
-                    // linker reads as it reads an object.
-                    else if (n && arg.startsWith("-L") && namesFile(arg[2 .. $]))
-                        input(arg[2 .. $]);
+                    // BGK1: the files it names. The program itself is the
+                    // toolchain's (§8), which its identity covers.
+                    if (n == 0 && arg.startsWith("/"))
+                        continue;
+                    foreach (file; fileOperands(arg))
+                        if ((atRoot || file.startsWith("/") || file.startsWith("$ROOT/")) && !inputLine(s, file))
+                            known = false;
                 }
                 // BGA5's fallback: a compile that cannot map the root to `.` records
                 // it in its outputs, so its absolute path is part of the key.
                 if (a.kind == ActionKind.compile && !p.argv.canFind!(x => x.startsWith("--ffile-prefix-map=")
                     || x.startsWith("-ffile-prefix-map=")))
                     s ~= "root " ~ layout.root ~ "\n";
+                string[] dRoots, cIncludes, cFiles;
+                bool hasC;
+                searchRoots(p.argv, dRoots, cIncludes, cFiles, hasC);
+                // Each root of `dirs` with its tree's digest, under `label`:
+                // false when one lies outside the worktree and the store, or
+                // its walk was incomplete.
+                bool keyRoots(string label, const string[] dirs)
+                {
+                    bool keyed = true;
+                    string[] seen;
+                    foreach (dir; dirs)
+                    {
+                        string named;
+                        final switch (placeOf(dir, named))
+                        {
+                        case Place.worktree:
+                            if (seen.canFind(named))
+                                break;
+                            seen ~= named;
+                            bool complete;
+                            s ~= label ~ " " ~ named ~ " " ~ treeDigest(named, complete) ~ "\n";
+                            keyed = keyed && complete;
+                            break;
+                        case Place.external:
+                            keyed = false;
+                            break;
+                        case Place.store:
+                        case Place.placeholder:
+                            break;
+                        }
+                    }
+                    return keyed;
+                }
                 // BGK2: the C preprocessor reports no failed lookup, so a compile
                 // with ImportC sources keys on every file under its C include
-                // roots and its C sources' own directories (as BGK6 does).
-                // A C root outside the worktree and the Nix store, which no
-                // walk here digests, leaves it without a key, as BGK6's do.
-                if (a.kind == ActionKind.compile)
+                // roots, its C sources' and forced includes' own directories and
+                // its D import roots, which LDC hands the preprocessor too (as
+                // BGK6 does). A root outside the worktree and the Nix store, which
+                // no walk here digests, leaves it without a key, as BGK6's do.
+                // A worktree C root counts without C sources: a D module may import
+                // a C one found on its import path.
+                bool worktreeC;
+                foreach (dir; cIncludes)
                 {
-                    foreach (dir; cRoots(p.argv))
-                        s ~= "c-root " ~ dir ~ " " ~ treeDigest(dir) ~ "\n";
-                    if (p.argv.canFind!(x => x.length > 2 && x[0] != '-' && (x.endsWith(".c") || x.endsWith(".i"))))
-                        foreach (arg; p.argv)
-                            foreach (prefix; ["-P-I", "-I="])
-                                if (arg.startsWith(prefix ~ "/") && !arg[prefix.length .. $].startsWith("/nix/store/"))
-                                    known = false;
+                    string named;
+                    worktreeC = worktreeC || placeOf(dir, named) == Place.worktree;
+                }
+                if (a.kind == ActionKind.compile && (hasC || worktreeC))
+                {
+                    string[] dImports;
+                    foreach (arg; p.argv)
+                        if (arg.startsWith("-I"))
+                            dImports ~= arg[arg.startsWith("-I=") ? 3 : 2 .. $];
+                    known = keyRoots("c-root", cIncludes ~ dImports) && known;
+                    foreach (f; cFiles)
+                        if (!inputLine(s, f))
+                            known = false;
                 }
                 // BGK9: a link keys on where each library it links resolved
                 // along its `-L` search order, and on the candidates absent
@@ -2207,8 +2459,10 @@ struct ActionDriver
                 if (a.kind == ActionKind.link)
                 {
                     auto concrete = a.id.text in concreteProcess;
-                    foreach (line; librarySearch(p.argv, concrete is null ? null : concrete.argv))
+                    bool complete;
+                    foreach (line; librarySearch(p.argv, complete, concrete is null ? null : concrete.argv))
                         s ~= line ~ "\n";
+                    known = known && complete;
                 }
                 // BGK9: the `pkg-config` search behind the flags it uses, so a
                 // `.pc` file edited, or created earlier on the search path,
@@ -2231,23 +2485,16 @@ struct ActionDriver
                 // leaves it without a key: it runs each time rather than rest
                 // on what it did not read.
                 if (a.kind == ActionKind.compile && !withManifest(a))
-                    foreach (arg; p.argv)
-                        foreach (prefix; ["-I=", "-J="])
-                        {
-                            if (!arg.startsWith(prefix))
-                                continue;
-                            const dir = arg[prefix.length .. $];
-                            if (dir.startsWith("/"))
-                                known = known && dir.startsWith("/nix/store/");
-                            else if (!dir.startsWith("$"))
-                                s ~= "root " ~ dir ~ " " ~ treeDigest(dir) ~ "\n";
-                        }
+                    known = keyRoots("root", dRoots) && known;
                 // BGG5: a shader compiler that reports no manifest keys on every
-                // file beneath its device configuration's import roots (BGK6).
+                // file beneath its device configuration's import roots (BGK6),
+                // and has no key with one outside the worktree and the store.
                 if (!withManifest(a))
-                    foreach (dir; shaderRoots(p.argv))
-                        s ~= "shader-root " ~ dir ~ " " ~ treeDigest(dir) ~ "\n";
-                const env = a.kind == ActionKind.generate && p.envDelta.length ? p.envDelta : buildEnvironment();
+                {
+                    bool outside;
+                    const roots = shaderRoots(p.argv, false, &outside);
+                    known = !outside && keyRoots("shader-root", roots) && known;
+                }
                 // BGS8: a redacted value (TDM4) only as a digest keyed with the
                 // store's secret, so the preimage shows it changed and keeps it.
                 string envLine(string name, string value, bool redacted)
@@ -2257,16 +2504,28 @@ struct ActionDriver
                     return "env " ~ name ~ "=" ~ (redacted
                         ? "redacted:" ~ hexOf(blake3Keyed(store.secret, cast(const(ubyte)[]) value)) : value) ~ "\n";
                 }
-                // A generator's own environment may name a producer's outputs
-                // (`PATH=$IN(<id>)`), by their digest as an argument does.
-                foreach (e; env)
-                    s ~= envLine(e.name, normalized(e.value), e.redacted);
+                // BGA4: the environment the action runs with, as
+                // `executionNodes` gives it, each value naming a producer's
+                // outputs by their digest. A generator that states none runs in
+                // its caller's declared environment (BGX1): that, as it runs.
+                if (a.kind == ActionKind.generate && !p.envDelta.length)
+                {
+                    auto concrete = a.id.text in concreteProcess;
+                    if (concrete is null)
+                        known = false;
+                    else
+                        foreach (e; concrete.envDelta)
+                            s ~= envLine(e.name, e.value, e.redacted);
+                }
+                else
+                    foreach (e; buildEnvironment())
+                        if (a.kind != ActionKind.generate || !p.envDelta.canFind!(x => x.name == e.name))
+                            s ~= envLine(e.name, e.value, e.redacted);
                 // D61: a test names the programs it runs by their outputs
                 // digests; a build action keys what it adds to the fixed
                 // environment (DMD's `$CC`, a Darwin link's `ZERO_AR_DATE`).
-                if (env !is p.envDelta)
-                    foreach (e; p.envDelta)
-                        s ~= envLine(e.name, normalized(e.value), e.redacted);
+                foreach (e; p.envDelta)
+                    s ~= envLine(e.name, normalized(e.value), e.redacted);
                 s ~= "cwd " ~ p.cwd ~ "\n";
             },
             (ref const InProcessAction i) {
@@ -2391,16 +2650,32 @@ struct ActionDriver
                 dependentLibrariesOf[at ~ o.path] = o.libraries.dup;
     }
 
-    private string[] librarySearch(const string[] argv, const string[] concrete = null)
+    // `complete` is false when a library resolved where its bytes cannot be
+    // read, or a search directory climbs out of the worktree, which no key
+    // here can describe.
+    private string[] librarySearch(const string[] argv, out bool complete, const string[] concrete = null)
     {
         import sparkles.build_graph.deplibs : dependentLibraries;
 
+        complete = true;
         string[] dirs, names, lines, unread;
+        // `-Bstatic` (the last of it and `-Bdynamic`), or `-static`: the
+        // linker takes archives alone.
+        bool static_;
         foreach (arg; argv)
             if (arg.startsWith("-L-L") && arg.length > 4)
+            {
+                string named;
+                if (placeOf(arg[4 .. $], named) == Place.external && !arg[4 .. $].startsWith("/"))
+                    complete = false;
                 dirs ~= arg[4 .. $];
+            }
             else if (arg.startsWith("-L-l") && arg.length > 4)
                 names ~= arg[4 .. $];
+            else if (arg == "-L-Bstatic" || arg == "-L-static" || arg == "-static")
+                static_ = true;
+            else if (arg == "-L-Bdynamic")
+                static_ = false;
         foreach (arg; concrete)
             if ((arg.endsWith(".o") || arg.endsWith(".a")) && layout.cache.length
                     && arg.startsWith(layout.cache ~ "/"))
@@ -2435,7 +2710,18 @@ struct ActionDriver
             string found;
             foreach (dir; dirs)
             {
-                foreach (file; ["lib" ~ name ~ ".so", "lib" ~ name ~ ".a"])
+                // `-l:<file>` names the file itself.
+                version (OSX)
+                    const suffixes = static_ ? [".a"] : [".dylib", ".tbd", ".a"];
+                else
+                    const suffixes = static_ ? [".a"] : [".so", ".a"];
+                string[] files;
+                if (name.startsWith(":"))
+                    files = [name[1 .. $]];
+                else
+                    foreach (suffix; suffixes)
+                        files ~= "lib" ~ name ~ suffix;
+                foreach (file; files)
                 {
                     const path = dir ~ "/" ~ file;
                     if (present(path))
@@ -2451,11 +2737,22 @@ struct ActionDriver
             // The library's bytes outside the Nix store, whose paths fix
             // theirs: an archive is linked in, and a shared library's
             // symbols decide what the link resolves.
+            // An absolute one is read where its links lead (`libfoo.so` is one to
+            // `libfoo.so.1`), and named so: retargeting the link changes it.
             string bytes;
             if (found.length && !found.startsWith("/nix/store/"))
             {
+                const target = found.startsWith("/") ? realPathOf(found) : found;
                 ubyte[32] d;
-                bytes = digestOf(found, d) ? " " ~ hexOf(d) : " unreadable";
+                if (target.startsWith("/nix/store/"))
+                    bytes = " -> " ~ target;
+                else if (target.length && digestOf(target, d))
+                    bytes = (target == found ? "" : " -> " ~ target) ~ " " ~ hexOf(d);
+                else
+                {
+                    bytes = " unreadable";
+                    complete = false;
+                }
             }
             lines ~= found.length ? text("library ", name, " ", found, " after ", absentBefore, " absent", bytes)
                 : "library " ~ name ~ " unresolved";
@@ -2467,7 +2764,7 @@ struct ActionDriver
     // compiler's `--described=$IN(<id>)/device.json` names, from the
     // description its producer writes; with `withSources`, its source files
     // too, which BGK8 counts among the roots a manifest may lie in.
-    private string[] shaderRoots(const string[] argv, bool withSources = false)
+    private string[] shaderRoots(const string[] argv, bool withSources = false, bool* outside = null)
     {
         import std.json : JSONException, JSONType, parseJSON;
 
@@ -2493,7 +2790,10 @@ struct ActionDriver
                     foreach (p; t["buildSettings"]["importPaths"].array
                             ~ (withSources && "sourceFiles" in t["buildSettings"].objectNoRef
                                 ? t["buildSettings"]["sourceFiles"].array : null))
-                        if (p.type == JSONType.string && p.str.startsWith("$ROOT/"))
+                        if (p.type == JSONType.string && outside !is null && !p.str.startsWith("$ROOT/")
+                                && !p.str.startsWith("/nix/store/"))
+                            *outside = true;
+                        else if (p.type == JSONType.string && p.str.startsWith("$ROOT/"))
                         {
                             auto d = p.str["$ROOT/".length .. $];
                             while (d.length && d[$ - 1] == '/')
@@ -2508,50 +2808,37 @@ struct ActionDriver
         return dirs;
     }
 
-    // The worktree directories a compile's C preprocessor searches: each C
-    // source's own and each C include root (`-P-I`) in the worktree.
-    private static string[] cRoots(const string[] argv) @safe pure
-    {
-        string[] dirs;
-        void add(string d)
-        {
-            if (d.length && !d.startsWith("/") && !d.startsWith("$") && !dirs.canFind(d))
-                dirs ~= d;
-        }
-        foreach (arg; argv)
-        {
-            if (arg.startsWith("-P-I"))
-                add(arg[4 .. $]);
-            else if (arg.length > 2 && arg[0] != '-' && (arg[$ - 2 .. $] == ".c" || arg[$ - 2 .. $] == ".i"))
-                add(parentOf(arg));
-        }
-        // LDC hands the preprocessor its D import roots too.
-        if (dirs.length)
-            foreach (arg; argv)
-                if (arg.startsWith("-I="))
-                    add(arg[3 .. $]);
-        return dirs;
-    }
-
     // The digest of every regular file beneath the worktree directory `dir`,
     // by path and content, in path order (BGK6's reading of a root).
-    private string treeDigest(string dir)
+    // `complete` says the walk read every entry: one it could not list,
+    // stat or read, or a link it could not follow to a file in the worktree,
+    // leaves the digest short of what a tool searching the root may read.
+    private string treeDigest(string dir, out bool complete)
     {
         // Once per run, but a root the run's own actions may write beneath.
         const memo = !mutable(dir) && !holdsCache(dir) && normalized(dir);
         if (memo)
             if (auto known = dir in treeDigests)
+            {
+                complete = (dir in treesIncomplete) is null;
                 return *known;
-        const digest = walkedTreeDigest(dir);
+            }
+        const digest = walkedTreeDigest(dir, complete);
         if (memo)
+        {
             treeDigests[dir] = digest;
+            if (!complete)
+                treesIncomplete[dir] = true;
+        }
         return digest;
     }
 
     private string[string] treeDigests; // each worktree root's, once per run, as its files' digests are
+    private bool[string] treesIncomplete; // the roots among them a walk could not read whole
 
-    private string walkedTreeDigest(string dir)
+    private string walkedTreeDigest(string dir, out bool complete)
     {
+        complete = true;
         import std.algorithm.sorting : sort;
         import sparkles.base.hash.blake3 : blake3;
         import sparkles.base.vfs.types : EntryKind;
@@ -2568,13 +2855,19 @@ struct ActionDriver
             }
             auto listing = d.value.list();
             if (listing.hasError)
+            {
+                complete = false;
                 return spoil("a key's tree walk cannot list " ~ path);
+            }
             string[] names;
             while (true)
             {
                 auto more = listing.value.next();
                 if (more.hasError)
+                {
+                    complete = false;
                     spoil("a key's tree walk cannot list " ~ path);
+                }
                 if (more.hasError || !more.value)
                     break;
                 names ~= listing.value.front.name.idup;
@@ -2606,18 +2899,24 @@ struct ActionDriver
                 auto st = d.value.statAt(n);
                 if (st.hasError)
                 {
+                    complete = false;
                     spoil("a key's tree walk cannot stat " ~ child);
                     continue;
                 }
                 kinds[n] = st.value.kind;
                 if (st.value.kind == EntryKind.directory)
                     walk(child);
-                else if (st.value.kind == EntryKind.regular)
+                else if (st.value.kind == EntryKind.regular || st.value.kind == EntryKind.symlink)
                 {
+                    // A link is read where it leads in the worktree, as a tool
+                    // searching the root reads it; one that leads elsewhere, or
+                    // to a directory, is more than this walk can describe.
                     ubyte[32] digest;
                     // A file the run's own actions write is read afresh.
                     if (digestOf(child, digest, fresh: mutable(child)))
                         lines ~= child ~ " " ~ hexOf(digest);
+                    else
+                        complete = false;
                 }
             }
         }
@@ -2646,7 +2945,8 @@ struct ActionDriver
             }
         // A failure published without a manifest (BGA9), under the
         // conservative key of the roots it searched.
-        if (auto r = store.find(failureKey(a, declared)))
+        const conservativeKey = failureKey(a, declared);
+        if (auto r = conservativeKey.length ? store.find(conservativeKey) : null)
             if (r.status != 0)
             {
                 conservative = true;
@@ -2656,20 +2956,39 @@ struct ActionDriver
     }
 
     // The conservative key of a compile's failure (BGA9, BGK6): its declared
-    // key and the digest of every file beneath each worktree root it searches.
+    // key and the digest of every file beneath each worktree root it searches,
+    // its C roots with C sources; null when a root lies outside the worktree
+    // and the store, or a walk was incomplete: such a failure is not kept.
     private string failureKey(ref const Action a, string declared)
     {
         string s = "failure " ~ declared ~ "\n";
+        bool keyed = true;
         a.action.match!(
             (ref const ProcessAction p) {
-                foreach (arg; p.argv)
-                    foreach (prefix; ["-I=", "-J="])
-                        if (arg.startsWith(prefix) && !arg[prefix.length .. $].startsWith("/")
-                                && !arg[prefix.length .. $].startsWith("$"))
-                            s ~= "root " ~ arg[prefix.length .. $] ~ " " ~ treeDigest(arg[prefix.length .. $]) ~ "\n";
+                string[] d, c, cFiles;
+                bool hasC;
+                searchRoots(p.argv, d, c, cFiles, hasC);
+                foreach (dir; hasC ? d ~ c : d)
+                {
+                    string named;
+                    final switch (placeOf(dir, named))
+                    {
+                    case Place.worktree:
+                        bool complete;
+                        s ~= "root " ~ named ~ " " ~ treeDigest(named, complete) ~ "\n";
+                        keyed = keyed && complete;
+                        break;
+                    case Place.external:
+                        keyed = false;
+                        break;
+                    case Place.store:
+                    case Place.placeholder:
+                        break;
+                    }
+                }
             },
             (ref const _) {});
-        return declaredKeyOf(s);
+        return keyed ? declaredKeyOf(s) : null;
     }
 
     private bool holds(const ref Manifest m)
@@ -4357,9 +4676,11 @@ private ActionDriver* partDriver(ref RunPart part, const TaskNode[] nodes, InPro
         (ref TaskContext!Sched ctx, const ref InProcessAction a) => driver.generateFile(ctx, a));
     driver.processes.register("generate:failing-tools",
         (ref TaskContext!Sched ctx, const ref InProcessAction a) => driver.generateFailingTools(ctx, a));
-    // The client's own in-process actions: ci's test actions (CIC11).
+    // The client's own in-process actions: ci's test actions (CIC11). None
+    // replaces a generator: their keys name this binary's code (BGT1).
     foreach (name, handler; handlers)
-        driver.processes.register(name, handler);
+        if (!name.startsWith("generate:"))
+            driver.processes.register(name, handler);
     return driver;
 }
 
@@ -5982,17 +6303,20 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     }
 }
 
-/// The key audit (testing.md, "What a key covers"): each input that can
-/// change an action's output, changed alone, makes the action run again,
+/// The key audit (testing.md, Oracle 9's "The key audit"): each input that
+/// can change an action's output, changed alone, makes the action run again,
 /// and an input no walk here can digest leaves the action without a key.
 @("build_graph.execute.keys.coverEveryInput")
 @system unittest
 {
+    import core.sys.posix.unistd : symlink;
     import std.algorithm.iteration : splitter;
+    import std.algorithm.sorting : sort;
     import std.array : appender;
     import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir, write;
     import std.path : buildPath;
     import std.process : environment, thisProcessID;
+    import std.string : toStringz;
     import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
     import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
 
@@ -6009,45 +6333,69 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
         if (exists(top))
             rmdirRecurse(top);
     const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), ext = buildPath(top, "ext");
-    foreach (d; [buildPath(root, "lib"), buildPath(root, "src"), buildPath(ext, "inc")])
-        mkdirRecurse(d);
-    write(buildPath(root, "lib/libfoo.a"), "foo 1");
-    write(buildPath(root, "lib/script.ld"), "SECTIONS 1");
-    write(buildPath(root, "src/in.txt"), "in 1");
-    write(buildPath(root, "src/a.c"), "int a;");
+    foreach (d; ["lib", "lib2", "src", "gen", "other", "inc2", "inc3", "pkg/src"])
+        mkdirRecurse(buildPath(root, d));
+    mkdirRecurse(buildPath(ext, "inc"));
+    void put(string path, string bytes) { write(buildPath(root, path), bytes); }
+    put("lib/libfoo.a", "foo 1");
+    put("lib/script.ld", "SECTIONS 1");
+    put("lib/exports.map", "{ global: *; };");
+    put("lib/flags.rsp", "-v");
+    put("lib/darwin.a", "darwin 1");
+    put("lib2/libbaz.so", "baz.so 1");
+    put("lib2/libbaz.a", "baz.a 1");
+    put("gen/in.txt", "in 1");
+    put("src/a.c", "int a;");
+    put("other/target.d", "module target;");
+    put("pkg/src/m.d", "module m;");
     write(buildPath(ext, "libbar.a"), "bar 1");
+    assert(symlink("../other/target.d".toStringz, buildPath(root, "inc3/link.d").toStringz) == 0);
 
-    // A link that resolves `foo` along `-L-Llib`, names a library outside
-    // the worktree and a linker script by `-L`; a generator and one whose
-    // environment names its outputs; an in-process generator; and two
-    // conservative compiles, one with an import root and one with a C
-    // include root outside the worktree and the store; and a test.
-    const l = taskId("link", "r.l", "test-root", "ldc", "abc").value;
-    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
-    const q = taskId("generate", "r.q", "library", "ldc", "abc").value;
-    const f = taskId("generate", "r.f", "library", "ldc", "abc").value;
-    const k = taskId("compile", "r.k", "library", "ldc", "abc").value;
-    const c = taskId("compile", "r.c", "library", "ldc", "abc").value;
-    const t = taskId("test", "r.t", "test-root", "ldc", "abc").value;
+    TaskId id(string kind, string name, string role = "library")
+        => taskId(kind, name, role, "ldc", "abc").value;
+    const l = id("link", "r.l", "test-root"), l2 = id("link", "r.l2", "test-root");
+    const p = id("generate", "r.p"), q = id("generate", "r.q"), f = id("generate", "r.f");
+    const rt = id("generate", "r.rt", "test-root");
+    const k = id("compile", "r.k"), k2 = id("compile", "r.k2"), c = id("compile", "r.c");
+    const c2 = id("compile", "r.c2"), c3 = id("compile", "r.c3");
+    const t = id("test", "r.t", "test-root");
     ActionGraph g;
-    g.actions ~= Action(ActionKind.link, l, 0, TaskAction(ProcessAction(argv: [sh, "-c", "printf l > $OUT/l", "sh",
-        "-L-Llib", "-L-lfoo", buildPath(ext, "libbar.a"), "-Llib/script.ld"])), [DeclaredOutput("l")],
-        defaultWeight(ActionKind.link));
-    g.actions ~= Action(ActionKind.generate, p, 1, TaskAction(ProcessAction(argv: [sh, "-c",
-        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/x", "sh", "src/in.txt"])), [DeclaredOutput("x")],
-        defaultWeight(ActionKind.generate));
-    g.actions ~= Action(ActionKind.generate, q, 2, TaskAction(ProcessAction(argv: [sh, "-c",
-        "IFS= read -r x < \"$FROM/x\"; printf %s \"$x\" > $OUT/y"], envDelta: [EnvEntry("FROM", "$IN(" ~ p.text ~ ")")])),
-        [DeclaredOutput("y")], defaultWeight(ActionKind.generate));
+    size_t variant;
+    void process(ActionKind kind, TaskId task, string script, string[] args, EnvEntry[] env = null)
+    {
+        g.actions ~= Action(kind, task, variant++, TaskAction(ProcessAction(argv: [sh, "-c", script, "sh"] ~ args,
+            envDelta: env)), [DeclaredOutput("o")], defaultWeight(kind));
+    }
+    // Links: `foo` resolved along `-L-Llib`, a library outside the worktree,
+    // linker files named through `-L` (a plain operand, a script, a version
+    // script), a response file and a `$ROOT/` operand; and `baz` under
+    // `-Bstatic`, where the archive wins over the shared library beside it.
+    process(ActionKind.link, l, "printf l > $OUT/o", ["-L-Llib", "-L-lfoo", buildPath(ext, "libbar.a"),
+        "-Llib/script.ld", "-L-Tlib/script.ld", "-L--version-script=lib/exports.map", "@lib/flags.rsp",
+        "$ROOT/lib/darwin.a"]);
+    process(ActionKind.link, l2, "printf l > $OUT/o", ["-L-Bstatic", "-L-Llib2", "-L-lbaz"]);
+    // A generator, and one whose environment names its outputs.
+    process(ActionKind.generate, p, "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/o", ["gen/in.txt"]);
+    process(ActionKind.generate, q, "IFS= read -r x < \"$FROM/o\"; printf %s \"$x\" > $OUT/o", null,
+        [EnvEntry("FROM", "$IN(" ~ p.text ~ ")")]);
     g.edges ~= TaskEdge(p, q, EdgeCondition.onSuccess, EdgeReason.packageDependency);
-    g.actions ~= Action(ActionKind.generate, f, 3, TaskAction(InProcessAction("generate:file", ["$OUT/f", "f"])),
-        [DeclaredOutput("f")], defaultWeight(ActionKind.generate));
-    g.actions ~= Action(ActionKind.compile, k, 4, TaskAction(ProcessAction(argv: [sh, "-c", "printf k > $OUT/k.o",
-        "sh", "-I=" ~ buildPath(ext, "inc")])), [DeclaredOutput("k.o")], defaultWeight(ActionKind.compile));
-    g.actions ~= Action(ActionKind.compile, c, 5, TaskAction(ProcessAction(argv: [sh, "-c", "printf c > $OUT/c.o",
-        "sh", "src/a.c", "-P-I" ~ buildPath(ext, "inc")])), [DeclaredOutput("c.o")], defaultWeight(ActionKind.compile));
-    g.actions ~= Action(ActionKind.test, t, 6, TaskAction(ProcessAction(argv: [sh, "-c", "printf t > $OUT/t"])),
-        [DeclaredOutput("t")], defaultWeight(ActionKind.test));
+    // In-process generators: a file, and a test root reading the tested source.
+    g.actions ~= Action(ActionKind.generate, f, variant++, TaskAction(InProcessAction("generate:file", ["$OUT/o", "f"])),
+        [DeclaredOutput("o")], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, rt, variant++, TaskAction(InProcessAction("generate:test-root-module",
+        ["pkg", "$OUT/dub_test_root.d", "src", "--", "src/m.d"])), [DeclaredOutput("dub_test_root.d")],
+        defaultWeight(ActionKind.generate));
+    // Conservative compiles: one with an import root outside the worktree
+    // (unkeyed), one whose root holds a link to a worktree file.
+    process(ActionKind.compile, k, "printf k > $OUT/o", ["-I=" ~ buildPath(ext, "inc")]);
+    process(ActionKind.compile, k2, "printf k > $OUT/o", ["-I=inc3"]);
+    // ImportC compiles: C include roots outside the worktree in DMD's and the
+    // `-isystem` spelling (unkeyed), and one in the worktree named absolutely.
+    process(ActionKind.compile, c, "printf c > $OUT/o", ["src/a.c", "-P=-I" ~ buildPath(ext, "inc")]);
+    process(ActionKind.compile, c3, "printf c > $OUT/o", ["src/a.c", "-P-isystem" ~ buildPath(ext, "inc")]);
+    process(ActionKind.compile, c2, "printf c > $OUT/o", ["src/a.c", "-P-I" ~ buildPath(root, "inc2")]);
+    // And a test.
+    process(ActionKind.test, t, "printf t > $OUT/o", null);
 
     RunStats stats;
     size_t runs;
@@ -6064,44 +6412,56 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
         auto log = appender!string;
         const r = runActions(nodes, g, layout, log, 2, &stats);
         assert(r.exitCode == 0, log[]);
-        assert(readText(buildPath(run, "out", RunLayout.idPath(q), "y")) == readText(buildPath(root, "src/in.txt")),
+        assert(readText(buildPath(run, "out", RunLayout.idPath(q), "o")) == readText(buildPath(root, "gen/in.txt")),
             "the consumer read its producer's output");
-        auto sorted = stats.executedTasks.dup;
-        import std.algorithm.sorting : sort;
-
-        return sorted.sort.release;
+        return stats.executedTasks.dup.sort.release;
     }
-    string[] ids(const TaskId[] xs...)
+    // Unkeyed, `k`, `c` and `c3` run every time, and a test is never reused
+    // (BGX3); `changed` are those that run besides.
+    void runsAgain(string why, const TaskId[] changed...)
     {
-        import std.algorithm.sorting : sort;
-
-        string[] s;
-        foreach (x; xs)
-            s ~= x.text;
-        return s.sort.release;
+        string[] want;
+        foreach (x; changed ~ [k, c, c3, t])
+            want ~= x.text;
+        const got = ran();
+        assert(got == want.sort.release, why ~ ": " ~ text(got));
     }
 
     cast(void) ran(); // cold
-    // Unkeyed, the two compiles run every time, and a test is never reused
-    // (BGX3); everything else is.
-    assert(ran() == ids(k, c, t), text(ran()));
-    assert(k.text !in stats.declaredKeys && c.text !in stats.declaredKeys, text(stats.declaredKeys));
+    runsAgain("warm");
+    foreach (x; [k, c, c3])
+        assert(x.text !in stats.declaredKeys, x.text);
     // A library the link resolved, rewritten in place (BGK9).
-    write(buildPath(root, "lib/libfoo.a"), "foo 2");
-    assert(ran() == ids(l, k, c, t), "a resolved library's bytes");
+    put("lib/libfoo.a", "foo 2");
+    runsAgain("a resolved library's bytes", l);
     // A library outside the worktree, named as an argument.
     write(buildPath(ext, "libbar.a"), "bar 2");
-    assert(ran() == ids(l, k, c, t), "an argument's file outside the worktree");
-    // A linker input `lflags` names.
-    write(buildPath(root, "lib/script.ld"), "SECTIONS 2");
-    assert(ran() == ids(l, k, c, t), "a `-L` file");
+    runsAgain("an argument's file outside the worktree", l);
+    // Linker files named through `-L`, a response file, a `$ROOT/` operand.
+    foreach (file; ["lib/script.ld", "lib/exports.map", "lib/flags.rsp", "lib/darwin.a"])
+    {
+        put(file, readText(buildPath(root, file)) ~ " 2");
+        runsAgain(file, l);
+    }
+    // Under `-Bstatic`, the archive.
+    put("lib2/libbaz.a", "baz.a 2");
+    runsAgain("the archive -Bstatic resolves", l2);
     // A producer's outputs, named through its consumer's environment.
-    write(buildPath(root, "src/in.txt"), "in 2");
-    assert(ran() == ids(p, q, k, c, t), "a producer named in the environment");
+    put("gen/in.txt", "in 2");
+    runsAgain("a producer named in the environment", p, q);
+    // A tested source a test root reads.
+    put("pkg/src/m.d", "module n;");
+    runsAgain("a tested source", rt);
+    // A file a conservative compile's root reaches through a link.
+    put("other/target.d", "module target2;");
+    runsAgain("a file reached through a link", k2);
+    // A header in a C root named by its absolute path in the worktree.
+    put("inc2/h.h", "int h;");
+    runsAgain("a header in a worktree C root", c2);
     // The in-process generators' code (BGT1).
     handlers = "code 2";
-    assert(ran() == ids(f, k, c, t), "the in-process generator's code");
-    assert(ran() == ids(k, c, t));
+    runsAgain("the in-process generators' code", f, rt);
+    runsAgain("settled");
 }
 
 /// Odd store states fall back safely: each is a miss or is ignored, never a

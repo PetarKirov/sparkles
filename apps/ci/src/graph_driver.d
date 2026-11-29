@@ -1814,6 +1814,9 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         // The file system's clock as planning begins: a file modified within
         // two seconds of it is read on reuse (BGK5).
         const clock = reuse && !dry ? planClock(o.cache) : PlanClock.init;
+        // A run plans with `pkg-config`'s answers of now: a `.pc` file edited
+        // since an earlier plan in this process (a watch round) is read again.
+        forgetPkgConfigAnswers();
         g.plan = planRepository(root, false, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages,
             o.coverage, o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration,
             o.testBuildType);
@@ -2429,6 +2432,22 @@ string[] configDirectories(string config, string[]* mentioned = null)
     // `/usr/local/lib`, its Android SDK among them: ten minutes a run.
     import std.string : indexOf;
 
+    // A switch's path: an import or library root, or any other a switch names
+    // (`-P-I/opt/headers`, `-L/opt/lib/x.a`), which `mentioned` takes too.
+    void consider(const(char)[] s)
+    {
+        foreach (prefix; ["-I=", "-P=-I", "-P-I", "-P-isystem", "-P-idirafter", "-L-L", "-L-rpath=", "-L", "-I",
+                "-J=", "-J", "-conf=", "-defaultlib=", "-gcc=", "-linker="])
+            if (s.startsWith(prefix))
+            {
+                s = s[prefix.length .. $];
+                break;
+            }
+        if (mentioned !is null && s.startsWith("/") && !s.canFind('%'))
+            *mentioned ~= s.idup;
+        if (s.startsWith("/") && !s.canFind('%') && exists(s) && isDir(s) && !dirs.canFind(s))
+            dirs ~= s.idup;
+    }
     for (size_t i; i < text_.length; ++i)
     {
         const lineComment = text_[i] == '#'
@@ -2452,18 +2471,22 @@ string[] configDirectories(string config, string[]* mentioned = null)
             j += quote == '"' && text_[j] == '\\' ? 2 : 1; // `\"` is no string's end
         if (j > text_.length)
             j = text_.length;
-        auto s = text_[i + 1 .. j];
+        consider(text_[i + 1 .. j]);
         i = j;
-        if (s.startsWith("-I="))
-            s = s[3 .. $];
-        else if (s.startsWith("-I"))
-            s = s[2 .. $];
-        else if (s.startsWith("-L-L"))
-            s = s[4 .. $];
-        if (mentioned !is null && s.startsWith("/") && !s.canFind('%'))
-            *mentioned ~= s.idup;
-        if (s.startsWith("/") && !s.canFind('%') && exists(s) && isDir(s) && !dirs.canFind(s))
-            dirs ~= s.idup;
+    }
+    // DMD's `dmd.conf` names its switches unquoted, on `DFLAGS=` lines.
+    {
+        import std.string : lineSplitter, strip;
+        import std.array : split;
+
+        foreach (line; text_.lineSplitter)
+        {
+            const l = line.strip;
+            if (l.startsWith("DFLAGS="))
+                foreach (word; l["DFLAGS=".length .. $].split)
+                    if (!word.startsWith("\""))
+                        consider(word);
+        }
     }
     return dirs;
 }
@@ -3137,6 +3160,15 @@ private string toolchainKey(const Tools tools)
         "/etc/ldc/ldc2.conf", "/etc/dmd.conf"];
     if (home.length)
         candidates ~= [buildPath(home, ".ldc", "ldc2.conf"), buildPath(home, "dmd.conf"), buildPath(home, ".dmd.conf")];
+    // And the XDG configuration directories, which newer LDCs search too.
+    const xdgHome = environment.get("XDG_CONFIG_HOME", home.length ? buildPath(home, ".config") : "");
+    field("XDG_CONFIG_HOME", environment.get("XDG_CONFIG_HOME", "\x01unset"));
+    if (xdgHome.length)
+        candidates ~= buildPath(xdgHome, "ldc", "ldc2.conf");
+    field("XDG_CONFIG_DIRS", environment.get("XDG_CONFIG_DIRS", "\x01unset"));
+    foreach (dir; environment.get("XDG_CONFIG_DIRS", "/etc/xdg").split(':'))
+        if (dir.length)
+            candidates ~= buildPath(dir, "ldc", "ldc2.conf");
     if (tools.compiler.length && !inNixStore(tools.compiler))
     {
         const bin = dirName(tools.compiler);
