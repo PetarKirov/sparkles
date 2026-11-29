@@ -455,17 +455,43 @@ Stages, each measured as it lands:
    run's result keys without deriving them.
 
 10. **A run with nothing changed decides once.** On pc2-local, a fully warm
-    `ci test --build-only` over one cache, 7 runs per commit, medians:
+    `ci test --build-only` over one cache, one pass, 7 runs per commit,
+    medians:
 
-    | Commit                                                             | Wall    |
-    | ------------------------------------------------------------------ | ------- |
-    | before                                                             | 0.826 s |
-    | the whole-run record (BGS12): every fact checked, no key or lookup | 0.534 s |
-    | a lease is a line in the run's journal (layout 4)                  | 0.497 s |
+    | Commit                                                               | Wall    |
+    | -------------------------------------------------------------------- | ------- |
+    | before                                                               | 0.847 s |
+    | the whole-run record (BGS12): every fact checked, no key or lookup   | 0.605 s |
+    | a lease is a line in the run's journal (layout 4)                    | 0.492 s |
+    | the record's facts on threads, its sample and links beside the run   | 0.424 s |
+    | no eviction scan after a run that published nothing                  | 0.378 s |
+    | a reused task's trace row drawn only when shown                      | 0.355 s |
+    | the kept plan's read set checked on threads                          | 0.314 s |
+    | the reviews' fixes (facts by entries' kinds, journals by generation) | 0.298 s |
+    | the recipes read for test legs only                                  | 0.283 s |
+    | the files a lookup parses checked by their bytes; full-disk leases   | 0.295 s |
 
-    The record holds 593 results and the facts their keys and lookups rested
-    on; a run that finds every one holding links each action to its result.
-    The run phase 0.49–0.62 s → 0.22–0.34 s.
+    The record holds the 593 results and the 4.7k facts their keys and
+    lookups rested on; a run that finds every one holding links each action
+    to its result: 15 ms in all, 10 of it the links. The phases at the last
+    commit: startup 51–68 ms, toolchain 0.4 ms, the kept plan's check
+    106–149 ms, preparing 19–20 ms, the run 63–87 ms, the store's end
+    0.1 ms. `ci test` right after `--build-only` runs no compile or link, and
+    its test phase, the two binaries alternating, is unchanged (base 87.4 s
+    and 92.6 s, after 92.1 s and 95.7 s; `wired`'s leg, 1.2–1.3 min, the
+    critical path in every run).
+
+    What is left, toward 200 ms (no resident process): the startup's
+    transient scope (about 45 ms of 60: the `systemd-run` probe, itself a
+    scope, and the re-execution into one; the probe could be remembered per
+    user session); the kept plan's check (decode about 20 ms, then its 208
+    listings, each a fileset resolution, and 2,083 file identities, now on
+    threads: a listing could be checked by the identities of the directories
+    it walked instead, and the resolver's storage, zero-filled per listing,
+    reused); preparing the nodes (`executionNodes`, about 19 ms); and the
+    executor's own cost per task (events, the summary's observer) in the run
+    phase, about 40 ms. The `mallopt` thresholds stay: the listings still
+    allocate their storage per resolution.
 
 Gate:
 
