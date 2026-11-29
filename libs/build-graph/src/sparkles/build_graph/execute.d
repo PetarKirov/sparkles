@@ -387,8 +387,8 @@ import sparkles.build_graph.store : Manifest, ManifestEntry, OutputRecord, Resul
     preimageDifferences, differences,
     cacheDirTag, declaredKeyOf, formatVersion, hexOf, layoutDir, layoutVersion, parseHex, readAll, readBytes,
     identityMask, resultKey, statPath, resolvedPath;
-import sparkles.build_graph.fast_path : Fact, FactKind, FactRoot, FastHit, FastRecord, writable;
-import sparkles.base.vfs.types : Stat;
+import sparkles.build_graph.fast_path : entriesDigest, Fact, FactKind, FactRoot, FastHit, FastRecord, writable;
+import sparkles.base.vfs.types : EntryKind, Stat;
 
 // A producer a digest record served, and what its publication needs (BGS5).
 private struct Recorded
@@ -1334,12 +1334,12 @@ struct ActionDriver
                 return;
             }
         }
-        // The listings this run read, by identity (BGK2). A listing its
-        // directory's identity does not vouch for (too recent, or on another
-        // file system) keeps no record: its names alone would not say that
-        // an entry became a directory.
+        // The listings this run read (BGK2), by identity; one its directory's
+        // identity does not vouch for (too recent, or on another file system)
+        // by its entries' names and kinds as it was listed, so an entry that
+        // became a directory changes it.
         listings.eachCurrent((string rootName, string dir, ulong device, ulong inode, long mtime, long ctime,
-            bool vouched, const(bool)[string] names) {
+            bool vouched, const(EntryKind)[string] kinds) {
             const root = rootName == "/" ? FactRoot.system : FactRoot.worktree;
             const path = root == FactRoot.system ? "/" ~ dir : dir;
             if (vouched && clocked && device == clockDevice)
@@ -1352,7 +1352,11 @@ struct ActionDriver
                 fact(f);
             }
             else
-                spoil("the listing of " ~ path ~ " is too recent to vouch for");
+            {
+                Fact f = Fact(FactKind.entries, root, path);
+                f.digest = entriesDigest(kinds);
+                fact(f);
+            }
         });
         if (spoiledBy.length)
         {
@@ -2423,7 +2427,9 @@ struct ActionDriver
                 names ~= listing.value.front.name.idup;
             }
             // BGS12: the directory, by its identity, when that vouches for
-            // its entries; else the run keeps no record.
+            // its entries; else by their names and kinds as this walk saw them.
+            bool byEntries;
+            EntryKind[string] kinds;
             if (recording && !spoiledBy.length)
             {
                 auto st = d.value.stat(identityMask);
@@ -2432,8 +2438,15 @@ struct ActionDriver
                 else if (vouches(st.value))
                     fact(Fact.identified(FactKind.tree, FactRoot.worktree, path, st.value));
                 else
-                    spoil("the tree walk of " ~ path ~ " is too recent to vouch for");
+                    byEntries = true;
             }
+            scope (exit)
+                if (byEntries)
+                {
+                    auto f = Fact(FactKind.treeEntries, FactRoot.worktree, path);
+                    f.digest = entriesDigest(kinds);
+                    fact(f);
+                }
             foreach (n; names)
             {
                 const child = path ~ "/" ~ n;
@@ -2443,6 +2456,7 @@ struct ActionDriver
                     spoil("a key's tree walk cannot stat " ~ child);
                     continue;
                 }
+                kinds[n] = st.value.kind;
                 if (st.value.kind == EntryKind.directory)
                     walk(child);
                 else if (st.value.kind == EntryKind.regular)
@@ -3718,6 +3732,24 @@ private struct FactChecker
         return true;
     }
 
+    // `d`'s entries, each with the kind its listing gives; false when it
+    // cannot be listed.
+    private static bool listKinds(D)(ref D d, ref EntryKind[string] kinds)
+    {
+        auto listing = d.list();
+        if (listing.hasError)
+            return false;
+        while (true)
+        {
+            auto more = listing.value.next();
+            if (more.hasError)
+                return false;
+            if (!more.value)
+                return true;
+            kinds[listing.value.front.name.idup] = listing.value.front.kind;
+        }
+    }
+
     /// Why `f` no longer holds, or null.
     string fails(ref const Fact f)
     {
@@ -3769,6 +3801,37 @@ private struct FactChecker
         case FactKind.treeGone:
             // As the walk opened it: through the worktree's own root.
             return worktree.walk(f.path).hasError ? null : f.path ~ " appeared";
+        case FactKind.entries:
+            // As a listing gives them, links refused.
+            const sys = f.root == FactRoot.system;
+            const inRoot = sys ? f.path[1 .. $] : f.path;
+            EntryKind[string] kinds;
+            bool listed;
+            if (!inRoot.length)
+                listed = sys ? listKinds(top, kinds) : listKinds(tree, kinds);
+            else
+            {
+                auto d = sys ? top.walk(inRoot) : tree.walk(inRoot);
+                listed = !d.hasError && listKinds(d.value, kinds);
+            }
+            return listed && entriesDigest(kinds) == f.digest ? null : changed();
+        case FactKind.treeEntries:
+            // As the walk saw them: through the worktree's own root, each
+            // entry statted.
+            auto d = worktree.walk(f.path);
+            if (d.hasError)
+                return f.path ~ " is gone";
+            EntryKind[string] kinds;
+            if (!listKinds(d.value, kinds))
+                return changed();
+            foreach (name, ref kind; kinds)
+            {
+                auto s = d.value.statAt(name);
+                if (s.hasError)
+                    return changed();
+                kind = s.value.kind;
+            }
+            return entriesDigest(kinds) == f.digest ? null : changed();
         }
     }
 }
