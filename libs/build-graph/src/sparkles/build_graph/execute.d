@@ -389,6 +389,7 @@ import sparkles.build_graph.store : Manifest, ManifestEntry, OutputRecord, Resul
     identityMask, resultKey, statPath, resolvedPath;
 import sparkles.build_graph.fast_path : entriesDigest, Fact, FactKind, FactRoot, FastHit, FastRecord, writable;
 import sparkles.base.vfs.types : EntryKind, Stat;
+import sparkles.test_runner.attributes : serial;
 
 // BGS12: a lookup's question about the run directory, and its answer.
 private struct RunProbe
@@ -5704,4 +5705,177 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     assert(a.length == 7 && a[0 .. 4].all!(t => t.startsWith("compile:")) && a[4 .. $].all!(t => t.startsWith("link:")));
     assert(determinismSample(keys, "aaaa", 4) == a);
     assert(determinismSample(keys, "bbbb", 4) != a);
+}
+
+/// TDM20, ci CIC23: an action killed at its own memory limit records that
+/// limit as its peak, marked a kill, under its memory identity, which is what
+/// the next run predicts it from (`ci`'s `run_resources.predict`), so its
+/// next limit is twice it. The limit needs a delegated memory controller, so
+/// the test re-runs itself alone in a delegated user scope, and skips without
+/// one.
+@("build_graph.execute.memoryPeaks.aKillRecordsItsLimit")
+@serial
+@system unittest
+{
+    version (linux)
+    {
+        import std.algorithm.iteration : splitter;
+        import std.algorithm.searching : canFind;
+        import std.array : appender;
+        import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir, thisExePath;
+        import std.path : buildPath;
+        import std.process : environment, execute, thisProcessID;
+        import sparkles.base.buffer : SharedBuffer;
+        import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+        import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+        import sparkles.event_horizon.cgroup : delegateRuns;
+        import sparkles.test_runner.skip : skipTest;
+
+        enum name = "build_graph.execute.memoryPeaks.aKillRecordsItsLimit";
+        enum marker = "SPARKLES_BUILD_GRAPH_TEST_SCOPED";
+        enum ulong mib = 1UL << 20;
+        if (environment.get(marker, "") != "1")
+        {
+            string[] scopeArgs = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--no-ask-password",
+                "-p", "Delegate=yes", "-p", text("MemoryMax=", 1536 * mib), "-p", "MemorySwapMax=0"];
+            typeof(execute(scopeArgs)) probe;
+            try
+                probe = execute(scopeArgs ~ ["--", "true"]);
+            catch (Exception)
+                return skipTest("no systemd-run here");
+            if (probe.status != 0)
+                return skipTest("systemd-run --user cannot make a delegated scope here");
+            auto child = execute(scopeArgs ~ ["--", thisExePath, "--no-runner", "-i", name], [marker: "1"]);
+            assert(child.status == 0, child.output);
+            if (child.output.canFind("⊘ " ~ name))
+                return skipTest("no delegated memory controller here");
+            assert(child.output.canFind("✓ " ~ name), child.output);
+            return;
+        }
+        SharedBuffer!(char, 256) parent;
+        cast(void) delegateRuns(parent);
+        string controllers;
+        try
+            controllers = parent.length ? readText("/sys/fs/cgroup" ~ parent[].idup ~ "/cgroup.subtree_control") : null;
+        catch (Exception)
+        {
+        }
+        if (!controllers.canFind("memory") || !controllers.canFind("pids"))
+            return skipTest("no delegated memory controller here");
+
+        string sh;
+        foreach (dir; environment.get("PATH", "").splitter(':'))
+            if (exists(buildPath(dir, "sh")))
+            {
+                sh = buildPath(dir, "sh");
+                break;
+            }
+        assert(sh.length, "sh is on PATH");
+        const top = buildPath(tempDir, text("memory-peaks-", thisProcessID));
+        scope (exit)
+            if (exists(top))
+                rmdirRecurse(top);
+        const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), run = buildPath(cache, "runs", "one");
+        mkdirRecurse(root);
+        mkdirRecurse(run);
+        // Predicted at 64 MiB, measured: limited at twice that, raised to the
+        // driver's floor of 512 MiB; it touches a 768 MiB buffer.
+        const id = taskId("generate", "r.big", "library", "ldc", "abc123abc123").value;
+        ActionGraph g;
+        g.actions ~= Action(ActionKind.generate, id, 0,
+            TaskAction(ProcessAction(argv: [sh, "-c", "dd if=/dev/zero of=/dev/null bs=768M count=4 2>/dev/null; "
+                ~ ": > $OUT/done"])), [DeclaredOutput("done")], defaultWeight(ActionKind.generate));
+        auto layout = RunLayout(root, run, cache);
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+        {
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+            n.resources.memoryBytes = 64 * mib;
+            n.resources.memoryMeasured = true;
+        }
+        RunReporting reporting;
+        reporting.resources.memoryLimitFactor = 2;
+        reporting.resources.memoryLimitCeiling = 1024 * mib;
+        RunStats stats;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats, false, null, reporting);
+        assert(r.exitCode != 0, log[]);
+        assert(log[].canFind("killed at its memory limit of 512.0MiB"), log[]);
+        const peak = memoryIdentity(id.text) in stats.memoryPeaks;
+        assert(peak !is null, text(stats.memoryPeaks));
+        assert(*peak == MemoryPeak(512 * mib, true, false), text(*peak));
+    }
+    else
+    {
+        import sparkles.test_runner.skip : skipTest;
+
+        return skipTest("a memory limit per process is Linux's");
+    }
+}
+
+/// Task-DAG PLAN M7 item 2: a build action's process runs with
+/// `oom_score_adj` 1000, raised by its spawn from a starting score below it
+/// (this process lowers its own to 999 first when a test worker's 1000 would
+/// pass without the write), so a shortage takes it before `ci`.
+@("build_graph.execute.oomScore.anActionRunsAt1000")
+@serial
+@system unittest
+{
+    version (linux)
+    {
+        import core.sys.posix.unistd : getpid;
+        import std.algorithm.iteration : splitter;
+        import std.array : appender;
+        import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir;
+        import std.path : buildPath;
+        import std.process : environment, thisProcessID;
+        import std.string : strip;
+        import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+        import sparkles.build_primitives.task.model : taskId;
+        import sparkles.event_horizon.cgroup : writeOomScoreAdj;
+        import sparkles.test_runner.skip : skipTest;
+
+        const lowered = readText("/proc/self/oom_score_adj").strip == "1000";
+        if (lowered && writeOomScoreAdj(getpid(), 999) != 0)
+            return skipTest("this process has oom_score_adj 1000, which a child inherits, and cannot lower it");
+        scope (exit)
+            if (lowered)
+                cast(void) writeOomScoreAdj(getpid(), 1000);
+        string sh;
+        foreach (dir; environment.get("PATH", "").splitter(':'))
+            if (exists(buildPath(dir, "sh")))
+            {
+                sh = buildPath(dir, "sh");
+                break;
+            }
+        assert(sh.length, "sh is on PATH");
+        const top = buildPath(tempDir, text("oom-score-", thisProcessID));
+        scope (exit)
+            if (exists(top))
+                rmdirRecurse(top);
+        const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), run = buildPath(cache, "runs", "one");
+        mkdirRecurse(root);
+        mkdirRecurse(run);
+        // It reads its own score until the spawn's write lands, boundedly.
+        const id = taskId("generate", "r.score", "library", "ldc", "abc123abc123").value;
+        ActionGraph g;
+        g.actions ~= Action(ActionKind.generate, id, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+            `i=0; s=; while [ $i -lt 200000 ]; do read -r s < /proc/self/oom_score_adj; [ "$s" = 1000 ] && break; `
+            ~ `i=$((i+1)); done; echo "$s" > $OUT/score`])), [DeclaredOutput("score")],
+            defaultWeight(ActionKind.generate));
+        auto layout = RunLayout(root, run, cache);
+        RunStats stats;
+        auto log = appender!string;
+        assert(runActions(executionNodes(g, layout, null), g, layout, log, 1, &stats).exitCode == 0, log[]);
+        const key = stats.resultKeys.get(id.text, null);
+        assert(key.length, "the action published");
+        assert(readText(buildPath(cache, "build", text("v", layoutVersion), "results", key, "out", "score")).strip
+            == "1000");
+    }
+    else
+    {
+        import sparkles.test_runner.skip : skipTest;
+
+        return skipTest("oom_score_adj is Linux's");
+    }
 }
