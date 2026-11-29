@@ -682,6 +682,8 @@ struct Checked
     size_t listingsHeld;
     /// The kept plan's digest, as hex, when reused: what names its actions (BGS12).
     string digest;
+    /// Where the check's time went, when reused, for the trace.
+    string detail;
 }
 
 // Joins `th`, returning what it threw, or what joining it threw.
@@ -805,21 +807,35 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
 {
     import sparkles.base.hash.blake3 : blake3;
 
+    import core.time : MonoTime;
+
+    // Where the check's time goes, for the trace.
+    auto mark = MonoTime.currTime;
+    string spent;
+    void lap(string what)
+    {
+        const now = MonoTime.currTime;
+        spent ~= text(spent.length ? ", " : "", what, " ", (now - mark).total!"usecs" / 1000.0, " ms");
+        mark = now;
+    }
     Checked c;
     StoredPlan s;
     enum head = planMagic.length + 32;
     if (source.length < head || source[0 .. planMagic.length] != cast(const(ubyte)[]) planMagic
             || blake3(source[head .. $]) != source[planMagic.length .. head])
         return Checked(why: "the kept plan does not parse");
+    lap("digest");
     auto rest = source[head .. $];
     if (!decode(rest, s) || rest.length)
         return Checked(why: "the kept plan does not parse");
+    lap("decoded");
     if (s.format != planCacheFormat)
         return Checked(why: text("the kept plan is in format ", s.format));
     if (s.request != request)
         return Checked(why: "the kept plan is another request's");
     // The listings their directories' identities vouch for, unlisted.
     const holding = listingsHolding(s.reads, treeOver(s.roots), s.clocked, s.clockDevice, s.madeAtNs);
+    lap("directories");
     // The file system's entries are checked on threads of their own, each
     // through a tree of its own over the plan's roots; the queries and
     // variables, through the caller's delegates, here.
@@ -910,6 +926,7 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
         }
         running = null;
     })();
+    lap(text("entries (", threads, " threads)"));
     foreach (n; rehashed)
         c.rehashed += n;
     foreach (w; whys)
@@ -949,7 +966,9 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
             p.singleFileErrors[t.key] = t.values[0];
     p.artifacts = s.artifacts;
     ubyte[32] kept = source[planMagic.length .. head];
-    return Checked(reused: true, plan: p, rehashed: c.rehashed, listingsHeld: c.listingsHeld, digest: hex(kept));
+    lap("restored");
+    return Checked(reused: true, plan: p, rehashed: c.rehashed, listingsHeld: c.listingsHeld, digest: hex(kept),
+        detail: spent);
 }
 
 
