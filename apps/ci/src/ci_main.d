@@ -14,7 +14,13 @@ import cli : ciMain;
 
 int main(string[] args)
 {
+    import std.process : environment;
+
     keepLargeBlocks();
+    // The development shell's `dub` forwards build, test and run to `ci`
+    // (CIC30); every `dub` that `ci`, a test or a tool it starts runs is the
+    // pinned one.
+    environment["SPARKLES_DUB_PASSTHROUGH"] = "1";
     return ciMain(args);
 }
 

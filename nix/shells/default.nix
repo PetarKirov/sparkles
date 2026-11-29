@@ -291,6 +291,10 @@
         # Seed writable sources, preserving any existing user versions. The
         # packaged helper retains the bundle through its runtime closure.
         export SPARKLES_DUB_SOURCES=${config.packages.dub-sources}
+        # The pinned dub. `dub` on PATH is the forwarding one (ci CIC30):
+        # build, test and run of this repository's packages go to `ci`, the rest
+        # here. `ci` reaches this one for itself and what it starts.
+        export SPARKLES_REAL_DUB=${pkgs.dub}/bin/dub
         # The LDC with the WASI runtimes, for the test runner's `--wasm`; the
         # build graph's WebAssembly builds name it through the table below.
         export SPARKLES_WASI_LDC=${lib.getExe' inputs'.dlang-nix.packages.ldc-sparkles "ldc2"}
@@ -462,7 +466,9 @@
             ciPackages
             ++ lib.optionals (tier == "dev") devPackages
             ++ lib.optional greeting pkgs.figlet
-            ++ d-toolchain.packages
+            # The pinned dub is `$SPARKLES_REAL_DUB`; `dub` is the forwarding one.
+            ++ lib.remove pkgs.dub d-toolchain.packages
+            ++ [ config.packages.dub-forward ]
             ++ extraPackages;
 
           shellHook =

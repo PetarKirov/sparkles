@@ -13,7 +13,7 @@ the detailed descriptions and the module map live there.
 
 | Package                                                                                                                                               | One line                                                                                                                                                                        |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ci`                                                                                                                                                  | repo CI helper: tests, markdown examples, link/sidebar audits                                                                                                                   |
+| `ci`, `dub-forward`                                                                                                                                   | repo CI helper: tests, markdown examples, link/sidebar audits; the dev shells' forwarding `dub`                                                                                 |
 | `hue`                                                                                                                                                 | syntax-highlighting viewer (ANSI/HTML/`--gui`), diff/PR viewer, APK                                                                                                             |
 | `release`                                                                                                                                             | tag scanning, bump suggestion, notes, publishing                                                                                                                                |
 | `fsx`                                                                                                                                                 | copy, list and compare the files a fileset selects, every copy verified (`fscp`, `fsls`, `fsdiff`)                                                                              |
@@ -64,19 +64,30 @@ Cross-cutting guides live in `docs/guidelines/`:
 ## Environment, Build & Test
 
 `nix develop` (or `direnv`) puts `dub`, `ldc`, `dmd`, `delta`, and `ci` on
-`PATH`. Inside it, invoke `dub` directly for fast iteration:
+`PATH`. The shell's `dub` forwards: `dub build|test|run` of this repository's
+packages run as `ci build|test|run`, planned on the build graph against the
+shared store, so a repeat with nothing changed compiles nothing:
 
 ```bash
-dub test :base                         # test a sub-package
-dub test :base -- -i "Buffer" -v       # filter by test name; stack traces + durations
-dub --root /path/to/worktree test :ui  # another worktree, no cd
-dub build :twoslash-extract -b checked # build the way the flake does
+dub test :base                          # test a sub-package
+dub test :base -- -i "Buffer"           # filter by test name (-v runs on dub: per-test lines)
+dub --root /path/to/worktree test :ui   # another worktree, no cd
+dub build :twoslash-extract -b checked  # build the way the flake does
+./libs/base/examples/build-mode-probe.d # a shebang file, as dub run --single
 ```
 
-The same requests through `ci` plan on the build graph and reuse the shared
-store, so a repeat with nothing changed compiles nothing; each takes what dub
-takes (`:pkg` or a path, `-c`, `-b`, `--compiler`, arguments after `--`) and
-refuses what the graph cannot model instead of calling dub:
+Anything else reaches the pinned dub unchanged: `dub describe`, `dub fetch`, a
+registry package, and a request asking for what `ci` does not model
+(`--force`, `-a`, the runner's `-t` or `-l`), the last after a one-line notice
+([ci CIC30](../specs/ci/task-dag/SPEC.md#_5-10-package-commands)). The pinned
+dub is `$SPARKLES_REAL_DUB`. `SPARKLES_DUB_PASSTHROUGH=1 dub test :base` runs a
+request on dub, with every `dub` it starts; `ci` sets that variable for itself
+and everything it starts. Forwarded, `dub test` leaves out the `@slow` tests
+and `dub run` keeps standard output for the program, as `ci` does.
+
+`ci` takes what dub takes (`:pkg` or a path, `-c`, `-b`, `--compiler`,
+arguments after `--`) and refuses what the graph cannot model instead of
+calling dub:
 
 ```bash
 ci test :base -- -i "Buffer"                # dub test :base -- -i "Buffer"
@@ -117,7 +128,10 @@ The destination is `$DUB_HOME` or `~/.dub` (custom `settings.json` `dubHome` use
 must set `DUB_HOME` explicitly). Only sources are imported, not compiled caches,
 settings or local overrides. `ci` retains the Nix source bundle in its runtime
 closure. The Markdown and standalone examples build on the graph from the
-locked sources and start no dub, so they verify offline.
+locked sources and start no dub, so they verify offline, and so do the
+shell's `dub build|test|run`, which run as `ci`. What still reaches the pinned
+dub (`$SPARKLES_REAL_DUB`: another subcommand, a fallback) reads the seeded
+cache.
 
 `nix/dub-lock.json` covers application dependencies; `nix/ci-dub-lock.json` adds
 example-only packages, including the pinned Eve Git revision. New dependencies

@@ -987,8 +987,8 @@ changes. The artifact, the root's binary or a library's archive, **must**
 land where dub writes it: the recipe's `targetPath`, else the package's
 directory. A single-file package's lands there only when its recipe names a
 `targetPath` other than its own directory, and otherwise stays in the run
-directory; `ci run` runs the run directory's copy when that directory is
-not writable. An artifact the store serves only by its digest record (BGS5)
+directory; with `--temp-build`, as dub's, no artifact is placed; `ci run`
+runs the run directory's copy when that directory is not writable. An artifact the store serves only by its digest record (BGS5)
 is built again. A single-file package's dependencies on the repository's
 packages by version resolve to the worktree (BGR6), as the examples' do. A request the graph cannot model, an unknown configuration or
 build type, `-c unittest` (the test runner's, `ci test`'s), what BGG7 refuses,
@@ -1011,6 +1011,81 @@ unchanged, after the leg's own `-t` and `--skip-slow`. Unlike `dub test`, the
 test roots resolve without the process's environment, `DFLAGS` included, so a
 test's plan is the same in every shell. A second run with nothing changed
 **must** execute no compile, archive or link.
+
+The development shells' `dub` is the `dub-forward` package's: it hands the
+package commands to `ci` and everything else to the pinned dub, which stays
+reachable as `$SPARKLES_REAL_DUB`. A package of a sparkles checkout is one
+inside the nearest directory above it holding `.git`, when that directory's
+`dub.sdl` names the package `sparkles`.
+
+**CIC30: The development shell's dub.** `dub build`, `dub test` and
+`dub run` of a package of a sparkles checkout **must** start `ci build`,
+`ci test` and `ci run` in place of the forwarding `dub`, so the exit status
+and the standard streams are `ci`'s, and through `ci run` the program's
+(CIC25). The command line is read in dub's order: the arguments after the
+first `--` are the application's; dub's common options are read next,
+wherever they stand; then the command, `run` when the first remaining
+argument is an option or a package; then the command's options. The
+forwarded request carries:
+
+- the package: `:<name>` when the root (`--root`, else the working
+  directory) is its checkout's root; with none, the root's package, named
+  for `ci test`, which alone tests every package; with `--single`, the file,
+  read against the root;
+- `-c`, `-b`, `--compiler` naming `ldc2` or `dmd`, and `--temp-build` for a
+  build or a run, each value apart from its option unless it begins with
+  `-`, so `ci` reads neither an option nor a request for help in it;
+- the arguments after `--`: `dub run`'s unchanged, `dub test`'s when each is
+  a runner option `ci test` hands its legs (`-i` and `-e` with a value that
+  does not begin with `-`, `--no-colors`, `--skip-slow`);
+- for `dub test`, `--no-coverage`: dub measures no coverage unless asked.
+
+A first argument ending in `.d` is a shebang file run directly, read as dub
+reads it: `run -q --temp-build --single <file> -- <arguments>`. `-q`, `-y`
+and `-n` (for a build or a run) and `--skip-registry` with a value dub takes
+are dropped: a `ci` build is quiet on standard output, never prompts and
+asks no registry. When the working directory lies outside the package's
+checkout, a build or a test starts `ci` in the checkout's root.
+
+Where the two differ by design, the forwarded request behaves as `ci`'s:
+standard output is the program's alone and `ci run` exits with the
+program's status (CIC25), where dub prints its build log there and reports
+a failing program with its own; a single file's artifact without
+`--temp-build` stays in the run directory unless its recipe names a
+`targetPath` (CIC24); `ci test` leaves out the `@slow` tests, which
+`dub test` runs, and runs a package's tests from the repository's root
+(BGX1), where `dub test` runs them from the package's directory.
+
+Every other command line **must** reach the pinned dub unchanged. Another
+subcommand, a request for help (`-h`, `--help`), a package outside every
+sparkles checkout, and a package dub resolves itself (`sparkles:<name>`,
+which a package registered with `dub add-local` may answer, a version, any
+other name) go there silently, whatever else they ask for. A build, test or
+run of a checkout's package that asks for what `ci` does not model, or that
+dub rejects, goes there after one line on standard error naming the cause:
+another option, common or the command's; an option without its value, given
+twice, or with a value dub refuses; a compiler outside the build graph's,
+by `--compiler` or `$DC`; a runner option `ci test` does not hand on (`-t`,
+`-l`, `--bench`, …), or `-v`, whose per-test lines `ci test` reports as a
+summary; `dub test` while `$DFLAGS` is set, which dub adds to every build
+type and CIC26 resolves without; `dub test` of a directory that is no
+sub-package of the root recipe; the checkout's root package, which builds
+nothing of its own; arguments after `--` for `dub build`; a second package;
+`:<name>` from a directory below its checkout's root, which dub reads as the
+sub-package of that directory's package; and `dub run` from outside the
+package's checkout, since `ci` takes its repository from its working
+directory and the program runs in the caller's. A request `ci` refuses
+itself (CIC24, BGG7) stays refused, and does not fall back.
+
+The pinned dub **must** stay reachable as `$SPARKLES_REAL_DUB`, a path or a
+name looked up on `PATH`, which the forwarding `dub` never takes when it is
+the forwarding `dub` itself; and a forwarding `dub` exec'd as the pinned one
+**must** stop with exit status 127. `ci` **must** set
+`SPARKLES_DUB_PASSTHROUGH` for itself and every process it starts, and the
+forwarding `dub` for the pinned dub it starts. While that variable is set
+the forwarding `dub` **must** send every command line to the pinned dub
+unchanged, so no `dub` that `ci`, dub, a test or a tool runs is forwarded
+back. The Nix builds name the pinned dub directly.
 
 ## 6. Build and coverage locations
 
@@ -1060,7 +1135,7 @@ them; both are specified by
 
 | Module                   | Responsibility                                                                                                                                   |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ci_main.d`              | Executable entry point only.                                                                                                                     |
+| `ci_main.d`              | Executable entry point only, which sets `SPARKLES_DUB_PASSTHROUGH` for every `dub` below it (CIC30).                                             |
 | `app.d`                  | The composition root: commands wire planners to the executor and reporters.                                                                      |
 | `cli.d`                  | Canonical subcommands, validation, and help.                                                                                                     |
 | `reporter_tty.d`         | The interactive reporter over `sparkles:ui`'s `TaskReporter`.                                                                                    |

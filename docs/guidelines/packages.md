@@ -8,6 +8,7 @@ live under `docs/libs/<name>/` and specs under `docs/specs/`.
 ## Sub-packages
 
 - **`ci`** (`apps/ci`) — Repository CI helper: runs/verifies markdown examples, standalone examples, sub-package tests, and markdown link maintenance
+- **`dub-forward`** (`apps/dub-forward`) — The development shells' `dub` (ci CIC30): `dub build|test|run` of a sparkles checkout's packages run as `ci build|test|run`, everything else reaches the pinned dub (`$SPARKLES_REAL_DUB`) unchanged; Phobos only, one exec per call
 - **`shader-compile`** (`apps/shader-compile`) — The `EFX20` pipeline: compiles a dub package's single-source D shaders — the `@compute` modules of its `shaders` configuration (for `sparkles:ui`: `libs/ui/shaders/effects.d` + `sparkles.ui.effect_shaders` over `sparkles:shaders`) — with the dcompute-enabled LDC (`ldc2-vulkan`: dlang.nix's `ldc-vulkan`, the `sparkles/main` branch; in the dev shell, and `nix run .#shader-compile` wraps it) to SPIR-V, validates and optimises it, cross-compiles every `@fragment` entry point with spirv-cross to GLSL 330 and ES 100, proves each with glslang, and writes `*.frag` to `--out`. Runs as `sparkles:ui`'s `gpu-effects` pre-generate step (`--if-stale`: a stamp of input hashes, so a fresh build needs no compiler) into the git-ignored `libs/ui/generated/shaders/`; nothing generated is committed, and Nix builds it once (`.#ui-shaders`). Phobos-only on purpose: `core-cli` depends on `sparkles:ui`
 - **`release`** (`apps/release`) — Release automation: scans tags as SemVer, summarizes commits, suggests a bump, gathers notes ($EDITOR or a CLI LLM agent), tags and publishes
 - **`hue`** (`apps/hue`) — Interactive syntax-highlighting file viewer / live theme previewer over `sparkles:syntax` with subcommands (`view`, `diff`, `pr`, `gallery`, `theme`, `overlay`, `config`) powered by `sparkles:core-cli` (ANSI + HTML, plus the `--gui` window, drawn by `sparkles:ui-vulkan` on the native arm by default and by raylib in the `raylib` configuration; `--gui` also renders a render-markdown.nvim-style markdown preview — heading icons, callouts, task lists, box-bordered aligned tables via `sparkles:core-cli` — and native ANSI in ` ```ansi ` fences via an off-screen `sparkles:ghostty` VT). Also ships as an **Android NativeActivity APK** on the native arm (`nix build .#hue-apk`; raylib: `.#hue-raylib-apk`, dev shell `nix develop .#android` — both x86_64-linux only, since the NDK/SDK ship prebuilt for that host; see `docs/specs/hue/android.md`)
@@ -110,6 +111,9 @@ sparkles/
 │   │   ├── src/settings.d          # the pane's subject: the live GridConfig + board prefs
 │   │   ├── src/settings_pane.d     # the modal `PropertyTree` over it (`SET`)
 │   │   └── src/systems/*.d         # input.d (tools/capture/pan/zoom), render.d (op streams)
+│   ├── dub-forward/                # the dev shells' `dub` (executable, installed as `dub`)
+│   │   ├── src/dub_forward/rules.d # which command lines go to `ci`, and which to dub (CIC30)
+│   │   └── src/dub_forward/launch.d # the host, the pinned dub, the exec in place
 │   ├── nix-eval/                   # `sparkles:nix` demo (executable)
 │   │   └── src/app.d               # Eval an expr/flake output, recursively render the Value
 │   ├── shader-compile/             # D shaders -> SPIR-V (custom LDC) -> GLSL (spirv-cross), stamped
