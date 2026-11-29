@@ -1309,6 +1309,42 @@ void writeAtomically(string pathGiven, scope const(char)[] content)
     rename(staging, path);
 }
 
+/// M10's fixture for `ci check reference-links` and `ci fix reference-links`
+/// (§5.6): the check fails on a duplicate URL; the fix under `--dry-run`
+/// writes nothing; the fix rewrites only the file holding the duplicate, by
+/// rename, after which the check passes and the untouched file keeps its
+/// bytes.
+@("ci.check.referenceLinks.fixture")
+@system unittest
+{
+    import std.conv : text;
+    import std.file : dirEntries, mkdirRecurse, readText, rmdirRecurse, SpanMode, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    const dir = buildPath(tempDir, text("ci-reference-links-", thisProcessID));
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    const dup = buildPath(dir, "dup.md"), clean = buildPath(dir, "clean.md");
+    const dupText = "See [one][a] and [two][b].\n\n[a]: https://example.com/x\n[b]: https://example.com/x\n";
+    const cleanText = "See [three][c].\n\n[c]: https://example.com/y\n";
+    write(dup, dupText);
+    write(clean, cleanText);
+    const files = [dup, clean];
+
+    assert(runReferenceLinkMode(files.dup, false).hasError, "a duplicate URL fails the check");
+    assert(!runReferenceLinkMode(files.dup, true, true).hasError);
+    assert(readText(dup) == dupText && readText(clean) == cleanText, "a dry run writes nothing");
+    assert(!runReferenceLinkMode(files.dup, true).hasError);
+    assert(readText(dup) != dupText && readText(clean) == cleanText, readText(dup));
+    assert(!runReferenceLinkMode(files.dup, false).hasError, "after the fix the check passes");
+    size_t entries;
+    foreach (_; dirEntries(dir, SpanMode.shallow))
+        ++entries;
+    assert(entries == 2, "the rewrite is a rename: no staging file is left");
+}
+
 @("ci.check.writeAtomically.symlinkAndMode")
 @system unittest
 {
