@@ -2106,6 +2106,25 @@ ulong runMemoryPeak()
 
 /// What a run leaves after the executor: the store's eviction (BGS5), the
 /// dub trap's calls, and a determinism check's private outputs removed.
+// BGS5: whether the store at `store` is marked as due an eviction, or holds
+// the claim of one that has not ended.
+private bool evictionDue(string store)
+{
+    import std.file : dirEntries, exists, SpanMode;
+    import std.path : baseName;
+    import sparkles.build_graph.store : evictionDueMarker;
+
+    if (exists(buildPath(store, evictionDueMarker)))
+        return true;
+    try
+        foreach (e; dirEntries(store, evictionDueMarker ~ ".*", SpanMode.shallow))
+            return true;
+    catch (Exception)
+    {
+    }
+    return false;
+}
+
 /*
 BGS10: whether a run should look for older layouts to collect: when it last
 looked, by `<cache>/build/layouts-checked`, is an hour gone or unknown. It
@@ -2138,13 +2157,13 @@ void finishRun(ref PreparedRun p, const RunOptions o)
     if (o.cache.length && !p.dry)
     {
         import sparkles.build_graph.execute : storeOperation;
-        import sparkles.build_graph.store : evictionDueMarker, layoutDir;
+        import sparkles.build_graph.store : layoutDir;
 
         auto discard = appender!string;
         // A run that published nothing evicts only when the store grew since
         // an eviction began, or one left it over a bound (BGS5).
         const store = buildPath(o.cache, "build", layoutDir);
-        if (p.run.stats.published || exists(buildPath(store, evictionDueMarker)))
+        if (p.run.stats.published || evictionDue(store))
             cast(void) storeOperation(o.cache, "evict", discard);
         // BGS10: the older layouts idle for longer than
         // `SPARKLES_STORE_LAYOUT_IDLE` (an age, a week when unset), looked

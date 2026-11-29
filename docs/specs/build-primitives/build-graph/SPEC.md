@@ -895,7 +895,8 @@ publishes, and **must** hold the lease until its run ends.
   collection moves it to `ended/`.
 - **Lookup:** an action's lookup happens when the executor admits it (TDM7),
   not when the graph is planned, so it sees what concurrent producers
-  published meanwhile. Lookup creates the lease, then checks that no other
+  published meanwhile; a run its whole-run record serves decides every one
+  when it starts instead (BGS12). Lookup creates the lease, then checks that no other
   process marks the key as moving its result (BGS5), then that
   `results/<key>` exists, then reads it. A marked key, a missing entry and
   one whose lease could not be created are misses. Publication leases its
@@ -928,12 +929,13 @@ leave more than 64 there folds them first. Eviction follows these rules:
 
 - **Off the publish path:** eviction runs when a bound is exceeded, in a task
   of its own, and evicts down to 90 % of the bound. Publication never waits
-  for it. `<store>/eviction-due` is made whenever the store grows (a
-  publication, a probe block, a preimage or a manifest list written) and by
-  an eviction that a live lease held over a bound, and removed as an
-  eviction begins; `ci` evicts after a run that published nothing only while
-  it is there, so a publisher that crashed before its own eviction is evicted
-  by the next run.
+  for it. `<store>/eviction-due` is made before a publication, and after a
+  probe block, a preimage or a manifest list is written, and by an eviction
+  that a live lease held over a bound. An eviction claims it as it begins,
+  renaming it `eviction-due.<holder>`, and removes the claim once it ends;
+  it removes an ended holder's claim too. `ci` evicts after a run that
+  published nothing only while the mark or a claim is there, so neither a
+  publisher nor an evictor that crashed leaves the store over its bound.
 - **On a full disk:** a consumer that finds the store's file system under its
   reserve **may** evict the results down to a lower bound, as far as needed to
   restore it (`ci`'s CIC23); the same order and the same leases apply. Such an
@@ -992,9 +994,11 @@ An eviction of a result:
 The mark is made before the journals are read, and a lookup reads it after
 it appended its lease (BGS4), so of the two at least one sees the other:
 either the eviction sees the lease and skips the result, or the lookup sees
-the mark and misses. A journal is read again whenever its identity or size
-changed since the process last read it, and a line still being written is
-no lease: the lookup writing it then meets the mark. No process reads an entry that moves, and none is moved
+the mark and misses. A journal is read whole each time, and parsed again
+when its generation or length changed (BGS4); a line still being written
+is no lease: the lookup writing it then meets the mark. A journal that is
+not a regular file, or cannot be read, counts as held; only one gone has
+ended. No process reads an entry that moves, and none is moved
 back. Of two processes that mark one key at once, at least one skips it,
 and a mark made after a replacement moved the result meets its lease. A
 mark is removed only by its own process, or by name once its holder has
@@ -1012,7 +1016,8 @@ record, evicting an archive whose link result survives would force the archive
 to be rebuilt only to recompute a digest, and the link would then hit.
 
 **BGS6: Corruption.** An entry whose recorded digests do not match its files
-**must** be treated as a miss. It is renamed into `trash/` before it is
+**must** be treated as a miss. It moves even while another process leases it: its
+bytes are already wrong for every reader. It is renamed into `trash/` before it is
 deleted, so a concurrent publisher never meets a half-deleted directory, and
 a diagnostic is reported. The rename is made under the key's mark (BGS5),
 and only of the entry examined, by its identity on its device: an entry
