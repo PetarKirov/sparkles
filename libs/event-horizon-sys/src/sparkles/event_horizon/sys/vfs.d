@@ -849,6 +849,8 @@ package(sparkles.event_horizon) Stat toStat(ref const stat_t st, StatMask mask)
             s.mtimeNs = st.st_mtim.tv_sec * 1_000_000_000L + st.st_mtim.tv_nsec;
         else static if (__traits(compiles, st.st_mtimespec))
             s.mtimeNs = st.st_mtimespec.tv_sec * 1_000_000_000L + st.st_mtimespec.tv_nsec;
+        else static if (__traits(compiles, st.st_mtimensec)) // AArch64's and others' layout in druntime
+            s.mtimeNs = st.st_mtime * 1_000_000_000L + st.st_mtimensec;
         else
             s.mtimeNs = st.st_mtime * 1_000_000_000L;
     }
@@ -859,6 +861,8 @@ package(sparkles.event_horizon) Stat toStat(ref const stat_t st, StatMask mask)
             s.ctimeNs = st.st_ctim.tv_sec * 1_000_000_000L + st.st_ctim.tv_nsec;
         else static if (__traits(compiles, st.st_ctimespec))
             s.ctimeNs = st.st_ctimespec.tv_sec * 1_000_000_000L + st.st_ctimespec.tv_nsec;
+        else static if (__traits(compiles, st.st_ctimensec))
+            s.ctimeNs = st.st_ctime * 1_000_000_000L + st.st_ctimensec;
         else
             s.ctimeNs = st.st_ctime * 1_000_000_000L;
     }
@@ -897,15 +901,42 @@ version (linux)
             st.st_mtim.tv_nsec = sx.stx_mtime.tv_nsec;
         }
         else
+        {
             st.st_mtime = sx.stx_mtime.tv_sec;
+            static if (__traits(compiles, st.st_mtimensec))
+                st.st_mtimensec = sx.stx_mtime.tv_nsec;
+        }
         static if (__traits(compiles, st.st_ctim))
         {
             st.st_ctim.tv_sec = sx.stx_ctime.tv_sec;
             st.st_ctim.tv_nsec = sx.stx_ctime.tv_nsec;
         }
         else
+        {
             st.st_ctime = sx.stx_ctime.tv_sec;
+            static if (__traits(compiles, st.st_ctimensec))
+                st.st_ctimensec = sx.stx_ctime.tv_nsec;
+        }
         return toStat(st, mask);
+    }
+
+    /// A time keeps its nanoseconds through `stat_t`, whichever layout druntime
+    /// gives it (`st_mtim`, or `st_mtime` and `st_mtimensec` as on AArch64).
+    @("vfs.statxToStat.keepsNanoseconds")
+    @safe pure nothrow @nogc unittest
+    {
+        import sparkles.base.vfs.types : StatMask;
+        import sparkles.event_horizon.sys.posix : STATX_CTIME, STATX_MTIME;
+
+        Statx sx;
+        sx.stx_mask = STATX_MTIME | STATX_CTIME;
+        sx.stx_mtime.tv_sec = 1_795_960_617;
+        sx.stx_mtime.tv_nsec = 337_631_900;
+        sx.stx_ctime.tv_sec = 1_795_960_618;
+        sx.stx_ctime.tv_nsec = 7;
+        const s = statxToStat(sx, cast(StatMask)(StatMask.mtime | StatMask.change));
+        assert(s.mtimeNs == 1_795_960_617_337_631_900L);
+        assert(s.ctimeNs == 1_795_960_618_000_000_007L);
     }
 }
 
