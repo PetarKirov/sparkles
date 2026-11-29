@@ -362,7 +362,8 @@ struct TestCommand
         description: "With --build-only, build each selected package's default configuration for this host "
         ~ "platform instead, named by its nixpkgs config (wasm32-unknown-wasip1, aarch64-unknown-linux-android), "
         ~ "as pkgsCross builds it; the toolchain table ($SPARKLES_TOOLCHAINS) must name the host. Repeat it for "
-        ~ "several hosts. A host the build platform cannot execute runs no tests (build-graph BGH8)."))
+        ~ "several hosts. -b names the build type (default: debug, as dub build). A host the build platform "
+        ~ "cannot execute runs no tests (build-graph BGH8)."))
     string[] hosts;
 
     @(Option(`special-modes`,
@@ -492,7 +493,8 @@ struct TestCommand
 
     @(Option(`b|build`, placeholder: "TYPE",
         description: "The build type of the tests, as dub test -b names it: one the package's recipe declares "
-        ~ "or a dub built-in. Default: unittest. Coverage is off under another build type."))
+        ~ "or a dub built-in; with --host, the build type of each host's build. Default: unittest (with --host, "
+        ~ "debug). Coverage is off under another build type."))
     string buildType;
 
     @(Option(`compiler`, placeholder: "DC",
@@ -575,9 +577,11 @@ struct TestCommand
         if (operands.length && from.length)
             return "name the package once: as the positional package or with --from";
         if ((configuration.length || buildType.length) && (slow || specialModes != SpecialModes.off || watch
-            || sanitize != Sanitizer.off || hosts.length || placement.length))
+            || sanitize != Sanitizer.off || placement.length))
             return "-c and -b choose the ordinary tests' or --build-only's configuration and build type: not "
-                ~ "--slow, --special-modes, --watch, --sanitize, --host or --placement";
+                ~ "--slow, --special-modes, --watch, --sanitize or --placement";
+        if (configuration.length && hosts.length)
+            return "--host builds the configuration dub chooses for the host; -b names its build type, -c nothing";
         // `--build-only` combines with each mode: it builds what that mode runs.
         const modes = (specialModes != SpecialModes.off) + slow;
         if (modes > 1)
@@ -705,6 +709,11 @@ unittest
         == "--host builds once, on the graph, not in --watch's rounds");
     assert(TestCommand(hosts: ["wasm32-unknown-wasip1"], buildOnly: true, dependencies: true).conflict !is null);
     assert(TestCommand(hosts: ["wasm32-unknown-wasip1"], buildOnly: true).conflict is null);
+    // A host's build type is the caller's (build-graph BGH2), as the Nix
+    // packages build theirs (`checked`); its configuration is dub's choice.
+    assert(TestCommand(hosts: ["wasm32-unknown-wasip1"], buildOnly: true, buildType: "checked").conflict is null);
+    assert(TestCommand(hosts: ["wasm32-unknown-wasip1"], buildOnly: true, configuration: "wasm").conflict
+        .startsWith("--host builds the configuration dub chooses"));
     // CIC1: the common execution options.
     assert(TestCommand(jobs: "0").conflict == "--jobs takes a positive capacity");
     assert(TestCommand(jobs: "-2").conflict == "--jobs takes a positive capacity");

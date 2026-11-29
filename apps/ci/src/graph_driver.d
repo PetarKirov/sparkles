@@ -477,7 +477,10 @@ Planned planRepository(string root, bool markers = false, string only = null, To
             return Planned(why);
         foreach (name; hostApplications[config])
         {
-            auto request = ResolveRequest(directory: root, subPackage: name, buildType: "debug", platform: hp.dup);
+            // `debug`, as `dub build` builds, unless the caller names one
+            // (`ci test --build-only --host … -b checked`, as Nix builds them).
+            auto request = ResolveRequest(directory: root, subPackage: name,
+                buildType: testBuildType.length ? testBuildType : "debug", platform: hp.dup);
             // The variables its recipes read for this host (`SPARKLES_ANDROID_MIN_SDK`).
             if (table.hasValue)
                 if (const entry = table.value.host(config))
