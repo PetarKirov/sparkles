@@ -303,11 +303,12 @@ in
               # never drift from `byGraphemeCluster`; prek reports a failure if the
               # file was rewritten, mirroring prettier.
               #
-              # Built on demand with `dub --single`, the way `ci examples verify` builds
-              # every markdown example: pointing at the prebuilt example
-              # derivation would put it — and its deps bundle — in the dev shell,
-              # since `installationScript` carries every hook entry there.
-              # `--temp-build` keeps it clear of the concurrent example builds.
+              # Built on demand with `ci run`, on the build graph against the shared
+              # store, the way `ci examples verify` builds every markdown example:
+              # pointing at the prebuilt example derivation would put it — and its
+              # deps bundle — in the dev shell, since `installationScript` carries
+              # every hook entry there. A single file's artifact stays in `ci`'s run
+              # directory, clear of the concurrent example builds.
               gen-text-svg = {
                 enable = true;
                 files = "(^libs/base/src/sparkles/base/text/.*\\.d$)|(^libs/base/examples/text-cell-svg\\.d$)";
@@ -317,17 +318,9 @@ in
                 entry = toString (
                   pkgs.writeShellScript "gen-text-svg" ''
                     set -euo pipefail
-                    export PATH=${
-                      lib.makeBinPath [
-                        pkgs.dub
-                        pkgs.ldc
-                        pkgs.lld-sparkles
-                        pkgs.gitMinimal
-                      ]
-                    }:$PATH
-                    ${config.legacyPackages.d-toolchain.shellExports}
+                    export PATH=${lib.makeBinPath [ pkgs.gitMinimal ]}:$PATH
                     repo_root=$(git rev-parse --show-toplevel)
-                    exec dub run --single --temp-build --build=checked --compiler=ldc2 \
+                    exec ${lib.getExe config.packages.ci} run -b checked --compiler ldc2 --temp-build \
                       "$repo_root/libs/base/examples/text-cell-svg.d" \
                       -- --out "$repo_root/docs/public/text-cells.svg"
                   ''
