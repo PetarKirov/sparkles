@@ -1183,7 +1183,10 @@ action up as a run without a record does.
   asked, one in the Nix store, answered through no link, by whether its
   store path exists, since a store path's contents never change; each
   directory a listing answered from (BGK2) or a tree walk read (BGK6), by its
-  identity, its times past BGK5's margin; and each store path a lookup read
+  identity when its times predate the clock by that margin on the clock's
+  file system, and otherwise by its entries' names and kinds as the listing
+  gave them or the walk statted them, listed again, so an entry that became
+  a directory changes it; and each store path a lookup read
   or found missing: the result's entry, record, `out/` and outputs, the
   manifest list, the probe block, by identity. A path checked by identity is
   read through a root that refuses every symbolic link, so a link anywhere on
@@ -1199,10 +1202,8 @@ action up as a run without a record does.
   no part of the record); a lookup that met a mark, a lease it could not make
   or a corrupt entry; a key or lookup that read the run directory but as
   above, or a path the run writes; a file dated in the future (BGK5); a
-  directory listed or walked within BGK5's margin of its last change, whose
-  names alone would not say that an entry became a directory; a tree walk
-  that could not list or stat an entry; and a path with a tab or a line
-  break.
+  tree walk that could not list or stat an entry; and a path with a tab or a
+  line break.
 - **One decision per run:** a run the record serves decides every lookup
   when it starts, as a run keeps its first observation of each file (BGK5):
   what a concurrent process publishes, evicts or rewrites meanwhile is the

@@ -9,7 +9,8 @@ every action up as usual.
 A fact names one thing a key or a lookup rested on, and how to tell it is
 unchanged: a worktree file by its identity, or by its content's digest when
 its times were too recent to vouch for it (BGK5); whether a path exists; a
-directory a listing or a tree walk read, by its identity; a
+directory a listing or a tree walk read, by its identity, or, when that
+cannot vouch for it, by the names and kinds of its entries; a
 store entry, list or block by its identity, or its absence.
 
 The record is text, one line per header field, hit or fact, its fields
@@ -22,7 +23,7 @@ module sparkles.build_graph.fast_path;
 import sparkles.base.vfs.types : EntryKind, Stat;
 
 /// The record's format: a record in another is no record.
-enum uint fastRecordFormat = 2;
+enum uint fastRecordFormat = 3;
 
 /// A keyed action the record served from the store.
 struct FastHit
@@ -41,7 +42,9 @@ enum FactKind : ubyte
     unread,    /// a file that could not be read
     present,   /// whether a path exists, as a stat of it says
     dir,       /// a listed directory, unchanged by its identity
+    entries,   /// a listed directory whose entries, by name and kind, have `digest`, listed again
     tree,      /// a directory a tree walk read, unchanged by its identity
+    treeEntries, /// ditto, whose entries, by name and kind, have `digest`, listed again
     treeGone,  /// a directory a tree walk could not open
     store,     /// a store path, unchanged by its identity
     storeGone, /// a store path that is missing
@@ -302,7 +305,36 @@ bool parseFastRecord(string source, out FastRecord r) @safe
     auto flipped = text_.dup;
     flipped[$ - 2] = flipped[$ - 2] == '0' ? '1' : '0';
     assert(!parseFastRecord(flipped.idup, back), "a digest that does not match");
-    assert(!parseFastRecord("sparkles-fast-path 0" ~ text_["sparkles-fast-path 2".length .. $], back));
+    assert(!parseFastRecord("sparkles-fast-path 0" ~ text_["sparkles-fast-path 3".length .. $], back));
     r.facts[0].path = "tab\there";
     assert(!writable(r));
+}
+
+/// The digest of a directory's entries, as an `entries` or `treeEntries`
+/// fact holds it: by name, each name with its length and then its kind, so
+/// no two sets of entries share one, and an entry that became another kind
+/// changes it.
+ubyte[32] entriesDigest(const EntryKind[string] kinds) @safe
+{
+    import std.algorithm.sorting : sort;
+    import std.conv : to;
+    import sparkles.base.hash.blake3 : blake3;
+
+    auto names = kinds.keys.sort.release;
+    string s;
+    foreach (n; names)
+        s ~= n.length.to!string ~ ":" ~ n ~ " " ~ kinds[n].to!string ~ "\n";
+    return blake3(s);
+}
+
+/// An entry that became a directory under the same name changes the digest.
+@("build_graph.fast_path.entriesDigest")
+@safe unittest
+{
+    const EntryKind[string] file = ["b": EntryKind.regular, "a": EntryKind.directory];
+    const EntryKind[string] dir = ["b": EntryKind.directory, "a": EntryKind.directory];
+    const EntryKind[string] joined = ["a\n0:b": EntryKind.directory];
+    assert(entriesDigest(file) != entriesDigest(dir));
+    assert(entriesDigest(file) != entriesDigest(joined));
+    assert(entriesDigest(file) == entriesDigest(["a": EntryKind.directory, "b": EntryKind.regular]));
 }

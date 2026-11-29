@@ -25,7 +25,7 @@ module sparkles.build_graph.listings;
 import core.lifetime : move;
 
 import sparkles.base.io.errors : ErrorKind;
-import sparkles.base.vfs.types : StatMask;
+import sparkles.base.vfs.types : EntryKind, StatMask;
 
 /// What a listing says of a name.
 enum Presence
@@ -79,6 +79,7 @@ struct DirectoryListings(D)
         bool vouched;           // whether `listedAt` is a clock reading
         bool ctimeSettable;
         bool[string] names;
+        EntryKind[string] kinds; // each name's kind as the listing gave it (BGS12)
         ulong generation;       // unique to each listing this instance made
         ulong parentGeneration; // the parent's, when this entry was validated
     }
@@ -160,12 +161,12 @@ struct DirectoryListings(D)
     its root's name and path, with its identity as listed, whether that
     identity vouches for the listing (its times predate the listing's clock
     by `racyNs`, on the clock's file system, and cannot be set back), and
-    its names. Every answer of the check follows from these: a directory a
-    current parent does not list is absent, and one no listing can answer
-    for the caller looked up itself.
+    its entries' kinds by name, as the listing gave them. Every answer of the
+    check follows from these: a directory a current parent does not list is
+    absent, and one no listing can answer for the caller looked up itself.
     */
     void eachCurrent(scope void delegate(string rootName, string dir, ulong device, ulong inode, long mtime,
-        long ctime, bool vouched, const(bool)[string] names) each)
+        long ctime, bool vouched, const(EntryKind)[string] kinds) each)
     {
         foreach (key, state; checked)
         {
@@ -180,7 +181,7 @@ struct DirectoryListings(D)
             const vouched = (*e).vouched && !(*e).ctimeSettable && (*e).mtime < (*e).listedAt - racyNs
                 && (*e).ctime < (*e).listedAt - racyNs;
             each(key[0 .. nul], nul < key.length ? key[nul + 1 .. $] : "", (*e).device, (*e).inode, (*e).mtime,
-                (*e).ctime, vouched, (*e).names);
+                (*e).ctime, vouched, (*e).kinds);
         }
     }
 
@@ -319,6 +320,7 @@ struct DirectoryListings(D)
         if (listing.hasError)
             return false;
         bool[string] names;
+        EntryKind[string] kinds;
         while (true)
         {
             auto more = listing.value.next();
@@ -326,7 +328,9 @@ struct DirectoryListings(D)
                 return false;
             if (!more.value)
                 break;
-            names[listing.value.front.name.idup] = true;
+            const name = listing.value.front.name.idup;
+            names[name] = true;
+            kinds[name] = listing.value.front.kind;
         }
         e.device = s.device;
         e.inode = s.inode;
@@ -338,6 +342,7 @@ struct DirectoryListings(D)
         e.vouched = clock.known && s.device == clock.device;
         e.listedAt = clock.nowNs;
         e.names = names;
+        e.kinds = kinds;
         e.generation = ++nextGeneration;
         return true;
     }
