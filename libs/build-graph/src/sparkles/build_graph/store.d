@@ -78,7 +78,8 @@ enum string layoutDir = text("v", layoutVersion);
 
 /// The format version of every record and manifest list (BGS10, BGK1): it
 /// changes with any change to how a key, a manifest or a record is made.
-enum uint formatVersion = 2;
+/// 3: a record ends with an `end` line, so one cut short is corrupt (BGS6).
+enum uint formatVersion = 3;
 
 /// How many manifests a declared key keeps (BGK3).
 enum size_t manifestBound = 16;
@@ -235,6 +236,8 @@ struct ResultRecord
                 s ~= "\n";
             }
         }
+        // The record is whole only with its last line (BGS6).
+        s ~= "end\n";
         return s;
     }
 
@@ -251,16 +254,41 @@ struct ResultRecord
     }
 }
 
+// Whether a record's first line names a format other than this build's
+// (BGS10): `format <number>`, the number another; anything else is no
+// format at all.
+private bool otherFormat(scope const(char)[] source) @safe pure nothrow @nogc
+{
+    enum prefix = "format ";
+    if (source.length <= prefix.length || source[0 .. prefix.length] != prefix)
+        return false;
+    size_t end = prefix.length;
+    while (end < source.length && source[end] >= '0' && source[end] <= '9')
+        ++end;
+    if (end == prefix.length || end >= source.length || source[end] != '\n')
+        return false;
+    enum string ours = text(formatVersion);
+    return source[prefix.length .. end] != ours;
+}
+
 /// Parses a record; false for another format or a malformed one.
 bool parseRecord(scope const(char)[] source, out ResultRecord r) @safe pure
 {
     import std.conv : ConvException, to;
     import std.string : lineSplitter;
 
-    bool formatSeen;
+    bool formatSeen, ended;
     foreach (line; source.lineSplitter)
     {
         string rest;
+        // Nothing follows the last line: a record is cut short, or not.
+        if (ended)
+            return false;
+        if (line == "end")
+        {
+            ended = true;
+            continue;
+        }
         if (word(line, "format", rest))
             formatSeen = rest == formatVersion.text;
         else if (word(line, "task", rest))
@@ -313,7 +341,7 @@ bool parseRecord(scope const(char)[] source, out ResultRecord r) @safe pure
             r.outputs[$ - 1].librariesKnown = true;
         }
     }
-    return formatSeen && r.resultKey.length;
+    return formatSeen && ended && r.resultKey.length;
 }
 
 /// Parses a manifest list: manifests separated by `--` lines, after a
@@ -802,20 +830,42 @@ struct Store(D)
         }
         if (evidence !is null)
             evidence(entryPath, &entry);
+        // A record that cannot be read or parsed beside a published entry is
+        // no answer to keep. Publication renames a directory in whole, its
+        // record a regular file written first and ending in its `end` line,
+        // and the key names the record's format (BGK1); so an entry that is no
+        // directory, a record that is missing, no regular file, malformed,
+        // cut short or another key's is corrupt, whichever build left it. It
+        // goes, and the action that runs in its place publishes. A record in
+        // another format is another build's to judge, and one this process
+        // cannot read (a permission, an I/O error) is only a miss: nothing
+        // says either is wrong.
+        if (entry.kind != EntryKind.directory)
+            return discard(resultKey, "it is no directory", seen);
+        {
+            auto st = statPath(v, entryPath ~ "/record");
+            if (st.hasError && st.error.kind == ErrorKind.notFound)
+                return discard(resultKey, "its record is missing", seen);
+            if (!st.hasError && st.value.kind != EntryKind.regular)
+                return discard(resultKey, "its record is no regular file", seen);
+        }
         ubyte[] recordBytes;
         Stat held;
-        // A record that cannot be read or parsed beside a published entry is
-        // no answer to keep.
         if (!readBytes(v, entryPath ~ "/record", recordBytes, held, identityMask))
         {
             unsettled = true;
             return null;
         }
         auto r = new ResultRecord;
-        if (!parseRecord((() @trusted => cast(string) recordBytes)(), *r) || r.resultKey != resultKey)
+        const source = (() @trusted => cast(string) recordBytes)();
+        if (!parseRecord(source, *r) || r.resultKey != resultKey)
         {
-            unsettled = true;
-            return null;
+            if (otherFormat(source))
+            {
+                unsettled = true;
+                return null;
+            }
+            return discard(resultKey, "its record does not parse as this key's", seen);
         }
         if (evidence !is null)
             evidence(entryPath ~ "/record", &held, recordBytes);
@@ -823,9 +873,17 @@ struct Store(D)
         // crosses is checked before anything is read through it.
         if (const link = linkIn(entryPath ~ "/out"))
             return discard(resultKey, link, seen);
+        // What is gone or of another kind is corrupt; what cannot be read
+        // for another reason is a miss.
+        ResultRecord* unreadable()
+        {
+            unsettled = true;
+            return null;
+        }
         auto out_ = v.walk(entryPath ~ "/out");
         if (out_.hasError)
-            return discard(resultKey, "its out directory is missing", seen);
+            return out_.error.kind == ErrorKind.notFound || out_.error.kind == ErrorKind.notADirectory
+                ? discard(resultKey, "its out directory is missing", seen) : unreadable();
         if (evidence !is null)
         {
             auto st = out_.value.stat(identityMask);
@@ -842,6 +900,8 @@ struct Store(D)
             if (const link = linkIn(entryPath ~ "/out/" ~ o.path))
                 return discard(resultKey, link, seen);
             auto st = statPath(out_.value, o.path, identityMask);
+            if (st.hasError && st.error.kind != ErrorKind.notFound && st.error.kind != ErrorKind.notADirectory)
+                return unreadable();
             if (st.hasError || st.value.kind != EntryKind.regular || st.value.size != o.size)
                 return discard(resultKey, "output " ~ o.path ~ " is missing or changed size", seen);
             if (evidence !is null)
@@ -858,7 +918,9 @@ struct Store(D)
             foreach (ref o; r.outputs)
             {
                 ubyte[] bytes;
-                if (!readBytes(out_.value, o.path, bytes) || bytes.length != o.size || blake3(bytes) != o.digest)
+                if (!readBytes(out_.value, o.path, bytes))
+                    return unreadable();
+                if (bytes.length != o.size || blake3(bytes) != o.digest)
                     return discard(resultKey, "output " ~ o.path ~ " does not match its digest", seen);
             }
         }
@@ -975,8 +1037,14 @@ struct Store(D)
             // BGS3: the first rename won; adopt its entry, if it is whole. A
             // corrupt one goes to `discarded`; the note stays this one's.
             const kept = note;
-            auto winner = find(key);
+            const discardedBefore = discarded.length;
+            const(ResultRecord)* winner = find(key);
             note = kept;
+            // A corrupt entry the lookup moved aside (BGS6) leaves the key to
+            // this one: published by a second rename.
+            if (winner is null && discarded.length > discardedBefore && !replaceWaits && !markedByOthers(key)
+                && !results.hasError && !staging.value.renameAt(stage, results.value, key).hasError)
+                winner = &record;
             if (winner is null)
             {
                 // Put the outputs back: they serve this run (BGS2). No
@@ -1435,10 +1503,27 @@ struct Store(D)
             ulong[2] seen;
             if (!lease(key) || markedByOthers(key) || !identityOf(key, seen))
                 continue;
+            // A record missing, of another kind, malformed or another key's is
+            // corrupt, as a lookup finds it (`find`); one in another format or
+            // unreadable is left.
             string source;
             ResultRecord r;
-            if (!readAll(v, "results/" ~ key ~ "/record", source) || !parseRecord(source, r))
+            auto st = statPath(v, "results/" ~ key ~ "/record");
+            string broken;
+            if (st.hasError ? st.error.kind == ErrorKind.notFound : st.value.kind != EntryKind.regular)
+                broken = "its record is missing or no regular file";
+            else if (!readAll(v, "results/" ~ key ~ "/record", source))
                 continue;
+            else if ((!parseRecord(source, r) || r.resultKey != key) && !otherFormat(source))
+                broken = "its record does not parse as this key's";
+            else if (!r.resultKey.length || r.resultKey != key)
+                continue;
+            if (broken.length)
+            {
+                corrupt ~= key;
+                discard(key, broken, seen);
+                continue;
+            }
             foreach (ref o; r.outputs)
             {
                 ubyte[] bytes;
@@ -2065,10 +2150,13 @@ struct Store(D)
         note = "corrupt result " ~ key ~ ": " ~ why;
         discarded ~= note;
         unpruned();
-        if (!mark(key))
+        // A mark this process already holds (a replacement's) stays its own.
+        const held = marking == key;
+        if (!held && !mark(key))
             return null;
         scope (exit)
-            unmark(key);
+            if (!held)
+                unmark(key);
         if (beforeTrash !is null)
             beforeTrash(key);
         ulong[2] now;
@@ -2076,8 +2164,18 @@ struct Store(D)
             return null;
         auto results = v.walk("results");
         auto trash = v.walk("trash");
-        if (!results.hasError && !trash.hasError)
-            cast(void) results.value.renameAt(key, trash.value, text(key, "-", holder, "-", staged++));
+        if (results.hasError || trash.hasError)
+            return null;
+        const name = text(key, "-", holder, "-", staged++);
+        if (results.value.renameAt(key, trash.value, name).hasError)
+            return null;
+        // The entry moved must be the one examined: another process's repair
+        // of the same key may have moved that first, and a publication taken
+        // its place between the check and the rename. One moved by mistake
+        // goes back, unless the key is taken again.
+        auto st = statPath(trash.value, name, identityMask);
+        if (!st.hasError && (st.value.device != seen[0] || st.value.inode != seen[1]))
+            cast(void) trash.value.renameAt(name, results.value, key);
         return null;
     }
 
