@@ -88,6 +88,12 @@ final class StatusTranscript : Transcript
     {
         this.graph = graph;
         this.options = options;
+        // The console's trace lines, unless it shows them, are never drawn.
+        {
+            import sparkles.base.logger : coreLogEnabled;
+
+            quietTrace = emit is null && !coreLogEnabled(LogLevel.trace);
+        }
         this.emit = emit !is null ? emit : (LogLevel level, const(char)[] verb, Tone tone,
             scope const(StatusSpan)[] spans) @safe {
             if (level == LogLevel.trace)
@@ -175,6 +181,7 @@ private:
     size_t reusedTasks, ranTasks, blocked, cancelledTasks;
     int exitCode;
     bool started, done, masked;
+    bool quietTrace; // trace lines go nowhere: a reused task's row is not drawn
     MonoTime firstAt, lastAt;
     MonoTime admissionSaid; // when the admission line was last written
     bool admissionSaidOnce;
@@ -219,6 +226,8 @@ private:
     void row(LogLevel level, const(char)[] verb, Tone tone, string pkg, string variant, string time,
         string handle, const(StatusSpan)[] note = null) @safe
     {
+        if (level == LogLevel.trace && quietTrace)
+            return;
         TableBuilder b;
         b.row.cell!writeVerb(verb, tone, options.colour)
             .cell!writeSpan(subject(pkg), options.colour)
