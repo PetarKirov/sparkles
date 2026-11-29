@@ -1914,7 +1914,10 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         // depend on it: its binary runs its own tests, and its exit status is
         // the verdict, as under `dub test`.
         // The packages whose recipes depend on the runner, from the schema.
+        // Read only for a run with tests: `--build-only` has none, and the
+        // recipes are tens of milliseconds of its warm run.
         bool[string] speaking;
+        if (nodes.any!(n => n.id.text.startsWith("test:")))
         {
             const workspace = readWorkspaceAt(root);
             if (workspace.hasValue)
