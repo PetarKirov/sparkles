@@ -296,17 +296,14 @@ is reused with its output the second time and run again once an environment
 variable changes; a failing one and a `run-always` one run, by their own
 count, on both requests; one that outlives its limit fails though it exits
 zero when stopped, and is never reused; a `build-only` one whose program
-would fail is linked and passes; of two that share a package name, the
-second fails naming the clash. The multi-file update fixture
+would fail is linked and passes; two that share a package name, in two
+directories, each run their own program, planning the second under its
+name and its directory's digest (`graph_driver.keptApart.byDirectory`). The multi-file update fixture
 (`ci.examples.update.multiFile`) rewrites the file whose examples all passed,
 through a sibling renamed over it, and leaves the one with a failing example
 byte for byte; a file changed while its examples ran is not rewritten. The
 examples that read the worktree or the host's configuration, fonts, desktop
 or tools carry `// ci: run-always`.
-
-Open: two examples sharing a package name in one run, which single-file
-planning refuses for the second (the build graph's single-file planning
-would key extracted packages apart by their directory).
 
 ## M10: Documentation commands
 
@@ -444,7 +441,7 @@ workflows from the placements.
 | M7a       | Canonical command line            | done        |
 | M7b       | `ci test` on the build graph      | in progress |
 | M8        | Coverage and special modes        | done        |
-| M9        | Examples                          | in progress |
+| M9        | Examples                          | done        |
 | M10       | Docs commands                     | in progress |
 | M11       | Stats, commits, maintenance       | in progress |
 | M12       | `ci pipeline`, beside dub         | in progress |
