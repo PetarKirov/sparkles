@@ -600,12 +600,52 @@ unittest-portable`, `versions -b bench` and `terminal -c unittest-raylib`
   `prepare-event-horizon-comparisons.d` through `ci run`. Oracle 5 step 5
   runs: an example built twice from empty stores gives every compile the
   same result key.
-- **Remaining for the gate's items 1 and 2:** the requests beyond the
-  representative set in `--only=2-configured-all`; a fence with a
-  `/+ dub.json:` recipe, which the Markdown extractor does not take; and the
-  workflow steps that run a single file where no `ci` is built
-  (`check-sync-*.d` in the jobs without the helper, the Windows smokes),
-  which item 4 covers. Items 3 and 4 wait for part 3, the forwarding `dub`.
+- **The forwarding `dub`: delivered; E6's bound still open.** The
+  `mkSparklesShell` shells' `dub` (default, full, ci, ui-research; the
+  Android and Win32 cross shells keep the pinned dub) is `apps/dub-forward`
+  (ci CIC30): `dub build|test|run` of a package of a sparkles checkout,
+  `dub run --single` and a shebang file run directly are exec'd as
+  `ci build|test|run`; any other subcommand, help, a request outside a
+  checkout or naming a package dub resolves itself, and, after a notice, a
+  request asking for what `ci` does not model reach the pinned dub,
+  `$SPARKLES_REAL_DUB`, unchanged. `ci` sets `SPARKLES_DUB_PASSTHROUGH` for
+  everything it starts, so nothing below it is forwarded back. On a
+  development host, `dub test :base` (1,085 passed, 4 skipped),
+  `dub test :base -- -i Buffer` (80), `dub --root <another worktree> test
+:versions` (167), `dub build :twoslash-extract -b checked`,
+  `dub run :fsx -- --help`, `dub run --single build-mode-probe.d` and the
+  shebang `tooltip-timing.d` give dub's verdicts, exit statuses and program
+  output, `dub run :versions` is refused as dub refuses it (a library, exit
+  2), and `dub describe :base` is dub's, byte for byte. Traced
+  (`strace -f -e trace=execve`), `dub test :base`, `dub run :ci -- --help`
+  and the shebang example start no pinned dub, and a second run of each
+  starts no compile or link (their summaries: compile 0 ran, link 0 ran). A warm `dub test :versions`
+  takes 0.24 to 0.27 s, a warm `ci test :versions --no-coverage` 0.23 to
+  0.26 s, five runs each: the forwarding costs one exec. Forwarding waits on E6's bound: the warm run
+  it pays is above the 200 ms E6 sets.
+  A Markdown fence with a `/+ dub.json:` recipe is an example as an SDL one
+  is (none is tracked yet). The workflow steps in the `ci` shell run `ci`:
+  the terminal's raylib arm (oracle 2) and base.sync's portable parker,
+  litmus, fast-path and ThreadSanitizer checks, which agree with dub on a
+  development host; the OS-API single examples' `dub run --root` steps run
+  as `ci run` through the shell's `dub` (the X11 and the Wayland example agree with dub under Xvfb and a
+  headless weston), and the gen-text-svg hook runs `ci run --temp-build`,
+  writing the committed SVG byte for byte.
+- **Remaining:** the requests beyond the representative set in
+  `--only=2-configured-all`; the steps on hosts with no `ci`, which keep
+  dub: the Windows legs (`ci/test-windows.sh`, the portable parker, the
+  Win32 smoke and OS-API demos; no Nix there) and the FreeBSD VM's
+  base.sync suite; on dub (`SPARKLES_DUB_PASSTHROUGH=1 dub` or
+  `$SPARKLES_REAL_DUB`), the GPU read-backs, whose tests build their probes
+  with `dub run`, which a `ci test` leg does not let a test start, the
+  cloud-environment job's `dub test :base`, which checks the packages
+  `dub add-local` registered, `cursor-shapes.d` (in `ci/run-all.sh` too),
+  whose `raylib-d` range the graph refuses, and the OS-API demo loops: the graph
+  refuses the Wayland demos' `generate.sh` pre-generate step (BGG7), and the
+  X11 demos f08 to f11 include headers their recipes do not name (`Xrender.h`,
+  `Xge.h`), which dub finds through the shell's compiler wrapper and the
+  graph's hermetic ImportC step does not (the other 13 X11 demos agree); and the Nix backend's own builds,
+  until E4.
 
 ## Progress
 
