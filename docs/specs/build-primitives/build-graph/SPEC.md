@@ -833,9 +833,10 @@ unset), shared by every worktree and process. `<store>` is that directory's
 Revisions with different layouts run at once, each in its own `v<N>/`.
 Everything else `ci` keeps beneath `$XDG_CACHE_HOME/sparkles` is either
 inside a layout directory or names its own format (the kept plans, whose
-request digest names the `ci` binary; the memory peaks; the last `ci test`
-run, whose name also names the layout its keys are in), so no revision
-misreads or overwrites another's.
+request digest names the `ci` binary; the kept toolchain identities, whose
+key names it too (BGT5); the memory peaks; the last `ci test` run, whose name
+also names the layout its keys are in), so no revision misreads or overwrites
+another's.
 
 **BGS2: Atomic publication.** A result **must** become visible only complete.
 
@@ -1233,6 +1234,18 @@ BGT1's runner-core item replaces this requirement. Its former text, not normativ
 > depends on through an ordinary `dependency`. A change to the working tree's
 > test-runner implementation affects only that package's own tests until the
 > pin is bumped.
+
+**BGT5: Store toolchains are identified once.** A toolchain **may** have its
+identity, with the configuration file, source tree and dependency output its
+compiler reports, kept and reused by later runs when every tool, the
+configuration file as reported, every path that configuration names and
+every component resolves into the Nix store, and every probe that found them
+succeeded. The kept identity **must** be keyed by everything those probes
+read that the store does not fix: the `ci` binary that ran them, each tool
+as named and the store path it resolves to, the working directory, `$HOME`,
+`$DFLAGS`, and the identity or absence of each configuration file the
+compiler searches outside the store. Any other toolchain **must** be
+identified anew by each run, and a dry run keeps no identity.
 
 ### 8.1 Platforms
 
