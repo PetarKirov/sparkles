@@ -587,9 +587,14 @@ computed in two steps, as ccache's direct mode does.
   variant's own source files, the recipe files that resolved it, the generator
   outputs it reads, and the digest of the file listing that version pruning
   scanned (BGV1). For a link or archive, they are the outputs it consumes;
-- the content digest of every file an argument names outside the Nix store,
-  in the worktree or not, a linker input `-L<path>` included, but the program
-  it runs, which the toolchain identity covers;
+- the content digest of every regular file an argument names outside the Nix
+  store, in the worktree (by a path relative to the working directory, by
+  `$ROOT/…` or absolutely) or not: a plain operand, a response file
+  (`@file`), `-conf=`, and a linker's files through `-L` and `-Xcc=-Wl,` (an
+  operand, a script, a version script, a dynamic list, a response file); but
+  the program it runs, which the toolchain identity covers. One that is there
+  but cannot be read, or that a link leads to outside the worktree, leaves
+  the action without a declared key: it runs every time;
 - a format version. It changes with any change to this specification's key
   layout, to how a manifest is extracted from the compiler's dependency
   output, or to argument normalization (BGA6).
@@ -614,9 +619,15 @@ and every path probed by a lookup that failed. An absent candidate also stands
 for each missing parent directory on its path. The C preprocessor cannot
 report its failed lookups (`__has_include`, the includer's own directory,
 `#include_next`), so a compile with ImportC sources also keys on the paths and
-content digests of every file under its C include roots, as BGK6 does. A C
-source's compile with a C include root or import root outside the worktree and
-the Nix store has no declared key: it runs every time, and publishes nothing.
+content digests of every file under its C include roots (`-P-I`, `-P=-I`, and
+the `-isystem`, `-idirafter` and `-iquote` forms), its C sources' and forced
+includes' directories and its D import roots, as BGK6 does, and on each forced
+include (`-P-include`). It does so for a compile with C sources, and for one
+with a C include root in the worktree, whose D modules may import C ones. A
+root named absolutely beneath the worktree is a worktree root. Such a compile
+with a root outside the worktree and the Nix store, or one whose walk could not
+read every entry, has no declared key: it runs every time, and publishes
+nothing.
 
 The manifest comes from the compiler's dependency output. On LDC, that is
 `--makedeps` plus the fork's extensions for C headers and absent candidates
@@ -767,9 +778,14 @@ paths and content digests of every file under every import, C import and
 string import root it searches: the input state id of its declared read set
 (BGW7 and BGW9 of the
 [fileset-native workspace](./fileset-native-workspace.md)), which needs no
-listing code of its own. A root outside the worktree and the Nix store, whose
-files the key would have to digest from elsewhere, leaves the compile without a
-declared key: it runs every time, and publishes nothing. Otherwise its result
+listing code of its own. Its roots are those `-I=`, `-I`, `-J=` and `-J` name,
+one named absolutely beneath the worktree among them; a link beneath a root is
+read where it leads in the worktree. A root outside the worktree and the Nix
+store, whose files the key would have to digest from elsewhere, or a walk that
+could not read every entry (a link out of the worktree or to a directory, an
+entry it could not list, stat or read), leaves the compile without a declared
+key: it runs every time, and publishes nothing. A failure keyed so (BGA9) is
+kept under the same conditions, and not kept otherwise. Otherwise its result
 is published under that key and reported
 as conservatively keyed: the run's statistics name the task, and a failed
 compile keyed so because it wrote none of the dependency output it was asked
@@ -803,9 +819,14 @@ what their searches did not find, as compiles do (BGK2):
   action that uses the query's results.
 - **The link:** a link's declared key covers its `-L` search order. For every
   library it links, including those that `pragma(lib)` names in its inputs,
-  the key covers the path the library resolved to, the digest of its bytes
-  when it lies outside the Nix store, and the candidates absent before it in
-  that order. Each library is resolved over the search order as
+  the key covers the path the library resolved to, the path its links lead
+  to and the digest of its bytes when it lies outside the Nix store, and the
+  candidates absent before it in that order. The candidates are the
+  linker's: `lib<name>.so`, then `.a` (`.dylib`, `.tbd`, then `.a` on
+  Darwin), only the archive under `-Bstatic` or `-static`, and the file
+  itself for `-l:<file>`. A library found where its bytes cannot be read, or
+  a search directory that climbs out of the worktree, leaves the link without
+  a declared key. Each library is resolved over the search order as
   the linker does: a `-l` library at planning, and a library that
   `pragma(lib)` names when the link is keyed, once the objects naming it
   exist. The names an object or archive carries are read from its bytes when
@@ -1038,14 +1059,19 @@ published in its place meanwhile stays. Verification leases each result it
 rehashes, as a lookup does (BGS4). Corruption is detected at three points:
 
 - **Every lookup** checks that each of the entry's declared outputs exists,
-  with its recorded type and size, and that its record exists and parses as
-  its key's. Publication renames an entry in whole, its record written
-  first, and every key names the record format (BGK1), so a record that is
-  missing, malformed, or another key's is corruption. One in another format
-  is another build's to judge (BGS10), and one that exists but cannot be
+  with its recorded type and size, and that the entry is a directory whose
+  record is a regular file that parses as its key's, through its last line,
+  `end`. Publication renames an entry in whole, its record written first,
+  and every key names the record format (BGK1), so an entry or record of
+  another kind, a record missing, malformed, cut short or another key's, and
+  an output gone or of another size are corruption. A record in another
+  format is another build's to judge (BGS10), and what exists but cannot be
   read, for a permission or an I/O error, says nothing wrong of the entry:
   each is only a miss, the entry stays, and the action's outputs serve the
-  run unpublished.
+  run unpublished. A corrupt entry's publication in place takes its key once
+  it moved. The move is checked to have moved the entry examined: one that
+  took its place meanwhile, which a concurrent repair's rename could reach,
+  goes back.
 - **A sample of hits,** one in 64 by default and chosen at random, also has
   every recorded digest rehashed. The fraction is configurable, and a value of
   one rehashes every hit.
@@ -1378,13 +1404,15 @@ BGT1's runner-core item replaces this requirement. Its former text, not normativ
 **BGT5: Store toolchains are identified once.** A toolchain **may** have its
 identity, with the configuration file, source tree and dependency output its
 compiler reports, kept and reused by later runs when every tool, the
-configuration file as reported, every path that configuration names and
-every component resolves into the Nix store, and every probe that found them
-succeeded. The kept identity **must** be keyed by everything those probes
-read that the store does not fix: the `ci` binary that ran them, each tool
-as named and the store path it resolves to, the working directory, `$HOME`,
-`$DFLAGS`, and the identity or absence of each configuration file the
-compiler searches outside the store. Any other toolchain **must** be
+configuration file as reported, every path that configuration names (quoted,
+or on DMD's unquoted `DFLAGS=` lines, a switch's operand such as `-P-I/…`
+included) and every component resolves into the Nix store, and every probe
+that found them succeeded. The kept identity **must** be keyed by everything
+those probes read that the store does not fix: the `ci` binary that ran them,
+each tool as named and the store path it resolves to, the working directory,
+`$HOME`, `$DFLAGS`, `$XDG_CONFIG_HOME` and `$XDG_CONFIG_DIRS`, and the identity
+or absence of each configuration file the compiler searches outside the store,
+the XDG configuration directories' included. Any other toolchain **must** be
 identified anew by each run, and a dry run keeps no identity. A path the
 configuration names only in a comment configures nothing: it is neither a
 path the configuration names nor one of the toolchain's directories.
