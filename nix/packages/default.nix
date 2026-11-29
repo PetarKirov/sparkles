@@ -264,6 +264,28 @@
         };
       });
 
+      # The development shells' `dub` (ci CIC30): `dub build|test|run` of a
+      # package of a sparkles checkout goes to `ci`, everything else to the
+      # pinned dub, which the shells name as `$SPARKLES_REAL_DUB`. Installed
+      # as `bin/dub`, and unwrapped: it starts on every `dub` the shell runs,
+      # so it is one exec, and reads the pinned dub's path from the shell.
+      packages.dub-forward = config.legacyPackages.buildSparklesApp (finalAttrs: {
+        pname = "dub-forward";
+        version = "0.1.0";
+
+        installPhase = ''
+          install -Dm755 build/dub-forward $out/bin/dub
+        '';
+
+        meta = {
+          description = ''
+            The development shell's dub: build, test and run of the repository's
+            packages go to ci, everything else to the pinned dub
+          '';
+          mainProgram = "dub";
+        };
+      });
+
       packages.toolchain-pin-check = pkgs.stdenv.mkDerivation {
         pname = "toolchain-pin-check";
         version = "0.1.0";
