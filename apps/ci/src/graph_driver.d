@@ -1654,17 +1654,20 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         g.phases.startup = processAge();
     }
     g.began = MonoTime.currTime;
+    // A dry run writes nothing (CIC1): no run directory, no dub trap, no plan,
+    // no toolchain identity kept.
+    const dry = o.reporting.dryRun || o.explain;
     Tools tools;
-    if (const why = pathTools(tools, g.toolchain))
+    if (const why = pathTools(tools, g.toolchain, o.cache, !dry))
         return PreparedRun(GraphRun(why));
     if (o.adjustTools !is null)
     {
         o.adjustTools(tools);
         // Another compiler may write other dependency output.
-        const output = dependencyOutputOf(tools.compiler);
-        tools.dependencyOutput = output.digests;
-        tools.probesOutput = output.probes;
-        g.toolchain = toolchainOf(tools);
+        const id = identified(tools, o.cache, !dry);
+        tools.dependencyOutput = id.output.digests;
+        tools.probesOutput = id.output.probes;
+        g.toolchain = id.toolchain;
         tools.config = g.toolchain.config;
         tools.prefixMaps = g.toolchain.root.length ? [g.toolchain.root ~ "=/ldc"] : null;
     }
@@ -1674,13 +1677,11 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     tools.runtimeEnvironment = o.runtimeEnvironment.dup;
     foreach (pkg, more; o.testArguments)
         tools.testArguments[pkg] = more.dup;
-    if (const why = hostTools(tools, o.hostApplications.keys))
+    if (const why = hostTools(tools, o.hostApplications.keys, o.cache, !dry))
         return PreparedRun(GraphRun(why));
     // CIC29: the toolchain identified, planning begins.
     const toolsAt = MonoTime.currTime;
     g.phases.toolchain = toolsAt - g.began;
-    // A dry run writes nothing (CIC1): no run directory, no dub trap, no plan.
-    const dry = o.reporting.dryRun || o.explain;
     // BGP2: the plan kept for this request, when nothing it read changed.
     const reuse = o.reusePlan && o.cache.length && !o.traceCompiles;
     string request;
@@ -2129,6 +2130,9 @@ struct Toolchain
     string identity; /// the digest of BGT1's components: store closures (BGT2) and host files (BGT3)
     string config;   /// the compiler's configuration file (BGT1)
     string root;     /// the compiler's own tree, holding druntime's and Phobos' sources
+    /// Whether every component resolved into the Nix store (BGT2), so the
+    /// identity follows from the store paths the tools resolve to (BGT5).
+    bool inStore;
 }
 
 /*
@@ -2145,15 +2149,20 @@ digest of its files (BGT3).
 Toolchain toolchainOf(const Tools tools)
 {
     import std.digest.sha : sha256Of;
-    import std.file : tempDir, write;
-    import std.process : execute;
+    import std.file : exists, remove, tempDir, write;
+    import std.process : execute, thisProcessID;
     import std.string : indexOf, lineSplitter, strip;
     import sparkles.build_graph.store : hexOf;
 
     Toolchain t;
-    const probe = buildPath(tempDir, "plan-graph-toolchain-probe.d");
+    // This process's own: another run's may be rewritten under it.
+    const probe = buildPath(tempDir, text("plan-graph-toolchain-probe-", thisProcessID, ".d"));
     write(probe, "module probe;\n");
-    foreach (line; execute([tools.compiler, "-v", "-o-", probe]).output.lineSplitter)
+    scope (exit)
+        if (exists(probe))
+            remove(probe);
+    const reported = execute([tools.compiler, "-v", "-o-", probe]);
+    foreach (line; reported.output.lineSplitter)
     {
         if (line.startsWith("config "))
         {
@@ -2176,21 +2185,36 @@ Toolchain toolchainOf(const Tools tools)
         tools.deviceCompiler];
     foreach (tool; tools.shaderTools)
         files ~= tool[1];
-    string[] trees = configDirectories(t.config);
+    string[] mentioned;
+    string[] trees = configDirectories(t.config, &mentioned);
+    string[] runtime, includes, ignored;
+    bool runtimeAnswered = true, includesAnswered = true;
     if (tools.cc.length)
     {
-        files ~= cRuntimeFiles(tools.cc);
-        trees ~= cIncludeDirectories(tools.cc);
+        runtime = cRuntimeFiles(tools.cc, runtimeAnswered);
+        includes = cIncludeDirectories(tools.cc, includesAnswered, ignored);
+        files ~= runtime;
+        trees ~= includes;
     }
+    import std.algorithm.iteration : splitter;
+    import std.algorithm.searching : all;
     import std.functional : toDelegate;
 
-    t.identity = hexOf(sha256Of(identityListing(files, trees, toDelegate(&storeClosure))));
+    const listing = identityListing(files, trees, toDelegate(&storeClosure));
+    t.identity = hexOf(sha256Of(listing));
+    // BGT5: every component in the store, as it is named, the configuration
+    // found and every path it names among them, and every probe answered.
+    t.inStore = reported.status == 0 && inNixStore(t.config) && (!t.root.length || inNixStore(t.root))
+        && mentioned.all!(p => inNixStore(p)) && ignored.all!(p => inNixStore(buildNormalizedPath(p)))
+        && runtimeAnswered && includesAnswered && (!tools.cc.length || runtime.length && includes.length)
+        && listing.length > 0 && listing.splitter('\n').all!(l => l.startsWith("/nix/store/"));
     return t;
 }
 
 // The directories an LDC configuration (a file, or a directory of them) names: its `-I` import roots
-// (druntime's and Phobos' sources) and its library directories.
-string[] configDirectories(string config)
+// (druntime's and Phobos' sources) and its library directories; with `mentioned`, every absolute
+// path it names there is added to it too, whether it exists or not.
+string[] configDirectories(string config, string[]* mentioned = null)
 {
     import std.file : exists, isDir, readText;
 
@@ -2210,8 +2234,15 @@ string[] configDirectories(string config)
     }
     else
         text_ = readText(config);
+    // Whether the string at hand lies in a `//` comment: a path named there
+    // configures nothing. The directories keep their reading of every string.
+    bool commented;
     for (size_t i; i < text_.length; ++i)
     {
+        if (text_[i] == '\n')
+            commented = false;
+        else if (text_[i] == '/' && i + 1 < text_.length && text_[i + 1] == '/')
+            commented = true;
         if (text_[i] != '"')
             continue;
         size_t j = i + 1;
@@ -2225,6 +2256,8 @@ string[] configDirectories(string config)
             s = s[2 .. $];
         else if (s.startsWith("-L-L"))
             s = s[4 .. $];
+        if (mentioned !is null && !commented && s.startsWith("/") && !s.canFind('%'))
+            *mentioned ~= s.idup;
         if (s.startsWith("/") && !s.canFind('%') && exists(s) && isDir(s) && !dirs.canFind(s))
             dirs ~= s.idup;
     }
@@ -2236,13 +2269,22 @@ string[] configDirectories(string config)
 // wrapper adds every package's headers through `NIX_CFLAGS_COMPILE`.
 string[] cRuntimeFiles(string cc)
 {
+    bool answered;
+    return cRuntimeFiles(cc, answered);
+}
+
+/// ditto, with `answered` saying whether every query exited zero.
+string[] cRuntimeFiles(string cc, out bool answered)
+{
     import std.process : Config, execute;
     import std.string : lineSplitter, strip;
 
     string[] found;
+    answered = true;
     foreach (name; ["crt1.o", "crti.o", "crtn.o", "Scrt1.o", "libc.so", "libc.a", "libgcc.a"])
     {
         const r = execute([cc, "-print-file-name=" ~ name], null, Config.newEnv);
+        answered &= r.status == 0;
         const path = r.output.strip;
         // A name it cannot resolve comes back bare.
         if (r.status == 0 && path.startsWith("/"))
@@ -2255,14 +2297,27 @@ string[] cRuntimeFiles(string cc)
 // action's cleared environment.
 string[] cIncludeDirectories(string cc)
 {
+    bool answered;
+    string[] ignored;
+    return cIncludeDirectories(cc, answered, ignored);
+}
+
+/// ditto, with `answered` saying whether the compiler exited zero, and
+/// `ignored` the directories it searches when they exist and found missing.
+string[] cIncludeDirectories(string cc, out bool answered, out string[] ignored)
+{
     import std.process : Config, execute;
     import std.string : lineSplitter, strip;
 
     string[] dirs;
     bool inList;
-    foreach (line; execute([cc, "-E", "-v", "-x", "c", "/dev/null", "-o", "/dev/null"], null, Config.newEnv)
-            .output.lineSplitter)
+    const r = execute([cc, "-E", "-v", "-x", "c", "/dev/null", "-o", "/dev/null"], null, Config.newEnv);
+    answered = r.status == 0;
+    foreach (line; r.output.lineSplitter)
     {
+        enum missing = "ignoring nonexistent directory \"";
+        if (line.startsWith(missing) && line.endsWith("\""))
+            ignored ~= line[missing.length .. $ - 1].idup;
         if (line.startsWith("#include <...> search starts here:"))
             inList = true;
         else if (line.startsWith("End of search list."))
@@ -2635,7 +2690,7 @@ driver and linker, the configuration file and source tree its compiler
 reports, whether it writes the dependency output, and its toolchain
 identity (BGT1). The error, or null.
 +/
-string hostTools(ref Tools tools, const string[] configs)
+string hostTools(ref Tools tools, const string[] configs, string cache = null, bool keep = true)
 {
     import std.process : execute;
     import sparkles.build_graph.actions : HostTools;
@@ -2654,8 +2709,9 @@ string hostTools(ref Tools tools, const string[] configs)
             return text("the toolchain table has no host ", config, "; it has ", table.value.names.join(", "));
         const own = Tools(compiler: entry.ldc, archiver: entry.archiver, cc: entry.cc, linker: entry.linker,
             fail: tools.fail);
-        const t = toolchainOf(own);
-        const output = dependencyOutputOf(entry.ldc);
+        const id = identified(own, cache, keep);
+        const t = id.toolchain;
+        const output = id.output;
         tools.hosts[config] = HostTools(compiler: entry.ldc, archiver: entry.archiver, cc: entry.cc,
             linker: entry.linker, config: t.config, triple: entry.platform.triple,
             prefixMaps: t.root.length ? [t.root ~ "=/ldc"] : null,
@@ -2676,14 +2732,25 @@ struct DependencyOutput
 /// ditto: what `compiler --help-hidden` lists, when it exits zero.
 DependencyOutput dependencyOutputOf(string compiler)
 {
+    bool answered;
+    return dependencyOutputOf(compiler, answered);
+}
+
+/// ditto, with `answered` saying whether the compiler answered, or was not asked.
+DependencyOutput dependencyOutputOf(string compiler, out bool answered)
+{
     import std.process : execute, ProcessException;
 
     if (noDependencyOutput || !compiler.length)
+    {
+        answered = true;
         return DependencyOutput.init;
+    }
     try
     {
         const help = execute([compiler, "--help-hidden"]);
-        return help.status == 0 ? dependencyOptions(help.output) : DependencyOutput.init;
+        answered = help.status == 0;
+        return answered ? dependencyOptions(help.output) : DependencyOutput.init;
     }
     catch (ProcessException)
         return DependencyOutput.init;
@@ -2716,6 +2783,268 @@ DependencyOutput dependencyOptions(string help) @safe pure
         "probes only with digests");
 }
 
+/// A toolchain identified (§8), with the dependency output its compiler writes.
+struct IdentifiedTools
+{
+    Toolchain toolchain;     ///
+    DependencyOutput output; ///
+}
+
+/**
+`tools` identified: $(LREF toolchainOf) and $(LREF dependencyOutputOf), or, for
+a store toolchain, what an earlier run found (BGT5), kept beneath `cache` in
+`toolchains/<key>`. The key holds `ci`'s own binary, each tool as named and
+the store path it resolves to, and what else the compiler's probes read: the
+working directory, `$HOME` and `$DFLAGS`, and each configuration file LDC or
+DMD searches outside the store, by its identity or its absence. A toolchain
+with a tool, a component or a path its configuration names outside the store,
+or a probe that failed, is identified anew each run; so is every one without
+`cache`. Only with `keep` is a new identity kept (a dry run writes nothing,
+CIC1).
+*/
+IdentifiedTools identified(const Tools tools, string cache, bool keep = true)
+{
+    import std.array : appender;
+
+    const key = cache.length ? toolchainKey(tools) : null;
+    IdentifiedTools r;
+    if (key.length)
+    {
+        Dir!(BlockingVfs, Rights.all) dir;
+        // A regular file, read through no link, and small: a kept identity
+        // is a few hundred bytes.
+        auto bytes = appender!(ubyte[]);
+        if (openToolchains(cache, false, dir) && !dir.readFile(key, bytes, identifiedMaximum + 1).hasError
+                && bytes[].length <= identifiedMaximum
+                && parseIdentified((() @trusted => cast(string) bytes[].idup)(), key, r))
+            return r;
+    }
+    bool answered;
+    r.toolchain = toolchainOf(tools);
+    r.output = dependencyOutputOf(tools.compiler, answered);
+    // Best effort: an identity that cannot be kept is found again next run.
+    Dir!(BlockingVfs, Rights.all) dir;
+    if (keep && key.length && r.toolchain.inStore && answered && openToolchains(cache, true, dir))
+        cast(void) dir.writeFileAtomic(key, identifiedText(r, key));
+    return r;
+}
+
+// `<cache>/toolchains`, opened beneath `cache` so no link is followed, and
+// made when `make` says so.
+private bool openToolchains(string cache, bool make, out Dir!(BlockingVfs, Rights.all) dir) @safe
+{
+    import core.lifetime : move;
+    import std.file : mkdirRecurse;
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
+
+    if (make)
+    {
+        try
+            mkdirRecurse(cache);
+        catch (Exception)
+            return false;
+    }
+    auto root = openRoot!(Rights.all)(new BlockingVfs, cache, ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    if (root.hasError)
+        return false;
+    auto made = make ? root.value.walkAll("toolchains") : root.value.walk("toolchains");
+    if (made.hasError)
+        return false;
+    dir = move(made.value);
+    return true;
+}
+
+// BGT5's key: `ci`'s binary, each tool as named and resolved, and what the
+// compiler's probes read besides, each value after its length; null when a
+// tool resolves outside the store or `ci`'s own binary cannot be named.
+private string toolchainKey(const Tools tools)
+{
+    import std.digest : LetterCase, toHexString;
+    import std.digest.sha : sha256Of;
+    import std.file : getcwd, thisExePath;
+    import std.path : dirName;
+
+    string s = text("toolchain-cache ", identifiedFormat, "\n");
+    void field(string name, string value)
+    {
+        s ~= text(name, " ", value.length, ":", value, "\n");
+    }
+    const exe = thisExePath;
+    const self = ambientIdentity(exe);
+    if (!self.length)
+        return null;
+    field("ci", exe);
+    field("ci-identity", self);
+    field("dependency-output", text(!noDependencyOutput));
+    string[2][] named = [["compiler", tools.compiler], ["cc", tools.cc], ["linker", tools.linker],
+        ["archiver", tools.archiver], ["fail", tools.fail], ["device", tools.deviceCompiler]];
+    foreach (t; tools.shaderTools)
+        named ~= t;
+    foreach (n; named)
+    {
+        const resolved = n[1].length ? realPathOf(n[1]) : null;
+        if (n[1].length && !inNixStore(resolved))
+            return null;
+        field(n[0], n[1]);
+        field(n[0] ~ "-resolved", resolved);
+    }
+    // LDC and DMD search their working directory, `$HOME`, the directory
+    // they were run from and `/etc` for a configuration, before or after
+    // their own (LDC's `ConfigFile::locate`, DMD's `findConfFile`): one made
+    // there changes what the probe reports.
+    const cwd = getcwd();
+    const home = environment.get("HOME", "");
+    field("cwd", cwd);
+    field("home", home);
+    field("DFLAGS", environment.get("DFLAGS", "\x01unset"));
+    string[] candidates = [buildPath(cwd, "ldc2.conf"), buildPath(cwd, "dmd.conf"), "/etc/ldc2.conf",
+        "/etc/ldc/ldc2.conf", "/etc/dmd.conf"];
+    if (home.length)
+        candidates ~= [buildPath(home, ".ldc", "ldc2.conf"), buildPath(home, "dmd.conf"), buildPath(home, ".dmd.conf")];
+    if (tools.compiler.length && !inNixStore(tools.compiler))
+    {
+        const bin = dirName(tools.compiler);
+        candidates ~= [buildPath(bin, "ldc2.conf"), buildPath(bin, "dmd.conf"),
+            buildPath(bin, "..", "etc", "ldc2.conf"), buildPath(bin, "..", "etc", "dmd.conf")];
+    }
+    foreach (candidate; candidates)
+        field("conf " ~ candidate, ambientIdentity(candidate));
+    return sha256Of(s).toHexString!(LetterCase.lower).idup;
+}
+
+// `path` with every link resolved, or null when it does not resolve.
+private string realPathOf(string path) @safe
+{
+    import core.stdc.stdlib : free;
+    import core.sys.posix.stdlib : realpath;
+    import std.string : fromStringz, toStringz;
+
+    const z = path.toStringz;
+    auto r = (() @trusted => realpath(z, null))();
+    if (r is null)
+        return null;
+    scope (exit)
+        (() @trusted => free(r))();
+    return (() @trusted => r.fromStringz.idup)();
+}
+
+private enum identifiedFormat = 3;
+private enum size_t identifiedMaximum = 4096;
+
+// A kept identity's text (BGT5): its fields, naming the key it is kept under,
+// then the BLAKE3 digest of all of them, so damage is a miss.
+private string identifiedText(const ref IdentifiedTools r, string key) @safe
+{
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.store : hexOf;
+
+    const fields = text("format ", identifiedFormat, "\nkey ", key, "\nidentity ", r.toolchain.identity,
+        "\nconfig ", r.toolchain.config, "\nroot ", r.toolchain.root, "\ndigests ", r.output.digests,
+        "\nprobes ", r.output.probes, "\n");
+    return fields ~ "sum " ~ hexOf(blake3(cast(const(ubyte)[]) fields)) ~ "\n";
+}
+
+// ditto, back: each field exactly once and in order, under `key` only.
+private bool parseIdentified(string source, string key, out IdentifiedTools r) @safe
+{
+    import std.algorithm.searching : all;
+    import std.ascii : isDigit, isLower;
+    import std.string : lineSplitter;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.store : hexOf;
+
+    static immutable names = ["format", "key", "identity", "config", "root", "digests", "probes", "sum"];
+    string[names.length] values;
+    size_t n, summed;
+    foreach (line; source.lineSplitter)
+    {
+        const space = line.indexOf(' ');
+        if (n >= names.length || space <= 0 || line[0 .. space] != names[n])
+            return false;
+        values[n++] = line[space + 1 .. $];
+        if (n == names.length - 1)
+            summed = (() @trusted => line.ptr + line.length + 1 - source.ptr)();
+    }
+    static bool hex64(string v) @safe pure
+        => v.length == 64 && v.all!(c => c.isDigit || c.isLower && c <= 'f');
+    bool flag(string v, out bool b)
+    {
+        b = v == "true";
+        return v == "true" || v == "false";
+    }
+    if (n != names.length || summed > source.length
+            || hexOf(blake3(cast(const(ubyte)[]) source[0 .. summed])) != values[7])
+        return false;
+    if (values[0] != text(identifiedFormat) || values[1] != key || !key.length || !hex64(values[2]))
+        return false;
+    if (!inNixStore(values[3]) || values[4].length && !inNixStore(values[4]))
+        return false;
+    if (!flag(values[5], r.output.digests) || !flag(values[6], r.output.probes)
+            || r.output.probes && !r.output.digests)
+        return false;
+    r.toolchain = Toolchain(values[2], values[3], values[4], true);
+    return true;
+}
+
+/// A kept identity reads back as it was written, under its own key only; a
+/// damaged or reordered one does not.
+@("graph_driver.identifiedText")
+@safe unittest
+{
+    import std.array : replicate;
+
+    IdentifiedTools r;
+    r.toolchain = Toolchain("a".replicate(64), "/nix/store/x-ldc/etc/ldc2.conf", "/nix/store/x-ldc", true);
+    r.output = DependencyOutput(true, false);
+    const kept = identifiedText(r, "k");
+    IdentifiedTools back;
+    assert(parseIdentified(kept, "k", back) && back == r);
+    assert(!parseIdentified(kept, "other", back), "another key's");
+    assert(!parseIdentified(kept.replace("a".replicate(64), "b".replicate(64)), "k", back), "a digit changed");
+    assert(!parseIdentified(kept.replace("x-ldc/etc", "y-ldc/etc"), "k", back), "a store path changed");
+    assert(!parseIdentified(kept[0 .. 40], "k", back), "a truncated one");
+    assert(!parseIdentified(kept ~ "what x\n", "k", back));
+    assert(!parseIdentified(kept.replace("probes false", "probes true\nprobes false"), "k", back), "a field twice");
+}
+
+/// The digest checks what it covers, and the fields are checked besides.
+@("graph_driver.parseIdentified.fields")
+@safe unittest
+{
+    import std.array : replicate;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.store : hexOf;
+
+    string resummed(string fields) => fields ~ "sum " ~ hexOf(blake3(cast(const(ubyte)[]) fields)) ~ "\n";
+    string fieldsOf(string digests, string probes, string config, string identity = "a".replicate(64))
+        => text("format ", identifiedFormat, "\nkey k\nidentity ", identity, "\nconfig ", config,
+            "\nroot /nix/store/x-ldc\ndigests ", digests, "\nprobes ", probes, "\n");
+    IdentifiedTools back;
+    assert(parseIdentified(resummed(fieldsOf("true", "true", "/nix/store/c")), "k", back));
+    assert(!parseIdentified(resummed(fieldsOf("yes", "false", "/nix/store/c")), "k", back), "a flag spelled otherwise");
+    assert(!parseIdentified(resummed(fieldsOf("false", "true", "/nix/store/c")), "k", back), "probes without digests");
+    assert(!parseIdentified(resummed(fieldsOf("true", "false", "/etc/ldc2.conf")), "k", back), "a host configuration");
+    assert(!parseIdentified(resummed(fieldsOf("true", "false", "/nix/store/c", "A".replicate(64))), "k", back));
+}
+
+/// A tool outside the store, or one that is not there, is never kept: its key
+/// is null.
+@("graph_driver.toolchainKey.hostTools")
+@system unittest
+{
+    import std.file : remove, tempDir, write;
+    import std.process : thisProcessID;
+
+    const host = buildPath(tempDir, text("toolchain-key-host-", thisProcessID));
+    write(host, "#!/bin/sh\n");
+    scope (exit)
+        remove(host);
+    assert(toolchainKey(Tools(compiler: host)) is null);
+    assert(toolchainKey(Tools(compiler: "/nonexistent/ldc2")) is null);
+}
+
 /**
 The tools a run names, by absolute path: the build platform's compiler,
 archiver, C driver and linker from the toolchain table (BGH4), the generator
@@ -2723,7 +3052,7 @@ tools found on `PATH`; and their identity (§8): the compiler's
 configuration passed explicitly, its own tree remapped to `/ldc` (BGA11), the
 fork's dependency output used when the compiler has it. Returns null, or why the tools cannot be named.
 */
-string pathTools(out Tools tools, out Toolchain toolchain)
+string pathTools(out Tools tools, out Toolchain toolchain, string cache = null, bool keep = true)
 {
     import std.process : execute;
 
@@ -2744,11 +3073,12 @@ string pathTools(out Tools tools, out Toolchain toolchain)
     if (!tools.compiler.length || !tools.cc.length)
         return text("the toolchain table's build platform, ", table.value.build, ", names no ", compilerName,
             " or no C driver");
-    // The fork's dependency output, which a compile's manifest comes from.
-    const output = dependencyOutputOf(tools.compiler);
-    tools.dependencyOutput = output.digests;
-    tools.probesOutput = output.probes;
-    toolchain = toolchainOf(tools);
+    // The fork's dependency output, which a compile's manifest comes from,
+    // and the toolchain's identity (BGT5).
+    const id = identified(tools, cache, keep);
+    tools.dependencyOutput = id.output.digests;
+    tools.probesOutput = id.output.probes;
+    toolchain = id.toolchain;
     tools.config = toolchain.config;
     if (testTimeout != Duration.max)
         tools.testLimit = testTimeout;
