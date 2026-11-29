@@ -390,6 +390,13 @@ import sparkles.build_graph.store : Manifest, ManifestEntry, OutputRecord, Resul
 import sparkles.build_graph.fast_path : entriesDigest, Fact, FactKind, FactRoot, FastHit, FastRecord, writable;
 import sparkles.base.vfs.types : EntryKind, Stat;
 
+// BGS12: a lookup's question about the run directory, and its answer.
+private struct RunProbe
+{
+    string path;
+    bool found;
+}
+
 // A producer a digest record served, and what its publication needs (BGS5).
 private struct Recorded
 {
@@ -791,13 +798,15 @@ struct ActionDriver
     private bool recording;
     private string spoiledBy;            // why no record is kept; null while one may be
     private Fact[] facts;
-    private bool[string] factSeen;       // by `Fact.key`
+    private size_t[string] factSeen;     // each fact's index in `facts`, by `Fact.key`
     private FastHit[] hits;
     private bool[string] keyedTasks;     // the keyed actions this driver runs, by own id
     private FastHit[string] served;      // by task: the record's hits, once every fact held
     private bool fastBroken;             // a served hit failed to link: the rest look up
     private size_t reachedKeyed;         // the keyed actions this run reached
-    private string[] runReads, runProbes;  // the run directory's paths keys read and lookups asked for
+    private string[] runReads;            // the run directory's paths keys read
+    private RunProbe[] runProbes;         // ditto, lookups asked for, and what they found
+    private string[string] hitKeyOf;      // by a hit's `$RUN/out/<id>/`: its result key
     private bool[string][string] hitOutputs; // by a hit's `$RUN/out/<id>/`: the outputs its record holds
     private string[] fastNotices;        // what the record's check found, for the first task to say
 
@@ -918,6 +927,9 @@ struct ActionDriver
     */
     void finish(bool clean = false)
     {
+        if (finished)
+            return;
+        finished = true;
         // BGS6: no sampled rehash outlives the run.
         if (sampler !is null)
             sampler.stop();
@@ -962,6 +974,7 @@ struct ActionDriver
     }
 
     private bool[string] servedDone;     // BGS12: the actions the record served, done
+    private bool finished;               // `finish` ran
     private bool[string] librariesNoted; // BGS12: served producers whose library names a lookup took
 
     // BGS12: no record is kept for this run, for `why`.
@@ -977,9 +990,15 @@ struct ActionDriver
         if (!recording || spoiledBy.length)
             return;
         const k = f.key;
-        if (k in factSeen)
+        if (auto i = k in factSeen)
+        {
+            // A path asked twice (one a run does not memoize) and answered
+            // otherwise the second time: no one fact says what the run saw.
+            if (facts[*i] != f)
+                spoil(f.path ~ " was seen two ways in one run");
             return;
-        factSeen[k] = true;
+        }
+        factSeen[k] = facts.length;
         facts ~= f;
     }
 
@@ -1087,7 +1106,7 @@ struct ActionDriver
             auto s = new Sampler(layout.cache ~ "/build/" ~ layoutDir);
             foreach (ref h; r.hits)
                 if (store.sampledHit())
-                    s.add(h.task, h.result);
+                    s.add(h.task, h.result, h.outputsDigest);
             s.start(4);
             sampler = s;
         }
@@ -1184,8 +1203,9 @@ struct ActionDriver
             catch (Exception)
                 break;
         }
-        if (joinAll(running))
-            return; // a thread that failed made no link to count on
+        // The links a thread made before it failed are counted too: they are
+        // there, and must go if their actions are not served.
+        cast(void) joinAll(running);
         foreach (ref j; jobs)
             if (j.made)
                 linkedEarly[j.task] = true;
@@ -1325,9 +1345,28 @@ struct ActionDriver
             foreach (p; runReads)
                 if (!split(p, outputs, rest) || rest !in *outputs)
                     spoil("a key reads " ~ p ~ ", which no reused result records");
-            foreach (p; runProbes)
-                if (!split(p, outputs, rest))
-                    spoil("a lookup asks for " ~ p ~ ", in no reused result");
+            foreach (ref q; runProbes)
+            {
+                // As the store's entry for it answers now, which must be as the
+                // lookup found it: the result's own path, by identity or absence.
+                if (!split(q.path, outputs, rest))
+                {
+                    spoil("a lookup asks for " ~ q.path ~ ", in no reused result");
+                    break;
+                }
+                const prefix = q.path[0 .. $ - rest.length];
+                const at = "results/" ~ hitKeyOf[prefix.length && prefix[$ - 1] == '/' ? prefix : prefix ~ "/"] ~ "/out"
+                    ~ (rest.length ? "/" ~ rest : "");
+                Stat st;
+                bool missing;
+                if (!store.entryStat(at, st, missing) && !missing)
+                    spoil("a lookup asks for " ~ q.path ~ ", which cannot be read");
+                else if (missing == q.found)
+                    spoil("a lookup found " ~ q.path ~ " otherwise than its result holds it");
+                else
+                    fact(missing ? Fact(FactKind.storeGone, FactRoot.store, at)
+                        : Fact.identified(FactKind.store, FactRoot.store, at, st));
+            }
             if (spoiledBy.length)
             {
                 stats.fastPath ~= "; not recorded: " ~ spoiledBy;
@@ -1427,6 +1466,10 @@ struct ActionDriver
             breakFast(id.text ~ ", which the record does not name");
         }
         bool rehashHit; // BGS6: this lookup rehashes its hit, whatever the sample
+        // A sampled hit looked up after the record stopped serving keeps its
+        // sample's verdict: one that did not match is rehashed by its lookup.
+        if (fastBroken && sampler !is null && sampler.has(id.text) && !sampler.matches(id.text))
+            rehashHit = true;
         if (!fastBroken)
             if (auto h = id.text in served)
             {
@@ -1453,8 +1496,10 @@ struct ActionDriver
         // decides where its output directory leads.
         if (fastBroken && id.text in linkedEarly)
         {
-            linkedEarly.remove(id.text);
-            if (!unlinkEarly(id))
+            // Forgotten only once gone: the run's end tries again.
+            if (unlinkEarly(id))
+                linkedEarly.remove(id.text);
+            else
             {
                 ctx.output(OutputStream.stderr, "cannot remove the link made for it early (BGS12)");
                 return TaskOutcome(Failed(FailureReason.contract));
@@ -1465,7 +1510,7 @@ struct ActionDriver
         if (fastBroken && a !is null)
             foreach (p; producersOf(**a))
                 if (auto h = p in served)
-                    if (p !in librariesNoted)
+                    if (p in servedDone && p !in librariesNoted)
                     {
                         librariesNoted[p] = true;
                         if (auto pa = p in planned)
@@ -1528,6 +1573,7 @@ struct ActionDriver
                             foreach (ref o; hit.outputs)
                                 outputs[o.path] = true;
                             hitOutputs["$RUN/out/" ~ RunLayout.idPath(id) ~ "/"] = outputs;
+                            hitKeyOf["$RUN/out/" ~ RunLayout.idPath(id) ~ "/"] = hit.resultKey;
                         }
                         else
                             spoil(id.text ~ " was served a failure's key");
@@ -2274,6 +2320,8 @@ struct ActionDriver
                     string bytes;
                     if (!readAll(cacheRoot, arg[layout.cache.length + 1 .. $], bytes))
                     {
+                        // A key naming what it could not read rests on no fact.
+                        spoil("a link's key could not read " ~ arg);
                         unread ~= "library names unread from " ~ (arg.startsWith(layout.runDirectory ~ "/")
                             ? "$RUN" ~ arg[layout.runDirectory.length .. $] : arg);
                         continue;
@@ -3103,7 +3151,15 @@ struct ActionDriver
         else if (path.startsWith("/"))
             read = readBytes(system, path[1 .. $], bytes);
         else
-            read = readBytes(worktree, resolved, bytes);
+        {
+            // The bytes as the open file holds them: a file replaced since
+            // its stat is cached and recorded by content, not that identity.
+            Stat held;
+            read = readBytes(worktree, resolved, bytes, held, identityMask);
+            if (read && sameClock && (held.device != st.device || held.inode != st.inode || held.size != st.size
+                    || held.mtimeNs != st.mtimeNs || held.ctimeNs != st.ctimeNs))
+                sameClock = false;
+        }
         if (!read)
         {
             if (!fresh)
@@ -3171,9 +3227,10 @@ struct ActionDriver
             // A producer's output, which its recorded result must hold (BGS12).
             if (!path.startsWith("$RUN/out/"))
                 spoil("a lookup asks for " ~ path);
-            else if (recording)
-                runProbes ~= path;
-            return !statPath(cacheRoot, inCache(path[5 .. $])).hasError;
+            const found = !statPath(cacheRoot, inCache(path[5 .. $])).hasError;
+            if (path.startsWith("$RUN/out/") && recording)
+                runProbes ~= RunProbe(path, found);
+            return found;
         }
         // Once per run, as a file is hashed once (BGK5): but a path the run's
         // own actions may write, and one that climbs.
@@ -3231,9 +3288,15 @@ struct ActionDriver
             systemNoLinks = move(r.value);
             systemNoLinksOpen = true;
         }
+        import sparkles.base.io.errors : ErrorKind;
+
         const inRoot = path[1 .. $];
+        auto exact = statPath(systemNoLinks, inRoot);
         if (found)
-            return !statPath(systemNoLinks, inRoot).hasError;
+            return !exact.hasError;
+        // Absent itself, not unreadable, in a directory that is there.
+        if (!exact.hasError || exact.error.kind != ErrorKind.notFound)
+            return false;
         size_t slash = inRoot.length;
         while (slash > 0 && inRoot[slash - 1] != '/')
             --slash;
@@ -3494,6 +3557,7 @@ private final class Sampler
     private static struct Item
     {
         string key;
+        string outputsDigest; // what the record says the hit's outputs digest to
         shared int state; // 0 waiting, 1 being rehashed, 2 done
         bool matches;
     }
@@ -3510,10 +3574,10 @@ private final class Sampler
     }
 
     /// Adds the hit of `task` under `key` to the sample.
-    void add(string task, string key) @safe
+    void add(string task, string key, string outputsDigest) @safe
     {
         byTask[task] = items.length;
-        items ~= Item(key);
+        items ~= Item(key, outputsDigest);
     }
 
     /// Whether `task`'s hit is in the sample.
@@ -3581,19 +3645,20 @@ private final class Sampler
     private void finishItem(ref Item it)
     {
         bool ok;
+        // Whatever ends the rehash ends the item, so no one waits on it.
         try
-            ok = rehashes(it.key, storeDir);
-        catch (Exception)
+            ok = rehashes(it.key, it.outputsDigest, storeDir);
+        catch (Throwable)
             ok = false;
         it.matches = ok;
         atomicStore(it.state, 2);
     }
 
-    private static bool rehashes(string key, string storeDir)
+    private static bool rehashes(string key, string outputsDigest, string storeDir)
     {
         import sparkles.base.hash.blake3 : Blake3;
         import sparkles.base.vfs.handles : ambientAuthority, openRoot;
-        import sparkles.base.vfs.types : DotDotPolicy, OpenMode, ResolvePolicy, Rights, SymlinkPolicy;
+        import sparkles.base.vfs.types : DotDotPolicy, Access, OpenMode, ResolvePolicy, Rights, SymlinkPolicy;
         import sparkles.build_graph.store : parseRecord;
         import sparkles.event_horizon.sys : BlockingVfs;
 
@@ -3602,8 +3667,9 @@ private final class Sampler
             ResolvePolicy(SymlinkPolicy.none, DotDotPolicy.reject));
         string source;
         ResultRecord r;
+        // The record as the full lookup reads it, and as the hit took it.
         if (held.hasError || !readAll(held.value, "results/" ~ key ~ "/record", source) || !parseRecord(source, r)
-            || r.resultKey != key)
+            || r.resultKey != key || r.outputsDigest != outputsDigest)
             return false;
         auto buffer = new ubyte[1 << 20];
         foreach (ref o; r.outputs)
@@ -3616,7 +3682,9 @@ private final class Sampler
             auto dir = held.value.walk("results/" ~ key ~ "/out" ~ (slash ? "/" ~ o.path[0 .. slash - 1] : ""));
             if (dir.hasError)
                 return false;
-            auto file = dir.value.openFile!(OpenMode.read)(o.path[slash .. $]);
+            // A regular file only: a FIFO in its place would block the read.
+            enum regular = OpenMode(Access.read, regularOnly: true);
+            auto file = dir.value.openFile!regular(o.path[slash .. $]);
             if (file.hasError)
                 return false;
             Blake3 h;
@@ -3630,6 +3698,8 @@ private final class Sampler
                     break;
                 h.put(buffer[0 .. n.value]);
                 total += n.value;
+                if (total > o.size)
+                    return false; // longer than its record: no need to read on
             }
             if (total != o.size || h.finish() != o.digest)
                 return false;
@@ -3746,7 +3816,17 @@ private struct FactChecker
                 return false;
             if (!more.value)
                 return true;
-            kinds[listing.value.front.name.idup] = listing.value.front.kind;
+            const name = listing.value.front.name.idup;
+            auto kind = listing.value.front.kind;
+            // A listing that cannot tell cheaply: the entry's own stat.
+            if (kind == EntryKind.unknown)
+            {
+                auto st = d.statAt(name);
+                if (st.hasError)
+                    return false;
+                kind = st.value.kind;
+            }
+            kinds[name] = kind;
         }
     }
 
@@ -3759,7 +3839,9 @@ private struct FactChecker
         // The worktree path a `file`, `hash` or `unread` fact resolved to.
         bool resolvesAsBefore()
         {
-            if (f.root != FactRoot.worktree || f.target == f.path)
+            // A file by identity is statted through links refused; one by
+            // content, or unread, is resolved again as the run resolved it.
+            if (f.root != FactRoot.worktree || f.kind == FactKind.file && f.target == f.path)
                 return true;
             const r = resolvedPath(worktree, f.path);
             return (r.length ? r : f.path) == f.target;
@@ -4066,6 +4148,10 @@ in (stats.length == parts.length, "one stats slot per part")
     // keeps a record per task of the run), routed by the part a task is in.
     auto router = new PartRouter;
     router.partOf = new size_t[graph.nodes.length];
+    // Every driver made ends, however the run ends: a throw included.
+    scope (exit)
+        foreach (made; router.drivers)
+            made.finish();
     foreach (k, ref part; parts)
     {
         auto driver = partDriver(part, nodes, handlers, reporting.resources.memoryLimitFactor,
@@ -4123,6 +4209,11 @@ in (stats.length == parts.length, "one stats slot per part")
         auto reporter = WithLiveView!(typeof(transcript))(&transcript, &lines, view);
         ran = runReported(s, reporter, sink, view, &work, &traceFile, &graph, observer);
     }
+    // Every driver ends, whether or not the work ran: its leases, its
+    // threads and the links it made early. One the work ended already
+    // is left as it is.
+    foreach (driver; router.drivers)
+        driver.finish();
     foreach (k, driver; router.drivers)
         stats[k] = driver.stats;
     foreach (i, outcome; result.outcomes)
@@ -4144,7 +4235,10 @@ private ActionDriver* partDriver(ref RunPart part, const TaskNode[] nodes, InPro
     auto driver = new ActionDriver(part.layout, nodes, part.graph, part.idSuffix,
         memoryLimitFactor, memoryLimitCeiling); // the generators' handlers hold its address
     if (driver.error.length)
+    {
+        driver.finish(); // what it opened before it failed
         return null;
+    }
     driver.processes.register("generate:test-root-module",
         (ref TaskContext!Sched ctx, const ref InProcessAction a) => driver.generateTestRoot(ctx, a));
     driver.processes.register("generate:file",

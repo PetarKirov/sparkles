@@ -1205,8 +1205,9 @@ action up as a run without a record does.
   action it reached missed, replayed a failure, was served from a digest
   record or had no key (one it never reached, a fallback it did not need, is
   no part of the record); a lookup that met a mark, a lease it could not make
-  or a corrupt entry; a key or lookup that read the run directory but as
-  above, or a path the run writes; a file dated in the future (BGK5); a
+  or a corrupt entry; a path seen two ways in one run (one a run asks again
+  each time); a link's key that could not read an archive; a key or lookup
+  that read the run directory but as above, or a path the run writes; a file dated in the future (BGK5); a
   tree walk that could not list or stat an entry; and a path with a tab or a
   line break.
 - **One decision per run:** a run the record serves decides every lookup
@@ -1217,8 +1218,10 @@ action up as a run without a record does.
   result in one append, then checks that no other process marks it, before
   it checks any fact (BGS4). Once every fact holds it draws BGS6's sample of
   hits as a lookup would, and a few threads rehash the hits drawn while the
-  run goes on, streaming each output; a sampled action waits for its rehash
-  when it is reached, rehashing it itself when no thread has begun it.
+  run goes on, reading its record as a lookup would (its outputs digest the
+  one recorded) and streaming each output as a regular file; a sampled
+  action waits for its rehash when it is reached, rehashing it itself when
+  no thread has begun it, and keeps its verdict should it be looked up.
 - **Links:** once every fact holds, each served action's output directory
   is linked to its result; a sampled one's only once its rehash matched. A
   link made for an action that is not served by the run's end goes.

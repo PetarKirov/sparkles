@@ -330,7 +330,15 @@ struct DirectoryListings(D)
                 break;
             const name = listing.value.front.name.idup;
             names[name] = true;
-            kinds[name] = listing.value.front.kind;
+            auto kind = listing.value.front.kind;
+            // BGS12: a listing that cannot tell cheaply: the entry's own stat.
+            if (kind == EntryKind.unknown)
+            {
+                auto own = d.statAt(name);
+                if (!own.hasError)
+                    kind = own.value.kind;
+            }
+            kinds[name] = kind;
         }
         e.device = s.device;
         e.inode = s.inode;
