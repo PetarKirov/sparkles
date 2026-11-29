@@ -77,6 +77,7 @@ struct DirectoryListings(D)
         ulong device, inode;
         long mtime, ctime, listedAt;
         bool vouched;           // whether `listedAt` is a clock reading
+        bool ctimeSettable;
         bool[string] names;
         ulong generation;       // unique to each listing this instance made
         ulong parentGeneration; // the parent's, when this entry was validated
@@ -152,6 +153,35 @@ struct DirectoryListings(D)
         }
         else
             return Presence.unknown;
+    }
+
+    /**
+    BGS12: each directory this check answered from a current listing, by
+    its root's name and path, with its identity as listed, whether that
+    identity vouches for the listing (its times predate the listing's clock
+    by `racyNs`, on the clock's file system, and cannot be set back), and
+    its names. Every answer of the check follows from these: a directory a
+    current parent does not list is absent, and one no listing can answer
+    for the caller looked up itself.
+    */
+    void eachCurrent(scope void delegate(string rootName, string dir, ulong device, ulong inode, long mtime,
+        long ctime, bool vouched, const(bool)[string] names) each)
+    {
+        foreach (key, state; checked)
+        {
+            if (state != State.current)
+                continue;
+            auto e = key in cache;
+            if (e is null)
+                continue;
+            size_t nul;
+            while (nul < key.length && key[nul] != '\0')
+                ++nul;
+            const vouched = (*e).vouched && !(*e).ctimeSettable && (*e).mtime < (*e).listedAt - racyNs
+                && (*e).ctime < (*e).listedAt - racyNs;
+            each(key[0 .. nul], nul < key.length ? key[nul + 1 .. $] : "", (*e).device, (*e).inode, (*e).mtime,
+                (*e).ctime, vouched, (*e).names);
+        }
     }
 
     private State current(ref D root, string rootName, string dir, ListingClock clock, out Entry e)
@@ -302,6 +332,7 @@ struct DirectoryListings(D)
         e.inode = s.inode;
         e.mtime = s.mtimeNs;
         e.ctime = s.ctimeNs;
+        e.ctimeSettable = s.ctimeSettable;
         // Dated by the clock read before the listing: a change after it
         // carries a later time, and so does one in the same tick.
         e.vouched = clock.known && s.device == clock.device;
