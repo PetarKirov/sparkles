@@ -300,7 +300,7 @@ jobs:
 
       - name: The terminal on the raylib arm
         if: runner.os == 'Linux'
-        run: dub test :terminal --compiler=${{ matrix.DC }} -c unittest-raylib
+        run: ci test :terminal --compiler=${{ matrix.DC }} -c unittest-raylib --no-coverage
 
       # `ci test` without the `ci` helper: `dub test` per allowlisted
       # sub-package, `-t 1` then `-t 0`, under Git Bash so the script shares
@@ -314,7 +314,8 @@ jobs:
 
       # sparkles.base.sync's portable thread parker binds its OS's condition
       # variable itself, so each OS builds it (DS24); the `sync` job covers
-      # x86-64 Linux.
+      # x86-64 Linux. `dub`, not `ci`: Windows has no `ci` (no Nix), so dub runs
+      # it there, and on macOS the shell's dub hands it to `ci test` (CIC30).
       - name: base.sync with the portable parker
         if: (runner.os == 'macOS' || runner.os == 'Windows')
         shell: bash
@@ -325,7 +326,7 @@ jobs:
       # unoptimized build cannot, so this is the oracle.
       - name: base.sync litmus tests
         if: runner.arch == 'ARM64'
-        run: dub run --single --temp-build libs/base/tools/check-sync-litmus.d
+        run: ci run libs/base/tools/check-sync-litmus.d
 
       - name: Build and run examples
         if: matrix.system != 'aarch64-linux' && runner.os != 'Windows'
@@ -347,7 +348,9 @@ jobs:
           mesa="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa)"
           export LIBGL_DRIVERS_PATH="$mesa/lib/dri"
           export LD_LIBRARY_PATH="$mesa/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          SPARKLES_GPU_READBACK=1 xvfb-run -a dub test :ui-raylib -- -i shader_readback
+          # On dub itself: the test builds its probes with `dub run`, which a
+          # `ci test` leg does not let a test start (no dub tool declared).
+          SPARKLES_DUB_PASSTHROUGH=1 SPARKLES_GPU_READBACK=1 xvfb-run -a dub test :ui-raylib -- -i shader_readback
 
       # sparkles:shaders M6: the triangle's D shaders, compiled to SPIR-V by
       # shader-compile, drawn offscreen by Mesa's software Vulkan driver
@@ -362,9 +365,12 @@ jobs:
           layers="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#vulkan-validation-layers)"
           export VK_DRIVER_FILES="$mesa/share/vulkan/icd.d/lvp_icd.x86_64.json"
           export VK_LAYER_PATH="$layers/share/vulkan/explicit_layer.d"
-          SPARKLES_VULKAN_READBACK=1 dub test :vulkan-wsi -- -i triangle_readback
+          # On dub itself, as the GL read-back above: the test runs `dub run`.
+          SPARKLES_DUB_PASSTHROUGH=1 SPARKLES_VULKAN_READBACK=1 dub test :vulkan-wsi -- -i triangle_readback
 
       # OS-API research examples (docs/research/.../os-apis). These are multi-file
+      # packages; the shell's `dub run --root=<dir>` runs each as `ci run <dir>`
+      # (CIC30).
       # dub packages (ImportC), not single-file, so they are outside `ci
       # ci examples standalone`; build/run the Linux ones here in the devshell. X11 opens a
       # real window under xvfb; Wayland has no compositor in CI so it prints SKIP and
@@ -375,15 +381,21 @@ jobs:
           xvfb-run -a dub run --compiler=ldc2 --root=docs/research/window-system-integration/os-apis/x11/example
           dub run --compiler=ldc2 --root=docs/research/window-system-integration/os-apis/wayland/example
           # Interactive GUI probe — compile only; running it would sit in a
-          # window loop until the job timed out.
-          dub build --single --compiler=ldc2 \
+          # window loop until the job timed out. The pinned dub, not `ci`: the
+          # build graph refuses its `raylib-d` range, which admits no locked
+          # version (build graph PLAN E7).
+          SPARKLES_DUB_PASSTHROUGH=1 dub build --single --compiler=ldc2 \
             docs/research/window-system-integration/cursor-shapes/cursor-shapes.d
 
       # Per-feature windowing demos (os-apis/<platform>/examples/{scaffold,fXX-*}).
       # Demos exit after a bounded run when WSI_AUTO_EXIT=1 and print `SKIP:` +
       # exit 0 when a host capability is missing — a missing capability must never
       # red the build. X11 demos run under Xvfb; Wayland demos under a headless
-      # weston instance.
+      # weston instance. The pinned dub, not `ci`: the build graph refuses the
+      # Wayland demos' `generate.sh` pre-generate step (BGG7), and several X11
+      # demos include headers their recipes do not name (Xrender.h, Xge.h),
+      # which dub finds through the shell's compiler wrapper and the graph's
+      # hermetic ImportC step does not (build graph PLAN E7).
       - name: Build & run OS-API windowing demos (X11 + Wayland)
         if: matrix.system == 'x86_64-linux' && matrix.DC == 'ldc2'
         env:
@@ -393,7 +405,7 @@ jobs:
           for d in "$base"/x11/examples/*/; do
             [ -f "$d/dub.sdl" ] || continue
             echo "::group::x11 $d"
-            xvfb-run -a dub run --compiler=ldc2 --root="$d"
+            SPARKLES_DUB_PASSTHROUGH=1 xvfb-run -a dub run --compiler=ldc2 --root="$d"
             echo "::endgroup::"
           done
           if ls -d "$base"/wayland/examples/*/ >/dev/null 2>&1; then
@@ -404,7 +416,7 @@ jobs:
             for d in "$base"/wayland/examples/*/; do
               [ -f "$d/dub.sdl" ] || continue
               echo "::group::wayland $d"
-              WAYLAND_DISPLAY=wsi-ci dub run --compiler=ldc2 --root="$d"
+              SPARKLES_DUB_PASSTHROUGH=1 WAYLAND_DISPLAY=wsi-ci dub run --compiler=ldc2 --root="$d"
               echo "::endgroup::"
             done
             kill "$weston_pid"
@@ -1168,8 +1180,10 @@ jobs:
             *) echo "::error::sparkles.cachix.org is not an effective substituter"; exit 1 ;;
           esac
 
+      # On dub itself: this checks the registry packages the script registered
+      # with `dub add-local`, which a `ci test` would not resolve through.
       - name: Tests actually run
-        run: dub test :base
+        run: SPARKLES_DUB_PASSTHROUGH=1 dub test :base
 
       - name: Re-running is idempotent
         run: ci/prepare-cloud-env.sh
@@ -1266,24 +1280,24 @@ jobs:
           devshell: ci
 
       - name: base.sync with the portable parker
-        run: dub test :base -c unittest-portable -- -i 'sync\.'
+        run: ci test :base -c unittest-portable --no-coverage -- -i 'sync\.'
 
       - name: TLA+ protocol model
         run: nix shell --inputs-from . nixpkgs#tlaplus18 nixpkgs#jdk21_headless --command sh libs/base/tla/sync/check.sh
 
       # Oracle 9's x86-64 control: the real primitives show no stale read.
       - name: base.sync litmus tests
-        run: dub run --single --temp-build libs/base/tools/check-sync-litmus.d
+        run: ci run libs/base/tools/check-sync-litmus.d
 
       # Oracle 11: the uncontended lock and unlock compile to one atomic
       # read–modify–write and no call, on x86-64 and arm64.
       - name: base.sync fast-path disassembly
-        run: dub run --single --temp-build libs/base/tools/check-sync-fast-path.d
+        run: ci run libs/base/tools/check-sync-fast-path.d
 
       # Oracle 4: native stress under ThreadSanitizer reports nothing, and
       # every seeded fault (a relaxed release) is reported.
       - name: base.sync under ThreadSanitizer
-        run: dub run --single --temp-build libs/base/tools/check-sync-tsan.d
+        run: ci run libs/base/tools/check-sync-tsan.d
 
   # The `_umtx_op` seam has no hosted runner: a FreeBSD virtual machine runs
   # base.sync's suite on every pull request, within 15 minutes (DS24; past
