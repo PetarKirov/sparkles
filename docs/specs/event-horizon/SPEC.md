@@ -873,7 +873,9 @@ pattern): the current task is one downcast of `Fiber.getThis`, and pooling is
 `Fiber.reset` on a terminated instance. Tasks live in a fixed slab sized at
 scheduler init — steady-state spawn is `@nogc nothrow`; slab exhaustion fails
 the spawn (growth is opt-in and allocates). Fiber _construction_ (stack mmap,
-GC stack registration) is inherently not `@nogc`; the slab front-loads it.
+GC stack registration) is inherently not `@nogc`; the slab front-loads it,
+whole by default, or its first `prefill` fibers, a spawn past them making one
+more (allocating) until the slab's high-water mark.
 
 Every live fiber stack is a conservative-GC scan root; the default stack size
 is a `SchedOptions` knob (see [open-issues](./open-issues.md) O4).
@@ -896,7 +898,10 @@ Run-queue discipline:
 
 `SchedOptions` carries the tuning knobs: `defaultStackSize` (see
 [open-issues](./open-issues.md) O4), `maxFibers` (the task-slab size),
-`lifoBudget`, and `resumeBudget` (fibers run per tick before re-draining the
+`prefill` (the fibers made with the scheduler, all of them by default; the
+rest are made as spawns first need them, up to `maxFibers`, so a slab sized
+for a wide run costs only the stacks its spawns use, and such a spawn
+allocates until the slab's high-water mark), `lifoBudget`, and `resumeBudget` (fibers run per tick before re-draining the
 CQ). `currentTask()` returns the running `FiberTask` (one downcast of
 `Fiber.getThis`; asserts off-fiber).
 
