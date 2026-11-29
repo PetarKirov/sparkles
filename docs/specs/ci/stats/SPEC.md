@@ -18,7 +18,7 @@ All network I/O uses `std.net.curl`. Auth is via `--github-token` (with `GITHUB_
 
 Pure computation (filtering, duration derivation, statistical aggregation, runner key normalisation) is expressed with `std.algorithm` + `std.range` pipelines and is unit-testable via an injectable fetch policy.
 
-Live terminal progress uses the `LiveRegion` / `TaskReporter` + `drawTableLines` stack (see the idioms in `libs/core-cli/examples/{live-tasklist.d,table-leaderboard.d,streaming-box.d}`).
+The command runs as a one-node graph on the task-DAG executor (ci task-DAG CIC2), whose plain reporter closes it with the outcome and exit status. Live terminal progress uses the `LiveRegion` / `TaskReporter` stack (see the idioms in `libs/core-cli/examples/{live-tasklist.d,table-leaderboard.d,streaming-box.d}`).
 
 ## 2. Package and module layout
 
@@ -26,11 +26,11 @@ Live terminal progress uses the `LiveRegion` / `TaskReporter` + `drawTableLines`
 | --------------- | ---------------------- |
 | Dub sub-package | `ci` (executable)      |
 | Source root     | `apps/ci/src/`         |
-| Entry point     | `src/app.d` (extended) |
+| Entry point     | `src/commands/stats.d` |
 
 | Module / file                                | Responsibility                                                                                                                        |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/ci/src/app.d`                          | CLI surface extension, mode dispatch, top-level orchestration for `ci stats`                                                          |
+| `apps/ci/src/cli.d`, `commands/stats.d`      | The `stats` command's options, and its dispatch as a one-node graph (ci task-DAG CIC2)                                                |
 | `apps/ci/src/ci_stats.d` (or `ci_stats/*.d`) | Data models, `fetchAndDeserializeJson` policy, REST/GraphQL call helpers, pure stats pipelines, rendering, the `ci stats` entry point |
 | (future) promoted helpers                    | Any generally-useful pieces (fetch shell, duration stats, remote helpers) moved to `sparkles:base` / `core-cli` / `build-primitives`  |
 
@@ -44,26 +44,30 @@ ci stats
    [--github-token TOKEN | $GITHUB_TOKEN]
    [--limit N] [--since YYYY-MM-DD]
    [--workflow NAME] [--conclusion success|failure|...]
-   [--json] [--no-live]
+   [--branch REF] [--baseline REF | --split INSTANT]
+   [--steps] [--step-jobs N]
+   [--json]
+   [--merges [--badge-dir DIR]]
    [--log-level trace|info|...]
 ```
 
-| Flag / env                        | Default                         | Meaning                                                                                       |
-| --------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------- |
-| `--repo`                          | discovered (future) or required | `owner/repo` (case-insensitive on GitHub)                                                     |
-| `--github-token` / `GITHUB_TOKEN` | (none)                          | Bearer token. Precedence: flag > env. Sent as `Authorization: Bearer ...`.                    |
-| `--limit`                         | 100                             | Maximum workflow runs to consider (client-side cap after pagination).                         |
-| `--since`                         | (none)                          | Only runs created on or after this date (`created>=...` query param).                         |
-| `--workflow`                      | (all)                           | Substring filter on `name` or workflow filename.                                              |
-| `--conclusion`                    | (all completed)                 | Filter jobs by conclusion (`success`, `failure`, `cancelled`, ...).                           |
-| `--branch`                        | (all)                           | Only runs whose `head_branch` matches exactly.                                                |
-| `--baseline`                      | (none)                          | Branch to compare `--branch` against, per job name. Requires `--branch`.                      |
-| `--split`                         | (none)                          | Split the jobs at an instant (`YYYY-MM-DD` or ISO-8601) and compare the halves per job name.  |
-| `--steps`                         | off                             | Break the slowest job names down by step.                                                     |
-| `--step-jobs`                     | 3                               | How many job names `--steps` expands.                                                         |
-| `--json`                          | off                             | Emit machine-readable JSON (structure defined in §6.3) instead of (or in addition to) tables. |
-| `--no-live`                       | off                             | Disable in-place live updates (force plain progressive output).                               |
-| `--log-level`                     | `info`                          | Standard sparkles logger levels.                                                              |
+| Flag / env                        | Default                         | Meaning                                                                                      |
+| --------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------- |
+| `--repo`                          | discovered (future) or required | `owner/repo` (case-insensitive on GitHub)                                                    |
+| `--github-token` / `GITHUB_TOKEN` | (none)                          | Bearer token. Precedence: flag > env. Sent as `Authorization: Bearer ...`.                   |
+| `--limit`                         | 100                             | Maximum workflow runs to consider (client-side cap after pagination).                        |
+| `--since`                         | (none)                          | Only runs created on or after this date (`created>=...` query param).                        |
+| `--workflow`                      | (all)                           | Substring filter on `name` or workflow filename.                                             |
+| `--conclusion`                    | (all completed)                 | Filter jobs by conclusion (`success`, `failure`, `cancelled`, ...).                          |
+| `--branch`                        | (all)                           | Only runs whose `head_branch` matches exactly.                                               |
+| `--baseline`                      | (none)                          | Branch to compare `--branch` against, per job name. Requires `--branch`.                     |
+| `--split`                         | (none)                          | Split the jobs at an instant (`YYYY-MM-DD` or ISO-8601) and compare the halves per job name. |
+| `--steps`                         | off                             | Break the slowest job names down by step.                                                    |
+| `--step-jobs`                     | 3                               | How many job names `--steps` expands.                                                        |
+| `--json`                          | off                             | Print the report as one JSON object (§6.4) instead of the tables, with no live progress.     |
+| `--merges`                        | off                             | Audit what merged pull requests landed on the default branch instead of job timings.         |
+| `--badge-dir`                     | (none)                          | With `--merges`: also write the README badges' shields.io endpoint documents there.          |
+| `--log-level`                     | `info`                          | Standard sparkles logger levels.                                                             |
 
 Conflicts and errors are reported before any network work (consistent with other `ci` modes).
 
@@ -86,7 +90,7 @@ struct Job {
     string id;
     string name;
     string workflow;      // workflow name or path
-    Duration duration;    // completed_at - started_at (0 when incomplete)
+    Duration duration;    // completed_at - started_at; a job without both is not counted
     string[] labels;      // raw GitHub labels
     string runnerName;
     string conclusion;    // success | failure | ...
@@ -146,7 +150,7 @@ The runner-type aggregate answers "what does CI cost"; it does not answer "why i
 The two axes are not interchangeable:
 
 - `--branch X --baseline Y` compares two refs. Each ref is fetched with its own `--limit` (the API filters server-side on `branch=`), because runs come back created-desc and a single window is dominated by whichever ref was pushed last.
-- `--split T` compares time windows within one population. **This is the axis to use when the workflow only triggers on `pull_request`**: such a workflow never produces runs on the default branch, so `--baseline main` finds an empty baseline and every delta renders as `-`. `head_branch` on a PR run is the _source_ branch, never the target.
+- `--split T` compares time windows within one population. **This is the axis to use when the workflow only triggers on `pull_request`**: such a workflow never produces runs on the default branch, so `--baseline main` finds an empty baseline, and a comparison side with no complete observation fails the report (§6.5). `head_branch` on a PR run is the _source_ branch, never the target.
 
 ### 6.4 Output
 
@@ -156,11 +160,12 @@ The two axes are not interchangeable:
 - Overall `JobStats` summary (durations via `writeDuration` into `SharedBuffer`).
 - Table of runner aggregates (runner type, jobs, total, avg, min, max, minutes).
 - Optional "Top slow jobs" table.
-- Live progress during fetch using `TaskReporter` + detail lines; optional live-updating aggregate table via `drawTableLines` + `LiveRegion.update`.
+- Live progress during fetch using `TaskReporter` and detail lines, unless `--json` is given.
+- A warning for each degradation (§6.5) before the tables, and a closing one when the totals count a partial population.
 
 **Machine (`--json`):**
 
-A single JSON object containing the report (exact shape defined in the implementation but stable across minor versions; contains `generatedAt`, `repo`, `filters`, `overall`, `byRunner[]`, `slowJobs[]`).
+A single JSON object containing the report: `repo`, `partial`, `overall`, `byRunner[]`, `byJob[]`, `slowJobs[]`, `comparison[]` (with `baseline` and `candidate` naming its sides when one was asked for), `steps[]` (under `--steps`, each job's steps aggregated or compared) and `degradations[]`, each `{kind, detail, runs[]}`. Durations are milliseconds (`totalMs`, `medianMs`, …). `degradations[]` is always present and empty only for a complete report.
 
 Non-tty output never emits terminal control sequences.
 
@@ -168,7 +173,23 @@ Non-tty output never emits terminal control sequences.
 
 All fallible operations return a `Result!T` (alias to `Expected!(T, string)`) following the pattern in `apps/release/src/sparkles/release/result.d`.
 
-Top-level errors produce a single-line message on stderr and exit code 1 (or richer structured output under `--json`).
+Top-level errors produce an `Error:` line on stderr and exit code 1; with `--json`, the executor's transcript of the failed command follows it on stderr, and standard output stays empty.
+
+The outcomes follow the common reporter's vocabulary ([ci task-DAG §5.7](../task-dag/SPEC.md#_5-7-ci-statistics)): a report is complete, **degraded** (exit 0, its `degradations[]` saying what it lacks) or **failed** (exit 1).
+
+| Condition                                                                                                                                          | Outcome                                                                 |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| The run list cannot be fetched, authenticated or decoded                                                                                           | failed                                                                  |
+| The jobs of a run cannot be authenticated (a 401, or a 403 that is no rate limit: it has requests left and no secondary limit names it) or decoded | failed                                                                  |
+| The jobs of every run fail to fetch                                                                                                                | failed: there is no authoritative population                            |
+| The jobs of some runs fail to fetch                                                                                                                | degraded, `partialPopulation`: the runs omitted, the totals partial     |
+| A requested comparison side has no complete observation                                                                                            | failed                                                                  |
+| A comparison is asked for and no run matched                                                                                                       | failed                                                                  |
+| A comparison over a partial population                                                                                                             | degraded, `partialComparison`                                           |
+| Jobs without runner labels                                                                                                                         | degraded, `missingRunnerLabels`: counted under `(unknown)` in that view |
+| Steps without both timestamps (under `--steps`)                                                                                                    | degraded, `missingStepTiming`: left out of the step views, never zero   |
+
+No progress line, error or JSON holds the token: the fetcher removes it from a response it quotes before cutting the message short, and the command from every error it reports. With `--json`, standard output holds the JSON alone; the executor's transcript goes to standard error, and only when the command fails. `--baseline` with `--split`, and `--json` with `--merges`, are refused before any request.
 
 ## 7. Limits & quality
 

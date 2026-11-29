@@ -424,8 +424,11 @@ Gate: full repository CI is green on canonical commands, and no script, hook,
 workflow or user-facing document uses a removed flag.
 
 Progress: the workflows and hooks run the canonical commands; the
-developer guide leads with `ci pipeline`. Open: generating the workflows
-from the placements, and the `ci stats` terminology.
+developer guide leads with `ci pipeline`. The statistics specification
+(`docs/specs/ci/stats/`) names the command's real options, its one-node
+graph, its `--json` shape and its outcomes in the common reporter's terms:
+complete, degraded with `degradations[]`, or failed. Open: generating the
+workflows from the placements.
 
 ## Progress
 
