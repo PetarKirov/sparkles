@@ -1506,10 +1506,20 @@ private bool takeKeptPlan(string file, string request, out Planned plan)
         trace(i"plan: none kept for this request; planning");
         return false;
     }
-    // Read whole, unvalidated: the parser reads its bytes, as `ci` wrote them.
-    string source;
+    // Read whole, and bounded: its strings are read back as slices of these
+    // bytes, and a plan is tens of MiB.
+    immutable(ubyte)[] source;
     try
-        source = (() @trusted => assumeUnique(cast(char[]) read(file)))();
+    {
+        import std.file : getSize;
+
+        if (getSize(file) > (1UL << 30))
+        {
+            trace(i"plan: the kept plan is over 1 GiB; planning");
+            return false;
+        }
+        source = (() @trusted => assumeUnique(cast(ubyte[]) read(file)))();
+    }
     catch (Exception e)
     {
         trace(i"plan: the kept plan cannot be read ($(e.msg)); planning");
@@ -1553,7 +1563,7 @@ private bool takeKeptPlan(string file, string request, out Planned plan)
 // recorded.
 private void keepPlan(string cache, string request, const ref Planned plan, PlanClock clock)
 {
-    import plan_reuse : ReusablePlan, planText;
+    import plan_reuse : ReusablePlan, planBytes;
     import sparkles.base.vfs.types : Stat;
 
     ReusablePlan r;
@@ -1577,10 +1587,10 @@ private void keepPlan(string cache, string request, const ref Planned plan, Plan
         ubyte[32] now;
         return tree.readIdentified(path, st, now) && now == digest;
     }
-    const json = planText(r, request, clock, &identity);
+    const bytes = planBytes(r, request, clock, &identity);
     Dir!(BlockingVfs, Rights.all) plans;
-    if (json.length && openPlans(cache, plans))
-        cast(void) plans.writeFileAtomic(request ~ ".json", json);
+    if (bytes.length && openPlans(cache, plans))
+        cast(void) plans.writeFileAtomic(request ~ ".plan", bytes);
 }
 /// A run planned and lowered onto the executor's nodes, not yet run
 /// ($(LREF prepareGraph)).
@@ -1692,7 +1702,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     {
         request = planRequestOf(root, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages, o.coverage,
             o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration, o.testBuildType);
-        reused = takeKeptPlan(buildPath(o.cache, "plans", request ~ ".json"), request, g.plan);
+        reused = takeKeptPlan(buildPath(o.cache, "plans", request ~ ".plan"), request, g.plan);
     }
     if (!reused)
     {
