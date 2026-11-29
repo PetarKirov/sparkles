@@ -142,6 +142,12 @@ struct SchedOptions
     /// How a fiber waiting on a `sparkles.base.sync` primitive parks
     /// (fiber-parker.md EFP6).
     FiberPark fiberPark = FiberPark.auto_;
+    /// The fibers made with the scheduler, at most `maxFibers` (by default,
+    /// all of them); the rest are made as spawns first need them, so a
+    /// scheduler sized for a wide run that spawns few makes few stacks. Such
+    /// a spawn allocates, until the slab's high-water mark: past it a freed
+    /// fiber is taken again.
+    uint prefill = uint.max;
 }
 
 /// `bytes` rounded up to whole pages of this host; zero stays zero (no guard).
@@ -209,8 +215,10 @@ struct Sched
     /// which `hasFiberParker` detects.
     enum bool installsFiberParker = true;
 
-    /// Builds the loop and pre-allocates the fiber slab (the only
-    /// GC-allocating phase; steady-state operation is allocation-free).
+    /// Builds the loop and makes the fiber slab's first `prefill` fibers;
+    /// a spawn past them makes one more, up to `maxFibers`, so only a run
+    /// that reaches a new high-water mark allocates (steady-state operation
+    /// is allocation-free).
     static IoResult!void create(out Sched s, in SchedOptions opts = SchedOptions(),
         in LoopConfig loopCfg = LoopConfig()) @trusted nothrow
     {
@@ -234,15 +242,14 @@ struct Sched
 
         s._opts = opts;
         s._tasks = new FiberTask[opts.maxFibers];
-        foreach_reverse (i; 0 .. opts.maxFibers)
+        const made = opts.prefill < opts.maxFibers ? opts.prefill : opts.maxFibers;
+        foreach_reverse (i; 0 .. made)
         {
-            auto t = new FiberTask(opts.stackSize, wholePages(opts.guardPageSize));
-            t.owner = &s;
-            t.slabIndex = i;
-            s._tasks[i] = t;
+            auto t = s.makeTask(i);
             t.nextFree = s._freeHead;
             s._freeHead = t;
         }
+        s._made = made;
         // A fiber parked on a `sparkles.base.sync` primitive may be woken
         // from any thread, so the wake routing is armed before any fiber
         // can park (fiber-parker.md EFP22).
@@ -254,6 +261,16 @@ struct Sched
         }
         s._waker = w.value;
         return ioOk();
+    }
+
+    // The task at slab index `i`, bound to this scheduler.
+    private FiberTask makeTask(uint i) @trusted nothrow
+    {
+        auto t = new FiberTask(_opts.stackSize, wholePages(_opts.guardPageSize));
+        t.owner = &this;
+        t.slabIndex = i;
+        _tasks[i] = t;
+        return t;
     }
 
     /// Tears down the loop; every fiber must have finished.
@@ -355,6 +372,12 @@ struct Sched
     FiberContext* spawnFiber(scope CancelContext* node, in SpawnOptions opts,
         void delegate() body_) @trusted nothrow
     {
+        // Past the fibers made so far, one more, while the slab has room.
+        if (_freeHead is null && _made < _opts.maxFibers)
+        {
+            _freeHead = makeTask(_made);
+            ++_made;
+        }
         auto t = _freeHead;
         if (t is null)
             return null;
@@ -618,7 +641,7 @@ struct Sched
         const now = MonoTime.currTime;
         _shutdownBy = _shutdownGrace >= Duration.max / 2 ? MonoTime.max : now + _shutdownGrace;
         const why = Interrupt(InterruptKind.shutdown);
-        foreach (t; _tasks)
+        foreach (t; _tasks[0 .. _made])
         {
             if (t._body is null)
                 continue; // free
@@ -1268,8 +1291,10 @@ private:
     bool _externalWakeUsed;
     /// Fibers asleep on the fiber parker, which any thread may wake.
     uint _lotSleepers;
-    /// Every task, by slab index: a wake handle names its task this way.
+    /// Every task made, by slab index: a wake handle names its task this way.
+    /// Those past `_made` are not made yet (null).
     FiberTask[] _tasks;
+    uint _made;
     /// The fiber parker's wake inbox: tasks resumed by another thread,
     /// an intrusive lock-free stack drained at the tick points (EFP12).
     package shared(FiberTask) _wakeInbox;
@@ -1591,6 +1616,45 @@ unittest
     });
     assert(!r.hasError);
     assert(completed == 16);
+}
+
+/// A slab made with fewer fibers than it may hold makes the rest as spawns
+/// need them, and refuses a spawn past `maxFibers` as a full one does.
+@("sched.slab.prefill")
+@safe
+unittest
+{
+    Sched s;
+    SchedOptions opts;
+    opts.maxFibers = 6;
+    opts.prefill = 2;
+    schedOrSkip(s, opts);
+
+    assert(s._made == 2, "the prefill only");
+    int started;
+    bool refused;
+    auto r = s.run(() {
+        // The root holds one: five more fill the slab, and a sixth is refused.
+        foreach (_; 0 .. 5)
+            assert(!s.spawn(() { ++started; s.yieldNow(); }).hasError);
+        refused = s.spawn(() {}).hasError;
+        s.yieldNow();
+    });
+    assert(!r.hasError);
+    assert(started == 5 && refused && s._made == 6);
+    // The slab full, its fibers are taken again: no more are made.
+    r = s.run(() {
+        foreach (_; 0 .. 5)
+            assert(!s.spawn(() { ++started; }).hasError);
+    });
+    assert(!r.hasError && started == 10 && s._made == 6);
+
+    // None made up front: the root's is the first.
+    Sched t;
+    opts.prefill = 0;
+    schedOrSkip(t, opts);
+    assert(t._made == 0);
+    assert(!t.run(() {}).hasError && t._made == 1);
 }
 
 @("sched.tick.embedsInAForeignLoop")
