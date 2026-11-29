@@ -1638,6 +1638,7 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
     }
     // Read whole, and bounded: its strings are read back as slices of these
     // bytes, and a plan is tens of MiB.
+    const reading = MonoTime.currTime;
     immutable(ubyte)[] source;
     try
     {
@@ -1655,6 +1656,7 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
         trace(i"plan: the kept plan cannot be read ($(e.msg)); planning");
         return false;
     }
+    const readIn = MonoTime.currTime - reading;
     bool variable(string name, out string value) @trusted
     {
         value = environment.get(name);
@@ -1670,6 +1672,7 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
     }
     const checked = c.plan.reads.entries.length;
     trace(i"plan: reused, $(checked) reads checked, $(c.rehashed) files read, $(c.listingsHeld) listings held");
+    trace(i"plan: read in $(readIn.total!"usecs" / 1000.0) ms, then $(c.detail)");
     digest = c.digest;
     plan.graph = cast(ActionGraph) c.plan.graph;
     plan.reads = cast(ReadSet) c.plan.reads;
