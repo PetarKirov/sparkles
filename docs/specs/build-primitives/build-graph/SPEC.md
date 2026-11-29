@@ -1038,7 +1038,14 @@ published in its place meanwhile stays. Verification leases each result it
 rehashes, as a lookup does (BGS4). Corruption is detected at three points:
 
 - **Every lookup** checks that each of the entry's declared outputs exists,
-  with its recorded type and size.
+  with its recorded type and size, and that its record exists and parses as
+  its key's. Publication renames an entry in whole, its record written
+  first, and every key names the record format (BGK1), so a record that is
+  missing, malformed, or another key's is corruption. One in another format
+  is another build's to judge (BGS10), and one that exists but cannot be
+  read, for a permission or an I/O error, says nothing wrong of the entry:
+  each is only a miss, the entry stays, and the action's outputs serve the
+  run unpublished.
 - **A sample of hits,** one in 64 by default and chosen at random, also has
   every recorded digest rehashed. The fraction is configurable, and a value of
   one rehashes every hit.

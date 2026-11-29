@@ -6103,3 +6103,231 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
     assert(ran() == ids(f, k, c, t), "the in-process generator's code");
     assert(ran() == ids(k, c, t));
 }
+
+/// Odd store states fall back safely: each is a miss or is ignored, never a
+/// wrong hit or a failed run, and a corrupt entry is replaced by the next
+/// publication (BGS6, BGS10, BGK5).
+@("build_graph.execute.storeEdgeCases")
+@system unittest
+{
+    import std.conv : octal;
+    import core.sys.posix.sys.stat : mkfifo;
+    import core.sys.posix.unistd : geteuid;
+    import std.string : indexOf, toStringz;
+    import std.algorithm.iteration : splitter;
+    import std.array : appender, replace;
+    import std.datetime.systime : Clock;
+    import std.file : exists, getAttributes, mkdirRecurse, readText, remove, rmdirRecurse, setAttributes, setTimes,
+        tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import core.time : hours;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.store : layoutVersion;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("store-edges-", thisProcessID));
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    const v = buildPath(cache, "build", text("v", layoutVersion));
+    scope (exit)
+        if (exists(top))
+        {
+            foreach (d; [v, buildPath(v, "holders")])
+                if (exists(d))
+                    setAttributes(d, octal!755);
+            rmdirRecurse(top);
+        }
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/in.txt"), "in 1");
+    const a = taskId("generate", "r.a", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, a, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/x", "sh", "src/in.txt"])), [DeclaredOutput("x")],
+        defaultWeight(ActionKind.generate));
+
+    RunStats stats;
+    size_t runs;
+    // Whether the action ran; the run succeeds and its output is the input's
+    // either way.
+    bool ran()
+    {
+        const run = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        assert(r.exitCode == 0, log[]);
+        assert(readText(buildPath(run, "out", RunLayout.idPath(a), "x")) == readText(buildPath(root, "src/in.txt")),
+            "the output is the input's: " ~ log[]);
+        return stats.executedTasks.length > 0;
+    }
+
+    assert(ran(), "cold");
+    assert(!ran(), "warm");
+    const key = stats.resultKeys[a.text];
+    const entry = buildPath(v, "results", key);
+
+    // Half-written or corrupt entries: a missing record, a malformed one, one
+    // cut short after its key or before its last line, another key's, and a
+    // record or an entry of another kind (a directory, a FIFO, which a read
+    // would block on, a regular file). Each is a miss, the entry goes, and
+    // the run publishes in its place.
+    remove(buildPath(entry, "record"));
+    assert(ran(), "a missing record");
+    assert(!ran(), "published again after a missing record");
+    const record = readText(buildPath(entry, "record"));
+    const otherKey = (key[0] == '0' ? "1" : "0") ~ key[1 .. $];
+    const cut = record[0 .. record.indexOf("\nstatus ") + 1];
+    foreach (bad; ["garbage\n", cut, record[0 .. $ - "end\n".length], record.replace(key, otherKey)])
+    {
+        write(buildPath(entry, "record"), bad);
+        assert(ran(), "a corrupt record: " ~ bad);
+        assert(!ran(), "published again after " ~ bad);
+    }
+    void replaceRecord(scope void delegate(string path) make, string what)
+    {
+        remove(buildPath(entry, "record"));
+        make(buildPath(entry, "record"));
+        assert(ran(), what);
+        assert(!ran(), "published again after " ~ what);
+    }
+    replaceRecord((p) => mkdirRecurse(p), "a directory for a record");
+    replaceRecord((p) { assert(mkfifo(p.toStringz, octal!644) == 0); }, "a FIFO for a record");
+    rmdirRecurse(entry);
+    write(entry, "x");
+    assert(ran(), "a file for an entry");
+    assert(!ran(), "published again after a file for an entry");
+    // A record in another format is another build's (BGS10): a miss, left in
+    // place.
+    const foreign = record.replace("format ", "format 9");
+    write(buildPath(entry, "record"), foreign);
+    assert(ran() && ran(), "another format");
+    assert(readText(buildPath(entry, "record")) == foreign, "another format's record stays");
+    write(buildPath(entry, "record"), record);
+    assert(!ran(), "this format again");
+
+    // What a crashed run leaves: a staging entry, a journal ending in half a
+    // line, and the mark of a process that is gone; and a half-written older
+    // layout. A lookup takes none of them.
+    mkdirRecurse(buildPath(v, "staging", "dead-0", "out"));
+    write(buildPath(v, "staging", "dead-0", "record"), "format");
+    write(buildPath(v, "holders", "999999999-1"), "# generation\n" ~ key[0 .. 10]);
+    mkdirRecurse(buildPath(v, "leases", key));
+    write(buildPath(v, "leases", key, ".moving-999999999-1"), "");
+    mkdirRecurse(buildPath(cache, "build", "v3", "results", key, "out"));
+    write(buildPath(cache, "build", "v3", "results", key, "record"), "format 1\n");
+    assert(!ran(), "a crashed run's leftovers");
+    assert(!exists(buildPath(v, "leases", key, ".moving-999999999-1")), "a dead mark is cleaned up");
+
+    // A future modification time: the input is rehashed on every read, so
+    // an edit that keeps its size and time is seen.
+    const future = Clock.currTime + 1.hours;
+    setTimes(buildPath(root, "src/in.txt"), future, future);
+    cast(void) ran();
+    write(buildPath(root, "src/in.txt"), "in 2");
+    setTimes(buildPath(root, "src/in.txt"), future, future);
+    assert(ran(), "an edit under a future time");
+    assert(stats.futureTimes.length, "the future time is reported");
+    write(buildPath(root, "src/in.txt"), "in 1");
+
+    if (geteuid() == 0)
+        return; // permissions do not bind root
+    // An unreadable record: a miss each time, never a failure, and the entry
+    // stays as it is.
+    cast(void) ran();
+    setAttributes(buildPath(entry, "record"), octal!0);
+    assert(ran() && ran(), "an unreadable record");
+    assert((getAttributes(buildPath(entry, "record")) & octal!777) == 0, "the unreadable record stays");
+    setAttributes(buildPath(entry, "record"), octal!644);
+    assert(!ran(), "readable again");
+    // A store this process cannot write: the run goes on without it.
+    foreach (d; [buildPath(v, "holders"), v])
+        setAttributes(d, octal!555);
+    assert(ran(), "a read-only store");
+    foreach (d; [v, buildPath(v, "holders")])
+        setAttributes(d, octal!755);
+    assert(!ran(), "writable again");
+}
+
+/// A store on another file system than the worktree: its clock vouches for
+/// no worktree file (BGK5), so each is hashed as it is read, a run that
+/// changed nothing still reuses everything, and an edit is seen.
+@("build_graph.execute.storeOnAnotherFileSystem")
+@system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : DirEntry, dirEntries, exists, FileException, mkdirRecurse, readText, rmdirRecurse, SpanMode,
+        tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+    import sparkles.test_runner.skip : skipTest;
+    import sparkles.build_graph.store : layoutVersion;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const name = text("store-elsewhere-", thisProcessID);
+    const root = buildPath(tempDir, name), cache = buildPath("/dev/shm", name);
+    if (!exists("/dev/shm"))
+        return skipTest("no /dev/shm");
+    mkdirRecurse(buildPath(root, "src"));
+    try
+        mkdirRecurse(cache);
+    catch (FileException e)
+        return skipTest("/dev/shm is not writable: " ~ e.msg);
+    scope (exit)
+        foreach (d; [root, cache])
+            if (exists(d))
+                rmdirRecurse(d);
+    if (DirEntry(root).statBuf.st_dev == DirEntry(cache).statBuf.st_dev)
+        return skipTest("the temporary directory is on /dev/shm's file system");
+    write(buildPath(root, "src/in.txt"), "in 1");
+    const a = taskId("generate", "r.a", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, a, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/x", "sh", "src/in.txt"])), [DeclaredOutput("x")],
+        defaultWeight(ActionKind.generate));
+    RunStats stats;
+    size_t runs;
+    bool ran()
+    {
+        const run = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache, "t1");
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        assert(r.exitCode == 0, log[]);
+        assert(readText(buildPath(run, "out", RunLayout.idPath(a), "x")) == readText(buildPath(root, "src/in.txt")));
+        return stats.executedTasks.length > 0;
+    }
+    assert(ran());
+    assert(!ran(), "nothing changed");
+    write(buildPath(root, "src/in.txt"), "in 2");
+    assert(ran(), "an edit");
+    assert(!ran());
+    // No worktree digest was cached by the store's clock.
+    const digests = buildPath(cache, "build", text("v", layoutVersion), "digests");
+    assert(!exists(digests) || dirEntries(digests, SpanMode.depth).empty, "a digest was cached across file systems");
+}

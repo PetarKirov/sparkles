@@ -263,6 +263,9 @@ Nix store (BGK9), a file an argument names outside the worktree or by `-L`
 generator's code (BGT1), and roots outside the worktree and the store, which
 leave a compile without a key (BGK2, BGK6). A coverage build instruments the
 repository's packages only (ci CIC7).
+Oracle 17 step 9 runs the store's odd states, each a miss or ignored; a
+result whose record is missing, malformed or another key's now moves to
+`trash/` and is published again, where it was missed on every run (BGS6).
 
 ## E4: The Nix backend
 

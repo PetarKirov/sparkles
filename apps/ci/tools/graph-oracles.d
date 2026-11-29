@@ -727,7 +727,8 @@ Verdict[] oracle16()
                 "with results/ read-only, the run succeeded as one that published, and reported each failed publication");
         }
 
-        // A rename that fails: a file planted where the entry would go.
+        // A rename that fails: another format's entry planted where the entry
+        // would go.
         {
             const normalCache = freshCache("o16"), cache = freshCache("o16");
             auto normal = run(p.name, normalCache);
@@ -2848,10 +2849,18 @@ __gshared string renameBlockCache;
 
 // Oracle 16: plants a file where the entry `key` would be published, so the
 // publishing rename fails.
+// An entry in the way that the store must leave: another format's (BGS10). A
+// broken one it would move aside and publish over (BGS6).
 void blockRename(string key) @trusted
 {
+    import std.file : mkdirRecurse;
+
     try
-        write(buildPath(renameBlockCache, "build", layoutDir, "results", key), "in the way");
+    {
+        const entry = buildPath(renameBlockCache, "build", layoutDir, "results", key);
+        mkdirRecurse(entry);
+        write(buildPath(entry, "record"), "format 99\nin the way\n");
+    }
     catch (Exception) {}
 }
 
