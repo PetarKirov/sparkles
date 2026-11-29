@@ -1668,7 +1668,8 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
         trace(i"plan: planning again: $(c.why)");
         return false;
     }
-    trace(i"plan: reused, $(c.plan.reads.entries.length) reads checked, $(c.rehashed) files read");
+    const checked = c.plan.reads.entries.length;
+    trace(i"plan: reused, $(checked) reads checked, $(c.rehashed) files read, $(c.listingsHeld) listings held");
     digest = c.digest;
     plan.graph = cast(ActionGraph) c.plan.graph;
     plan.reads = cast(ReadSet) c.plan.reads;
@@ -1687,15 +1688,66 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
     return true;
 }
 
+// Whether the file system holding `dir` is one whose directories' times move
+// with each change to their entries, to within a second, and whose stat
+// answers afresh: ext2, ext3 and ext4, XFS, btrfs, ZFS, F2FS, bcachefs, tmpfs. A network file system
+// may answer from a cache, and others are not known to do either.
+private bool localTimestamps(string dir) @trusted nothrow
+{
+    version (linux)
+    {
+        import core.stdc.config : c_ulong;
+        import std.string : toStringz;
+
+        // `struct statfs` begins with `f_type`, a `long` on Linux's 64-bit
+        // ABIs; the rest is room enough for any of them.
+        static struct StatFs
+        {
+            c_ulong type;
+            ubyte[256] rest;
+        }
+        static immutable ulong[] known = [0xEF53, 0x58465342, 0x9123683E, 0x2FC12FC1, 0xF2F52010,
+            0xCA451A4E, 0x01021994];
+        StatFs fs;
+        try
+        {
+            if (statfs(dir.toStringz, &fs) != 0)
+                return false;
+        }
+        catch (Exception)
+            return false;
+        foreach (k; known)
+            if (ulong(fs.type) == k)
+                return true;
+        return false;
+    }
+    else
+        return false;
+}
+
+version (linux)
+    // `<sys/vfs.h>`, which druntime does not declare: `buf` is a `struct statfs`.
+    private extern (C) int statfs(const(char)* path, void* buf) nothrow @nogc;
+
+/// `/proc` is no local file system, and a directory that is not is none.
+@("graph_driver.localTimestamps")
+@safe unittest
+{
+    assert(!localTimestamps("/proc"));
+    assert(!localTimestamps("/no/such/directory"));
+}
+
 // Keeps `plan`, made for `request` by `clock`, in the cache's `plans`
 // directory, written atomically under a name of its own: a failure only
 // costs the next run its reuse. Each file's identity is taken on the handle
 // that reads it again, and kept only when it still holds the digest planning
-// recorded.
+// recorded. Each listing's directories are taken as it is listed again, and kept
+// only when that listing finds the digest planning recorded.
 private void keepPlan(string cache, string request, const ref Planned plan, PlanClock clock)
 {
     import plan_reuse : ReusablePlan, planBytes;
     import sparkles.base.vfs.types : Stat;
+    import sparkles.build_primitives.resolve.tree : WalkedDirectory;
 
     ReusablePlan r;
     r.graph = cast(ActionGraph) plan.graph;
@@ -1718,7 +1770,17 @@ private void keepPlan(string cache, string request, const ref Planned plan, Plan
         ubyte[32] now;
         return tree.readIdentified(path, st, now) && now == digest;
     }
-    const bytes = planBytes(r, request, clock, &identity);
+    bool walk(string path, string names, const ubyte[32] digest, out WalkedDirectory[] walked) @safe
+    {
+        import std.array : split;
+
+        ubyte[32] now;
+        return tree.walkIdentified(path, names.split(' '), now, walked) && now == digest;
+    }
+    // A directory's times vouch for its entries only on a local file system
+    // that moves them with every change and answers a stat afresh (BGP2).
+    const bytes = planBytes(r, request, clock, &identity,
+        localTimestamps(buildPath(cache, "plans")) ? &walk : null);
     Dir!(BlockingVfs, Rights.all) plans;
     if (bytes.length && openPlans(cache, plans))
         cast(void) plans.writeFileAtomic(request ~ ".plan", bytes);
