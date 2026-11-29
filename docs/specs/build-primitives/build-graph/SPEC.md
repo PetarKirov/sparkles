@@ -1364,7 +1364,9 @@ read that the store does not fix: the `ci` binary that ran them, each tool
 as named and the store path it resolves to, the working directory, `$HOME`,
 `$DFLAGS`, and the identity or absence of each configuration file the
 compiler searches outside the store. Any other toolchain **must** be
-identified anew by each run, and a dry run keeps no identity.
+identified anew by each run, and a dry run keeps no identity. A path the
+configuration names only in a comment configures nothing: it is neither a
+path the configuration names nor one of the toolchain's directories.
 
 ### 8.1 Platforms
 
