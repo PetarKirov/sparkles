@@ -141,10 +141,11 @@ TaskNode[] executionNodes(ref const ActionGraph g, const RunLayout layout, const
     import sparkles.build_graph.actions : taskNodes;
 
     auto nodes = taskNodes(g);
-    foreach (ref n; nodes)
+    foreach (k, ref n; nodes)
     {
-        const a = g.find(n.id);
-        assert(a !is null);
+        // `taskNodes` keeps the actions' order.
+        const a = &g.actions[k];
+        assert(a.id == n.id);
         const id = n.id;
         // Only a test's `-t` operand is the run's (BGA8): it is the argument
         // `$JOBS` right after a `-t`. Any other argument keeps a `$JOBS` it
@@ -221,16 +222,24 @@ private EnvEntry[] declaredWith(const EnvEntry[] declared, const EnvEntry[] adde
 /// `arg` with the run's placeholders replaced, for the action `self`.
 string expand(string arg, const RunLayout layout, TaskId self) @safe
 {
-    import std.array : split;
+    import std.array : appender, split;
+    import std.string : indexOf;
     import sparkles.build_primitives.task.model : taskId;
 
-    string result;
+    // Most arguments hold no placeholder, and are kept as they are.
+    if (arg.indexOf('$') < 0)
+        return arg;
+    auto result = appender!string;
     size_t i;
     while (i < arg.length)
     {
         if (arg[i] != '$')
         {
-            result ~= arg[i++];
+            // The text up to the next `$`, whole.
+            const next = arg[i .. $].indexOf('$');
+            const end = next < 0 ? arg.length : i + next;
+            result ~= arg[i .. end];
+            i = end;
             continue;
         }
         const rest = arg[i .. $];
@@ -272,7 +281,7 @@ string expand(string arg, const RunLayout layout, TaskId self) @safe
         else
             result ~= arg[i++];
     }
-    return result;
+    return result[];
 }
 
 /**
@@ -1381,41 +1390,70 @@ struct ActionDriver
 
     private bool declaredPreimage(ref const Action a, out string preimage)
     {
-        string s = "format " ~ formatVersion.text ~ "\nkind " ~ text(a.kind) ~ "\ntoolchain " ~ toolchainOf(a) ~ "\n";
+        import std.array : appender;
+        import std.string : indexOf;
+
+        // Built in place: a warm run builds one per action.
+        auto s = appender!string;
+        s.reserve(4096);
+        s ~= "format " ~ formatVersion.text ~ "\nkind " ~ text(a.kind) ~ "\ntoolchain " ~ toolchainOf(a) ~ "\n";
         bool known = true;
-        string normalized(string arg)
+        // `arg` with each `$IN(<id>)` naming that producer's outputs digest,
+        // the text between kept whole.
+        void putNormalized(R)(ref R w, string arg)
         {
-            string result;
             size_t i;
             while (i < arg.length)
             {
-                if (arg[i .. $].startsWith("$IN("))
+                const at = arg[i .. $].indexOf("$IN(");
+                if (at < 0)
                 {
-                    size_t close = i + 4;
-                    while (close < arg.length && arg[close] != ')')
-                        ++close;
-                    if (auto d = arg[i + 4 .. close] in outputsDigestOf)
-                        result ~= "$IN(" ~ *d ~ ")";
-                    else
-                        known = false;
-                    i = close + 1;
+                    w ~= arg[i .. $];
+                    return;
+                }
+                w ~= arg[i .. i + at];
+                i += at;
+                size_t close = i + 4;
+                while (close < arg.length && arg[close] != ')')
+                    ++close;
+                if (auto d = arg[i + 4 .. close] in outputsDigestOf)
+                {
+                    w ~= "$IN(";
+                    w ~= *d;
+                    w ~= ")";
                 }
                 else
-                    result ~= arg[i++];
+                    known = false;
+                i = close + 1;
             }
-            return result;
+        }
+        string normalized(string arg)
+        {
+            if (arg.indexOf("$IN(") < 0)
+                return arg;
+            auto w = appender!string;
+            putNormalized(w, arg);
+            return w[];
         }
         void input(string path)
         {
             ubyte[32] d;
             if (digestOf(path, d))
-                s ~= "input " ~ hexOf(d) ~ " " ~ path ~ "\n";
+            {
+                s ~= "input ";
+                s ~= hexOf(d);
+                s ~= " ";
+                s ~= path;
+                s ~= "\n";
+            }
         }
         a.action.match!(
             (ref const ProcessAction p) {
                 foreach (arg; p.argv)
                 {
-                    s ~= "arg " ~ normalized(arg) ~ "\n";
+                    s ~= "arg ";
+                    putNormalized(s, arg);
+                    s ~= "\n";
                     if (arg.length && arg[0] != '-' && arg[0] != '$' && arg[0] != '/' && arg.canFind('/'))
                         input(arg);
                 }
@@ -1494,7 +1532,11 @@ struct ActionDriver
                 if (i.handler == "generate:file")
                     s ~= "contents as-given\n";
                 foreach (arg; i.arguments)
-                    s ~= "arg " ~ normalized(arg) ~ "\n";
+                {
+                    s ~= "arg ";
+                    putNormalized(s, arg);
+                    s ~= "\n";
+                }
                 // The test-root module reads the tested sources it names.
                 if (i.handler == "generate:test-root-module" && i.arguments.length > 2)
                 {
@@ -1513,7 +1555,7 @@ struct ActionDriver
                 }
             },
             (ref const InertAction _) {});
-        preimage = s;
+        preimage = s[];
         return known;
     }
 
@@ -3367,6 +3409,21 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     const layout = RunLayout("/w", "/run");
     assert(expand("-of=$OUTREL/t", layout, link) == "-of=out/link/r.t1/test-root/ldc/def/t");
     assert(expand("-of=$OUT/t", layout, link) == "-of=/run/out/link/r.t1/test-root/ldc/def/t");
+}
+
+/// Text between placeholders is kept whole, a `$` no placeholder starts too,
+/// and an argument without one is the argument itself.
+@("build_graph.execute.expand.spans")
+@safe unittest
+{
+    import sparkles.build_primitives.task.model : taskId;
+
+    const self = taskId("compile", "r.t1", "library", "ldc", "abc").value;
+    const layout = RunLayout("/w", "/run");
+    const plain = "-I=libs/base/src";
+    assert(expand(plain, layout, self) is plain, "no placeholder: no copy");
+    assert(expand("a$ROOT/b$RUN/c$x$", layout, self) == "a/w/b/run/c$x$");
+    assert(expand("-L$IN(link:r.t1:test-root:ldc:def)/x", layout, self) == "-L/run/out/link/r.t1/test-root/ldc/def/x");
 }
 
 /// BGK2: a run decides a set of probes as `eachAbsent` over its listings
