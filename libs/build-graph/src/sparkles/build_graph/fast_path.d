@@ -9,7 +9,7 @@ every action up as usual.
 A fact names one thing a key or a lookup rested on, and how to tell it is
 unchanged: a worktree file by its identity, or by its content's digest when
 its times were too recent to vouch for it (BGK5); whether a path exists; a
-directory a listing or a tree walk read, by its identity or by its names; a
+directory a listing or a tree walk read, by its identity; a
 store entry, list or block by its identity, or its absence.
 
 The record is text, one line per header field, hit or fact, its fields
@@ -22,7 +22,7 @@ module sparkles.build_graph.fast_path;
 import sparkles.base.vfs.types : EntryKind, Stat;
 
 /// The record's format: a record in another is no record.
-enum uint fastRecordFormat = 1;
+enum uint fastRecordFormat = 2;
 
 /// A keyed action the record served from the store.
 struct FastHit
@@ -41,9 +41,7 @@ enum FactKind : ubyte
     unread,    /// a file that could not be read
     present,   /// whether a path exists, as a stat of it says
     dir,       /// a listed directory, unchanged by its identity
-    names,     /// a listed directory whose names have `digest`, listed again
     tree,      /// a directory a tree walk read, unchanged by its identity
-    treeNames, /// ditto, whose names have `digest`, listed again
     treeGone,  /// a directory a tree walk could not open
     store,     /// a store path, unchanged by its identity
     storeGone, /// a store path that is missing
@@ -73,7 +71,7 @@ struct Fact
     ulong size;      /// `file`, `store`
     long mtime;      ///
     long ctime;      ///
-    ubyte[32] digest; /// `hash`, `names`, `treeNames`
+    ubyte[32] digest; /// `hash`
 
     /// The fact's key among a run's facts: one per kind, root and path.
     string key() const @safe pure nothrow => [cast(char)('a' + kind), cast(char) root] ~ path;
@@ -265,20 +263,6 @@ bool parseFastRecord(string source, out FastRecord r) @safe
     return r.key.length && r.secret.length;
 }
 
-/// The digest of a directory's names, as a `names` or `treeNames` fact
-/// holds it: sorted, each ended by a line break.
-ubyte[32] namesDigest(const(string)[] names) @safe
-{
-    import std.algorithm.sorting : sort;
-    import sparkles.base.hash.blake3 : blake3;
-
-    auto sorted = names.dup.sort.release;
-    string s;
-    foreach (n; sorted)
-        s ~= n ~ "\n";
-    return blake3(s);
-}
-
 /// A record reads back as written; a flipped byte, another format or an
 /// unknown line is no record.
 @("build_graph.fast_path.roundTrips")
@@ -318,7 +302,7 @@ ubyte[32] namesDigest(const(string)[] names) @safe
     auto flipped = text_.dup;
     flipped[$ - 2] = flipped[$ - 2] == '0' ? '1' : '0';
     assert(!parseFastRecord(flipped.idup, back), "a digest that does not match");
-    assert(!parseFastRecord("sparkles-fast-path 0" ~ text_["sparkles-fast-path 1".length .. $], back));
+    assert(!parseFastRecord("sparkles-fast-path 0" ~ text_["sparkles-fast-path 2".length .. $], back));
     r.facts[0].path = "tab\there";
     assert(!writable(r));
 }
