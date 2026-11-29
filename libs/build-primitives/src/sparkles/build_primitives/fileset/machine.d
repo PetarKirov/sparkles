@@ -32,6 +32,7 @@ an error, not growth.
 module sparkles.build_primitives.fileset.machine;
 
 import sparkles.base.buffer : HeapBuffer;
+import sparkles.build_primitives.fileset.arena : Arena;
 import sparkles.base.io.errors : ErrorKind;
 import sparkles.base.vfs.types : EntryKind, Stat, StatMask;
 
@@ -233,7 +234,7 @@ struct Resolution
         entries.length = lim.maxEntries;
         frames.length = lim.maxFrames;
         names.length = lim.maxNameBytes;
-        states.length = (lim.maxEntries + lim.maxFrames + 2) * (words ? words : 1);
+        states.length = (size_t(lim.maxEntries) + lim.maxFrames + 2) * (words ? words : 1);
         requests.length = lim.maxPending ? lim.maxPending : 1;
         answers.length = requests.length;
         scratch.length = words ? words : 1;
@@ -255,7 +256,7 @@ struct Resolution
         }
 
         const ancCap = cast(uint) rootSpans.length + lim.maxDepth + 2;
-        unitOrder.length = lim.maxEntries + ancCap;
+        unitOrder.length = size_t(lim.maxEntries) + ancCap;
         if (fold)
         {
             // The directories above the start roots, the fileset root first.
@@ -646,10 +647,11 @@ private:
     uint words;
     ulong id, sequence;
 
-    HeapBuffer!Entry entries;
+    // The arenas, sized to the limits once and filled from their tops.
+    Arena!Entry entries;
     HeapBuffer!Frame frames;
-    HeapBuffer!char names;
-    HeapBuffer!ulong states;
+    Arena!char names;
+    Arena!ulong states;
     HeapBuffer!Request requests;
     HeapBuffer!Answer answers;
     HeapBuffer!ulong scratch;
@@ -686,7 +688,7 @@ private:
 
     // The unit handed over: entries of `entries` or of `ancEntries`, and
     // the order of those it holds.
-    HeapBuffer!uint unitOrder;
+    Arena!uint unitOrder;
     uint unitOrderLength, unitFirst, unitCount;
     Span unitPath_, leftPath_;
     uint unitDir_ = noDir, leftDir_ = noDir;
