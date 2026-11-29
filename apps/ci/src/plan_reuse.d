@@ -35,6 +35,7 @@ again, and the reason is logged at trace level.
 */
 module plan_reuse;
 
+import core.thread : Thread;
 import std.algorithm.searching : startsWith;
 import std.conv : text, to;
 
@@ -560,6 +561,85 @@ struct Checked
     string digest;
 }
 
+// Joins `th`, returning what it threw, or what joining it threw.
+private Throwable joinQuietly(Thread th) @trusted nothrow
+{
+    try
+        return th.join(false);
+    catch (Throwable e)
+        return e;
+}
+
+// Why one of the kept entries `reads[part]` (files, probes, listings, links)
+// no longer holds through `tree`, or a lookup it made is refused (BGF3); null
+// when every one holds. `rehashed` counts the files read because their
+// identity did not settle them.
+private string checkOnDisk(const StoredEntry[] reads, const size_t[] part, ResolveTree tree, bool clocked,
+    ulong clockDevice, long madeAtNs, ref size_t rehashed) @safe
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : array;
+    import sparkles.base.hash.blake3 : blake3;
+
+    foreach (i; part)
+    {
+        const e = reads[i];
+        ubyte[32] want;
+        if (!unhex(e.digest, want))
+            return "a kept entry's digest does not parse: " ~ e.path;
+        final switch (e.kind)
+        {
+        case ReadKind.file:
+            if (!e.found)
+            {
+                if (tree.exists(e.path))
+                    return e.path ~ " appeared";
+                break;
+            }
+            Stat st;
+            if (e.path.startsWith("/nix/store/") && tree.identify(e.path, st))
+                break; // a store path's contents are its name's
+            if (e.identified && clocked && tree.identify(e.path, st) && st.device == clockDevice
+                && !st.ctimeSettable && st.device == e.device && st.inode == e.inode && st.size == e.size
+                && st.mtimeNs == e.mtime && st.ctimeNs == e.ctime && st.mtimeNs < madeAtNs - racyNs
+                && st.ctimeNs < madeAtNs - racyNs)
+                break;
+            string bytes;
+            ++rehashed;
+            if (!tree.readText(e.path, bytes) || blake3(cast(const(ubyte)[]) bytes) != want)
+                return e.path ~ " changed";
+            break;
+        case ReadKind.probe:
+            const now = e.names == "directory" ? tree.isDirectory(e.path) : tree.exists(e.path);
+            if (now != e.found)
+                return e.path ~ (e.found ? " is gone" : " appeared");
+            break;
+        case ReadKind.listing:
+            const patterns = e.names.splitter(' ').array;
+            const listed = tree.recorded(() { cast(void) tree.files(e.path, patterns); });
+            bool same;
+            foreach (ref r; listed.entries)
+                if (r.kind == ReadKind.listing && r.path == e.path && r.names == e.names)
+                    same = r.found == e.found && r.digest == want;
+            if (!same)
+                return "the listing of " ~ e.path ~ " (" ~ e.names ~ ") changed";
+            break;
+        case ReadKind.link:
+            string target;
+            if (!tree.linkTarget(e.path, target) || target != e.names)
+                return "the link " ~ e.path ~ " changed";
+            break;
+        case ReadKind.query:
+        case ReadKind.environment:
+            break; // the caller's
+        }
+    }
+    // A lookup refused, as planning would refuse it (BGF3).
+    foreach (ref f; tree.faults)
+        return "a lookup is refused: " ~ f.path ~ (f.target.length ? " -> " ~ f.target : "") ~ " (" ~ f.reason ~ ")";
+    return null;
+}
+
 /**
 Checks the plan kept as `source` for `request` against the file system,
 through the tree `treeOver` makes over the plan's roots (a fresh one), with
@@ -589,76 +669,89 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
         return Checked(why: text("the kept plan is in format ", s.format));
     if (s.request != request)
         return Checked(why: "the kept plan is another request's");
-    auto tree = treeOver(s.roots);
-    foreach (ref e; s.reads)
+    // The file system's entries are checked on threads of their own, each
+    // through a tree of its own over the plan's roots; the queries and
+    // variables, through the caller's delegates, here.
+    size_t[] onDisk;
+    foreach (i, ref e; s.reads)
     {
-        ubyte[32] want;
-        if (!unhex(e.digest, want))
-            return Checked(why: "a kept entry's digest does not parse: " ~ e.path);
-        final switch (e.kind)
+        if (e.kind == ReadKind.query)
         {
-        case ReadKind.file:
-            if (!e.found)
-            {
-                if (tree.exists(e.path))
-                    return Checked(why: e.path ~ " appeared");
-                break;
-            }
-            Stat st;
-            if (e.path.startsWith("/nix/store/") && tree.identify(e.path, st))
-                break; // a store path's contents are its name's
-            if (e.identified && s.clocked && tree.identify(e.path, st) && st.device == s.clockDevice
-                && !st.ctimeSettable && st.device == e.device && st.inode == e.inode && st.size == e.size
-                && st.mtimeNs == e.mtime && st.ctimeNs == e.ctime && st.mtimeNs < s.madeAtNs - racyNs
-                && st.ctimeNs < s.madeAtNs - racyNs)
-                break;
-            string bytes;
-            ++c.rehashed;
-            if (!tree.readText(e.path, bytes) || blake3(cast(const(ubyte)[]) bytes) != want)
-                return Checked(why: e.path ~ " changed");
-            break;
-        case ReadKind.probe:
-            const now = e.names == "directory" ? tree.isDirectory(e.path) : tree.exists(e.path);
-            if (now != e.found)
-                return Checked(why: e.path ~ (e.found ? " is gone" : " appeared"));
-            break;
-        case ReadKind.listing:
-            const patterns = e.names.splitter(' ').array;
-            const listed = tree.recorded(() { cast(void) tree.files(e.path, patterns); });
-            bool same;
-            foreach (ref r; listed.entries)
-                if (r.kind == ReadKind.listing && r.path == e.path && r.names == e.names)
-                    same = r.found == e.found && r.digest == want;
-            if (!same)
-                return Checked(why: "the listing of " ~ e.path ~ " (" ~ e.names ~ ") changed");
-            break;
-        case ReadKind.link:
-            string target;
-            if (!tree.linkTarget(e.path, target) || target != e.names)
-                return Checked(why: "the link " ~ e.path ~ " changed");
-            break;
-        case ReadKind.query:
+            ubyte[32] want;
+            if (!unhex(e.digest, want))
+                return Checked(why: "a kept entry's digest does not parse: " ~ e.path);
             if (!queryHolds(e.names, e.found, want))
                 return Checked(why: "a pkg-config query answers otherwise: " ~ e.names);
-            break;
-        case ReadKind.environment:
+        }
+        else if (e.kind == ReadKind.environment)
+        {
             import std.algorithm.searching : canFind;
+            import sparkles.base.hash.blake3 : blake3;
 
+            ubyte[32] want;
+            if (!unhex(e.digest, want))
+                return Checked(why: "a kept entry's digest does not parse: " ~ e.path);
             // A host's variable, from its toolchain table entry: the request
             // holds the table's digest.
             if (e.path.canFind(':'))
-                break;
+                continue;
             string value;
             const set = environment(e.path, value);
             if (set != e.found || set && blake3(cast(const(ubyte)[]) value) != want)
                 return Checked(why: "the environment variable " ~ e.path ~ " changed");
-            break;
         }
+        else
+            onDisk ~= i;
     }
-    // A lookup refused, as planning would refuse it (BGF3).
-    foreach (ref f; tree.faults)
-        return Checked(why: "a lookup is refused: " ~ f.path ~ (f.target.length ? " -> " ~ f.target : "") ~ " ("
-            ~ f.reason ~ ")");
+    enum perThread = 256;
+    const want = onDisk.length / perThread;
+    const threads = want < 1 ? 1 : want > 8 ? 8 : want;
+    auto trees = new ResolveTree[threads];
+    foreach (ref t; trees)
+        t = treeOver(s.roots);
+    auto whys = new string[threads];
+    auto rehashed = new size_t[threads];
+    (() @trusted {
+        static Thread worker(const StoredEntry[] reads, const size_t[] part, ResolveTree tree, bool clocked,
+            ulong clockDevice, long madeAtNs, string* why, size_t* rehashed)
+        {
+            return new Thread({
+                *why = checkOnDisk(reads, part, tree, clocked, clockDevice, madeAtNs, *rehashed);
+            });
+        }
+        // Dealt out in turn: the listings, each a fileset resolution, lie
+        // together in the set, and a run of them would keep one thread busy.
+        auto parts = new size_t[][threads];
+        foreach (k, i; onDisk)
+            parts[k % threads] ~= i;
+        // Every thread started is joined, however this ends: they write to
+        // this frame. A share no thread could start is checked here; one
+        // that threw says nothing held.
+        Thread[] running;
+        scope (exit)
+            foreach (th; running)
+                cast(void) joinQuietly(th);
+        foreach (t; 0 .. threads)
+        {
+            try
+                running ~= worker(s.reads, parts[t], trees[t], s.clocked, s.clockDevice, s.madeAtNs, &whys[t],
+                    &rehashed[t]).start();
+            catch (Exception)
+                whys[t] = checkOnDisk(s.reads, parts[t], trees[t], s.clocked, s.clockDevice, s.madeAtNs,
+                    rehashed[t]);
+        }
+        foreach (k, th; running)
+        {
+            if (joinQuietly(th) !is null)
+                whys[0] = whys[0].length ? whys[0] : "a thread checking the plan's reads failed";
+        }
+        running = null;
+    })();
+    foreach (n; rehashed)
+        c.rehashed += n;
+    foreach (w; whys)
+        if (w.length)
+            return Checked(why: w);
     // Every entry held: the plan.
     ReusablePlan p;
     foreach (ref e; s.reads)
