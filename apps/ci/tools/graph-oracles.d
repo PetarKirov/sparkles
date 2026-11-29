@@ -967,7 +967,7 @@ struct ScratchStore
         auto runOut = s.top.walkAll("runs/r/out");
         assert(!runOut.hasError);
         s.runOut = move(runOut.value);
-        assert(Store!D.open(s.build, "1-1", s.store, layout));
+        assert(Store!D.open(s.build, scratchHolder(), s.store, layout));
         return s;
     }
 
@@ -1184,7 +1184,7 @@ Verdict[] oracle17()
             import sparkles.build_graph.store : Store;
 
             typeof(s.store) newer;
-            assert(typeof(s.store).open(s.build, "1-1", newer, layoutVersion + 1));
+            assert(typeof(s.store).open(s.build, scratchHolder(), newer, layoutVersion + 1));
         }
         const separate = exists(buildPath(s.dir, "build", layoutDir)) && exists(buildPath(s.dir, "build", nextLayoutDir));
         // An entry in an unknown format: a miss, left in place.
@@ -1328,6 +1328,15 @@ Verdict[] oracle17DigestRecords()
     return vs;
 }
 
+/// A holder name of its own for each scratch store this process opens: a
+/// store's journal is its own (BGS4). Pid 1, so every holder check counts it
+/// as running, as `1-1` was.
+string scratchHolder()
+{
+    static size_t opened;
+    return text("1-", ++opened);
+}
+
 /// A store a run already made, opened beside it.
 ScratchStore ScratchStoreOver(string cache)
 {
@@ -1347,7 +1356,7 @@ ScratchStore ScratchStoreOver(string cache)
     s.build = move(build.value);
     auto runOut = s.top.walkAll("runs/r/out");
     s.runOut = move(runOut.value);
-    assert(typeof(s.store).open(s.build, "1-1", s.store));
+    assert(typeof(s.store).open(s.build, scratchHolder(), s.store));
     return s;
 }
 

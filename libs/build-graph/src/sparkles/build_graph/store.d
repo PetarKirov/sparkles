@@ -1181,7 +1181,7 @@ struct Store(D)
     {
         if (resultKey in leasedNow)
             return true;
-        if (!appendJournal(resultKey ~ "\n"))
+        if (!appendJournal(resultKey ~ "\n") && !leaseFile(resultKey))
             return false;
         leasedNow[resultKey] = true;
         leased ~= resultKey;
@@ -1196,7 +1196,9 @@ struct Store(D)
             if (k !in leasedNow)
                 lines ~= k ~ "\n";
         if (lines.length && !appendJournal(lines))
-            return false;
+            foreach (k; keys)
+                if (k !in leasedNow && !leaseFile(k))
+                    return false;
         foreach (k; keys)
             if (k !in leasedNow)
             {
@@ -1205,6 +1207,28 @@ struct Store(D)
             }
         return true;
     }
+
+    // BGS4: a lease the journal could not take (a full file system takes no
+    // byte): an empty file, `leases/<key>/<holder>`, which a remover reads
+    // beside the marks. Removed when the leases end.
+    private bool leaseFile(string key)
+    {
+        enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
+        // Another holder's mark may remove the key's directory once it is
+        // empty, between making it and creating the file: made again.
+        foreach (attempt; 0 .. 3)
+        {
+            auto dir = v.walkAll("leases/" ~ key);
+            if (!dir.hasError && !dir.value.openFile!mode(holder).hasError)
+            {
+                fileLeased ~= key;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private string[] fileLeased; // the keys `leaseFile` leased
 
     // Appends `lines` to the lease journal, whole or not at all.
     private bool appendJournal(string lines)
@@ -1809,6 +1833,16 @@ struct Store(D)
     // dates nothing, and goes. Its holder file goes from `holders/` either way.
     private void endJournal()
     {
+        foreach (k; fileLeased)
+        {
+            auto dir = v.walk("leases/" ~ k);
+            if (!dir.hasError)
+                cast(void) dir.value.unlinkAt(holder);
+            auto top = v.walk("leases");
+            if (!top.hasError)
+                cast(void) top.value.rmdirAt(k); // only when nothing else is left in it
+        }
+        fileLeased = null;
         destroy(journal);
         journaling = false;
         auto holders = v.walk("holders");
@@ -1837,7 +1871,10 @@ struct Store(D)
         journaling = true;
         ubyte[8] generation;
         (() @trusted => arc4random_buf(generation.ptr, generation.length))();
-        return appendJournal("#" ~ hexOf(generation[]) ~ "\n");
+        // A journal that takes no byte (a full file system) is the holder
+        // file still; its leases are files (`leaseFile`).
+        cast(void) appendJournal("#" ~ hexOf(generation[]) ~ "\n");
+        return true;
     }
 
     /*

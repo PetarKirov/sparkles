@@ -888,7 +888,10 @@ publishes, and **must** hold the lease until its run ends.
   journal through one handle, and parses it again whenever its generation or
   its length changed: a journal only grows within its generation. Ending its
   leases moves the journal to `ended/` and begins a new one; ending its run
-  moves it there too, or removes it when it leased nothing. A holder is gone when no process has its id in its namespace; a holder
+  moves it there too, or removes it when it leased nothing. A lease the
+  journal cannot take (a full file system takes no byte) is an empty file,
+  `leases/<key>/<holder>`, which removers read beside the marks, removed
+  when the leases end. A holder is gone when no process has its id in its namespace; a holder
   in another namespace, such as a container sharing the cache, counts as
   running, so its leases and marks (BGS5) wait for garbage collection in its
   own namespace. A gone holder's journal leases nothing, and garbage
