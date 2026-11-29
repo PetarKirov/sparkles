@@ -9,6 +9,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * Reading Plasma's appearance directly out of `kdeglobals`.
  *

@@ -7,6 +7,7 @@
     }
     platforms "linux"
 +/
+// ci: run-always
 import core.sys.posix.signal : SIGTERM, kill;
 import core.time : msecs;
 import std.process : Config, pipeProcess, Redirect, wait;

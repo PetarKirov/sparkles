@@ -6,6 +6,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * How long does describing every font on a machine take? For each file
  * (`.ttf`, `.otf`, and every face of a `.ttc`/`.otc` collection) this reads

@@ -7,6 +7,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * Runs the experiments documented in ../behavioral-evidence.md against the
  * installed GNU Make and Ninja. Assertions check executions and artifact bytes;

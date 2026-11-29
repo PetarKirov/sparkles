@@ -6,6 +6,7 @@
     dflags "-fsanitize=address" platform="ldc"
     targetPath "build"
 +/
+// ci: run-always
 /**
  * The AddressSanitizer GC blind spot: a use-after-free inside GC-managed
  * memory is invisible to ASan, while the identical bug on `malloc`/`free`

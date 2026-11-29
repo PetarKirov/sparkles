@@ -7,6 +7,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * `binfmt_misc` registration strings, parsed and evaluated the way the kernel does.
  *

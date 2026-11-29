@@ -7,6 +7,7 @@
     }
     platforms "linux"
 +/
+// ci: run-always
 import core.sys.posix.signal : SIGTERM;
 import core.time : Duration, msecs;
 import eventcore.core;

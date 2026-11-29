@@ -4,6 +4,7 @@
     platforms "linux"
     targetPath "build"
 +/
+// ci: run-always
 /**
  * Grouped scalar counting via `perf_event_open(2)` and PMC multiplexing, pure D.
  *

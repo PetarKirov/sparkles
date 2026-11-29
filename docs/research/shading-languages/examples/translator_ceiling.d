@@ -6,6 +6,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * A translator's targets set the ceiling of a generate-SPIR-V-then-translate
  * design.

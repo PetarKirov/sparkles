@@ -274,19 +274,39 @@ without it (M7b's runs), and oracle `m8` passes: the gate is met.
 - `ci examples standalone` with directives and platform skips.
 - Remove the current example loops and `TaskPool` example
   execution.
+- An example whose inputs are unchanged reuses its last passing run (CIC31).
 
 Gate: README verification, a multi-file update fixture, standalone build-only
 and run fixtures, timeout behavior, and parallel duplicate example names are
-green. No `std.parallelism` import remains in `apps/ci`.
+green. No `std.parallelism` import remains in `apps/ci`. A second run of an
+unchanged example reuses its run, and a changed input runs it again.
 
-Progress: delivered. Each example is a single-file package the build graph
-plans against the store's variants (`apps/ci/src/example_graph.d`): an inline
-one extracted to `build/md-examples/<digest>/`, so an unchanged example
-reuses its compile; its run is the in-process action `example:run`, with
-`/dev/null` as its standard input and the example timeout. Standalone
-examples run the same way, `build-only` ones linked and never run. No
-`std.parallelism` import remains in `apps/ci`. Open: the multi-file update
-fixture.
+Progress: each example is a single-file package the build graph plans
+against the store's variants (`apps/ci/src/example_graph.d`): an inline one
+extracted to `build/md-examples/<digest>/`, so an unchanged example reuses
+its compile. Its run, the in-process action `example:run` with `/dev/null`
+as its standard input and the example timeout, is a keyed generator whose
+result is the output it printed, and `example:report` reads that output back
+on every request (CIC31); a `run-always` example and a Node module run as
+tests, on every request. Standalone examples run the same way, `build-only`
+ones linked and never run. No `std.parallelism` import remains in `apps/ci`.
+
+Oracle `m9` runs a set of examples twice against one store: the passing one
+is reused with its output the second time and run again once an environment
+variable changes; a failing one and a `run-always` one run, by their own
+count, on both requests; one that outlives its limit fails though it exits
+zero when stopped, and is never reused; a `build-only` one whose program
+would fail is linked and passes; of two that share a package name, the
+second fails naming the clash. The multi-file update fixture
+(`ci.examples.update.multiFile`) rewrites the file whose examples all passed,
+through a sibling renamed over it, and leaves the one with a failing example
+byte for byte; a file changed while its examples ran is not rewritten. The
+examples that read the worktree or the host's configuration, fonts, desktop
+or tools carry `// ci: run-always`.
+
+Open: two examples sharing a package name in one run, which single-file
+planning refuses for the second (the build graph's single-file planning
+would key extracted packages apart by their directory).
 
 ## M10: Documentation commands
 

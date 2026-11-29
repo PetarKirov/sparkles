@@ -7,6 +7,7 @@
     }
     platforms "linux"
 +/
+// ci: run-always
 import core.time : Duration;
 import eventcore.core;
 import std.stdio : writeln;

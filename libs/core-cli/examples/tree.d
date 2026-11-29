@@ -11,6 +11,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 
 // A miniature `tree(1)`: lists the directory given as the first argument
 // (default: the current directory) with `sparkles.ui.components.tree` guides.

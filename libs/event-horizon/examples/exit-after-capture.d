@@ -11,6 +11,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
 A program that captures a child's output and then exits, in the schedule
 that once crashed it at exit: `capture` starts the shared blocking pool, and

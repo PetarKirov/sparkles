@@ -7,6 +7,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * HarfBuzz's whole object model in one program, pure D with hand-declared
  * `extern(C)` prototypes — no FreeType, no C shim, no struct of HarfBuzz's is

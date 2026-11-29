@@ -7,6 +7,7 @@
     }
     platforms "linux"
 +/
+// ci: run-always
 
 import std.stdio : writeln;
 import std.process : pipeProcess, Redirect, wait, kill;

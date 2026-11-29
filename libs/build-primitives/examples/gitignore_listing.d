@@ -11,6 +11,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 
 // Either side of a directory's `.gitignore` split, as a fileset: the files git
 // keeps (`everything - gitignored - /.git`) or the ones it ignores

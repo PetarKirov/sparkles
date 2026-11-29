@@ -7,6 +7,7 @@
     }
     platforms "linux"
 +/
+// ci: run-always
 import std.array : appender;
 import std.stdio : writeln;
 import vibe.core.core : runTask;

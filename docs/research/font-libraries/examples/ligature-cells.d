@@ -7,6 +7,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * Do programming-font ligatures fit a cell grid? Shapes 160 ligature
  * sequences, the union of the Fira Code, JetBrains Mono, Cascadia Code and

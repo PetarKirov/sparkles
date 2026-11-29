@@ -7,6 +7,7 @@
     }
     platforms "linux"
 +/
+// ci: run-always
 import core.time : msecs;
 import std.algorithm.iteration : splitter;
 import std.stdio : writeln;

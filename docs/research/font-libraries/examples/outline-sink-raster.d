@@ -7,6 +7,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * From outline to pixels with HarfBuzz as the only C dependency — the outline
  * arrives through a callback sink, and the rasterizer is ~100 lines of D.

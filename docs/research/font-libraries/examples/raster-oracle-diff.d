@@ -7,6 +7,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * How close is a signed-area accumulation rasterizer to FreeType? Renders
  * every glyph of each face at 12, 16, 24 and 48 pixels per em, unhinted, both

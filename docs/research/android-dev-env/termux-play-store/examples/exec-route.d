@@ -6,6 +6,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * Model of the exec routes open to an app that targets API >= 29, where the
  * kernel refuses execve() of files in the app's writable data directory.
