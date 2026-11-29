@@ -16,6 +16,8 @@ import std.algorithm.searching : canFind, endsWith, startsWith;
 import std.conv : text;
 import std.path : baseName, buildPath;
 
+import sparkles.test_runner.attributes : serial;
+
 /// One example to build and, unless `buildOnly`, run.
 struct ExampleJob
 {
@@ -309,4 +311,38 @@ TaskOutcome runExample(ref TaskContext!Sched ctx, const ref InProcessAction acti
     outputOf[job] = (cast(const(char)[]) got.value.stdout_[]).idup;
     return got.value.status.ok ? TaskOutcome(Succeeded())
         : TaskOutcome(Failed(FailureReason.exitStatus, got.value.status.code));
+}
+
+/// CIC22: an example's process runs with `oom_score_adj` 1000, raised by its
+/// spawn from a starting score below it, so a shortage the kernel resolves
+/// by score takes it before `ci` (900) and anything outside the run.
+@("example_graph.runExample.oomScore")
+@serial
+@system
+unittest
+{
+    import core.time : seconds;
+    import std.string : strip;
+    import sparkles.test_runner.skip : skipTest;
+
+    version (linux)
+    {
+        import core.sys.posix.unistd : getpid;
+        import one_node : lowerOomScoreForTest, printOwnOomScore, runOneAction;
+        import sparkles.event_horizon.cgroup : writeOomScoreAdj;
+
+        const previous = lowerOomScoreForTest();
+        if (previous == int.min)
+            return skipTest("this process cannot lower its oom_score_adj below 1000");
+        scope (exit)
+            if (previous >= 1000) // lowered: raise it back
+                cast(void) writeOomScoreAdj(getpid(), previous);
+        string[size_t] outputOf;
+        const outcome = runOneAction("example:run", ["0", "--", "/bin/sh", "-c", printOwnOomScore],
+            (ref TaskContext!Sched ctx, const ref InProcessAction a) => runExample(ctx, a, 30.seconds, outputOf));
+        assert(outcome == TaskOutcome(Succeeded()), text(outcome, " ", outputOf));
+        assert(outputOf[0].strip == "1000", outputOf[0]);
+    }
+    else
+        return skipTest("oom_score_adj is Linux's");
 }
