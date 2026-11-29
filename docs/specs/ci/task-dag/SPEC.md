@@ -751,7 +751,9 @@ Without tests in the run, it picks the application variants. A build type that
 removes assertions is never chosen. Its extracted source
 **must** live at a content-addressed path (build graph BGG4), so an unchanged
 example is not recompiled. Input order defines presentation order even when
-execution is parallel.
+execution is parallel. Two examples whose recipes give one package name, in two
+directories, are two packages: the second is planned under its name and its
+directory's digest, its binary keeping its name.
 
 **CIC27: No example starts dub.** `ci examples run`, `verify`, `update` and
 `standalone` **must** build and run every example on the build graph, in one

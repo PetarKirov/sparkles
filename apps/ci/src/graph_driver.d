@@ -608,8 +608,11 @@ Planned planRepository(string root, bool markers = false, string only = null, To
     }
     // CIC8: single-file packages (examples), as applications built with
     // dub's `debug` build type, their in-tree dependencies the worktree's.
-    // The planner knows a package by its name, so a second file naming one
-    // already planned is refused, not merged into the first.
+    // The planner knows a package by its name, and two Markdown examples may
+    // both be `readme_demo`: each single file is planned under its name and
+    // its directory's digest, relative to the worktree
+    // (`readme_demo~1a2b3c4d`), whatever else the run plans, so its name and
+    // keys hold across runs and worktrees; its binary keeps its name.
     string[string] singleFileOf;
     foreach (file; singleFiles)
     {
@@ -623,12 +626,15 @@ Planned planRepository(string root, bool markers = false, string only = null, To
             p.singleFileErrors[file] = fault() ? fault() : r.error.message;
             continue;
         }
-        if (auto first = r.value.rootPackage in singleFileOf)
+        const apart = keptApart(r.value.rootPackage, file, root);
+        if (auto other = apart in singleFileOf)
         {
-            p.singleFileErrors[file] = text("its package name, ", r.value.rootPackage, ", is ", *first, "'s too");
+            p.singleFileErrors[file] = text("its package name, ", r.value.rootPackage, ", is ", *other,
+                "'s too, in the same directory");
             continue;
         }
-        singleFileOf[r.value.rootPackage] = file;
+        renameRoot(r.value, apart);
+        singleFileOf[apart] = file;
         rs ~= r.value;
     }
     // E7: a package command's requests, each as `dub build` resolves it: a
@@ -3989,4 +3995,92 @@ int replaceVerdict(ref const GraphRun g, string target, out string verdict) @saf
         ~ "is in trash/", verdict);
     g.stats.replaced = null;
     assert(replaceVerdict(g, t, verdict) == 1 && verdict.canFind("the published result stays"), verdict);
+}
+
+/**
+The name a single-file package `name` is planned under (CIC8, M9):
+`name~<the first eight hex digits of the SHA-256 of the file's directory,
+relative to the worktree `root`>`, so packages from different directories
+never meet, and a file keeps its name in every run and every worktree.
+Both paths are absolute, as planning gives them.
+*/
+string keptApart(string name, string file, string root) @safe pure
+{
+    import std.ascii : LetterCase;
+    import std.digest.sha : sha256Of, toHexString;
+    import std.path : dirName, relativePath;
+
+    // With `/` on every system, so the digest is one name everywhere.
+    const dir = file.dirName.relativePath(root).replace("\\", "/");
+    return name ~ "~" ~ sha256Of(dir).toHexString!(LetterCase.lower)[0 .. 8].idup;
+}
+
+/// `r`'s root package renamed `to` wherever the resolution names it; its
+/// binary keeps the name its recipe gives it.
+void renameRoot(ref Resolution r, string to) @safe pure
+{
+    const from = r.rootPackage;
+    r.rootPackage = to;
+    if (auto c = from in r.configurations)
+    {
+        r.configurations[to] = *c;
+        r.configurations.remove(from);
+    }
+    foreach (ref e; r.hiddenEdges)
+        if (e.package_ == from)
+            e.package_ = to;
+    foreach (ref t; r.targets)
+    {
+        if (t.package_ == from)
+            t.package_ = to;
+        foreach (ref n; t.packages)
+            if (n == from)
+                n = to;
+        foreach (ref n; t.dependencies)
+            if (n == from)
+                n = to;
+        foreach (ref n; t.linkDependencies)
+            if (n == from)
+                n = to;
+    }
+}
+
+@("graph_driver.keptApart.byDirectory")
+@safe pure unittest
+{
+    assert(keptApart("demo", "/r/a/demo.d", "/r") != keptApart("demo", "/r/b/demo.d", "/r"));
+    assert(keptApart("demo", "/r/a/demo.d", "/r") == keptApart("demo", "/r/a/other.d", "/r"));
+    assert(keptApart("demo", "/r/a/demo.d", "/r") == keptApart("demo", "/w/a/demo.d", "/w"),
+        "the same in another worktree");
+    assert(keptApart("demo", "/r/a/demo.d", "/r").startsWith("demo~"));
+}
+
+@("graph_driver.renameRoot.consistent")
+@safe pure unittest
+{
+    import sparkles.build_primitives.resolve.configure : ResolvedTarget;
+    import sparkles.build_primitives.resolve.hidden_edges : HiddenEdge;
+
+    Resolution r;
+    r.rootPackage = "demo";
+    r.configurations = ["demo": "application", "sparkles:base": "library"];
+    ResolvedTarget root, base;
+    root.package_ = "demo";
+    root.packages = ["demo"];
+    root.dependencies = ["sparkles:base"];
+    root.linkDependencies = ["sparkles:base"];
+    root.settings.targetName = "demo";
+    base.package_ = "sparkles:base";
+    base.packages = ["sparkles:base"];
+    r.targets = [root, base];
+    HiddenEdge e;
+    e.package_ = "demo";
+    r.hiddenEdges = [e];
+    renameRoot(r, "demo~12345678");
+    assert(r.rootPackage == "demo~12345678" && r.configurations == ["demo~12345678": "application",
+        "sparkles:base": "library"]);
+    assert(r.targets[0].package_ == "demo~12345678" && r.targets[0].packages == ["demo~12345678"]);
+    assert(r.targets[0].settings.targetName == "demo", "its binary keeps its name");
+    assert(r.targets[1].package_ == "sparkles:base" && r.targets[0].dependencies == ["sparkles:base"]);
+    assert(r.hiddenEdges[0].package_ == "demo~12345678");
 }

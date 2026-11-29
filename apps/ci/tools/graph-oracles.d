@@ -4390,8 +4390,8 @@ CIC31 and M9's gate: an example whose inputs are unchanged reuses its last
 passing run, with the output that run printed; a changed variable of its
 environment runs it again; a failing example, one that outlives its time
 limit (exiting zero once told to stop) and a `run-always` one run on every
-request; a build-only one is linked and never run; of two examples that
-share a package name, the second fails naming the clash.
+request; a build-only one is linked and never run; two examples that share
+a package name each run their own program.
 */
 Verdict[] oracleM9()
 {
@@ -4467,12 +4467,9 @@ Verdict[] oracleM9()
         && first[3].output.canFind("stopped") && first[3].output.canFind("timed out") ? null
         : text("the slow example: ", first[3], " then ", second[3]),
         "an example past its time limit failed though it exited zero when stopped, and was never reused");
-    // Planning refuses a second package of one name (CIC27): that example
-    // fails, naming the other, and the first runs.
-    vs ~= Verdict("duplicate names", first[4].success && first[4].output.canFind("first") && !first[5].success
-        && first[5].output.canFind("its package name, m9_dup") ? null
-        : text("the two m9_dup: ", first[4], ", ", first[5]),
-        "of two examples sharing a package name, the first ran and the second failed naming the clash");
+    vs ~= Verdict("duplicate names", first[4].success && first[4].output.canFind("first") && first[5].success
+        && first[5].output.canFind("second") ? null : text("the two m9_dup: ", first[4], ", ", first[5]),
+        "two examples sharing a package name, in two directories, each ran its own program");
     vs ~= Verdict("build-only", first[6].success && second[6].success ? null : text("build-only: ", first[6]),
         "a build-only example whose program would fail was linked and passed");
     std.process.environment["SPARKLES_ORACLE_M9"] = "changed";
