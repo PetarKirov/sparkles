@@ -146,8 +146,14 @@ private RunExpected!void contained(alias run)(in ContainmentOptions containment,
         import run_scope : adoptScope, enterScope, preferRunForOom;
         import sparkles.base.logger : info;
 
-        if (const why = enterScope(programArgs, limits.value))
+        bool unresolved;
+        if (const why = enterScope(programArgs, limits.value, unresolved))
+        {
+            // CIC22: no action starts where a late move could leave it outside.
+            if (unresolved)
+                return failRun("memory: " ~ why ~ "; with --memory-max=none the run is not contained", 2);
             info(i"memory: $(why)");
+        }
         else if (const how = adoptScope())
             info(i"memory: $(how)");
         preferRunForOom();

@@ -7,6 +7,8 @@
     dependency "sparkles:unittest-layout" path="../../.."
     dependency "sparkles:d-source" path="../../.."
     dependency "sparkles:test-runner-core" path="../../.."
+    // `run_scope` asks the user manager for its scope over D-Bus.
+    dependency "sparkles:dbus" path="../../.." platform="linux"
     // The driver the oracles run the graph through, and ci's statement of
     // the workspace inputs it plans against.
     dflags "-I=$PACKAGE_DIR/../src" "-i=repository_inputs" "-i=graph_driver" "-i=run_report" "-i=plan_reuse" "-i=run_resources" "-i=run_scope" "-i=test_leg" platform="ldc"

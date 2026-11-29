@@ -18,6 +18,8 @@ dependency "sparkles:base" path="../.."
 dependency "sparkles:code-instrumentation" path="../.."
 dependency "sparkles:core-cli" path="../.."
 dependency "sparkles:event-horizon" path="../.."
+// The transient scope (CIC22) asked of the user manager over its bus, in process.
+dependency "sparkles:dbus" path="../.." platform="linux"
 dependency "sparkles:wired" path="../.."
 // `writeInTreeDeps` selects in-tree dependencies at any depth.
 dependency "sparkles:wired-sdl-select" path="../.."
