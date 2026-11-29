@@ -265,7 +265,7 @@ private RunExpected!void runExamplesForFiles(string[] mdFiles, ExampleAction act
         contractIndices ~= uniqueExamples.length;
         uniqueExamples ~= example;
     }
-    auto uniqueResults = executeExamplesOnGraph(uniqueExamples, repoRoot);
+    auto uniqueResults = executeExamplesOnGraph(uniqueExamples, repoRoot, failFast);
     foreach (index; contractIndices)
     {
         if (!uniqueResults[index].success)
@@ -317,7 +317,7 @@ the store's variants and run in the worktree. The results are in `examples`'
 order; an inline example's output is ANSI-stripped and right-trimmed by line,
 as the pre-commit hooks leave the Markdown.
 */
-private ExecutionResult[] executeExamplesOnGraph(Example[] examples, string repoRoot)
+private ExecutionResult[] executeExamplesOnGraph(Example[] examples, string repoRoot, bool failFast = false)
 {
     import example_graph : ExampleJob, extractedExamplePath, runExamplesOnGraph;
     import std.path : absolutePath;
@@ -331,8 +331,10 @@ private ExecutionResult[] executeExamplesOnGraph(Example[] examples, string repo
                 && detectStandaloneExampleSpec(e.sourcePath).runAlways));
     string why;
     // Weighted units (CIC1): a compile claims two.
+    // Fail-fast stops admitting examples once one fails, as every command's
+    // graph does (task DAG TDC2).
     const outcomes = runExamplesOnGraph(repoRoot, graphStore(), jobs, 2 * exampleJobCount(), exampleTimeout(),
-        false, why);
+        failFast, why);
     // CIC31: an example whose inputs are unchanged reused its last passing run.
     string[] reused;
     foreach (i, ref o; outcomes)

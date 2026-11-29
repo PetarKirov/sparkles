@@ -353,17 +353,6 @@ final class ExamplePlan
                     binary = "$IN(" ~ a.id.text ~ ")/" ~ a.outputs[0].path;
                 }
             auto args = runArguments(binary, j.runArgs);
-            if (j.runAlways)
-            {
-                // `run-always`: a test's kind, which runs on every request.
-                p.graph.actions ~= Action(ActionKind.test, id, variant,
-                    TaskAction(InProcessAction("example:run", args)), null, 1);
-                p.graph.edges ~= TaskEdge(taskId((*link).split(":")).value, id, EdgeCondition.onSuccess,
-                    EdgeReason.packageDependency);
-                runTask[i] = id.text;
-                jobOfTask[id.text] = i;
-                continue;
-            }
             // The run's id names the example by its file and arguments, not
             // its position, so its recorded peak and time follow it (CIC23):
             // sixteen digits, which the identity keeps (a key digest's twelve
@@ -373,6 +362,18 @@ final class ExamplePlan
                 tag ~= "-" ~ text(i); // the same example twice in one run
             taken[tag] = true;
             const run = taskId("example", "run", base, tag).value;
+            if (j.runAlways)
+            {
+                // `run-always`: a test's kind, which runs on every request.
+                const always = taskId("example", "always", base, tag).value;
+                p.graph.actions ~= Action(ActionKind.test, always, variant,
+                    TaskAction(InProcessAction("example:run", args)), null, 1);
+                p.graph.edges ~= TaskEdge(taskId((*link).split(":")).value, always, EdgeCondition.onSuccess,
+                    EdgeReason.packageDependency);
+                runTask[i] = always.text;
+                jobOfTask[always.text] = i;
+                continue;
+            }
             // A generator's kind: keyed, published when it succeeds, and
             // reused while its key holds (CIC31).
             p.graph.actions ~= Action(ActionKind.generate, run, variant,
@@ -622,6 +623,9 @@ private auto runProgram(Ctx)(ref Ctx ctx, const string[] argv, const string[] en
         cfg.process.cwd = cwd;
         cfg.sampleInterval = Duration.zero;
         cfg.oomScoreAdj = 1000; // an example is the OOM killer's first choice (CIC22)
+        // The limit the run admitted it under (task-DAG TDM20), its peak
+        // recorded for the next run's prediction (CIC23).
+        cfg.memoryMax = ctx.memoryLimit;
         void onEvent(in ProcessEvent ev)
         {
             if (ev.kind == ProcessEventKind.line)
@@ -634,6 +638,16 @@ private auto runProgram(Ctx)(ref Ctx ctx, const string[] argv, const string[] en
             return TaskOutcome(Failed(FailureReason.spawnFailed, got.hasError ? 0 : got.value.spawnError.code));
         }
         output = (cast(const(char)[]) got.value.stdout_[]).idup;
+        ctx.memoryPeak = got.value.usage.peakCgroupMemoryBytes;
+        ctx.memoryLimitSet = got.value.memoryLimitSet;
+        ctx.memoryLimitKilled = got.value.memoryLimitKilled;
+        // Killed at its own limit (TDM20): said in its output, which the
+        // commands show, as a timeout is.
+        if (got.value.memoryLimitKilled)
+        {
+            output ~= text("\n(killed at its memory limit of ", ctx.memoryLimit / (1024 * 1024), " MiB)\n");
+            return TaskOutcome(Failed(FailureReason.memoryLimit, got.value.status.code));
+        }
         // How it ended, as the process driver maps it: a leader that exits
         // zero after its time ran out, or once cancelled, did not pass.
         final switch (got.value.end)

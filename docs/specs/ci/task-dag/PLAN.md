@@ -303,7 +303,10 @@ name and its directory's digest (`graph_driver.keptApart.byDirectory`). The mult
 through a sibling renamed over it, and leaves the one with a failing example
 byte for byte; a file changed while its examples ran is not rewritten. The
 examples that read the worktree or the host's configuration, fonts, desktop
-or tools carry `// ci: run-always`.
+or tools carry `// ci: run-always`. An example runs under the memory limit its run admitted
+it under (task-DAG TDM20), its peak recorded for the next prediction
+(CIC23), and `--fail-fast` stops admitting Markdown examples once one fails
+(TDC2).
 
 ## M10: Documentation commands
 
