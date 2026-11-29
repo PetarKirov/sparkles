@@ -441,7 +441,10 @@ endings whose cause the test controls.
 5. Make publication fail: a full file system (a small loop-mounted store), a
    read-only `results/`, and a rename that fails. The action's outcome and the
    run's verdict must equal those of a run whose publication succeeded, and
-   each failure must be reported.
+   each failure must be reported. The full file system's run has no admission
+   gate (ci task-DAG CIC23): its disk falls under its floor while the last
+   action runs, which the gate, whenever it samples it then, answers by
+   cancelling the run (task-DAG TDM19).
 6. Cut power to a virtual machine between a publishing rename and the next
    write, then look the key up after reboot. The entry must be complete or
    absent.

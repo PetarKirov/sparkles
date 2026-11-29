@@ -1124,6 +1124,12 @@ struct RunOptions
     string[] replaceTasks; /// BGS7: tasks whose published result a fresh execution replaces
     Confinement confine;    /// D39's spike
     bool traceCompiles;     /// oracle 3: every compile under `strace`
+    /// Oracle 16: no admission gate over memory and disks (CIC23), whose tests
+    /// are its own. A file system filled by a run's own last action then fails
+    /// its publication rather than the run, which the gate cancels under the
+    /// floor; and two compiles a cancellation needs running at once fit the
+    /// run's cap whatever the host has free, which the gate's headroom follows.
+    bool withoutGate;
     /// BGP2: take the plan kept for this request when nothing it read has
     /// changed, and keep the plan made otherwise (beside the store, in
     /// `cache`). For callers that read only what $(LREF Planned) carries but
@@ -2017,6 +2023,8 @@ GraphRun runGraph(string root, string only, RunOptions o)
             watch = new RunWatch(o.cache, o.cache, o.into, bounding);
             string budget;
             o.reporting.resources = resourcesFor(watch, bounding, actionsAccounted, budget);
+            if (o.withoutGate)
+                o.reporting.resources.gate = null;
             info(i"$(budget)");
             info(i"disk at the start: $(watch.report())");
             foreach (d; watch.disks())
