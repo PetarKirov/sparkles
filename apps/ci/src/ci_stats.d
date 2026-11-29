@@ -14,12 +14,12 @@ All non-trivial data transformation after the JSON→domain boundary must be ran
 module ci_stats;
 
 import std.algorithm.iteration : fold, map, filter;
-import std.algorithm.searching : canFind, minElement, maxElement;
+import std.algorithm.searching : canFind, count, minElement, maxElement, startsWith;
 import std.algorithm.sorting : sort;
-import std.array : array, join;
+import std.array : array, join, replace;
 import std.conv : to, text;
 import std.datetime : SysTime;
-import std.json : parseJSON;
+import std.json : JSONException, JSONValue, parseJSON;
 import std.net.curl : HTTP;
 import std.range : drop, isInputRange, walkLength, take, ElementType;
 import std.range.primitives : empty, front;
@@ -44,7 +44,7 @@ import sparkles.ui.components.table : drawTable, drawTableLines, TableBuilder,
 import sparkles.ui.components.tasklist : TaskReporter;
 import sparkles.ui.components.theme : makeTheme, Theme;
 
-import sparkles.wired : fromJSON, WireName;
+import sparkles.wired : fromJSON, WireName, WireOptional;
 
 // ---------------------------------------------------------------------------
 // Result vocabulary (mirrors the release app pattern for consistency)
@@ -79,6 +79,8 @@ struct Job
     /// under `--steps`: it is the breakdown that says *where* inside a job
     /// the time went, which the job total alone cannot.
     Step[] steps;
+    /// The steps left out of `steps` for want of valid timing (ci task-DAG §5.7).
+    size_t untimedSteps;
 }
 
 /// One step of a job, with the wall-clock it occupied.
@@ -179,11 +181,13 @@ struct GhJob
     Nullable!string conclusion;
     @WireName("started_at") Nullable!string startedAt;
     @WireName("completed_at") Nullable!string completedAt;
-    string[] labels;
+    // Optional: a job without them decodes, and only the views that
+    // read them degrade (ci task-DAG §5.7).
+    @WireOptional() string[] labels;
     @WireName("runner_name") Nullable!string runnerName;
     // Absent on a job that never started; the jobs endpoint returns it inline,
     // so a step breakdown costs no extra request.
-    GhStep[] steps;
+    @WireOptional() GhStep[] steps;
 }
 
 struct GhJobsResponse
@@ -208,6 +212,26 @@ alias FetchJson(T) = Result!T delegate(
     string body = null,
     string[string] extraHeaders = null,
 );
+
+/**
+Whether a fetch error is authoritative (ci task-DAG §5.7): no authority to
+read (a 401, or a 403 that is not a rate limit) or a response that does not
+decode. Anything else — a 5xx, a rate limit, a dropped connection — is a
+page that could not be had this time.
+*/
+bool authoritativeFailure(string error) @safe pure nothrow
+    => error.canFind("HTTP 401") || (error.canFind("HTTP 403") && !error.canFind("rate limit"))
+    || error.startsWith("JSON decode error");
+
+@("ci_stats.authoritativeFailure")
+@safe pure nothrow unittest
+{
+    assert(authoritativeFailure("GitHub API HTTP 401: Bad credentials"));
+    assert(authoritativeFailure("GitHub API HTTP 403: Resource not accessible"));
+    assert(!authoritativeFailure("GitHub API HTTP 403: x (rate limit resets at 2026-11-30T00:00:00Z)"));
+    assert(authoritativeFailure("JSON decode error: jobs"));
+    assert(!authoritativeFailure("GitHub API HTTP 502: bad gateway"));
+}
 
 /// Truncate `s` to at most `maxBytes` bytes without splitting a UTF-8 code
 /// point (backs off the cut while it lands on a `0x80–0xBF` continuation byte),
@@ -267,24 +291,40 @@ Result!T fetchAndDeserializeJson(T)(
         string responseText = cast(string) buf;
         if (status < 200 || status >= 300)
         {
+            // The token never reaches a message, even one a response echoes,
+            // and is removed before the message is cut short.
+            if (auto auth = "Authorization" in extraHeaders)
+                if ((*auth).startsWith("Bearer ") && (*auth).length > "Bearer ".length)
+                    responseText = responseText.replace((*auth)["Bearer ".length .. $], "<token>");
             string msg = "GitHub API HTTP " ~ status.to!string ~ ": "
                 ~ truncateUtf8(responseText.strip, 200);
             // Rate-limit responses carry a reset epoch (SPEC §4) — surface it.
-            if (status == 403 || status == 429)
+            // A 429, or a 403 with no requests left, is a rate limit: a page that
+            // waits, not a refusal (GitHub's rate-limit rules).
+            const remaining = http.responseHeaders.get("x-ratelimit-remaining", "");
+            if (status == 429 || (status == 403 && remaining == "0"))
+            {
+                string when;
                 if (auto reset = "x-ratelimit-reset" in http.responseHeaders)
-                {
                     try
-                        msg ~= " (rate limit resets at "
-                            ~ SysTime.fromUnixTime((*reset).to!long).toUTC.toISOExtString ~ ")";
-                    catch (Exception) { /* leave message as-is on a malformed header */ }
-                }
+                        when = " resets at " ~ SysTime.fromUnixTime((*reset).to!long).toUTC.toISOExtString;
+                    catch (Exception) { /* no time on a malformed header */ }
+                msg ~= " (rate limit" ~ when ~ ")";
+            }
             return failure!T(msg);
         }
 
-        auto dom = parseJSON(responseText);
+        // A response that is not JSON, or not the expected JSON, is a decode
+        // error, whatever the transport said. Its values are not quoted: an
+        // authenticated response may echo a credential.
+        JSONValue dom;
+        try
+            dom = parseJSON(responseText);
+        catch (JSONException e)
+            return failure!T("JSON decode error: the response is not JSON");
         auto decoded = fromJSON!T(dom);
         if (decoded.hasError)
-            return failure!T("JSON decode error: " ~ decoded.error.toString);
+            return failure!T("JSON decode error: " ~ T.stringof ~ " does not decode from the response");
 
         return success(decoded.value);
     }
@@ -694,6 +734,12 @@ struct CiStatsOptions
     bool showSteps;
     /// How many job names to expand under `--steps`.
     int stepJobs = 3;
+    /// Show progress in a live region; without, nothing is drawn.
+    bool live = true;
+    /// Print the report; without, it is only returned.
+    bool render = true;
+    /// Print the report as JSON (`--json`) rather than tables.
+    bool json;
 }
 
 /// The wall-clock between two ISO-8601 instants, or `Duration.zero` when
@@ -741,16 +787,87 @@ SysTime parseSplitInstant(string s) @safe
     assert(rows[1].label == "gone" && rows[1].candidate.count == 0);
 }
 
-Step[] toSteps(in GhStep[] steps) @safe nothrow
+/**
+The steps of a job that carry both timestamps; `untimed` counts those that
+do not, which have no duration to report (ci task-DAG §5.7: missing timing
+never becomes a zero-duration observation).
+*/
+Step[] toSteps(in GhStep[] steps, ref size_t untimed) @safe
 {
     Step[] result;
     foreach (s; steps)
+    {
+        // Both timestamps, and both parse: else no duration is known.
+        bool timed = !s.startedAt.isNull && !s.completedAt.isNull;
+        if (timed)
+            try
+            {
+                cast(void) SysTime.fromISOExtString(s.startedAt.get);
+                cast(void) SysTime.fromISOExtString(s.completedAt.get);
+            }
+            catch (Exception)
+                timed = false;
+        if (!timed)
+        {
+            ++untimed;
+            continue;
+        }
         result ~= Step(
             name: s.name,
             duration: spanOf(s.startedAt, s.completedAt),
             conclusion: s.conclusion.isNull ? "" : s.conclusion.get,
         );
+    }
     return result;
+}
+
+/// What a report is missing (ci task-DAG §5.7): its kind, as the JSON
+/// `degradations[]` names it, what it says, and the runs it omits.
+struct Degradation
+{
+    string kind;   /// `partialPopulation`, `partialComparison`, `missingStepTiming`, `missingRunnerLabels`
+    string detail; ///
+    long[] runs;   /// the omitted run ids, for `partialPopulation`
+}
+
+/**
+Where a stats run's progress goes: a task list in a live region, or
+nowhere. `lines` keeps each line it was given, so a caller can check what
+was shown (no token, ci task-DAG M11).
+*/
+private struct Progress
+{
+    TaskReporter* tasks;
+    string[] lines;
+
+    size_t add(string label)
+    {
+        lines ~= label;
+        return tasks is null ? 0 : tasks.add(label);
+    }
+
+    void start(size_t id) { if (tasks !is null) tasks.start(id); }
+
+    void note(size_t id, string line)
+    {
+        lines ~= line;
+        if (tasks !is null)
+            tasks.output(id, line);
+    }
+
+    void succeed(size_t id, string detail)
+    {
+        lines ~= detail;
+        if (tasks !is null)
+            tasks.succeed(id, detail);
+    }
+
+    void fail(size_t id, string detail)
+    {
+        lines ~= detail;
+        if (tasks !is null)
+            tasks.fail(id, detail);
+    }
 }
 
 /// High-level entry: templated so callers (or tests) can inject a fetcher
@@ -763,7 +880,7 @@ Result!Report runCiStats(alias fetchJson)(in CiStatsOptions opts)
     if (opts.repo.length == 0)
         return failure!Report("repo is required (owner/repo)");
 
-    // Primary validation is in app.d's validateCliMode (pre-network); this guards
+    // `StatsCommand.run` validates the options before any request; this guards
     // the templated entry that tests/other callers invoke directly. A non-positive
     // limit would otherwise promote to a huge size_t in the loop/slice below.
     if (opts.limit <= 0)
@@ -771,15 +888,26 @@ Result!Report runCiStats(alias fetchJson)(in CiStatsOptions opts)
 
     string authHeader = opts.token.length ? "Bearer " ~ opts.token : null;
 
-    auto region = stdoutLiveRegion();
-    scope (exit) region.finish();
+    // The token is a header only: no URL, progress line or error holds it.
+    string scrubbed(string s) => opts.token.length ? s.replace(opts.token, "<token>") : s;
 
     const theme = makeTheme(detectTermCaps());
-    auto tasks = TaskReporter(&region, theme);
+    Progress progress;
+    typeof(stdoutLiveRegion()) region;
+    TaskReporter reporter;
+    if (opts.live)
+    {
+        region = stdoutLiveRegion();
+        reporter = TaskReporter(&region, theme);
+        progress.tasks = &reporter;
+    }
+    scope (exit)
+        if (opts.live)
+            region.finish();
 
     // 1. Fetch runs (paginated)
-    const runsId = tasks.add("fetch workflow runs");
-    tasks.start(runsId);
+    const runsId = progress.add("fetch workflow runs");
+    progress.start(runsId);
 
     GhWorkflowRun[] runs;
     bool[long] seenRuns;  // dedup by run.id: created-desc pages shift when runs start mid-fetch
@@ -808,11 +936,13 @@ Result!Report runCiStats(alias fetchJson)(in CiStatsOptions opts)
         if (wantRef.length)
             url ~= "&branch=" ~ encodeComponent(wantRef);
 
+        // §5.7: no run list, or no authority to read it, is a failure.
         auto r = fetchJson!GhRunsResponse(url, "GET", null, makeAuthHeaders(authHeader));
         if (r.hasError)
         {
-            tasks.fail(runsId, r.error);
-            return failure!Report(r.error);
+            const why = scrubbed(r.error);
+            progress.fail(runsId, why);
+            return failure!Report(why);
         }
 
         auto rawPage = r.value.workflowRuns;
@@ -837,7 +967,7 @@ Result!Report runCiStats(alias fetchJson)(in CiStatsOptions opts)
                 break;
         }
 
-        tasks.output(runsId).writeStyled(i"$(runs.length) runs so far");
+        progress.note(runsId, text(runs.length, " runs so far"));
 
         // Break on the RAW page length — a short *filtered* page is not the last page.
         if (rawPage.length < perPage)
@@ -846,17 +976,28 @@ Result!Report runCiStats(alias fetchJson)(in CiStatsOptions opts)
     }
     }
 
-    tasks.succeed(runsId, text(runs.length, " runs"));
+    progress.succeed(runsId, text(runs.length, " runs"));
 
+    Report report;
+    report.repo = opts.repo;
     if (runs.length == 0)
-        return success(Report.init);
+    {
+        // §5.7: a requested comparison with no run has no side to compare.
+        if (opts.splitAt.length || opts.baselineBranch.length)
+            return failure!Report("no workflow run matched, so neither side of the comparison has an observation");
+        report.progress = progress.lines;
+        if (opts.render)
+            renderOutcome(report, opts.json, theme);
+        return success(report);
+    }
 
     // 2. For each run, fetch jobs (with progress)
-    const jobsId = tasks.add("fetch jobs for runs");
-    tasks.start(jobsId);
+    const jobsId = progress.add("fetch jobs for runs");
+    progress.start(jobsId);
 
     Job[] allJobs;
-    size_t failedRuns;  // runs whose jobs could not be fetched — stats would be incomplete
+    long[] omitted;     // runs whose jobs could not be fetched: the population is partial
+    string lastJobsError;
     foreach (i, run; runs)
     {
         // The run's display name (workflow_name, else the run name) — used for every job.
@@ -877,6 +1018,16 @@ Result!Report runCiStats(alias fetchJson)(in CiStatsOptions opts)
             auto jr = fetchJson!GhJobsResponse(jobsUrl, "GET", null, makeAuthHeaders(authHeader));
             if (jr.hasError)
             {
+                lastJobsError = scrubbed(jr.error);
+                // §5.7: no authority to read the jobs, or a response that
+                // does not decode, fails the report; anything else omits
+                // the run.
+                if (authoritativeFailure(lastJobsError))
+                {
+                    const why = text("the jobs of run ", run.id, ": ", lastJobsError);
+                    progress.fail(jobsId, why);
+                    return failure!Report(why);
+                }
                 runFailed = true;
                 break;
             }
@@ -889,13 +1040,16 @@ Result!Report runCiStats(alias fetchJson)(in CiStatsOptions opts)
 
         if (runFailed)
         {
-            ++failedRuns;
-            tasks.output(jobsId).writeStyled(i"warning: failed jobs for run $(run.id)");
+            // A run is counted whole or not at all: its jobs' earlier pages
+            // are dropped with it.
+            omitted ~= run.id;
+            progress.note(jobsId, text("warning: the jobs of run ", run.id, " could not be fetched: ", lastJobsError));
             continue;
         }
 
         foreach (ghJob; runJobs)
         {
+            size_t untimed;
             const dur = spanOf(ghJob.startedAt, ghJob.completedAt);
             SysTime started;
             if (!ghJob.startedAt.isNull)
@@ -905,7 +1059,6 @@ Result!Report runCiStats(alias fetchJson)(in CiStatsOptions opts)
 
             string rname = ghJob.runnerName.isNull ? "" : ghJob.runnerName.get;
             string concl = ghJob.conclusion.isNull ? "" : ghJob.conclusion.get;
-
             allJobs ~= Job(
                 name: ghJob.name,
                 workflow: wf,
@@ -915,37 +1068,29 @@ Result!Report runCiStats(alias fetchJson)(in CiStatsOptions opts)
                 conclusion: concl,
                 branch: run.headBranch.isNull ? "" : run.headBranch.get,
                 startedAt: started,
-                steps: opts.showSteps ? toSteps(ghJob.steps) : null,
+                steps: opts.showSteps ? toSteps(ghJob.steps, untimed) : null,
+                untimedSteps: untimed,
             );
         }
 
-        tasks.output(jobsId).writeStyled(i"$(i + 1) / $(runs.length) runs");
-
-        // Live summary of current aggregates (range pipeline)
-        auto currentPositive = jobsWithDuration(allJobs);
-        auto currentBy = aggregateByRunner(currentPositive);
-        {
-            auto w = tasks.output(jobsId);
-            w.put("runners: ");
-            bool first = true;
-            foreach (r; currentBy)
-            {
-                if (!first) w.put(", ");
-                first = false;
-                w.put(r.runnerType);
-                w.put(":");
-                writeInteger(w, r.stats.count);
-            }
-            if (first) w.put("-");
-        }
+        progress.note(jobsId, text(i + 1, " / ", runs.length, " runs"));
     }
 
-    // Graduate a persistent summary via succeed's detail (the ephemeral tail is
-    // cleared on completion). Surface any incomplete-data warning on a follow-up line.
+    // §5.7: with no complete run left there is no authoritative population.
+    if (omitted.length == runs.length)
+    {
+        const why = text("the jobs of none of the ", runs.length, " runs could be fetched: ", lastJobsError);
+        progress.fail(jobsId, why);
+        return failure!Report(why);
+    }
+    if (omitted.length)
+        report.degradations ~= Degradation("partialPopulation", text(omitted.length, " of ", runs.length,
+            " runs omitted, their jobs could not be fetched: ", omitted.map!(id => id.to!string).join(", ")), omitted);
+
     string jobsDetail = text(jobsWithDuration(allJobs).walkLength, " jobs with duration");
-    if (failedRuns > 0)
-        jobsDetail ~= text("\n⚠ ", failedRuns, " run(s) failed to fetch — stats may be incomplete");
-    tasks.succeed(jobsId, jobsDetail);
+    if (omitted.length)
+        jobsDetail ~= text("; ", omitted.length, " run(s) omitted, totals partial");
+    progress.succeed(jobsId, jobsDetail);
 
     // 3. Pure pipeline processing.
     // No workflow re-filter here: runs were already filtered on name/path at fetch
@@ -955,23 +1100,22 @@ Result!Report runCiStats(alias fetchJson)(in CiStatsOptions opts)
     if (opts.conclusionFilter.length)
         filtered = filtered.filter!(j => j.conclusion == opts.conclusionFilter).array;
 
-    auto overall = computeStats(filtered);
-    auto byRunner = aggregateByRunner(filtered);
-    auto slowJobs = topSlowJobs(filtered, 5);
+    report.overall = computeStats(filtered);
+    report.byRunner = aggregateByRunner(filtered);
+    report.slowJobs = topSlowJobs(filtered, 5);
+    report.byJob = aggregateByJobName(filtered);
+    // Each view's missing metadata, over the jobs it counts.
+    if (const unlabelled = filtered.count!(j => !j.labels.length))
+        report.degradations ~= Degradation("missingRunnerLabels",
+            text(unlabelled, " jobs carry no runner labels; the runner view counts them as (unknown)"));
 
-    // 4. Render with live-style final output (for now static tables; live during fetch above)
-    renderReport(overall, byRunner, slowJobs, theme);
-
-    // 5. Regression views. `--baseline` splits the same window into two
+    // 4. Regression views. `--baseline` splits the same window into two
     // populations and compares them per job name; without it, the per-job
     // table is still the first thing to look at, since the overall total
     // hides which named job moved.
-    auto byJob = aggregateByJobName(filtered);
-    Comparison[] comparison;
 
     // Which axis splits the population in two — time, branch, or neither.
     bool delegate(in Job) @safe isCandidate;
-    string baseLabel, candLabel;
 
     if (opts.splitAt.length)
     {
@@ -982,51 +1126,393 @@ Result!Report runCiStats(alias fetchJson)(in CiStatsOptions opts)
             return failure!Report("--split: " ~ e.msg);
 
         isCandidate = (in Job j) => j.startedAt >= pivot;
-        baseLabel = "before " ~ opts.splitAt;
-        candLabel = "since " ~ opts.splitAt;
+        report.baseLabel = "before " ~ opts.splitAt;
+        report.candidateLabel = "since " ~ opts.splitAt;
     }
     else if (opts.baselineBranch.length)
     {
         isCandidate = (in Job j) => j.branch == opts.branchFilter;
-        baseLabel = opts.baselineBranch;
-        candLabel = opts.branchFilter;
+        report.baseLabel = opts.baselineBranch;
+        report.candidateLabel = opts.branchFilter;
     }
 
-    if (isCandidate is null)
-        renderByLabel(byJob, "By Job Name");
-    else
+    size_t untimedSteps;
+    if (isCandidate !is null)
     {
         auto baseJobs = filtered.filter!(j => !isCandidate(j)).array;
         auto candJobs = filtered.filter!(j => isCandidate(j)).array;
-        comparison = compareByLabel(aggregateByJobName(baseJobs), aggregateByJobName(candJobs));
-        renderComparison(comparison, baseLabel, candLabel);
+        // §5.7: a requested side with no complete observation fails; one
+        // short of runs the population omits is partial, and says so.
+        foreach (side; [tuple(report.baseLabel, baseJobs.length), tuple(report.candidateLabel, candJobs.length)])
+            if (side[1] == 0)
+                return failure!Report(text("the comparison side `", side[0], "` has no complete observation",
+                    omitted.length ? text(" (", omitted.length, " runs omitted)") : ""));
+        if (omitted.length)
+            report.degradations ~= Degradation("partialComparison",
+                "both sides are compared over the complete runs only");
+        report.comparison = compareByLabel(aggregateByJobName(baseJobs), aggregateByJobName(candJobs));
     }
 
     if (opts.showSteps)
-        foreach (agg; byJob.take(opts.stepJobs))
+        foreach (agg; report.byJob.take(opts.stepJobs))
         {
             auto jobsOfName = filtered.filter!(j => j.name == agg.label).array;
+            foreach (ref j; jobsOfName)
+                untimedSteps += j.untimedSteps;
             if (isCandidate is null)
-                renderByLabel(aggregateByStep(jobsOfName), "Steps of " ~ agg.label);
+                report.steps ~= StepView(agg.label, aggregateByStep(jobsOfName), null);
             else
-                renderComparison(
-                    compareByLabel(
-                        aggregateByStep(jobsOfName.filter!(j => !isCandidate(j))),
-                        aggregateByStep(jobsOfName.filter!(j => isCandidate(j))),
-                    ),
-                    baseLabel,
-                    candLabel ~ " — " ~ agg.label,
-                );
+                report.steps ~= StepView(agg.label, null, compareByLabel(
+                    aggregateByStep(jobsOfName.filter!(j => !isCandidate(j))),
+                    aggregateByStep(jobsOfName.filter!(j => isCandidate(j)))));
         }
 
-    return success(Report(overall, byRunner, slowJobs, byJob, comparison));
+    if (untimedSteps)
+        report.degradations ~= Degradation("missingStepTiming",
+            text(untimedSteps, " steps carry no valid timing and are left out of the step views"));
+    report.progress = progress.lines;
+    if (opts.render)
+        renderOutcome(report, opts.json, theme);
+    return success(report);
 }
 
+/// One job name's steps: aggregated, or compared across the split.
+struct StepView
+{
+    string job;                ///
+    NamedAggregate[] steps;    /// without a comparison
+    Comparison[] comparison;   /// with one
+}
+
+/// What `ci stats` found.
 struct Report
 {
-    JobStats overall;
-    RunnerAggregate[] byRunner;
-    Job[] slowJobs;
-    NamedAggregate[] byJob;
-    Comparison[] comparison;
+    string repo;              ///
+    JobStats overall;         ///
+    RunnerAggregate[] byRunner; ///
+    Job[] slowJobs;           ///
+    NamedAggregate[] byJob;   ///
+    Comparison[] comparison;  ///
+    string baseLabel, candidateLabel; /// the comparison's sides, when one was asked for
+    StepView[] steps;         ///
+    Degradation[] degradations; /// §5.7: empty only for a complete report
+    string[] progress;         /// the progress lines the run showed, live or not
+
+    /// Whether any total counts a partial population.
+    bool partial() const scope @safe pure nothrow
+        => degradations.canFind!(d => d.kind == "partialPopulation");
+}
+
+/// The report as `--json` prints it (ci task-DAG §5.7): its totals, its
+/// views, and `degradations[]`, never absent and empty only when complete.
+string reportJson(const Report r) @safe
+{
+    import std.json : JSONValue;
+
+    static JSONValue statsJson(in JobStats s)
+        => JSONValue(["count": JSONValue(s.count), "totalMs": JSONValue(s.total.total!"msecs"),
+            "minMs": JSONValue(s.min.total!"msecs"), "maxMs": JSONValue(s.max.total!"msecs"),
+            "meanMs": JSONValue(s.mean.total!"msecs"), "medianMs": JSONValue(s.median.total!"msecs"),
+            "p95Ms": JSONValue(s.p95.total!"msecs")]);
+    JSONValue[] runners, jobs, slow, comparison, degradations, steps;
+    foreach (ref a; r.byRunner)
+        runners ~= JSONValue(["runner": JSONValue(a.runnerType), "stats": statsJson(a.stats)]);
+    foreach (ref a; r.byJob)
+        jobs ~= JSONValue(["job": JSONValue(a.label), "stats": statsJson(a.stats)]);
+    foreach (ref j; r.slowJobs)
+        slow ~= JSONValue(["job": JSONValue(j.name), "workflow": JSONValue(j.workflow),
+            "durationMs": JSONValue(j.duration.total!"msecs"), "runner": JSONValue(j.runnerName)]);
+    foreach (ref c; r.comparison)
+        comparison ~= JSONValue(["job": JSONValue(c.label), "baseline": statsJson(c.baseline),
+            "candidate": statsJson(c.candidate)]);
+    foreach (ref v; r.steps)
+    {
+        JSONValue[] of;
+        foreach (ref a; v.steps)
+            of ~= JSONValue(["step": JSONValue(a.label), "stats": statsJson(a.stats)]);
+        foreach (ref c; v.comparison)
+            of ~= JSONValue(["step": JSONValue(c.label), "baseline": statsJson(c.baseline),
+                "candidate": statsJson(c.candidate)]);
+        steps ~= JSONValue(["job": JSONValue(v.job), "steps": JSONValue(of)]);
+    }
+    foreach (ref d; r.degradations)
+    {
+        JSONValue[] runs;
+        foreach (id; d.runs)
+            runs ~= JSONValue(id);
+        degradations ~= JSONValue(["kind": JSONValue(d.kind), "detail": JSONValue(d.detail),
+            "runs": JSONValue(runs)]);
+    }
+    JSONValue root = ["repo": JSONValue(r.repo), "partial": JSONValue(r.partial), "overall": statsJson(r.overall),
+        "byRunner": JSONValue(runners), "byJob": JSONValue(jobs), "slowJobs": JSONValue(slow),
+        "comparison": JSONValue(comparison), "steps": JSONValue(steps), "degradations": JSONValue(degradations)];
+    if (r.baseLabel.length)
+    {
+        root["baseline"] = r.baseLabel;
+        root["candidate"] = r.candidateLabel;
+    }
+    return root.toString;
+}
+
+/// Prints `r`: the JSON, or the tables after any degradation's warning.
+private void renderOutcome(ref Report r, bool json, in Theme theme)
+{
+    import sparkles.base.logger : warning;
+
+    if (json)
+    {
+        writeln(reportJson(r));
+        return;
+    }
+    // §5.7: a degraded report never looks like a complete one.
+    foreach (ref d; r.degradations)
+        warning(i"$(d.kind): $(d.detail)");
+    renderReport(r.overall, r.byRunner, r.slowJobs, theme);
+    if (r.comparison.length || r.baseLabel.length)
+        renderComparison(r.comparison, r.baseLabel, r.candidateLabel);
+    else
+        renderByLabel(r.byJob, "By Job Name");
+    foreach (ref v; r.steps)
+        if (v.comparison.length)
+            renderComparison(v.comparison, r.baseLabel, r.candidateLabel ~ " — " ~ v.job);
+        else
+            renderByLabel(v.steps, "Steps of " ~ v.job);
+    if (r.partial)
+        warning(i"the totals above count a partial population");
+}
+
+// ---------------------------------------------------------------------------
+// M11's fixtures (ci task-DAG §5.7): canned GitHub responses, keyed by URL.
+// ---------------------------------------------------------------------------
+
+version (unittest)
+{
+    // The response each URL gets: a JSON body, or `!<error>` for a failed request.
+    private string[string] canned; // thread-local: each test its own
+    // The authorization each request carried.
+    private string[] authSeen;
+
+    private Result!T cannedFetch(T)(string url, string method = "GET", string body = null,
+        string[string] headers = null)
+    {
+        if (auto auth = "Authorization" in headers)
+            authSeen ~= *auth;
+        auto response = url in canned;
+        if (response is null)
+            return failure!T("GitHub API HTTP 404: no fixture for " ~ url);
+        if ((*response).length && (*response)[0] == '!')
+            return failure!T((*response)[1 .. $]);
+        auto decoded = fromJSON!T(parseJSON(*response));
+        if (decoded.hasError)
+            return failure!T("JSON decode error: " ~ decoded.error.toString);
+        return success(decoded.value);
+    }
+
+    private enum fixtureRepo = "o/r";
+    private enum fixtureToken = "ghp_fixtureSecretToken";
+    private string runsUrl(int page = 1)
+        => text("https://api.github.com/repos/", fixtureRepo, "/actions/runs?per_page=100&page=", page);
+    private string jobsUrl(long run, int page = 1)
+        => text("https://api.github.com/repos/", fixtureRepo, "/actions/runs/", run, "/jobs?per_page=100&page=", page);
+    private string runJson(long id, string branch)
+        => text(`{"id": `, id, `, "name": "ci", "path": ".github/workflows/ci.yml", "workflow_name": "ci", `
+            ~ `"head_branch": "`, branch, `"}`);
+    // One job of `seconds`, started at `minute` past midnight on 2026-11-01,
+    // with labels and a timed and an untimed step unless told otherwise.
+    private string jobJson(string name, int minute, int seconds, string labels = `["ubuntu-latest"]`)
+        => text(`{"id": 1, "name": "`, name, `", "conclusion": "success", `
+            ~ `"started_at": "2026-11-01T00:`, minute < 10 ? "0" : "", minute, `:00Z", `
+            ~ `"completed_at": "2026-11-01T00:`, minute < 10 ? "0" : "", minute, `:`, seconds < 10 ? "0" : "", seconds,
+            `Z", "labels": `, labels, `, "runner_name": "r", "steps": [`
+            ~ `{"name": "build", "conclusion": "success", "started_at": "2026-11-01T00:00:00Z", `
+            ~ `"completed_at": "2026-11-01T00:00:05Z"}, {"name": "skipped", "conclusion": "skipped"}]}`);
+    private void fixture(string[string] responses)
+    {
+        canned = null;
+        foreach (k, v; responses)
+            canned[k] = v;
+        authSeen = null;
+    }
+    private CiStatsOptions fixtureOptions()
+    {
+        auto o = CiStatsOptions(fixtureRepo, fixtureToken, 5);
+        o.live = false;
+        o.render = false;
+        return o;
+    }
+    // No line the run showed, nor its outcome, holds the token; every
+    // request carried it as its header.
+    private void assertTokenOnlyInHeaders(in Result!Report r)
+    {
+        import std.algorithm.searching : all;
+
+        if (r.hasError)
+            assert(!r.error.canFind(fixtureToken), r.error);
+        else
+        {
+            foreach (l; r.value.progress)
+                assert(!l.canFind(fixtureToken), l);
+            assert(!reportJson(r.value).canFind(fixtureToken));
+        }
+        assert(authSeen.length && authSeen.all!(a => a == "Bearer " ~ fixtureToken));
+    }
+}
+
+@("ci_stats.fixtures.complete")
+@system unittest
+{
+    fixture([runsUrl(): `{"total_count": 2, "workflow_runs": [` ~ runJson(1, "main") ~ `, ` ~ runJson(2, "main") ~ `]}`,
+        jobsUrl(1): `{"total_count": 1, "jobs": [` ~ jobJson("test", 1, 30) ~ `]}`,
+        jobsUrl(2): `{"total_count": 1, "jobs": [` ~ jobJson("test", 2, 50) ~ `]}`]);
+    const r = runCiStats!cannedFetch(fixtureOptions());
+    assert(r.hasValue, r.error);
+    assert(r.value.overall.count == 2 && !r.value.degradations.length && !r.value.partial);
+    assert(reportJson(r.value).canFind(`"degradations":[]`), reportJson(r.value));
+    assertTokenOnlyInHeaders(r);
+}
+
+@("ci_stats.fixtures.partial")
+@system unittest
+{
+    fixture([runsUrl(): `{"total_count": 3, "workflow_runs": [` ~ runJson(1, "main") ~ `, ` ~ runJson(2, "main")
+            ~ `, ` ~ runJson(3, "main") ~ `]}`,
+        jobsUrl(1): `{"total_count": 1, "jobs": [` ~ jobJson("test", 1, 30) ~ `]}`,
+        jobsUrl(2): "!GitHub API HTTP 502: bad gateway for " ~ fixtureToken,
+        jobsUrl(3): `{"total_count": 1, "jobs": [` ~ jobJson("test", 3, 40) ~ `]}`]);
+    const r = runCiStats!cannedFetch(fixtureOptions());
+    assert(r.hasValue, "one failed jobs page after complete runs remain is degraded, not failed: " ~ r.error);
+    assert(r.value.partial && r.value.overall.count == 2, "only the complete population is counted");
+    assert(r.value.degradations.length == 1 && r.value.degradations[0].kind == "partialPopulation"
+        && r.value.degradations[0].runs == [2], text(r.value.degradations));
+    const json = reportJson(r.value);
+    assert(json.canFind(`"partial":true`) && json.canFind(`"kind":"partialPopulation"`), json);
+    assertTokenOnlyInHeaders(r);
+
+    // With no complete run there is no authoritative population.
+    fixture([runsUrl(): `{"total_count": 1, "workflow_runs": [` ~ runJson(1, "main") ~ `]}`,
+        jobsUrl(1): "!GitHub API HTTP 502: bad gateway"]);
+    assert(runCiStats!cannedFetch(fixtureOptions()).hasError);
+}
+
+@("ci_stats.fixtures.emptyComparison")
+@system unittest
+{
+    fixture([runsUrl(): `{"total_count": 2, "workflow_runs": [` ~ runJson(1, "main") ~ `, ` ~ runJson(2, "main") ~ `]}`,
+        jobsUrl(1): `{"total_count": 1, "jobs": [` ~ jobJson("test", 1, 30) ~ `]}`,
+        jobsUrl(2): `{"total_count": 1, "jobs": [` ~ jobJson("test", 2, 50) ~ `]}`]);
+    auto o = fixtureOptions();
+    // Every job started before the split: the candidate side is empty.
+    o.splitAt = "2026-11-02";
+    const empty = runCiStats!cannedFetch(o);
+    assert(empty.hasError && empty.error.canFind("no complete observation"), empty.hasError ? empty.error : "passed");
+    // Split between them: both sides observed, and compared.
+    o.splitAt = "2026-11-01T00:02:00Z";
+    const both = runCiStats!cannedFetch(o);
+    assert(both.hasValue && both.value.comparison.length == 1 && !both.value.degradations.length, both.error);
+}
+
+@("ci_stats.fixtures.authenticationFailure")
+@system unittest
+{
+    fixture([runsUrl(): "!GitHub API HTTP 401: Bad credentials"]);
+    const r = runCiStats!cannedFetch(fixtureOptions());
+    assert(r.hasError && r.error.canFind("401"), "no authority to read the run list fails the report");
+    assertTokenOnlyInHeaders(r);
+}
+
+@("ci_stats.fixtures.optionalMetadata")
+@system unittest
+{
+    fixture([runsUrl(): `{"total_count": 1, "workflow_runs": [` ~ runJson(1, "main") ~ `]}`,
+        jobsUrl(1): `{"total_count": 2, "jobs": [` ~ jobJson("test", 1, 30, "[]") ~ `, `
+            ~ jobJson("lint", 2, 10) ~ `]}`]);
+    auto o = fixtureOptions();
+    o.showSteps = true;
+    const r = runCiStats!cannedFetch(o);
+    assert(r.hasValue, r.error);
+    // Missing labels and step timing degrade only their views.
+    assert(!r.value.partial && r.value.overall.count == 2);
+    string[] kinds;
+    foreach (ref d; r.value.degradations)
+        kinds ~= d.kind;
+    assert(kinds == ["missingRunnerLabels", "missingStepTiming"], text(kinds));
+    // An untimed step is no zero-duration observation.
+    foreach (ref v; r.value.steps)
+        foreach (ref s; v.steps)
+            assert(s.label != "skipped" && s.stats.min > Duration.zero, s.label);
+}
+
+@("ci_stats.fixtures.authoritativeJobsFailures")
+@system unittest
+{
+    // A 401 or an undecodable response on a run's jobs fails the report,
+    // whatever other runs gave.
+    foreach (bad; ["!GitHub API HTTP 401: Bad credentials", `{"total_count": "many", "jobs": 7}`])
+    {
+        fixture([runsUrl(): `{"total_count": 2, "workflow_runs": [` ~ runJson(1, "main") ~ `, ` ~ runJson(2, "main") ~ `]}`,
+            jobsUrl(1): `{"total_count": 1, "jobs": [` ~ jobJson("test", 1, 30) ~ `]}`,
+            jobsUrl(2): bad]);
+        assert(runCiStats!cannedFetch(fixtureOptions()).hasError, bad);
+    }
+}
+
+@("ci_stats.fixtures.laterJobsPageFails")
+@system unittest
+{
+    import std.array : join;
+    import std.range : repeat;
+
+    // The first page of run 2's jobs is full, so a second is asked for, and
+    // fails: run 2 is omitted whole, its first page with it.
+    const full = `{"total_count": 101, "jobs": [` ~ jobJson("matrix", 2, 20).repeat(100).join(", ") ~ `]}`;
+    fixture([runsUrl(): `{"total_count": 2, "workflow_runs": [` ~ runJson(1, "main") ~ `, ` ~ runJson(2, "main") ~ `]}`,
+        jobsUrl(1): `{"total_count": 1, "jobs": [` ~ jobJson("test", 1, 30) ~ `]}`,
+        jobsUrl(2): full, jobsUrl(2, 2): "!GitHub API HTTP 502: bad gateway"]);
+    const r = runCiStats!cannedFetch(fixtureOptions());
+    assert(r.hasValue && r.value.partial && r.value.overall.count == 1, r.hasError ? r.error : text(r.value.overall));
+    assert(r.value.degradations[0].runs == [2] && r.value.degradations[0].detail.canFind(": 2"));
+}
+
+@("ci_stats.fixtures.emptyWindowComparison")
+@system unittest
+{
+    fixture([runsUrl(): `{"total_count": 0, "workflow_runs": []}`]);
+    auto o = fixtureOptions();
+    assert(!runCiStats!cannedFetch(o).hasError, "an empty window without a comparison is an empty report");
+    o.splitAt = "2026-11-01";
+    assert(runCiStats!cannedFetch(o).hasError, "a comparison over no run has no side");
+}
+
+@("ci_stats.fixtures.metadataOverTheCountedJobs")
+@system unittest
+{
+    // An unlabelled job the conclusion filter leaves out degrades nothing;
+    // `--json` carries the step views.
+    fixture([runsUrl(): `{"total_count": 1, "workflow_runs": [` ~ runJson(1, "main") ~ `]}`,
+        jobsUrl(1): `{"total_count": 2, "jobs": [` ~ jobJson("lint", 2, 10)
+            ~ `, {"id": 2, "name": "cancelled", "conclusion": "cancelled", "started_at": "2026-11-01T00:03:00Z", `
+            ~ `"completed_at": "2026-11-01T00:03:09Z", "labels": [], "steps": []}]}`]);
+    auto o = fixtureOptions();
+    o.conclusionFilter = "success";
+    o.showSteps = true;
+    const r = runCiStats!cannedFetch(o);
+    assert(r.hasValue, r.error);
+    foreach (ref d; r.value.degradations)
+        assert(d.kind != "missingRunnerLabels", d.detail);
+    const json = reportJson(r.value);
+    assert(json.canFind(`"steps":[{`) && json.canFind(`"step":"build"`), json);
+}
+
+@("ci_stats.fixtures.absentMetadata")
+@system unittest
+{
+    // A job with no `labels` or `steps` at all decodes; only the views that
+    // read them degrade.
+    fixture([runsUrl(): `{"total_count": 1, "workflow_runs": [` ~ runJson(1, "main") ~ `]}`,
+        jobsUrl(1): `{"total_count": 1, "jobs": [{"id": 1, "name": "bare", "conclusion": "success", `
+            ~ `"started_at": "2026-11-01T00:01:00Z", "completed_at": "2026-11-01T00:01:30Z"}]}`]);
+    const r = runCiStats!cannedFetch(fixtureOptions());
+    assert(r.hasValue, r.error);
+    assert(r.value.overall.count == 1 && !r.value.partial);
+    assert(r.value.degradations.length == 1 && r.value.degradations[0].kind == "missingRunnerLabels");
 }

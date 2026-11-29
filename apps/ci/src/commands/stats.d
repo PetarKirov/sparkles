@@ -39,6 +39,8 @@ RunExpected!void runCiStatsCommand(in StatsCommand cli)
         splitAt: cli.split,
         showSteps: cli.steps,
         stepJobs: cli.stepJobs,
+        live: !cli.json,
+        json: cli.json,
     );
 
     auto res = runCiStats!fetchAndDeserializeJson(opts);

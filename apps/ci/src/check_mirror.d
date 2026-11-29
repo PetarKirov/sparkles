@@ -443,3 +443,50 @@ void publishOutcome(in MirrorOutcome outcome)
     assert(res.value.mirrored);
     assert(res.value.copied == 0);
 }
+
+@("check_mirror.mirrorChecks.dryRunWritesNothingAndKeepsTheToken")
+@system unittest
+{
+    // A dry run (`--no-write`) over a commit the pull request's checks would
+    // cover: it POSTs nothing, and the token travels only as the header.
+    static string[] auths;
+    static auto fetch(T)(string url, string method = "GET", string = null, string[string] headers = null)
+    {
+        import std.algorithm.searching : canFind;
+
+        assert(method == "GET", "a dry run writes nothing");
+        assert(!url.canFind("ghs_mirrorToken"), url);
+        if (auto a = "Authorization" in headers)
+            auths ~= *a;
+        static if (is(T == GhPullRef[]))
+        {
+            GhPullRef pr;
+            pr.number = 7;
+            pr.merged_at = "2026-08-28T00:00:00Z";
+            pr.head = GhBranchRef("head000");
+            return success([pr]);
+        }
+        else static if (is(T == GhCommit))
+            return success(GhCommit("sha0000", GhCommitBody(GhTreeRef("tree000"))));
+        else static if (is(T == GhCheckRunsResponse))
+        {
+            // The head has a check; the commit has none yet.
+            GhCheckRun run;
+            run.name = "CI";
+            run.status = "completed";
+            run.conclusion = "success";
+            return success(url.canFind("head000") ? GhCheckRunsResponse(1, [run]) : GhCheckRunsResponse(0, null));
+        }
+        else
+            return failure!T("unexpected request: " ~ url);
+    }
+
+    import std.algorithm.searching : all, canFind;
+
+    auths = null;
+    auto res = mirrorChecks!fetch("o/r", "ghs_mirrorToken", "sha0000deadbeef", null, true);
+    assert(!res.hasError, res.error);
+    assert(res.value.mirrored && res.value.copied == 1, "the dry run reached the copy");
+    assert(!res.value.reason.canFind("ghs_mirrorToken"), res.value.reason);
+    assert(auths.length && auths.all!(a => a == "Bearer ghs_mirrorToken"));
+}

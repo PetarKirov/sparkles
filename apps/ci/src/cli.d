@@ -1331,7 +1331,7 @@ struct StatsCommand
 
     @(Option(`B|baseline`,
         description: "Compare --branch against this branch per job name, showing the median delta. "
-        ~ "Both refs are taken from the same run window."))
+        ~ "Each ref is fetched with its own --limit of runs."))
     string baseline;
 
     @(Option(`s|split`,
@@ -1346,6 +1346,11 @@ struct StatsCommand
 
     @(Option(`step-jobs`, description: "How many job names --steps expands (default 3)."))
     int stepJobs = 3;
+
+    @(Option(`json`,
+        description: "Print the report as one JSON object, its `degradations` naming what a partial "
+        ~ "report is missing, instead of the tables; no progress is drawn."))
+    bool json;
 
     @(Option(`merges`,
         description: "Audit what merged pull requests landed on the default branch: the commits "
@@ -1370,6 +1375,10 @@ struct StatsCommand
             return failRun("--baseline requires --branch (the candidate side of the comparison)");
         if (badgeDir.length && !merges)
             return failRun("--badge-dir needs --merges");
+        if (baseline.length && split.length)
+            return failRun("--baseline and --split are two axes of one comparison; give one");
+        if (json && merges)
+            return failRun("--json reports job timings; --merges prints its audit as tables");
         // Reject a malformed pivot here rather than after a few hundred API calls.
         if (split.length)
             try
@@ -1901,7 +1910,8 @@ int ciMain(string[] args)
         setCacheHome(parsed.value.global.cacheDir);
         if (parsed.value.global.logLevel != LogLevel.info)
             applyLogLevel(parsed.value.global.logLevel);
-        trace(i"ci $(args.length > 1 ? args[1 .. $].join(" ") : "")");
+        const shown = redactedArguments(args.length > 1 ? args[1 .. $] : null).join(" ");
+        trace(i"ci $(shown)");
         logHostResources();
         return 0;
     });
@@ -1936,4 +1946,52 @@ int ciMain(string[] args)
     assert(parseCli!Ci(["ci", "test", "--no-coverage", "--from", "base"]));
     assert(parseCli!Ci(["ci", "commits", "build-each", "--packages", "hue"]));
     assert(parseCli!Ci(["ci", "perf", "record", "t", "--", "sh", "-c", "exit 0"]));
+}
+
+/// `args` as a trace may show them: the value of every credential option
+/// (`--github-token`, `-g`), spaced or joined, replaced by `<token>`.
+string[] redactedArguments(const string[] args) @safe pure nothrow
+{
+    import std.algorithm.searching : startsWith;
+
+    // Every spelling the parser takes: the long name, its `--g` alias, `-g`.
+    static immutable credentials = ["--github-token", "--g", "-g"];
+    string[] shown;
+    bool next;
+    foreach (i, a; args)
+    {
+        // After `--`, the arguments are another program's.
+        if (a == "--" && !next)
+            return shown ~ args[i .. $].dup;
+        if (next)
+        {
+            shown ~= "<token>";
+            next = false;
+            continue;
+        }
+        string joined;
+        foreach (c; credentials)
+            if (a == c)
+                next = true;
+            else if (a.startsWith(c ~ "="))
+                joined = c ~ "=<token>";
+            else if (c == "-g" && a.startsWith("-g") && a.length > 2 && !a.startsWith("--"))
+                joined = "-g<token>";
+        shown ~= joined.length ? joined : a;
+    }
+    return shown;
+}
+
+@("cli.redactedArguments.credentials")
+@safe pure nothrow unittest
+{
+    assert(redactedArguments(["stats", "--github-token", "ghp_x", "--repo", "o/r"])
+        == ["stats", "--github-token", "<token>", "--repo", "o/r"]);
+    assert(redactedArguments(["stats", "--github-token=ghp_x"]) == ["stats", "--github-token=<token>"]);
+    assert(redactedArguments(["stats", "-g", "ghp_x"]) == ["stats", "-g", "<token>"]);
+    assert(redactedArguments(["stats", "-gghp_x"]) == ["stats", "-g<token>"]);
+    assert(redactedArguments(["stats", "--g", "ghp_x"]) == ["stats", "--g", "<token>"]);
+    assert(redactedArguments(["stats", "--g=ghp_x"]) == ["stats", "--g=<token>"]);
+    assert(redactedArguments(["test", "--from", "base"]) == ["test", "--from", "base"]);
+    assert(redactedArguments(["perf", "record", "t", "--", "cc", "-g", "x.c"]) == ["perf", "record", "t", "--", "cc", "-g", "x.c"]);
 }
