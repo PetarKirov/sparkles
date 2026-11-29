@@ -558,6 +558,53 @@ Stages, each measured as it lands:
     phase, about 40 ms. The `mallopt` thresholds stay: the listings still
     allocate their storage per resolution.
 
+11. **The kept plan held by its directories, the scope asked for in
+    process.** On pc2-local, a fully warm `ci test --build-only` over one
+    cache, 7 runs per commit, medians (the second column the same binaries
+    alternating, run for run, where measured):
+
+    | Commit                                                                | Wall    | Alternating |
+    | --------------------------------------------------------------------- | ------- | ----------- |
+    | before                                                                | 0.298 s | 0.303 s     |
+    | the scope asked of the user manager in process (CIC22)                | 0.298 s | 0.291 s     |
+    | a kept plan's listings held by their directories' identities (BGP2)   | 0.207 s |             |
+    | each checking thread's files identified in one pass                   | 0.200 s |             |
+    | packages named from the root recipe alone; the tree's top without git | 0.174 s |             |
+    | the resolver's arenas mapped afresh                                   | 0.174 s | 0.175 s     |
+    | the `mallopt` thresholds dropped                                      | 0.178 s | 0.170 s     |
+    | the reviews' fixes                                                    | 0.179 s | 0.175 s     |
+    | a run's fibers made as it spawns them                                 | 0.170 s | 0.162 s     |
+    | the second review's fixes (the scope ends only on the manager's word) | 0.178 s | 0.179 s     |
+
+    A kept plan holds, for each listing, the directories it listed and the
+    way down to it, with their identities; a warm run checks them in one pass
+    and lists again only what a directory changed under (on pc2, 195 of 208
+    listings held, the rest meet a link). The startup's scope is one request
+    to the user manager over its own socket, its process named as the
+    sender; the `systemd-run` probe and the re-execution remain the fallback.
+    Dropping the `mallopt` thresholds alone cost 20 ms (the listings still
+    walked faulted their storage in afresh); with the resolver's arenas
+    mapped and committed only as written, it costs nothing. The phases at
+    the last commit: startup 26–36 ms, toolchain 0.3 ms, the kept plan's
+    check 52–66 ms, preparing 20–21 ms, the run 45–59 ms. A warm `dub test
+:versions` through the forwarding `dub` (E7): 0.213–0.229 s before,
+    0.130–0.144 s after. Planning afresh (the kept plans deleted): 10.0–10.1 s
+    before, 9.9 s after. `ci test` right after `--build-only` runs no compile
+    or link, and one changed file rebuilds the same actions with and without
+    the whole-run record (a leaf file 2, a `base` file 104).
+
+    A last round of 9, the three alternating: before 0.316 s, the fibers' commit
+    0.170 s, the last 0.179 s.
+
+    What is left at about 175 ms, all but the last only a resident process
+    removes: the process and its scope (startup about 30 ms, 20 of it the
+    user manager's job, which moves the process into the new cgroup); the
+    kept plan's bytes (read 10 ms, digest 4.5 ms, decode 4 ms, restoring the
+    plan 6 ms), its 2.7k entries' identities on 8 threads (20–28 ms) and the
+    directories' (2 ms); preparing the nodes (20 ms); the whole-run record's
+    facts (15 ms) and links (11 ms); and the executor's own cost for 678
+    tasks, about 15 ms, with the process's exit after the summary about 15 ms.
+
 Gate:
 
 - Oracle `bgp2`: a second request with nothing changed takes the kept plan,
