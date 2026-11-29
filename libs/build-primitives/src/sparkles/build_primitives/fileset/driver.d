@@ -103,6 +103,25 @@ enum ResolutionError notAdmittedError = ResolutionError(ResolutionErrorCode.notA
     RequestKind.init, "the executor's budget refused work: interrupted, or the budget closed");
 
 /**
+Whether `O` hears what a resolution walked: `walkedDirectory(id, parent,
+name, stat)` for each directory listed (its id, the id of the directory it
+was opened from or `noDir` for one beneath the fileset root, the name or path
+it was opened by, and its identity: device, inode, size, modification and
+change times, taken on the handle that lists it, before the listing), and
+`walkedOpaque()` whenever the answer rests on more than the listed
+directories' entries: a link met or followed, an entry whose kind the listing
+did not tell, a file read, a request that failed. A sink that is one is told
+by $(LREF resolveWith). What it hears lets a caller check a listing again by
+those directories' identities instead of listing them (build-graph BGP2).
+*/
+enum bool isWalkObserver(O) = __traits(hasMember, O, "walkedDirectory") && __traits(hasMember, O, "walkedOpaque");
+
+/// The observer that hears nothing.
+struct NoWalkObserver
+{
+}
+
+/**
 Answers one resolution's requests on the directory handles beneath one root.
 Move-only; it allocates its handle table when made.
 */
@@ -141,8 +160,30 @@ if (isVfs!V && hasRights(R, filesetRights))
     /// Performs request `i` of `m`'s batch beneath `root`, and answers it.
     void perform(ref Resolution m, DirRef!(V, R) root, size_t i)
     {
+        NoWalkObserver none;
+        perform(m, root, i, none);
+    }
+
+    /**
+    ditto, telling `observer` what the request walked when it is a walk
+    observer ($(LREF isWalkObserver)): each directory listed, with its
+    identity taken on the handle that lists it, before the listing; and
+    whether anything else decided the answer.
+    */
+    void perform(Observer)(ref Resolution m, DirRef!(V, R) root, size_t i, ref Observer observer)
+    {
+        enum observing = isWalkObserver!Observer;
         const req = m.batch[i];
         const index = cast(uint) i;
+        // A failure, or an answer read from anything but a directory's
+        // entries, decides the resolution beyond the directories listed.
+        static if (observing)
+        {
+            bool answered;
+            scope (exit)
+                if (!answered)
+                    observer.walkedOpaque();
+        }
         final switch (req.kind)
         {
             case RequestKind.readDir:
@@ -161,7 +202,22 @@ if (isVfs!V && hasRights(R, filesetRights))
                     opened = root.walk(req.path);
                 if (opened.hasError)
                     return m.failed(index, opened.error.kind);
-                if (req.mask & StatMask.identity)
+                static if (observing)
+                {
+                    // Taken before the listing, so a change after it moves
+                    // the identity. A directory reached through a link is
+                    // reached by the link's target too.
+                    if (req.throughLink)
+                        observer.walkedOpaque();
+                    auto own = opened.value.stat(cast(StatMask)(StatMask.mtime | StatMask.identity
+                        | StatMask.change));
+                    if (own.hasError)
+                        return m.failed(index, own.error.kind);
+                    observer.walkedDirectory(req.target, req.dir, req.name, own.value);
+                    if (req.mask & StatMask.identity)
+                        m.identified(index, own.value.device, own.value.inode);
+                }
+                if (!observing && (req.mask & StatMask.identity))
                 {
                     // Under `symlinks = beneath`: what tells a link back to
                     // an ancestor (D6).
@@ -181,14 +237,22 @@ if (isVfs!V && hasRights(R, filesetRights))
                     if (!more.value)
                         break;
                     const e = listing.value.front;
+                    // A link's target, and a kind the listing could not
+                    // tell, are no part of the directory's identity.
+                    static if (observing)
+                        if (e.kind == EntryKind.symlink || e.kind == EntryKind.unknown)
+                            observer.walkedOpaque();
                     m.entry(index, e.name, e.kind);
                 }
                 handles[req.target] = move(opened.value);
+                static if (observing)
+                    answered = true;
                 return m.listed(index);
             case RequestKind.stat:
                 auto st = handles[req.dir].statAt(req.name, req.mask);
                 if (st.hasError)
                     return m.failed(index, st.error.kind);
+                // An entry's own metadata is no part of its directory's identity.
                 return m.statted(index, st.value);
             case RequestKind.readFile:
                 // A `.gitignore` (FSI): a root opened without read rights
@@ -290,6 +354,10 @@ ResolutionResult resolveWith(V, Rights R, Sink, Exec)(DirRef!(V, R) root, ref co
     import sparkles.base.vfs.types : SymlinkPolicy;
 
     const followLinks = root.policy.symlinks == SymlinkPolicy.beneath;
+    // A walk observer is one sink told from each request: the inline
+    // executor's, one after another.
+    static if (isWalkObserver!Sink)
+        static assert(is(Exec == InlineExecutor), "a walk observer needs the inline executor");
     // A sink that can hear which `.gitignore` rule decided an entry is told
     // (FSI3).
     enum traceIgnores = __traits(hasMember, Sink, "ignoreDecision");
@@ -305,7 +373,10 @@ ResolutionResult resolveWith(V, Rights R, Sink, Exec)(DirRef!(V, R) root, ref co
         final switch (kind)
         {
             case StepKind.needIO:
-                exec.run(m.batch, (size_t i) { driver.perform(m, root, i); });
+                static if (isWalkObserver!Sink)
+                    exec.run(m.batch, (size_t i) { driver.perform(m, root, i, sink); });
+                else
+                    exec.run(m.batch, (size_t i) { driver.perform(m, root, i); });
                 if (refusedWork(exec))
                     return err!(void, NoGcHook)(notAdmittedError);
                 break;

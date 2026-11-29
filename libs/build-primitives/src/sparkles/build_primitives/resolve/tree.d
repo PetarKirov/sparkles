@@ -97,6 +97,42 @@ interface ResolveTree
     /// `exists` finds it (BGF3); false when `path` is no link. Nothing is
     /// recorded in the read set.
     bool linkTarget(string path, out string target) @safe;
+
+    /**
+    Lists `root` by `names` as `files` does, afresh, and returns the digest
+    its listing entry records with the directories the listing rests on
+    (BGP2): each directory beneath `root` it listed, `root` included, with
+    its identity taken on the handle that listed it, before the listing; and
+    each directory from the mount serving `root` down to `root`'s parent,
+    reached through no link, with its identity. False when anything else
+    decided the listing (a link met or followed beneath `root` or above it, an
+    entry whose kind the listing did not tell, an entry it could not read, a
+    resolution that did not run to its end), or `root` is no directory. The
+    read set and the faults hold what the listing's lookups record.
+    */
+    bool walkIdentified(string root, scope const(string)[] names, out ubyte[32] digest,
+        out WalkedDirectory[] walked) @safe;
+
+    /**
+    The identity of each directory `paths` names (absolute), reached from the
+    mount serving it one entry at a time, through no link, into `stats`, and
+    in `found` whether it was so reached: a directory that is gone, is a link
+    now or lies beneath one, or beneath no mount, is not found. Nothing is
+    recorded in the read set. Paths sorted, so a directory's ancestors come
+    before it, open each directory once.
+    */
+    void identifyDirectories(scope const(string)[] paths, scope Stat[] stats, scope bool[] found) @safe;
+}
+
+/// A directory a listing rests on ($(LREF ResolveTree.walkIdentified)).
+struct WalkedDirectory
+{
+    string path; /// absolute, without a trailing slash
+    /// Its identity: device, inode, size, modification and change times.
+    Stat stat;
+    /// Above the listed directory: only that it is the same directory,
+    /// reached through no link, bears on the listing, not its entries.
+    bool ancestor;
 }
 
 /// A lookup the tree refused (BGF3).
@@ -359,11 +395,6 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
 
     string[] files(string root, scope const(string)[] names) @safe
     {
-        import std.algorithm.sorting : sort;
-        import sparkles.build_primitives.fileset.driver : PathCollector, resolve;
-        import sparkles.build_primitives.fileset.pattern : CasePolicy;
-        import sparkles.build_primitives.fileset.value : Fileset, Filesets;
-
         const base = withSlash(slashes(root));
         string key = base;
         foreach (name; names)
@@ -425,17 +456,30 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
     // whether `root` is a directory.
     private string[] list(string root, scope const(string)[] names, out bool found) @safe
     {
+        import sparkles.build_primitives.fileset.driver : PathCollector;
+
+        PathCollector sink;
+        size_t at;
+        string relative;
+        bool complete;
+        return list(root, names, found, sink, at, relative, complete);
+    }
+
+    // ditto, into `sink`; `at` and `relative` say where `root` was found, and
+    // `complete` whether the resolution ran to its end.
+    private string[] list(Sink)(string root, scope const(string)[] names, out bool found, ref Sink sink,
+        out size_t at, out string relative, out bool complete) @safe
+    {
         import std.algorithm.sorting : sort;
-        import sparkles.build_primitives.fileset.driver : PathCollector, resolve;
+        import sparkles.build_primitives.fileset.driver : resolve;
         import sparkles.build_primitives.fileset.pattern : CasePolicy;
         import sparkles.build_primitives.fileset.value : Fileset, Filesets;
 
-        size_t at;
         string parentDir, entry;
         Stat st;
         if (!lookup(root, at, parentDir, entry, st) || st.kind != EntryKind.directory)
             return null;
-        const relative = parentDir.length ? parentDir ~ "/" ~ entry : entry;
+        relative = parentDir.length ? parentDir ~ "/" ~ entry : entry;
         // Resolved from the mount, not from the listed directory: a link
         // beneath it whose target climbs above it but stays in the mount
         // resolves (FSD6), as `ui-app`'s link to its specification does.
@@ -449,8 +493,7 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
                 f = sets.union_(f, g.value);
         }
         f = sets.difference(f, sets.glob(prefix ~ "/**/.*").value);
-        PathCollector sink;
-        cast(void) resolve(mounts[at].dir.borrow, sets, f, sink);
+        complete = !resolve(mounts[at].dir.borrow, sets, f, sink).hasError;
         found = true;
         // A link the resolution refused to follow out of the mount (BGF3).
         foreach (u; sink.unreadable)
@@ -463,6 +506,161 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
             if (member.length > strip)
                 result ~= base ~ member[strip .. $];
         return result.sort.release;
+    }
+
+    bool walkIdentified(string root, scope const(string)[] names, out ubyte[32] digest,
+        out WalkedDirectory[] walked) @safe
+    {
+        import sparkles.base.hash.blake3 : blake3;
+
+        // The way down to `root`, each directory reached through no link: the
+        // listing is of the directory these lead to.
+        size_t at;
+        string relative;
+        if (!locate(root, at, relative))
+            return false;
+        const parts = components(relative);
+        auto above = new string[parts.length];
+        foreach (i; 0 .. parts.length)
+            above[i] = mounts[at].prefix ~ joinPath(parts[0 .. i]);
+        foreach (ref a; above)
+            if (a.length > 1 && a[$ - 1] == '/')
+                a = a[0 .. $ - 1];
+        auto aboveStats = new Stat[above.length];
+        auto aboveFound = new bool[above.length];
+        identifyDirectories(above, aboveStats, aboveFound);
+        foreach (i, a; above)
+        {
+            if (!aboveFound[i])
+                return false;
+            walked ~= WalkedDirectory(a, aboveStats[i], true);
+        }
+        bool found;
+        size_t listedAt;
+        string listedRelative;
+        WalkCollector sink;
+        const faultsBefore = faults_.length;
+        bool complete;
+        const members = list(root, names, found, sink, listedAt, listedRelative, complete);
+        if (!found || !complete || sink.opaque || sink.unreadable.length || faults_.length != faultsBefore
+                || listedAt != at
+                || listedRelative != joinPath(parts) || !sink.paths.length || sink.paths[0] != listedRelative)
+            return false;
+        foreach (i, p; sink.paths)
+        {
+            // The mount itself without its trailing slash, as `above` names it.
+            const path = mounts[at].prefix ~ p;
+            walked ~= WalkedDirectory(path.length > 1 && path[$ - 1] == '/' ? path[0 .. $ - 1] : path,
+                sink.stats[i], false);
+        }
+        string joined;
+        foreach (m; members)
+            joined ~= m ~ "\n";
+        digest = blake3(cast(const(ubyte)[]) joined);
+        return true;
+    }
+
+    void identifyDirectories(scope const(string)[] paths, scope Stat[] stats, scope bool[] found) @safe
+    {
+        assert(stats.length == paths.length && found.length == paths.length, "a stat and a verdict per path");
+        import core.lifetime : move;
+
+        // The directories open on the way to the last one, from its mount
+        // down: `held[k]` is the one `names[0 .. k + 1]` names.
+        enum depthBound = 64;
+        Dir!(V, Rights.readOnly)[depthBound] held;
+        string[depthBound] names;
+        size_t depth;
+        size_t heldAt = size_t.max;
+        foreach (i, path; paths)
+        {
+            found[i] = false;
+            stats[i] = Stat.init;
+            size_t at;
+            string relative;
+            if (!locate(path, at, relative))
+                continue;
+            const parts = components(relative);
+            if (parts.length > depthBound)
+                continue;
+            if (at != heldAt)
+            {
+                foreach (ref h; held[0 .. depth])
+                    h = Dir!(V, Rights.readOnly).init;
+                depth = 0;
+                heldAt = at;
+            }
+            // Keep what this path shares with the last one, but its own last
+            // entry, which is statted from its parent.
+            size_t same;
+            while (same < depth && same < parts.length && names[same] == parts[same])
+                ++same;
+            if (same == parts.length && same > 0)
+                --same;
+            foreach (ref h; held[same .. depth])
+                h = Dir!(V, Rights.readOnly).init;
+            depth = same;
+            if (parts.length == 0)
+            {
+                auto st = mounts[at].dir.stat(identityMask);
+                if (!st.hasError && st.value.kind == EntryKind.directory)
+                {
+                    stats[i] = st.value;
+                    found[i] = true;
+                }
+                continue;
+            }
+            bool reached = true;
+            foreach (k; depth .. parts.length)
+            {
+                // `statAt` never follows a link: one met is no directory.
+                auto st = k == 0 ? mounts[at].dir.statAt(parts[k], identityMask)
+                    : held[k - 1].statAt(parts[k], identityMask);
+                // A root that crosses no mount is not crossed here either.
+                if (st.hasError || st.value.kind != EntryKind.directory
+                        || !mounts[at].dir.policy.crossMounts && st.value.device != mountDevice(at))
+                {
+                    reached = false;
+                    break;
+                }
+                if (k + 1 == parts.length)
+                {
+                    stats[i] = st.value;
+                    break;
+                }
+                if (st.value.kind != EntryKind.directory)
+                {
+                    reached = false;
+                    break;
+                }
+                // `openDir` follows no link; and the directory opened is the
+                // one statted, or the entry was replaced between the two.
+                auto opened = k == 0 ? mounts[at].dir.openDir(parts[k]) : held[k - 1].openDir(parts[k]);
+                if (opened.hasError)
+                {
+                    reached = false;
+                    break;
+                }
+                auto own = opened.value.stat(identityMask);
+                if (own.hasError || !own.value.hasIdentity || !st.value.hasIdentity
+                        || own.value.device != st.value.device || own.value.inode != st.value.inode)
+                {
+                    reached = false;
+                    break;
+                }
+                held[k] = move(opened.value);
+                names[k] = parts[k];
+                depth = k + 1;
+            }
+            found[i] = reached;
+        }
+    }
+
+    // The device of mount `at`'s root.
+    private ulong mountDevice(size_t at) @safe
+    {
+        auto st = mounts[at].dir.stat(StatMask.basic);
+        return st.hasError ? ulong.max : st.value.device;
     }
 
     // The bytes of the file at `path`, and the path it resolved to.
@@ -675,6 +873,49 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
         const prefix = mounts[best].prefix;
         relative = p.length >= prefix.length ? trimSlashes(p[prefix.length .. $]) : "";
         return true;
+    }
+}
+
+// A listing's sink that also hears what the resolution walked
+// (`isWalkObserver`): each directory listed, by its path beneath the mount,
+// with its identity, and whether anything else decided the listing.
+private struct WalkCollector
+{
+    import sparkles.build_primitives.fileset.driver : PathCollector;
+
+    PathCollector collected;
+    alias collected this;
+    string[] paths; // in the order listed, the listed root first
+    Stat[] stats;   // ditto
+    bool opaque;
+    private string[] byId; // each directory in progress by its id
+    private bool[] known;  // ditto: whether `byId` names it
+
+    void walkedDirectory(uint id, uint parent, scope const(char)[] name, Stat stat) @safe
+    {
+        import sparkles.build_primitives.fileset.machine : noDir;
+
+        string path;
+        if (parent == noDir)
+            path = name.idup;
+        else if (parent < known.length && known[parent])
+            path = byId[parent].length ? byId[parent] ~ "/" ~ name.idup : name.idup;
+        else
+            return walkedOpaque();
+        if (id >= byId.length)
+        {
+            byId.length = id + 1;
+            known.length = id + 1;
+        }
+        byId[id] = path;
+        known[id] = true;
+        paths ~= path;
+        stats ~= stat;
+    }
+
+    void walkedOpaque() @safe pure nothrow @nogc
+    {
+        opaque = true;
     }
 }
 
@@ -939,3 +1180,108 @@ unittest
 }
 
 version (unittest) import std.algorithm : filter;
+
+/// A listing walked with its directories' identities (BGP2) names the
+/// directories it rests on: the way down to it, through no link, and each one
+/// listed. Every change that can change the listing changes one of them; a
+/// change that cannot (a file's contents) changes none. A link beneath the
+/// listing, or on the way down to it, leaves it to be listed again.
+version (Posix) // links made on the file system
+@("build_primitives.resolve.tree.walkIdentified")
+@system
+unittest
+{
+    import std.algorithm : map;
+    import std.array : array;
+    import std.conv : to;
+    import std.datetime.systime : SysTime;
+    import std.file : dirEntries, mkdirRecurse, remove, rename, rmdirRecurse, setTimes, SpanMode, symlink,
+        tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    const top = buildPath(tempDir, "tree-walk-" ~ thisProcessID.to!string);
+    scope (exit)
+        rmdirRecurse(top);
+    const lib = buildPath(top, "pkg", "src");
+    mkdirRecurse(buildPath(lib, "sub", "deep"));
+    write(buildPath(lib, "a.d"), "module a;");
+    write(buildPath(lib, "sub", "b.d"), "module b;");
+    write(buildPath(lib, "sub", "deep", "c.d"), "module c;");
+    // Each directory's times set back, so any change after moves them on a
+    // file system with coarse timestamps too.
+    void settle()
+    {
+        const past = SysTime.fromUnixTime(1_000_000_000);
+        foreach (d; dirEntries(top, SpanMode.breadth))
+            if (d.isDir && !d.isSymlink)
+                setTimes(d.name, past, past);
+        setTimes(top, SysTime.fromUnixTime(1_000_000_000), SysTime.fromUnixTime(1_000_000_000));
+    }
+    settle();
+    // The walk, and whether every directory it rests on still holds.
+    bool holds(const WalkedDirectory[] walked)
+    {
+        auto tree = rootedTree([top]);
+        auto stats = new Stat[walked.length];
+        auto found = new bool[walked.length];
+        tree.identifyDirectories(walked.map!(w => w.path).array, stats, found);
+        foreach (i, ref w; walked)
+            if (!found[i] || stats[i].inode != w.stat.inode || stats[i].device != w.stat.device
+                    || !w.ancestor && (stats[i].mtimeNs != w.stat.mtimeNs || stats[i].ctimeNs != w.stat.ctimeNs
+                    || stats[i].size != w.stat.size))
+                return false;
+        return true;
+    }
+    WalkedDirectory[] walk()
+    {
+        auto tree = rootedTree([top]);
+        ubyte[32] digest;
+        WalkedDirectory[] walked;
+        assert(tree.walkIdentified(lib, ["*.d"], digest, walked));
+        // The digest is the listing entry's.
+        auto again = rootedTree([top]);
+        cast(void) again.files(lib, ["*.d"]);
+        assert(again.reads.entries[$ - 1].kind == ReadKind.listing && again.reads.entries[$ - 1].digest == digest);
+        return walked;
+    }
+    auto walked = walk();
+    assert(walked.map!(w => w.path[top.length .. $] ~ (w.ancestor ? " above" : "")).array
+        == [" above", "/pkg above", "/pkg/src", "/pkg/src/sub", "/pkg/src/sub/deep"], walked.text);
+    assert(holds(walked), "nothing changed");
+
+    write(buildPath(lib, "sub", "b.d"), "module b; // edited");
+    assert(holds(walked), "a file's contents are no part of its directory's identity");
+
+    // Each change that could change the listing, deep and shallow.
+    void changes(string what, void delegate() change)
+    {
+        settle();
+        walked = walk();
+        change();
+        assert(!holds(walked), what);
+    }
+    changes("a file added two levels down", { write(buildPath(lib, "sub", "deep", "d.d"), ""); });
+    changes("a file removed", { remove(buildPath(lib, "sub", "deep", "d.d")); });
+    changes("a file renamed", { rename(buildPath(lib, "sub", "b.d"), buildPath(lib, "sub", "b2.d")); });
+    changes("a hidden file added", { write(buildPath(lib, ".x.d"), ""); });
+    changes("a directory replaced by a link to a copy", {
+        rename(buildPath(lib, "sub", "deep"), buildPath(top, "deep-copy"));
+        symlink(buildPath(top, "deep-copy"), buildPath(lib, "sub", "deep"));
+    });
+    // Each walk now meets the link: listed again.
+    ubyte[32] digest;
+    WalkedDirectory[] none;
+    assert(!rootedTree([top]).walkIdentified(lib, ["*.d"], digest, none), "a link beneath the listing");
+    remove(buildPath(lib, "sub", "deep"));
+    rename(buildPath(top, "deep-copy"), buildPath(lib, "sub", "deep"));
+    changes("the listed directory replaced", {
+        rename(lib, buildPath(top, "pkg", "old"));
+        mkdirRecurse(buildPath(lib, "sub", "deep"));
+    });
+    changes("a directory on the way down replaced by a link", {
+        rename(buildPath(top, "pkg"), buildPath(top, "pkg2"));
+        symlink("pkg2", buildPath(top, "pkg"));
+    });
+    assert(!rootedTree([top]).walkIdentified(lib, ["*.d"], digest, none), "a link on the way down");
+}
