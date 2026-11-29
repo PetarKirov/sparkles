@@ -654,8 +654,9 @@ jobs:
         env:
           DC: ldc2
           # Two ASan test-root compiles at once (`terminal`'s, `ui`'s) ran
-          # this 16 GiB runner out of memory: one compile (weight 2) at a time.
-          SPARKLES_CI_JOBS: '2'
+          # this 16 GiB runner out of memory: one compile at a time. A compile
+          # weighs one token, so the capacity is one.
+          SPARKLES_CI_JOBS: '1'
           PLACEMENT: ${{ matrix.placement }}
           SHARD: ${{ matrix.shard }}
           TIP: ${{ needs.placements.outputs.tip }}
