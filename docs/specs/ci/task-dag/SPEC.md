@@ -1251,8 +1251,12 @@ concrete reporters.
 - Every command reaches execution through a validated task graph.
 - There is no `std.parallelism` or task-status polling path in `apps/ci`.
 - A failed or cancelled command leaves no live child or unreaped process.
-- No compile runs through dub, and no library variant is compiled twice in one
-  run.
+- No compile the build graph plans runs through dub, and no library variant
+  is compiled twice in one run. The work it does not plan keeps its dub path
+  ([PLAN M12](./PLAN.md#m12-ci-pipeline-beside-the-dub-path)): `ci test
+--watch`'s rounds, the packages `ci commits build-each` cannot plan
+  (CIC21), the tests whose subject is dub, and the forwarding `dub`'s
+  fallback (CIC30).
 - A second run in another worktree with no source change compiles nothing:
   it passes under `--require-cached compile archive link` (CIC12).
 - `--jobs` enforces weighted capacity and exclusive keys.
