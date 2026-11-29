@@ -459,9 +459,11 @@ struct Store(D)
     BGS12: what a lookup's answer rests on, for a run that records it: called
     with each store path a lookup read or found missing, relative to
     `<store>`, and its metadata as read (the open file's, for one it read),
-    or null for one that is missing. Null records nothing.
+    or null for one that is missing, and for one whose bytes the lookup
+    parsed (a probe block, a manifest list, a record), those bytes. Null
+    records nothing.
     */
-    void delegate(string path, const(Stat)* st) evidence;
+    void delegate(string path, const(Stat)* st, scope const(ubyte)[] content = null) evidence;
     /// BGS12: set when a lookup's answer rested on what does not last: a
     /// lease that could not be made, another process's mark, or an entry
     /// found corrupt. Only the caller clears it.
@@ -675,7 +677,7 @@ struct Store(D)
             return null;
         }
         if (evidence !is null)
-            evidence("probes/" ~ digest, &st);
+            evidence("probes/" ~ digest, &st, bytes);
         probeBlocks[digest] = p;
         return p;
     }
@@ -732,7 +734,7 @@ struct Store(D)
         Stat st;
         const read = readBytes(v, "manifests/" ~ declaredKey, bytes, st, identityMask);
         if (evidence !is null)
-            evidence("manifests/" ~ declaredKey, read ? &st : null);
+            evidence("manifests/" ~ declaredKey, read ? &st : null, bytes);
         if (!read)
             return null;
         return parseManifestList((() @trusted => cast(string) bytes)());
@@ -816,7 +818,7 @@ struct Store(D)
             return null;
         }
         if (evidence !is null)
-            evidence(entryPath ~ "/record", &held);
+            evidence(entryPath ~ "/record", &held, recordBytes);
         // BGF4: the store refuses links, so every component an output's path
         // crosses is checked before anything is read through it.
         if (const link = linkIn(entryPath ~ "/out"))

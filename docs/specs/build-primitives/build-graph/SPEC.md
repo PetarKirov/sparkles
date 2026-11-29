@@ -1193,9 +1193,11 @@ action up as a run without a record does.
   gave them or the walk statted them, listed again, so an entry that became
   a directory changes it; and each store path a lookup read
   or found missing: the result's entry, record, `out/` and outputs, the
-  manifest list, the probe block, by identity. A path checked by identity is
-  read through a root that refuses every symbolic link, so a link anywhere on
-  it falls back; a worktree file read through its links is resolved again
+  manifest list, the probe block, by identity, and the three a lookup parses
+  (the record, the list, the block) by their bytes too, read again, so a
+  flipped bit the stat cannot see still falls back. A path checked by
+  identity is read through a root that refuses every symbolic link, so a link
+  anywhere on it falls back; a worktree file read through its links is resolved again
   and must lead where it did. A path in the run directory a key read must be
   an output the record of a reused producer holds, and one a lookup asked
   for must lie in such a producer's output directory: that producer's entry

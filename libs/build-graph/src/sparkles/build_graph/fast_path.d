@@ -67,7 +67,7 @@ struct Fact
     /// For `file`, `hash` and `unread` in the worktree: the path its links
     /// lead to, as the run resolved it; the path itself when it crosses none.
     string target;
-    bool exists;     /// `present`: whether it existed
+    bool exists;     /// `present`: whether it existed; `store`: whether `digest` is its content's
     EntryKind entry; /// `store`: its kind
     ulong device;    ///
     ulong inode;     ///
