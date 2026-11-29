@@ -633,8 +633,11 @@ struct Store(D)
     /// a list that already starts with it is left as it is. A concurrent
     /// update may lose an entry (BGS3).
     void useManifest(string declaredKey, const ref Manifest m, string key)
+        => useManifest(declaredKey, m, key, manifests(declaredKey));
+
+    /// ditto, with `current` the list a lookup just read for `declaredKey`.
+    void useManifest(string declaredKey, const ref Manifest m, string key, Manifest[] current)
     {
-        auto current = manifests(declaredKey);
         if (current.length && current[0].resultKey == key)
         {
             // The list stands; its block may not, and the hit's own copy of it
