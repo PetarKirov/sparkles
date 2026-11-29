@@ -594,6 +594,9 @@ version (unittest)
         bool[] spilled;
         size_t[] spooledLines;
         string[][] spooledText; // by task index, replayed from the spool
+        ulong[] peaks;       // by task index: its run cgroup's `memory.peak` where it was accounted
+        bool[] limitKilled;  // by task index: killed at its own memory limit (TDM20)
+        ulong[] limits;      // by task index: the memory limit it ran under, zero for none
     }
 
     private TaskNode processNode(string name, string[] argv, Duration timeout = Duration.zero,
@@ -661,6 +664,9 @@ version (unittest)
             string[] spooled;
             driver.record(t).output.replay((const ref SpooledLine l) { spooled ~= l.text; });
             run.spooledText ~= spooled;
+            run.peaks ~= driver.record(t).usage.peakCgroupMemoryBytes;
+            run.limitKilled ~= driver.record(t).memoryLimitKilled;
+            run.limits ~= driver.record(t).memoryLimit;
         }
         return run;
     }
@@ -743,6 +749,146 @@ unittest
         assert(run.result.outcomes[0].match!((Failed f) => f.reason == FailureReason.memoryLimit, _ => false));
         assert(run.spooledText[0].canFind!(l => l.canFind("killed at its memory limit of 64.0MiB")), run.spooledText[0].join("|"));
         assert(kindOf(run.result.outcomes[1]) == OutcomeKind.succeeded);
+    }
+    else
+    {
+        import sparkles.test_runner.skip : skipTest;
+
+        return skipTest("a memory limit per process is Linux's");
+    }
+}
+
+/// TDM18, TDM20, the task-DAG PLAN's M7 gate: a fixture graph of processes
+/// that each allocate and touch a known amount, run twice in a scope of known
+/// size (1 GiB). The first run measures each one's peak in its run cgroup;
+/// the second predicts it from that peak, as `ci` does (CIC23), under a
+/// budget below the scope with limits at twice each prediction: the running
+/// nodes' predictions never exceed the budget, the one larger than the budget
+/// runs alone, and none is killed. The test re-runs itself alone in a
+/// delegated user scope, and skips without one.
+@("build_primitives.task.process.run.memoryAdmissionAcrossRuns")
+@serial
+@system
+unittest
+{
+    version (linux)
+    {
+        import std.algorithm.iteration : splitter;
+        import std.algorithm.searching : canFind, startsWith;
+        import std.conv : text, to;
+        import std.file : readText, thisExePath;
+        import std.process : environment, execute;
+        import std.string : strip;
+        import sparkles.base.buffer : SharedBuffer;
+        import sparkles.event_horizon.cgroup : delegateRuns;
+        import sparkles.test_runner.skip : skipTest;
+
+        enum name = "build_primitives.task.process.run.memoryAdmissionAcrossRuns";
+        enum marker = "SPARKLES_TASK_TEST_SCOPED";
+        enum ulong mib = 1UL << 20, scopeSize = 1024 * mib, budget = 256 * mib;
+        if (environment.get(marker, "") != "1")
+        {
+            string[] scopeArgs = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--no-ask-password",
+                "-p", "Delegate=yes", "-p", text("MemoryMax=", scopeSize), "-p", "MemorySwapMax=0"];
+            typeof(execute(scopeArgs)) probe;
+            try
+                probe = execute(scopeArgs ~ ["--", "true"]);
+            catch (Exception)
+                return skipTest("no systemd-run here");
+            if (probe.status != 0)
+                return skipTest("systemd-run --user cannot make a delegated scope here");
+            auto child = execute(scopeArgs ~ ["--", thisExePath, "--no-runner", "-i", name], [marker: "1"]);
+            assert(child.status == 0, child.output);
+            if (child.output.canFind("⊘ " ~ name))
+                return skipTest("no delegated memory controller here");
+            assert(child.output.canFind("✓ " ~ name), child.output);
+            return;
+        }
+        // The scope this process runs in, and its size, read before
+        // `delegateRuns` moves this process to a leaf of its own.
+        string own, scopeMax;
+        try
+        {
+            foreach (line; readText("/proc/self/cgroup").strip.splitter('\n'))
+                if (line.startsWith("0::"))
+                    own = line["0::".length .. $];
+            scopeMax = readText("/sys/fs/cgroup" ~ own ~ "/memory.max").strip;
+        }
+        catch (Exception)
+            return skipTest("the scope's memory.max cannot be read here");
+        SharedBuffer!(char, 256) parent;
+        cast(void) delegateRuns(parent);
+        string controllers;
+        try
+            controllers = parent.length ? readText("/sys/fs/cgroup" ~ parent[].idup ~ "/cgroup.subtree_control") : null;
+        catch (Exception)
+        {
+        }
+        if (!controllers.canFind("memory") || !controllers.canFind("pids"))
+            return skipTest("no delegated memory controller here");
+        assert(scopeMax == text(scopeSize), text(own, ": memory.max ", scopeMax));
+
+        // Four that each touch a 64 MiB buffer, two or three of which fit the
+        // budget together, and one of 320 MiB, larger than the budget. `dd`
+        // reads /dev/zero into its whole buffer, over and over.
+        TaskNode dd(string id, ulong size, uint count) => processNode(id,
+            ["sh", "-c", text("dd if=/dev/zero of=/dev/null bs=", size / mib, "M count=", count, " 2>/dev/null")]);
+        TaskNode[] fixture() => [dd("a", 64 * mib, 40), dd("b", 64 * mib, 40), dd("c", 64 * mib, 40),
+            dd("d", 64 * mib, 40), dd("e", 320 * mib, 8)]; // in id order, as the graph holds them
+
+        // The first run: nothing predicted, nothing limited; each peak measured.
+        auto first = runLive(fixture, null, ExecutorOptions(capacity: 8));
+        foreach (i, o; first.result.outcomes)
+            assert(kindOf(o) == OutcomeKind.succeeded, text(i, ": ", o));
+        if (first.peaks[0] == 0)
+            return skipTest("no run cgroup's memory.peak here");
+        foreach (i, size; [64, 64, 64, 64, 320])
+            assert(first.peaks[i] >= size * mib && first.peaks[i] < (size + 64) * mib,
+                text(i, ": a peak of ", first.peaks[i], " for ", size, " MiB touched"));
+
+        // The second run predicts each from its peak, under the budget.
+        auto nodes = fixture;
+        foreach (i, ref n; nodes)
+        {
+            n.resources.memoryBytes = first.peaks[i];
+            n.resources.memoryMeasured = true;
+        }
+        assert(nodes[4].resources.memoryBytes > budget && 2 * nodes[0].resources.memoryBytes <= budget);
+        auto second = runLive(nodes, null, ExecutorOptions(capacity: 8, memoryBudget: budget), null, 1024 * 1024,
+            2, 64 * mib);
+        foreach (i, o; second.result.outcomes)
+            assert(kindOf(o) == OutcomeKind.succeeded && !second.limitKilled[i], text(i, ": ", o));
+        // Each ran under a limit of twice its prediction (TDM20).
+        foreach (i, limit; second.limits)
+            assert(limit == 2 * nodes[i].resources.memoryBytes, text(i, ": a limit of ", limit));
+        // The running nodes' predictions, at every start: within the budget,
+        // but for the large one, which starts and runs with nothing beside it.
+        ulong running;
+        size_t runningCount, most;
+        bool bigRunning;
+        foreach (ref e; second.events)
+            e.payload.match!(
+                (TaskStarted s) {
+                    const i = s.task.value;
+                    assert(!bigRunning, "nothing starts beside the node larger than the budget");
+                    if (i == 4)
+                    {
+                        assert(runningCount == 0, "the node larger than the budget starts alone");
+                        bigRunning = true;
+                    }
+                    running += nodes[i].resources.memoryBytes;
+                    ++runningCount;
+                    most = runningCount > most ? runningCount : most;
+                    assert(i == 4 || running <= budget, text("predicted ", running, " running, over ", budget));
+                },
+                (TaskFinished f) {
+                    running -= nodes[f.task.value].resources.memoryBytes;
+                    --runningCount;
+                    if (f.task.value == 4)
+                        bigRunning = false;
+                },
+                (_) {});
+        assert(most >= 2, "the budget admits several of the small ones at once");
     }
     else
     {
