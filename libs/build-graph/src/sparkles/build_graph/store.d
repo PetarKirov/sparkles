@@ -15,7 +15,9 @@ $(LIST
         `last-used`, touched by each, they date the layout and keep it in use
         (BGS10);
         * `ended/` the journals of processes that ended, which date what they
-        leased until eviction folds them into `recency/<key>` (BGS5);
+        leased until eviction folds them into `recency.log` (BGS5);
+        * `eviction-due` present while the store grew since an eviction began
+        (BGS5);
         * `leases/<key>/.moving-<holder>` the mark of a process that moves the
         result, which a lookup misses on (BGS5);
         * `staging/` entries being written, published by one rename (BGS2);
@@ -82,18 +84,19 @@ enum uint formatVersion = 2;
 enum size_t manifestBound = 16;
 
 /// How many ended lease journals a closing process leaves before it folds
-/// them into `recency/` (BGS5).
+/// them into `recency.log` (BGS5).
 enum size_t endedJournalBound = 64;
 
-// A remover's reading of one holder's lease journal (BGS4): which file, how
-// much of it, and the keys its complete lines lease.
+// A remover's reading of one holder's lease journal (BGS4): its generation
+// (its first line), how much of it, and the keys its complete lines lease.
 private struct JournalSeen
 {
-    ulong device, inode, size;
+    string generation;
+    size_t size;
     bool[string] keys;
 }
 
-// The keys a lease journal's complete lines name.
+// The keys a lease journal's complete lines name, past its generation line.
 private string[] journalKeys(const(ubyte)[] bytes) @safe pure
 {
     size_t end = bytes.length;
@@ -104,7 +107,7 @@ private string[] journalKeys(const(ubyte)[] bytes) @safe pure
     foreach (i; 0 .. end)
         if (bytes[i] == '\n')
         {
-            if (i > start)
+            if (i > start && bytes[start] != '#')
                 keys ~= (cast(const(char)[]) bytes[start .. i]).idup;
             start = i + 1;
         }
@@ -119,9 +122,15 @@ enum size_t fastRecordBound = 64;
 /// prune token a prune started with, written once it scanned every list.
 private enum prunedMarker = "pruned";
 
-/// BGS5: present while the last eviction left the store over a bound, a
-/// leased overshoot among it: a run that publishes nothing evicts only then.
-enum overshotMarker = "overshot";
+/// BGS5: when a lease on each result was last written, as folds record it.
+enum recencyLog = "recency.log";
+
+/// BGS5: present from when the store last grew (a publication, a probe block, a
+/// preimage or a manifest list written) until an eviction that began after it
+/// left the store within its bounds: a run that published nothing evicts
+/// only while it is there, so a publisher that crashed before its own
+/// eviction, or a leased overshoot, is evicted by the next run.
+enum evictionDueMarker = "eviction-due";
 
 /// The token every change that can make a manifest prunable replaces
 /// (BGS5): a prune whose marker holds another token runs.
@@ -416,7 +425,7 @@ struct Store(D)
     // A remover's reading of each other holder's journal, by holder.
     private JournalSeen[string] journalsSeen;
 
-    private enum journalMode = OpenMode(Access.write, Disposition.createOrTruncate);
+    private enum journalMode = OpenMode(Access.write, Disposition.createNew);
     private static auto openJournal(ref D d, string name) => d.openFile!journalMode(name);
     private alias JournalFile = typeof(openJournal(*cast(D*) null, "").value);
 
@@ -525,13 +534,13 @@ struct Store(D)
             auto holders = v.value.walkAll("holders");
             if (holders.hasError)
                 return false;
-            auto j = openJournal(holders.value, holder);
-            if (j.hasError)
+            // Its own: a journal of the name another store made is no one's to
+            // take over.
+            s.holder = holder;
+            if (!s.beginJournal(holders.value))
                 return false;
-            s.journal = move(j.value);
-            s.journaling = true;
         }
-        foreach (sub; ["results", "manifests", "leases", "staging", "trash", "preimages", "recency", "records", "digests",
+        foreach (sub; ["results", "manifests", "leases", "staging", "trash", "preimages", "records", "digests",
                 "probes", "fast", "ended"])
             if (v.value.walkAll(sub).hasError)
                 return false;
@@ -636,6 +645,7 @@ struct Store(D)
             return false;
         if (dir.value.writeFileAtomic(digest, p.text).hasError)
             return false;
+        grew();
         probeBlocks.remove(digest);
         return true;
     }
@@ -758,8 +768,8 @@ struct Store(D)
                 list ~= other;
         }
         auto dir = v.walk("manifests");
-        if (!dir.hasError)
-            cast(void) dir.value.writeFileAtomic(declaredKey, manifestListText(list));
+        if (!dir.hasError && !dir.value.writeFileAtomic(declaredKey, manifestListText(list)).hasError)
+            grew();
     }
 
     /**
@@ -979,6 +989,7 @@ struct Store(D)
                 cast(void) staging.value.renameAt(stage, trash.value, stage);
             published = winner;
         }
+        grew();
         if (parent.symlinkAt(name, linkTarget.replace("{}", key)).hasError)
             note ~= (note.length ? "; " : "") ~ "cannot link " ~ name ~ " to the result";
         return published;
@@ -989,9 +1000,9 @@ struct Store(D)
     void recordPreimage(string task, scope const(char)[] preimage)
     {
         auto dir = v.walkAll("preimages");
-        if (!dir.hasError)
-            cast(void) dir.value.writeFileAtomic(taskFileName(task),
-                "format " ~ formatVersion.text ~ "\ntask " ~ task ~ "\n" ~ preimage);
+        if (!dir.hasError && !dir.value.writeFileAtomic(taskFileName(task),
+                "format " ~ formatVersion.text ~ "\ntask " ~ task ~ "\n" ~ preimage).hasError)
+            grew();
     }
 
     /// The preimage `task` last published, without its header; null when
@@ -1121,6 +1132,18 @@ struct Store(D)
         return r;
     }
 
+    /// BGS12: the record of the result published under `resultKey`, read
+    /// without a lease or a check; null when there is none to parse.
+    ResultRecord* publishedRecord(string resultKey)
+    {
+        string source;
+        auto r = new ResultRecord;
+        if (!readAll(v, "results/" ~ resultKey ~ "/record", source) || !parseRecord(source, *r)
+            || r.resultKey != resultKey)
+            return null;
+        return r;
+    }
+
     /// Whether `resultKey`'s result is published.
     bool published(string resultKey)
     {
@@ -1184,6 +1207,14 @@ struct Store(D)
         return true;
     }
 
+    // BGS5: the store grew; the next run evicts, whatever it publishes.
+    private void grew()
+    {
+        enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
+        if (statPath(v, evictionDueMarker).hasError)
+            cast(void) v.openFile!mode(evictionDueMarker);
+    }
+
     /// BGS12: leases `resultKey` as a lookup does, then checks that no other
     /// process marks it (BGS4): false when either says the lookup would miss.
     bool hold(string resultKey) => lease(resultKey) && !markedByOthers(resultKey);
@@ -1216,8 +1247,10 @@ struct Store(D)
         import sparkles.base.vfs.types : StatMask;
 
         StoreEntry[] all;
-        // BGS5: a lease since the last fold is in a journal, live or ended.
+        // BGS5: when a lease on each was last written: the fold's log, and
+        // the journals since it.
         const leasedAt = journalRecency();
+        auto results = v.walk("results");
         foreach (key; names("results"))
         {
             string source;
@@ -1227,17 +1260,13 @@ struct Store(D)
             StoreEntry e = StoreEntry(key, r.task, r.toolchain);
             foreach (ref o; r.outputs)
                 e.bytes += o.size;
-            auto recency = v.walk("recency");
-            auto st = recency.hasError ? typeof(recency.value.statAt(key, StatMask.mtime))(recency.error)
-                : recency.value.statAt(key, StatMask.mtime);
-            if (st.hasError)
+            // A result no lease names is dated by its publication.
+            if (!results.hasError)
             {
-                auto results = v.walk("results");
-                if (!results.hasError)
-                    st = results.value.statAt(key, StatMask.mtime);
+                auto st = results.value.statAt(key, StatMask.mtime);
+                if (!st.hasError)
+                    e.recency = st.value.mtimeNs;
             }
-            if (!st.hasError)
-                e.recency = st.value.mtimeNs;
             if (auto t = key in leasedAt)
                 if (*t > e.recency)
                     e.recency = *t;
@@ -1304,7 +1333,7 @@ struct Store(D)
     /**
     Garbage collection (BGS5): empties `trash/`, removes the staging entries
     and marks of holders that no longer run, moves their journals to
-    `ended/`, and folds the ended journals into `recency/`. Returns how many
+    `ended/`, and folds the ended journals into `recency.log`. Returns how many
     entries went.
     */
     size_t collectGarbage(scope bool delegate(string holder) alive)
@@ -1427,6 +1456,9 @@ struct Store(D)
     {
         import std.algorithm.sorting : sort;
 
+        // Before the scan: whatever grows the store from now on marks it again.
+        cast(void) v.unlinkAt(evictionDueMarker);
+
         EvictionReport report;
         auto all = entries().sort!((a, b) => a.recency < b.recency).release;
         ulong total;
@@ -1456,10 +1488,6 @@ struct Store(D)
                     report.leased ~= e.key;
                 if (moved != Trashed.moved)
                     continue;
-                // Under the mark, so no lookup's touch since is lost.
-                auto recency = v.walk("recency");
-                if (!recency.hasError)
-                    cast(void) recency.value.unlinkAt(e.key);
                 unmark(e.key);
                 if (reclaim)
                 {
@@ -1527,20 +1555,17 @@ struct Store(D)
             }
         }
         report.recordBytes = records;
-        // BGS5: the journals of runs that ended, folded into `recency/`.
+        // BGS5: the journals of runs that ended, folded into `recency.log`.
         foldJournals();
-        // What a run that publishes nothing must still evict: a leased
-        // overshoot, waiting for its leases to end.
+        // A leased overshoot waits for the next eviction.
         if (report.resultBytes > resultsBound || report.recordBytes > recordsBound)
-            cast(void) v.writeFileAtomic(overshotMarker, "");
-        else
-            cast(void) v.unlinkAt(overshotMarker);
+            grew();
         return report;
     }
 
     // The entries of `<store>/<dir>` with their sizes, least recently
     // modified first; a manifest list dated by the later of its own write and
-    // its leading manifest's result's lease (`recency/<key>`), so a list a
+    // its leading manifest's result's last lease (BGS5), so a list a
     // hit used, which the hit does not rewrite, counts as used then (BGS5).
     private auto oldestFirst(string dir)
     {
@@ -1556,7 +1581,6 @@ struct Store(D)
         auto d = v.walk(dir);
         if (d.hasError)
             return all;
-        auto recency = v.walk("recency");
         const leasedAt = dir == "manifests" ? journalRecency() : null;
         foreach (name; names(dir))
         {
@@ -1564,7 +1588,7 @@ struct Store(D)
             if (st.hasError)
                 continue;
             long mtime = st.value.mtimeNs;
-            if (dir == "manifests" && !recency.hasError)
+            if (dir == "manifests")
             {
                 string source;
                 if (readAll(d.value, name, source))
@@ -1572,9 +1596,6 @@ struct Store(D)
                     const lead = parseManifestList(source);
                     if (lead.length && lead[0].resultKey.length)
                     {
-                        auto used = recency.value.statAt(lead[0].resultKey, StatMask.mtime);
-                        if (!used.hasError && used.value.mtimeNs > mtime)
-                            mtime = used.value.mtimeNs;
                         if (auto t = lead[0].resultKey in leasedAt)
                             if (*t > mtime)
                                 mtime = *t;
@@ -1733,7 +1754,7 @@ struct Store(D)
     /**
     Ends every lease this process holds (BGS4): its journal moves to
     `ended/`, where it keeps dating what it leased until eviction folds it
-    into `recency/` (BGS5), and a new, empty one takes its place.
+    into `recency.log` (BGS5), and a new one takes its place.
     */
     void releaseLeases()
     {
@@ -1741,13 +1762,7 @@ struct Store(D)
         auto holders = v.walk("holders");
         if (holders.hasError)
             return;
-        auto j = openJournal(holders.value, holder);
-        if (j.hasError)
-            return;
-        import core.lifetime : move;
-
-        journal = move(j.value);
-        journaling = true;
+        cast(void) beginJournal(holders.value);
     }
 
     /// Ends every lease this process holds, and its holder file, which is its
@@ -1762,31 +1777,50 @@ struct Store(D)
     }
 
     // Moves this process's journal to `ended/`, under a name no other
-    // journal there has, and forgets what it leased.
+    // journal there has, and forgets what it leased; one that leased nothing
+    // dates nothing, and goes. Its holder file goes from `holders/` either way.
     private void endJournal()
     {
-        if (journaling || leased.length)
+        destroy(journal);
+        journaling = false;
+        auto holders = v.walk("holders");
+        if (!holders.hasError)
         {
-            destroy(journal);
-            journaling = false;
-            auto holders = v.walk("holders");
             auto ended = v.walk("ended");
             const name = text(holder, ".", journalsEnded++);
-            if (!holders.hasError && (ended.hasError || holders.value.renameAt(holder, ended.value, name).hasError))
+            if (!leased.length || ended.hasError || holders.value.renameAt(holder, ended.value, name).hasError)
                 cast(void) holders.value.unlinkAt(holder);
         }
         leased = null;
         leasedNow = null;
     }
 
+    // Creates this process's journal, `holders/<holder>`, which must not
+    // exist, and writes its first line: the generation that tells it from
+    // every journal of the name before it (BGS4).
+    private bool beginJournal(ref D holders)
+    {
+        import core.lifetime : move;
+
+        auto j = openJournal(holders, holder);
+        if (j.hasError)
+            return false;
+        journal = move(j.value);
+        journaling = true;
+        ubyte[8] generation;
+        (() @trusted => arc4random_buf(generation.ptr, generation.length))();
+        return appendJournal("#" ~ hexOf(generation[]) ~ "\n");
+    }
+
     /*
     BGS4: whether another live process leases `key`: whether its journal
-    lists it, read after the caller marked the key (BGS5). A journal is read
-    again only when its identity or size changed since this process last
-    read it; a line not yet ended by a line break is not yet a lease, and
-    the lookup that is writing it will meet the mark. A holder that has
-    ended (by `alive`) leases nothing. A journal or listing that cannot be
-    read counts as a lease.
+    lists it, read after the caller marked the key (BGS5), whole and through
+    one handle. Its key set is parsed again only when its generation (its
+    first line) or its length changed since this process last read it: a
+    journal only grows within a generation. A line not yet ended by a line
+    break is not yet a lease, and the lookup that is writing it will meet
+    the mark. A holder that has ended (by `alive`) leases nothing. A journal
+    or listing that cannot be read counts as a lease.
     */
     private bool journalsLease(string key, scope bool delegate(string holder) alive)
     {
@@ -1801,21 +1835,21 @@ struct Store(D)
         {
             if (h == holder || !alive(h))
                 continue;
-            auto st = holders.value.statAt(h, identityMask);
-            if (st.hasError)
+            ubyte[] bytes;
+            if (!readBytes(holders.value, h, bytes))
             {
-                if (st.error.kind == ErrorKind.notFound)
+                if (statPath(holders.value, h).hasError)
                     continue; // it ended meanwhile
                 return true;
             }
+            size_t first;
+            while (first < bytes.length && bytes[first] != '\n')
+                ++first;
+            const generation = (cast(const(char)[]) bytes[0 .. first]).idup;
             auto seen = h in journalsSeen;
-            if (seen is null || seen.device != st.value.device || seen.inode != st.value.inode
-                || seen.size != st.value.size)
+            if (seen is null || seen.generation != generation || seen.size != bytes.length)
             {
-                ubyte[] bytes;
-                if (!readBytes(holders.value, h, bytes))
-                    return true;
-                JournalSeen s = JournalSeen(st.value.device, st.value.inode, bytes.length);
+                JournalSeen s = JournalSeen(generation, bytes.length);
                 foreach (line; journalKeys(bytes))
                     s.keys[line] = true;
                 journalsSeen[h] = s;
@@ -1828,12 +1862,13 @@ struct Store(D)
     }
 
     /*
-    BGS5: each result's recency from the journals, live and ended: the
-    latest modification time of a journal that lists it.
+    BGS5: when a lease on each result was last written: the latest of the
+    time `recency.log` holds for it, which folds record, and of the
+    modification time of each journal, live or ended, that lists it.
     */
     private long[string] journalRecency()
     {
-        long[string] at;
+        long[string] at = foldedRecency();
         foreach (dir; ["holders", "ended"])
         {
             auto d = v.walk(dir);
@@ -1858,60 +1893,71 @@ struct Store(D)
         return at;
     }
 
+    // The times `recency.log` holds, by result key: a line each, the time in
+    // nanoseconds, a space, the key.
+    private long[string] foldedRecency()
+    {
+        import std.conv : ConvException, to;
+
+        long[string] at;
+        string source;
+        if (!readAll(v, recencyLog, source))
+            return at;
+        foreach (line; source.splitter('\n'))
+        {
+            const space = line.indexOf(' ');
+            if (space <= 0)
+                continue;
+            try
+                at[line[space + 1 .. $]] = line[0 .. space].to!long;
+            catch (ConvException)
+                continue;
+        }
+        return at;
+    }
+
     /*
-    BGS5: folds the ended journals into `recency/`: each published result
-    one lists is touched once, in the order of the latest journal listing
-    it, oldest first, so their order stays; then the journals go.
+    BGS5: folds the ended journals into `recency.log`: each published result
+    one lists keeps the later of the time the log held and the time of the
+    latest journal listing it, so a fold changes no result's recency; a
+    result no longer published leaves the log. The journals go only once the
+    log that holds them is written. Two folds at once may lose one's
+    journals' times, which only reorders eviction (D38).
     */
     private void foldJournals()
     {
-        import std.algorithm.sorting : sort;
-
         auto ended = v.walk("ended");
-        auto recency = v.walkAll("recency");
-        if (ended.hasError || recency.hasError)
+        if (ended.hasError)
             return;
-        static struct Aged
-        {
-            string name;
-            long mtime;
-            string[] keys;
-        }
-        Aged[] all;
+        long[string] at = foldedRecency();
+        string[] folded;
         foreach (name; names("ended"))
         {
             auto st = ended.value.statAt(name, StatMask.mtime);
             ubyte[] bytes;
             if (st.hasError || !readBytes(ended.value, name, bytes))
                 continue;
-            string[] keys;
+            folded ~= name;
             foreach (k; journalKeys(bytes))
-                keys ~= k;
-            all ~= Aged(name, st.value.mtimeNs, keys);
-        }
-        all.sort!((a, b) => a.mtime < b.mtime || a.mtime == b.mtime && a.name < b.name);
-        size_t[string] latest;
-        foreach (i, ref a; all)
-            foreach (k; a.keys)
-                latest[k] = i;
-        enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
-        foreach (i, ref a; all)
-        {
-            foreach (k; a.keys)
-                if (latest[k] == i && !statPath(v, "results/" ~ k).hasError)
+                if (auto t = k in at)
                 {
-                    // A truncating create and a one-byte write: no fsync,
-                    // and the size changes, so the time moves everywhere.
-                    auto touched = recency.value.openFile!mode(k);
-                    if (!touched.hasError)
-                    {
-                        static immutable ubyte[1] mark = ['\n'];
-                        cast(void) touched.value.write(mark[]);
-                    }
+                    if (st.value.mtimeNs > *t)
+                        *t = st.value.mtimeNs;
                 }
-            cast(void) ended.value.unlinkAt(a.name);
+                else
+                    at[k] = st.value.mtimeNs;
         }
+        string log;
+        auto results = v.walk("results");
+        foreach (k, t; at)
+            if (!results.hasError && !results.value.statAt(k).hasError)
+                log ~= text(t, " ", k, "\n");
+        if (v.writeFileAtomic(recencyLog, log).hasError)
+            return;
+        foreach (name; folded)
+            cast(void) ended.value.unlinkAt(name);
     }
+
 
     private const(ResultRecord)* failed(string why)
     {
@@ -2908,10 +2954,10 @@ private bool word(scope const(char)[] line, string keyword, out string rest) @sa
     assert(statPath(build.value, layoutDir ~ "/ended/9-9.dead").hasError, "folded once it was ended");
 }
 
-/// BGS5: an eviction that leaves the store over its bound, a live lease
-/// holding a result, says so in `overshot`, which the next eviction under the
-/// bound removes: a run that publishes nothing evicts only while it is there.
-@("build_graph.store.evict.overshotMarker")
+/// BGS5: a publication marks the store as due an eviction, and so does an
+/// eviction that a live lease held over its bound; one that ends within it
+/// leaves no mark: a run that publishes nothing evicts only while it is there.
+@("build_graph.store.evict.evictionDueMarker")
 @system unittest
 {
     import sparkles.base.hash.blake3 : blake3;
@@ -2945,14 +2991,17 @@ private bool word(scope const(char)[] line, string keyword, out string rest) @sa
     assert(store.publish(out_.value, "a", r, "../../../build/" ~ layoutDir ~ "/results/{}/out") !is null);
     store.releaseLeases();
     bool everyone(string) => true;
-    bool overshot() => !statPath(build.value, layoutDir ~ "/" ~ overshotMarker).hasError;
+    bool due() => !statPath(build.value, layoutDir ~ "/" ~ evictionDueMarker).hasError;
 
+    assert(due(), "the publication grew the store");
     assert(reader.find("a-key") !is null);
     auto report = store.evict(50, 1UL << 30, &everyone);
-    assert(report.leased == ["a-key"] && overshot(), "the reader's lease holds it over the bound");
+    assert(report.leased == ["a-key"] && due(), "the reader's lease holds it over the bound");
     reader.releaseLeases();
     report = store.evict(50, 1UL << 30, &everyone);
-    assert(report.evicted == ["a-key"] && !overshot(), "once the lease ended it went");
+    assert(report.evicted == ["a-key"] && !due(), "once the lease ended it went");
+    report = store.evict(1UL << 30, 1UL << 30, &everyone);
+    assert(!due(), "an eviction within the bounds leaves none");
 }
 
 /// BGS4, BGS6: verification leases each result it rehashes, so another

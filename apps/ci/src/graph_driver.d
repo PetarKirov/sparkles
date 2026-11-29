@@ -2138,13 +2138,13 @@ void finishRun(ref PreparedRun p, const RunOptions o)
     if (o.cache.length && !p.dry)
     {
         import sparkles.build_graph.execute : storeOperation;
-        import sparkles.build_graph.store : layoutDir, overshotMarker;
+        import sparkles.build_graph.store : evictionDueMarker, layoutDir;
 
         auto discard = appender!string;
-        // A run that published nothing left the store as the last eviction
-        // did, unless that one left a leased overshoot to retry.
+        // A run that published nothing evicts only when the store grew since
+        // an eviction began, or one left it over a bound (BGS5).
         const store = buildPath(o.cache, "build", layoutDir);
-        if (p.run.stats.published || exists(buildPath(store, overshotMarker)))
+        if (p.run.stats.published || exists(buildPath(store, evictionDueMarker)))
             cast(void) storeOperation(o.cache, "evict", discard);
         // BGS10: the older layouts idle for longer than
         // `SPARKLES_STORE_LAYOUT_IDLE` (an age, a week when unset), looked

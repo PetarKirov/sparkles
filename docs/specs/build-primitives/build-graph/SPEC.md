@@ -821,6 +821,8 @@ The store's layout is:
 | `<store>/last-used`        | touched by every run that opens the store (BGS10)                             |
 | `<store>/holders/<holder>` | one file per process that has the store open, its lease journal (BGS4, BGS10) |
 | `<store>/ended/`           | the lease journals of processes that ended, until eviction folds them (BGS5)  |
+| `<store>/recency.log`      | when a lease on each result was last written, as folds record it (BGS5)       |
+| `<store>/eviction-due`     | present while the store grew since an eviction began (BGS5)                   |
 | `<store>/staging/`         | entries being written                                                         |
 | `<store>/trash/`           | entries being evicted or discarded                                            |
 | `<store>/prune-token`      | replaced by each change that can make a manifest prunable                     |
@@ -877,12 +879,16 @@ holds.
 publishes, and **must** hold the lease until its run ends.
 
 - **Lease journals:** a lease is a line, the result key, in the holder's
-  journal, `holders/<holder>`: one file per process, named by its process id
-  and start time, and on Linux its PID namespace, which it creates as it
-  opens the store and appends to with one write per lease, or one for many. A
-  line not yet ended by a line break is no lease. Ending its leases moves the
-  journal to `ended/` and begins an empty one; ending its run moves it there
-  too. A holder is gone when no process has its id in its namespace; a holder
+  journal, `holders/<holder>`: one file per open store, named by its
+  process id, its start time and the store's number in the process, and on
+  Linux its PID namespace. The process creates it as it opens the store, and
+  only if no file has the name, beginning it with a line of its own, `#`
+  and a random generation, then appends one write per lease, or one for
+  many. A line not yet ended by a line break is no lease. A remover reads a
+  journal through one handle, and parses it again whenever its generation or
+  its length changed: a journal only grows within its generation. Ending its
+  leases moves the journal to `ended/` and begins a new one; ending its run
+  moves it there too, or removes it when it leased nothing. A holder is gone when no process has its id in its namespace; a holder
   in another namespace, such as a container sharing the cache, counts as
   running, so its leases and marks (BGS5) wait for garbage collection in its
   own namespace. A gone holder's journal leases nothing, and garbage
@@ -908,10 +914,13 @@ by evicting its least recently used entries first:
   lookups need.
 
 A result's recency is the last time a lease on it was written: the latest
-modification time of a journal, live or ended, that lists it (BGS4), or of
-`recency/<key>`, into which eviction and garbage collection fold the ended
-journals, touching each listed result once in the order of the latest
-journal listing it; a result no lease names is dated by its publication.
+modification time of a journal, live or ended, that lists it (BGS4), or the
+time `<store>/recency.log` holds for it. Eviction and garbage collection
+fold the ended journals into that log, each published result keeping the
+later of its logged time and its latest journal's, and remove the journals
+only once the log holding them is written; two folds at once may lose one's
+times, which only reorders eviction. A result no lease names is dated by
+its publication.
 The store does not read access times
 ([D38](./decisions.md#d38-plain-lru-touched-at-lease-creation-accepted)).
 A process that ends leaves its journal in `ended/`, and one that would
@@ -919,9 +928,12 @@ leave more than 64 there folds them first. Eviction follows these rules:
 
 - **Off the publish path:** eviction runs when a bound is exceeded, in a task
   of its own, and evicts down to 90 % of the bound. Publication never waits
-  for it. A run that published nothing leaves the store as the last eviction
-  found it, so `ci` evicts after such a run only while `<store>/overshot`
-  says that eviction left the store over a bound.
+  for it. `<store>/eviction-due` is made whenever the store grows (a
+  publication, a probe block, a preimage or a manifest list written) and by
+  an eviction that a live lease held over a bound, and removed as an
+  eviction begins; `ci` evicts after a run that published nothing only while
+  it is there, so a publisher that crashed before its own eviction is evicted
+  by the next run.
 - **On a full disk:** a consumer that finds the store's file system under its
   reserve **may** evict the results down to a lower bound, as far as needed to
   restore it (`ci`'s CIC23); the same order and the same leases apply. Such an

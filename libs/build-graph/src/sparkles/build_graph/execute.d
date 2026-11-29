@@ -557,11 +557,16 @@ TaskId withoutSuffix(TaskId id, string suffix) @safe pure
 
 private string leaseHolder() @safe
 {
+    import core.atomic : atomicOp;
     import core.sys.posix.unistd : getpid;
     import std.datetime.systime : Clock;
 
+    // And this store's number in the process, so no two stores it opens
+    // in one clock tick share a journal.
+    static shared ulong opened;
+    const n = atomicOp!"+="(opened, 1);
     const ns = pidNamespace();
-    return text((() @trusted => getpid())(), "-", Clock.currStdTime, ns ? text("n", ns) : "");
+    return text((() @trusted => getpid())(), "-", Clock.currStdTime, "c", n, ns ? text("n", ns) : "");
 }
 
 // This process's PID namespace, by the inode of `/proc/self/ns/pid`; 0

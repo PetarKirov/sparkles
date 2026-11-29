@@ -2908,6 +2908,7 @@ string[] storeDir(string cache, string sub)
 string[] journalLeases(string cache, string prefix)
 {
     import std.algorithm.iteration : splitter, uniq;
+    import std.string : lastIndexOf;
     import std.file : readText;
 
     string[] keys;
@@ -2918,8 +2919,11 @@ string[] journalLeases(string cache, string prefix)
             text_ = readText(buildPath(cache, "build", layoutDir, "holders", h));
         catch (Exception)
             continue;
-        foreach (k; text_.splitter('\n'))
-            if (k.length)
+        // Complete lines only, past the generation line: a line still being
+        // written is no lease (BGS4).
+        const ended = text_.lastIndexOf('\n');
+        foreach (k; (ended < 0 ? "" : text_[0 .. ended]).splitter('\n'))
+            if (k.length && k[0] != '#')
                 keys ~= k.idup;
     }
     return keys.sort.uniq.array;
