@@ -1586,16 +1586,44 @@ struct PreparedRun
 /**
 A run's capacity without `--jobs` (TDM10): the host's parallelism, its CPU
 quotas, memory, load and swap folded in; for a run with a memory budget
-(`budgeted`, on Linux), its CPU count under its quotas and load alone, since
-that budget follows the host's memory as the run goes (TDM18, CIC23) and a
-capacity cut by the memory free at the start would not.
+(`budgeted`, on Linux), its CPU count under its quotas and load, cut by its
+budget's cap (`budgetCap`: a small container's, a `--memory-max`), never by
+the memory free at the start or by swap: the budget follows the host's free
+memory as the run goes (TDM18, CIC23), and a capacity cut by what was free
+at the start would not.
 */
 uint defaultCapacity(bool budgeted) @safe
 {
     version (linux)
         if (budgeted)
-            return (() @trusted => explainResourceCaps(hwWorkerBudget().cpus, 0, hwLoadAverageCenti()).workers)();
+        {
+            const cpus = (() @trusted => hwWorkerBudget().cpus)();
+            return explainResourceCaps(cpus, budgetCap(), (() @trusted => hwLoadAverageCenti())()).workers;
+        }
     return (() @trusted => hwParallelism())();
+}
+
+/**
+The memory a budgeted run's budget is capped by (CIC23): the bounding
+cgroup's `memory.max`, else 85 % of the host's memory, less `ci`'s reserve;
+elsewhere the host's memory. What its capacity and its example fan-out are
+cut by, never the memory free at the start.
+*/
+ulong budgetCap() @safe
+{
+    version (linux)
+    {
+        import run_resources : memoryBudget, memoryLimitOf, residentBytes;
+        import run_scope : limitingCgroup;
+
+        return memoryBudget(memoryLimitOf((() @trusted => limitingCgroup())()).bytes, residentBytes());
+    }
+    else
+    {
+        import sparkles.base.hw_caps : hwMemoryBytes;
+
+        return (() @trusted => hwMemoryBytes())();
+    }
 }
 
 /**

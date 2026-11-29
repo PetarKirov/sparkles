@@ -81,7 +81,8 @@ import example_manifest : exampleRunsOnHost;
 import fence_audit : wrapperFenceEnd;
 import sparkles.base.buffer : SharedBuffer, UniqueBuffer;
 import sparkles.base.expected : andThen;
-import sparkles.base.hw_caps : hwMemoryBytes, hwOnlineCpuCount, hwParallelism;
+import sparkles.base.hw_caps : hwOnlineCpuCount;
+import graph_driver : budgetCap, defaultCapacity;
 import sparkles.base.logger : error, info, trace, warning;
 import sparkles.base.styled_template : styledText;
 import sparkles.base.text.case_text : asciiLower;
@@ -352,14 +353,17 @@ private uint exampleJobCount()
 
     // What this host will actually let us run in parallel: a CI container's
     // CPU quota, a ballooned VM's available RAM, and a high load average are
-    // all invisible to `totalCPUs`. `hwParallelism` folds those in.
-    uint jobs = hwParallelism();
+    // all invisible to `totalCPUs`. `defaultCapacity` folds those in, the
+    // memory as the graph's budget caps it, not as it is free at the start
+    // (TDM10): the budget follows the host as the run goes.
+    uint jobs = defaultCapacity(true);
 
     // Compiler jobs are hungrier than a generic worker: budget ~2 GiB of
-    // *total* RAM per concurrent build. Available-RAM clamps already applied
-    // above; this one catches a 7 GiB GitHub-hosted macOS VM that still
+    // the memory the budget is capped by (CIC23: a container's limit, or
+    // most of the host's) per concurrent build. This one catches a 7 GiB
+    // GitHub-hosted macOS VM that still
     // reports 3–4 CPUs.
-    if (const mem = hwMemoryBytes())
+    if (const mem = budgetCap())
     {
         const byMem = cast(uint)(mem / (2UL << 30));
         if (byMem >= 1 && byMem < jobs)
