@@ -1496,7 +1496,8 @@ private PlanClock planClock(string cache) @safe
 // read changed; says why not at trace level.
 private bool takeKeptPlan(string file, string request, out Planned plan)
 {
-    import std.file : exists, readText;
+    import std.exception : assumeUnique;
+    import std.file : exists, read;
     import sparkles.base.logger : trace;
     import plan_reuse : Checked, reusePlan;
 
@@ -1505,9 +1506,10 @@ private bool takeKeptPlan(string file, string request, out Planned plan)
         trace(i"plan: none kept for this request; planning");
         return false;
     }
+    // Read whole, unvalidated: the parser reads its bytes, as `ci` wrote them.
     string source;
     try
-        source = readText(file);
+        source = (() @trusted => assumeUnique(cast(char[]) read(file)))();
     catch (Exception e)
     {
         trace(i"plan: the kept plan cannot be read ($(e.msg)); planning");
