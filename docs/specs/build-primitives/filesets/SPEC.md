@@ -304,8 +304,12 @@ from one resolution is rejected by another.
 and the storage a resolution holds are bounded by configured limits.
 Exceeding the nesting or name limit is a returned error; a directory needing
 more requests than a batch holds is batched as `FSM3` says. The storage is
-allocated when the resolution is made, and running out of it is the error
-`capacityExceeded`, never growth:
+reserved when the resolution is made, and running out of it is the error
+`capacityExceeded`, never growth. Four of its stores (the entries, the names,
+the evaluation states and the unit order) are arenas filled from their tops; on
+POSIX each is mapped afresh, so its address space is reserved when the
+resolution is made and its pages are committed as they are written (elsewhere,
+zeroed memory from the C heap):
 
 - **entries held at once** (`maxEntries`): the listing of each directory on
   the path from the start root down to the one being resolved, together
@@ -318,7 +322,7 @@ allocated when the resolution is made, and running out of it is the error
 
 Defaults: depth 64, name 255 bytes — the values NAR and Snix independently
 chose, the former explicitly to bound stack use on a coroutine stack — and
-65,536 entries, 4,096 directories and 4 MiB of names, which commit about
+65,536 entries, 4,096 directories and 4 MiB of names, which reserve about
 22 MiB when a resolution is made
 ([A25](./decisions.md#a25-the-storage-bounds-stay-fixed)). A directory of
 more than 65,536 entries, or sibling directories holding more than that
