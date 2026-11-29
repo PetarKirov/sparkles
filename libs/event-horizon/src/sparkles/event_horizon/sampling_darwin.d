@@ -304,6 +304,7 @@ package struct TreeSampler
         const cpu = ledger.total();
         usage.userTime = cpuDuration(cpu.userTicks, timebase);
         usage.systemTime = cpuDuration(cpu.systemTicks, timebase);
+        usage.currentRssBytes = resident > size_t.max ? size_t.max : cast(size_t) resident;
         if (resident > usage.peakRssBytes)
             usage.peakRssBytes = resident > size_t.max ? size_t.max : cast(size_t) resident;
         if (scratch.length > usage.peakProcesses)

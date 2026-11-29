@@ -334,6 +334,10 @@ struct ProcessResourceUsage
     SampleSource source;
     bool accountingSaturated; /// a per-sample work budget was hit at least once
     bool samplingDegraded;    /// a sample was skipped, aborted, or refused
+    /// The tree's resident set at the last sample that saw it, on the same
+    /// basis as `peakRssBytes`: what it holds now, where the peak says what it
+    /// held most.
+    size_t currentRssBytes;
 }
 
 /// Whether the supervisor consumed the root's exit status (SPEC §13.7).

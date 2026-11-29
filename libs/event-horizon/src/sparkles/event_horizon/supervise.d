@@ -4075,6 +4075,8 @@ unittest
                     "sample counters are cumulative");
                 lastCount = ev.usage.sampleCount;
                 assert(ev.usage.wallTime > Duration.zero);
+                // What the tree holds now never exceeds what it held most.
+                assert(ev.usage.currentRssBytes <= ev.usage.peakRssBytes);
             }
         // procfs on Linux, libproc on Darwin: both sample for real.
         assert(samples >= 3, "interval sampling fired repeatedly");
