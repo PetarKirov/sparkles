@@ -2106,6 +2106,29 @@ ulong runMemoryPeak()
 
 /// What a run leaves after the executor: the store's eviction (BGS5), the
 /// dub trap's calls, and a determinism check's private outputs removed.
+/*
+BGS10: whether a run should look for older layouts to collect: when it last
+looked, by `<cache>/build/layouts-checked`, is an hour gone or unknown. It
+dates the look now, so another run within the hour leaves it.
+*/
+private bool layoutsDue(string cache)
+{
+    import std.datetime.systime : Clock;
+    import std.file : exists, timeLastModified, write;
+
+    const stamp = buildPath(cache, "build", "layouts-checked");
+    try
+    {
+        if (exists(stamp) && Clock.currTime - timeLastModified(stamp) < 1.hours)
+            return false;
+        write(stamp, "");
+    }
+    catch (Exception)
+    {
+    }
+    return true;
+}
+
 void finishRun(ref PreparedRun p, const RunOptions o)
 {
     import std.array : appender;
@@ -2115,12 +2138,19 @@ void finishRun(ref PreparedRun p, const RunOptions o)
     if (o.cache.length && !p.dry)
     {
         import sparkles.build_graph.execute : storeOperation;
+        import sparkles.build_graph.store : layoutDir, overshotMarker;
 
         auto discard = appender!string;
-        cast(void) storeOperation(o.cache, "evict", discard);
+        // A run that published nothing left the store as the last eviction
+        // did, unless that one left a leased overshoot to retry.
+        const store = buildPath(o.cache, "build", layoutDir);
+        if (p.run.stats.published || exists(buildPath(store, overshotMarker)))
+            cast(void) storeOperation(o.cache, "evict", discard);
         // BGS10: the older layouts idle for longer than
-        // `SPARKLES_STORE_LAYOUT_IDLE` (an age, a week when unset).
-        cast(void) storeOperation(o.cache, pruneLayoutsOp(layoutIdle()), discard);
+        // `SPARKLES_STORE_LAYOUT_IDLE` (an age, a week when unset), looked
+        // for at most once an hour by a run that published nothing.
+        if (p.run.stats.published || layoutsDue(o.cache))
+            cast(void) storeOperation(o.cache, pruneLayoutsOp(layoutIdle()), discard);
     }
     if (exists(buildPath(p.trap, "calls")))
         p.run.dubCalls = readText(buildPath(p.trap, "calls"));
