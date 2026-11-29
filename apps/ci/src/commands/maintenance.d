@@ -359,10 +359,11 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
         info(i"$(budget)");
         info(i"disk at the start: $(watch.report())");
     }
-    import sparkles.base.hw_caps : hwParallelism;
+    import graph_driver : defaultCapacity;
 
-    // TDM10: the host's parallelism, its quotas and load folded in.
-    const result = runActionsAcross(parts, across, echo, hwParallelism(), stats, failFast, handlers, reporting);
+    // TDM10: the host's parallelism, its quotas and load folded in, cut by
+    // the budget's cap, not the memory free at the start.
+    const result = runActionsAcross(parts, across, echo, defaultCapacity(true), stats, failFast, handlers, reporting);
     version (linux)
     {
         import sparkles.build_primitives.task.model : CancelCause;

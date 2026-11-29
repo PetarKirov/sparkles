@@ -114,9 +114,9 @@ RunExpected!void runPipeline(in PipelineRequest r)
     if (r.from.length)
         subPackages = subPackages.filter!(d => r.from.canFind(d.baseName)).array;
     const names = subPackages.map!(d => d.baseName).array;
-    import sparkles.base.hw_caps : hwParallelism;
+    import graph_driver : defaultCapacity;
 
-    const capacity = r.jobs ? r.jobs : hwParallelism(); // TDM10
+    const capacity = r.jobs ? r.jobs : defaultCapacity(true); // TDM10: the graph runs budgeted
 
     // The build graph's run: tests, extracted-mode legs, checks, commit scope.
     if (mode == "all" || mode == "test")
