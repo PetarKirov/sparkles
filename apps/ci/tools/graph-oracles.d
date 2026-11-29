@@ -993,12 +993,17 @@ struct ScratchStore
         return store.publish(runOut, name, r, "../../../build/" ~ layoutDir ~ "/results/{}/out") !is null;
     }
 
-    /// Writes a lease on `key` held by `holder`, another process.
+    /// Writes a lease on `key` held by `holder`, another process: a line in
+    /// its journal (BGS4).
     void leaseAs(string key, string holder)
     {
-        auto leases = build.walkAll(layoutDir ~ "/leases/" ~ key);
-        assert(!leases.hasError);
-        assert(!leases.value.writeFileAtomic(holder, "").hasError);
+        import sparkles.build_graph.store : readAll;
+
+        auto holders = build.walkAll(layoutDir ~ "/holders");
+        assert(!holders.hasError);
+        string journal;
+        cast(void) readAll(holders.value, holder, journal);
+        assert(!holders.value.writeFileAtomic(holder, journal ~ key ~ "\n").hasError);
     }
 
     /// The names a directory beneath the layout holds.
@@ -2898,6 +2903,28 @@ string[] storeDir(string cache, string sub)
     return exists(dir) ? dirEntries(dir, SpanMode.shallow).map!(e => baseName(e.name)).array.sort.release : null;
 }
 
+/// The keys the live lease journals of holders whose names start with `prefix`
+/// lease in the store beneath `cache` (BGS4).
+string[] journalLeases(string cache, string prefix)
+{
+    import std.algorithm.iteration : splitter, uniq;
+    import std.file : readText;
+
+    string[] keys;
+    foreach (h; storeDir(cache, "holders").filter!(h => h.startsWith(prefix)))
+    {
+        string text_;
+        try
+            text_ = readText(buildPath(cache, "build", layoutDir, "holders", h));
+        catch (Exception)
+            continue;
+        foreach (k; text_.splitter('\n'))
+            if (k.length)
+                keys ~= k.idup;
+    }
+    return keys.sort.uniq.array;
+}
+
 /// `ci cache` operations against the store beneath `cache`: its exit status and lines.
 int storeOp(string cache, string op, out string lines)
 {
@@ -3044,8 +3071,7 @@ Verdict[] oracle7()
         const childId = text(c.pid.processID, "-");
         const reached = awaitFile(pause);
         // The results the paused builder leases: its holder name starts with its id.
-        const held = storeDir(cache, "leases").filter!(k => storeDir(cache, "leases/" ~ k)
-            .any!(h => h.startsWith(childId))).array;
+        const held = journalLeases(cache, childId);
         // A lookup leases a key before it reads the record, so a missed key is
         // leased too: only the published ones can be evicted.
         const resultsBefore = storeDir(cache, "results");
@@ -3056,8 +3082,7 @@ Verdict[] oracle7()
         std.process.kill(c.pid, SIGKILL);
         cast(void) c.wait();
         cast(void) storeOp(cache, "gc", second);
-        const leasesAfter = held.filter!(k => storeDir(cache, "leases/" ~ k)
-            .any!(h => h.startsWith(childId))).array;
+        const leasesAfter = journalLeases(cache, childId);
         cast(void) storeOp(cache, "evict=0", second);
         const leftAfter = leasedResults.filter!(k => storeDir(cache, "results").canFind(k)).array;
         vs ~= Verdict("step 3, a lease holder", !reached ? "the holder never reached a publication"
@@ -3079,7 +3104,7 @@ Verdict[] oracle7()
             // `sometimes` properties: some round must meet a publication in
             // flight, and some a live lease, or the pass shows nothing.
             midPublication += storeDir(busy, "staging").length > 0;
-            leased += storeDir(busy, "leases").any!(k => storeDir(busy, "leases/" ~ k).length > 0);
+            leased += journalLeases(busy, "").length > 0;
             cast(void) storeOp(busy, "gc", lines);
             cast(void) storeOp(busy, "evict=0", lines);
             ++sweeps;

@@ -3753,7 +3753,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     import core.sys.posix.unistd : getppid;
     import std.algorithm.iteration : splitter;
     import std.array : appender;
-    import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir, write;
+    import std.file : exists, mkdirRecurse, readText, remove, rmdirRecurse, tempDir, write;
     import std.path : buildPath;
     import std.process : environment, thisProcessID;
     import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
@@ -3798,12 +3798,12 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     cast(void) runOnce("first", null);
     const key = stats.resultKeys.get(id.text, null);
     assert(key.length, "the first run published");
-    // A lease another live process holds: this test's parent.
+    // A lease another live process holds: this test's parent, by a line in
+    // its journal.
     const result = buildPath(cache, "build", text("v", layoutVersion), "results", key);
     const made = readText(buildPath(result, "out", "done"));
-    const leases = buildPath(cache, "build", text("v", layoutVersion), "leases", key);
-    mkdirRecurse(leases);
-    write(buildPath(leases, text(getppid(), "-7")), "");
+    const journal = buildPath(cache, "build", text("v", layoutVersion), "holders", text(getppid(), "-7"));
+    write(journal, key ~ "\n");
 
     const transcript = runOnce("second", [id.text]);
     assert(stats.replaceWaits == [id.text], text(stats.replaceWaits));
@@ -3813,7 +3813,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     assert(readText(buildPath(result, "out", "done")) == made, "the result stays");
 
     // Once the lease ends, the replacement takes the published result's place.
-    rmdirRecurse(leases);
+    remove(journal);
     cast(void) runOnce("third", [id.text]);
     assert(stats.replaced == [id.text] && stats.trashed == [id.text] && !stats.replaceWaits.length,
         text(stats.replaced, stats.trashed, stats.replaceWaits));
