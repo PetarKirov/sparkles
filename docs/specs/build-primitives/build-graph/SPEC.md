@@ -648,21 +648,32 @@ The manifest comes from the compiler's dependency output. On LDC, that is
   with, the directory lies on the file system whose clock the run read
   (BGK5's probe), and both times predate that clock reading, taken before the
   listing, by BGK5's two seconds; otherwise the directory is listed again.
-  Each check validates a directory after its parent, and a directory **may**
-  be validated through a handle kept open since it was listed while its
-  parent's listing is the one it was opened from: renaming a directory into
-  place changes its parent's modification time. A directory **must** be
+  A run validates each directory once, after its parent, and a directory
+  **may** be validated through a handle kept open since it was listed while
+  its parent's listing is the one it was opened from: renaming a directory
+  into place changes its parent's modification time. A directory **must** be
   opened from its parent's handle, entry by entry, and never through a
   symbolic link: a link on the way leaves the directory unknown, since a
   change beneath the link's target changes nothing the walk validates. A
   directory that its parent's current listing lacks is absent; any other
-  missing directory **must** be looked up again on every check, and a
+  missing directory **must** be looked up again by each run, and a
   directory gone or unknown vouches for nothing beneath it. Candidates are
   normalized first; one with a `..` component is looked up itself. A walk,
   open or listing that fails leaves the directory unknown, and each candidate
-  in it is looked up itself, as is every path in the run directory, which the
-  run's own actions write. On other systems, whose file systems may fold
+  in it is looked up itself, as is every path in the run directory or the
+  cache, which the run's own actions write. On other systems, whose file systems may fold
   case, every candidate is looked up itself.
+- **Once per run:** a run keeps its first observation. It decides whether a
+  path exists, a lookup's candidates under one root and a set of probes at
+  most once, and digests each root BGK6 reads at most once; every manifest
+  and key that names them takes that answer, as each file's digest is taken
+  once per run (BGK5). A change made after the run first observed a path is
+  the next run's to see; BGK7's check of what a compiler read reads afresh.
+  What the run's own actions may write is decided each time it is checked: a
+  path in the run directory or the cache, named by a placeholder, absolutely
+  or, with the cache inside the worktree, relative to it, a lookup whose
+  candidates lie there, one that climbs with `..`, and a set of probes holding
+  any of them. A file in the cache that a BGK6 root holds is read afresh too.
 
 **BGK3: Several manifests per declared key.** The store **must** keep, under one
 declared key, a bounded list of manifests. Each manifest leads to its own
