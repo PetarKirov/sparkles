@@ -16,7 +16,7 @@ import std.range.primitives : put;
 import std.experimental.allocator.mallocator : Mallocator;
 
 import sparkles.base.buffer : UniqueBuffer;
-import sparkles.build_primitives.workspace.discovery : readWorkspaceAt, Workspace;
+import sparkles.build_primitives.workspace.discovery : readRootRecipeAt, readWorkspaceAt, Workspace;
 import sparkles.wired.sdl : parseEmbeddedSdlDocument, sdlDubRecipe, sdlEditor,
     SdlQualifiedName, SdlScalar, SdlScalarKind;
 import sparkles.wired.sdl.select : SdlSelector;
@@ -46,13 +46,61 @@ const(Workspace)* repositoryWorkspace(string repoRoot) @safe
     return result;
 }
 
-/// The sub-packages' directories, as the root `dub.sdl` lists them; none when
-/// the workspace cannot be read.
+/// What the root recipe alone names: the root package's name and its
+/// sub-packages' directories, normalized, in the order it lists them.
+struct RepositoryRoot
+{
+    string name;                 ///
+    string[] packageDirectories; ///
+}
+
+/**
+The repository's root recipe, read alone, once per process and per root
+($(REF readRootRecipeAt, sparkles,build_primitives,workspace,discovery)): no
+sub-package's recipe is read, so naming a package by its directory costs one
+recipe, not every one. Null when it cannot be read; a repository with no root
+recipe says nothing, and any other failure is logged as an error.
+*/
+const(RepositoryRoot)* repositoryRoot(string repoRoot) @safe
+{
+    import sparkles.base.logger : error;
+    import sparkles.build_primitives.workspace.package_graph : DiscoveryErrorKind, normalizeRepoPath;
+
+    static RepositoryRoot*[string] read;
+    if (auto known = repoRoot in read)
+        return *known;
+    auto m = readRootRecipeAt(repoRoot);
+    RepositoryRoot* result;
+    if (m.hasValue)
+    {
+        result = new RepositoryRoot(m.value.name);
+        foreach (ref sub; m.value.subPackages)
+            result.packageDirectories ~= normalizeRepoPath(sub.path);
+    }
+    else if (m.error.kind != DiscoveryErrorKind.noRootRecipe)
+        error(i"the root recipe cannot be read: $(m.error)");
+    read[repoRoot] = result;
+    return result;
+}
+
+/// The sub-packages' directories, as the root `dub.sdl` lists them, once every
+/// recipe reads ($(LREF repositoryWorkspace)); none when one cannot be read.
 @safe
 string[] subPackageDirectories(string repoRoot)
 {
     const w = repositoryWorkspace(repoRoot);
     return w is null ? [] : w.packageDirectories;
+}
+
+/// The sub-packages' directories as the root `dub.sdl` alone lists them
+/// ($(LREF repositoryRoot)): what names a package by its directory for a
+/// command's operand, before planning reads every recipe. None when it
+/// cannot be read.
+@safe
+string[] declaredSubPackageDirectories(string repoRoot)
+{
+    const r = repositoryRoot(repoRoot);
+    return r is null ? [] : r.packageDirectories.dup;
 }
 
 /// Names of all packages — root + subpackages — that live in this repo.
