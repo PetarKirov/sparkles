@@ -634,6 +634,11 @@ Verdict[] oracle16()
         const cache = freshCache("o16");
         RunOptions o;
         o.failFast = true;
+        // Both compiles must run at once for fail-fast to cancel the slow
+        // one: without the admission gate, whose headroom follows the host's
+        // free memory, their default charges fit the run's cap; with it, a
+        // host short of memory ran them one after the other.
+        o.withoutGate = true;
         o.adjustPlan = (ref Planned p) {
             wrapActions(p, dep.task("compile"), (string[] argv) => [sh(), "-c", tool("sleep") ~ " 20; exec \"$0\" \"$@\""] ~ argv);
         };
@@ -2800,14 +2805,21 @@ int childBuild(string[] args)
     o.jobs = 2;
     if (const t = option(args, "task"))
         o.tasks = [t];
-    // Oracle 16: the file system is full once the task's process ends,
-    // before its publication writes anything.
+    // Oracle 16: the file system is full once the wrapped command ends, while
+    // the action's shell still runs, before its publication writes anything.
+    // The run's admission gate,
+    // which would cancel it under the disk's floor (CIC23, TDM19) whenever it
+    // samples the disk before the run ends, is off: this step checks what a
+    // publication does on a full disk.
     if (const prefix = option(args, "fill-after"))
+    {
+        o.withoutGate = true;
         o.adjustExecution = (string task, ref ProcessAction pa) {
             if (task.startsWith(prefix))
                 pa.argv = [sh(), "-c", "\"$0\" \"$@\"; s=$?; " ~ tool("dd") ~ " if=/dev/zero of=" ~ cache
                     ~ "/filler bs=64k 2>/dev/null; exit $s"] ~ pa.argv;
         };
+    }
     if (const prefix = option(args, "counter"))
         o.adjustExecution = (string task, ref ProcessAction pa) {
             if (!task.startsWith(prefix))
