@@ -789,8 +789,10 @@ scope (CIC22), a caller's limited cgroup, or the run a parent `ci` started it
 in — or, unbounded, 85 % of the host's memory, in both cases less `ci`'s
 reserve: the larger of its resident set at the start and 2 GiB, which covers
 what it grows to over a run of every package, never more than half the limit.
-Below the cap, the budget is bounded each time the gate samples (every
-200 ms) by what the run's charged actions use, by the resident sets they last
+Below the cap, the budget is bounded each time the executor asks the gate (every
+admission pass, and at least every 250 ms while actions run; the memory
+available is read on every ask, the file systems and the pressure at most
+every 200 ms) by what the run's charged actions hold now, by the resident sets they last
 reported, plus the memory available to the run less the margin below which
 pressure holds (both below), without swap: it rises within a sample of memory
 being freed, and when it shrinks it only stops admitting, never stopping

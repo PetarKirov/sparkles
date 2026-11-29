@@ -322,7 +322,8 @@ private:
                     break;
                 case ProcessEventKind.sample:
                     if (ev.usage.sampled)
-                        ctx.usage(ev.usage.peakRssBytes, ev.usage.userTime + ev.usage.systemTime);
+                        ctx.usage(ev.usage.peakRssBytes, ev.usage.userTime + ev.usage.systemTime,
+                            ev.usage.currentRssBytes);
                     break;
                 case ProcessEventKind.exited:
                     break;

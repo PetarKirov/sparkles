@@ -1076,7 +1076,8 @@ final class RunWatch
     ulong holdMargin = ulong.max;
     private MonoTime lastAsked, lastEvicted;
     private bool asked, evictedOnce;
-    private AdmissionGate last;
+    private DiskState[] lastDisks; // the file systems at the last sample
+    private double lastPressure;   // the memory pressure then
     private shared bool evicting;
     private Thread evictor;
 
@@ -1139,42 +1140,45 @@ final class RunWatch
     }
 
     /**
-    The gate (TDM19): asked at most every 200 ms. Under a reserve on the
-    store's file system it starts evicting the store down to what fits, on a
-    thread of its own, at most every 30 seconds, and holds meanwhile.
+    The gate (TDM19): the file systems and the memory pressure read at most
+    every 200 ms, the memory available on every ask, so the headroom
+    (TDM18) pairs with the resident sets the executor credits as it asks.
+    Under a reserve on the store's file system it starts evicting the store
+    down to what fits, on a thread of its own, at most every 30 seconds, and
+    holds meanwhile.
     */
     AdmissionGate gate() @safe
     {
         import std.file : readText;
 
         const now = MonoTime.currTime;
-        if (asked && now - lastAsked < 200.msecs)
-            return last;
-        asked = true;
-        lastAsked = now;
-        auto ds = disks();
-        foreach (ref d; ds)
-            if (d.hasStore && d.free < diskReserve(d.size) && !atomicLoad(evicting)
-                && (!evictedOnce || now - lastEvicted > 30.seconds))
-            {
-                evictedOnce = true;
-                lastEvicted = now;
-                startEviction(evictionDeficit(d.free, diskReserve(d.size)));
-                break;
-            }
-        double pressure = 0;
-        foreach (file; pressureFiles)
+        if (!asked || now - lastAsked >= 200.msecs)
         {
-            try
+            asked = true;
+            lastAsked = now;
+            lastDisks = disks();
+            foreach (ref d; lastDisks)
+                if (d.hasStore && d.free < diskReserve(d.size) && !atomicLoad(evicting)
+                    && (!evictedOnce || now - lastEvicted > 30.seconds))
+                {
+                    evictedOnce = true;
+                    lastEvicted = now;
+                    startEviction(evictionDeficit(d.free, diskReserve(d.size)));
+                    break;
+                }
+            lastPressure = 0;
+            foreach (file; pressureFiles)
             {
-                pressure = pressureOf((() @trusted => readText(file))());
-                break;
+                try
+                {
+                    lastPressure = pressureOf((() @trusted => readText(file))());
+                    break;
+                }
+                catch (Exception)
+                    continue;
             }
-            catch (Exception)
-                continue;
         }
-        last = decideGate(ds, pressure, available(), holdMargin);
-        return last;
+        return decideGate(lastDisks, lastPressure, available(), holdMargin);
     }
 
     /**

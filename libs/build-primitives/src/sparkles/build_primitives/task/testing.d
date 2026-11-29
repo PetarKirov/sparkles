@@ -54,6 +54,12 @@ struct Script
     ulong rss;
     /// When the resident set is reported, after the start; zero: at once.
     Duration rssAfter;
+    /// What the task holds now at that report; zero: all of `rss`.
+    ulong currentRss;
+    /// A second report, at `fallAfter` after the start, keeping the peak
+    /// and holding `fallTo` now: memory the task freed.
+    Duration fallAfter;
+    ulong fallTo; /// ditto
     /// For a node that looks up first (TDM7): how long its lookup takes, and
     /// whether it finds a stored result, succeeding without executing.
     Duration lookup;
@@ -101,18 +107,24 @@ struct FakeDriver
                 ctx.output(OutputStream.stdout, line);
         foreach (line; script.notices)
             ctx.notice(line);
+        // The first report at `rssAfter`, holding `currentRss` (zero: all of
+        // `rss`); a second at `fallAfter`, the peak kept, holding `fallTo`.
+        const current = script.currentRss ? script.currentRss : script.rss;
+        Duration slept;
         if (script.rss && script.rssAfter > Duration.zero && script.rssAfter < script.duration)
         {
             cast(void) clock.sleep(script.rssAfter);
-            ctx.usage(script.rss, Duration.zero);
-            cast(void) clock.sleep(script.duration - script.rssAfter);
+            slept = script.rssAfter;
         }
-        else
+        if (script.rss)
+            ctx.usage(script.rss, Duration.zero, current);
+        if (script.rss && script.fallAfter > slept && script.fallAfter < script.duration)
         {
-            if (script.rss)
-                ctx.usage(script.rss, Duration.zero);
-            cast(void) clock.sleep(script.duration);
+            cast(void) clock.sleep(script.fallAfter - slept);
+            slept = script.fallAfter;
+            ctx.usage(script.rss, Duration.zero, script.fallTo);
         }
+        cast(void) clock.sleep(script.duration - slept);
         foreach (_; 0 .. script.yields)
         {
             ctx.exec.wake(ctx.exec.currentContext());

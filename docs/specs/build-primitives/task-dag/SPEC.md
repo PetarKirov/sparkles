@@ -385,10 +385,11 @@ together, nor fill the budget again once each reports its first resident set.
 A report of no resident set counts for nothing. Without a budget the
 dimension is off. The run's `memoryBudget` is a cap: each time the executor
 asks the gate (TDM19), the budget it fits charges in becomes the smaller of
-the cap and what the charged nodes use, by the resident sets they last
-reported, plus the gate's `headroom`, what the host has free beyond its
+the cap and what the charged nodes hold now, by the resident sets they last
+reported as current, not their peaks, plus the gate's `headroom`, what the host has free beyond its
 reserve. Charges a node has not grown into yet are not credited twice: what
-it has not taken is still in the headroom. The budget so rises as soon as
+it has not taken is still in the headroom; memory a node frees counts in both
+only until its next sample. The budget so rises as soon as
 the gate sees memory freed; when it shrinks below what the charged nodes
 hold, admission stops and nothing that runs is stopped. A claim runs alone by
 the cap, not by the budget of the moment. The predictions are the planner's: `ci` records each action's measured peak and
@@ -402,7 +403,11 @@ starts under a hold, and "runs" below means charged:
 - **Hold, bounded (memory pressure while memory runs short):** no further
   node starts while one runs,
   for at most 30 seconds since the hold began or a node last finished; with
-  nothing running, one node is admitted. Nothing running is stopped.
+  nothing running, one node is admitted. Nothing running is stopped. The
+  bound lifts the hold, not the budget: past it one more node starts only if
+  its claim fits the memory budget of the moment (TDM18), which the gate's
+  headroom keeps low while memory runs short, so under a hold that lasts a
+  node waits for one to end as often as for the bound.
 - **Hold, unbounded (a file system under its reserve):** no further node starts
   while one runs; with nothing running, the run is cancelled with the gate's
   message.
