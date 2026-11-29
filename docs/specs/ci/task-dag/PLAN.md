@@ -351,27 +351,38 @@ failed jobs page after complete runs remain is `partialPopulation`, naming
 the omitted run and counting only the complete ones, and exits zero, while
 no complete run fails; an empty comparison side fails and a split with both
 sides compares them; a 401 on the run list fails; jobs without runner labels
-and untimed steps degrade only their views, an untimed step never counted
-as zero. No progress line, error or JSON of theirs holds the token, which
+and untimed or malformed steps degrade only their views, counted over the
+jobs each view counts, an untimed step never counted as zero; a 401 or an
+undecodable response on a run's jobs fails the report, and a failing later
+jobs page omits its run whole (`ci_stats.fixtures.laterJobsPageFails`); a
+comparison over an empty window fails. With `--json`, standard output holds
+the JSON alone. No progress line, error or JSON of theirs holds the token, which
 every request carries as its header, and a dry run of `ci github
 mirror-checks` writes nothing and keeps the token to its header
 (`check_mirror.mirrorChecks.dryRunWritesNothingAndKeepsTheToken`). `ci stats
 --json` prints the report with its `degradations[]`, and the human report
 warns of each. `ci check commit-scope` runs as a compact one-node graph, its
-transcript printed only when it fails (`one_node.compactTranscript`): a
+transcript printed only when it fails (`one_node.compactTranscript.silentWhenPassing`): a
 passing commit hook prints nothing. Open: `ci stats`' requests block the
 scheduler's thread of its one-node graph rather than running on the blocking
 pool.
 
-## M12: `ci pipeline` and removal of the legacy path
+## M12: `ci pipeline`, beside the dub path
 
 - `ci pipeline` as the union graph of every CI job (SPEC §1.3), with the
   determinism check as one of its tasks (CIC13).
 - Placements (CIC14): the placement file, `--placement` and
   `ci placements list`, with shards packed from recorded wall times.
-- Verify that every production command constructs a graph and uses the common
-  executor. Remove superseded worker pools, serial loops, polling, duplicate
-  fail-fast code and command-owned live regions.
+- Verify that every production command the build graph can plan constructs a
+  graph and uses the common executor.
+- Keep the dub path, reachable as it is: the work the build graph does not
+  plan runs through dub. That is `ci test
+--watch`'s rounds, which run each package's `dub test` legs; the packages
+  planning refuses in `ci commits build-each` (CIC21); the tests that declare
+  dub as their subject (build graph D62), each a task of the common executor;
+  and the forwarding `dub`'s fallback, which hands its command line to dub
+  itself (CIC30). No command loses a route it has, and the dub path
+  needs no flag to reach.
 - Measure idle behavior, peak memory, weighted saturation and the pipeline's
   wall time against the current CI.
 - Measure the build graph's no-op run time, planning time, the stats and
@@ -385,6 +396,7 @@ pool.
   (build graph D41); the measurement records what that costs.
 
 Gate: `ci pipeline` covers every job `ci.yml` runs or names it as skipped.
+Each route of the dub path above still runs, and nothing else starts dub.
 Forced cancellation leaves no child process or live-region control residue.
 Default non-TTY output is stable across a randomized completion stress run.
 
@@ -392,7 +404,10 @@ Progress: `ci pipeline` runs the tests, the extracted modes, the checks and
 commit scopes as one build graph run, then the examples, the sanitized and
 slow tests and the determinism check as graphs of their own, and reports
 every `ci.yml` job, ran or skipped with its reason (`apps/ci/src/pipeline.d`).
-Open: one graph for all of it (the sanitizer's flags apply to every compile,
+The dub path keeps each route: the watch rounds plan `dub test` legs as
+tasks (`watch_round.d`), `ci commits build-each` builds a package planning
+refuses with dub (`each_commit.refusedUnit.byNameAndHost`), and the
+forwarding `dub` falls back to dub (`dub_forward.rules.decide`). Open: one graph for all of it (the sanitizer's flags apply to every compile,
 so it needs a variant beside the plain one), the measurements, and the
 cancellation and stress gates.
 
@@ -425,5 +440,5 @@ from the placements, and the `ci stats` terminology.
 | M9        | Examples                          | in progress |
 | M10       | Docs commands                     | in progress |
 | M11       | Stats, commits, maintenance       | in progress |
-| M12       | `ci pipeline`, legacy removal     | in progress |
+| M12       | `ci pipeline`, beside dub         | in progress |
 | M13       | Consumer migration                | in progress |
