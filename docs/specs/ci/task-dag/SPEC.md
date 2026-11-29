@@ -156,7 +156,8 @@ and the running ones as a timeline against a round axis that only grows (10s,
 20s, 30s, 1m, 2m … `roundAxis`), so a running bar grows to the right, in the
 rows left, when the terminal is at least 50 columns wide, unless
 `--no-timeline`; a tally of running,
-executed, reused, pending and failed tasks with the elapsed time; and beneath
+executed, reused, pending and failed tasks with the elapsed time, a task that
+looks up first (task-DAG TDM7) pending until it is charged; and beneath
 it, once the executor has admitted anything, the admission line (CIC28). Every
 duration it shows — a running task's, a bar's, the elapsed time — **must** be
 written and placed as the status lines write theirs: one decimal, ending at

@@ -241,9 +241,9 @@ final class RunObserver : Transcript
         tasks = new Task[graph.nodes.length];
     }
 
-    /// Whether the run's events ended (`finish` ran): only then does the
-    /// observer hold the whole run.
-    bool complete() const @safe pure nothrow @nogc => done_;
+    /// Whether the run's events ended: the run finished (`RunFinished`) and
+    /// `finish` ran. Only then does the observer hold the whole run.
+    bool complete() const @safe pure nothrow @nogc => done_ && ended;
 
     override void onEvent(const ref TaskEvent e) @safe
     {
@@ -254,7 +254,12 @@ final class RunObserver : Transcript
         }
         lastAt = e.at;
         e.payload.match!(
-            (const TaskStarted s) { tasks[s.task.value].ran = true; },
+            // TDM7: a task that looks up first runs once it is charged.
+            (const TaskStarted s) {
+                if (!(*graph)[s.task].resources.lookupFirst)
+                    tasks[s.task.value].ran = true;
+            },
+            (const TaskCharged c) { tasks[c.task.value].ran = true; },
             (const TaskReused r) { tasks[r.task.value].reused = true; },
             (const TaskFresh r) { tasks[r.task.value].reused = true; },
             (const TaskFinished f) {
@@ -267,6 +272,7 @@ final class RunObserver : Transcript
                 t.done = true;
             },
             (const AdmissionState s) { admitted(s, e.at); },
+            (const RunFinished _) { ended = true; },
             (_) {},
         );
     }
@@ -322,7 +328,10 @@ final class RunObserver : Transcript
             if (stats !is null)
                 if (auto w = t.id in stats.wallTimes)
                     return *w;
-            return t.elapsed;
+            // Without the driver's time, the events' only when they show the
+            // action ran: a result its digest record served (BGS5) and made
+            // later has only its lookup's span here.
+            return t.ran && !t.reused ? t.elapsed : Duration.zero;
         }
         MonoTime from(ref const Task t)
         {
@@ -357,7 +366,7 @@ private:
     Task[] tasks;
     TaskIndex[] order; // topological, kept past the graph
     RunSummary gathered; // the admission's part
-    bool began, admissionBegan, done_;
+    bool began, admissionBegan, done_, ended;
     MonoTime firstAt, lastAt, admissionFirst, admissionAt;
     WaitReason waiting;
 
@@ -381,8 +390,7 @@ private:
         gathered.capacity = s.capacity;
         gathered.threadBudget = s.threadBudget;
         gathered.memoryBudget = s.memoryBudget;
-        static if (__traits(hasMember, AdmissionState, "memoryCap"))
-            gathered.memoryCap = s.memoryCap;
+        gathered.memoryCap = s.memoryCap;
         if (s.tokensUsed > gathered.tokensPeak)
             gathered.tokensPeak = s.tokensUsed;
         if (s.threadsUsed > gathered.threadsPeak)
@@ -551,6 +559,52 @@ private:
     assert(s.waited[WaitReason.tokens] > Duration.zero, "c waited for a's tokens");
     assert(s.tokensPeak == 2 && s.capacity == 2);
     assert(s.kinds[ActionClass.compile].busy >= 25.msecs);
+}
+
+/// The executor's own admission states carry a budget that follows the
+/// host's memory under its cap (TDM18): the summary keeps the cap and its
+/// memory line shows it beside the budget.
+@("run_report.RunObserver.capFromTheExecutor")
+@system unittest
+{
+    import core.time : msecs;
+    import std.algorithm.searching : canFind;
+    import sparkles.base.buffer : Buffer;
+    import sparkles.build_primitives.task.executor : AdmissionGate, ExecutorOptions;
+    import sparkles.build_primitives.task.testing : graphOf, runFake, Script, tnode;
+
+    auto nodes = [tnode("a"), tnode("b")];
+    foreach (ref n; nodes)
+        n.resources.memoryBytes = 4 << 20;
+    const g = graphOf(nodes, null);
+    // The host has room for one node only: the budget is 4 MiB, under a cap
+    // of 10 MiB.
+    AdmissionGate tight()
+    {
+        AdmissionGate gate;
+        gate.headroom = 4 << 20;
+        return gate;
+    }
+    auto run = runFake(g, ["a": Script(5.msecs), "b": Script(5.msecs)],
+        ExecutorOptions(capacity: 8, memoryBudget: 10 << 20, gate: &tight, holdBound: 4.msecs));
+    auto o = new RunObserver(&g);
+    foreach (ref e; run.events)
+        o.onEvent(e);
+    o.finish();
+    const s = o.summarize();
+    assert(s.memoryCap == 10 << 20, s.memoryCap.text);
+    assert(s.memoryBudget == 4 << 20, s.memoryBudget.text);
+    Buffer!(char, 256) b;
+    writeMemory(b, s);
+    assert(b[] == "scope peak not measured · tasks charged 4.0MiB at most · budget 4.0MiB (cap 10.0MiB)", b[]);
+    assert(o.complete);
+
+    // A stream that stops before the run finished is no whole run.
+    auto cut = new RunObserver(&g);
+    foreach (ref e; run.events[0 .. $ / 2])
+        cut.onEvent(e);
+    cut.finish();
+    assert(!cut.complete, "no summary of a run whose events did not end");
 }
 
 // ── JSON ────────────────────────────────────────────────────────────────────
@@ -759,7 +813,7 @@ void writeSummaryLines(const ref RunSummary s, scope void delegate(string verb, 
         writeDisk(b, d);
         put("Disk", b[]);
     }
-    if (s.memoryBudget || s.memoryMeasuredPeak || s.memoryChargedPeak)
+    if (s.memoryBudget || s.memoryCap || s.memoryMeasuredPeak || s.memoryChargedPeak)
     {
         B b;
         writeMemory(b, s);
@@ -1157,7 +1211,7 @@ void writeMemory(W)(ref W w, const ref RunSummary s)
     put(w, " · tasks charged ");
     writeBytes(w, s.memoryChargedPeak);
     put(w, " at most · budget ");
-    if (s.memoryBudget)
+    if (s.memoryBudget || s.memoryCap)
         writeBytes(w, s.memoryBudget);
     else
         put(w, "none");

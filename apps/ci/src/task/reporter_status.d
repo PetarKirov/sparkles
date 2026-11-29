@@ -898,6 +898,13 @@ public string taskName(const ref TaskGraph graph, TaskIndex t) @safe pure
         "   Admitting tokens 2/2 · 1 running, 1 ready · next waits on tokens: compile base [library]",
         "   Admitting tokens 2/2 · 1 running, 1 ready · next waits on memory: compile base [library]",
     ], info.join("\n"));
+    // The executor's cap, beside a budget below it.
+    enum ulong gib = 1UL << 30;
+    auto capped = TaskEvent(seq++, t0 + 110.seconds, TaskEventPayload(AdmissionState(ready: 1, running: 1,
+        tokensUsed: 2, capacity: 2, memoryUsed: 8 * gib, memoryBudget: 9 * gib, head: TaskIndex(0),
+        headWaits: WaitReason.memory, memoryCap: 23 * gib)));
+    transcript.onEvent(capped);
+    assert(info[$ - 1] == "   Admitting tokens 2/2 · RAM 8.0GiB/9.0GiB (cap 23.0GiB) · waits on memory", info[$ - 1]);
 }
 
 version (unittest)
