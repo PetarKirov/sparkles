@@ -236,7 +236,8 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     // E7: `-b` names the tests' build type, which no `-cov` attempt pairs with.
     if (coverage && cmd.buildType.length)
     {
-        info(i"coverage is off under -b $(cmd.buildType)");
+        if (!cmd.hosts.length) // a host's build collects none anyway
+            info(i"coverage is off under -b $(cmd.buildType)");
         coverage = false;
     }
     // CIC1: the capacity in weighted units: `--jobs`, `$SPARKLES_CI_JOBS`,

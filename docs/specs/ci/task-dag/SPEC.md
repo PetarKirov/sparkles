@@ -352,7 +352,10 @@ with either, and with `--sanitize`.
 configuration for that host platform, named by its nixpkgs `config`, instead of
 its test root (build-graph BGH2); it may be repeated. Its tests do not run
 (build-graph BGH8), so without `--build-only` it is an error, and so is `--host`
-beside `--sanitize`, `--slow` or `--special-modes`.
+beside `--sanitize`, `--slow` or `--special-modes`. Its build type is `-b`'s,
+`debug` (as `dub build` builds) without one, so a host's build can match one
+the Nix packages make (`checked`); its configuration is the one dub chooses for
+the host, so `-c` beside `--host` is an error.
 
 **CIC12: Required hits.** `--require-cached KIND...` **must** fail every
 build-graph action of a listed kind (`compile`, `archive`, `link`, `generate`)
