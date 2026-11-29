@@ -5,6 +5,7 @@
     libs "pfm"
     targetPath "build"
 +/
+// ci: run-always
 /**
  * libpfm4 human-name → `perf_event_attr.{type,config}` round trip, then live count.
  *

@@ -3,6 +3,7 @@
     name "android-research-device-inventory"
     targetPath "build"
 +/
+// ci: run-always
 /**
  * Read-only Android inventory. No implicit device selection or permission grants.
  * Evidence and interpretation: ../index.md#reproduce-the-inventory.

@@ -8,6 +8,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
 Libc-only E1–E4 payload: report the real app context, argv and executable;
 optionally try execve or dlopen. See ../index.md#current-target-experiments.

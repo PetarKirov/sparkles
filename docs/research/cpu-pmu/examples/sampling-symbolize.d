@@ -6,6 +6,7 @@
     dflags "-g"
     targetPath "build"
 +/
+// ci: run-always
 /**
  * Overflow/IP sampling through the `perf_event` mmap ring buffer, then
  * symbolization of the sampled instruction pointers via elfutils `libdwfl`.

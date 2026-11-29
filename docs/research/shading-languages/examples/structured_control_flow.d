@@ -6,6 +6,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * D's unstructured control flow reaches SPIR-V structured.
  *

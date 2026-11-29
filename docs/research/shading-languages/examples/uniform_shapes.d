@@ -6,6 +6,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * One uniform, two environments: OpenGL's loose uniform is valid SPIR-V that
  * Vulkan forbids.

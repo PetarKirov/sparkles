@@ -4,6 +4,7 @@
     platforms "linux"
     targetPath "build"
 +/
+// ci: run-always
 /**
  * Real namespace syscalls, confined to a disposable child process.
  * Evidence for ../index.md#namespaces-seccomp-and-selinux.

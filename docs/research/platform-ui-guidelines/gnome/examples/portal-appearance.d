@@ -8,6 +8,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * Reading the desktop's appearance preferences through the XDG portal.
  *

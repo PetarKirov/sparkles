@@ -5,16 +5,25 @@ plans, its extracted source at a content-addressed path (build graph BGG4),
 and each run an in-process action, `example:run`, whose output the commands
 read back in presentation order.
 
+An example's run is a keyed, cacheable action (CIC31): its result, the
+output it printed, is published under a key covering everything the run
+sees — the binary's outputs digest, its arguments, its environment, its
+working directory, its time limit and the machine — so an example whose
+inputs are unchanged reuses its last passing run. A second, never-reused
+action, `example:report`, reads that output back, from the store or from
+the run that just wrote it.
+
 A full-file example (`sourcePath`) is planned from its own file. A Node
-module (`.mjs`) runs under `node` with nothing to build.
+module (`.mjs`) runs under `node` with nothing to build, on every request:
+the modules it imports are not known to the graph.
 */
 module example_graph;
 
 import core.time : Duration;
 
-import std.algorithm.searching : canFind, endsWith, startsWith;
+import std.algorithm.searching : canFind, countUntil, endsWith, startsWith;
 import std.conv : text;
-import std.path : baseName, buildPath;
+import std.path : baseName, buildPath, relativePath;
 
 import sparkles.test_runner.attributes : serial;
 
@@ -25,6 +34,7 @@ struct ExampleJob
     string label;     /// how reports name it
     string[] runArgs; ///
     bool buildOnly;   /// `// ci: build-only`: built, never run
+    bool runAlways;   /// run on every request, never reused (CIC31)
 }
 
 /// What became of one example.
@@ -32,6 +42,155 @@ struct ExampleOutcome
 {
     bool success;
     string output; /// the run's merged output, or the build's diagnostics
+    bool reused;   /// the run's result came from the store (CIC31)
+}
+
+/**
+The environment an example runs in (CIC31), as `NAME=value` entries sorted
+by name: `ci`'s own, less what differs between two commands of one session
+(a shell's `OLDPWD`, `SHLVL` and `_`; a contained run's `SPARKLES_CI_SCOPE`
+and systemd's `INVOCATION_ID`, which name the run's own scope, CIC22), with
+`PWD` naming `cwd` and every temporary directory (`TMPDIR`, `TMP`, `TEMP`,
+`TEMPDIR`, and `nix develop`'s `NIX_BUILD_TOP`) naming `tmp`, a directory of
+the run's own. What it returns with the run's `tmp` is exactly what the run
+sees; with `tmp`'s placeholder, it keys the run, since every run's
+temporary directory is new and empty whatever its path.
+*/
+string[] exampleEnvironment(const string[string] ambient, string cwd, string tmp) @safe pure
+{
+    import std.algorithm.sorting : sort;
+
+    static immutable dropped = ["INVOCATION_ID", "OLDPWD", "SHLVL", "SPARKLES_CI_SCOPE", "_"];
+    static immutable temporary = ["NIX_BUILD_TOP", "TEMP", "TEMPDIR", "TMP", "TMPDIR"];
+    string[] env;
+    foreach (name, value; ambient)
+    {
+        if (dropped.canFind(name) || name == "PWD" || temporary.canFind(name))
+            continue;
+        env ~= name ~ "=" ~ value;
+    }
+    env ~= "PWD=" ~ cwd;
+    foreach (name; temporary)
+        if (name in ambient || name == "TMPDIR")
+            env ~= name ~ "=" ~ tmp;
+    env.sort;
+    return env;
+}
+
+///
+@("example_graph.exampleEnvironment.stableAcrossShellCommands")
+@safe pure unittest
+{
+    const a = exampleEnvironment(["PATH": "/bin", "SHLVL": "2", "OLDPWD": "/x", "TMPDIR": "/tmp/nix-shell.a",
+        "PWD": "/r/sub", "SPARKLES_CI_SCOPE": "sparkles-ci-1-2", "INVOCATION_ID": "ab"], "/r", "$MEASURE/tmp");
+    const b = exampleEnvironment(["PATH": "/bin", "SHLVL": "3", "_": "/bin/ci", "TMPDIR": "/tmp/nix-shell.b",
+        "PWD": "/r", "SPARKLES_CI_SCOPE": "sparkles-ci-3-4", "INVOCATION_ID": "cd"], "/r", "$MEASURE/tmp");
+    assert(a == b, "what differs between commands of a session is neither seen nor keyed");
+    assert(a == ["PATH=/bin", "PWD=/r", "TMPDIR=$MEASURE/tmp"]);
+    // A temporary directory is the run's own even when none was set.
+    assert(exampleEnvironment(null, "/r", "/t") == ["PWD=/r", "TMPDIR=/t"]);
+    // Any other variable is keyed as it is: a colour switch changes output.
+    assert(exampleEnvironment(["NO_COLOR": "1"], "/r", "/t") != exampleEnvironment(null, "/r", "/t"));
+}
+
+/**
+The facts of the machine an example observes (CIC31), as build graph BGX4
+keys a shared verdict with them: the system type, the kernel's name,
+release and version, and, on Linux, the first processor's model and
+features as `/proc/cpuinfo` names them.
+*/
+string machineFacts() @safe
+{
+    string facts;
+    version (Posix)
+    {
+        import core.sys.posix.sys.utsname : uname, utsname;
+        import std.string : fromStringz;
+
+        utsname u;
+        if ((() @trusted => uname(&u))() == 0)
+            facts ~= text("system ", (() @trusted => u.sysname.ptr.fromStringz)(), " ",
+                (() @trusted => u.machine.ptr.fromStringz)(), "\nkernel ",
+                (() @trusted => u.release.ptr.fromStringz)(), " ", (() @trusted => u.version_.ptr.fromStringz)(), "\n");
+    }
+    version (linux)
+    {
+        import std.file : FileException, readText;
+
+        try
+        {
+            // The first processor's description: the lines before the first
+            // blank one that name the model and its features.
+            foreach (line; readText("/proc/cpuinfo").lineSplitter)
+            {
+                if (!line.strip.length)
+                    break;
+                foreach (field; ["model name", "flags", "Features", "CPU implementer", "CPU part", "vendor_id"])
+                    if (line.startsWith(field) && line[field.length .. $].strip.startsWith(":"))
+                        facts ~= "cpu " ~ line.strip ~ "\n";
+            }
+        }
+        catch (Exception) // unreadable, or not text
+            facts ~= "cpu unknown\n";
+    }
+    return facts;
+}
+
+@("example_graph.machineFacts.stable")
+@safe unittest
+{
+    const facts = machineFacts();
+    assert(facts == machineFacts(), "read twice, the same");
+    version (Posix)
+        assert(facts.startsWith("system "), facts);
+}
+
+/**
+The lowercase hex SHA-256 of `fields`, each preceded by its length in
+decimal and a colon, so no two lists of fields encode alike: one entry
+`A=x\nB=y` and the two entries `A=x` and `B=y` digest apart.
+*/
+private string digestOfFields(const string[] fields) @safe pure
+{
+    import std.ascii : LetterCase;
+    import std.digest.sha : SHA256, toHexString;
+
+    SHA256 h;
+    foreach (f; fields)
+    {
+        h.put(cast(const(ubyte)[]) text(f.length, ":"));
+        h.put(cast(const(ubyte)[]) f);
+    }
+    return h.finish.toHexString!(LetterCase.lower).idup;
+}
+
+@("example_graph.digestOfFields.unambiguous")
+@safe pure unittest
+{
+    assert(digestOfFields(["A=x\nB=y"]) != digestOfFields(["A=x", "B=y"]));
+    assert(digestOfFields(["ab", "c"]) != digestOfFields(["a", "bc"]));
+    assert(digestOfFields(["A=x"]) == digestOfFields(["A=x"]));
+}
+
+/// `name` as one segment of a task id: each `:`, whitespace or control
+/// character, which a segment cannot hold, and each parenthesis, which would
+/// end a `$IN(<id>)`, made `_`.
+string segmentOf(string name) @safe pure nothrow
+{
+    auto s = name.dup;
+    foreach (ref c; s)
+        if (c == ':' || c <= ' ' || c == '\x7f' || c == '(' || c == ')')
+            c = '_';
+    return s.length ? s.idup : "_";
+}
+
+@("example_graph.segmentOf.validSegments")
+@safe pure unittest
+{
+    assert(segmentOf("a b:c(d).d") == "a_b_c_d_.d");
+    assert(segmentOf("plain.d") == "plain.d");
+    assert(segmentOf("") == "_");
+    assert(taskId("example", "0", segmentOf("x y:(z)")).hasValue);
 }
 
 /**
@@ -66,10 +225,10 @@ string extractedExamplePath(string root, string name, string code)
 
 /**
 Examples as part of a build graph run: the single files to plan, the run
-actions to add once they are planned, and the handler that runs them. A
+actions to add once they are planned, and the handlers that run them. A
 client puts `files` in `RunOptions.singleFiles`, calls `contribute` from its
-`adjustPlan`, registers `handler` as `example:run`, and reads `outcomes`
-from the finished run.
+`adjustPlan`, registers each of `handlers` under its name, and reads
+`outcomes` from the finished run.
 */
 final class ExamplePlan
 {
@@ -81,16 +240,32 @@ final class ExamplePlan
 
     const(ExampleJob)[] jobs; ///
     Duration timeout;         ///
-    private string[] runTask;
+    string root;              /// the worktree every example runs in
+    private string[string] ambient; // the environment the runs start from
+    private string environmentDigest, machineDigest;
+    private string[] runTask, reportTask;
+    private size_t[string] jobOfTask;
     private string[string] linkOf;
-    private string[size_t] outputOf; // by job, written by the run handler
+    private string[size_t] outputOf; // by job, written by the handlers
 
-    ///
-    this(const ExampleJob[] jobs, Duration timeout)
+    /**
+    `ambient` is the environment the runs start from ($(LREF
+    exampleEnvironment)); `machine`, the facts the runs are keyed with
+    ($(LREF machineFacts)).
+    */
+    this(const ExampleJob[] jobs, Duration timeout, string root, const string[string] ambient, string machine)
     {
         this.jobs = jobs;
         this.timeout = timeout;
+        this.root = root;
+        foreach (k, v; ambient)
+            this.ambient[k] = v;
+        // Keyed with the temporary directory's placeholder: each run's own
+        // is a directory of its own, the same whatever its path.
+        environmentDigest = digestOfFields(exampleEnvironment(this.ambient, root, "$MEASURE/tmp"));
+        machineDigest = digestOfFields([machine]);
         runTask = new string[jobs.length];
+        reportTask = new string[jobs.length];
     }
 
     /// The single-file packages to plan, each once.
@@ -107,26 +282,59 @@ final class ExamplePlan
         return result.sort.uniq.array;
     }
 
-    /// The handler `example:run` names.
-    TaskOutcome delegate(ref TaskContext!Sched, const ref InProcessAction) handler()
-        => (ref TaskContext!Sched ctx, const ref InProcessAction a) => runExample(ctx, a, timeout, outputOf);
+    /// The handlers the run names: `example:run`, `example:report`.
+    TaskOutcome delegate(ref TaskContext!Sched, const ref InProcessAction)[string] handlers()
+    {
+        typeof(return) h;
+        h["example:run"] = (ref TaskContext!Sched ctx, const ref InProcessAction a) => runExample(ctx, a);
+        h["example:report"] = (ref TaskContext!Sched ctx, const ref InProcessAction a) => reportExample(ctx, a);
+        return h;
+    }
 
-    /// Adds each example's run, after its link, to the planned graph.
+    /**
+    The arguments of an example's keyed run (CIC31), from which its key is
+    made: where its output goes, its time limit, its working directory, its
+    temporary directory, the digests of its environment and of the machine,
+    then, after `--`, the program and its arguments. The binary is named
+    through its link (`$IN`), so the key holds the binary's outputs digest.
+    The job's position is not among them: an example keeps its key wherever
+    it stands in its file.
+    */
+    /// The version of what `example:run` does with its arguments (CIC31):
+    /// raised whenever the program would observe a change (its input, its
+    /// environment rules, how its output is captured), so no run recorded
+    /// under the old behaviour is reused.
+    enum exampleRunProtocol = "1";
+    string[] runArguments(string program, const string[] runArgs) const
+        => ["$OUT/output", "--protocol=" ~ exampleRunProtocol, text("--time-limit=", timeout.total!"msecs", "ms"),
+            "--cwd=" ~ root,
+            "--tmp=$MEASURE/tmp", "--environment=" ~ environmentDigest, "--machine=" ~ machineDigest,
+            // The arguments by their fields' digest too: the key lists them a
+            // line each, which an argument holding a newline would blur.
+            "--arguments=" ~ digestOfFields(runArgs), "--", program] ~ runArgs.dup;
+
+    /// Adds each example's run and report, after its link, to the planned graph.
     void contribute(ref Planned p)
     {
-        import sparkles.build_graph.actions : Action, ActionKind;
+        import std.digest.sha : sha256Of, toHexString;
+        import std.ascii : LetterCase;
+        import sparkles.build_graph.actions : Action, ActionKind, DeclaredOutput;
         import sparkles.build_primitives.task.action : TaskAction;
         import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, TaskEdge, taskId;
 
+        bool[string] taken;
         foreach (i, ref j; jobs)
         {
-            const id = taskId("example", text(i), j.file.baseName).value;
+            const base = segmentOf(j.file.baseName);
+            const id = taskId("example", text(i), base).value;
             if (j.file.endsWith(".mjs"))
             {
-                // Nothing to build: `node` runs the module.
+                // Nothing to build: `node` runs the module, on every request.
                 p.graph.actions ~= Action(ActionKind.test, id, size_t.max,
-                    TaskAction(InProcessAction("example:run", [text(i), "--", "node", j.file] ~ j.runArgs.dup)), null, 1);
+                    TaskAction(InProcessAction("example:run", runArguments("node", [j.file] ~ j.runArgs.dup))),
+                    null, 1);
                 runTask[i] = id.text;
+                jobOfTask[id.text] = i;
                 continue;
             }
             const link = j.file in p.singleFileLinks;
@@ -144,11 +352,41 @@ final class ExamplePlan
                     variant = a.variant;
                     binary = "$IN(" ~ a.id.text ~ ")/" ~ a.outputs[0].path;
                 }
-            p.graph.actions ~= Action(ActionKind.test, id, variant,
-                TaskAction(InProcessAction("example:run", [text(i), "--", binary] ~ j.runArgs.dup)), null, 1);
-            p.graph.edges ~= TaskEdge(taskId((*link).split(":")).value, id, EdgeCondition.onSuccess,
+            auto args = runArguments(binary, j.runArgs);
+            if (j.runAlways)
+            {
+                // `run-always`: a test's kind, which runs on every request.
+                p.graph.actions ~= Action(ActionKind.test, id, variant,
+                    TaskAction(InProcessAction("example:run", args)), null, 1);
+                p.graph.edges ~= TaskEdge(taskId((*link).split(":")).value, id, EdgeCondition.onSuccess,
+                    EdgeReason.packageDependency);
+                runTask[i] = id.text;
+                jobOfTask[id.text] = i;
+                continue;
+            }
+            // The run's id names the example by its file and arguments, not
+            // its position, so its recorded peak and time follow it (CIC23):
+            // sixteen digits, which the identity keeps (a key digest's twelve
+            // it drops).
+            string tag = sha256Of(j.file.relativePath(root) ~ "\0" ~ j.runArgs.join("\0")).toHexString!(LetterCase.lower)[0 .. 16].idup;
+            if (tag in taken)
+                tag ~= "-" ~ text(i); // the same example twice in one run
+            taken[tag] = true;
+            const run = taskId("example", "run", base, tag).value;
+            // A generator's kind: keyed, published when it succeeds, and
+            // reused while its key holds (CIC31).
+            p.graph.actions ~= Action(ActionKind.generate, run, variant,
+                TaskAction(InProcessAction("example:run", args)), [DeclaredOutput("output")], 1);
+            p.graph.edges ~= TaskEdge(taskId((*link).split(":")).value, run, EdgeCondition.onSuccess,
                 EdgeReason.packageDependency);
-            runTask[i] = id.text;
+            // The report runs on every request, reading the output back
+            // from the run or the store.
+            p.graph.actions ~= Action(ActionKind.test, id, variant,
+                TaskAction(InProcessAction("example:report", [text(i), "$IN(" ~ run.text ~ ")/output"])), null, 1);
+            p.graph.edges ~= TaskEdge(run, id, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+            runTask[i] = run.text;
+            reportTask[i] = id.text;
+            jobOfTask[run.text] = i;
         }
     }
 
@@ -156,27 +394,42 @@ final class ExamplePlan
     ExampleOutcome[] outcomes(ref const GraphRun g)
     {
         auto result = new ExampleOutcome[jobs.length];
+        // The transcript names a task by its label (`link base:example
+        // 4a0065`), not its id.
+        static string labelOf(string id) => shortLabel(taskId(id.split(":")).value);
         foreach (i, ref j; jobs)
         {
             if (runTask[i].length && i in outputOf)
             {
-                result[i] = ExampleOutcome(g.stats.succeeded.get(runTask[i], false), outputOf[i]);
+                // Reported (a run that succeeded, executed or reused), or
+                // run and failed (its report never ran).
+                const reported = reportTask[i].length && g.stats.succeeded.get(reportTask[i], false);
+                const ran = g.stats.executedTasks.canFind(runTask[i]);
+                string output = outputOf[i];
+                // A run that passed but whose report did not run (fail-fast
+                // cancelled it): how the report ended says why it failed.
+                if (reportTask[i].length && !reported && g.stats.succeeded.get(runTask[i], false))
+                    foreach (line; g.log.lineSplitter)
+                        if (line.startsWith(labelOf(reportTask[i]) ~ ": "))
+                            output ~= line ~ "\n";
+                result[i] = ExampleOutcome(reported || (!reportTask[i].length
+                    && g.stats.succeeded.get(runTask[i], false)), output, reported && !ran);
                 continue;
             }
             // Not run: its build failed (or, build-only, it built). The
             // build's diagnostics are the lines its own actions wrote.
             const link = linkOf.get(j.file, null);
-            // The transcript names a task by its label (`link base:example
-            // 4a0065`), not its id.
-            static string labelOf(string id) => shortLabel(taskId(id.split(":")).value);
             // Executed or reused, the reporter says it succeeded.
             const built = link.length && g.log.lineSplitter.canFind(labelOf(link) ~ ": succeeded");
             // The lines of every action the link needs, and how each ended:
             // a dependency's failure, a cancellation or a timeout says why.
             string diagnostics;
-            if (link.length)
+            // A Node module has no link: its run is its farthest task.
+            if (link.length || runTask[i].length)
             {
-                bool[string] needed = [link: true];
+                // From the farthest task the example has, so a report or a
+                // run that fail-fast cancelled says so.
+                bool[string] needed = [reportTask[i].length ? reportTask[i] : runTask[i].length ? runTask[i] : link: true];
                 for (bool grew = true; grew;)
                 {
                     grew = false;
@@ -227,6 +480,73 @@ final class ExamplePlan
         }
         return result;
     }
+
+    /**
+    `example:run`: runs the program after `--` in the worktree, in the
+    environment $(LREF exampleEnvironment) gives it, its standard error
+    merged into its output, within the time limit; writes the output to
+    the file its first argument names and records it as its job's, and
+    succeeds when the program exits zero.
+    */
+    private TaskOutcome runExample(ref TaskContext!Sched ctx, const ref InProcessAction action)
+    {
+        import std.file : FileException, mkdirRecurse, write;
+        import sparkles.build_primitives.task.model : Failed, FailureReason, OutputStream, Succeeded;
+
+        const job = jobOfTask[ctx.node.id.text];
+        const outputFile = action.arguments[0];
+        string tmp;
+        size_t at = 1;
+        for (; at < action.arguments.length && action.arguments[at] != "--"; ++at)
+            if (action.arguments[at].startsWith("--tmp="))
+                tmp = action.arguments[at]["--tmp=".length .. $];
+        const argv = action.arguments[at + 1 .. $];
+        try
+            mkdirRecurse(tmp);
+        catch (FileException e)
+        {
+            outputOf[job] = "cannot make the example's temporary directory: " ~ e.msg;
+            return TaskOutcome(Failed(FailureReason.spawnFailed));
+        }
+        string output;
+        const outcome = runProgram(ctx, argv, exampleEnvironment(ambient, root, tmp), root, timeout, output);
+        outputOf[job] = output;
+        if (outcome.match!((ref const Succeeded _) => true, (ref const _) => false))
+            try
+            {
+                import std.path : dirName;
+
+                mkdirRecurse(outputFile.dirName);
+                write(outputFile, output);
+            }
+            catch (FileException e)
+            {
+                ctx.output(OutputStream.stderr, "cannot write the example's output: " ~ e.msg);
+                return TaskOutcome(Failed(FailureReason.contract));
+            }
+        return outcome;
+    }
+
+    /// `example:report`: records the output a run left, executed or reused,
+    /// as job `arguments[0]`'s.
+    private TaskOutcome reportExample(ref TaskContext!Sched ctx, const ref InProcessAction action)
+    {
+        import std.conv : to;
+        import std.file : FileException, read;
+        import sparkles.build_primitives.task.model : Failed, FailureReason, OutputStream, Succeeded;
+
+        const job = action.arguments[0].to!size_t;
+        // As bytes: the run kept what the program printed, UTF-8 or not.
+        try
+            outputOf[job] = cast(string) read(action.arguments[1]).idup;
+        catch (FileException e)
+        {
+            outputOf[job] = "cannot read the example's output: " ~ e.msg;
+            ctx.output(OutputStream.stderr, outputOf[job]);
+            return TaskOutcome(Failed(FailureReason.contract));
+        }
+        return TaskOutcome(Succeeded());
+    }
 }
 
 /**
@@ -237,18 +557,23 @@ the outcomes in `jobs`' order. `error` is why the graph could not run.
 ExampleOutcome[] runExamplesOnGraph(string root, string cache, const ExampleJob[] jobs, uint capacity,
     Duration timeout, bool failFast, out string error)
 {
+    import core.atomic : atomicOp;
     import graph_driver : Planned, runGraph, RunOptions;
     import std.datetime.systime : Clock;
-    import std.process : thisProcessID;
+    import std.process : environment, thisProcessID;
 
-    auto plan = new ExamplePlan(jobs, timeout);
+    auto plan = new ExamplePlan(jobs, timeout, root, environment.toAA, machineFacts());
     RunOptions o;
-    o.into = buildPath(cache, "runs", text("ci-examples-", Clock.currTime.toUnixTime, "-", thisProcessID));
+    // A directory of this run's own, though one process runs several a second.
+    static shared size_t made;
+    o.into = buildPath(cache, "runs", text("ci-examples-", Clock.currTime.toUnixTime, "-", thisProcessID, "-",
+        atomicOp!"+="(made, 1)));
     o.cache = cache;
     o.singleFiles = plan.files;
     o.failFast = failFast;
     o.jobs = capacity;
-    o.handlers["example:run"] = plan.handler;
+    foreach (name, handler; plan.handlers)
+        o.handlers[name] = handler;
     o.adjustPlan = (ref Planned p) { plan.contribute(p); };
     auto g = runGraph(root, null, o);
     if (g.error.length)
@@ -261,56 +586,147 @@ ExampleOutcome[] runExamplesOnGraph(string root, string cache, const ExampleJob[
     return plan.outcomes(g);
 }
 
-import std.array : split;
-import std.string : indexOf, lineSplitter;
+import std.array : join, split;
+import std.string : indexOf, lineSplitter, strip;
+import std.sumtype : match;
 
-version (Posix):
-
-import sparkles.build_primitives.task.action : InProcessAction;
-import sparkles.build_primitives.task.executor : TaskContext;
-import sparkles.build_primitives.task.model : Failed, FailureReason, OutputStream, Succeeded, TaskOutcome;
 import sparkles.build_primitives.task.model : taskId;
 import sparkles.build_graph.actions : shortLabel;
-import sparkles.event_horizon.sched : Sched;
 
 /**
-`example:run`: runs the program after `--` in the worktree, its standard
-error merged into its output, within `timeout`; records the output as job
-`arguments[0]`'s, and succeeds when it exits zero.
+Runs `argv` in `cwd` with exactly `env`, its standard error merged into its
+output and its standard input empty, within `timeout`, the output written
+to the task's transcript as it comes and returned in `output`; succeeds when
+it exits zero.
 */
-TaskOutcome runExample(ref TaskContext!Sched ctx, const ref InProcessAction action, Duration timeout,
-    ref string[size_t] outputOf)
+private auto runProgram(Ctx)(ref Ctx ctx, const string[] argv, const string[] env, string cwd,
+    Duration timeout, out string output)
 {
-    import std.conv : to;
-    import sparkles.event_horizon.proc : ProcessEvent, ProcessEventKind, StdioMode, StdioSpec,
-        SupervisedProcessConfig;
-    import sparkles.event_horizon.supervise : supervise;
+    import sparkles.build_primitives.task.model : CancelReason, Cancelled, Failed, FailureReason, OutputStream,
+        Succeeded, TaskOutcome;
 
-    const job = action.arguments[0].to!size_t;
-    const argv = action.arguments[2 .. $];
-    SupervisedProcessConfig cfg;
-    cfg.timeout = timeout;
-    cfg.collectOutput = true;
-    cfg.process.stderrSpec = StdioSpec(StdioMode.mergeStdout);
-    // An empty, already-ended standard input: a program that would prompt
-    // when it sees a terminal never does, on CI or a developer's terminal.
-    cfg.process.stdinSpec = StdioSpec(StdioMode.nullDev);
-    cfg.sampleInterval = Duration.zero;
-    cfg.oomScoreAdj = 1000; // an example is the OOM killer's first choice (CIC22)
-    void onEvent(in ProcessEvent ev)
+    version (Posix)
     {
-        if (ev.kind == ProcessEventKind.line)
-            (() @trusted => ctx.output(OutputStream.stdout, cast(const(char)[]) ev.line.bytes))();
+        import sparkles.event_horizon.proc : ProcessEnd, ProcessEvent, ProcessEventKind, StdioMode, StdioSpec,
+            SupervisedProcessConfig;
+        import sparkles.event_horizon.supervise : supervise;
+
+        SupervisedProcessConfig cfg;
+        cfg.timeout = timeout;
+        cfg.collectOutput = true;
+        cfg.process.stderrSpec = StdioSpec(StdioMode.mergeStdout);
+        // An empty, already-ended standard input: a program that would prompt
+        // when it sees a terminal never does, on CI or a developer's terminal.
+        cfg.process.stdinSpec = StdioSpec(StdioMode.nullDev);
+        cfg.process.env = env;
+        cfg.process.cwd = cwd;
+        cfg.sampleInterval = Duration.zero;
+        cfg.oomScoreAdj = 1000; // an example is the OOM killer's first choice (CIC22)
+        void onEvent(in ProcessEvent ev)
+        {
+            if (ev.kind == ProcessEventKind.line)
+                (() @trusted => ctx.output(OutputStream.stdout, cast(const(char)[]) ev.line.bytes))();
+        }
+        auto got = (() @trusted => supervise(*ctx.exec, argv, cfg, null, &onEvent))();
+        if (got.hasError || got.value.spawnError.code != 0)
+        {
+            output = "cannot start " ~ argv[0];
+            return TaskOutcome(Failed(FailureReason.spawnFailed, got.hasError ? 0 : got.value.spawnError.code));
+        }
+        output = (cast(const(char)[]) got.value.stdout_[]).idup;
+        // How it ended, as the process driver maps it: a leader that exits
+        // zero after its time ran out, or once cancelled, did not pass.
+        final switch (got.value.end)
+        {
+            case ProcessEnd.exited:
+                // Output cut short at the capture limit is no result to keep.
+                if (got.value.status.ok && got.value.stdoutTruncated)
+                {
+                    output ~= "\n(its output passed the capture limit and was cut short)\n";
+                    return TaskOutcome(Failed(FailureReason.contract));
+                }
+                if (got.value.status.ok)
+                    return TaskOutcome(Succeeded());
+                return TaskOutcome(got.value.status.signaled
+                    ? Failed(FailureReason.signal, got.value.status.code)
+                    : Failed(FailureReason.exitStatus, got.value.status.code));
+            case ProcessEnd.timedOut:
+                output ~= text("\n(timed out after ", timeout, ")\n");
+                return TaskOutcome(Failed(FailureReason.timeout));
+            case ProcessEnd.cancelled:
+                output ~= "\n(cancelled)\n";
+                return TaskOutcome(Cancelled(CancelReason.interrupted));
+            case ProcessEnd.spawnFailed:
+                output = "cannot start " ~ argv[0];
+                return TaskOutcome(Failed(FailureReason.spawnFailed, got.value.spawnError.code));
+        }
     }
-    auto got = (() @trusted => supervise(*ctx.exec, argv, cfg, null, &onEvent))();
-    if (got.hasError || got.value.spawnError.code != 0)
+    else
     {
-        outputOf[job] = "cannot start " ~ argv[0];
+        output = "examples run on POSIX hosts only";
         return TaskOutcome(Failed(FailureReason.spawnFailed));
     }
-    outputOf[job] = (cast(const(char)[]) got.value.stdout_[]).idup;
-    return got.value.status.ok ? TaskOutcome(Succeeded())
-        : TaskOutcome(Failed(FailureReason.exitStatus, got.value.status.code));
+}
+
+/// CIC31: a run is a keyed generator after its link, reported by a test
+/// that reads its output; its key's arguments name the binary through the
+/// link, the environment and the machine, never the example's position.
+@("example_graph.ExamplePlan.contribute.keyedRunAndReport")
+@system unittest
+{
+    import core.time : seconds;
+    import graph_driver : Planned;
+    import sparkles.build_graph.actions : Action, ActionKind, DeclaredOutput;
+    import sparkles.build_primitives.task.action : InProcessAction, ProcessAction, TaskAction;
+
+    Planned planOf(string[string] env, string machine, const ExampleJob[] jobs, out ExamplePlan plan)
+    {
+        Planned p;
+        p.singleFileLinks["/r/a.d"] = "link:a:application:ldc";
+        p.graph.actions ~= Action(ActionKind.link, taskId("link", "a", "application", "ldc").value, 0,
+            TaskAction(ProcessAction(argv: ["ld"])), [DeclaredOutput("a")], 1);
+        plan = new ExamplePlan(jobs, 5.seconds, "/r", env, machine);
+        plan.contribute(p);
+        return p;
+    }
+    const(Action)* find(ref Planned p, string prefix)
+    {
+        foreach (ref a; p.graph.actions)
+            if (a.id.text.startsWith(prefix))
+                return &a;
+        return null;
+    }
+    string[] argsOf(const(Action)* a)
+        => a.action.match!((ref const InProcessAction i) => i.arguments.dup, (ref const _) => string[].init);
+
+    ExamplePlan plan;
+    auto p = planOf(["PATH": "/bin"], "m", [ExampleJob("/r/a.d", "a.d", ["--x"])], plan);
+    auto run = find(p, "example:run:a.d:");
+    auto report = find(p, "example:0:a.d");
+    assert(run !is null && report !is null);
+    assert(run.kind == ActionKind.generate && run.outputs == [DeclaredOutput("output")]);
+    assert(report.kind == ActionKind.test);
+    const args = argsOf(run);
+    assert(args[0] == "$OUT/output" && args[$ - 3 .. $] == ["--", "$IN(link:a:application:ldc)/a", "--x"], text(args));
+    assert(args.canFind("--cwd=/r") && args.canFind("--time-limit=5000ms"));
+    assert(argsOf(report) == ["0", "$IN(" ~ run.id.text ~ ")/output"]);
+
+    // Moved down its file, the example keeps its key's arguments and id.
+    ExamplePlan second;
+    auto q = planOf(["PATH": "/bin"], "m", [ExampleJob("/r/b.mjs", "b"), ExampleJob("/r/a.d", "a.d", ["--x"])], second);
+    assert(argsOf(find(q, "example:run:a.d:")) == args && find(q, "example:run:a.d:").id == run.id);
+    // Another environment or machine changes the key's arguments.
+    ExamplePlan other;
+    auto env = planOf(["PATH": "/usr/bin"], "m", [ExampleJob("/r/a.d", "a.d", ["--x"])], other);
+    assert(argsOf(find(env, "example:run:a.d:")) != args);
+    auto machine = planOf(["PATH": "/bin"], "n", [ExampleJob("/r/a.d", "a.d", ["--x"])], other);
+    assert(argsOf(find(machine, "example:run:a.d:")) != args);
+    // The same example twice gets two ids.
+    auto twice = planOf(null, "m", [ExampleJob("/r/a.d", "a.d"), ExampleJob("/r/a.d", "a.d")], other);
+    size_t runs;
+    foreach (ref a; twice.graph.actions)
+        runs += a.id.text.startsWith("example:run:");
+    assert(runs == 2 && find(twice, "example:run:a.d:").id != twice.graph.actions[$ - 2].id);
 }
 
 /// CIC22: an example's process runs with `oom_score_adj` 1000, raised by its
@@ -328,7 +744,10 @@ unittest
     version (linux)
     {
         import core.sys.posix.unistd : getpid;
+        import std.file : exists, rmdirRecurse, tempDir;
+        import std.process : thisProcessID;
         import one_node : lowerOomScoreForTest, printOwnOomScore, runOneAction;
+        import sparkles.build_primitives.task.model : Succeeded, TaskOutcome, taskId;
         import sparkles.event_horizon.cgroup : writeOomScoreAdj;
 
         const previous = lowerOomScoreForTest();
@@ -337,11 +756,17 @@ unittest
         scope (exit)
             if (previous >= 1000) // lowered: raise it back
                 cast(void) writeOomScoreAdj(getpid(), previous);
-        string[size_t] outputOf;
-        const outcome = runOneAction("example:run", ["0", "--", "/bin/sh", "-c", printOwnOomScore],
-            (ref TaskContext!Sched ctx, const ref InProcessAction a) => runExample(ctx, a, 30.seconds, outputOf));
-        assert(outcome == TaskOutcome(Succeeded()), text(outcome, " ", outputOf));
-        assert(outputOf[0].strip == "1000", outputOf[0]);
+        const top = buildPath(tempDir, text("example-oom-", thisProcessID));
+        scope (exit)
+            if (exists(top))
+                rmdirRecurse(top);
+        // The plan's own handler, its one job the action `runOneAction` runs.
+        auto plan = new ExamplePlan([ExampleJob(buildPath(top, "x.d"), "x")], 30.seconds, top, null, "m");
+        plan.jobOfTask[taskId("test", "one-action").value.text] = 0;
+        const outcome = runOneAction("example:run", [buildPath(top, "out", "output"), "--tmp=" ~ buildPath(top, "tmp"),
+            "--", "/bin/sh", "-c", printOwnOomScore], plan.handlers["example:run"]);
+        assert(outcome == TaskOutcome(Succeeded()), text(outcome, " ", plan.outputOf));
+        assert(plan.outputOf[0].strip == "1000", plan.outputOf[0]);
     }
     else
         return skipTest("oom_score_adj is Linux's");

@@ -7,6 +7,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * The 100-byte header that lets a database be an executable.
  *

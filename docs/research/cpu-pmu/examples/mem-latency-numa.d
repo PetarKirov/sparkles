@@ -4,6 +4,7 @@
     platforms "linux"
     targetPath "build"
 +/
+// ci: run-always
 /**
  * Precise memory-access sampling with data-source + NUMA-node attribution, pure D.
  *

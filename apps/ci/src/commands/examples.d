@@ -12,6 +12,12 @@ executed by placing a header comment after the `dub.sdl` block:
 // ci: build-only
 ---
 
+An example whose run passed is reused while its inputs are unchanged
+(ci task-DAG CIC31). One that reads more than its binary, its environment
+and the machine — the worktree, the host's configuration, its fonts — runs
+on every request with `// ci: run-always [args…]`, or, in Markdown,
+`<!-- md-example-run-always -->` before its code block.
+
 It looks for D code blocks starting with:
 ---
 #!/usr/bin/env dub
@@ -111,6 +117,9 @@ struct Example
     string expectedOutput;
     string verifyPattern; /// Wildcard pattern from `<!-- md-example-expected -->` directive
     string outputFenceType; /// "ansi", "[Output:ansi]", legacy "[Output]", or null if no output block
+    /// `<!-- md-example-run-always -->`: runs on every request, never reusing a
+    /// run (CIC31), for an example that reads what its key cannot cover.
+    bool runAlways;
     size_t codeBlockStart;
     size_t codeBlockEnd;
     size_t outputBlockStart;
@@ -137,6 +146,7 @@ struct StandaloneExampleSpec
 {
     StandaloneExampleMode mode;
     string[] runArgs;
+    bool runAlways; /// `// ci: run-always`: run on every request (CIC31)
 }
 
 /// `ci examples run|verify|update`.
@@ -315,11 +325,24 @@ private ExecutionResult[] executeExamplesOnGraph(Example[] examples, string repo
     ExampleJob[] jobs;
     foreach (ref e; examples)
         jobs ~= ExampleJob(e.sourcePath.length ? absolutePath(e.sourcePath)
-            : extractedExamplePath(repoRoot, e.name, e.code), e.name);
+            : extractedExamplePath(repoRoot, e.name, e.code), e.name,
+            // An imported program says so as a standalone one does.
+            runAlways: e.runAlways || (e.sourcePath.endsWith(".d") && e.sourcePath.exists
+                && detectStandaloneExampleSpec(e.sourcePath).runAlways));
     string why;
     // Weighted units (CIC1): a compile claims two.
     const outcomes = runExamplesOnGraph(repoRoot, graphStore(), jobs, 2 * exampleJobCount(), exampleTimeout(),
         false, why);
+    // CIC31: an example whose inputs are unchanged reused its last passing run.
+    string[] reused;
+    foreach (i, ref o; outcomes)
+        if (o.reused)
+            reused ~= examples[i].name;
+    if (reused.length)
+    {
+        const names = reused.join(", ");
+        info(i"$(reused.length) of $(examples.length) example run(s) reused, their inputs unchanged: $(names)");
+    }
     auto results = new ExecutionResult[examples.length];
     foreach (i, ref e; examples)
     {
@@ -471,7 +494,7 @@ Example[] extractExamples(string content)
         // An example explicitly marked <!-- md-example-skip --> is neither built
         // nor verified. Advance past it; any adjacent output block is ignored as
         // a non-`d` fence on the next iterations.
-        if (precededBySkipDirective(lines, codeStart))
+        if (precededByDirective(lines, codeStart, "<!-- md-example-skip"))
         {
             idx = codeEnd;
             continue;
@@ -538,6 +561,7 @@ Example[] extractExamples(string content)
             codeBlockEnd: codeEnd,
             outputBlockStart: outputStart,
             outputBlockEnd: outputEnd,
+            runAlways: precededByDirective(lines, codeStart, "<!-- md-example-run-always"),
         );
 
         idx = (outputEnd != size_t.max) ? outputEnd : codeEnd;
@@ -589,7 +613,7 @@ private RunExpected!void runExampleFilesMode(string[] allExampleFiles, bool fail
         jobOf[i] = jobs.length;
         jobs ~= ExampleJob(absolutePath(exampleFile), exampleFile.baseName,
             spec.mode == StandaloneExampleMode.run ? spec.runArgs.dup : null,
-            spec.mode == StandaloneExampleMode.buildOnly);
+            spec.mode == StandaloneExampleMode.buildOnly, spec.runAlways);
     }
     string why;
     const outcomes = jobs.length ? runExamplesOnGraph(repoRoot, graphStore(), jobs, 2 * exampleJobCount(),
@@ -632,7 +656,9 @@ private RunExpected!void runExampleFilesMode(string[] allExampleFiles, bool fail
 
         if (result.success)
         {
-            info(i"{green ✓} {cyan $(exampleFile.baseName)} — $(verb)");
+            // CIC31: an unchanged example passed before, and reused that run.
+            const how = outcome.reused ? " (reused)" : "";
+            info(i"{green ✓} {cyan $(exampleFile.baseName)} — $(verb)$(how)");
         }
         else
         {
@@ -1194,29 +1220,39 @@ private string parseExpectedDirective(const(char[])[] lines, size_t startIdx)
     return contentLines.length > 0 ? contentLines.join("\n") : null;
 }
 
-/// True when the code fence beginning at `codeStart` is immediately preceded
-/// (ignoring blank lines) by a `<!-- md-example-skip ... -->` directive.
+/// True when the code fence beginning at `codeStart` is preceded, among the
+/// `<!-- md-example-… -->` directives and blank lines right above it, by the
+/// directive `openTag` opens.
 ///
-/// A skipped example is neither built nor verified — used to park a runnable
-/// example whose dependency does not exist yet (e.g. a spec written before its
-/// implementation lands). Remove the directive to make the example required.
+/// `<!-- md-example-skip -->`: neither built nor verified — used to park a
+/// runnable example whose dependency does not exist yet (e.g. a spec written
+/// before its implementation lands). `<!-- md-example-run-always -->`: run on
+/// every request, never reusing a run (CIC31).
 @safe pure
-private bool precededBySkipDirective(const(char[])[] lines, size_t codeStart)
+private bool precededByDirective(const(char[])[] lines, size_t codeStart, string openTag)
 {
-    enum openTag = "<!-- md-example-skip";
     enum closeTag = "-->";
 
-    if (codeStart == 0)
-        return false;
+    for (ptrdiff_t i = cast(ptrdiff_t) codeStart - 1; i >= 0; --i)
+    {
+        auto s = lines[i].strip;
+        if (s.length == 0)
+            continue;
+        if (!s.startsWith("<!-- md-example-") || !s.endsWith(closeTag))
+            return false;
+        if (s.startsWith(openTag))
+            return true;
+    }
+    return false;
+}
 
-    ptrdiff_t i = cast(ptrdiff_t) codeStart - 1;
-    while (i >= 0 && lines[i].strip.length == 0)
-        i--;
-    if (i < 0)
-        return false;
-
-    auto s = lines[i].strip;
-    return s.startsWith(openTag) && s.endsWith(closeTag);
+@("ci.extractExamples.directivesStack")
+@safe pure unittest
+{
+    const lines = ["<!-- md-example-run-always -->", "<!-- md-example-skip -->", "", "```d"];
+    assert(precededByDirective(lines, 3, "<!-- md-example-skip"));
+    assert(precededByDirective(lines, 3, "<!-- md-example-run-always"));
+    assert(!precededByDirective(["Text.", "", "```d"], 2, "<!-- md-example-skip"));
 }
 
 /// Checks if code lines represent a dub single-file program: a `dub`
@@ -1340,7 +1376,7 @@ private StandaloneExampleSpec parseStandaloneExampleSpec(const(char[])[] lines)
             string[] runArgs;
             if (argsPart.length > 0)
                 runArgs = argsPart.split.map!(a => a.idup).array;
-            return StandaloneExampleSpec(StandaloneExampleMode.run, runArgs);
+            return StandaloneExampleSpec(StandaloneExampleMode.run, runArgs, runAlways: modeWord == "run-always");
         }
 
         if (!stripped.startsWith("//"))
@@ -1448,4 +1484,27 @@ private string formatExampleFileHeader(
 {
     const argsSuffix = runArgs.length > 0 ? " -- " ~ runArgs.join(" ") : "";
     return styledText(i"{dim $(progress)} {cyan $(exampleFile.baseName)} {dim › ci $(action) $(exampleFile)$(argsSuffix)}");
+}
+
+@("ci.parseStandaloneExampleSpec.runAlways")
+@safe pure unittest
+{
+    static StandaloneExampleSpec parse(string directive)
+        => parseStandaloneExampleSpec(["#!/usr/bin/env dub", "/+ dub.sdl:", `    name "demo"`, "+/", directive]);
+
+    const always = parse("// ci: run-always --flag x");
+    assert(always.mode == StandaloneExampleMode.run && always.runAlways && always.runArgs == ["--flag", "x"]);
+    assert(!parse("// ci: run --help").runAlways, "an ordinary run is reused while unchanged");
+    assert(parse("// ci: run-always").runArgs.length == 0);
+}
+
+/// A Markdown example after `<!-- md-example-run-always -->` runs on every
+/// request; one without it is reused while unchanged (CIC31).
+@("ci.extractExamples.runAlways")
+@safe unittest
+{
+    enum fence = "```";
+    const program = fence ~ "d\n#!/usr/bin/env dub\n/+ dub.sdl:\n    name \"x\"\n+/\nvoid main() {}\n" ~ fence ~ "\n";
+    const examples = extractExamples("<!-- md-example-run-always -->\n" ~ program ~ "\n" ~ program);
+    assert(examples.length == 2 && examples[0].runAlways && !examples[1].runAlways);
 }

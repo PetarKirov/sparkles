@@ -761,6 +761,55 @@ it is never built another way. An example that fails to resolve fails alone;
 one whose variants the graph refuses (BGG7, BGV5) fails the whole run, which
 plans every example together.
 
+**CIC31: An unchanged example reuses its last passing run.** An example's
+run **must** be a keyed action, published only when the program exits zero
+within its time limit, and reused while its key holds, the output it printed
+being its result. The key **must** cover what the run observes, as a
+declared test's would
+([BGX3](../../build-primitives/build-graph/SPEC.md#_9-test-actions-and-result-reuse)):
+
+- **The program:** the binary, by its link's outputs digest, and its
+  arguments, each also by an unambiguous digest of the list.
+- **What it runs in:** its working directory, the worktree's root; its
+  environment; its time limit; and an empty standard input.
+- **The machine:** the system type, the kernel's name, release and version,
+  and, on Linux, the first processor's model and features, as a shared
+  verdict keys them
+  ([BGX4](../../build-primitives/build-graph/SPEC.md#_9-test-actions-and-result-reuse)).
+- **The handler:** a protocol version, raised whenever what the run does
+  with its arguments changes (its input, its environment rules, how its
+  output is captured).
+
+An example that observes anything else — the worktree's files, the host's
+configuration under `/proc/sys` or `/etc`, its fonts or desktop, a tool it
+runs from outside its binary and the store, the path of its temporary
+directory — **must** say so with the
+directive `// ci: run-always` (standalone) or `<!-- md-example-run-always -->`
+(Markdown, before the code fence), and then runs on every request.
+
+The environment the program sees is `ci`'s own, less what differs between
+two commands of one session (a shell's `OLDPWD`, `SHLVL` and `_`; the
+contained run's `SPARKLES_CI_SCOPE` and systemd's `INVOCATION_ID`, CIC22),
+with `PWD` naming the working directory and each temporary directory
+(`TMPDIR`, `TMP`, `TEMP`, `TEMPDIR`, `NIX_BUILD_TOP`) a new, empty directory
+of the run's own. The key holds every variable the program sees by its value,
+the temporary directories by a placeholder. So a run is reused within a
+session; a CI job, whose provider names every step and run in its
+environment, reruns its examples. An example's position in its file is no
+part of its key. A failing, timed-out or cancelled run is never
+published, so it runs on every request, whatever its exit status after the
+limit; so does a Node module, whose imports the graph does not know. A run
+whose stored output is gone misses and runs again. The reports name each
+example that was reused, and verification and update read a reused run's
+output as they read a fresh one's. Example runs are not part of the
+determinism sample (CIC13): their output may name the time.
+
+_Rationale:_ an example's reads at run time are not traced. Most examples
+read only what their binary holds and what the machine and the environment
+say; the few that read more declare it, as a test declares its runtime
+inputs. Keying the run's whole environment trades reuse across shells for
+never reusing a run whose colour, locale or display differed.
+
 ### 5.5 Standalone examples
 
 ```text
@@ -771,7 +820,8 @@ discover example files -> parse platform/directive
 all terminal nodes --onCompletion--> command summary
 ```
 
-`// ci: build-only` selects a build and never executes the binary. Run
+`// ci: build-only` selects a build and never executes the binary. `// ci:
+run-always` runs it on every request, never reusing a run (CIC31). Run
 arguments remain part of the parsed directive. Platform-ineligible examples
 are explicit skipped outcomes. Missing selected files are failed planning
 nodes, so fail-fast and summaries treat them consistently.

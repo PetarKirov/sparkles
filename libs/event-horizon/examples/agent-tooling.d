@@ -11,6 +11,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * The M7 gate: the IDE/agent-tooling primitives working together, direct
  * style, on one ring — run a subprocess, stream its output, watch a

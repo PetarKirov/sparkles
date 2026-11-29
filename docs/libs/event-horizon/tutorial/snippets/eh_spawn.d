@@ -7,6 +7,7 @@
     }
     platforms "linux"
 +/
+// ci: run-always
 import core.time : msecs;
 import std.stdio : writeln;
 import sparkles.event_horizon;

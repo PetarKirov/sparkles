@@ -8,6 +8,7 @@
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 /**
  * Host-side, read-only AVF/NNS evidence collector.
  * See ../contributing.md for the evidence limits and contributor agent prompt.

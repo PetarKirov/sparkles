@@ -6,6 +6,7 @@
     dflags "-fsanitize=address" platform="ldc"
     targetPath "build"
 +/
+// ci: run-always
 /**
  * AddressSanitizer catches a fiber stack-use-after-return: a `scope` delegate
  * whose closure lives in a stack frame is stored for deferred `Fiber` start,

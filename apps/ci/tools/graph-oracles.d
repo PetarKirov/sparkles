@@ -9,9 +9,10 @@
     dependency "sparkles:test-runner-core" path="../../.."
     // `run_scope` asks the user manager for its scope over D-Bus.
     dependency "sparkles:dbus" path="../../.." platform="linux"
+    dependency "sparkles:wired-sdl-select" path="../../.."
     // The driver the oracles run the graph through, and ci's statement of
     // the workspace inputs it plans against.
-    dflags "-I=$PACKAGE_DIR/../src" "-i=repository_inputs" "-i=graph_driver" "-i=run_report" "-i=plan_reuse" "-i=run_resources" "-i=run_scope" "-i=test_leg" platform="ldc"
+    dflags "-I=$PACKAGE_DIR/../src" "-i=repository_inputs" "-i=graph_driver" "-i=run_report" "-i=plan_reuse" "-i=run_resources" "-i=run_scope" "-i=test_leg" "-i=example_graph" "-i=dub_deps" platform="ldc"
 
     buildType "checked" {
         buildOptions "optimize" "inline" "debugInfo"
@@ -143,6 +144,7 @@ immutable Oracle[] oracles = [
     Oracle("24", &oracle24),
     Oracle("cic11", &oracleCic11),
     Oracle("m8", &oracleM8),
+    Oracle("m9", &oracleM9),
 ];
 
 // === Fixtures ===
@@ -4378,5 +4380,106 @@ Verdict[] oracle21Replay()
         std.stdio.stdout.flush();
         vs ~= Verdict(commit[0 .. 12], why, text(packages, " built incrementally as cold, precisely"));
     }
+    return vs;
+}
+
+// === ci task-DAG M9's example result reuse ===
+
+/**
+CIC31 and M9's gate: an example whose inputs are unchanged reuses its last
+passing run, with the output that run printed; a changed variable of its
+environment runs it again; a failing example, one that outlives its time
+limit (exiting zero once told to stop) and a `run-always` one run on every
+request; a build-only one is linked and never run; of two examples that
+share a package name, the second fails naming the clash.
+*/
+Verdict[] oracleM9()
+{
+    import example_graph : ExampleJob, ExampleOutcome, runExamplesOnGraph;
+    import std.array : appender;
+    import sparkles.wired.sdl : toSDL, writeEmbeddedRecipe;
+
+    Verdict[] vs;
+    const cache = freshCache("m9");
+    // Beneath the worktree, as an extracted Markdown example is.
+    const dir = buildPath(root, "build", text("oracle-m9-", thisProcessID));
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    // Each run of a counted example appends a line to its file.
+    const counter = buildPath(dir, "runs");
+    // A single-file program `name` whose `main` is `body`, its recipe from
+    // the `dub.sdl` schema (SDE9).
+    string single(string file, string name, string body)
+    {
+        DubManifest m;
+        m.name = name;
+        const sdl = toSDL(m);
+        assert(sdl.hasValue, sdl.error.toString);
+        auto text_ = appender!string;
+        writeEmbeddedRecipe(text_, sdl.value[]);
+        text_ ~= "import core.stdc.stdlib : exit;\nimport std.stdio : File, writeln;\n" ~ body;
+        const path = buildPath(dir, file);
+        mkdirRecurse(path.dirName);
+        write(path, text_[]);
+        return path;
+    }
+    const count = `File("` ~ counter ~ `", "a").writeln("ran");`;
+    const failing = single("m9_fails.d", "m9_fails",
+        "void main() { " ~ count ~ ` writeln("failing"); exit(1); }` ~ "\n");
+    const always = single("m9_always.d", "m9_always", "void main() { " ~ count ~ ` writeln("always"); }` ~ "\n");
+    const slow = single("m9_slow.d", "m9_slow", "import core.sys.posix.signal : signal, SIGTERM;\n"
+        ~ "import core.thread : Thread;\nimport core.time : seconds;\n"
+        ~ "extern (C) void stop(int) nothrow @nogc\n{\n    import core.stdc.stdlib : _Exit;\n"
+        ~ "    import core.sys.posix.unistd : write;\n\n    cast(void) write(1, \"stopped\\n\".ptr, 8);\n    _Exit(0);\n}\n"
+        ~ "void main() { signal(SIGTERM, &stop); writeln(\"slow\"); Thread.sleep(60.seconds); }\n");
+    const one = single("a/m9_dup.d", "m9_dup", `void main() { writeln("first"); }` ~ "\n");
+    const two = single("b/m9_dup.d", "m9_dup", `void main() { writeln("second"); }` ~ "\n");
+    const built = single("m9_built.d", "m9_built", `void main() { exit(3); }` ~ "\n");
+    const jobs = [ExampleJob(buildPath(root, "libs", "base", "examples", "build-mode-probe.d"), "probe"),
+        ExampleJob(failing, "fails"), ExampleJob(always, "always", runAlways: true), ExampleJob(slow, "slow"),
+        ExampleJob(one, "one"), ExampleJob(two, "two"), ExampleJob(built, "built", buildOnly: true)];
+    string why;
+    ExampleOutcome[] runOnce()
+    {
+        string error;
+        auto got = runExamplesOnGraph(root, cache, jobs, 8, 5.seconds, false, error);
+        if (error.length)
+            why = error;
+        return got;
+    }
+    size_t ran() => exists(counter) ? readText(counter).count('\n') : 0;
+    const first = runOnce(), afterFirst = ran(), second = runOnce(), afterSecond = ran();
+    if (why.length)
+        return [Verdict("run", "the examples could not run: " ~ why, null)];
+    vs ~= Verdict("cold", first[0].success && !first[0].reused && !first[1].success ? null
+        : text("the first run: ", first), "the first run ran the passing example and failed the failing one");
+    vs ~= Verdict("warm", second[0].success && second[0].reused && second[0].output == first[0].output
+        ? null : text("the second run: ", second[0], " after ", first[0]),
+        "the second run reused the passing example's run and its output");
+    vs ~= Verdict("failure", !second[1].success && second[1].output.canFind("failing") && afterFirst == 2
+        && afterSecond == 4 ? null : text("the failing example: ", second[1], "; runs counted ", afterFirst, ", ",
+        afterSecond), "a failing example and a run-always one ran on each request, and the failing one failed");
+    vs ~= Verdict("always", second[2].success && !second[2].reused ? null : text("run-always: ", second[2]),
+        "a run-always example passed, and was not reused");
+    // It ran, was told to stop past its limit, and exited zero then.
+    vs ~= Verdict("timeout", !first[3].success && !second[3].success && !second[3].reused
+        && first[3].output.canFind("stopped") && first[3].output.canFind("timed out") ? null
+        : text("the slow example: ", first[3], " then ", second[3]),
+        "an example past its time limit failed though it exited zero when stopped, and was never reused");
+    // Planning refuses a second package of one name (CIC27): that example
+    // fails, naming the other, and the first runs.
+    vs ~= Verdict("duplicate names", first[4].success && first[4].output.canFind("first") && !first[5].success
+        && first[5].output.canFind("its package name, m9_dup") ? null
+        : text("the two m9_dup: ", first[4], ", ", first[5]),
+        "of two examples sharing a package name, the first ran and the second failed naming the clash");
+    vs ~= Verdict("build-only", first[6].success && second[6].success ? null : text("build-only: ", first[6]),
+        "a build-only example whose program would fail was linked and passed");
+    std.process.environment["SPARKLES_ORACLE_M9"] = "changed";
+    scope (exit)
+        std.process.environment.remove("SPARKLES_ORACLE_M9");
+    const third = runOnce();
+    vs ~= Verdict("environment", third[0].success && !third[0].reused ? null : text("the third run: ", third[0]),
+        "a changed environment variable ran the example again");
     return vs;
 }

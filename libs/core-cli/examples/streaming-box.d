@@ -10,6 +10,7 @@ targetPath "build"
         buildOptions "optimize" "inline" "debugInfo"
     }
 +/
+// ci: run-always
 
 module streaming_box_example;
 

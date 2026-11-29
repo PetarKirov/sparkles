@@ -3,6 +3,7 @@
     name "probe_linux_host_backends"
     dependency "sparkles:core-cli" path="../../../.."
 +/
+// ci: run-always
 /**
 Print which Linux-on-macOS backends this process can see.
 

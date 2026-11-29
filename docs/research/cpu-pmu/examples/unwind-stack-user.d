@@ -7,6 +7,7 @@
     dflags "--frame-pointer=none" platform="ldc"
     targetPath "build"
 +/
+// ci: run-always
 /**
  * DWARF-CFI stack unwinding from `PERF_SAMPLE_STACK_USER` + `PERF_SAMPLE_REGS_USER`
  * on a frame-pointer-less build — the "call-graph profiler" acquisition path.

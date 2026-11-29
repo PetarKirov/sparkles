@@ -5,6 +5,7 @@
     dflags "-betterC"
     targetPath "build"
 +/
+// ci: run-always
 /**
  * libc-only probe suitable for a Bionic Android executable (-betterC).
  * Run from the real terminal UI, not adb shell or run-as.
