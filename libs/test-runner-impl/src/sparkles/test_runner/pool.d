@@ -66,13 +66,14 @@ Worker takeWorker()
 /// Ends `w`, one worker at a time; every exit after the first merges its
 /// coverage into what the earlier ones wrote (TRS4, TRS5). A worker that
 /// already died is only waited for: its readers finish before the runner's
-/// druntime terminates (see `Worker.joinReaders`).
+/// druntime terminates, and one given up on after a protocol error is
+/// killed first (see `Worker.stop`).
 void retire(Worker w)
 {
     if (w is null)
         return;
     if (w.dead)
-        return w.joinReaders();
+        return w.stop();
     synchronized (exitLock)
     {
         w.exit(coverageMerge: anyExited || callerMerges);

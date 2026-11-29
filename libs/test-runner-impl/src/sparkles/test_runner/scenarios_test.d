@@ -410,6 +410,7 @@ unittest
 unittest
 {
     import core.time : seconds;
+    import std.conv : text;
 
     // On a terminal the runner draws a progress line until every test has a
     // result. A protocol error thrown in a worker thread leaves tests with
@@ -419,7 +420,7 @@ unittest
         const r = runOnTerminal([built.runner, "--test-binary=" ~ built.fixture, "-t", "2"],
             ["FIXTURE_BAD_FRAME": "1", "TERM": "xterm-256color", "NO_COLOR": ""], 60.seconds);
         assert(!r.timedOut, "the progress line spun on: " ~ r.output);
-        assert(r.status == 2, r.output);
+        assert(r.status == 2, text("exit status ", r.status, ": ", r.output));
         assert(r.output.canFind("protocol error from"), r.output);
     }
 }

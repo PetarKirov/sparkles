@@ -75,6 +75,8 @@ final class Worker
     private StrayHandler onStray;
     private bool outputClosed;
     private bool processEnded; // the frames reader has reaped the worker
+    private bool stopping; // `stop` asked the frames reader to kill the worker
+    private bool reaping; // the frames reader left its channel: it alone kills and reaps
     private Thread framesReader;
     private Thread outputReader;
 
@@ -106,6 +108,9 @@ final class Worker
             config.preExecFunction = &restoreBrokenPipes;
         }
         pipes = pipeProcess(workerArguments(binary, druntimeOptions), Redirect.all, null, config);
+        // A handshake that fails leaves no worker behind, nor its readers.
+        scope (failure)
+            stop();
         framesReader = new Thread(&readFrames);
         framesReader.isDaemon = true;
         framesReader.start();
@@ -201,7 +206,7 @@ final class Worker
             while (!session.over)
                 changed.wait();
         dead = true;
-        joinReaders();
+        stop(); // one that broke the protocol is still running: TRP9
         RunnerEvent[] batch;
         synchronized (mutex)
         {
@@ -222,23 +227,111 @@ final class Worker
     }
 
     /**
-    Waits for the two channel readers to finish, once the worker process has
-    ended; a worker still running (one given up on after a protocol error)
-    keeps them. They are daemon threads, which druntime does not join: one
-    still finishing when the runner's `main` returns races druntime's
-    termination, which destroys the thread-list lock the exiting thread
-    takes — macOS aborts with "Error: pthread_mutex_destroy failed.", Linux
-    dies of SIGSEGV. Each stops within `deadCutoff` of the worker's end
-    (TRP28), so the wait is bounded. Idempotent.
+    Ends a worker that is over for the runner and waits for its two channel
+    readers. A worker given up on after a protocol error is still running,
+    and is killed (TRP9); one that ended already is only waited for.
+    One that breaks the protocol while exiting is killed too, coverage dump
+    and all: the run fails with the protocol error. Idempotent.
+
+    The readers are daemon threads, which druntime does not join: one still
+    running when the runner's `main` returns races druntime's termination,
+    which destroys the thread-list lock an exiting thread takes, and the
+    thread objects the final collection's suspend signal reaches — macOS
+    aborts with "Error: pthread_mutex_destroy failed.", Linux dies of
+    SIGSEGV in `thread_suspendHandler`. Each reader stops within `deadCutoff`
+    of the worker's end (TRP28), and a killed worker ends at once, so the
+    wait is bounded.
     */
-    void joinReaders()
+    void stop()
     {
+        import core.time : MonoTime, msecs, seconds;
+
         synchronized (mutex)
+        {
             if (!processEnded)
-                return;
+            {
+                stopping = true; // the frames reader kills it (Posix)
+                version (Windows)
+                {
+                    import std.process : kill;
+
+                    // The reader blocks in `read` until the worker's
+                    // channel ends; until then (`reaping`) the handle is
+                    // the worker's, and afterwards the reader kills it.
+                    if (!reaping)
+                        try
+                            kill(pipes.pid);
+                        catch (Exception)
+                        {
+                            // It ended meanwhile.
+                        }
+                }
+            }
+            // A frames reader that died of an exception never says so.
+            // Windows' reader waits for end of file, which a descendant
+            // holding the channel withholds: it is given up on after a while,
+            // and left behind.
+            version (Windows)
+                const deadline = MonoTime.currTime + 5.seconds;
+            while (!processEnded && framesReader !is null && framesReader.isRunning)
+            {
+                version (Windows)
+                    if (MonoTime.currTime >= deadline)
+                        return;
+                changed.wait(100.msecs);
+            }
+            // No frames reader reaps it (it died, or never started): this
+            // thread does. A `Pid` that reader reaped already is marked so,
+            // and `kill` refuses it, so no reused pid is signalled.
+            if (!processEnded)
+            {
+                import std.process : kill, wait;
+
+                try
+                {
+                    version (Posix)
+                    {
+                        import core.sys.posix.signal : SIGKILL;
+
+                        kill(pipes.pid, SIGKILL);
+                    }
+                    else
+                        kill(pipes.pid);
+                }
+                catch (Exception)
+                {
+                    // Ended, or reaped, already.
+                }
+                string how;
+                try
+                    how = describeEnding(wait(pipes.pid));
+                catch (Exception e)
+                    how = "ended (" ~ e.msg ~ ")";
+                processEnded = true;
+                outputClosed = true; // the output reader stops at its next look
+                session.feedEnd(how);
+                session.feedOutputClosed();
+                publish();
+            }
+        }
         foreach (reader; [framesReader, outputReader])
-            if (reader !is null)
-                cast(void) reader.join(rethrow: false);
+        {
+            if (reader is null)
+                continue;
+            // Windows' output reader waits in `read` for an end of file a
+            // descendant holding the channel withholds: left behind too.
+            version (Windows)
+            {
+                import core.thread : Thread;
+
+                const deadline = MonoTime.currTime + 5.seconds;
+                while (reader.isRunning && MonoTime.currTime < deadline)
+                    Thread.sleep(10.msecs);
+                if (reader.isRunning)
+                    continue;
+            }
+            cast(void) reader.join(rethrow: false);
+        }
     }
 
     /// Writes `bytes` to the worker's commands; `false` when nothing reads
@@ -354,14 +447,86 @@ final class Worker
 
     private void readFrames()
     {
+        try
+            readFramesUntilTheEnd();
+        catch (Throwable t)
+        {
+            // Whoever waits on this worker hears of its end, and `stop`,
+            // finding no reader, kills and reaps it.
+            synchronized (mutex)
+                if (!processEnded)
+                {
+                    session.feedEnd("was lost: the runner's frames reader failed: " ~ t.msg);
+                    outputClosed = true;
+                    session.feedOutputClosed();
+                    publish();
+                }
+        }
+    }
+
+    private void readFramesUntilTheEnd()
+    {
         import core.time : MonoTime, msecs;
-        import std.process : wait;
 
         const fd = pipes.stdout.fileno;
         ubyte[4096] buffer;
         int status;
         bool exited;
         MonoTime exitedAt;
+        bool killed;
+        // The thread that reaps the worker is the one that kills it, so the
+        // signal never reaches a reused pid (Windows' `stop` kills it while
+        // this thread still reads, before any reap).
+        void killIfAsked()
+        {
+            import std.process : kill;
+
+            bool killNow;
+            synchronized (mutex)
+                killNow = stopping && !killed;
+            if (!killNow)
+                return;
+            killed = true;
+            try
+            {
+                version (Posix)
+                {
+                    import core.sys.posix.signal : SIGKILL;
+
+                    kill(pipes.pid, SIGKILL);
+                }
+                else
+                    kill(pipes.pid);
+            }
+            catch (Exception)
+            {
+                // Already a zombie: `tryWait` reaps it.
+            }
+        }
+
+        void reap()
+        {
+            // Windows' `tryWait` takes an exit status of 259 (`STILL_ACTIVE`)
+            // for a worker still running; `waitTimeout` asks the handle.
+            version (Windows)
+            {
+                import std.process : waitTimeout;
+
+                const r = waitTimeout(pipes.pid, 0.msecs);
+            }
+            else
+            {
+                import std.process : tryWait;
+
+                const r = tryWait(pipes.pid);
+            }
+            if (r.terminated)
+            {
+                exited = true;
+                status = r.status;
+                exitedAt = MonoTime.currTime;
+            }
+        }
         for (;;)
         {
             version (Posix)
@@ -372,15 +537,8 @@ final class Worker
                 // it has ended read only the frames it left in the pipe.
                 if (!exited)
                 {
-                    import std.process : tryWait;
-
-                    const r = tryWait(pipes.pid);
-                    if (r.terminated)
-                    {
-                        exited = true;
-                        status = r.status;
-                        exitedAt = MonoTime.currTime;
-                    }
+                    killIfAsked();
+                    reap();
                 }
                 if (!readable(fd, exited ? 0 : 100))
                 {
@@ -402,8 +560,26 @@ final class Worker
         }
         if (!exited)
         {
-            status = wait(pipes.pid);
-            exitedAt = MonoTime.currTime;
+            import core.thread : Thread;
+
+            // The frames ended (or failed) with the worker still up: it
+            // closed them, say. Wait for its end as the loop does, so a
+            // `stop` still ends it; from here on only this thread kills it,
+            // for a reap closes the handle on Windows. The end of file
+            // usually comes a moment before the end: look again soon, then
+            // every tenth of a second.
+            synchronized (mutex)
+                reaping = true;
+            auto pause = 1.msecs;
+            for (;;)
+            {
+                killIfAsked();
+                reap();
+                if (exited)
+                    break;
+                Thread.sleep(pause);
+                pause = pause * 2 > 100.msecs ? 100.msecs : pause * 2;
+            }
         }
         // A descendant still holding the pipe gets EPIPE on its next write.
         pipes.stdout.close();
@@ -816,5 +992,55 @@ unittest
         while (w.outputReader.isRunning && MonoTime.currTime < deadline)
             Thread.sleep(10.msecs);
         assert(!w.outputReader.isRunning, "the output reader outlived the cutoff");
+    }
+}
+
+@("client.protocolError.stopsTheWorker")
+@system
+unittest
+{
+    version (Posix)
+    {
+        import core.time : MonoTime, seconds;
+
+        // The worker answers its command with a malformed frame and stays up:
+        // the runner must stop it (TRP9), and its readers with it, before the
+        // runner ends (see `Worker.stop`).
+        string strays;
+        auto w = startScripted(scriptedWorker("protocolError",
+            "read -r command\nprintf '\\036{\"t\":\"result\"}\\n'\nexec sleep 60"), strays);
+        try
+        {
+            cast(void) w.run(0, mainThread: false);
+            assert(0, "a malformed frame is a protocol error");
+        }
+        catch (ProtocolError e)
+        {
+        }
+        assert(w.dead);
+        const started = MonoTime.currTime;
+        w.stop();
+        assert(MonoTime.currTime - started < 10.seconds, "the worker was waited for, not stopped");
+        synchronized (w.mutex)
+            assert(w.processEnded);
+        assert(!w.framesReader.isRunning && !w.outputReader.isRunning);
+        w.stop(); // idempotent
+
+        // Likewise one that closes its frames channel and stays up: the
+        // frames reader has left its loop, and still ends it.
+        auto closed = startScripted(scriptedWorker("protocolErrorThenClosed",
+            "read -r command\nprintf '\\036{\"t\":\"result\"}\\n'\nexec 1>&-\nexec sleep 60"), strays);
+        try
+        {
+            cast(void) closed.run(0, mainThread: false);
+            assert(0, "a malformed frame is a protocol error");
+        }
+        catch (ProtocolError e)
+        {
+        }
+        const again = MonoTime.currTime;
+        closed.stop();
+        assert(MonoTime.currTime - again < 10.seconds, "the closed worker was waited for");
+        assert(!closed.framesReader.isRunning && !closed.outputReader.isRunning);
     }
 }
