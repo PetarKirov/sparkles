@@ -1180,36 +1180,52 @@ action up as a run without a record does.
   times predate the store's clock by BGK5's two seconds, and otherwise by the
   digest of its content, read again; each absolute file by its content; each
   file that could not be read; each path whose existence a key or lookup
-  asked, one in the Nix store by whether its store path exists, since a store
-  path's contents never change; each directory a listing answered from (BGK2) or a tree walk read
-  (BGK6), by its identity under the same rule and otherwise by its names,
-  listed again; and each store path a lookup read or found missing: the
-  result's entry, record, `out/` and outputs, the manifest list, the probe
-  block, by identity. A path checked by identity is read through a root that
-  refuses every symbolic link, so a link anywhere on it falls back; a worktree
-  file read through its links is resolved again and must lead where it did.
-- **What keeps no record:** a run in which a keyed action it reached missed,
-  replayed a failure, was served from a digest record or had no key (one it
-  never reached, a fallback it did not need, is no part of the record);
-  a lookup that met a mark, a lease it could not make or a corrupt entry; a
-  key or lookup that read the run directory outside `out/`, or a path the
-  run writes; a file dated in the future (BGK5); a tree walk that could not
-  list or stat an entry; and a path with a tab or a line break.
+  asked, one in the Nix store, answered through no link, by whether its
+  store path exists, since a store path's contents never change; each
+  directory a listing answered from (BGK2) or a tree walk read (BGK6), by its
+  identity, its times past BGK5's margin; and each store path a lookup read
+  or found missing: the result's entry, record, `out/` and outputs, the
+  manifest list, the probe block, by identity. A path checked by identity is
+  read through a root that refuses every symbolic link, so a link anywhere on
+  it falls back; a worktree file read through its links is resolved again
+  and must lead where it did. A path in the run directory a key read must be
+  an output the record of a reused producer holds, and one a lookup asked
+  for must lie in such a producer's output directory: that producer's entry
+  settles it.
+- **What keeps no record:** a run that did not end cleanly (a task failed or
+  was cancelled); one that reused no keyed action; one in which a keyed
+  action it reached missed, replayed a failure, was served from a digest
+  record or had no key (one it never reached, a fallback it did not need, is
+  no part of the record); a lookup that met a mark, a lease it could not make
+  or a corrupt entry; a key or lookup that read the run directory but as
+  above, or a path the run writes; a file dated in the future (BGK5); a
+  directory listed or walked within BGK5's margin of its last change, whose
+  names alone would not say that an entry became a directory; a tree walk
+  that could not list or stat an entry; and a path with a tab or a line
+  break.
+- **One decision per run:** a run the record serves decides every lookup
+  when it starts, as a run keeps its first observation of each file (BGK5):
+  what a concurrent process publishes, evicts or rewrites meanwhile is the
+  next run's to see, and every result it serves stays leased (BGS4).
 - **Leases and corruption:** a run the record serves leases every recorded
   result in one append, then checks that no other process marks it, before
-  it checks any fact (BGS4). It draws BGS6's sample of hits as a lookup
-  would, and rehashes each one drawn on a thread of its own while the run
-  goes on; a sampled action waits for its rehash when it is reached.
+  it checks any fact (BGS4). Once every fact holds it draws BGS6's sample of
+  hits as a lookup would, and a few threads rehash the hits drawn while the
+  run goes on, streaming each output; a sampled action waits for its rehash
+  when it is reached, rehashing it itself when no thread has begun it.
 - **Links:** once every fact holds, each served action's output directory
-  is linked to its result; a sampled one's only once its rehash matched.
+  is linked to its result; a sampled one's only once its rehash matched. A
+  link made for an action that is not served by the run's end goes.
 - **Falling back mid-run:** a sampled result that does not match its
   record, a link that cannot be made when its action is reached, and a keyed
   action the record does not name reached after all: that action and every
   later one are looked up as without a record, a link made for one first
-  removed. The lookup of a sampled result that did not match rehashes it, so
-  BGS6 moves it to `trash/` and the action runs. The actions already served
-  rested on facts that held, and a looked-up action's consumers key on the
-  recorded outputs digests.
+  removed, and the record is dropped, so the next run looks up and records
+  anew. The lookup of a sampled result that did not match rehashes it, so
+  BGS6 moves it to `trash/`, and the action runs: no digest record serves
+  it. The actions already served rested on facts that held; a looked-up
+  action's consumers key on the recorded outputs digests, and its links on
+  the library names its served producers' records hold (BGK9).
 - **Bound:** the store keeps the 64 most recently written records.
 
 _Rationale:_ a run with nothing changed spends almost all its time building

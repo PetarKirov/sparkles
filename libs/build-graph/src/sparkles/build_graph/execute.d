@@ -375,6 +375,7 @@ string moduleNameOf(string relativePath, const(char)[] source, scope const(strin
 
 version (Posix):
 
+import core.thread : Thread;
 import sparkles.build_primitives.task.executor : RunResult, TaskContext;
 import sparkles.build_primitives.task.live_view : LiveView, Transcript, TranscriptAndView, TranscriptLines, WithLiveView;
 import sparkles.build_primitives.task.model : OutcomeKind, TaskEvent, TaskOutcome, kindOf;
@@ -386,7 +387,7 @@ import sparkles.build_graph.store : Manifest, ManifestEntry, OutputRecord, Resul
     preimageDifferences, differences,
     cacheDirTag, declaredKeyOf, formatVersion, hexOf, layoutDir, layoutVersion, parseHex, readAll, readBytes,
     identityMask, resultKey, statPath, resolvedPath;
-import sparkles.build_graph.fast_path : Fact, FactKind, FactRoot, FastHit, FastRecord, namesDigest, writable;
+import sparkles.build_graph.fast_path : Fact, FactKind, FactRoot, FastHit, FastRecord, writable;
 import sparkles.base.vfs.types : Stat;
 
 // A producer a digest record served, and what its publication needs (BGS5).
@@ -796,6 +797,8 @@ struct ActionDriver
     private FastHit[string] served;      // by task: the record's hits, once every fact held
     private bool fastBroken;             // a served hit failed to link: the rest look up
     private size_t reachedKeyed;         // the keyed actions this run reached
+    private string[] runReads, runProbes;  // the run directory's paths keys read and lookups asked for
+    private bool[string][string] hitOutputs; // by a hit's `$RUN/out/<id>/`: the outputs its record holds
     private string[] fastNotices;        // what the record's check found, for the first task to say
 
     /// What the run did, by action kind: reused from the store, or executed.
@@ -907,20 +910,59 @@ struct ActionDriver
     /// Whether results are looked up and published (§6).
     bool hasStore() const @safe pure nothrow @nogc => stored;
 
-    /// Ends the leases the run holds, and its hold on the layout (BGS4,
-    /// BGS10).
-    void finish()
+    /**
+    Ends the leases the run holds, and its hold on the layout (BGS4,
+    BGS10). `clean` says the run ended as it began: every task reached its
+    end, none cancelled and none failed; only such a run keeps a whole-run
+    record (BGS12).
+    */
+    void finish(bool clean = false)
     {
         // BGS6: no sampled rehash outlives the run.
-        foreach (s; sampling)
-            s.thread.join();
+        if (sampler !is null)
+            sampler.stop();
+        // BGS12: a link made early for an action never served goes.
+        foreach (task, _; linkedEarly)
+            if (task !in servedDone)
+                if (auto a = task in planned)
+                    cast(void) unlinkEarly((**a).id);
+        linkedEarly = null;
         if (stored)
         {
+            if (!clean)
+                spoil("the run did not end cleanly");
             keepFastRecord();
             store.close();
         }
         listings.close();
     }
+
+    // BGS12: the record no longer serves this run: `why` names the action it
+    // stopped at, and it and every later action are looked up. The record is
+    // dropped, so the next run looks up and records anew.
+    private void breakFast(string why)
+    {
+        if (fastBroken)
+            return;
+        fastBroken = true;
+        stats.fastPath = "served, until " ~ why;
+        store.dropFastRecord(layout.fastPath);
+    }
+
+    // Removes the link `linkServed` made for `id`; false when it is there still.
+    private bool unlinkEarly(TaskId id)
+    {
+        import sparkles.base.io.errors : ErrorKind;
+
+        auto parent = run_.walk(relativeToRun(parentOf(layout.outOf(id))));
+        if (parent.hasError)
+            return false;
+        auto gone = parent.value.unlinkAt(baseNameOf(layout.outOf(id)));
+        return !gone.hasError || gone.error.kind == ErrorKind.notFound;
+    }
+
+    private bool[string] servedDone;     // BGS12: the actions the record served, done
+    private bool[string] librariesNoted; // BGS12: served producers whose library names a lookup took
 
     // BGS12: no record is kept for this run, for `why`.
     private void spoil(string why) @safe pure nothrow
@@ -1020,6 +1062,8 @@ struct ActionDriver
         if (r.key != layout.fastPath || r.toolchain != layout.toolchain || r.root != layout.root
             || r.cache != layout.cache || r.secret != secretDigest())
             return "the record is another run's";
+        if (!r.hits.length)
+            return "the record serves no action";
         foreach (ref h; r.hits)
             if (h.task !in keyedTasks)
                 return "the record serves other actions";
@@ -1031,17 +1075,22 @@ struct ActionDriver
         if (const k = store.holdAll(keys))
             return "result " ~ k ~ " is marked, or cannot be leased";
         lap("leased");
-        // The facts, checked on threads of their own while this one draws
-        // and rehashes BGS6's sample; each thread takes a run of facts, which
-        // are sorted by directory, so each opens a directory once.
-        // BGS6: the sample of hits a lookup would rehash, drawn now and each
-        // rehashed on a thread of its own while the run goes on; a sampled
-        // action waits for its own when it is reached (`awaitSample`).
-        foreach (ref h; r.hits)
-            if (store.sampledHit())
-                sampling[h.task] = new SampledHit(h.result, layout.cache ~ "/build/" ~ layoutDir);
+        // The facts, checked on threads of their own; each thread takes a run
+        // of facts, which are sorted by directory, so each opens a directory
+        // once.
         if (const why = checkFacts(r.facts, checked, null, &lap))
             return why;
+        // BGS6: the sample of hits a lookup would rehash, drawn as it draws
+        // it, and rehashed beside the run by a few threads; a sampled action
+        // waits for its own when it is reached (`awaitSample`).
+        {
+            auto s = new Sampler(layout.cache ~ "/build/" ~ layoutDir);
+            foreach (ref h; r.hits)
+                if (store.sampledHit())
+                    s.add(h.task, h.result);
+            s.start(4);
+            sampler = s;
+        }
         foreach (ref h; r.hits)
         {
             served[h.task] = h;
@@ -1075,7 +1124,7 @@ struct ActionDriver
         Job[] jobs;
         foreach (ref h; hits)
         {
-            if (h.task in sampling)
+            if (sampler !is null && sampler.has(h.task))
                 continue;
             auto a = h.task in planned;
             if (a is null)
@@ -1123,28 +1172,30 @@ struct ActionDriver
                 }
             });
         }
+        // Every thread started is joined, however this ends; a run of links
+        // no thread could take is made as each action is reached.
         Thread[] running;
+        scope (exit)
+            joinAll(running);
         foreach (t; 0 .. threads)
-            running ~= worker(jobs[jobs.length * t / threads .. jobs.length * (t + 1) / threads], layout.cache).start();
-        foreach (th; running)
-            th.join();
+        {
+            try
+                running ~= worker(jobs[jobs.length * t / threads .. jobs.length * (t + 1) / threads], layout.cache).start();
+            catch (Exception)
+                break;
+        }
+        if (joinAll(running))
+            return; // a thread that failed made no link to count on
         foreach (ref j; jobs)
             if (j.made)
                 linkedEarly[j.task] = true;
     }
 
-    private SampledHit[string] sampling; // BGS6's sample of the hits a record serves, by task
+    private Sampler sampler; // BGS6's sample of the hits a record serves, once it serves
 
     // Whether the sampled hit `task`, if it is one, matches its record, once
     // its rehash ends; true for a hit not sampled.
-    private bool awaitSample(string task)
-    {
-        auto s = task in sampling;
-        if (s is null)
-            return true;
-        (*s).thread.join();
-        return (*s).matches;
-    }
+    private bool awaitSample(string task) => sampler is null || sampler.matches(task);
 
     /*
     BGS12: why one of `facts` no longer holds, or why `alongside` (run on
@@ -1195,17 +1246,29 @@ struct ActionDriver
                 }
             });
         }
+        // Every thread started is joined, however this ends: they write to
+        // this frame.
         Thread[] running;
+        scope (exit)
+        {
+            atomicStore(stop, true);
+            joinAll(running);
+        }
         foreach (t; 0 .. threads)
-            running ~= worker(facts[facts.length * t / threads .. facts.length * (t + 1) / threads], root, storeDir,
-                &why[t], &counted[t], &stop).start();
+        {
+            try
+                running ~= worker(facts[facts.length * t / threads .. facts.length * (t + 1) / threads], root,
+                    storeDir, &why[t], &counted[t], &stop).start();
+            catch (Exception)
+                return "a thread to check the record's facts cannot start";
+        }
         string beside = alongside is null ? null : alongside();
         if (lap !is null)
             lap(text("sampled (", threads, " threads)"));
         if (beside.length)
             atomicStore(stop, true);
-        foreach (th; running)
-            th.join();
+        if (joinAll(running))
+            return "a thread checking the record's facts failed";
         if (lap !is null)
             lap("facts");
         foreach (n; counted)
@@ -1225,12 +1288,56 @@ struct ActionDriver
             return;
         if (!spoiledBy.length && hits.length != reachedKeyed)
             spoil("not every keyed action reached was reused");
+        if (!hits.length)
+            spoil("no keyed action was reused");
         if (spoiledBy.length)
         {
             stats.fastPath ~= "; not recorded: " ~ spoiledBy;
             return;
         }
-        // The listings this run read, by identity or by names (BGK2).
+        // The run directory's paths a key read or a lookup asked for: each a
+        // reused producer's, a read one an output its record holds; the
+        // producer's recorded entry then settles it (its `out/` by identity).
+        {
+            // The reused producer whose directory holds `p`, and the rest.
+            bool split(string p, out bool[string]* outputs, out string rest)
+            {
+                if (p.canFind("/./") || p.canFind("/../") || p.endsWith("/..") || p.endsWith("/."))
+                    return false;
+                foreach (i; "$RUN/out/".length .. p.length)
+                    if (p[i] == '/')
+                        if (auto o = p[0 .. i + 1] in hitOutputs)
+                        {
+                            outputs = o;
+                            rest = p[i + 1 .. $];
+                            return true;
+                        }
+                // The directory itself.
+                if (auto o = (p ~ "/") in hitOutputs)
+                {
+                    outputs = o;
+                    return true;
+                }
+                return false;
+            }
+            bool[string]* outputs;
+            string rest;
+            foreach (p; runReads)
+                if (!split(p, outputs, rest) || rest !in *outputs)
+                    spoil("a key reads " ~ p ~ ", which no reused result records");
+            foreach (p; runProbes)
+                if (!split(p, outputs, rest))
+                    spoil("a lookup asks for " ~ p ~ ", in no reused result");
+            if (spoiledBy.length)
+            {
+                stats.fastPath ~= "; not recorded: " ~ spoiledBy;
+                return;
+            }
+        }
+        // The listings this run read, by identity (BGK2). A listing its
+        // directory's identity does not vouch for (too recent, or on another
+        // file system) keeps no record: its names alone would not say that
+        // an entry became a directory.
         listings.eachCurrent((string rootName, string dir, ulong device, ulong inode, long mtime, long ctime,
             bool vouched, const(bool)[string] names) {
             const root = rootName == "/" ? FactRoot.system : FactRoot.worktree;
@@ -1245,12 +1352,13 @@ struct ActionDriver
                 fact(f);
             }
             else
-            {
-                Fact f = Fact(FactKind.names, root, path);
-                f.digest = namesDigest(names.keys);
-                fact(f);
-            }
+                spoil("the listing of " ~ path ~ " is too recent to vouch for");
         });
+        if (spoiledBy.length)
+        {
+            stats.fastPath ~= "; not recorded: " ~ spoiledBy;
+            return;
+        }
         // By root and directory, so a check opens each directory once.
         {
             import std.algorithm.sorting : sort;
@@ -1312,8 +1420,7 @@ struct ActionDriver
         // every later one are looked up.
         if (served.length && !fastBroken && isKeyed && id.text !in served)
         {
-            fastBroken = true;
-            stats.fastPath = "served, until " ~ id.text ~ ", which the record does not name";
+            breakFast(id.text ~ ", which the record does not name");
         }
         bool rehashHit; // BGS6: this lookup rehashes its hit, whatever the sample
         if (!fastBroken)
@@ -1324,32 +1431,43 @@ struct ActionDriver
                 // looked up, and the lookup's rehash moves it to `trash/`.
                 if (!awaitSample(id.text))
                 {
-                    fastBroken = true;
+                    breakFast(id.text ~ ", whose sampled result does not match its record");
                     rehashHit = true;
-                    stats.fastPath = "served, until " ~ id.text ~ ", whose sampled result does not match its record";
                 }
                 else if (id.text in linkedEarly || linkResult(id, h.result))
                 {
                     ctx.reused();
                     stats.count(kind, true);
                     stats.resultKeys[id.text] = h.result;
+                    servedDone[id.text] = true;
                     return TaskOutcome(Succeeded());
                 }
                 else
-                {
-                    fastBroken = true;
-                    stats.fastPath = "served, until " ~ id.text ~ " could not be linked";
-                }
+                    breakFast(id.text ~ ", which could not be linked");
             }
         // A link made early for an action now looked up goes first: the lookup
         // decides where its output directory leads.
         if (fastBroken && id.text in linkedEarly)
         {
             linkedEarly.remove(id.text);
-            auto parent = run_.walk(relativeToRun(parentOf(layout.outOf(id))));
-            if (!parent.hasError)
-                cast(void) parent.value.unlinkAt(baseNameOf(layout.outOf(id)));
+            if (!unlinkEarly(id))
+            {
+                ctx.output(OutputStream.stderr, "cannot remove the link made for it early (BGS12)");
+                return TaskOutcome(Failed(FailureReason.contract));
+            }
         }
+        // What an ordinary hit on each served producer would have noted: the
+        // library names its record holds (BGK9), for this action's key.
+        if (fastBroken && a !is null)
+            foreach (p; producersOf(**a))
+                if (auto h = p in served)
+                    if (p !in librariesNoted)
+                    {
+                        librariesNoted[p] = true;
+                        if (auto pa = p in planned)
+                            if (auto r = store.publishedRecord(h.result))
+                                noteLibraries((**pa).id, *r);
+                    }
         string declared, preimage;
         if (stored && a !is null && reusable(**a))
             if (declaredPreimage(**a, preimage))
@@ -1400,7 +1518,13 @@ struct ActionDriver
                     if (hit.status == 0)
                     {
                         if (recording && !keyedConservatively)
+                        {
                             hits ~= FastHit(id.text, declared, hit.resultKey, hit.outputsDigest);
+                            bool[string] outputs;
+                            foreach (ref o; hit.outputs)
+                                outputs[o.path] = true;
+                            hitOutputs["$RUN/out/" ~ RunLayout.idPath(id) ~ "/"] = outputs;
+                        }
                         else
                             spoil(id.text ~ " was served a failure's key");
                         return TaskOutcome(Succeeded());
@@ -1425,7 +1549,9 @@ struct ActionDriver
             // consumers' keys; its bytes are made when one that misses needs
             // them.
             spoil(id.text ~ " missed");
-            if (auto r = recordedResult(**a, declared))
+            // A sampled result that did not match runs: its digest record
+            // would serve no bytes (BGS6, BGS12).
+            if (auto r = rehashHit ? null : recordedResult(**a, declared))
             {
                 ctx.reused();
                 recorded[id.text] = Recorded(declared, preimage);
@@ -2296,8 +2422,8 @@ struct ActionDriver
                     break;
                 names ~= listing.value.front.name.idup;
             }
-            // BGS12: the directory, by its identity when that vouches for
-            // its names, else by the names themselves.
+            // BGS12: the directory, by its identity, when that vouches for
+            // its entries; else the run keeps no record.
             if (recording && !spoiledBy.length)
             {
                 auto st = d.value.stat(identityMask);
@@ -2306,11 +2432,7 @@ struct ActionDriver
                 else if (vouches(st.value))
                     fact(Fact.identified(FactKind.tree, FactRoot.worktree, path, st.value));
                 else
-                {
-                    auto f = Fact(FactKind.treeNames, FactRoot.worktree, path);
-                    f.digest = namesDigest(names);
-                    fact(f);
-                }
+                    spoil("the tree walk of " ~ path ~ " is too recent to vouch for");
             }
             foreach (n; names)
             {
@@ -2991,9 +3113,11 @@ struct ActionDriver
             return;
         if (path.startsWith("$RUN/"))
         {
-            // A producer's output, which its recorded result holds.
+            // A producer's output, which its recorded result must hold.
             if (!path.startsWith("$RUN/out/"))
                 spoil("a key reads " ~ path);
+            else if (recording)
+                runReads ~= path;
             return;
         }
         const root = path.startsWith("/") ? FactRoot.system : FactRoot.worktree;
@@ -3030,9 +3154,11 @@ struct ActionDriver
     {
         if (path.startsWith("$RUN/"))
         {
-            // A producer's output, which its recorded result holds (BGS12).
+            // A producer's output, which its recorded result must hold (BGS12).
             if (!path.startsWith("$RUN/out/"))
                 spoil("a lookup asks for " ~ path);
+            else if (recording)
+                runProbes ~= path;
             return !statPath(cacheRoot, inCache(path[5 .. $])).hasError;
         }
         // Once per run, as a file is hashed once (BGK5): but a path the run's
@@ -3048,10 +3174,10 @@ struct ActionDriver
         {
             if (mutable(path))
                 spoil("a lookup asks for " ~ path ~ ", which the run writes");
-            else if (path.startsWith("/nix/store/"))
+            else if (path.startsWith("/nix/store/") && withinStorePath(path, found))
             {
-                // A store path's contents never change: what lies in it is
-                // settled by whether it is there.
+                // A store path's contents never change: what lies in it, reached
+                // through no link, is settled by whether it is there.
                 size_t end = "/nix/store/".length;
                 while (end < path.length && path[end] != '/')
                     ++end;
@@ -3069,6 +3195,40 @@ struct ActionDriver
         }
         return found;
     }
+
+    /*
+    BGS12: whether `path`, in the Nix store, was answered within its own store
+    path: through no link (one may lead to a directory that changes), as
+    present, or as absent from a directory that is there. A root that refuses
+    every link says so.
+    */
+    private bool withinStorePath(string path, bool found)
+    {
+        import core.lifetime : move;
+        import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+        import sparkles.base.vfs.types : DotDotPolicy, EntryKind, ResolvePolicy, SymlinkPolicy;
+
+        if (!systemNoLinksOpen)
+        {
+            auto r = openRoot!(Rights.readOnly)(vfs, "/", ambientAuthority(),
+                ResolvePolicy(SymlinkPolicy.none, DotDotPolicy.reject, crossMounts: true));
+            if (r.hasError)
+                return false;
+            systemNoLinks = move(r.value);
+            systemNoLinksOpen = true;
+        }
+        const inRoot = path[1 .. $];
+        if (found)
+            return !statPath(systemNoLinks, inRoot).hasError;
+        size_t slash = inRoot.length;
+        while (slash > 0 && inRoot[slash - 1] != '/')
+            --slash;
+        auto parent = statPath(systemNoLinks, inRoot[0 .. slash - 1]);
+        return !parent.hasError && parent.value.kind == EntryKind.directory;
+    }
+
+    private Dir!(BlockingVfs, Rights.readOnly) systemNoLinks;
+    private bool systemNoLinksOpen;
 
     // Whether the worktree or absolute path `path` names an entry now.
     private bool presentAt(string path)
@@ -3287,26 +3447,137 @@ struct ActionDriver
 }
 
 /*
-BGS6, BGS12: a sampled hit's rehash on a thread of its own: its record
-read, and every output it records read and compared with its digest,
-through a root of the store's layout that refuses every link.
+Joins every thread of `threads`, catching what any threw, and forgets them:
+whether one ended by throwing. A thread joined before is joined again at no
+cost.
 */
-private final class SampledHit
+package bool joinAll(ref Thread[] threads) nothrow
 {
+    bool threw;
+    foreach (th; threads)
+    {
+        try
+            threw |= th.join(false) !is null;
+        catch (Throwable)
+            threw = true;
+    }
+    threads = null;
+    return threw;
+}
+
+/*
+BGS6, BGS12: the sample of a record's hits, rehashed beside the run by a
+few threads of their own: each hit's record read, and every output it
+records streamed through BLAKE3 and compared with its digest, through a root
+of the store's layout that refuses every link. A hit no thread has begun is
+rehashed by the one that asks for it.
+*/
+private final class Sampler
+{
+    import core.atomic : atomicLoad, atomicStore, cas;
     import core.thread : Thread;
 
-    Thread thread;
-    bool matches; // read once `thread` is joined
-
-    this(string key, string storeDir)
+    private static struct Item
     {
-        thread = new Thread({ matches = rehashes(key, storeDir); });
-        thread.start();
+        string key;
+        shared int state; // 0 waiting, 1 being rehashed, 2 done
+        bool matches;
+    }
+
+    private Item[] items;
+    private size_t[string] byTask;
+    private string storeDir;
+    private shared bool stopping;
+    private Thread[] threads;
+
+    this(string storeDir) @safe
+    {
+        this.storeDir = storeDir;
+    }
+
+    /// Adds the hit of `task` under `key` to the sample.
+    void add(string task, string key) @safe
+    {
+        byTask[task] = items.length;
+        items ~= Item(key);
+    }
+
+    /// Whether `task`'s hit is in the sample.
+    bool has(string task) const @safe => (task in byTask) !is null;
+
+    /// Starts at most `most` threads; one that cannot start leaves its share
+    /// to the others, or to `matches`.
+    void start(size_t most)
+    {
+        const n = items.length < most ? items.length : most;
+        foreach (t; 0 .. n)
+        {
+            try
+            {
+                auto th = new Thread(&work);
+                th.start();
+                threads ~= th;
+            }
+            catch (Exception)
+                break;
+        }
+    }
+
+    /// Whether `task`'s hit matches its record, once rehashed; true for one
+    /// not in the sample.
+    bool matches(string task)
+    {
+        auto i = task in byTask;
+        if (i is null)
+            return true;
+        auto it = &items[*i];
+        if (cas(&it.state, 0, 1))
+            finishItem(*it);
+        while (atomicLoad(it.state) != 2)
+            Thread.yield();
+        return it.matches;
+    }
+
+    /// Stops taking hits and waits for every thread.
+    void stop()
+    {
+        atomicStore(stopping, true);
+        foreach (th; threads)
+        {
+            try
+                th.join(false);
+            catch (Throwable)
+            {
+            }
+        }
+        threads = null;
+    }
+
+    private void work()
+    {
+        foreach (ref it; items)
+        {
+            if (atomicLoad(stopping))
+                return;
+            if (cas(&it.state, 0, 1))
+                finishItem(it);
+        }
+    }
+
+    private void finishItem(ref Item it)
+    {
+        bool ok;
+        try
+            ok = rehashes(it.key, storeDir);
+        catch (Exception)
+            ok = false;
+        it.matches = ok;
+        atomicStore(it.state, 2);
     }
 
     private static bool rehashes(string key, string storeDir)
     {
-        import sparkles.base.hash.blake3 : blake3;
+        import sparkles.base.hash.blake3 : Blake3;
         import sparkles.base.vfs.handles : ambientAuthority, openRoot;
         import sparkles.base.vfs.types : DotDotPolicy, OpenMode, ResolvePolicy, Rights, SymlinkPolicy;
         import sparkles.build_graph.store : parseRecord;
@@ -3320,23 +3591,33 @@ private final class SampledHit
         if (held.hasError || !readAll(held.value, "results/" ~ key ~ "/record", source) || !parseRecord(source, r)
             || r.resultKey != key)
             return false;
-        auto out_ = held.value.walk("results/" ~ key ~ "/out");
-        if (out_.hasError)
-            return false;
+        auto buffer = new ubyte[1 << 20];
         foreach (ref o; r.outputs)
         {
-            // Mapped, not copied: a test binary is tens of megabytes.
+            // Streamed through one buffer: a test binary is tens of megabytes,
+            // and a short read is a mismatch, not a fault.
             size_t slash = o.path.length;
             while (slash > 0 && o.path[slash - 1] != '/')
                 --slash;
-            auto dir = slash ? out_.value.walk(o.path[0 .. slash - 1]) : out_.value.walk("");
+            auto dir = held.value.walk("results/" ~ key ~ "/out" ~ (slash ? "/" ~ o.path[0 .. slash - 1] : ""));
             if (dir.hasError)
                 return false;
             auto file = dir.value.openFile!(OpenMode.read)(o.path[slash .. $]);
             if (file.hasError)
                 return false;
-            auto mapped = file.value.map();
-            if (mapped.hasError || mapped.value.bytes.length != o.size || blake3(mapped.value.bytes) != o.digest)
+            Blake3 h;
+            ulong total;
+            for (;;)
+            {
+                auto n = file.value.read(buffer);
+                if (n.hasError)
+                    return false;
+                if (n.value == 0)
+                    break;
+                h.put(buffer[0 .. n.value]);
+                total += n.value;
+            }
+            if (total != o.size || h.finish() != o.digest)
                 return false;
         }
         return true;
@@ -3437,25 +3718,6 @@ private struct FactChecker
         return true;
     }
 
-    private static string[] listNames(D)(ref D d, out bool listed)
-    {
-        string[] names;
-        auto listing = d.list();
-        if (listing.hasError)
-            return null;
-        while (true)
-        {
-            auto more = listing.value.next();
-            if (more.hasError)
-                return null;
-            if (!more.value)
-                break;
-            names ~= listing.value.front.name.idup;
-        }
-        listed = true;
-        return names;
-    }
-
     /// Why `f` no longer holds, or null.
     string fails(ref const Fact f)
     {
@@ -3504,31 +3766,9 @@ private struct FactChecker
             return st.kind == f.entry && f.sameIdentity(st, true) ? null : changed();
         case FactKind.storeGone:
             return statPath(held, f.path).hasError ? null : f.path ~ " appeared";
-        case FactKind.names:
-            bool listed;
-            string[] names;
-            const sys = f.root == FactRoot.system;
-            const inRoot = sys ? f.path[1 .. $] : f.path;
-            if (!inRoot.length)
-                names = sys ? listNames(top, listed) : listNames(tree, listed);
-            else
-            {
-                auto d = sys ? top.walk(inRoot) : tree.walk(inRoot);
-                if (!d.hasError)
-                    names = listNames(d.value, listed);
-            }
-            return listed && namesDigest(names) == f.digest ? null : changed();
-        case FactKind.treeNames:
         case FactKind.treeGone:
             // As the walk opened it: through the worktree's own root.
-            auto d = worktree.walk(f.path);
-            if (f.kind == FactKind.treeGone)
-                return d.hasError ? null : f.path ~ " appeared";
-            if (d.hasError)
-                return f.path ~ " is gone";
-            bool listed;
-            const names = listNames(d.value, listed);
-            return listed && namesDigest(names) == f.digest ? null : changed();
+            return worktree.walk(f.path).hasError ? null : f.path ~ " appeared";
         }
     }
 }
@@ -3768,7 +4008,12 @@ in (stats.length == parts.length, "one stats slot per part")
         auto driver = partDriver(part, nodes, handlers, reporting.resources.memoryLimitFactor,
             reporting.resources.memoryLimitCeiling);
         if (driver is null)
+        {
+            // The parts made so far end their leases and their threads.
+            foreach (made; router.drivers)
+                made.finish();
             return RunResult(exitCode: 2);
+        }
         router.drivers ~= driver;
         foreach (n; part.nodes)
             router.partOf[graph.indexOf(withSuffix(n.id, part.idSuffix)).value] = k;
@@ -3783,7 +4028,7 @@ in (stats.length == parts.length, "one stats slot per part")
             memoryBudget: reporting.resources.memoryBudget, gate: reporting.resources.gate,
             threadBudget: reporting.resources.threadBudget, lookupSlots: lookupSlots));
         foreach (driver; router.drivers)
-            driver.finish();
+            driver.finish(result.exitCode == 0 && !result.cancelled);
     }
     bool ran;
     // TDO11: the consumer's observer, which sees each event first; one that
@@ -4681,14 +4926,17 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
         assert(readText(buildPath(run, "out", RunLayout.idPath(l), "l")) == "x", "the link's output is linked");
     }
     bool executed() => stats.executedTasks.length > 0;
-    // Runs until a run that reused every action recorded it.
+    // Runs until a run that reused every action recorded it: a directory
+    // changed within two seconds of a run vouches for nothing yet (BGK5).
     void settle()
     {
-        foreach (attempt; 0 .. 4)
+        foreach (attempt; 0 .. 6)
         {
             runOnce();
             if (stats.fastPath.endsWith("; recorded") || stats.fastPath == "served")
                 return;
+            if (stats.fastPath.canFind("too recent to vouch for"))
+                Thread.sleep(2100.msecs);
         }
         assert(0, stats.fastPath);
     }
@@ -4788,6 +5036,35 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
         write(e.name, cast(const(ubyte)[]) read(e.name));
     fallsBack("manifests/");
     servedAgain();
+    // With no record kept or read, the full path keys every action as the
+    // record served it.
+    {
+        auto servedKeys = stats.resultKeys.dup;
+        key = null;
+        runOnce();
+        key = "plan-1";
+        assert(stats.fastPath is null && stats.resultKeys == servedKeys, text(stats.resultKeys));
+    }
+    // A record that does not name a keyed action the run reaches: that action
+    // and every later one are looked up, and the record goes.
+    {
+        import std.algorithm.iteration : filter;
+        import std.array : array;
+        import sparkles.build_graph.fast_path : parseFastRecord;
+
+        foreach (e; dirEntries(buildPath(v, "fast"), SpanMode.shallow))
+        {
+            FastRecord r;
+            assert(parseFastRecord(readText(e.name), r));
+            r.hits = r.hits.filter!(h => h.task != c.text).array;
+            write(e.name, r.text);
+        }
+        runOnce();
+        assert(stats.fastPath == "served, until " ~ c.text ~ ", which the record does not name", stats.fastPath);
+        assert(!executed && stats.resultKeys == keys, text(stats.resultKeys));
+        fallsBack("no record is kept");
+        servedAgain();
+    }
     // Another toolchain, another plan, another store secret: other records.
     toolchain = "t2";
     fallsBack("another run's");
