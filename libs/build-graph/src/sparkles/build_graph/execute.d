@@ -93,6 +93,13 @@ struct RunLayout
     /// derive, so a run with other actions has another. Empty keeps and
     /// reads none.
     string fastPath;
+    /**
+    BGT1: the identity of the in-process generators' code, which an
+    in-process action's declared key covers, as a generator tool's identity
+    covers a process's. Null takes this process's own binary
+    ($(LREF thisBinaryIdentity)), which holds them.
+    */
+    string handlers;
 
     /// The output directory of action `id`: its `$OUT`.
     string outOf(TaskId id) const @safe pure nothrow => runDirectory ~ "/out/" ~ idPath(id);
@@ -107,6 +114,36 @@ struct RunLayout
 
         return sandboxPath(id);
     }
+}
+
+/**
+BGT1: this process's binary, which runs the in-process generators, as the
+identity of their code: its path, size and modification time, and on POSIX
+its device, inode and status-change time. A rebuilt binary is another, so a generator whose
+code changed runs again; its consumers still hit when it writes the same
+bytes, since they key on its outputs' digest. Empty when the binary cannot
+be stat'ed, which leaves in-process actions without a declared key.
+*/
+string thisBinaryIdentity() @safe
+{
+    import std.file : DirEntry, thisExePath;
+
+    static string known;
+    static bool asked;
+    if (asked)
+        return known;
+    asked = true;
+    try
+    {
+        const path = thisExePath;
+        auto e = DirEntry(path);
+        known = text(path, " ", e.size, " ", e.timeLastModified.stdTime);
+        version (Posix)
+            known ~= text(" ", e.statBuf.st_dev, " ", e.statBuf.st_ino, " ", e.statBuf.st_ctime);
+    }
+    catch (Exception)
+        known = null;
+    return known;
 }
 
 // How BGK7's conflict begins, whatever the compiler's status.
@@ -1091,7 +1128,7 @@ struct ActionDriver
         if (!parseFastRecord(source, r))
             return "the record does not parse";
         lap("parsed");
-        if (r.key != layout.fastPath || r.toolchain != layout.toolchain || r.root != layout.root
+        if (r.key != layout.fastPath || r.toolchain != recordedToolchain() || r.root != layout.root
             || r.cache != layout.cache || r.secret != secretDigest())
             return "the record is another run's";
         if (!r.hits.length)
@@ -1432,7 +1469,7 @@ struct ActionDriver
         }
         FastRecord r;
         r.key = layout.fastPath;
-        r.toolchain = layout.toolchain;
+        r.toolchain = recordedToolchain();
         r.root = layout.root;
         r.cache = layout.cache;
         r.secret = secretDigest();
@@ -2050,6 +2087,15 @@ struct ActionDriver
     directory, and the content digests of the worktree files the arguments
     name. False when a producer's outputs are unknown.
     */
+    // BGS12: the toolchain a whole-run record names: the run's, and the code of
+    // its in-process generators (BGT1), which their keys cover too.
+    private string recordedToolchain() const @safe
+        => layout.toolchain ~ " handlers " ~ handlerCode();
+
+    // BGT1: the in-process generators' code; empty when it cannot be named.
+    private string handlerCode() const @safe
+        => layout.handlers.length ? layout.handlers : thisBinaryIdentity();
+
     // BGH7: the toolchain an action's key and record name: its own, else the run's.
     private string toolchainOf(ref const Action a) const @safe pure nothrow
         => a.toolchain.length ? a.toolchain : layout.toolchain;
@@ -2113,15 +2159,27 @@ struct ActionDriver
                 s ~= "\n";
             }
         }
+        // A file an argument names: a worktree path, or one outside the
+        // worktree and the Nix store (a library `sourceFiles` names). A store
+        // path's bytes are fixed by its name.
+        static bool namesFile(string arg) @safe pure
+            => arg.length && arg[0] != '-' && arg[0] != '$'
+                && (arg[0] == '/' ? !arg.startsWith("/nix/store/") && arg.length > 1 : arg.canFind('/'));
         a.action.match!(
             (ref const ProcessAction p) {
-                foreach (arg; p.argv)
+                foreach (n, arg; p.argv)
                 {
                     s ~= "arg ";
                     putNormalized(s, arg);
                     s ~= "\n";
-                    if (arg.length && arg[0] != '-' && arg[0] != '$' && arg[0] != '/' && arg.canFind('/'))
+                    // The program itself is the toolchain's (§8), which
+                    // its identity covers.
+                    if ((n || arg[0] != '/') && namesFile(arg))
                         input(arg);
+                    // A linker input `lflags` names (`-L<path>`), which the
+                    // linker reads as it reads an object.
+                    else if (n && arg.startsWith("-L") && namesFile(arg[2 .. $]))
+                        input(arg[2 .. $]);
                 }
                 // BGA5's fallback: a compile that cannot map the root to `.` records
                 // it in its outputs, so its absolute path is part of the key.
@@ -2131,9 +2189,18 @@ struct ActionDriver
                 // BGK2: the C preprocessor reports no failed lookup, so a compile
                 // with ImportC sources keys on every file under its C include
                 // roots and its C sources' own directories (as BGK6 does).
+                // A C root outside the worktree and the Nix store, which no
+                // walk here digests, leaves it without a key, as BGK6's do.
                 if (a.kind == ActionKind.compile)
+                {
                     foreach (dir; cRoots(p.argv))
                         s ~= "c-root " ~ dir ~ " " ~ treeDigest(dir) ~ "\n";
+                    if (p.argv.canFind!(x => x.length > 2 && x[0] != '-' && (x.endsWith(".c") || x.endsWith(".i"))))
+                        foreach (arg; p.argv)
+                            foreach (prefix; ["-P-I", "-I="])
+                                if (arg.startsWith(prefix ~ "/") && !arg[prefix.length .. $].startsWith("/nix/store/"))
+                                    known = false;
+                }
                 // BGK9: a link keys on where each library it links resolved
                 // along its `-L` search order, and on the candidates absent
                 // before it, so a library created earlier on the path changes it.
@@ -2159,13 +2226,22 @@ struct ActionDriver
                         s ~= line ~ "\n";
                 }
                 // BGK6: a compile without dependency output keys on every file
-                // beneath every worktree root it searches.
+                // beneath every worktree root it searches. A root outside the
+                // worktree and the Nix store, whose files no walk here digests,
+                // leaves it without a key: it runs each time rather than rest
+                // on what it did not read.
                 if (a.kind == ActionKind.compile && !withManifest(a))
                     foreach (arg; p.argv)
                         foreach (prefix; ["-I=", "-J="])
-                            if (arg.startsWith(prefix) && !arg[prefix.length .. $].startsWith("/")
-                                    && !arg[prefix.length .. $].startsWith("$"))
-                                s ~= "root " ~ arg[prefix.length .. $] ~ " " ~ treeDigest(arg[prefix.length .. $]) ~ "\n";
+                        {
+                            if (!arg.startsWith(prefix))
+                                continue;
+                            const dir = arg[prefix.length .. $];
+                            if (dir.startsWith("/"))
+                                known = known && dir.startsWith("/nix/store/");
+                            else if (!dir.startsWith("$"))
+                                s ~= "root " ~ dir ~ " " ~ treeDigest(dir) ~ "\n";
+                        }
                 // BGG5: a shader compiler that reports no manifest keys on every
                 // file beneath its device configuration's import roots (BGK6).
                 if (!withManifest(a))
@@ -2181,8 +2257,10 @@ struct ActionDriver
                     return "env " ~ name ~ "=" ~ (redacted
                         ? "redacted:" ~ hexOf(blake3Keyed(store.secret, cast(const(ubyte)[]) value)) : value) ~ "\n";
                 }
+                // A generator's own environment may name a producer's outputs
+                // (`PATH=$IN(<id>)`), by their digest as an argument does.
                 foreach (e; env)
-                    s ~= envLine(e.name, e.value, e.redacted);
+                    s ~= envLine(e.name, normalized(e.value), e.redacted);
                 // D61: a test names the programs it runs by their outputs
                 // digests; a build action keys what it adds to the fixed
                 // environment (DMD's `$CC`, a Darwin link's `ZERO_AR_DATE`).
@@ -2192,7 +2270,12 @@ struct ActionDriver
                 s ~= "cwd " ~ p.cwd ~ "\n";
             },
             (ref const InProcessAction i) {
+                // BGT1: the code that runs it, as a process's tool is keyed.
+                const code = handlerCode();
+                if (!code.length)
+                    known = false;
                 s ~= "handler " ~ i.handler ~ "\n";
+                s ~= "handler-code " ~ code ~ "\n";
                 // Results from before its contents were written as given hold
                 // the publishing worktree's paths: this line keys them apart.
                 if (i.handler == "generate:file")
@@ -2365,7 +2448,16 @@ struct ActionDriver
                 if (found.length)
                     break;
             }
-            lines ~= found.length ? text("library ", name, " ", found, " after ", absentBefore, " absent")
+            // The library's bytes outside the Nix store, whose paths fix
+            // theirs: an archive is linked in, and a shared library's
+            // symbols decide what the link resolves.
+            string bytes;
+            if (found.length && !found.startsWith("/nix/store/"))
+            {
+                ubyte[32] d;
+                bytes = digestOf(found, d) ? " " ~ hexOf(d) : " unreadable";
+            }
+            lines ~= found.length ? text("library ", name, " ", found, " after ", absentBefore, " absent", bytes)
                 : "library " ~ name ~ " unresolved";
         }
         return lines ~ unread;
@@ -5070,6 +5162,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     // a conservative one keyed on its `-I` root's tree and on `src/a.d`,
     // and a link that consumes the first and searches `lib/` for `foo`.
     const c = taskId("compile", "r.c", "library", "ldc", "abc").value;
+    const t = taskId("test", "r.t", "test-root", "ldc", "abc").value;
     const k = taskId("compile", "r.k", "library", "ldc", "abc").value;
     const l = taskId("link", "r.l", "test-root", "ldc", "abc").value;
     ActionGraph g;
@@ -5086,6 +5179,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     RunStats stats;
     size_t runs;
     string toolchain = "t1", key = "plan-1";
+    string handlers;
     double sample = 1.0 / 64;
     void runOnce()
     {
@@ -5093,6 +5187,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
         mkdirRecurse(run);
         auto layout = RunLayout(root, run, cache, toolchain);
         layout.fastPath = key;
+        layout.handlers = handlers;
         layout.hashSample = sample;
         auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
         foreach (ref n; nodes)
@@ -5298,6 +5393,12 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     toolchain = "t1";
     runOnce();
     assert(stats.fastPath == "served", stats.fastPath);
+    // Other in-process generator code (BGT1), which records its own; and back.
+    handlers = "other code";
+    fallsBack("another run's");
+    handlers = null;
+    fallsBack("another run's");
+    servedAgain();
     key = "plan-2";
     fallsBack("no record is kept");
     key = "plan-1";
@@ -5879,4 +5980,126 @@ string[] determinismSample(const string[string] resultKeys, string commit, size_
 
         return skipTest("oom_score_adj is Linux's");
     }
+}
+
+/// The key audit (testing.md, "What a key covers"): each input that can
+/// change an action's output, changed alone, makes the action run again,
+/// and an input no walk here can digest leaves the action without a key.
+@("build_graph.execute.keys.coverEveryInput")
+@system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, taskId;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("key-audit-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            rmdirRecurse(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), ext = buildPath(top, "ext");
+    foreach (d; [buildPath(root, "lib"), buildPath(root, "src"), buildPath(ext, "inc")])
+        mkdirRecurse(d);
+    write(buildPath(root, "lib/libfoo.a"), "foo 1");
+    write(buildPath(root, "lib/script.ld"), "SECTIONS 1");
+    write(buildPath(root, "src/in.txt"), "in 1");
+    write(buildPath(root, "src/a.c"), "int a;");
+    write(buildPath(ext, "libbar.a"), "bar 1");
+
+    // A link that resolves `foo` along `-L-Llib`, names a library outside
+    // the worktree and a linker script by `-L`; a generator and one whose
+    // environment names its outputs; an in-process generator; and two
+    // conservative compiles, one with an import root and one with a C
+    // include root outside the worktree and the store; and a test.
+    const l = taskId("link", "r.l", "test-root", "ldc", "abc").value;
+    const p = taskId("generate", "r.p", "library", "ldc", "abc").value;
+    const q = taskId("generate", "r.q", "library", "ldc", "abc").value;
+    const f = taskId("generate", "r.f", "library", "ldc", "abc").value;
+    const k = taskId("compile", "r.k", "library", "ldc", "abc").value;
+    const c = taskId("compile", "r.c", "library", "ldc", "abc").value;
+    const t = taskId("test", "r.t", "test-root", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.link, l, 0, TaskAction(ProcessAction(argv: [sh, "-c", "printf l > $OUT/l", "sh",
+        "-L-Llib", "-L-lfoo", buildPath(ext, "libbar.a"), "-Llib/script.ld"])), [DeclaredOutput("l")],
+        defaultWeight(ActionKind.link));
+    g.actions ~= Action(ActionKind.generate, p, 1, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/x", "sh", "src/in.txt"])), [DeclaredOutput("x")],
+        defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.generate, q, 2, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$FROM/x\"; printf %s \"$x\" > $OUT/y"], envDelta: [EnvEntry("FROM", "$IN(" ~ p.text ~ ")")])),
+        [DeclaredOutput("y")], defaultWeight(ActionKind.generate));
+    g.edges ~= TaskEdge(p, q, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    g.actions ~= Action(ActionKind.generate, f, 3, TaskAction(InProcessAction("generate:file", ["$OUT/f", "f"])),
+        [DeclaredOutput("f")], defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.compile, k, 4, TaskAction(ProcessAction(argv: [sh, "-c", "printf k > $OUT/k.o",
+        "sh", "-I=" ~ buildPath(ext, "inc")])), [DeclaredOutput("k.o")], defaultWeight(ActionKind.compile));
+    g.actions ~= Action(ActionKind.compile, c, 5, TaskAction(ProcessAction(argv: [sh, "-c", "printf c > $OUT/c.o",
+        "sh", "src/a.c", "-P-I" ~ buildPath(ext, "inc")])), [DeclaredOutput("c.o")], defaultWeight(ActionKind.compile));
+    g.actions ~= Action(ActionKind.test, t, 6, TaskAction(ProcessAction(argv: [sh, "-c", "printf t > $OUT/t"])),
+        [DeclaredOutput("t")], defaultWeight(ActionKind.test));
+
+    RunStats stats;
+    size_t runs;
+    string handlers = "code 1";
+    string[] ran()
+    {
+        const run = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache, "t1");
+        layout.handlers = handlers;
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        const r = runActions(nodes, g, layout, log, 2, &stats);
+        assert(r.exitCode == 0, log[]);
+        assert(readText(buildPath(run, "out", RunLayout.idPath(q), "y")) == readText(buildPath(root, "src/in.txt")),
+            "the consumer read its producer's output");
+        auto sorted = stats.executedTasks.dup;
+        import std.algorithm.sorting : sort;
+
+        return sorted.sort.release;
+    }
+    string[] ids(const TaskId[] xs...)
+    {
+        import std.algorithm.sorting : sort;
+
+        string[] s;
+        foreach (x; xs)
+            s ~= x.text;
+        return s.sort.release;
+    }
+
+    cast(void) ran(); // cold
+    // Unkeyed, the two compiles run every time, and a test is never reused
+    // (BGX3); everything else is.
+    assert(ran() == ids(k, c, t), text(ran()));
+    assert(k.text !in stats.declaredKeys && c.text !in stats.declaredKeys, text(stats.declaredKeys));
+    // A library the link resolved, rewritten in place (BGK9).
+    write(buildPath(root, "lib/libfoo.a"), "foo 2");
+    assert(ran() == ids(l, k, c, t), "a resolved library's bytes");
+    // A library outside the worktree, named as an argument.
+    write(buildPath(ext, "libbar.a"), "bar 2");
+    assert(ran() == ids(l, k, c, t), "an argument's file outside the worktree");
+    // A linker input `lflags` names.
+    write(buildPath(root, "lib/script.ld"), "SECTIONS 2");
+    assert(ran() == ids(l, k, c, t), "a `-L` file");
+    // A producer's outputs, named through its consumer's environment.
+    write(buildPath(root, "src/in.txt"), "in 2");
+    assert(ran() == ids(p, q, k, c, t), "a producer named in the environment");
+    // The in-process generators' code (BGT1).
+    handlers = "code 2";
+    assert(ran() == ids(f, k, c, t), "the in-process generator's code");
+    assert(ran() == ids(k, c, t));
 }

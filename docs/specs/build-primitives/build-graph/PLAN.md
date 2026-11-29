@@ -254,6 +254,16 @@ predicted to share its key with the previous commit's waits for it and hits.
 Since E5 it builds the WebAssembly modules on the graph too, for each host
 the toolchain table lists.
 
+Follow-up: **the key audit.** Oracle 9's key audit lists every input of each
+action kind, of toolchain identity, of plan reuse and of the whole-run record,
+with where its key covers it and the test that changes it alone. It found
+five inputs no key covered, each now covered: a library's bytes outside the
+Nix store (BGK9), a file an argument names outside the worktree or by `-L`
+(BGK1), a producer named in a generator's environment (BGK1), an in-process
+generator's code (BGT1), and roots outside the worktree and the store, which
+leave a compile without a key (BGK2, BGK6). A coverage build instruments the
+repository's packages only (ci CIC7).
+
 ## E4: The Nix backend
 
 - Content-addressed source inputs, and derivations created without evaluation
