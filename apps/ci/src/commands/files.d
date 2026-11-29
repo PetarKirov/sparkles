@@ -237,10 +237,244 @@ package RunExpected!(string[]) collectInputFiles(in FileSelection files, InputFi
     return ok!RunError(selected);
 }
 
+/**
+The top of the working tree the working directory lies in, as `git rev-parse
+--show-toplevel` says it. Found without starting git where git's own search is
+plain: no variable redirects it (`GIT_DIR`, `GIT_WORK_TREE` and the rest a
+hook or a caller may set), and the nearest directory holding `.git` (a
+repository's directory with its `HEAD`, or a worktree's `gitdir:` file) is
+the caller's own and is not inside a `.git` directory. Anything else asks git.
+*/
 string detectRepoRoot()
 {
+    import std.file : getcwd;
+
+    version (Posix)
+    {
+        string cwd;
+        try
+            cwd = getcwd();
+        catch (Exception)
+            cwd = null; // a directory gone: git says what that means
+        if (const top = plainRepoRoot(cwd))
+            return top;
+    }
     const result = execute(["git", "rev-parse", "--show-toplevel"]);
     return result.status == 0
         ? result.output.strip
         : null;
+}
+
+// `detectRepoRoot` for the directory `cwd` (absolute, physical) where git's
+// search is plain; null where git must say. Upward from `cwd`, on its file
+// system only, as git searches: the first directory holding a `.git` entry
+// git would take (a directory with its `HEAD`, or a `gitdir:` file naming
+// one), each the caller's own; a directory that may itself be a repository's
+// (`HEAD`, `objects` and `refs` in it) leaves the answer to git.
+// Whether a repository's `config` may say anything of its work tree: `bare`
+// set (`bare` alone is true) to anything but `false`, any `worktree`, an
+// include, or a section header with more on its line. git reads those; the
+// search without it does not.
+private bool movesWorkTree(string config) @safe pure
+{
+    import std.algorithm.iteration : filter;
+    import std.algorithm.searching : canFind;
+    import std.array : array;
+    import std.string : indexOf, lineSplitter, startsWith, toLower;
+    import std.uni : isWhite;
+
+    foreach (raw; config.lineSplitter)
+    {
+        const line = raw.filter!(c => !c.isWhite).array.toLower;
+        if (line.startsWith("#") || line.startsWith(";"))
+            continue;
+        if (line == "bare" || line.startsWith("bare=") && line != "bare=false" || line.startsWith("worktree")
+                || line.startsWith("[include"))
+            return true;
+        if (line.startsWith("["))
+        {
+            const close = line.indexOf(']');
+            if (close < 0 || close + 1 < line.length && !line[close + 1 .. $].startsWith("#")
+                    && !line[close + 1 .. $].startsWith(";"))
+                return true;
+        }
+        if (line.canFind("\\"))
+            return true; // a continued line: what it continues is git's to read
+    }
+    return false;
+}
+
+///
+@("files.movesWorkTree")
+@safe pure unittest
+{
+    assert(!movesWorkTree("[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tlogallrefupdates = true\n"
+        ~ "[remote \"origin\"]\n\turl = x\n# a comment\n"));
+    assert(movesWorkTree("[core]\n\tbare = true\n"));
+    assert(movesWorkTree("[core]\n\tbare\n"), "a key alone is true");
+    assert(movesWorkTree("[core]\n\tworktree = /elsewhere\n"));
+    assert(movesWorkTree("[core]\n\tBare = yes\n"));
+    assert(movesWorkTree("[core] bare = true\n"), "a key on the section's line");
+    assert(movesWorkTree("[include]\n\tpath = other\n"));
+    assert(movesWorkTree("[includeIf \"gitdir:x\"]\n\tpath = other\n"));
+}
+
+version (Posix)
+private string plainRepoRoot(string cwd) @trusted
+{
+    import core.sys.posix.sys.stat : lstat, stat, stat_t, S_IFDIR, S_IFMT, S_IFREG;
+    import core.sys.posix.unistd : geteuid;
+    import std.file : exists, readText;
+    import std.path : absolutePath, buildNormalizedPath, buildPath, dirName, isAbsolute;
+    import std.process : environment;
+    import std.string : chomp, toStringz;
+
+    static immutable redirecting = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"];
+    foreach (name; redirecting)
+        if (environment.get(name) !is null)
+            return null;
+    if (!cwd.length || cwd[0] != '/')
+        return null;
+    stat_t here;
+    if (lstat(cwd.toStringz, &here) != 0)
+        return null;
+    const device = here.st_dev;
+    const uid = geteuid();
+    bool owned(string path, uint kind)
+    {
+        stat_t st;
+        return stat(path.toStringz, &st) == 0 && st.st_uid == uid && (st.st_mode & S_IFMT) == kind;
+    }
+    // A repository's directory, the caller's: its `HEAD`, its `objects` and
+    // `refs`, and a configuration that says nothing of its work tree.
+    bool repository(string path)
+    {
+        if (!owned(path, S_IFDIR) || !owned(buildPath(path, "HEAD"), S_IFREG)
+                || !owned(buildPath(path, "objects"), S_IFDIR) || !owned(buildPath(path, "refs"), S_IFDIR))
+            return false;
+        const config = buildPath(path, "config");
+        try
+            return !exists(config) || owned(config, S_IFREG) && !movesWorkTree(readText(config));
+        catch (Exception)
+            return false;
+    }
+    // A worktree's own directory (`gitdir:`): its `HEAD`, and its `commondir`
+    // naming the repository's; or a repository's directory itself.
+    bool gitDirectory(string path)
+    {
+        if (!owned(path, S_IFDIR) || !owned(buildPath(path, "HEAD"), S_IFREG))
+            return false;
+        const common = buildPath(path, "commondir");
+        if (!exists(common))
+            return repository(path);
+        string named;
+        try
+            named = readText(common).chomp;
+        catch (Exception)
+            return false;
+        if (!owned(common, S_IFREG) || !named.length || exists(buildPath(path, "config.worktree")))
+            return false;
+        return repository(buildNormalizedPath(named.isAbsolute ? named : absolutePath(named, path)));
+    }
+    for (string dir = cwd; ; dir = dir.dirName)
+    {
+        stat_t st;
+        if (lstat(dir.toStringz, &st) != 0 || st.st_dev != device)
+            return null; // git stops at a file system's edge
+        const dotGit = buildPath(dir, ".git");
+        stat_t entry;
+        if (lstat(dotGit.toStringz, &entry) == 0)
+        {
+            if (st.st_uid != uid || entry.st_uid != uid)
+                return null; // git refuses a repository another user owns (`safe.directory`)
+            if ((entry.st_mode & S_IFMT) == S_IFDIR)
+                return repository(dotGit) ? dir : null;
+            if ((entry.st_mode & S_IFMT) != S_IFREG)
+                return null;
+            string line;
+            try
+                line = readText(dotGit).chomp;
+            catch (Exception)
+                return null;
+            enum prefix = "gitdir: ";
+            if (line.length <= prefix.length || line[0 .. prefix.length] != prefix)
+                return null;
+            const target = line[prefix.length .. $];
+            return gitDirectory(buildNormalizedPath(target.isAbsolute ? target : absolutePath(target, dir)))
+                ? dir : null;
+        }
+        if (exists(buildPath(dir, "HEAD")) || exists(buildPath(dir, "objects")) || exists(buildPath(dir, "refs")))
+            return null; // perhaps a repository's own directory, bare or `.git`: git says
+        if (dir == "/")
+            return null;
+    }
+}
+
+/// The working tree's top, found without git, is the one git names: in a
+/// repository git made and in a worktree it added, from the top and from
+/// beneath it. A gitdir that is no repository's, an odd `.git`, a bare
+/// repository on the way up and a configuration that speaks of the work
+/// tree are left to git.
+version (Posix)
+@("files.plainRepoRoot")
+@system unittest
+{
+    import std.file : getcwd, mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.test_runner.skip : skipTest;
+
+    const plain = environment.get("GIT_DIR") is null && environment.get("GIT_WORK_TREE") is null
+        && environment.get("GIT_CONFIG_PARAMETERS") is null;
+    if (!plain)
+        return skipTest("git's search is redirected here");
+    // Physical, as `getcwd` gives a directory and git names it: Darwin's
+    // temporary directory lies behind a link (`/tmp` is `/private/tmp`).
+    const top = () @trusted {
+        import core.stdc.stdlib : free;
+        import core.sys.posix.stdlib : realpath;
+        import std.string : fromStringz, toStringz;
+
+        const logical = buildPath(tempDir, "plain-root-" ~ thisProcessID.to!string);
+        mkdirRecurse(logical);
+        auto p = realpath(logical.toStringz, null);
+        assert(p !is null, logical);
+        scope (exit)
+            free(p);
+        return p.fromStringz.idup;
+    }();
+    const main = buildPath(top, "main");
+    mkdirRecurse(buildPath(main, "a", "b"));
+    scope (exit)
+        rmdirRecurse(top);
+    string gitIn(string dir, string[] args...)
+    {
+        const r = execute(["git", "-C", dir] ~ args);
+        assert(r.status == 0, r.output);
+        return r.output.strip;
+    }
+    if (execute(["git", "--version"]).status != 0)
+        return skipTest("no git here");
+    gitIn(main, "init", "-q");
+    gitIn(main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
+    gitIn(main, "worktree", "add", "-q", buildPath(top, "linked"));
+    mkdirRecurse(buildPath(top, "linked", "c"));
+    foreach (where; [main, buildPath(main, "a", "b"), buildPath(top, "linked"), buildPath(top, "linked", "c")])
+        assert(plainRepoRoot(where) == gitIn(where, "rev-parse", "--show-toplevel"), where);
+
+    const tree = buildPath(top, "tree");
+    mkdirRecurse(buildPath(tree, "a", "b"));
+    write(buildPath(tree, ".git"), "gitdir: " ~ buildPath(top, "repo", "worktrees", "gone") ~ "\n");
+    assert(plainRepoRoot(buildPath(tree, "a")) is null, "a gitdir that is no repository's: git decides");
+    write(buildPath(tree, ".git"), "not a gitdir line\n");
+    assert(plainRepoRoot(buildPath(tree, "a")) is null, "nor what an odd .git means");
+    mkdirRecurse(buildPath(tree, "a", "objects"));
+    mkdirRecurse(buildPath(tree, "a", "refs"));
+    write(buildPath(tree, "a", "HEAD"), "ref: refs/heads/main\n");
+    assert(plainRepoRoot(buildPath(tree, "a", "b")) is null, "a bare repository on the way up: git decides");
+    gitIn(main, "config", "core.worktree", buildPath(top, "tree"));
+    assert(plainRepoRoot(main) is null, "a configuration that moves the work tree: git decides");
+    assert(plainRepoRoot("relative") is null);
 }

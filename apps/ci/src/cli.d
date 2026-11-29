@@ -775,7 +775,7 @@ string testedSubPackage(string operand, out string name)
 {
     import commands.files : detectRepoRoot;
     import commands.package_ : packageRequestOf;
-    import dub_deps : repositoryWorkspace, subPackageDirectories;
+    import dub_deps : declaredSubPackageDirectories, repositoryRoot;
     import graph_driver : PackageRequest;
     import std.file : exists, getcwd, isDir, isFile;
     import std.path : buildPath;
@@ -784,13 +784,13 @@ string testedSubPackage(string operand, out string name)
     const root = detectRepoRoot();
     if (root is null)
         return "Could not detect repository root";
-    const workspace = repositoryWorkspace(root);
+    const named = repositoryRoot(root);
     PackageRequest request;
     bool fileAt(string p) @safe => (() @trusted => exists(p) && isFile(p))();
     bool recipeAt(string p) @safe => (() @trusted => exists(p) && isDir(p)
         && (exists(buildPath(p, "dub.sdl")) || exists(buildPath(p, "dub.json"))))();
-    if (const why = packageRequestOf(root, workspace is null ? "sparkles" : workspace.rootName,
-            subPackageDirectories(root), getcwd, operand, request, &fileAt, &recipeAt))
+    if (const why = packageRequestOf(root, named is null ? "sparkles" : named.name,
+            declaredSubPackageDirectories(root), getcwd, operand, request, &fileAt, &recipeAt))
         return why;
     if (!request.subPackage.length || request.subPackage.indexOfAny("*?[") >= 0)
         return "`" ~ operand ~ "` is no sub-package of the root recipe; ci test tests the repository's packages "

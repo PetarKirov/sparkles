@@ -18,7 +18,7 @@ import commands.toolchain :
 import sparkles.build_primitives.task.action : EnvEntry;
 import core.time : Duration, MonoTime, msecs;
 import coverage : collectCoverage, PackageCoverage;
-import dub_deps : subPackageDirectories;
+import dub_deps : declaredSubPackageDirectories, subPackageDirectories;
 import perf_record : testTaskId;
 import perf_run : RunRecorder;
 import run_report : RunObserver;
@@ -161,7 +161,7 @@ pass having tested nothing.
 */
 private bool requestedSubPackages(string repoRoot, in string[] requested, out string[] chosen)
 {
-    const all = subPackageDirectories(repoRoot);
+    const all = declaredSubPackageDirectories(repoRoot);
     if (all.length == 0)
     {
         error(i"No sub-packages found in dub.sdl");

@@ -187,6 +187,65 @@ PlanExpected!(Workspace, DiscoveryError) readWorkspaceAt(string repoRoot) @safe
     return readWorkspace(root.value.borrow);
 }
 
+/**
+The root recipe beneath `repoRoot` alone, opened read-only on the blocking
+backend: what a command needs to name the repository's packages by their
+directories (the root's name, and each sub-package's directory as the root
+lists it) without reading the recipe of each. Fails as $(LREF readWorkspace)
+fails on the root: no root recipe, an unreadable or invalid one, an unnamed
+root; and on an inline sub-package.
+*/
+PlanExpected!(DubManifest, DiscoveryError) readRootRecipeAt(string repoRoot) @safe
+{
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.event_horizon.sys : BlockingVfs;
+
+    auto vfs = new BlockingVfs;
+    auto root = openRoot!(Rights.readOnly)(vfs, repoRoot, ambientAuthority());
+    if (root.hasError)
+        return planErr!DubManifest(DiscoveryError(DiscoveryErrorKind.unreadableRecipe,
+            repoRoot ~ ": " ~ describe(root.error)));
+    ReadSet reads;
+    auto manifest = readRecipe(root.value.borrow, "dub.sdl", reads);
+    if (manifest.hasError)
+        return reads.entries[0].found ? manifest
+            : planErr!DubManifest(DiscoveryError(DiscoveryErrorKind.noRootRecipe, "dub.sdl"));
+    if (manifest.value.name.length == 0)
+        return planErr!DubManifest(DiscoveryError(DiscoveryErrorKind.unnamedPackage, "dub.sdl"));
+    foreach (ref sub; manifest.value.subPackages)
+        if (sub.path.length == 0)
+            return planErr!DubManifest(DiscoveryError(DiscoveryErrorKind.inlineSubPackage, sub.name));
+    return manifest;
+}
+
+/// The root recipe read alone names what the whole workspace's read does:
+/// the root's name and the sub-packages' directories, in order.
+@("build_primitives.workspace.discovery.readRootRecipeAt")
+@system unittest
+{
+    import std.conv : to;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    const top = buildPath(tempDir, "root-recipe-" ~ thisProcessID.to!string);
+    mkdirRecurse(buildPath(top, "libs", "base"));
+    scope (exit)
+        rmdirRecurse(top);
+    write(buildPath(top, "dub.sdl"), "name \"r\"\nsubPackage \"./libs/base/\"\nsubPackage \"./apps/app\"\n");
+    write(buildPath(top, "libs", "base", "dub.sdl"), "name \"base\"\n");
+    const root = readRootRecipeAt(top);
+    assert(root.hasValue && root.value.name == "r");
+    string[] dirs;
+    foreach (ref sub; root.value.subPackages)
+        dirs ~= normalizeRepoPath(sub.path);
+    assert(dirs == ["libs/base", "apps/app"], "no sub-package's recipe is read: apps/app has none");
+    assert(!readWorkspaceAt(top).hasValue, "the whole workspace's read needs every one");
+    write(buildPath(top, "dub.sdl"), "subPackage \"./libs/base/\"\n");
+    assert(readRootRecipeAt(top).error.kind == DiscoveryErrorKind.unnamedPackage);
+    assert(readRootRecipeAt(buildPath(top, "libs")).error.kind == DiscoveryErrorKind.noRootRecipe);
+}
+
 // Reads and parses the recipe at the repository-relative `path`, recording
 // the read in `reads`.
 private PlanExpected!(DubManifest, DiscoveryError) readRecipe(V, Rights R)(DirRef!(V, R) worktree,

@@ -190,7 +190,7 @@ RunExpected!void runPackageCommand(in PackageInvocation inv)
 {
     import cache_home : sparklesCache;
     import commands.files : detectRepoRoot;
-    import dub_deps : repositoryWorkspace, subPackageDirectories;
+    import dub_deps : declaredSubPackageDirectories, repositoryRoot;
     import graph_driver : GraphRun, runGraph, RunOptions;
     import sparkles.base.logger : info, trace;
     import sparkles.build_graph.execute : RunLayout, RunReporting;
@@ -229,14 +229,14 @@ RunExpected!void runPackageCommand(in PackageInvocation inv)
     const root = detectRepoRoot();
     if (root is null)
         return failRun("Could not detect repository root", 2);
-    const workspace = repositoryWorkspace(root);
-    const rootName = workspace is null ? "sparkles" : workspace.rootName;
+    const named = repositoryRoot(root);
+    const rootName = named is null ? "sparkles" : named.name;
     PackageRequest request;
     bool fileAt(string p) @safe => (() @trusted => exists(p) && isFile(p))();
     bool recipeAt(string p) @safe => (() @trusted => exists(p) && isDir(p)
         && (exists(buildPath(p, "dub.sdl")) || exists(buildPath(p, "dub.json"))))();
-    if (const why = packageRequestOf(root, rootName, subPackageDirectories(root), getcwd, inv.operand, request,
-            &fileAt, &recipeAt))
+    if (const why = packageRequestOf(root, rootName, declaredSubPackageDirectories(root), getcwd, inv.operand,
+            request, &fileAt, &recipeAt))
         return failRun(text(verb, ": ", why), 2);
     // `-c unittest` is the test runner's configuration, which dub builds as
     // `dub test` does.
