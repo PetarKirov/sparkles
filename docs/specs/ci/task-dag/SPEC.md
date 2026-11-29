@@ -859,7 +859,21 @@ pipeline`, `ci commits build-each` and the example commands **must** run in a
 transient user scope with the memory controller delegated to them
 (`systemd-run --user --scope -p Delegate=yes`), with `MemoryMax` at 85 % of
 total memory, or as `--memory-max` (falling back to
-`$SPARKLES_CI_MEMORY_MAX`) sets: a byte count, a percentage, or `none`. The
+`$SPARKLES_CI_MEMORY_MAX`) sets: a byte count, a percentage, or `none`. `ci`
+**must** ask the user manager for the scope itself (`StartTransientUnit` with
+the properties `systemd-run` sends, its process named as the request's
+sender, PID 0, which the manager resolves), as `systemd-run` reaches it: over
+the manager's own socket, else the session bus, where only the owner of the
+manager's name is heard. The scope is made when the manager reports the job
+done and `ci` is in it with the limit asked for. Only when the manager is not
+reached, refuses the request (an error reply, but for running out of memory),
+or reports the job failed with `ci` outside the scope does `ci` probe
+`systemd-run` with every option the run takes and re-execute itself in the
+scope it makes. A request the manager may hold without an answer, a job whose
+end is not heard, and a job done without `ci` in the scope as asked fail the
+command before it starts any action: a late move would leave what it started
+outside the scope (`--memory-max=none` runs it unconfined). Nothing about the
+answer is remembered between runs, so nothing can go stale. The
 scope sets no `MemoryHigh`: past it the kernel throttles every allocation, and
 a run whose predictions are too low crawls instead of failing, where at
 `MemoryMax` an action, its OOM score the highest, is killed and its limit kill
