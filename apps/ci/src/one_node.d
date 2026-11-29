@@ -84,3 +84,94 @@ RunExpected!void runOneNode(string name, TaskKind kind, RunExpected!void delegat
         return failRun("the executor failed: " ~ text(ran.error), 2);
     return job.result;
 }
+
+version (unittest)
+{
+    import sparkles.build_primitives.task.model : TaskOutcome;
+    import sparkles.build_primitives.task.process : InProcessHandler;
+
+    /**
+    Runs the in-process action `handler` with `arguments` as the one node of a
+    graph on the task-DAG executor, by `run`, as a run's driver would: its
+    outcome.
+    */
+    TaskOutcome runOneAction(string handler, string[] arguments, InProcessHandler run) @system
+    {
+        import sparkles.build_primitives.task.action : InProcessAction, TaskAction;
+        import sparkles.build_primitives.task.executor : ExecutorOptions, runGraph;
+        import sparkles.build_primitives.task.graph : TaskGraphBuilder;
+        import sparkles.build_primitives.task.model : PresentationKey, ResourceClaim, TaskNode, taskId;
+        import sparkles.build_primitives.task.process : EventChannel, MonotonicClock, ProcessDriver,
+            ProcessDriverOptions;
+        import sparkles.event_horizon.loop : LoopConfig;
+        import sparkles.event_horizon.sched : Sched, SchedOptions;
+        import sparkles.event_horizon.scope_ : withScope;
+
+        TaskGraphBuilder builder;
+        builder.add(TaskNode(id: taskId("test", "one-action").value, kind: TaskKind.test, label: handler,
+            order: PresentationKey(0, handler, 0, 0), resources: ResourceClaim(jobsWeight: 1),
+            action: TaskAction(InProcessAction(handler, arguments))));
+        auto graph = builder.build().value;
+        // The stack a run's fibers get (`runActions`): a test leg needs it.
+        Sched s;
+        if (Sched.create(s, SchedOptions(stackSize: 256 * 1024), LoopConfig()).hasError)
+        {
+            import sparkles.test_runner.skip : skipTest;
+
+            skipTest("no Event Horizon backend here");
+        }
+        auto driver = ProcessDriver(ProcessDriverOptions.init, 1);
+        driver.register(handler, run);
+        auto sink = new EventChannel;
+        MonotonicClock clock;
+        TaskOutcome outcome;
+        auto ran = s.run(() {
+            cast(void) withScope!((ref sc) {
+                sc.spawn(() {
+                    while (!sink.take(s).hasError)
+                    {
+                    }
+                });
+                outcome = runGraph(s, clock, graph, driver, *sink, ExecutorOptions(capacity: 1)).outcomes[0];
+                sink.close();
+            })(s);
+        });
+        assert(!ran.hasError);
+        return outcome;
+    }
+
+    version (linux)
+    {
+        /**
+        Lowers this process's `oom_score_adj` below 1000, so a child reads 1000
+        only when its spawn raised it (ci CIC22): a test worker runs at 1000
+        itself, and may lower its score to any value above its minimum, which
+        no privilege set at 1000. The previous score, for the caller to
+        restore, or `int.min` when it cannot be lowered (the test then skips).
+        */
+        int lowerOomScoreForTest() @system
+        {
+            import core.sys.posix.unistd : getpid;
+            import std.conv : to;
+            import std.file : readText;
+            import std.string : strip;
+            import sparkles.event_horizon.cgroup : writeOomScoreAdj;
+
+            int previous;
+            try
+                previous = readText("/proc/self/oom_score_adj").strip.to!int;
+            catch (Exception)
+                return int.min;
+            if (previous < 1000)
+                return previous;
+            return writeOomScoreAdj(getpid(), 999) == 0 ? previous : int.min;
+        }
+
+        /// A shell command printing its own `oom_score_adj` once it reads
+        /// 1000, or what it last read after a bounded wait: the score is
+        /// written just after the spawn, possibly after the shell starts.
+        /// Builtins only, so it runs with an empty `PATH`.
+        enum printOwnOomScore = `i=0; s=; while [ $i -lt 200000 ]; do read -r s < /proc/self/oom_score_adj; `
+            ~ `[ "$s" = 1000 ] && break; i=$((i+1)); done; echo "$s"`;
+    }
+}

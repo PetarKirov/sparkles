@@ -1084,6 +1084,8 @@ final class RunWatch
     private double lastPressure;   // the memory pressure then
     private shared bool evicting;
     private Thread evictor;
+    // The file systems as a test injects them, read instead of `disks`.
+    package DiskState[] delegate() @safe diskSource;
 
     /**
     Watches the file systems of `storeDir`, `runDir` and the temporary
@@ -1160,7 +1162,7 @@ final class RunWatch
         {
             asked = true;
             lastAsked = now;
-            lastDisks = disks();
+            lastDisks = diskSource !is null ? diskSource() : disks();
             foreach (ref d; lastDisks)
                 if (d.hasStore && d.free < diskReserve(d.size) && !atomicLoad(evicting)
                     && (!evictedOnce || now - lastEvicted > 30.seconds))
@@ -1528,6 +1530,47 @@ ulong coldCharge(string taskId) @safe pure nothrow
     assert(coldCharge("compile:sparkles.ui:library:ldc:abc") == 0);
 }
 
+/// TDM20, CIC23, the task-DAG PLAN's M7 gate: the limit a run killed an
+/// action at (`RunStats.memoryPeaks`, which
+/// `build_graph.execute.memoryPeaks.aKillRecordsItsLimit` shows a kill
+/// records) is saved with the cache's peaks, and the next run, an edit later
+/// (another key digest), predicts it, measured, so its limit is twice it;
+/// a success after it replaces it.
+@("run_resources.predict.theLimitAKillRecorded")
+@system unittest
+{
+    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import sparkles.build_primitives.task.model : taskId;
+    import sparkles.build_primitives.task.process : ProcessDriverOptions, memoryLimitOf;
+
+    const cache = buildPath(tempDir, text("ci-peaks-", thisProcessID));
+    mkdirRecurse(cache);
+    scope (exit)
+        if (exists(cache))
+            rmdirRecurse(cache);
+    RunStats killedRun;
+    killedRun.memoryPeaks[memoryIdentity("generate:r.big:library:ldc:abc123abc123")] = MemoryPeak(768 * mib, true);
+    savePeaks(cache, [killedRun]);
+
+    TaskNode[] next = [TaskNode(id: taskId("generate", "r.big", "library", "ldc", "def456def456").value)];
+    auto peaks = loadPeaks(cache);
+    predict(next, peaks);
+    assert(next[0].resources.memoryBytes == 768 * mib && next[0].resources.memoryMeasured);
+    const options = ProcessDriverOptions(memoryLimitFactor: 2, memoryLimitCeiling: 8 * gib);
+    assert(memoryLimitOf(next[0], options) == 1536 * mib, "twice the limit it was killed at");
+
+    // It passes under that limit, peaking at 300 MiB: a success replaces the
+    // kill, though smaller.
+    RunStats passed;
+    passed.memoryPeaks[memoryIdentity(next[0].id.text)] = MemoryPeak(300 * mib);
+    savePeaks(cache, [passed]);
+    peaks = loadPeaks(cache);
+    predict(next, peaks);
+    assert(next[0].resources.memoryBytes == 300 * mib);
+}
+
 /**
 The resources of a run watched by `watch` (CIC23): its budget's cap from the
 cgroup that bounds it (`limitCgroup`, or 85 % of the host's memory), less
@@ -1549,4 +1592,77 @@ RunResources resourcesFor(RunWatch watch, string limitCgroup, bool accounted, ou
     // and is killed only past the cap.
     r.memoryLimitCeiling = r.memoryBudget;
     return r;
+}
+
+/// CIC23, BGS5, the task-DAG PLAN's M7 gate: the gate that finds the store's
+/// file system under its reserve holds admission and starts evicting the
+/// store, freeing what it holds, and a file system above its reserve
+/// evicts nothing. The free space is injected; the store is real, holding
+/// one published result.
+@("run_resources.RunWatch.gateEvictsUnderTheReserve")
+@system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.algorithm.searching : canFind;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : Action, ActionGraph, ActionKind, DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.execute : RunLayout, executionNodes, runActions, storeOperation;
+    import sparkles.build_primitives.task.action : EnvEntry, ProcessAction, TaskAction;
+    import sparkles.build_primitives.task.model : taskId;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("ci-evict-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            rmdirRecurse(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), run = buildPath(cache, "runs", "one");
+    mkdirRecurse(root);
+    mkdirRecurse(run);
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, taskId("generate", "r.out", "library", "ldc", "abc123abc123").value, 0,
+        TaskAction(ProcessAction(argv: [sh, "-c", "head -c 1048576 /dev/zero > $OUT/done"])), [DeclaredOutput("done")],
+        defaultWeight(ActionKind.generate));
+    auto layout = RunLayout(root, run, cache);
+    auto log = appender!string;
+    assert(runActions(executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]), g, layout, log, 1)
+        .exitCode == 0, log[]);
+    ulong results()
+    {
+        auto size = appender!string;
+        assert(storeOperation(cache, "size", size) == 0, size[]);
+        assert(size[].canFind(" results, "), size[]);
+        return resultBytesOf(size[]);
+    }
+    assert(results() >= 1 << 20, "the run published its output");
+
+    // Above the reserve: open, and nothing evicted.
+    auto roomy = new RunWatch(cache, cache, run, null);
+    scope (exit)
+        roomy.finish();
+    roomy.diskSource = () => [DiskState(cache, 10 * gib, 5 * gib, true)];
+    roomy.pressureFiles = null; // the host's memory pressure holds nothing here
+    assert(roomy.gate().kind == AdmissionGate.Kind.open);
+    roomy.finish();
+    assert(results() >= 1 << 20, "nothing evicted above the reserve");
+
+    // Under it, by more than the store holds: a hold, and every result
+    // evicted, its bytes freed by the time the eviction ends.
+    auto tight = new RunWatch(cache, cache, run, null);
+    scope (exit)
+        tight.finish(); // the evictor joined before the fixture goes, whatever fails
+    tight.diskSource = () => [DiskState(cache, 10 * gib, 3 * gib / 4, true)]; // between floor and reserve
+    tight.pressureFiles = null;
+    assert(tight.gate().kind == AdmissionGate.Kind.holdUnbounded);
+    tight.finish();
+    assert(results() == 0, text(results(), " bytes of results left"));
 }

@@ -24,6 +24,7 @@ import sparkles.build_primitives.task.action : InProcessAction, ProcessAction;
 import sparkles.build_primitives.task.executor : TaskContext;
 import sparkles.build_primitives.task.model : Failed, FailureReason, OutputStream, Succeeded, TaskOutcome;
 import sparkles.event_horizon.sched : Sched;
+import sparkles.test_runner.attributes : serial;
 
 /// The name ci registers the handler under.
 enum legHandler = "test:leg";
@@ -609,4 +610,47 @@ private DriverRun runDriverModes(ref Sched s, Test[] tests, const RunnerOptions 
     if (ran.hasError)
         return DriverRun(["error: the extracted modes did not run: " ~ ran.error.context], 0, 0, true);
     return job.result;
+}
+
+/// CIC22: a test worker runs with `oom_score_adj` 1000, raised by its spawn
+/// from a starting score below it. The worker is a script that speaks no
+/// runner protocol, so the leg runs it once, as its own tests, and it writes
+/// the score it reads to a file.
+@("test_leg.runTestLeg.workerOomScore")
+@serial
+@system
+unittest
+{
+    import std.file : exists, mkdirRecurse, readText, rmdirRecurse, setAttributes, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import std.string : strip;
+    import sparkles.test_runner.skip : skipTest;
+
+    version (linux)
+    {
+        import core.sys.posix.unistd : getpid;
+        import one_node : lowerOomScoreForTest, printOwnOomScore, runOneAction;
+        import sparkles.event_horizon.cgroup : writeOomScoreAdj;
+
+        const previous = lowerOomScoreForTest();
+        if (previous == int.min)
+            return skipTest("this process cannot lower its oom_score_adj below 1000");
+        scope (exit)
+            if (previous >= 1000) // lowered: raise it back
+                cast(void) writeOomScoreAdj(getpid(), previous);
+        const dir = buildPath(tempDir, text("ci-leg-oom-", thisProcessID));
+        mkdirRecurse(dir);
+        scope (exit)
+            rmdirRecurse(dir);
+        const worker = buildPath(dir, "worker"), score = buildPath(dir, "score");
+        write(worker, "#!/bin/sh\n{ " ~ printOwnOomScore ~ "; } > '" ~ score ~ "'\n");
+        setAttributes(worker, 493); // 0o755
+        const outcome = runOneAction(legHandler, legAction(ProcessAction(argv: [worker], cwd: dir)).arguments,
+            (ref TaskContext!Sched ctx, const ref InProcessAction a) => runTestLeg(ctx, a));
+        assert(outcome == TaskOutcome(Succeeded()), text(outcome));
+        assert(exists(score) && readText(score).strip == "1000", exists(score) ? readText(score) : "no score");
+    }
+    else
+        return skipTest("oom_score_adj is Linux's");
 }
