@@ -2835,19 +2835,28 @@ unittest
 
 /// Linux: `oomScoreAdj` reaches the child before it would read its score; the
 /// child sleeps so the write, made as soon as it is spawned, has landed. A
-/// test process already at 1000 would pass without the write, so it skips.
+/// test process already at 1000 (a test worker under `ci`) would pass without
+/// the write, so it first lowers its own score to 999, as it may without
+/// privilege above its minimum, and skips only when it cannot.
 @("supervise.oomScoreAdjReachesTheChild")
+@serial
 @safe
 unittest
 {
     version (linux)
     {
+        import core.sys.posix.unistd : getpid;
         import std.file : readText;
         import std.string : strip;
+        import sparkles.event_horizon.cgroup : writeOomScoreAdj;
         import sparkles.test_runner.skip : skipTest;
 
-        if ((() @trusted => readText("/proc/self/oom_score_adj").strip)() == "1000")
-            return skipTest("this process already has oom_score_adj 1000, which a child inherits");
+        const lowered = (() @trusted => readText("/proc/self/oom_score_adj").strip)() == "1000";
+        if (lowered && writeOomScoreAdj((() @trusted => getpid())(), 999) != 0)
+            return skipTest("this process has oom_score_adj 1000, which a child inherits, and cannot lower it");
+        scope (exit)
+            if (lowered)
+                cast(void) writeOomScoreAdj((() @trusted => getpid())(), 1000);
         Sched s;
         schedOrSkip(s);
 
