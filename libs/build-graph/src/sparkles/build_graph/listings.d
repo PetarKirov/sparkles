@@ -88,8 +88,8 @@ struct DirectoryListings(D)
     private State[string] checked; // this check's answers
     private ulong nextGeneration;
 
-    /// Starts a check (one manifest's candidates): each directory is
-    /// verified again once in it.
+    /// Starts a check (a run's candidates, from its first lookup): each
+    /// directory is verified again once in it.
     void beginCheck() @safe pure nothrow
     {
         checked = null;
@@ -118,6 +118,32 @@ struct DirectoryListings(D)
             {
             case State.current:
                 return name in e.names ? Presence.present : Presence.absent;
+            case State.missing:
+                return Presence.absent;
+            case State.unknown:
+                return Presence.unknown;
+            }
+        }
+        else
+            return Presence.unknown;
+    }
+
+    /**
+    `dir`'s listing, as $(LREF of) reads it for every name in it: `present`
+    with its `names` while it is current, `absent` when the directory is
+    missing, `unknown` when no listing can say. A caller deciding many names
+    in one directory asks once.
+    */
+    Presence listing(ref D root, string dir, ListingClock clock, string rootName, out const(bool)[string] names)
+    {
+        version (linux)
+        {
+            Entry e;
+            final switch (current(root, rootName, dir, clock, e))
+            {
+            case State.current:
+                names = e.names;
+                return Presence.present;
             case State.missing:
                 return Presence.absent;
             case State.unknown:
@@ -378,6 +404,12 @@ private void give() @safe nothrow @nogc
         assert(l.of(root.value, "a/b", "x.d", clock) == Presence.present);
         assert(l.of(root.value, "a/missing/deeper", "y.d", clock) == Presence.absent);
         assert(vfs.count(OpKind.openAt) == 0 && vfs.count(OpKind.readDir) == 0, "a current listing is reused");
+
+        // A directory's names at once, as `of` reads them one at a time.
+        const(bool)[string] names;
+        assert(l.listing(root.value, "a/b", clock, null, names) == Presence.present);
+        assert("x.d" in names && "y.d" !in names);
+        assert(l.listing(root.value, "a/missing", clock, null, names) == Presence.absent);
 
         // A directory replaced by a rename, at a time after the clock: listed anew.
         vfs.clockNs = 200 * s;

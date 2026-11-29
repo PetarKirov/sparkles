@@ -1735,6 +1735,21 @@ struct ActionDriver
     // by path and content, in path order (BGK6's reading of a root).
     private string treeDigest(string dir)
     {
+        // Once per run, but a root the run's own actions may write beneath.
+        const memo = !mutable(dir) && !holdsCache(dir) && normalized(dir);
+        if (memo)
+            if (auto known = dir in treeDigests)
+                return *known;
+        const digest = walkedTreeDigest(dir);
+        if (memo)
+            treeDigests[dir] = digest;
+        return digest;
+    }
+
+    private string[string] treeDigests; // each worktree root's, once per run, as its files' digests are
+
+    private string walkedTreeDigest(string dir)
+    {
         import std.algorithm.sorting : sort;
         import sparkles.base.hash.blake3 : blake3;
         import sparkles.base.vfs.types : EntryKind;
@@ -1767,7 +1782,8 @@ struct ActionDriver
                 else if (st.value.kind == EntryKind.regular)
                 {
                     ubyte[32] digest;
-                    if (digestOf(child, digest))
+                    // A file the run's own actions write is read afresh.
+                    if (digestOf(child, digest, fresh: mutable(child)))
                         lines ~= child ~ " " ~ hexOf(digest);
                 }
             }
@@ -1832,15 +1848,219 @@ struct ActionDriver
             if (!digestOf(f.path, d) || d != f.digest)
                 return false;
         }
-        listings.beginCheck();
+        // BGK2: a run validates each directory it lists once, so the
+        // listings start their one check with the run.
         foreach (path; m.absent)
             if (!path.startsWith("/nix/store/") && listed(path))
                 return false;
         if (!m.probes.length)
             return true;
+        // BGK2: a run decides each probe block once, as it hashes each file
+        // once: the manifests of a key's variants, and of the compiles that
+        // search the same roots, share it.
+        if (auto known = m.probes in blockHolds)
+            return *known;
         const block = m.block !is null ? m.block : store.probes(m.probes);
-        return block !is null && eachAbsent(*block, (string path) => !listed(path));
+        bool stable;
+        const held = block !is null && probesHold(*block, stable);
+        // A block with a lookup the run's own actions may change is decided
+        // each time.
+        if (block !is null && stable)
+            blockHolds[m.probes] = held;
+        return held;
     }
+
+    private bool[string] blockHolds; // each probe block's verdict this run, by its digest
+
+    /*
+    Whether every absent candidate `p` stands for is still absent (BGK2), as
+    `eachAbsent` with `listed` decides it, a lookup's candidates under a
+    root decided once per run: the same module is searched for under the
+    same roots by most of a run's compiles. A lookup the run's own actions
+    may change (under a root in the run directory or the cache, or one whose
+    stem or candidates climb) is decided every time, and `stable` says
+    whether every lookup was decided once: only then may the verdict stand
+    for the run.
+    */
+    private bool probesHold(const ref Probes p, out bool stable)
+    {
+        import std.array : join;
+        import sparkles.build_graph.probes : under, unresolved;
+
+        // A decision is kept as the first candidate present, plus one.
+        if (p.candidates.length >= ubyte.max)
+            return eachAbsent(p, (string path) => !listed(path));
+        stable = true;
+        enum Root : ubyte { kept, immutable_, changing }
+        Root kind(string r) => isImmutableRoot(r) ? Root.immutable_
+            : mutable(r) || r.canFind("..") ? Root.changing : Root.kept;
+        const candidatesClimb = p.candidates.canFind!(c => c.canFind(".."));
+        uint idOf(string r)
+        {
+            if (auto id = r in rootIds)
+                return *id;
+            const id = cast(uint) rootIds.length;
+            rootIds[r] = id;
+            return id;
+        }
+        // Each lookup's decisions, by root id: zero while undecided.
+        static ubyte[]* decisions(ref ubyte[][string] by, string name)
+        {
+            if (auto d = name in by)
+                return d;
+            by[name] = null;
+            return name in by;
+        }
+        auto ids = new uint[p.roots.length];
+        auto kinds = new Root[p.roots.length];
+        foreach (i, r; p.roots)
+        {
+            ids[i] = idOf(r);
+            kinds[i] = kind(r);
+        }
+        const candidates = p.candidates.join(" ");
+        auto byStem = candidates in firstPresent;
+        if (byStem is null)
+        {
+            firstPresent[candidates] = null;
+            byStem = candidates in firstPresent;
+        }
+        foreach (ref m; p.modules)
+        {
+            const last = m.root == unresolved ? p.roots.length : m.root + 1;
+            ubyte[]* decided;
+            foreach (i; 0 .. last)
+            {
+                const below = m.root == unresolved || i < m.root ? p.candidates.length : m.candidate;
+                if (!below || kinds[i] == Root.immutable_)
+                    continue;
+                // Classified by where its candidates lie, not only its root: with the
+                // cache inside the worktree, a stem may reach into it.
+                if (kinds[i] == Root.changing || candidatesClimb || !normalized(m.stem)
+                    || cacheShared && mutable(under(p.roots[i], m.stem)))
+                {
+                    stable = false;
+                    foreach (c; p.candidates[0 .. below])
+                        if (listed(under(p.roots[i], m.stem ~ c)))
+                            return false;
+                    continue;
+                }
+                if (decided is null)
+                    decided = decisions(*byStem, m.stem);
+                if ((*decided).length <= ids[i])
+                    (*decided).length = rootIds.length;
+                if (!(*decided)[ids[i]])
+                    (*decided)[ids[i]] = cast(ubyte)(firstCandidate(p.roots[i], m.stem, p.candidates) + 1);
+                if ((*decided)[ids[i]] - 1 < below)
+                    return false;
+            }
+        }
+        foreach (ref s; p.strings)
+        {
+            const last = s.root == unresolved ? p.stringRoots.length : s.root;
+            ubyte[]* decided;
+            foreach (r; p.stringRoots[0 .. last])
+            {
+                const k = kind(r);
+                if (k == Root.immutable_)
+                    continue;
+                if (k == Root.changing || s.name.canFind("..") || cacheShared && mutable(under(r, s.name)))
+                {
+                    stable = false;
+                    if (listed(under(r, s.name)))
+                        return false;
+                    continue;
+                }
+                if (decided is null)
+                    decided = decisions(stringPresent, s.name);
+                const id = idOf(r);
+                if ((*decided).length <= id)
+                    (*decided).length = rootIds.length;
+                if (!(*decided)[id])
+                    (*decided)[id] = listed(under(r, s.name)) ? 1 : 2;
+                if ((*decided)[id] == 1)
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    // The first of `candidates` that `listed` finds for `stem` under `root`,
+    // or past the last, read from the listing of the directory they lie in:
+    // one listing answers every candidate in it (BGK2).
+    private size_t firstCandidate(string root, string stem, const string[] candidates)
+    {
+        import sparkles.build_graph.listings : ListingClock, Presence;
+        import sparkles.build_graph.probes : under;
+
+        size_t oneByOne()
+        {
+            foreach (k, c; candidates)
+                if (listed(under(root, stem ~ c)))
+                    return k;
+            return candidates.length;
+        }
+        const path = under(root, stem);
+        const absolute = path.startsWith("/");
+        const body = absolute ? path[1 .. $] : path;
+        if (path.startsWith("$") || !normalized(body) || candidates.canFind!(c => c.canFind("..")))
+            return oneByOne();
+        size_t slash = body.length;
+        while (slash > 0 && body[slash - 1] != '/')
+            --slash;
+        const dir = slash ? body[0 .. slash - 1] : "";
+        const base = body[slash .. $];
+        const clock = ListingClock(clocked, clockNs, clockDevice);
+        Presence listingOf(string d, out const(bool)[string] names)
+            => absolute ? listings.listing(system, d, clock, "/", names)
+                : listings.listing(worktree, d, clock, ".", names);
+        const(bool)[string] names, inside;
+        final switch (listingOf(dir, names))
+        {
+        case Presence.unknown:
+            return oneByOne();
+        case Presence.absent:
+            return candidates.length; // every candidate lies beneath it
+        case Presence.present:
+            break;
+        }
+        bool insideRead;
+        Presence insideState;
+        foreach (k, c; candidates)
+        {
+            if (!c.canFind('/'))
+            {
+                if ((base ~ c) in names)
+                    return k;
+            }
+            else if (c.length > 1 && c[0] == '/' && !c[1 .. $].canFind('/') && c[1 .. $] != ".")
+            {
+                // A candidate inside the stem's own directory, which is
+                // missing unless its parent lists it.
+                if (base !in names)
+                    continue;
+                if (!insideRead)
+                {
+                    insideState = listingOf(body, inside);
+                    insideRead = true;
+                }
+                if (insideState == Presence.unknown ? listed(under(root, stem ~ c))
+                        : insideState == Presence.present && c[1 .. $] in inside)
+                    return k;
+            }
+            else if (listed(under(root, stem ~ c)))
+                return k;
+        }
+        return candidates.length;
+    }
+
+    // BGK2's decisions this run, a lookup's under each root (by `rootIds`):
+    // a module's by its candidates and stem, the first candidate present plus
+    // one (past the last when none is); a string import's by its name, one
+    // when present and two when absent. Zero is undecided.
+    private uint[string] rootIds;
+    private ubyte[][string][string] firstPresent;
+    private ubyte[][string] stringPresent;
 
     /*
     Whether a path exists, by its directory's listing while that listing is
@@ -1855,7 +2075,8 @@ struct ActionDriver
         import std.array : array, join, split;
         import sparkles.build_graph.listings : ListingClock, Presence;
 
-        if (path.startsWith("$RUN/"))
+        // What the run's own actions write is looked up every time.
+        if (mutable(path))
             return present(path);
         // Normalized, as the listings key directories: no empty or `.`
         // component, and a `..` one is looked up itself. Most candidates are
@@ -2196,9 +2417,62 @@ struct ActionDriver
     {
         if (path.startsWith("$RUN/"))
             return !statPath(cacheRoot, inCache(path[5 .. $])).hasError;
-        if (path.startsWith("/"))
-            return !statPath(system, path[1 .. $]).hasError;
-        return !statPath(worktree, path).hasError;
+        // Once per run, as a file is hashed once (BGK5): but a path the run's
+        // own actions may write, and one that climbs.
+        const memo = !mutable(path) && normalized(path.length && path[0] == '/' ? path[1 .. $] : path);
+        if (memo)
+            if (auto known = path in presentNow)
+                return *known;
+        const found = path.startsWith("/") ? !statPath(system, path[1 .. $]).hasError
+            : !statPath(worktree, path).hasError;
+        if (memo)
+            presentNow[path] = found;
+        return found;
+    }
+
+    private bool[string] presentNow; // each path's presence this run, by its name
+
+    /*
+    Whether the run's own actions may write `path`, as a manifest or a
+    key names it: a placeholder's (`$RUN/…`), one beneath the run directory
+    or the cache, absolutely or, with the cache inside the worktree,
+    relative to it.
+    */
+    private bool mutable(string path) const @safe pure nothrow
+    {
+        // `./x` is `x`, as a tree walk from `.` spells it.
+        while (path.length > 2 && path[0 .. 2] == "./")
+            path = path[2 .. $];
+        if (path.length && path[0] == '$')
+            return true;
+        if (path.length && path[0] == '/')
+            return within(path, layout.cache) || within(path, layout.runDirectory);
+        // The worktree is the cache: every path in it is the run's to write.
+        if (layout.cache.length && layout.cache == layout.root)
+            return true;
+        return within(path, cacheInTree);
+    }
+
+    // Whether the worktree directory `dir` holds the cache beneath it.
+    private bool holdsCache(string dir) const @safe pure nothrow
+        => cacheShared && (dir == "." || !dir.length || !cacheInTree.length || within(cacheInTree, dir));
+
+    // Whether the cache lies in the worktree, or is it.
+    private bool cacheShared() const @safe pure nothrow
+        => layout.cache.length && (layout.cache == layout.root || cacheInTree.length);
+
+    // The cache's path in the worktree, when it lies there.
+    private string cacheInTree() const @safe pure nothrow
+        => within(layout.cache, layout.root) && layout.cache != layout.root ? layout.cache[layout.root.length + 1 .. $]
+            : null;
+
+    // Whether `p` is `dir` or lies beneath it, `dir` with or without a
+    // trailing slash.
+    private static bool within(string p, string dir) @safe pure nothrow @nogc
+    {
+        while (dir.length > 1 && dir[$ - 1] == '/')
+            dir = dir[0 .. $ - 1];
+        return dir.length && (p == dir || p.length > dir.length && p[0 .. dir.length] == dir && p[dir.length] == '/');
     }
 
     // A path relative to the run directory, as the cache's root names it.
@@ -3093,6 +3367,146 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     const layout = RunLayout("/w", "/run");
     assert(expand("-of=$OUTREL/t", layout, link) == "-of=out/link/r.t1/test-root/ldc/def/t");
     assert(expand("-of=$OUT/t", layout, link) == "-of=/run/out/link/r.t1/test-root/ldc/def/t");
+}
+
+/// BGK2: a run decides a set of probes as `eachAbsent` over its listings
+/// does, each lookup under a root once: a candidate that appears later in
+/// the run is the next run's to see.
+@("build_graph.execute.probesOncePerRun")
+@system unittest
+{
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, Rights, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
+    import std.process : environment, thisProcessID;
+
+    auto vfs = new BlockingVfs;
+    const tmpPath = environment.get("TMPDIR", "/tmp");
+    auto tmp = openRoot!(Rights.all)(vfs, tmpPath, ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    assert(!tmp.hasError);
+    const name = text("sparkles-probes-once-", thisProcessID);
+    cast(void) tmp.value.removeTree(name);
+    auto top = tmp.value.walkAll(name);
+    assert(!top.hasError);
+    scope (exit)
+        cast(void) tmp.value.removeTree(name);
+    // Roots `a` and `b`: `x.y` resolves as `b/x/y.d`, `z` nowhere.
+    assert(!top.value.walkAll("w/a/x").hasError);
+    assert(!top.value.walkAll("cache/runs").hasError);
+    assert(!top.value.walkAll("w/b/x").value.writeFileAtomic("y.d", "module x.y;").hasError);
+    Probes p;
+    string[] rest;
+    assert(parseProbes("format 1\ncandidates .di .d /package.d\nroot a\nroot b\nprobe 1 1 x/y\nprobe - - z\n"
+        ~ "string-root a\nstring - n.txt\n", p, rest));
+    const base = tmpPath ~ "/" ~ name;
+    RunLayout layout(string run) => RunLayout(base ~ "/w", base ~ "/cache/runs/" ~ run, base ~ "/cache", "t");
+    // Every lookup here is under a worktree root, so each verdict may stand.
+    bool holdsIn(ActionDriver* d)
+    {
+        bool stable;
+        const held = d.probesHold(p, stable);
+        assert(stable);
+        return held;
+    }
+
+    auto first = new ActionDriver(layout("1"), null);
+    scope (exit)
+        first.finish();
+    assert(!first.error.length, first.error);
+    assert(eachAbsent(p, (string path) => !first.listed(path)));
+    assert(holdsIn(first) && holdsIn(first));
+    // A candidate before the resolved one appears: this run's decision stands.
+    assert(!top.value.walk("w/a/x").value.writeFileAtomic("y.d", "module x.y;").hasError);
+    assert(holdsIn(first), "decided once per run");
+
+    // A lookup under the run directory is decided every time, and so is the
+    // set of probes that holds it, through the manifest that names it.
+    Probes inRun;
+    assert(parseProbes("format 1\ncandidates .d\nroot $RUN/gen\nroot a\nprobe - - q\n", inRun, rest));
+    Manifest named;
+    named.probes = inRun.digest;
+    named.block = &inRun;
+    bool stable = true;
+    assert(first.probesHold(inRun, stable) && !stable);
+    assert(first.holds(named));
+    auto gen = top.value.walkAll("cache/runs/1/gen");
+    assert(!gen.value.writeFileAtomic("q.d", "module q;").hasError);
+    assert(!first.holds(named), "made by the run's own action");
+    assert(!gen.value.unlinkAt("q.d").hasError);
+    assert(first.holds(named));
+
+    auto second = new ActionDriver(layout("2"), null);
+    scope (exit)
+        second.finish();
+    assert(!eachAbsent(p, (string path) => !second.listed(path)));
+    assert(!holdsIn(second), "the next run sees it");
+
+    // A string import that appears, in a third run.
+    assert(!top.value.walk("w/a/x").value.unlinkAt("y.d").hasError);
+    assert(!top.value.walk("w/a").value.writeFileAtomic("n.txt", "").hasError);
+    auto third = new ActionDriver(layout("3"), null);
+    scope (exit)
+        third.finish();
+    assert(!holdsIn(third) && !eachAbsent(p, (string path) => !third.listed(path)));
+
+    // A package module in the stem's own directory, in a fourth.
+    assert(!top.value.walk("w/a").value.unlinkAt("n.txt").hasError);
+    assert(!top.value.walkAll("w/a/z").value.writeFileAtomic("package.d", "module z;").hasError);
+    auto fourth = new ActionDriver(layout("4"), null);
+    scope (exit)
+        fourth.finish();
+    assert(!holdsIn(fourth) && !eachAbsent(p, (string path) => !fourth.listed(path)));
+    assert(!top.value.walk("w/a/z").value.unlinkAt("package.d").hasError);
+    auto fifth = new ActionDriver(layout("5"), null);
+    scope (exit)
+        fifth.finish();
+    assert(holdsIn(fifth) && eachAbsent(p, (string path) => !fifth.listed(path)),
+        "an empty directory holds nothing");
+}
+
+/// BGK2: with the cache inside the worktree, a lookup that reaches into it
+/// through a worktree root is the run's to change, and decided every time.
+@("build_graph.execute.probesWithTheCacheInTheWorktree")
+@system unittest
+{
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, Rights, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
+    import std.process : environment, thisProcessID;
+
+    auto vfs = new BlockingVfs;
+    const tmpPath = environment.get("TMPDIR", "/tmp");
+    auto tmp = openRoot!(Rights.all)(vfs, tmpPath, ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    assert(!tmp.hasError);
+    const name = text("sparkles-probes-cache-in-tree-", thisProcessID);
+    cast(void) tmp.value.removeTree(name);
+    auto top = tmp.value.walkAll(name);
+    assert(!top.hasError);
+    scope (exit)
+        cast(void) tmp.value.removeTree(name);
+    assert(!top.value.walkAll("w/.cache/runs").hasError);
+    const w = tmpPath ~ "/" ~ name ~ "/w";
+    auto d = new ActionDriver(RunLayout(w, w ~ "/.cache/runs/1", w ~ "/.cache", "t"), null);
+    scope (exit)
+        d.finish();
+    assert(!d.error.length, d.error);
+    assert(d.mutable(".cache/runs/1/gen/q.d") && d.mutable("./.cache/x") && !d.mutable("libs/a.d"));
+    assert(d.holdsCache(".") && !d.holdsCache("libs"));
+
+    Probes p;
+    string[] rest;
+    assert(parseProbes("format 1\ncandidates .d\nroot .\nprobe - - .cache/runs/1/gen/q\n", p, rest));
+    Manifest m;
+    m.probes = p.digest;
+    m.block = &p;
+    bool stable = true;
+    assert(d.probesHold(p, stable) && !stable, "a lookup into the cache is not kept");
+    assert(d.holds(m));
+    auto gen = top.value.walkAll("w/.cache/runs/1/gen");
+    assert(!gen.value.writeFileAtomic("q.d", "module q;").hasError);
+    assert(!d.holds(m), "the run's own output is seen");
 }
 
 /// Placeholders become the run's paths; a build action's environment is
