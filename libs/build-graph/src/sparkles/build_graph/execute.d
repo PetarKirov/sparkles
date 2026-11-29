@@ -1035,9 +1035,20 @@ struct ActionDriver
         stats.fastPath = "fell back: " ~ why;
         served = null;
         recording = true;
-        store.evidence = (string path, const(Stat)* st) {
-            fact(st is null ? Fact(FactKind.storeGone, FactRoot.store, path)
-                : Fact.identified(FactKind.store, FactRoot.store, path, *st));
+        store.evidence = (string path, const(Stat)* st, scope const(ubyte)[] content) {
+            import sparkles.base.hash.blake3 : blake3;
+
+            if (st is null)
+                return fact(Fact(FactKind.storeGone, FactRoot.store, path));
+            // What the lookup parsed is kept by its bytes too: a flipped bit
+            // the stat cannot see changes what the full lookup reads.
+            auto f = Fact.identified(FactKind.store, FactRoot.store, path, *st);
+            if (content !is null)
+            {
+                f.digest = blake3(content);
+                f.exists = true; // the digest is the content's
+            }
+            fact(f);
         };
     }
 
@@ -3835,7 +3846,8 @@ private struct FactChecker
     {
         import sparkles.base.hash.blake3 : blake3;
 
-        string changed() => f.path ~ " changed";
+        // The worktree's root, as `.`.
+        string changed() => (f.path.length ? f.path : ".") ~ " changed";
         // The worktree path a `file`, `hash` or `unread` fact resolved to.
         bool resolvesAsBefore()
         {
@@ -3877,7 +3889,13 @@ private struct FactChecker
         case FactKind.store:
             if (!identity(FactRoot.store, f.path, st))
                 return f.path ~ " is gone";
-            return st.kind == f.entry && f.sameIdentity(st, true) ? null : changed();
+            if (st.kind != f.entry || !f.sameIdentity(st, true))
+                return changed();
+            if (!f.exists)
+                return null;
+            // A file the lookup parsed: its bytes as well.
+            ubyte[] bytes;
+            return readBytes(held, f.path, bytes) && blake3(bytes) == f.digest ? null : changed();
         case FactKind.storeGone:
             return statPath(held, f.path).hasError ? null : f.path ~ " appeared";
         case FactKind.treeGone:
@@ -5188,9 +5206,59 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
         assert(stats.executedTasks == [c.text], text(stats.executedTasks));
         servedAgain();
     }
-    // The manifest list a lookup read, rewritten.
-    foreach (e; dirEntries(buildPath(v, "manifests"), SpanMode.shallow))
-        write(e.name, cast(const(ubyte)[]) read(e.name));
+    // A manifest list whose bytes changed, its identity as recorded (bit
+    // rot): the full lookup would parse other manifests, so the record
+    // falls back.
+    {
+        import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+        import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, Rights, SymlinkPolicy;
+        import sparkles.build_graph.fast_path : parseFastRecord;
+        import sparkles.event_horizon.sys : BlockingVfs;
+
+        string list;
+        foreach (e; dirEntries(buildPath(v, "manifests"), SpanMode.shallow))
+            list = baseName(e.name);
+        const listPath = buildPath(v, "manifests", list);
+        const original = readText(listPath);
+        auto flipped = original.dup;
+        flipped[$ - 2] = flipped[$ - 2] == '0' ? '1' : '0';
+        write(listPath, flipped);
+        auto vfs = new BlockingVfs;
+        auto held = openRoot!(Rights.readOnly)(vfs, v, ambientAuthority(),
+            ResolvePolicy(SymlinkPolicy.none, DotDotPolicy.reject));
+        auto now = statPath(held.value, "manifests/" ~ list, identityMask);
+        foreach (e; dirEntries(buildPath(v, "fast"), SpanMode.shallow))
+        {
+            FastRecord r;
+            assert(parseFastRecord(readText(e.name), r));
+            foreach (ref f; r.facts)
+                if (f.path == "manifests/" ~ list)
+                {
+                    const digest = f.digest;
+                    f = Fact.identified(FactKind.store, FactRoot.store, f.path, now.value);
+                    f.digest = digest;
+                    f.exists = true;
+                }
+            write(e.name, r.text);
+        }
+        fallsBack("manifests/" ~ list ~ " changed");
+        write(listPath, original);
+        servedAgain();
+    }
+    // The manifest list a lookup read, replaced as the store writes one: a new
+    // file renamed into its place. (The same bytes rewritten in place, within
+    // the second on a file system that keeps whole seconds, are the same file
+    // to every check, the full lookup's too, and rightly served.)
+    {
+        string[] lists;
+        foreach (e; dirEntries(buildPath(v, "manifests"), SpanMode.shallow))
+            lists ~= e.name;
+        foreach (list; lists)
+        {
+            write(list ~ ".new", cast(const(ubyte)[]) read(list));
+            rename(list ~ ".new", list);
+        }
+    }
     fallsBack("manifests/");
     servedAgain();
     // With no record kept or read, the full path keys every action as the
