@@ -160,7 +160,9 @@ struct Connection
     private size_t uniqueLength_;
     private DefaultLoop* loop_;
     private OpHandle poll_;
-    private bool armed_, ready_, servicing_;
+    private bool armed_, ready_, servicing_, waiting_;
+    // What a wait keeps for `service` at most: twice the largest message.
+    private size_t holdLimit_ = maxMessageLength * 2;
     private DefaultLoop* wanted_;
     // Where the loop's poll writes back: the connection must stay there.
     private Connection* self_;
@@ -182,6 +184,25 @@ struct Connection
 
     /// The socket, for a loop to watch.
     int fd() const @safe pure nothrow @nogc => fd_;
+
+    /// The process at the other end of the socket, as the kernel recorded it
+    /// when it connected (`SO_PEERCRED`); 0 when it cannot say.
+    int peerPid() const @trusted nothrow @nogc
+    {
+        import core.sys.posix.sys.socket : getsockopt, SOL_SOCKET, socklen_t;
+
+        static struct Credentials
+        {
+            int pid;
+            uint uid, gid;
+        }
+        enum SO_PEERCRED = 17; // Linux
+        Credentials cred;
+        socklen_t size = cred.sizeof;
+        if (fd_ < 0 || getsockopt(fd_, SOL_SOCKET, SO_PEERCRED, &cred, &size) != 0 || size != cred.sizeof)
+            return 0;
+        return cred.pid;
+    }
 
     /**
     Connects to the session bus, authenticates and says `Hello`, waiting at
@@ -217,9 +238,11 @@ struct Connection
     }
 
     /// Connects to the bus at the Unix socket `path` (`sun_path` bytes), as
-    /// $(LREF openSession) does.
+    /// $(LREF openSession) does; with `peer`, to a peer that is no bus (a
+    /// service's own socket, as systemd's user manager keeps one), which
+    /// is said no `Hello`.
     static DBusResult!void open(out Connection c, scope const(char)[] path,
-        Duration timeout = 1000.msecs) @trusted nothrow
+        Duration timeout = 1000.msecs, bool peer = false) @trusted nothrow
     {
         import core.stdc.errno : EAGAIN, EINPROGRESS, EINTR, errno;
         import core.sys.posix.poll : poll, pollfd, POLLOUT;
@@ -262,7 +285,7 @@ struct Connection
                 const left = deadline - MonoTime.currTime;
                 if (left <= Duration.zero)
                     break;
-                ready = poll(&p, 1, cast(int) left.total!"msecs" + 1);
+                ready = poll(&p, 1, pollMillis(left));
                 if (ready >= 0 || errno != EINTR)
                     break;
             }
@@ -281,15 +304,16 @@ struct Connection
             close_(fd);
             return failure!void("connect to the bus failed", code);
         }
-        return adopt(c, fd, deadline - MonoTime.currTime);
+        return adopt(c, fd, deadline - MonoTime.currTime, peer);
     }
 
     /**
     Takes `fd`, a stream socket connected to a bus, and authenticates and
     says `Hello` over it: what $(LREF open) does once connected, and what a
-    test does over one end of a socket pair.
+    test does over one end of a socket pair. With `peer`, the other end is no
+    bus, and is said no `Hello`: the connection has no unique name.
     */
-    static DBusResult!void adopt(out Connection c, int fd, Duration timeout = 1000.msecs)
+    static DBusResult!void adopt(out Connection c, int fd, Duration timeout = 1000.msecs, bool peer = false)
         @trusted nothrow
     {
         import core.sys.posix.unistd : getuid;
@@ -338,6 +362,11 @@ struct Connection
         if (begun.hasError)
             return failure!void(begun.error.what, begun.error.code);
 
+        if (peer)
+        {
+            done = true;
+            return ok!DBusError();
+        }
         auto hello = c.call(Header(type: MessageType.methodCall, destination: "org.freedesktop.DBus",
             path: "/org/freedesktop/DBus", iface: "org.freedesktop.DBus", member: "Hello"),
             null, deadline - MonoTime.currTime);
@@ -408,7 +437,44 @@ struct Connection
     */
     DBusResult!Message waitReply(uint serial, Duration timeout) @trusted nothrow
     {
+        return waitFor((ref Parsed p) nothrow => (p.header.type == MessageType.methodReturn
+            || p.header.type == MessageType.error) && p.header.replySerial == serial, timeout);
+    }
+
+    /**
+    Waits up to `timeout` for a message `wanted` accepts (a signal a call
+    started, say), a kept one first, and returns it. What it passes over is
+    kept for $(LREF service), as $(LREF waitReply) keeps it, up to twice the
+    largest message: past that, or past the deadline however much keeps
+    arriving, the wait fails. `wanted` sees a message borrowed for its call
+    and must not use the connection.
+    */
+    DBusResult!Message waitFor(scope bool delegate(ref Parsed) nothrow wanted, Duration timeout)
+        @trusted nothrow
+    {
+        assert(!waiting_, "waitFor's predicate used the connection");
+        waiting_ = true;
+        scope (exit)
+            waiting_ = false;
         const deadline = MonoTime.currTime + timeout;
+        for (size_t at = 0; at < held_.length;)
+        {
+            const length = messageLength(held_[][at .. $]);
+            auto p = parseMessage(held_[][at .. at + length]);
+            if (wanted(p))
+            {
+                Message m;
+                m.bytes.reserve(length);
+                foreach (b; held_[][at .. at + length])
+                    m.bytes ~= b;
+                // The rest of what is kept closes up behind it.
+                foreach (i, b; held_[][at + length .. $])
+                    held_[at + i] = b;
+                held_.length = held_.length - length;
+                return ok!DBusError(move(m));
+            }
+            at += length;
+        }
         for (;;)
         {
             Message m;
@@ -417,15 +483,22 @@ struct Connection
                 return failure!Message(got.error.what, got.error.code);
             if (got.value)
             {
-                const p = m.parse();
-                if ((p.header.type == MessageType.methodReturn
-                    || p.header.type == MessageType.error)
-                    && p.header.replySerial == serial)
+                auto p = m.parse();
+                if (wanted(p))
                     return ok!DBusError(move(m));
+                if (held_.length + m.bytes.length > holdLimit_)
+                {
+                    close();
+                    return failure!Message("more arrived than the wait keeps");
+                }
                 foreach (b; m.bytes[])
                     held_ ~= b;
+                if (MonoTime.currTime >= deadline)
+                    return failure!Message("the bus did not answer in time");
                 continue;
             }
+            if (fd_ < 0)
+                return failure!Message("the connection is closed");
             const waited = waitReadable(deadline);
             if (waited.hasError)
                 return failure!Message(waited.error.what, waited.error.code);
@@ -486,6 +559,7 @@ struct Connection
     bool service(scope void delegate(ref Parsed) nothrow handler) @trusted nothrow
     in (!armed_ || self_ is &this, "an armed connection moved: the loop writes to where it was")
     {
+        assert(!waiting_, "a wait's predicate used the connection");
         if (servicing_)
             return fd_ >= 0; // a handler's own call: the outer one goes on
         servicing_ = true;
@@ -596,7 +670,10 @@ struct Connection
             if (n > 0)
             {
                 if (rx_.length + n > maxMessageLength * 2)
+                {
+                    close(); // what was read is lost: the stream is no longer whole
                     return failure!void("the bus sent more than a message can hold");
+                }
                 foreach (b; chunk[0 .. n])
                     rx_ ~= b;
                 if (n < chunk.length)
@@ -650,7 +727,7 @@ struct Connection
             if (left <= Duration.zero)
                 return failure!void("the bus did not answer in time");
             auto p = pollfd(fd_, POLLIN, 0);
-            const r = poll(&p, 1, cast(int) left.total!"msecs" + 1);
+            const r = poll(&p, 1, pollMillis(left));
             if (r > 0)
                 return ok!DBusError();
             if (r < 0 && errno != EINTR)
@@ -683,10 +760,17 @@ struct Connection
             if (left <= Duration.zero)
                 return failure!void("the bus did not take the message in time");
             auto p = pollfd(fd_, POLLOUT, 0);
-            poll(&p, 1, cast(int) left.total!"msecs" + 1);
+            poll(&p, 1, pollMillis(left));
         }
         return ok!DBusError();
     }
+}
+
+// `left` as `poll` takes it: whole milliseconds, rounded up, at most `int.max`.
+private int pollMillis(Duration left) @safe pure nothrow @nogc
+{
+    const ms = left.total!"msecs" + 1;
+    return ms > int.max ? int.max : ms < 0 ? 0 : cast(int) ms;
 }
 
 private auto move(T)(ref T value) @trusted
@@ -819,6 +903,78 @@ version (unittest)
     size_t seen;
     assert(c.service((ref Parsed p) nothrow { members[seen++] = p.header.member.idup; }));
     assert(seen == 1 && members[0] == "SettingChanged");
+}
+
+/// `waitFor` takes the message it wants, kept or arriving, and keeps the
+/// rest for `service` in the order they came.
+@("dbus.connection.waitFor")
+@system unittest
+{
+    auto bus = FakeBus.make();
+    scope (exit)
+        bus.close();
+    welcome(bus);
+    bus.signal("Kept"); // before Hello's reply: kept
+    bus.signal("Wanted");
+    bus.reply(MessageType.methodReturn, 1, "s", (ref Writer w) { w.str(":1.8"); });
+    Connection c;
+    assert(!Connection.adopt(c, bus.client).hasError);
+
+    auto first = c.waitFor((ref Parsed p) nothrow => p.header.member == "Wanted", 100.msecs);
+    assert(!first.hasError && first.value.parse().header.member == "Wanted", "a kept one");
+    bus.signal("Passed");
+    bus.signal("Later");
+    auto second = c.waitFor((ref Parsed p) nothrow => p.header.member == "Later", 100.msecs);
+    assert(!second.hasError && second.value.parse().header.member == "Later", "an arriving one");
+    auto none = c.waitFor((ref Parsed p) nothrow => p.header.member == "Never", 20.msecs);
+    assert(none.hasError && none.error.what == "the bus did not answer in time");
+
+    const(char)[][4] members;
+    size_t seen;
+    assert(c.service((ref Parsed p) nothrow { members[seen++] = p.header.member.idup; }));
+    assert(seen == 2 && members[0] == "Kept" && members[1] == "Passed");
+}
+
+/// A peer that is no bus is said no `Hello`; its connection has no unique
+/// name, and the kernel names the process at its other end.
+@("dbus.connection.peer")
+@system unittest
+{
+    import core.sys.posix.unistd : getpid;
+
+    auto bus = FakeBus.make();
+    scope (exit)
+        bus.close();
+    welcome(bus);
+    Connection c;
+    assert(!Connection.adopt(c, bus.client, 100.msecs, peer: true).hasError);
+    assert(c.uniqueName.length == 0);
+    const heard = cast(const(char)[]) bus.heard();
+    assert(heard.length >= 7 && heard[$ - 7 .. $] == "BEGIN\r\n", "nothing after BEGIN");
+    assert(c.peerPid == getpid(), "a socket pair's other end is this process");
+}
+
+/// A wait ends at its deadline however many unwanted messages keep coming,
+/// and keeps no more of them than it can bound.
+@("dbus.connection.waitForBounds")
+@system unittest
+{
+    auto bus = FakeBus.make();
+    scope (exit)
+        bus.close();
+    welcome(bus);
+    bus.reply(MessageType.methodReturn, 1, "s", (ref Writer w) { w.str(":1.8"); });
+    Connection c;
+    assert(!Connection.adopt(c, bus.client).hasError);
+    foreach (i; 0 .. 200)
+        bus.signal("Other");
+    // Messages waiting already: the deadline, passed, ends the wait after one.
+    auto none = c.waitFor((ref Parsed p) nothrow => p.header.member == "Never", Duration.zero);
+    assert(none.hasError && none.error.what == "the bus did not answer in time");
+    // Past what it may keep, the wait fails and the connection closes.
+    c.holdLimit_ = 256;
+    auto full = c.waitFor((ref Parsed p) nothrow => p.header.member == "Never", 1000.msecs);
+    assert(full.hasError && full.error.what == "more arrived than the wait keeps" && !c.isOpen);
 }
 
 @("dbus.connection.anErrorReplyAndATimeout")
