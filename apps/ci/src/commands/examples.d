@@ -20,6 +20,8 @@ It looks for D code blocks starting with:
 +/
 ---
 
+or with a `/+ dub.json: … +/` recipe in place of the SDL one.
+
 When an `ansi`-labelled fenced block immediately follows a runnable code
 block, it is treated as the expected output for that example:
 ---
@@ -406,9 +408,9 @@ private bool isAnsiFence(string fenceType)
     return fenceType == "ansi" || fenceType.startsWith("ansi [") || fenceType == "[Output:ansi]";
 }
 
-/// Extracts dub single-file examples from markdown content,
-/// including any adjacent expected-output blocks.
-@safe pure
+/// Extracts dub single-file examples from markdown content, an SDL or a JSON
+/// recipe each, including any adjacent expected-output blocks.
+@safe
 Example[] extractExamples(string content)
 {
     // Expected output uses the ```ansi fence (ANSI escapes preserved, rendered
@@ -1139,7 +1141,7 @@ private bool precededBySkipDirective(const(char[])[] lines, size_t codeStart)
 }
 
 /// Checks if code lines represent a dub single-file program: a `dub`
-/// shebang, an embedded SDL recipe (the shared locator), and a `main`.
+/// shebang, an embedded SDL or JSON recipe (the shared locator), and a `main`.
 @safe pure
 private bool isDubSingleFileBlock(const(char[])[] codeLines)
 {
@@ -1149,7 +1151,7 @@ private bool isDubSingleFileBlock(const(char[])[] codeLines)
     if (codeLines.length < 2 || !codeLines[0].strip.startsWith("#!/usr/bin/env dub"))
         return false;
     const recipe = locateEmbeddedRecipe(codeLines.join('\n'));
-    if (!recipe.found || recipe.isJson)
+    if (!recipe.found)
         return false;
 
     bool hasMain = false;
@@ -1165,14 +1167,42 @@ private bool isDubSingleFileBlock(const(char[])[] codeLines)
 }
 
 /// The example's name: its embedded recipe's `name`, or `unnamed`.
-@safe pure
+@safe
 private string extractExampleName(const(char[])[] codeLines)
 {
     import std.array : join;
-    import sparkles.build_primitives.dub_manifest : parseEmbeddedDubManifest;
+    import sparkles.build_primitives.dub_manifest : parseDubRecipeText;
 
-    const manifest = parseEmbeddedDubManifest(codeLines.join('\n'));
+    const manifest = parseDubRecipeText(codeLines.join('\n'), "example.d");
     return manifest.hasValue && manifest.value.name.length ? manifest.value.name : "unnamed";
+}
+
+/// A fence with a `/+ dub.json: +/` recipe is an example as an SDL one is
+/// (build graph PLAN E7): named by its recipe, with its output block.
+@("ci.extractExamples.jsonRecipe")
+@safe unittest
+{
+    const markdown = q"EOS
+```d
+#!/usr/bin/env dub
+/+ dub.json:
+{
+    "name": "json_demo"
+}
++/
+import std.stdio;
+void main() { writeln("hi"); }
+```
+
+```ansi
+hi
+```
+EOS";
+    const examples = extractExamples(markdown);
+    assert(examples.length == 1);
+    assert(examples[0].name == "json_demo" && examples[0].expectedOutput.strip == "hi", examples[0].expectedOutput);
+    // A fence whose shebang carries no recipe is still not one.
+    assert(extractExamples("```d\n#!/usr/bin/env dub\nvoid main() {}\n```\n").length == 0);
 }
 
 

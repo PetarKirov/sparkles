@@ -13,27 +13,26 @@
  */
 module example_manifest;
 
-import sparkles.build_primitives.dub_manifest : hostPlatformTokens, parseEmbeddedDubManifest,
-    platformsAllowHost;
+import sparkles.build_primitives.dub_manifest : hostPlatformTokens, parseDubRecipeText, platformsAllowHost;
 
 /**
- * Platform specifiers declared by an example's embedded `/+ dub.sdl: … +/`
- * manifest (the top-level `platforms "…"` directive). Returns an empty slice
+ * Platform specifiers declared by an example's embedded `/+ dub.sdl: … +/` or
+ * `/+ dub.json: … +/` manifest (the top-level `platforms "…"` directive). Returns an empty slice
  * when the example declares no platform restriction, or has no readable
  * manifest: planning it then reports the problem.
  */
-string[] exampleDeclaredPlatforms(scope const(char)[] source) @safe pure
+string[] exampleDeclaredPlatforms(scope const(char)[] source) @safe
 {
-    auto manifest = parseEmbeddedDubManifest(source);
+    auto manifest = parseDubRecipeText(source, "example.d");
     return manifest.hasValue ? manifest.value.platforms : null;
 }
 
 /// Whether a single-file example's manifest permits building on this host.
-bool exampleRunsOnHost(scope const(char)[] source) @safe pure
+bool exampleRunsOnHost(scope const(char)[] source) @safe
     => platformsAllowHost(exampleDeclaredPlatforms(source), hostPlatformTokens());
 
 @("example_manifest.declaredPlatforms.single")
-@safe pure unittest
+@safe unittest
 {
     const source = "#!/usr/bin/env dub\n"
         ~ "/+ dub.sdl:\n"
@@ -47,7 +46,7 @@ bool exampleRunsOnHost(scope const(char)[] source) @safe pure
 }
 
 @("example_manifest.declaredPlatforms.none")
-@safe pure unittest
+@safe unittest
 {
     assert(exampleDeclaredPlatforms("/+ dub.sdl:\n    name \"x\"\n+/\nvoid main() {}\n").length == 0);
     // A configuration's restriction is not the package's.
@@ -57,8 +56,15 @@ bool exampleRunsOnHost(scope const(char)[] source) @safe pure
 }
 
 @("example_manifest.declaredPlatforms.multiple")
-@safe pure unittest
+@safe unittest
 {
     assert(exampleDeclaredPlatforms("/+ dub.sdl:\n    platforms \"linux\" \"osx\"\n+/\n")
         == ["linux", "osx"]);
+}
+
+@("example_manifest.declaredPlatforms.json")
+@safe unittest
+{
+    assert(exampleDeclaredPlatforms("#!/usr/bin/env dub\n/+ dub.json:\n{\n    \"name\": \"x\",\n"
+        ~ "    \"platforms\": [\"linux\"]\n}\n+/\nvoid main() {}\n") == ["linux"]);
 }
