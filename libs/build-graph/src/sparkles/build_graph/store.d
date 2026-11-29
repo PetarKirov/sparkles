@@ -925,6 +925,9 @@ struct Store(D)
         auto entry = staging.value.walk(stage);
         if (entry.hasError)
             return failed("cannot open the staging entry");
+        // BGS5: marked before the store grows, so a crash after the rename
+        // still leaves the next run its eviction.
+        grew();
         if (entry.value.writeFileAtomic("record", record.text).hasError)
             return failed("cannot write the record");
         if (parent.renameAt(name, entry.value, "out").hasError)
@@ -989,7 +992,6 @@ struct Store(D)
                 cast(void) staging.value.renameAt(stage, trash.value, stage);
             published = winner;
         }
-        grew();
         if (parent.symlinkAt(name, linkTarget.replace("{}", key)).hasError)
             note ~= (note.length ? "; " : "") ~ "cannot link " ~ name ~ " to the result";
         return published;
@@ -1130,6 +1132,21 @@ struct Store(D)
         if (!parseRecord(source, *r) || r.resultKey != resultKey)
             return null;
         return r;
+    }
+
+    /// BGS12: the metadata of `path`, beneath `<store>`, under `identityMask`;
+    /// false with `missing` when there is none, false alone when it cannot be
+    /// read.
+    bool entryStat(string path, out Stat st, out bool missing)
+    {
+        auto s = statPath(v, path, identityMask);
+        if (s.hasError)
+        {
+            missing = s.error.kind == ErrorKind.notFound;
+            return false;
+        }
+        st = s.value;
+        return true;
     }
 
     /// BGS12: the record of the result published under `resultKey`, read
@@ -1456,8 +1473,16 @@ struct Store(D)
     {
         import std.algorithm.sorting : sort;
 
-        // Before the scan: whatever grows the store from now on marks it again.
-        cast(void) v.unlinkAt(evictionDueMarker);
+        // The mark is claimed before the scan: whatever grows the store from
+        // now on marks it again, and a crash before the scan ends leaves the
+        // claim, which the next run evicts for as for the mark.
+        const claim = evictionDueMarker ~ "." ~ holder;
+        cast(void) v.renameAt(evictionDueMarker, v, claim);
+        // A crashed evictor's claim: this scan covers it.
+        foreach (name; names(""))
+            if (name.startsWith(evictionDueMarker ~ ".") && name != claim
+                && (alive is null || !alive(name[evictionDueMarker.length + 1 .. $])))
+                cast(void) v.unlinkAt(name);
 
         EvictionReport report;
         auto all = entries().sort!((a, b) => a.recency < b.recency).release;
@@ -1560,6 +1585,7 @@ struct Store(D)
         // A leased overshoot waits for the next eviction.
         if (report.resultBytes > resultsBound || report.recordBytes > recordsBound)
             grew();
+        cast(void) v.unlinkAt(claim);
         return report;
     }
 
@@ -1835,11 +1861,19 @@ struct Store(D)
         {
             if (h == holder || !alive(h))
                 continue;
+            // A regular file, read whole; only one gone ended meanwhile, and
+            // anything else that cannot be read is held.
+            auto st = holders.value.statAt(h);
+            if (st.hasError && st.error.kind == ErrorKind.notFound)
+                continue;
+            if (st.hasError || st.value.kind != EntryKind.regular)
+                return true;
             ubyte[] bytes;
             if (!readBytes(holders.value, h, bytes))
             {
-                if (statPath(holders.value, h).hasError)
-                    continue; // it ended meanwhile
+                auto again = holders.value.statAt(h);
+                if (again.hasError && again.error.kind == ErrorKind.notFound)
+                    continue;
                 return true;
             }
             size_t first;
@@ -1868,7 +1902,9 @@ struct Store(D)
     */
     private long[string] journalRecency()
     {
-        long[string] at = foldedRecency();
+        // The journals first, then the log: a fold writes the log before it
+        // removes the journals, so each time is seen in one or the other.
+        long[string] at;
         foreach (dir; ["holders", "ended"])
         {
             auto d = v.walk(dir);
@@ -1890,6 +1926,14 @@ struct Store(D)
                         at[k] = st.value.mtimeNs;
             }
         }
+        foreach (k, t; foldedRecency())
+            if (auto have = k in at)
+            {
+                if (t > *have)
+                    *have = t;
+            }
+            else
+                at[k] = t;
         return at;
     }
 
@@ -1947,11 +1991,17 @@ struct Store(D)
                 else
                     at[k] = st.value.mtimeNs;
         }
-        string log;
+        // A result leaves the log only once it is known gone.
         auto results = v.walk("results");
+        if (results.hasError)
+            return;
+        string log;
         foreach (k, t; at)
-            if (!results.hasError && !results.value.statAt(k).hasError)
+        {
+            auto st = results.value.statAt(k);
+            if (!st.hasError || st.error.kind != ErrorKind.notFound)
                 log ~= text(t, " ", k, "\n");
+        }
         if (v.writeFileAtomic(recencyLog, log).hasError)
             return;
         foreach (name; folded)
@@ -3002,6 +3052,78 @@ private bool word(scope const(char)[] line, string keyword, out string rest) @sa
     assert(report.evicted == ["a-key"] && !due(), "once the lease ended it went");
     report = store.evict(1UL << 30, 1UL << 30, &everyone);
     assert(!due(), "an eviction within the bounds leaves none");
+}
+
+/// BGS5: a fold keeps each result's time as its journals gave it, not the
+/// fold's: a result leased long ago stays older than one leased since.
+@("build_graph.store.foldJournals.keepsTheirTimes")
+@system unittest
+{
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
+    import std.datetime.systime : Clock, SysTime;
+    import std.file : dirEntries, setTimes, SpanMode, timeLastModified;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+
+    auto vfs = new BlockingVfs;
+    const tmpPath = environment.get("TMPDIR", "/tmp");
+    auto tmp = openRoot!(Rights.all)(vfs, tmpPath, ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    assert(!tmp.hasError);
+    const name = text("sparkles-store-fold-", thisProcessID);
+    cast(void) tmp.value.removeTree(name);
+    auto top = tmp.value.walkAll(name);
+    scope (exit)
+        cast(void) tmp.value.removeTree(name);
+    auto build = top.value.walkAll("build");
+    alias S = Store!(typeof(build.value));
+    S store;
+    assert(S.open(build.value, "1-1", store));
+    auto out_ = top.value.walkAll("runs/r/out");
+    foreach (t; ["a", "b"])
+    {
+        auto dir = out_.value.walkAll(t);
+        char[4] bytes = t[0];
+        assert(!dir.value.writeFileAtomic("f", bytes[]).hasError);
+        ResultRecord r;
+        r.task = t;
+        r.resultKey = t ~ "-key";
+        r.outputs = [OutputRecord("f", 4, false, blake3(cast(const(ubyte)[]) bytes[]))];
+        assert(store.publish(out_.value, t, r, "../../../build/" ~ layoutDir ~ "/results/{}/out") !is null);
+    }
+    // Both leased an hour ago, then `b` alone a minute ago.
+    store.releaseLeases();
+    const ended = buildPath(tmpPath, name, "build", layoutDir, "ended");
+    const hourAgo = SysTime(Clock.currStdTime - 36_000_000_000L);
+    // As the file system keeps it: a coarse one (whole seconds) truncates.
+    long hourAgoNs;
+    foreach (e; dirEntries(ended, SpanMode.shallow))
+    {
+        setTimes(e.name, hourAgo, hourAgo);
+        hourAgoNs = (timeLastModified(e.name).stdTime - 621_355_968_000_000_000L) * 100;
+    }
+    store.lease("b-key");
+    store.releaseLeases();
+    const minuteAgo = SysTime(Clock.currStdTime - 600_000_000L);
+    foreach (e; dirEntries(ended, SpanMode.shallow))
+        if (e.timeLastModified > hourAgo)
+            setTimes(e.name, minuteAgo, minuteAgo);
+    // Published before either lease, so the leases date them.
+    const twoHoursAgo = SysTime(Clock.currStdTime - 72_000_000_000L);
+    foreach (t; ["a-key", "b-key"])
+        setTimes(buildPath(tmpPath, name, "build", layoutDir, "results", t), twoHoursAgo, twoHoursAgo);
+    bool everyone(string) => true;
+    cast(void) store.collectGarbage(&everyone);
+    assert(dirEntries(ended, SpanMode.shallow).empty, "folded");
+    long[string] at;
+    foreach (e; store.entries)
+        at[e.key] = e.recency;
+    assert(at["a-key"] == hourAgoNs, text(at, " ", hourAgoNs));
+    assert(at["a-key"] < at["b-key"] && at["b-key"] < Clock.currStdTime * 100 - 621_355_968_000_000_000L * 100 - 1,
+        "the fold's own time dates neither");
 }
 
 /// BGS4, BGS6: verification leases each result it rehashes, so another
