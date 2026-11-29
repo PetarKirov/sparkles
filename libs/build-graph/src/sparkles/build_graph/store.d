@@ -300,7 +300,7 @@ bool parseRecord(scope const(char)[] source, out ResultRecord r) @safe pure
         }
         else if (word(line, "toolchain", rest))
             r.toolchain = rest;
-        else if (word(line, "declared", rest) || line == "declared ")
+        else if (word(line, "declared", rest))
         {
             declaredSeen = true;
             r.declaredKey = rest;
@@ -864,6 +864,7 @@ struct Store(D)
         if (!readBytes(v, entryPath ~ "/record", recordBytes, held, identityMask))
         {
             unsettled = true;
+            brokenSeen = true;
             return null;
         }
         auto r = new ResultRecord;
@@ -888,6 +889,7 @@ struct Store(D)
         ResultRecord* unreadable()
         {
             unsettled = true;
+            brokenSeen = true;
             return null;
         }
         auto out_ = v.walk(entryPath ~ "/out");
@@ -1047,14 +1049,20 @@ struct Store(D)
             // BGS3: the first rename won; adopt its entry, if it is whole. A
             // corrupt one goes to `discarded`; the note stays this one's.
             const kept = note;
-            const discardedBefore = discarded.length;
+            lastDiscardMoved = false;
             const(ResultRecord)* winner = find(key);
             note = kept;
             // A corrupt entry the lookup moved aside (BGS6) leaves the key to
-            // this one: published by a second rename.
-            if (winner is null && discarded.length > discardedBefore && !replaceWaits && !markedByOthers(key)
-                && !results.hasError && !staging.value.renameAt(stage, results.value, key).hasError)
-                winner = &record;
+            // this one: published by a second rename, or, when another
+            // publication took it first, adopted.
+            if (winner is null && lastDiscardMoved && !replaceWaits && !markedByOthers(key) && !results.hasError)
+            {
+                if (!staging.value.renameAt(stage, results.value, key).hasError)
+                    winner = &record;
+                else
+                    winner = find(key);
+                note = kept;
+            }
             if (winner is null)
             {
                 // Put the outputs back: they serve this run (BGS2). No
@@ -1796,6 +1804,10 @@ struct Store(D)
     enum markPrefix = ".moving-";
 
     private string marking; // the key this process marks, if any
+    private bool lastDiscardMoved; // the last `discard` moved its entry to `trash/`
+    /// Whether a lookup since this was cleared met an entry that is corrupt, or
+    /// that it could not read (BGS6), as against a mark or a lease.
+    bool brokenSeen;
 
     /*
     BGS5 steps 1 to 5, which removal and replacement share (BGS7): moves
@@ -2157,6 +2169,7 @@ struct Store(D)
     private ResultRecord* discard(string key, string why, const ulong[2] seen)
     {
         unsettled = true;
+        brokenSeen = true;
         note = "corrupt result " ~ key ~ ": " ~ why;
         discarded ~= note;
         unpruned();
@@ -2179,13 +2192,14 @@ struct Store(D)
         const name = text(key, "-", holder, "-", staged++);
         if (results.value.renameAt(key, trash.value, name).hasError)
             return null;
+        lastDiscardMoved = true;
         // The entry moved must be the one examined: another process's repair
         // of the same key may have moved that first, and a publication taken
         // its place between the check and the rename. One moved by mistake
         // goes back, unless the key is taken again.
         auto st = statPath(trash.value, name, identityMask);
         if (!st.hasError && (st.value.device != seen[0] || st.value.inode != seen[1]))
-            cast(void) trash.value.renameAt(name, results.value, key);
+            lastDiscardMoved = trash.value.renameAt(name, results.value, key).hasError;
         return null;
     }
 
