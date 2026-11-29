@@ -39,6 +39,7 @@ struct PackageInvocation
     string[] arguments;   /// with `run`, the program's arguments
     uint jobs;            /// the weighted capacity; 0 for the host's processors
     TestOutput output;    /// how the build reports
+    bool tempBuild;       /// as dub's `--temp-build`: the artifact stays in the run directory
 }
 
 /**
@@ -314,7 +315,7 @@ RunExpected!void runPackageCommand(in PackageInvocation inv)
         }
         built = RunLayout(root, o.into).outOf(taskId(artifact.task.split(":")).value) ~ "/" ~ artifact.file;
     }
-    auto placed = materializedPath(request, artifact.targetPath, artifact.file);
+    auto placed = inv.tempBuild ? null : materializedPath(request, artifact.targetPath, artifact.file);
     if (placed.length)
         if (const why = place(built, placed))
         {

@@ -540,13 +540,22 @@ struct TestCommand
                 ~ "--dependencies, --dependents or a glob", 2);
         // The leg runs the ordinary tests; a runner option that asks for
         // another mode would be silently ignored (CIC26).
-        foreach (a; cmd.runnerArguments)
+        for (size_t ai = 0; ai < cmd.runnerArguments.length; ++ai)
+        {
+            const a = cmd.runnerArguments[ai];
+            // A filter's value is a pattern, not a mode.
+            if (a == "-i" || a == "--include" || a == "-e" || a == "--exclude")
+            {
+                ++ai;
+                continue;
+            }
             foreach (mode; ["--bench", "-l", "--list", "--ctfe-trace", "--list-metrics", "--list-datasets", "-h",
                     "--help", "--better-c", "--wasm", "--wasm-bare", "--only-slow", "-t", "--threads"])
                 if (a == mode || a.startsWith(mode ~ "="))
                     return failRun("ci test runs the ordinary tests through the runner core, whose legs choose "
                         ~ "their own threads and skip the slow tests: it does not take " ~ mode ~ " (use --legs, "
                         ~ "--slow or --special-modes, or run the test binary itself)", 2);
+        }
         if (compiler.length)
         {
             const dc = graphCompiler(compiler);
@@ -794,6 +803,10 @@ struct PackageOptions
         description: "Build with the toolchain table's ldc2 or dmd, as $DC chooses (default: $DC, else ldc2)."))
     string compiler;
 
+    @(Option(`temp-build`,
+        description: "As dub --temp-build: leave the artifact in the run directory, not where dub build puts it."))
+    bool tempBuild;
+
     @(Option(`jobs`, description: "The weighted capacity running tasks may claim at once."))
     string jobs;
 
@@ -858,7 +871,8 @@ private RunExpected!void runPackage(const string[] operands, const PackageOption
         return failRun("--jobs takes a positive capacity", 2);
     return runPackageCommand(PackageInvocation(operand: named.length ? named[0] : null,
         configuration: options.configuration, buildType: options.buildType, compiler: options.compiler, run: run,
-        arguments: arguments.dup, jobs: options.jobs.length ? parseCapacity(options.jobs) : 0, output: options.output));
+        arguments: arguments.dup, jobs: options.jobs.length ? parseCapacity(options.jobs) : 0, output: options.output,
+        tempBuild: options.tempBuild));
 }
 
 // === ci placements ===
