@@ -50,7 +50,7 @@ Gate: pure tests pass (`dub test :ci` or direct compile with `-unittest`); no ha
 - Optional live aggregate / slow-job table updated via `drawTableLines` + `LiveRegion.update` (following `table-leaderboard.d`).
 - Final human output uses `drawHeader` + `drawTable` (with named `TableProps` arguments).
 - Non-tty degradation is clean (no control sequences) — verified by piping to `cat`.
-- `--no-live` forces plain output.
+- `--json` draws no live progress; a pipe gets the plain reporter's lines.
 
 Gate:
 
