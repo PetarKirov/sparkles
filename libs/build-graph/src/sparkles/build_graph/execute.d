@@ -903,6 +903,9 @@ struct ActionDriver
     /// BGS10).
     void finish()
     {
+        // BGS6: no sampled rehash outlives the run.
+        foreach (s; sampling)
+            s.thread.join();
         if (stored)
         {
             keepFastRecord();
@@ -957,7 +960,7 @@ struct ActionDriver
         {
             stats.fastPath = "served";
             stats.fastPathDetail = text(served.length, " results, ", factsChecked, " facts checked in ",
-                (MonoTime.currTime - began).total!"usecs" / 1000.0, " ms");
+                (MonoTime.currTime - began).total!"usecs" / 1000.0, " ms: ", stats.fastPathDetail);
             return;
         }
         stats.fastPath = "fell back: " ~ why;
@@ -988,12 +991,24 @@ struct ActionDriver
         import sparkles.build_graph.fast_path : parseFastRecord;
         import sparkles.build_graph.store : layoutDir;
 
+        auto mark = MonoTime.currTime;
+        string spent;
+        void lap(string what)
+        {
+            const now = MonoTime.currTime;
+            spent ~= text(spent.length ? ", " : "", what, " ", (now - mark).total!"usecs" / 1000.0, " ms");
+            mark = now;
+        }
+        scope (exit)
+            stats.fastPathDetail = spent;
         const source = store.fastRecord(layout.fastPath);
         if (source is null)
             return "no record is kept for this plan";
+        lap("read");
         FastRecord r;
         if (!parseFastRecord(source, r))
             return "the record does not parse";
+        lap("parsed");
         if (r.key != layout.fastPath || r.toolchain != layout.toolchain || r.root != layout.root
             || r.cache != layout.cache || r.secret != secretDigest())
             return "the record is another run's";
@@ -1002,156 +1017,195 @@ struct ActionDriver
                 return "the record serves other actions";
         // BGS4: every result leased, then no other process's mark on it,
         // before any of it is read.
+        string[] keys;
         foreach (ref h; r.hits)
-            if (!store.hold(h.result))
-                return "result " ~ h.result ~ " is marked, or cannot be leased";
-        // Links refused on every path a fact names: one that crosses a link
-        // falls back, whatever it leads to.
-        enum noLinks = ResolvePolicy(SymlinkPolicy.none, DotDotPolicy.reject, crossMounts: true);
-        auto tree = openRoot!(Rights.readOnly)(vfs, layout.root, ambientAuthority(), noLinks);
-        auto top = openRoot!(Rights.readOnly)(vfs, "/", ambientAuthority(), noLinks);
-        auto held = openRoot!(Rights.readOnly)(vfs, layout.cache ~ "/build/" ~ layoutDir, ambientAuthority(), noLinks);
-        if (tree.hasError || top.hasError || held.hasError)
-            return "a root cannot be opened";
-        foreach (ref f; r.facts)
-        {
-            ++checked;
-            if (const why = factFails(f, tree.value, top.value, held.value))
-                return why;
-        }
-        // BGS6: the sample of hits a lookup would rehash.
-        const sample = store.hashSample;
-        scope (exit)
-            store.hashSample = sample;
+            keys ~= h.result;
+        if (const k = store.holdAll(keys))
+            return "result " ~ k ~ " is marked, or cannot be leased";
+        lap("leased");
+        // The facts, checked on threads of their own while this one draws
+        // and rehashes BGS6's sample; each thread takes a run of facts, which
+        // are sorted by directory, so each opens a directory once.
+        // BGS6: the sample of hits a lookup would rehash, drawn now and each
+        // rehashed on a thread of its own while the run goes on; a sampled
+        // action waits for its own when it is reached (`awaitSample`).
         foreach (ref h; r.hits)
-        {
-            store.hashSample = sample;
-            if (!store.sampledHit())
-                continue;
-            store.hashSample = 1;
-            if (store.find(h.result) is null)
-            {
-                fastNotices ~= store.discarded;
-                store.discarded = null;
-                store.unsettled = false;
-                return "result " ~ h.result ~ " does not match its record";
-            }
-        }
+            if (store.sampledHit())
+                sampling[h.task] = new SampledHit(h.result, layout.cache ~ "/build/" ~ layoutDir);
+        if (const why = checkFacts(r.facts, checked, null, &lap))
+            return why;
         foreach (ref h; r.hits)
         {
             served[h.task] = h;
             // What a consumer's key holds, should one be looked up after all.
             outputsDigestOf[h.task] = h.outputsDigest;
         }
+        linkServed(r.hits);
+        lap("linked");
         return null;
     }
 
-    // Why the fact `f` no longer holds, or null.
-    private string factFails(R)(ref const Fact f, ref R tree, ref R top, ref R held)
-    {
-        import sparkles.base.hash.blake3 : blake3;
-        import sparkles.base.vfs.types : EntryKind;
+    private bool[string] linkedEarly; // BGS12: the served actions whose links `linkServed` made
 
-        string changed() => f.path ~ " changed";
-        // Under the root of plain links, as the run read it.
-        string pathIn() => f.root == FactRoot.system ? f.path[1 .. $] : f.path;
-        auto identity(ref R root, string path)
+    /*
+    BGS12: links each served action's output directory to its recorded
+    result now, on threads of their own, so reaching one has nothing left
+    to do; a sampled one is linked once its rehash ends (BGS6), and one whose
+    link fails here is linked when it is reached, as `adopt` links a hit.
+    */
+    private void linkServed(const FastHit[] hits)
+    {
+        import core.thread : Thread;
+        import std.algorithm.sorting : sort;
+        import std.parallelism : totalCPUs;
+
+        static struct Job
         {
-            alias S = typeof(statPath(root, path, identityMask));
-            if (!path.length)
-            {
-                auto st = root.stat(identityMask);
-                return st.hasError ? S(st.error) : S(st.value);
-            }
-            return statPath(root, path, identityMask);
+            string task, parent, name, target;
+            bool made;
         }
-        string[] listNames(D)(ref D d, out bool listed)
+        Job[] jobs;
+        foreach (ref h; hits)
         {
-            string[] names;
-            auto listing = d.list();
-            if (listing.hasError)
-                return null;
-            while (true)
-            {
-                auto more = listing.value.next();
-                if (more.hasError)
-                    return null;
-                if (!more.value)
-                    break;
-                names ~= listing.value.front.name.idup;
-            }
-            listed = true;
-            return names;
+            if (h.task in sampling)
+                continue;
+            auto a = h.task in planned;
+            if (a is null)
+                continue;
+            const name = layout.outOf((**a).id);
+            jobs ~= Job(h.task, layout.runDirectory[layout.cache.length + 1 .. $] ~ "/" ~ relativeToRun(parentOf(name)),
+                baseNameOf(name), linkTo(name).replace("{}", h.result));
         }
-        // The worktree path a `file`, `hash` or `unread` fact resolved to.
-        bool resolvesAsBefore()
+        if (!jobs.length)
+            return;
+        // By directory, so a thread opens each once.
+        jobs.sort!((ref a, ref b) => a.parent < b.parent || a.parent == b.parent && a.name < b.name);
+        enum perThread = 64;
+        const most = totalCPUs < 8 ? totalCPUs : 8;
+        const want = jobs.length / perThread;
+        const threads = want < 1 ? 1 : want > most ? most : want;
+        static Thread worker(Job[] part, string cache)
         {
-            if (f.root != FactRoot.worktree || f.target == f.path)
-                return true;
-            const r = resolvedPath(worktree, f.path);
-            return (r.length ? r : f.path) == f.target;
+            return new Thread({
+                import core.lifetime : move;
+                import sparkles.base.vfs.handles : ambientAuthority, Dir, openRoot;
+                import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, Rights, SymlinkPolicy;
+                import sparkles.event_horizon.sys : BlockingVfs;
+
+                auto vfs = new BlockingVfs;
+                auto top = openRoot!(Rights.all)(vfs, cache, ambientAuthority(),
+                    ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+                if (top.hasError)
+                    return;
+                Dir!(BlockingVfs, Rights.all) dir;
+                string at;
+                bool open;
+                foreach (ref j; part)
+                {
+                    if (!open || at != j.parent)
+                    {
+                        auto made = top.value.walkAll(j.parent);
+                        open = !made.hasError;
+                        if (!open)
+                            continue;
+                        dir = move(made.value);
+                        at = j.parent;
+                    }
+                    j.made = !dir.symlinkAt(j.name, j.target).hasError;
+                }
+            });
         }
-        final switch (f.kind)
+        Thread[] running;
+        foreach (t; 0 .. threads)
+            running ~= worker(jobs[jobs.length * t / threads .. jobs.length * (t + 1) / threads], layout.cache).start();
+        foreach (th; running)
+            th.join();
+        foreach (ref j; jobs)
+            if (j.made)
+                linkedEarly[j.task] = true;
+    }
+
+    private SampledHit[string] sampling; // BGS6's sample of the hits a record serves, by task
+
+    // Whether the sampled hit `task`, if it is one, matches its record, once
+    // its rehash ends; true for a hit not sampled.
+    private bool awaitSample(string task)
+    {
+        auto s = task in sampling;
+        if (s is null)
+            return true;
+        (*s).thread.join();
+        return (*s).matches;
+    }
+
+    /*
+    BGS12: why one of `facts` no longer holds, or why `alongside` (run on
+    this thread meanwhile) says no; null when all hold. The facts are split
+    into runs, each checked on a thread of its own through roots of its own,
+    the first that fails stopping the rest. `checked` counts what was read.
+    */
+    private string checkFacts(const Fact[] facts, out size_t checked, scope string delegate() alongside,
+        scope void delegate(string) lap = null)
+    {
+        import core.atomic : atomicLoad, atomicStore;
+        import core.thread : Thread;
+        import std.parallelism : totalCPUs;
+        import sparkles.build_graph.store : layoutDir;
+
+        enum perThread = 512;
+        const most = totalCPUs < 8 ? totalCPUs : 8;
+        const want = facts.length / perThread;
+        const threads = want < 1 ? 1 : want > most ? most : want;
+        auto why = new string[threads];
+        auto counted = new size_t[threads];
+        shared bool stop;
+        const storeDir = layout.cache ~ "/build/" ~ layoutDir;
+        const root = layout.root;
+        // A function of its own, so each thread's delegate holds its own run.
+        static Thread worker(const Fact[] part, string root, string storeDir, string* why, size_t* counted,
+            shared(bool)* stop)
         {
-        case FactKind.file:
-            if (!resolvesAsBefore())
-                return changed();
-            auto st = identity(tree, f.target);
-            return !st.hasError && st.value.kind == EntryKind.regular && f.sameIdentity(st.value, true) ? null
-                : changed();
-        case FactKind.hash:
-        case FactKind.unread:
-            if (!resolvesAsBefore())
-                return changed();
-            ubyte[] bytes;
-            const read = f.root == FactRoot.system ? readBytes(system, f.path[1 .. $], bytes)
-                : readBytes(worktree, f.target, bytes);
-            if (f.kind == FactKind.unread)
-                return read ? f.path ~ " can be read" : null;
-            return read && blake3(bytes) == f.digest ? null : changed();
-        case FactKind.present:
-            return presentAt(f.path) == f.exists ? null : f.path ~ (f.exists ? " is gone" : " appeared");
-        case FactKind.dir:
-        case FactKind.store:
-            auto st = f.root == FactRoot.system ? identity(top, pathIn) : f.root == FactRoot.store ? identity(held, pathIn)
-                : identity(tree, pathIn);
-            if (st.hasError)
-                return f.path ~ " is gone";
-            if (f.kind == FactKind.dir)
-                return st.value.kind == EntryKind.directory && f.sameIdentity(st.value, false) ? null : changed();
-            return st.value.kind == f.entry && f.sameIdentity(st.value, true) ? null : changed();
-        case FactKind.storeGone:
-            return statPath(held, f.path).hasError ? null : f.path ~ " appeared";
-        case FactKind.names:
-            bool listed;
-            string[] names;
-            if (!pathIn.length)
-                names = f.root == FactRoot.system ? listNames(top, listed) : listNames(tree, listed);
-            else
-            {
-                auto d = f.root == FactRoot.system ? top.walk(pathIn) : tree.walk(pathIn);
-                if (!d.hasError)
-                    names = listNames(d.value, listed);
-            }
-            return listed && namesDigest(names) == f.digest ? null : changed();
-        case FactKind.tree:
-        case FactKind.treeNames:
-        case FactKind.treeGone:
-            // As the walk opened it: through the worktree's own root.
-            auto d = worktree.walk(f.path);
-            if (f.kind == FactKind.treeGone)
-                return d.hasError ? null : f.path ~ " appeared";
-            if (d.hasError)
-                return f.path ~ " is gone";
-            if (f.kind == FactKind.tree)
-            {
-                auto st = d.value.stat(identityMask);
-                return !st.hasError && f.sameIdentity(st.value, false) ? null : changed();
-            }
-            bool listed;
-            const names = listNames(d.value, listed);
-            return listed && namesDigest(names) == f.digest ? null : changed();
+            return new Thread({
+                FactChecker c;
+                if (const e = c.open(root, storeDir))
+                {
+                    *why = e;
+                    atomicStore(*stop, true);
+                    return;
+                }
+                foreach (ref f; part)
+                {
+                    if (atomicLoad(*stop))
+                        return;
+                    ++*counted;
+                    if (const w = c.fails(f))
+                    {
+                        *why = w;
+                        atomicStore(*stop, true);
+                        return;
+                    }
+                }
+            });
         }
+        Thread[] running;
+        foreach (t; 0 .. threads)
+            running ~= worker(facts[facts.length * t / threads .. facts.length * (t + 1) / threads], root, storeDir,
+                &why[t], &counted[t], &stop).start();
+        string beside = alongside is null ? null : alongside();
+        if (lap !is null)
+            lap(text("sampled (", threads, " threads)"));
+        if (beside.length)
+            atomicStore(stop, true);
+        foreach (th; running)
+            th.join();
+        if (lap !is null)
+            lap("facts");
+        foreach (n; counted)
+            checked += n;
+        foreach (w; why)
+            if (w.length)
+                return w;
+        return beside;
     }
 
     // BGS12: keeps the record of a run that reused every keyed action this
@@ -1189,6 +1243,21 @@ struct ActionDriver
                 fact(f);
             }
         });
+        // By root and directory, so a check opens each directory once.
+        {
+            import std.algorithm.sorting : sort;
+
+            static string dirOf(ref const Fact f) @safe pure nothrow @nogc
+            {
+                const p = f.kind == FactKind.file ? f.target : f.path;
+                size_t slash = p.length;
+                while (slash > 0 && p[slash - 1] != '/')
+                    --slash;
+                return slash ? p[0 .. slash - 1] : "";
+            }
+            facts.sort!((ref a, ref b) => a.root < b.root || a.root == b.root && (dirOf(a) < dirOf(b)
+                || dirOf(a) == dirOf(b) && a.path < b.path));
+        }
         FastRecord r;
         r.key = layout.fastPath;
         r.toolchain = layout.toolchain;
@@ -1238,20 +1307,41 @@ struct ActionDriver
             fastBroken = true;
             stats.fastPath = "served, until " ~ id.text ~ ", which the record does not name";
         }
+        bool rehashHit; // BGS6: this lookup rehashes its hit, whatever the sample
         if (!fastBroken)
             if (auto h = id.text in served)
             {
                 stats.declaredKeys[id.text] = h.declared;
-                if (linkResult(id, h.result))
+                // BGS6: a sampled hit that does not match its record is
+                // looked up, and the lookup's rehash moves it to `trash/`.
+                if (!awaitSample(id.text))
+                {
+                    fastBroken = true;
+                    rehashHit = true;
+                    stats.fastPath = "served, until " ~ id.text ~ ", whose sampled result does not match its record";
+                }
+                else if (id.text in linkedEarly || linkResult(id, h.result))
                 {
                     ctx.reused();
                     stats.count(kind, true);
                     stats.resultKeys[id.text] = h.result;
                     return TaskOutcome(Succeeded());
                 }
-                fastBroken = true;
-                stats.fastPath = "served, until " ~ id.text ~ " could not be linked";
+                else
+                {
+                    fastBroken = true;
+                    stats.fastPath = "served, until " ~ id.text ~ " could not be linked";
+                }
             }
+        // A link made early for an action now looked up goes first: the lookup
+        // decides where its output directory leads.
+        if (fastBroken && id.text in linkedEarly)
+        {
+            linkedEarly.remove(id.text);
+            auto parent = run_.walk(relativeToRun(parentOf(layout.outOf(id))));
+            if (!parent.hasError)
+                cast(void) parent.value.unlinkAt(baseNameOf(layout.outOf(id)));
+        }
         string declared, preimage;
         if (stored && a !is null && reusable(**a))
             if (declaredPreimage(**a, preimage))
@@ -1271,7 +1361,11 @@ struct ActionDriver
         bool keyedConservatively; // the hit, a failure under its BGK6 key
         const(ResultRecord)* lookupReporting()
         {
+            const sample = store.hashSample;
+            if (rehashHit)
+                store.hashSample = 1;
             auto r = lookup(**a, declared, keyedConservatively);
+            store.hashSample = sample;
             // Taken before any notice: delivering one can park this fiber
             // while another task looks up.
             const discarded = store.discarded;
@@ -2945,6 +3039,21 @@ struct ActionDriver
         {
             if (mutable(path))
                 spoil("a lookup asks for " ~ path ~ ", which the run writes");
+            else if (path.startsWith("/nix/store/"))
+            {
+                // A store path's contents never change: what lies in it is
+                // settled by whether it is there.
+                size_t end = "/nix/store/".length;
+                while (end < path.length && path[end] != '/')
+                    ++end;
+                const storePath = path[0 .. end];
+                auto f = Fact(FactKind.present, FactRoot.system, storePath);
+                if (f.key !in factSeen)
+                {
+                    f.exists = presentAt(storePath);
+                    fact(f);
+                }
+            }
             else
                 fact(Fact(FactKind.present, path.startsWith("/") ? FactRoot.system : FactRoot.worktree, path,
                     exists: found));
@@ -3165,6 +3274,253 @@ struct ActionDriver
             return readFrom(worktree, path);
         auto dir = worktree.walk(path[0 .. slash - 1]);
         return !dir.hasError && readFrom(dir.value, path[slash .. $]);
+    }
+}
+
+/*
+BGS6, BGS12: a sampled hit's rehash on a thread of its own: its record
+read, and every output it records read and compared with its digest,
+through a root of the store's layout that refuses every link.
+*/
+private final class SampledHit
+{
+    import core.thread : Thread;
+
+    Thread thread;
+    bool matches; // read once `thread` is joined
+
+    this(string key, string storeDir)
+    {
+        thread = new Thread({ matches = rehashes(key, storeDir); });
+        thread.start();
+    }
+
+    private static bool rehashes(string key, string storeDir)
+    {
+        import sparkles.base.hash.blake3 : blake3;
+        import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+        import sparkles.base.vfs.types : DotDotPolicy, OpenMode, ResolvePolicy, Rights, SymlinkPolicy;
+        import sparkles.build_graph.store : parseRecord;
+        import sparkles.event_horizon.sys : BlockingVfs;
+
+        auto vfs = new BlockingVfs;
+        auto held = openRoot!(Rights.readOnly)(vfs, storeDir, ambientAuthority(),
+            ResolvePolicy(SymlinkPolicy.none, DotDotPolicy.reject));
+        string source;
+        ResultRecord r;
+        if (held.hasError || !readAll(held.value, "results/" ~ key ~ "/record", source) || !parseRecord(source, r)
+            || r.resultKey != key)
+            return false;
+        auto out_ = held.value.walk("results/" ~ key ~ "/out");
+        if (out_.hasError)
+            return false;
+        foreach (ref o; r.outputs)
+        {
+            // Mapped, not copied: a test binary is tens of megabytes.
+            size_t slash = o.path.length;
+            while (slash > 0 && o.path[slash - 1] != '/')
+                --slash;
+            auto dir = slash ? out_.value.walk(o.path[0 .. slash - 1]) : out_.value.walk("");
+            if (dir.hasError)
+                return false;
+            auto file = dir.value.openFile!(OpenMode.read)(o.path[slash .. $]);
+            if (file.hasError)
+                return false;
+            auto mapped = file.value.map();
+            if (mapped.hasError || mapped.value.bytes.length != o.size || blake3(mapped.value.bytes) != o.digest)
+                return false;
+        }
+        return true;
+    }
+}
+
+/*
+BGS12: checks a record's facts through roots of its own, so a thread can
+check its share: one root per tree that refuses every symbolic link, for
+identities, and the worktree's and the system's as a run reads them, for
+contents and existence. Facts arrive sorted by directory, and the directory
+of the last fact is kept open while the next lies in it.
+*/
+private struct FactChecker
+{
+    import core.lifetime : move;
+    import sparkles.base.vfs.handles : Dir;
+    import sparkles.base.vfs.types : EntryKind, Rights;
+    import sparkles.event_horizon.sys : BlockingVfs;
+
+    alias RO = Dir!(BlockingVfs, Rights.readOnly);
+
+    private BlockingVfs* vfs;
+    private RO tree, top, held; // links refused: the worktree, `/`, the store's layout
+    private RO worktree, system; // as the run reads them
+    // The directory of the last fact, by root (tree, top, held).
+    private string[3] parentPath;
+    private RO[3] parent;
+    private bool[3] parentOpen;
+
+    @disable this(this);
+
+    /// Opens the roots; why not, or null.
+    string open(string root, string storeDir)
+    {
+        import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+        import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
+
+        vfs = new BlockingVfs;
+        enum noLinks = ResolvePolicy(SymlinkPolicy.none, DotDotPolicy.reject, crossMounts: true);
+        enum asRead = ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject, crossMounts: true);
+        auto t = openRoot!(Rights.readOnly)(vfs, root, ambientAuthority(), noLinks);
+        auto p = openRoot!(Rights.readOnly)(vfs, "/", ambientAuthority(), noLinks);
+        auto h = openRoot!(Rights.readOnly)(vfs, storeDir, ambientAuthority(), noLinks);
+        auto w = openRoot!(Rights.readOnly)(vfs, root, ambientAuthority(), asRead);
+        auto s = openRoot!(Rights.readOnly)(vfs, "/", ambientAuthority(), asRead);
+        if (t.hasError || p.hasError || h.hasError || w.hasError || s.hasError)
+            return "a root cannot be opened";
+        tree = move(t.value);
+        top = move(p.value);
+        held = move(h.value);
+        worktree = move(w.value);
+        system = move(s.value);
+        return null;
+    }
+
+    // `path`'s metadata beneath the link-refusing root of `root`, through
+    // its directory's kept handle; false when it cannot be read.
+    private bool identity(FactRoot root, string path, out Stat st)
+    {
+        const r = root == FactRoot.system ? 1 : root == FactRoot.store ? 2 : 0;
+        ref RO base() return => r == 1 ? top : r == 2 ? held : tree;
+        if (r == 1)
+            path = path[1 .. $];
+        if (!path.length)
+        {
+            auto s = base.stat(identityMask);
+            if (s.hasError)
+                return false;
+            st = s.value;
+            return true;
+        }
+        size_t slash = path.length;
+        while (slash > 0 && path[slash - 1] != '/')
+            --slash;
+        const dir = slash ? path[0 .. slash - 1] : "";
+        const name = path[slash .. $];
+        RO* d;
+        if (!dir.length)
+            d = &base();
+        else if (parentOpen[r] && parentPath[r] == dir)
+            d = &parent[r];
+        else
+        {
+            parentOpen[r] = false;
+            auto opened = base.walk(dir);
+            if (opened.hasError)
+                return false;
+            parent[r] = move(opened.value);
+            parentPath[r] = dir;
+            parentOpen[r] = true;
+            d = &parent[r];
+        }
+        auto s = d.statAt(name, identityMask);
+        if (s.hasError)
+            return false;
+        st = s.value;
+        return true;
+    }
+
+    private static string[] listNames(D)(ref D d, out bool listed)
+    {
+        string[] names;
+        auto listing = d.list();
+        if (listing.hasError)
+            return null;
+        while (true)
+        {
+            auto more = listing.value.next();
+            if (more.hasError)
+                return null;
+            if (!more.value)
+                break;
+            names ~= listing.value.front.name.idup;
+        }
+        listed = true;
+        return names;
+    }
+
+    /// Why `f` no longer holds, or null.
+    string fails(ref const Fact f)
+    {
+        import sparkles.base.hash.blake3 : blake3;
+
+        string changed() => f.path ~ " changed";
+        // The worktree path a `file`, `hash` or `unread` fact resolved to.
+        bool resolvesAsBefore()
+        {
+            if (f.root != FactRoot.worktree || f.target == f.path)
+                return true;
+            const r = resolvedPath(worktree, f.path);
+            return (r.length ? r : f.path) == f.target;
+        }
+        Stat st;
+        final switch (f.kind)
+        {
+        case FactKind.file:
+            if (!resolvesAsBefore())
+                return changed();
+            return identity(FactRoot.worktree, f.target, st) && st.kind == EntryKind.regular
+                && f.sameIdentity(st, true) ? null : changed();
+        case FactKind.hash:
+        case FactKind.unread:
+            if (!resolvesAsBefore())
+                return changed();
+            ubyte[] bytes;
+            const read = f.root == FactRoot.system ? readBytes(system, f.path[1 .. $], bytes)
+                : readBytes(worktree, f.target, bytes);
+            if (f.kind == FactKind.unread)
+                return read ? f.path ~ " can be read" : null;
+            return read && blake3(bytes) == f.digest ? null : changed();
+        case FactKind.present:
+            const now = f.path.startsWith("/") ? !statPath(system, f.path[1 .. $]).hasError
+                : !statPath(worktree, f.path).hasError;
+            return now == f.exists ? null : f.path ~ (f.exists ? " is gone" : " appeared");
+        case FactKind.dir:
+        case FactKind.tree:
+            // A tree walk's directory as a listing's: by its entry, links refused.
+            if (!identity(f.root, f.path, st))
+                return f.path ~ " is gone";
+            return st.kind == EntryKind.directory && f.sameIdentity(st, false) ? null : changed();
+        case FactKind.store:
+            if (!identity(FactRoot.store, f.path, st))
+                return f.path ~ " is gone";
+            return st.kind == f.entry && f.sameIdentity(st, true) ? null : changed();
+        case FactKind.storeGone:
+            return statPath(held, f.path).hasError ? null : f.path ~ " appeared";
+        case FactKind.names:
+            bool listed;
+            string[] names;
+            const sys = f.root == FactRoot.system;
+            const inRoot = sys ? f.path[1 .. $] : f.path;
+            if (!inRoot.length)
+                names = sys ? listNames(top, listed) : listNames(tree, listed);
+            else
+            {
+                auto d = sys ? top.walk(inRoot) : tree.walk(inRoot);
+                if (!d.hasError)
+                    names = listNames(d.value, listed);
+            }
+            return listed && namesDigest(names) == f.digest ? null : changed();
+        case FactKind.treeNames:
+        case FactKind.treeGone:
+            // As the walk opened it: through the worktree's own root.
+            auto d = worktree.walk(f.path);
+            if (f.kind == FactKind.treeGone)
+                return d.hasError ? null : f.path ~ " appeared";
+            if (d.hasError)
+                return f.path ~ " is gone";
+            bool listed;
+            const names = listNames(d.value, listed);
+            return listed && namesDigest(names) == f.digest ? null : changed();
+        }
     }
 }
 
@@ -4299,12 +4655,14 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     RunStats stats;
     size_t runs;
     string toolchain = "t1", key = "plan-1";
+    double sample = 1.0 / 64;
     void runOnce()
     {
         const run = buildPath(cache, "runs", text(++runs));
         mkdirRecurse(run);
         auto layout = RunLayout(root, run, cache, toolchain);
         layout.fastPath = key;
+        layout.hashSample = sample;
         auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
         foreach (ref n; nodes)
             n.outputPolicy = OutputPolicy.tailOnFailure;
@@ -4383,6 +4741,39 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     write(buildPath(cResult, "out", "x.o"), "x");
     fallsBack("results/" ~ keys[c.text] ~ "/out/x.o changed");
     servedAgain();
+    // BGS6: a sampled result whose bytes no longer match its record, its
+    // identity as recorded (bit rot, which no stat sees): its action is looked
+    // up, the lookup's rehash moves the result to `trash/`, and it runs again.
+    {
+        import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+        import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, Rights, SymlinkPolicy;
+        import sparkles.build_graph.fast_path : parseFastRecord;
+        import sparkles.event_horizon.sys : BlockingVfs;
+
+        write(buildPath(cResult, "out", "x.o"), "y");
+        auto vfs = new BlockingVfs;
+        auto held = openRoot!(Rights.readOnly)(vfs, v, ambientAuthority(),
+            ResolvePolicy(SymlinkPolicy.none, DotDotPolicy.reject));
+        const output = "results/" ~ keys[c.text] ~ "/out/x.o";
+        auto now = statPath(held.value, output, identityMask);
+        assert(!now.hasError);
+        foreach (e; dirEntries(buildPath(v, "fast"), SpanMode.shallow))
+        {
+            FastRecord r;
+            assert(parseFastRecord(readText(e.name), r));
+            foreach (ref f; r.facts)
+                if (f.path == output)
+                    f = Fact.identified(FactKind.store, FactRoot.store, output, now.value);
+            write(e.name, r.text);
+        }
+        sample = 1;
+        runOnce();
+        sample = 1.0 / 64;
+        assert(stats.fastPath.startsWith("served, until " ~ c.text ~ ", whose sampled result does not match"),
+            stats.fastPath);
+        assert(stats.executedTasks == [c.text], text(stats.executedTasks));
+        servedAgain();
+    }
     // The manifest list a lookup read, rewritten.
     foreach (e; dirEntries(buildPath(v, "manifests"), SpanMode.shallow))
         write(e.name, cast(const(ubyte)[]) read(e.name));
