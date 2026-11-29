@@ -1771,8 +1771,28 @@ set still holds:
   recorded **must** be taken on the handle that read the file, unchanged across
   the read, from bytes whose digest is the one planning recorded. A file in the
   Nix store holds while it exists.
-- **A probe, a listing or a link:** made again through that tree, and compared.
-  A lookup the tree refuses plans again.
+- **A listing:** held unlisted when every directory it rests on keeps the
+  identity recorded: each directory it listed (device, inode, size,
+  modification and change times), reached from the root that serves it through
+  no link, on the file system whose clock was read as planning began, neither
+  time within two seconds of that clock; and each directory on the way down to
+  it, reached through no link, as the same directory (device and inode). A
+  directory's identity changes when an entry is added to it, removed, renamed
+  or replaced, and the listing rests on every directory it listed, so one whose
+  directories all hold names the same files; a change to a file's contents
+  moves no directory, and no listing depends on it. The identities **must** be
+  taken as the listing is made again for the plan kept, each on the handle
+  that lists the directory, before it is listed, from a listing whose digest is
+  the one planning recorded. A listing that met a link, beneath it or on the
+  way down to it, an entry whose kind its directory did not tell, or an entry
+  it could not read, keeps no identities; one that keeps none, or whose
+  directories do not all hold, is made again and compared. Identities are kept
+  only when the cache lies on a file system known to move a directory's times
+  with every change to its entries, to within a second, and to answer a stat
+  afresh (ext2 to ext4, XFS, btrfs, ZFS, F2FS, bcachefs, tmpfs); on any other, a network file system
+  that may answer from a cache among them, every listing is made again.
+- **A probe or a link:** made again through that tree, and compared. A lookup
+  the tree refuses plans again.
 - **A variable:** read again, and compared; one a host's entry in the toolchain
   table supplies is held by the table's digest in the request.
 - **A `pkg-config` query:** held unasked only when the program and every

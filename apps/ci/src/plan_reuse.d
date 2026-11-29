@@ -21,7 +21,10 @@ $(LIST
         as BGK5 reads it), neither of its times is within two seconds of that
         clock when planning began, and its change time cannot be set; any other
         is read and its digest compared;
-    * a probe, a listing and a link are made again and compared;
+    * a listing holds unlisted when every directory it rests on keeps the
+        identity kept with the plan ($(LREF listingsHolding)), and is made
+        again and compared otherwise;
+    * a probe and a link are made again and compared;
     * an environment variable is read and compared, but one a host's entry in
         the toolchain table supplies (its name holds the host, `<host>:NAME`),
         which the request covers through the table's digest;
@@ -40,7 +43,7 @@ import std.algorithm.searching : startsWith;
 import std.conv : text, to;
 
 import sparkles.build_graph.actions : Action, ActionGraph, ActionKind, DeclaredOutput;
-import sparkles.build_primitives.resolve.tree : ResolveTree;
+import sparkles.build_primitives.resolve.tree : ResolveTree, WalkedDirectory;
 import sparkles.build_primitives.task.action : EnvEntry, InertAction, InProcessAction, ProcessAction,
     SandboxPolicy, StdinPolicy, TaskAction;
 import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, TaskEdge, TaskId;
@@ -49,7 +52,7 @@ import sparkles.build_primitives.workspace.discovery : ReadEntry, ReadKind, Read
 
 /// The cache's own format: any change to what it holds, or to how a request
 /// or an entry is checked, moves it.
-enum uint planCacheFormat = 4;
+enum uint planCacheFormat = 5;
 
 /// BGK5: the clock a plan was made by, as the file system holding the cache
 /// keeps it (the mtime of a file written as planning began), and that file
@@ -109,6 +112,18 @@ private struct StoredEntry
     // A file's identity when the plan was kept; `identified` false for any
     // other kind, or a file that could not be stat'ed (it is then read).
     bool identified;
+    ulong device, inode, size;
+    long mtime, ctime;
+    // A listing's: the directories it rests on, with their identities
+    // (BGP2); none when it is checked by listing it again.
+    StoredDirectory[] directories;
+}
+
+// A directory a listing rests on, and its identity when the plan was kept.
+private struct StoredDirectory
+{
+    string path;
+    bool ancestor; // above the listed directory: only that it is the same one bears
     ulong device, inode, size;
     long mtime, ctime;
 }
@@ -500,10 +515,15 @@ The bytes a plan is kept as, for `request`, made by `clock`: a magic line
 naming the format, the BLAKE3 digest of the rest, and its stored form. `identities`
 gives a file entry's identity when the file still holds the digest planning
 recorded, taken on the handle that read it (null: no identities); an
-identity is kept only on the clock's device.
+identity is kept only on the clock's device. `walks` gives the
+directories a listing entry rests on when listing it again finds the digest
+planning recorded (null: none); they are kept only when every directory listed
+lies on the clock's device.
 */
 immutable(ubyte)[] planBytes(const ref ReusablePlan p, string request, PlanClock clock,
-    scope bool delegate(string path, const ubyte[32] digest, out Stat identity) @safe identities) @safe
+    scope bool delegate(string path, const ubyte[32] digest, out Stat identity) @safe identities,
+    scope bool delegate(string path, string names, const ubyte[32] digest, out WalkedDirectory[] walked) @safe walks
+        = null) @safe
 {
     import std.array : appender;
 
@@ -527,6 +547,12 @@ immutable(ubyte)[] planBytes(const ref ReusablePlan p, string request, PlanClock
             t.mtime = st.mtimeNs;
             t.ctime = st.ctimeNs;
         }
+        WalkedDirectory[] walked;
+        if (e.kind == ReadKind.listing && e.found && clock.known && walks !is null
+                && walks(e.path, e.names, e.digest, walked) && keepsWalk(walked, clock.device))
+            foreach (ref w; walked)
+                t.directories ~= StoredDirectory(w.path, w.ancestor, w.stat.device, w.stat.inode, w.stat.size,
+                    w.stat.mtimeNs, w.stat.ctimeNs);
         s.reads ~= t;
     }
     foreach (ref a; p.graph.actions)
@@ -550,6 +576,101 @@ immutable(ubyte)[] planBytes(const ref ReusablePlan p, string request, PlanClock
     return (cast(const(ubyte)[]) planMagic ~ digest[] ~ payload[]).idup;
 }
 
+// Whether the directories `walked` can vouch for a listing: each it listed
+// on the clock's `device`, its change time one no call can set, and each
+// with the times its identity needs.
+private bool keepsWalk(const WalkedDirectory[] walked, ulong device) @safe pure nothrow @nogc
+{
+    bool listed;
+    foreach (ref w; walked)
+    {
+        if (w.ancestor)
+        {
+            if (!w.stat.hasIdentity)
+                return false;
+            continue;
+        }
+        listed = true;
+        if (w.stat.device != device || w.stat.ctimeSettable || !w.stat.hasIdentity || !w.stat.hasMtime
+                || !w.stat.hasCtime)
+            return false;
+    }
+    return listed;
+}
+
+// Whether the directory `d` a listing rests on still has the identity kept,
+// found now as `st`: the same directory for one above the listed directory;
+// for a listed one, its whole identity, on the clock's device, neither time
+// within BGK5's margin of the clock when planning began.
+private bool directoryHolds(const ref StoredDirectory d, const ref Stat st, ulong clockDevice, long madeAtNs)
+    @safe pure nothrow @nogc
+{
+    if (!st.hasIdentity || st.device != d.device || st.inode != d.inode)
+        return false;
+    if (d.ancestor)
+        return true;
+    const settled = madeAtNs > long.min + racyNs ? madeAtNs - racyNs : long.min;
+    return st.hasMtime && st.hasCtime && !st.ctimeSettable && st.device == clockDevice && st.size == d.size
+        && st.mtimeNs == d.mtime && st.ctimeNs == d.ctime && st.mtimeNs < settled && st.ctimeNs < settled;
+}
+
+/**
+Which of the listing entries of `reads` hold by the identities of the
+directories each rests on, found through `tree` (BGP2): every one of them
+reached through no link with the identity kept. A directory changes its
+identity when an entry is added to it, removed, renamed or replaced, and
+the listing rests on every directory it listed, so a listing whose
+directories all hold names the same files. Only directories on the clock's
+device vouch, and only when neither of their times is within two seconds of
+the clock when planning began: a change made after that moves them on a file
+system whose timestamps are at least that fine.
+*/
+private bool[] listingsHolding(const StoredEntry[] reads, ResolveTree tree, bool clocked, ulong clockDevice,
+    long madeAtNs) @safe
+{
+    import std.algorithm.sorting : sort;
+    import std.algorithm.iteration : uniq;
+    import std.array : array;
+
+    auto holding = new bool[reads.length];
+    if (!clocked)
+        return holding;
+    string[] paths;
+    foreach (ref e; reads)
+        if (e.kind == ReadKind.listing)
+            foreach (ref d; e.directories)
+                paths ~= d.path;
+    if (!paths.length)
+        return holding;
+    paths = paths.sort.uniq.array;
+    auto stats = new Stat[paths.length];
+    auto found = new bool[paths.length];
+    tree.identifyDirectories(paths, stats, found);
+    size_t indexOf(string path)
+    {
+        import std.range : assumeSorted;
+
+        return assumeSorted(paths).lowerBound(path).length;
+    }
+    foreach (i, ref e; reads)
+    {
+        if (e.kind != ReadKind.listing || !e.directories.length)
+            continue;
+        bool all = true;
+        foreach (ref d; e.directories)
+        {
+            const k = indexOf(d.path);
+            if (!found[k] || !directoryHolds(d, stats[k], clockDevice, madeAtNs))
+            {
+                all = false;
+                break;
+            }
+        }
+        holding[i] = all;
+    }
+    return holding;
+}
+
 /// What checking a kept plan found.
 struct Checked
 {
@@ -557,6 +678,8 @@ struct Checked
     string why;         /// why not, when not
     ReusablePlan plan;  /// the plan, when reused
     size_t rehashed;    /// files read because their identity did not settle it
+    /// listings held by their directories' identities, not listed again
+    size_t listingsHeld;
     /// The kept plan's digest, as hex, when reused: what names its actions (BGS12).
     string digest;
 }
@@ -652,8 +775,6 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
     scope bool delegate(string name, out string value) @safe environment,
     scope bool delegate(string arguments, bool succeeded, const ubyte[32] answer) @safe queryHolds) @safe
 {
-    import std.algorithm.iteration : splitter;
-    import std.array : array;
     import sparkles.base.hash.blake3 : blake3;
 
     Checked c;
@@ -669,6 +790,8 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
         return Checked(why: text("the kept plan is in format ", s.format));
     if (s.request != request)
         return Checked(why: "the kept plan is another request's");
+    // The listings their directories' identities vouch for, unlisted.
+    const holding = listingsHolding(s.reads, treeOver(s.roots), s.clocked, s.clockDevice, s.madeAtNs);
     // The file system's entries are checked on threads of their own, each
     // through a tree of its own over the plan's roots; the queries and
     // variables, through the caller's delegates, here.
@@ -700,6 +823,8 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
             if (set != e.found || set && blake3(cast(const(ubyte)[]) value) != want)
                 return Checked(why: "the environment variable " ~ e.path ~ " changed");
         }
+        else if (holding[i])
+            ++c.listingsHeld;
         else
             onDisk ~= i;
     }
@@ -733,6 +858,13 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
                 cast(void) joinQuietly(th);
         foreach (t; 0 .. threads)
         {
+            // One share is checked here: a thread of its own would only be waited for.
+            if (threads == 1)
+            {
+                whys[t] = checkOnDisk(s.reads, parts[t], trees[t], s.clocked, s.clockDevice, s.madeAtNs,
+                    rehashed[t]);
+                continue;
+            }
             try
                 running ~= worker(s.reads, parts[t], trees[t], s.clocked, s.clockDevice, s.madeAtNs, &whys[t],
                     &rehashed[t]).start();
@@ -786,7 +918,7 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
             p.singleFileErrors[t.key] = t.values[0];
     p.artifacts = s.artifacts;
     ubyte[32] kept = source[planMagic.length .. head];
-    return Checked(reused: true, plan: p, rehashed: c.rehashed, digest: hex(kept));
+    return Checked(reused: true, plan: p, rehashed: c.rehashed, listingsHeld: c.listingsHeld, digest: hex(kept));
 }
 
 
@@ -948,6 +1080,80 @@ private string fieldsText(T)(const ref T value) @safe
     }
     const keptStale = planBytes(p, "req", clock, &stale);
     assert(reusePlan(keptStale, "req", (const(string)[]) => edited, &env, &holds).why == "/r/a.d changed");
+}
+
+/// A listing whose directories keep their identities holds unlisted; a
+/// change to any of them lists it again, and plans again only when the
+/// listing changed. Kept racily recent by the clock, or on another device, a
+/// listing is listed again.
+@("plan_reuse.listingsByIdentity")
+@system unittest
+{
+    import std.algorithm.searching : endsWith;
+    import std.conv : to;
+    import std.datetime.systime : Clock, SysTime;
+    import std.file : dirEntries, mkdirRecurse, rmdirRecurse, setTimes, SpanMode, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import sparkles.build_primitives.resolve.tree : rootedTree;
+
+    const top = buildPath(tempDir, "plan-listings-" ~ thisProcessID.to!string);
+    scope (exit)
+        rmdirRecurse(top);
+    const lib = buildPath(top, "src");
+    mkdirRecurse(buildPath(lib, "sub"));
+    write(buildPath(lib, "a.d"), "module a;");
+    write(buildPath(lib, "sub", "b.d"), "module b;");
+    const past = SysTime.fromUnixTime(1_000_000_000);
+    foreach (d; dirEntries(top, SpanMode.breadth))
+        if (d.isDir)
+            setTimes(d.name, past, past);
+    auto planned = rootedTree([top]);
+    cast(void) planned.files(lib, ["*.d"]);
+    ReusablePlan p;
+    p.reads = planned.reads;
+    p.roots = [top];
+    auto probe = rootedTree([top]);
+    Stat[1] topStat;
+    bool[1] found;
+    probe.identifyDirectories([lib], topStat[], found[]);
+    assert(found[0]);
+    bool walks(string path, string names, const ubyte[32] digest, out WalkedDirectory[] walked)
+    {
+        import std.array : split;
+
+        ubyte[32] now;
+        return rootedTree([top]).walkIdentified(path, names.split(' '), now, walked) && now == digest;
+    }
+    bool env(string, out string v) => false;
+    bool holds(string, bool, const ubyte[32]) => true;
+    // The directories' change times are now: a clock a minute ahead puts
+    // them outside the margin.
+    const ahead = (Clock.currTime - SysTime.fromUnixTime(0)).total!"nsecs" + 60_000_000_000;
+    const clock = PlanClock(true, ahead, topStat[0].device);
+    const kept = planBytes(p, "req", clock, null, &walks);
+    Checked check() => reusePlan(kept, "req", (const(string)[] roots) => rootedTree(roots), &env, &holds);
+
+    auto c = check();
+    assert(c.reused && c.listingsHeld == 1, c.why);
+    // Racily recent, on another device, or unclocked: no directory vouches,
+    // and the listing, made again, holds.
+    foreach (other; [PlanClock(true, ahead - 120_000_000_000, topStat[0].device),
+        PlanClock(true, ahead, topStat[0].device + 1), PlanClock.init])
+    {
+        const k = planBytes(p, "req", other, null, &walks);
+        const r = reusePlan(k, "req", (const(string)[] roots) => rootedTree(roots), &env, &holds);
+        assert(r.reused && r.listingsHeld == 0, r.why);
+    }
+    write(buildPath(lib, "sub", "b.d"), "module b; // edited");
+    c = check();
+    assert(c.reused && c.listingsHeld == 1, "a file's contents are no part of a listing");
+    write(buildPath(lib, "sub", ".hidden.d"), "");
+    c = check();
+    assert(c.reused && c.listingsHeld == 0, "its directory changed: listed again, the same");
+    write(buildPath(lib, "sub", "c.d"), "");
+    c = check();
+    assert(!c.reused && c.why.endsWith("(*.d) changed"), c.why);
 }
 
 /// A link is read again through the tree: a changed target plans again, and
