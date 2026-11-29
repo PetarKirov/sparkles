@@ -132,8 +132,22 @@ final class LiveReporter : LiveView
         e.payload.match!(
             (const TaskStarted s) {
                 auto t = &tasks[s.task.value];
+                // TDM7: a task that looks up first runs once it is charged;
+                // until then it looks up, or waits for its claim, and shows
+                // as pending.
+                if ((*graph)[s.task].resources.lookupFirst)
+                {
+                    t.lookingUp = true;
+                    return;
+                }
                 t.phase = Phase.running;
                 t.started = e.at;
+            },
+            (const TaskCharged c) {
+                auto t = &tasks[c.task.value];
+                t.phase = Phase.running;
+                t.started = e.at;
+                t.lookingUp = false;
             },
             (const TaskOutput o) {
                 auto t = &tasks[o.task.value];
@@ -218,6 +232,7 @@ private:
     {
         Phase phase;
         bool reused;
+        bool lookingUp;  // started a lookup (TDM7), not charged yet
         bool blocked;    // ended without running because something failed
         MonoTime started;
         MonoTime ended;
@@ -289,10 +304,12 @@ private:
                     OutcomeKind.cancelled:
                 break;
         }
+        // A lookup that hit is reused; one that ended before its charge (a
+        // cancellation, a required hit that missed) executed nothing.
         const ran = t.phase == Phase.running;
         t.phase = Phase.done;
         t.tail = null;
-        if (ran && t.reused)
+        if (t.reused && (ran || t.lookingUp))
             ++reused;
         else if (ran)
             ++executed;
@@ -812,6 +829,52 @@ version (unittest)
     const wide = h.view.admissionLine(200, h.now);
     assert(wide == "tokens 4/4 · RAM 2.0GiB/8.0GiB held, 20.0GiB free · disk 300.0GiB free"
         ~ " · 1 running, 1 ready · next waits on tokens: compile-b", wide);
+    // The executor's cap, beside a budget that follows the host's memory.
+    h.event(TaskEventPayload(AdmissionState(ready: 1, running: 1, tokensUsed: 4, capacity: 4, memoryUsed: 2 * gib,
+        memoryBudget: 8 * gib, head: h.at("compile-b"), headWaits: WaitReason.memory, memoryCap: 23 * gib)));
+    // At 80 columns the short form keeps it.
+    assert(h.screen()[$ - 1] == "4/4 tok · 2.0GiB/8.0GiB cap 23.0GiB · wait: memory", h.screen()[$ - 1]);
+    assert(h.view.admissionLine(200, h.now).canFind("RAM 2.0GiB/8.0GiB (cap 23.0GiB) held, 20.0GiB free"));
+}
+
+/// TDM7: a task that looks up first is pending while it looks up or waits
+/// for its claim, and runs once it is charged.
+@("task.reporter_live.frame.runningOnceCharged")
+@system unittest
+{
+    import std.algorithm.searching : endsWith, startsWith;
+
+    auto h = Harness.make();
+    TaskNode[] nodes = [tnode("compile-a"), tnode("compile-b"), tnode("compile-c")];
+    foreach (ref n; nodes)
+        n.resources.lookupFirst = true;
+    h.graph = graphOf(nodes, null);
+    h.start();
+    h.event(TaskEventPayload(TaskStarted(h.at("compile-a"))));
+    h.now += 2.seconds;
+    auto lines = h.screen();
+    assert(lines[0].startsWith("○ compile-a") && !lines[0].endsWith("s"), lines.join("\n"));
+    assert(lines[$ - 1].startsWith("◐ 0 running  ✔ 0 executed  • 0 from the store  ○ 3 pending"), lines.join("\n"));
+    h.event(TaskEventPayload(TaskCharged(h.at("compile-a"))));
+    h.now += 1.seconds;
+    lines = h.screen();
+    assert(lines[$ - 1].startsWith("◐ 1 running  ✔ 0 executed  • 0 from the store  ○ 2 pending"), lines.join("\n"));
+    assert(lines[$ - 1].endsWith("3.0s"), "the run's time");
+    // Its own time runs from its charge, not its lookup.
+    assert(lines[0].startsWith("◐ compile-a") && lines[0].endsWith("1.0s"), lines.join("\n"));
+    h.event(TaskEventPayload(TaskFinished(h.at("compile-a"), TaskOutcome(Succeeded()), 1.seconds)));
+    assert(h.screen()[$ - 1].startsWith("◐ 0 running  ✔ 1 executed"), h.screen()[$ - 1]);
+    // A lookup that hits never runs: it counts as reused.
+    h.event(TaskEventPayload(TaskStarted(h.at("compile-b"))));
+    h.event(TaskEventPayload(TaskReused(h.at("compile-b"))));
+    h.event(TaskEventPayload(TaskFinished(h.at("compile-b"), TaskOutcome(Succeeded()), 1.msecs)));
+    assert(h.screen()[$ - 1].startsWith("◐ 0 running  ✔ 1 executed  • 1 from the store"), h.screen()[$ - 1]);
+    // Cancelled while it waits for its charge, it executed nothing.
+    h.event(TaskEventPayload(TaskStarted(h.at("compile-c"))));
+    h.event(TaskEventPayload(TaskFinished(h.at("compile-c"), TaskOutcome(Cancelled(CancelReason.notAdmitted)),
+        1.msecs)));
+    assert(h.screen()[$ - 1].startsWith("◐ 0 running  ✔ 1 executed  • 1 from the store  ○ 0 pending"),
+        h.screen()[$ - 1]);
 }
 
 /// A failure gets a panel entry with its reason and last lines; a reused

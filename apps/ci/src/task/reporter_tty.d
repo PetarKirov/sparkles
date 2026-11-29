@@ -76,7 +76,13 @@ struct TtyReporter
                 foreach (ref n; graph.nodes)
                     cast(void) tasks.add(n.id.text);
             },
-            (const TaskStarted s) { tasks.start(s.task.value); },
+            // TDM7: a task that looks up first runs once it is charged; until
+            // then it looks up, or waits for its claim, and stays pending.
+            (const TaskStarted s) {
+                if (!(*graph)[s.task].resources.lookupFirst)
+                    tasks.start(s.task.value);
+            },
+            (const TaskCharged c) { tasks.start(c.task.value); },
             (const TaskOutput o) {
                 blocks.output(o.task, o.stream, e.text, o.unterminated);
                 if (options.interlaced)
@@ -289,4 +295,30 @@ unittest
     const bytes = render(g, run.events, false, TtyOptions(interlaced: true, timings: false));
     assert(bytes.canFind("[a stdout] hello\n"));
     assert(bytes.count("[b stdout] bad 1\n") == 2, "once live, once in the failure replay");
+}
+
+/// TDM7: a task that looks up first runs, with its tail painted, only once
+/// it is charged; before, it looks up or waits for its claim, pending.
+@("task.reporter_tty.runningOnceCharged")
+@system
+unittest
+{
+    TaskNode[] nodes = [tnode("a")];
+    nodes[0].resources.lookupFirst = true;
+    const g = graphOf(nodes, null);
+    const a = g.indexOf(tid("a"));
+    ulong seq;
+    TaskEvent ev(TaskEventPayload p, string text = null) => TaskEvent(seq++, MonoTime.zero, p, text);
+    const TaskEvent[] events = [
+        ev(TaskEventPayload(GraphPlanned(1, 0, 1))),
+        ev(TaskEventPayload(TaskStarted(a))),
+        ev(TaskEventPayload(TaskOutput(a, OutputStream.stdout, 0, 0)), "looking"),
+        ev(TaskEventPayload(TaskCharged(a))),
+        ev(TaskEventPayload(TaskOutput(a, OutputStream.stdout, 1, 1)), "compiling"),
+        ev(TaskEventPayload(TaskFinished(a, TaskOutcome(Succeeded()), 1.msecs))),
+    ];
+    const bytes = render(g, events, true);
+    assert(!bytes.canFind("  looking"), "no tail before the charge");
+    assert(bytes.canFind("  compiling"), "a charged task's tail is painted");
+    assert(bytes.canFind("✔ a"));
 }

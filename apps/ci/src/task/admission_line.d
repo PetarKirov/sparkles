@@ -40,12 +40,11 @@ struct AdmissionView
     ulong memoryCap;
 
     /// The view of `state`, the waiting task named `head`: the budget's cap
-    /// taken from the state when the executor reports one.
+    /// taken from the state.
     static AdmissionView of(const AdmissionState state, const(char)[] head) @safe pure nothrow @nogc
     {
         auto v = AdmissionView(state, head);
-        static if (__traits(hasMember, AdmissionState, "memoryCap"))
-            v.memoryCap = state.memoryCap;
+        v.memoryCap = state.memoryCap;
         return v;
     }
 }
@@ -196,6 +195,11 @@ void writeAdmissionLine(W)(ref W w, const ref AdmissionView v, size_t width)
     small.state.memoryUsed = 32UL << 20;
     small.memoryCap = 0;
     checkWriter!((ref b) => writeAdmissionLine(b, small, 30))("2/8 tok · 32.0MiB/9.4GiB");
+    // A budget cut to nothing shows beside its cap.
+    auto cut = v;
+    cut.state.memoryBudget = 0;
+    checkWriter!((ref b) => writeAdmissionLine(b, cut, 200))(
+        "tokens 2/8 · RAM 8.0GiB/0B (cap 23.1GiB) held · 2 running, 0 ready");
     v.memoryCap = v.state.memoryBudget;
     checkWriter!((ref b) => writeAdmissionLine(b, v, 200))("tokens 2/8 · RAM 8.0GiB/9.4GiB held · 2 running, 0 ready");
 }
@@ -266,7 +270,9 @@ void writeForm(W)(ref W w, const ref AdmissionView v, size_t form)
             ratio(s.threadsUsed, s.threadBudget);
         }
     }
-    if (s.memoryBudget)
+    // A budget the host's memory has cut to nothing still shows, beside
+    // its cap.
+    if (s.memoryBudget || v.memoryCap)
     {
         sep();
         if (terse)

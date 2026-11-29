@@ -705,7 +705,8 @@ library this package does not import. `apps/ci`'s reporter adapts
 **TDO2: TTY behaviour.** A TTY reporter **must**:
 
 - register all planned nodes before execution, so totals do not move;
-- show each running task's spinner, elapsed time and a bounded tail;
+- show each running task's spinner, elapsed time and a bounded tail, a task
+  that looks up first (TDM7) running from its charge, not its lookup;
 - graduate terminal transitions into scrollback, in real event order;
 - retain a bounded diagnostic tail per failure, and replay failures in
   presentation order after the live region finishes;
