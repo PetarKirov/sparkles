@@ -119,8 +119,8 @@ struct ContainmentOptions
     @(Option(`memory-max`, placeholder: "LIMIT", envFallback: "SPARKLES_CI_MEMORY_MAX",
         description: "Run in a systemd user scope with this memory limit, so running out of memory "
         ~ "kills only this run's processes: a byte count (K, M, G or T suffix), a percentage of "
-        ~ "total memory, or none to run unconfined. Default: 85% of total memory, reclaiming "
-        ~ "above 75%. Linux under systemd only."))
+        ~ "total memory, or none to run unconfined. Default: 85% of total memory. "
+        ~ "Linux under systemd only."))
     string memoryMax;
 }
 
