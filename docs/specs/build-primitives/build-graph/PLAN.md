@@ -428,6 +428,32 @@ Stages, each measured as it lands:
    283 MiB), because each lookup is admitted with the claim of the action it
    may run.
 
+9. **Work once per run, not once per hit.** On pc2-local, a fully warm
+   `ci test --build-only` over one cache, 6–7 runs per commit, medians:
+
+   | Commit                                                                    | Wall   |
+   | ------------------------------------------------------------------------- | ------ |
+   | before                                                                    | 1.97 s |
+   | each probe block, each lookup under a root and each directory once (BGK2) | 1.20 s |
+   | arguments and preimages copied by span, actions by index                  | 1.04 s |
+   | a hit makes no `measure/` directory and its link's parents once           | 0.99 s |
+   | a store toolchain's identity kept (BGT5)                                  | 0.91 s |
+   | the kept plan read without validating its text                            | 0.89 s |
+   | large `malloc` blocks kept in the heap                                    | 0.86 s |
+   | the kept plan in a binary form                                            | 0.83 s |
+
+   The phases after: startup 50–70 ms, toolchain 0.3 ms (100 ms), the kept
+   plan's check 160 ms (225 ms), preparing 33 ms (120 ms), the run 0.49–0.59 s
+   (1.4 s), the store's end 20 ms. The probe blocks had been most of the run
+   (800 ms): 331 manifests share 164 blocks, and each expanded into every
+   absent candidate. What the run still costs per hit, though nothing
+   changed: the preimage (84 ms in all), the manifest list and its check
+   (108 ms), `Store.find` (101 ms, of it the lease and recency 48 ms and
+   BGS6's sample 23 ms on average) and the link (61 ms). The next stages:
+   one lease journal per run instead of a lease and a recency file per hit,
+   and a run whose every input holds by identity taking the last all-hit
+   run's result keys without deriving them.
+
 Gate:
 
 - Oracle `bgp2`: a second request with nothing changed takes the kept plan,
