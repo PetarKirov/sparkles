@@ -4,7 +4,7 @@ A plan reused while nothing it read has changed (build-graph SPEC BGP2).
 Planning records what it read (BGP1): every file with its digest, every
 probe, listing and link, every environment variable and `pkg-config` query.
 After it plans, `ci` keeps the plan beside the store, under
-`<cache>/plans/<request>.json`, with that read set and each file's identity
+`<cache>/plans/<request>.plan`, with that read set and each file's identity
 (device, inode, size, modification and change times), taken on the handle
 that read the file again and found the digest planning recorded. The next
 run with the same request (the same arguments, tools, toolchain and its
@@ -48,7 +48,7 @@ import sparkles.build_primitives.workspace.discovery : ReadEntry, ReadKind, Read
 
 /// The cache's own format: any change to what it holds, or to how a request
 /// or an entry is checked, moves it.
-enum uint planCacheFormat = 3;
+enum uint planCacheFormat = 4;
 
 /// BGK5: the clock a plan was made by, as the file system holding the cache
 /// keeps it (the mtime of a file written as planning began), and that file
@@ -175,6 +175,209 @@ private struct StoredPlan
     RequestArtifact[] artifacts;
 }
 
+
+// ── the stored form's bytes: every field in declaration order, a number in
+// its own width little-endian, a string or an array after its length; a
+// string read back is a slice of the kept bytes, so a 20 MiB plan decodes
+// without copying its text ────────────────────────────────────────────────
+
+private enum string planMagic = "sparkles-plan\n";
+
+private void encode(T, W)(ref W w, const ref T v) @safe
+{
+    import std.traits : isIntegral, OriginalType;
+
+    static if (is(T == enum))
+    {
+        const OriginalType!T raw = v;
+        encode(w, raw);
+    }
+    else static if (is(T == bool))
+        w ~= cast(ubyte)(v ? 1 : 0);
+    else static if (isIntegral!T)
+    {
+        ulong x = cast(ulong) v;
+        ubyte[T.sizeof] b;
+        foreach (i; 0 .. T.sizeof)
+            b[i] = cast(ubyte)(x >> (8 * i));
+        w ~= b[];
+    }
+    else static if (is(T : const(char)[]))
+    {
+        const ulong n = v.length;
+        encode(w, n);
+        w ~= cast(const(ubyte)[]) v;
+    }
+    else static if (is(T : const(E)[], E))
+    {
+        const ulong n = v.length;
+        encode(w, n);
+        foreach (ref e; v)
+            encode(w, e);
+    }
+    else static if (is(T == struct))
+    {
+        foreach (ref f; v.tupleof)
+            encode(w, f);
+    }
+    else
+        static assert(false, "no encoding for " ~ T.stringof);
+}
+
+// The fewest bytes `T` encodes in: a length for a string or an array.
+private template leastBytes(T)
+{
+    import std.traits : isIntegral, OriginalType;
+
+    static if (is(T == enum))
+        enum size_t leastBytes = leastBytes!(OriginalType!T);
+    else static if (is(T == bool))
+        enum size_t leastBytes = 1;
+    else static if (isIntegral!T)
+        enum size_t leastBytes = T.sizeof;
+    else static if (is(T : const(E)[], E))
+        enum size_t leastBytes = ulong.sizeof;
+    else static if (is(T == struct))
+    {
+        enum size_t leastBytes = () {
+            size_t n;
+            static foreach (F; typeof(T.tupleof))
+                n += leastBytes!F;
+            return n;
+        }();
+        static assert(leastBytes > 0, T.stringof ~ " encodes in no bytes");
+    }
+}
+
+// `bytes` as the text they hold: a slice of them, which nothing writes.
+private string asText(immutable(ubyte)[] bytes) @trusted pure nothrow @nogc => cast(string) bytes;
+
+// Reads `v` from the front of `r`; false when `r` ends first.
+private bool decode(T)(ref immutable(ubyte)[] r, out T v) @safe
+{
+    import std.traits : EnumMembers, isIntegral, OriginalType;
+
+    static if (is(T == enum))
+    {
+        OriginalType!T raw;
+        if (!decode(r, raw))
+            return false;
+        // Only a member: a `final switch` meets nothing else.
+        static foreach (m; EnumMembers!T)
+            if (raw == m)
+            {
+                v = m;
+                return true;
+            }
+        return false;
+    }
+    else static if (is(T == bool))
+    {
+        if (!r.length || r[0] > 1)
+            return false;
+        v = r[0] == 1;
+        r = r[1 .. $];
+        return true;
+    }
+    else static if (isIntegral!T)
+    {
+        if (r.length < T.sizeof)
+            return false;
+        ulong x;
+        foreach (i; 0 .. T.sizeof)
+            x |= cast(ulong) r[i] << (8 * i);
+        v = cast(T) x;
+        r = r[T.sizeof .. $];
+        return true;
+    }
+    else static if (is(T == string))
+    {
+        ulong n;
+        if (!decode(r, n) || n > r.length)
+            return false;
+        v = asText(r[0 .. cast(size_t) n]);
+        r = r[cast(size_t) n .. $];
+        return true;
+    }
+    else static if (is(T : E[], E))
+    {
+        ulong n;
+        // Each element takes at least its smallest encoding: a length the rest
+        // cannot hold is damage, refused before anything is allocated.
+        if (!decode(r, n) || n > r.length / leastBytes!E)
+            return false;
+        v = new E[cast(size_t) n];
+        foreach (ref e; v)
+            if (!decode(r, e))
+                return false;
+        return true;
+    }
+    else static if (is(T == struct))
+    {
+        foreach (ref f; v.tupleof)
+            if (!decode(r, f))
+                return false;
+        return true;
+    }
+    else
+        static assert(false, "no decoding for " ~ T.stringof);
+}
+
+/// A stored plan's bytes read back as they were written; a truncated or
+/// damaged one is refused.
+@("plan_reuse.codec")
+@safe unittest
+{
+    import std.array : appender;
+
+    StoredPlan s;
+    s.format = planCacheFormat;
+    s.request = "req";
+    s.madeAtNs = -5;
+    s.reads = [StoredEntry("/r/a.d", true, "00", ReadKind.listing, "*.d", true, 1, 2, 3, 4, -6)];
+    StoredAction a;
+    a.id = "compile:x";
+    a.process.argv = ["ldc2", "-c"];
+    a.process.envDelta = [EnvEntry("A", "1", true)];
+    a.outputs = [DeclaredOutput("x.o", false)];
+    s.actions = [a];
+    s.testTools = [Pair("k", ["a", "b"])];
+    auto w = appender!(ubyte[]);
+    encode(w, s);
+    immutable(ubyte)[] bytes = w[].idup;
+    StoredPlan back;
+    auto r = bytes;
+    assert(decode(r, back) && !r.length && back == s);
+    // Its text is read in place.
+    assert(() @trusted {
+        const at = cast(const(ubyte)*) back.request.ptr;
+        return at >= bytes.ptr && at < bytes.ptr + bytes.length;
+    }());
+    // An enum holds a member or nothing; a length its bytes cannot hold is
+    // refused before it is allocated.
+    {
+        auto bad = appender!(ubyte[]);
+        const int noKind = 99;
+        encode(bad, noKind);
+        immutable(ubyte)[] b = bad[].idup;
+        ReadKind k;
+        assert(!decode(b, k));
+        auto huge = appender!(ubyte[]);
+        const ulong many = 1000;
+        encode(huge, many);
+        huge ~= cast(const(ubyte)[]) "short";
+        immutable(ubyte)[] h = huge[].idup;
+        StoredAction[] actions;
+        assert(!decode(h, actions));
+    }
+    foreach (cut; [0, 1, bytes.length / 2, bytes.length - 1])
+    {
+        auto partial = bytes[0 .. cut];
+        StoredPlan none;
+        assert(!decode(partial, none), "a truncated plan");
+    }
+}
+
 private string hex(const ubyte[32] d) @safe pure
 {
     import std.digest : toHexString, LetterCase;
@@ -292,15 +495,16 @@ private Action restored(const ref StoredAction s) @safe
 }
 
 /**
-The JSON a plan is kept as, for `request`, made by `clock`. `identities`
+The bytes a plan is kept as, for `request`, made by `clock`: a magic line
+naming the format, the BLAKE3 digest of the rest, and its stored form. `identities`
 gives a file entry's identity when the file still holds the digest planning
 recorded, taken on the handle that read it (null: no identities); an
 identity is kept only on the clock's device.
 */
-string planText(const ref ReusablePlan p, string request, PlanClock clock,
+immutable(ubyte)[] planBytes(const ref ReusablePlan p, string request, PlanClock clock,
     scope bool delegate(string path, const ubyte[32] digest, out Stat identity) @safe identities) @safe
 {
-    import sparkles.wired.json : toJSON;
+    import std.array : appender;
 
     StoredPlan s;
     s.format = planCacheFormat;
@@ -337,8 +541,12 @@ string planText(const ref ReusablePlan p, string request, PlanClock clock,
     s.singleFileLinks = pairs(p.singleFileLinks);
     s.singleFileErrors = pairs(p.singleFileErrors);
     s.artifacts = p.artifacts.dup;
-    auto json = toJSON(s);
-    return json.hasValue ? json.value[].idup : null;
+    import sparkles.base.hash.blake3 : blake3;
+
+    auto payload = appender!(ubyte[]);
+    encode(payload, s);
+    const ubyte[32] digest = blake3(payload[]);
+    return (cast(const(ubyte)[]) planMagic ~ digest[] ~ payload[]).idup;
 }
 
 /// What checking a kept plan found.
@@ -357,20 +565,24 @@ through the tree `treeOver` makes over the plan's roots (a fresh one), with
 query (its arguments, and whether and what it answered) still answers the
 same (see the module).
 */
-Checked reusePlan(string source, string request, scope ResolveTree delegate(const(string)[] roots) @safe treeOver,
+Checked reusePlan(immutable(ubyte)[] source, string request,
+    scope ResolveTree delegate(const(string)[] roots) @safe treeOver,
     scope bool delegate(string name, out string value) @safe environment,
     scope bool delegate(string arguments, bool succeeded, const ubyte[32] answer) @safe queryHolds) @safe
 {
     import std.algorithm.iteration : splitter;
     import std.array : array;
     import sparkles.base.hash.blake3 : blake3;
-    import sparkles.wired.json : fromJSON;
 
     Checked c;
-    auto parsed = fromJSON!StoredPlan(source);
-    if (parsed.hasError)
+    StoredPlan s;
+    enum head = planMagic.length + 32;
+    if (source.length < head || source[0 .. planMagic.length] != cast(const(ubyte)[]) planMagic
+            || blake3(source[head .. $]) != source[planMagic.length .. head])
         return Checked(why: "the kept plan does not parse");
-    auto s = parsed.value;
+    auto rest = source[head .. $];
+    if (!decode(rest, s) || rest.length)
+        return Checked(why: "the kept plan does not parse");
     if (s.format != planCacheFormat)
         return Checked(why: text("the kept plan is in format ", s.format));
     if (s.request != request)
@@ -554,7 +766,7 @@ private string fieldsText(T)(const ref T value) @safe
     p.roots = ["/r"];
     p.testTools["a"] = ["dub"];
     p.artifacts = [RequestArtifact(link.text, "a", "/r", null, true)];
-    const kept = planText(p, "req", PlanClock.init, null);
+    const kept = planBytes(p, "req", PlanClock.init, null);
     assert(kept.length);
 
     bool env(string name, out string value)
@@ -588,7 +800,7 @@ private string fieldsText(T)(const ref T value) @safe
     }
     assert(reusePlan(kept, "req", (const(string)[]) => same, &otherEnv, &holds).why
         == "the environment variable V changed");
-    assert(!reusePlan("{", "req", (const(string)[]) => same, &env, &holds).reused);
+    assert(!reusePlan(cast(immutable(ubyte)[]) "{", "req", (const(string)[]) => same, &env, &holds).reused);
 }
 
 /// A file whose identity is unchanged, on the clock's device and not racily
@@ -616,7 +828,7 @@ private string fieldsText(T)(const ref T value) @safe
     bool holds(string, bool, const ubyte[32]) => true;
     // The memory tree stamps every file at 0.
     const clock = PlanClock(true, 100_000_000_000, st.device);
-    const kept = planText(p, "req", clock, &ids);
+    const kept = planBytes(p, "req", clock, &ids);
 
     // Unchanged identity: not read, even though this tree's content differs
     // (in memory, a same-sized edit at the same instant keeps the identity).
@@ -629,7 +841,7 @@ private string fieldsText(T)(const ref T value) @safe
     foreach (other; [PlanClock(true, 1_000_000_000, st.device), PlanClock(true, 100_000_000_000, st.device + 1),
         PlanClock.init])
     {
-        const k = planText(p, "req", other, &ids);
+        const k = planBytes(p, "req", other, &ids);
         assert(reusePlan(k, "req", (const(string)[]) => edited, &env, &holds).why == "/r/a.d changed");
     }
     // A file that changed since planning read it keeps no identity.
@@ -638,7 +850,7 @@ private string fieldsText(T)(const ref T value) @safe
         ubyte[32] d;
         return edited.readIdentified(path, s, d) && d == digest;
     }
-    const keptStale = planText(p, "req", clock, &stale);
+    const keptStale = planBytes(p, "req", clock, &stale);
     assert(reusePlan(keptStale, "req", (const(string)[]) => edited, &env, &holds).why == "/r/a.d changed");
 }
 
@@ -655,7 +867,7 @@ private string fieldsText(T)(const ref T value) @safe
     ReusablePlan p;
     p.reads = tree.reads;
     p.roots = ["/r"];
-    const kept = planText(p, "req", PlanClock.init, null);
+    const kept = planBytes(p, "req", PlanClock.init, null);
     bool env(string, out string v) => false;
     bool holds(string, bool, const ubyte[32]) => true;
     const files = ["/r/real/a.d": "module a;", "/r/other/a.d": "module a;"];
@@ -684,7 +896,7 @@ private string fieldsText(T)(const ref T value) @safe
         return ok;
     }
     bool other(string, bool, const ubyte[32]) => false;
-    const kept = planText(p, "req", PlanClock.init, null);
+    const kept = planBytes(p, "req", PlanClock.init, null);
     assert(reusePlan(kept, "req", (const(string)[]) => memoryTree(null), &env, &same).reused);
     assert(asked == "--libs zlib");
     assert(reusePlan(kept, "req", (const(string)[]) => memoryTree(null), &env, &other).why
