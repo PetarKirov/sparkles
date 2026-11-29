@@ -2020,6 +2020,7 @@ struct ProcessResourceUsage
     size_t peakRssBytes, peakProcesses, sampleCount;
     Duration wallTime, userTime, systemTime;
     bool sampled;         /// false when the host has no tree sampler
+    size_t currentRssBytes;          /// the resident set at the last sample, beside its peak
 
     size_t peakCgroupMemoryBytes;    /// memory.peak (page cache included)
     size_t peakTasks;                /// pids.peak — tasks, not processes
@@ -2403,6 +2404,7 @@ number is the truth about:
 | metric                               | source                     | quality                                                                                                                                                   |
 | ------------------------------------ | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `peakRssBytes`, `peakProcesses`      | procfs, every tier         | `lowerBound` (sampled peaks)                                                                                                                              |
+| `currentRssBytes`                    | procfs, every tier         | the last sample's resident set, on `peakRssBytes`' basis; it falls as the tree frees memory                                                               |
 | `userTime`, `systemTime` (tree CPU)  | procfs, or cgroup          | **always** `lowerBound`: containment is unenforced (a same-uid descendant can leave the cgroup unobserved); fed from max(procfs accumulation, cgroup CPU) |
 | `cgroupUserTime`, `cgroupSystemTime` | cgroup `cpu.stat`          | `exact` for the run cgroup while every read succeeds; `lowerBound` after a failed read                                                                    |
 | `peakCgroupMemoryBytes`, `peakTasks` | cgroup peaks (`accounted`) | `exact` while every read succeeds; `lowerBound` after a failed read                                                                                       |

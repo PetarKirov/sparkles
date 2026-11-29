@@ -114,6 +114,7 @@ package struct TreeSampler
         // The tree's summed working set at this instant, raised to any one
         // member's kernel-kept peak: both are lower bounds of the true peak.
         const rss = sets.sum > sets.peakOfOne ? sets.sum : sets.peakOfOne;
+        usage.currentRssBytes = sets.sum; // a member's kept peak says nothing of now
         if (rss > usage.peakRssBytes)
             usage.peakRssBytes = rss;
         usage.cpuSource = usage.processSource = usage.cgroupMemorySource

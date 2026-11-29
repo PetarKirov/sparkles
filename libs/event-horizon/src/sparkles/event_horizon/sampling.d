@@ -993,6 +993,7 @@ version (linux)
 
             const rssBytes = rssPages > size_t.max / pageSize()
                 ? size_t.max : cast(size_t)(rssPages * pageSize());
+            usage.currentRssBytes = rssBytes;
             if (rssBytes > usage.peakRssBytes)
                 usage.peakRssBytes = rssBytes;
             if (liveCount > usage.peakProcesses)
@@ -1036,6 +1037,8 @@ version (linux)
         void commitCgroupOnlyMerged(in CgroupRead cg) @safe nothrow @nogc
         {
             applyCgroup(cg);
+            // No tree was seen: nothing known to be held now.
+            usage.currentRssBytes = 0;
             ++usage.sampleCount;
             usage.sampled = true;
         }
