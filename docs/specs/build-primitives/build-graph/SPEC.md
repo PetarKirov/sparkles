@@ -919,7 +919,9 @@ leave more than 64 there folds them first. Eviction follows these rules:
 
 - **Off the publish path:** eviction runs when a bound is exceeded, in a task
   of its own, and evicts down to 90 % of the bound. Publication never waits
-  for it.
+  for it. A run that published nothing leaves the store as the last eviction
+  found it, so `ci` evicts after such a run only while `<store>/overshot`
+  says that eviction left the store over a bound.
 - **On a full disk:** a consumer that finds the store's file system under its
   reserve **may** evict the results down to a lower bound, as far as needed to
   restore it (`ci`'s CIC23); the same order and the same leases apply. Such an
@@ -1116,11 +1118,12 @@ clock probe (BGK5), which every run writes as it opens the store, and its
 every entry made or removed in them moves. So a revision that writes no
 stamp or holder file dates its layout from its opening on. A run collects,
 on its own, each older layout unused for a week (configurable), so
-revisions that alternate keep theirs. `ci cache prune-layouts
-[--older-than <age>]` collects the older layouts unused for that long, 0
-meaning however recent, but never one used within the last hour unless
-`--force` is given: a revision that writes no holder file is in use before
-its first lease only through what it writes. No collection removes a
+revisions that alternate keep theirs; a run that published nothing looks
+for them at most once an hour, by `build/layouts-checked`. `ci cache
+prune-layouts [--older-than <age>]` collects the older layouts unused for
+that long, 0 meaning however recent, but never one used within the last
+hour unless `--force` is given: a revision that writes no holder file is in
+use before its first lease only through what it writes. No collection removes a
 layout with a live holder file, one without holder files whose clock probe
 names a live process (the last to open it), one in which a live process
 leases or marks a key, or one whose holders or leases cannot be read. What

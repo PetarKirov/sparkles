@@ -443,6 +443,9 @@ struct RunStats
     /// The tasks that executed, in the order they finished; every other
     /// keyed task was reused.
     string[] executedTasks;
+    /// How many results the run published: none leaves the store as eviction
+    /// found it, which it need not look at again (BGS5).
+    size_t published;
     /// Per executed task: how long its action ran, and whether it succeeded
     /// (the run records of observability OD21 time each test leg).
     Duration[string] wallTimes;
@@ -1691,6 +1694,7 @@ struct ActionDriver
         store.discarded = null;
         if (published !is null)
         {
+            ++stats.published;
             store.recordPreimage(id.text, preimage);
             stats.resultKeys[id.text] = published.resultKey;
             if (hasManifest)

@@ -119,6 +119,10 @@ enum size_t fastRecordBound = 64;
 /// prune token a prune started with, written once it scanned every list.
 private enum prunedMarker = "pruned";
 
+/// BGS5: present while the last eviction left the store over a bound, a
+/// leased overshoot among it: a run that publishes nothing evicts only then.
+enum overshotMarker = "overshot";
+
 /// The token every change that can make a manifest prunable replaces
 /// (BGS5): a prune whose marker holds another token runs.
 private enum pruneToken = "prune-token";
@@ -1525,6 +1529,12 @@ struct Store(D)
         report.recordBytes = records;
         // BGS5: the journals of runs that ended, folded into `recency/`.
         foldJournals();
+        // What a run that publishes nothing must still evict: a leased
+        // overshoot, waiting for its leases to end.
+        if (report.resultBytes > resultsBound || report.recordBytes > recordsBound)
+            cast(void) v.writeFileAtomic(overshotMarker, "");
+        else
+            cast(void) v.unlinkAt(overshotMarker);
         return report;
     }
 
@@ -2896,6 +2906,53 @@ private bool word(scope const(char)[] line, string keyword, out string rest) @sa
     cast(void) store.collectGarbage(&alive);
     assert(statPath(holders.value, "9-9").hasError);
     assert(statPath(build.value, layoutDir ~ "/ended/9-9.dead").hasError, "folded once it was ended");
+}
+
+/// BGS5: an eviction that leaves the store over its bound, a live lease
+/// holding a result, says so in `overshot`, which the next eviction under the
+/// bound removes: a run that publishes nothing evicts only while it is there.
+@("build_graph.store.evict.overshotMarker")
+@system unittest
+{
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
+    import std.process : environment, thisProcessID;
+
+    auto vfs = new BlockingVfs;
+    auto tmp = openRoot!(Rights.all)(vfs, environment.get("TMPDIR", "/tmp"), ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    assert(!tmp.hasError);
+    const name = text("sparkles-store-overshot-", thisProcessID);
+    cast(void) tmp.value.removeTree(name);
+    auto top = tmp.value.walkAll(name);
+    scope (exit)
+        cast(void) tmp.value.removeTree(name);
+    auto build = top.value.walkAll("build");
+    alias S = Store!(typeof(build.value));
+    S store, reader;
+    assert(S.open(build.value, "1-1", store));
+    assert(S.open(build.value, "2-2", reader));
+    auto out_ = top.value.walkAll("runs/r/out");
+    auto dir = out_.value.walkAll("a");
+    char[100] bytes = 'a';
+    assert(!dir.value.writeFileAtomic("f", bytes[]).hasError);
+    ResultRecord r;
+    r.task = "a";
+    r.resultKey = "a-key";
+    r.outputs = [OutputRecord("f", 100, false, blake3(cast(const(ubyte)[]) bytes[]))];
+    assert(store.publish(out_.value, "a", r, "../../../build/" ~ layoutDir ~ "/results/{}/out") !is null);
+    store.releaseLeases();
+    bool everyone(string) => true;
+    bool overshot() => !statPath(build.value, layoutDir ~ "/" ~ overshotMarker).hasError;
+
+    assert(reader.find("a-key") !is null);
+    auto report = store.evict(50, 1UL << 30, &everyone);
+    assert(report.leased == ["a-key"] && overshot(), "the reader's lease holds it over the bound");
+    reader.releaseLeases();
+    report = store.evict(50, 1UL << 30, &everyone);
+    assert(report.evicted == ["a-key"] && !overshot(), "once the lease ended it went");
 }
 
 /// BGS4, BGS6: verification leases each result it rehashes, so another
