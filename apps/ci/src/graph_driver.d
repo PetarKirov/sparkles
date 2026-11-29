@@ -377,6 +377,56 @@ void marker(string name) @trusted
     cast(void) access(("/.plan-graph-" ~ name).toStringz, F_OK);
 }
 
+
+/**
+CIC7: a coverage build instruments the repository's own packages only. A
+target whose directory lies outside `root`, a registry package's, is built
+without `-cov` (and LDC's atomic counters): its coverage is not reported,
+and instrumenting it costs its compile, as the `dmd` frontend's does. Its
+variant is then the plain test's, keyed by its settings (BGV1) as any
+variant is, and both requests share its actions.
+*/
+void instrumentOnlyUnder(ref Resolution r, string root) @safe pure nothrow
+{
+    import sparkles.build_primitives.resolve.settings : BuildOption;
+
+    enum uint instrumented = BuildOption.coverage | BuildOption.coverageCTFE;
+    while (root.length > 1 && root[$ - 1] == '/')
+        root = root[0 .. $ - 1];
+    const under = root == "/" ? root : root ~ "/";
+    foreach (ref t; r.targets)
+    {
+        auto dir = t.directory;
+        while (dir.length > 1 && dir[$ - 1] == '/')
+            dir = dir[0 .. $ - 1];
+        if (dir != root && !dir.startsWith(under))
+            t.settings.options &= ~instrumented;
+    }
+}
+
+///
+@("graph_driver.instrumentOnlyUnder")
+@safe pure nothrow unittest
+{
+    import sparkles.build_primitives.resolve.configure : ResolvedTarget;
+    import sparkles.build_primitives.resolve.settings : BuildOption;
+
+    enum uint cov = BuildOption.coverage | BuildOption.debugMode;
+    Resolution r;
+    foreach (dir; ["/repo/libs/base", "/repo", "/nix/store/x-dmd", "/repo-other/lib", "/repo/libs/b/"])
+    {
+        ResolvedTarget t;
+        t.directory = dir;
+        t.settings.options = cov | BuildOption.coverageCTFE;
+        r.targets ~= t;
+    }
+    instrumentOnlyUnder(r, "/repo/");
+    assert(r.targets[0].settings.options == (cov | BuildOption.coverageCTFE));
+    assert(r.targets[1].settings.options == (cov | BuildOption.coverageCTFE), "the root package itself");
+    assert(r.targets[2].settings.options == BuildOption.debugMode, "a registry package, uninstrumented");
+    assert(r.targets[3].settings.options == BuildOption.debugMode, "a sibling directory sharing a prefix");
+    assert(r.targets[4].settings.options == (cov | BuildOption.coverageCTFE));
+}
 Planned planRepository(string root, bool markers = false, string only = null, Tools tools = Tools.init,
     string toolchain = "dev-shell", bool lint = true, const string[] packages = null, bool coverage = false,
     const string[] singleFiles = null, const string[] applications = null,
@@ -446,6 +496,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
             auto r = resolve(request, tree);
             if (r.hasError)
                 return Planned(fault() ? fault() : text(pkg.shortName, ": ", r.error.message));
+            instrumentOnlyUnder(r.value, root);
             mine ~= rs.length;
             rs ~= r.value;
         }

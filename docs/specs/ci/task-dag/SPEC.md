@@ -681,6 +681,15 @@ and one classification node. With coverage:
   in it has a provisional failure policy. A failure anywhere in it, and the
   provisional blocks it causes, neither triggers fail-fast nor fails the
   command (TDC4).
+- **Repository packages only:** only a target whose directory lies in the
+  repository is built with `-cov`. A registry package is built as the plain
+  test builds it: its coverage is never reported, and instrumenting it would
+  only lengthen its compile. Its variant, keyed by its settings like every
+  variant (BGV1), is then the plain test's, and both requests share its
+  actions. They are the plain chain's, not provisional: a failure of one fails
+  the command, as it would fail the plain test. A registry source library
+  that folds into a repository target compiles with that target, `-cov`
+  included.
 - **The fallback:** the plain compile, link and test sit behind an `onFailure`
   edge from the coverage link. They run only when the coverage build failed, and
   otherwise end `Blocked(conditionUnmet)`, which the summary counts as
