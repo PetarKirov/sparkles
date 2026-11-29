@@ -10,12 +10,14 @@ $(LIST
         its `output.log`, and `record`, their digests and the action's status;
         * `manifests/<key>` the manifest list of a declared key, most recently
         used first (BGK3);
-        * `leases/<key>/<holder>` one file per process using a result (BGS4);
+        * `holders/<holder>` one file per process that has the store open, its
+        lease journal: each result it leased, a line each (BGS4); with
+        `last-used`, touched by each, they date the layout and keep it in use
+        (BGS10);
+        * `ended/` the journals of processes that ended, which date what they
+        leased until eviction folds them into `recency/<key>` (BGS5);
         * `leases/<key>/.moving-<holder>` the mark of a process that moves the
         result, which a lookup misses on (BGS5);
-        * `holders/<holder>` one file per process that has the store open, and
-        `last-used`, touched by each, which date the layout and keep it in
-        use (BGS10);
         * `staging/` entries being written, published by one rename (BGS2);
         * `trash/` entries a loser, a corruption or a removal moved aside;
         * `probes/<digest>` a probe block, which every manifest naming it shares (BGK2);
@@ -30,10 +32,11 @@ for a compile, the digest of its declared key and its manifest's entries
 ($(LREF resultKey)). Every file the store writes records its format version
 (BGS10), and one in another format is a miss.
 
-Lookup ($(LREF Store.find)) leases the result, misses while another process
-moves it, and checks that each recorded output exists with its size (BGS6);
-one that does not is moved to `trash/` and is a miss. Publication ($(LREF Store.publish)) moves an
-action's output directory into a staging entry beside its record, publishes
+Lookup ($(LREF Store.find)) leases the result, a line appended to the
+process's journal, misses while another process marks it as moving it, and
+checks that each recorded output exists with its size (BGS6); one that does
+not is moved to `trash/` and is a miss. Publication ($(LREF Store.publish))
+moves an action's output directory into a staging entry beside its record, publishes
 the entry by one rename, and leaves a relative link in the output directory's
 place, so the run reads the result where the store holds it. When another
 producer published the key first, the entry goes to `trash/` and the link
@@ -59,9 +62,10 @@ import sparkles.build_graph.probes : parseProbes, Probes;
 // The system's random source (glibc 2.36 and later, the BSDs, macOS).
 private extern (C) void arc4random_buf(void* buf, size_t nbytes) nothrow @nogc;
 
-/// The store's layout version: the name of its directory, `v3` (BGS1, BGS10).
-/// 3: a key is marked while its result moves (BGS5).
-enum uint layoutVersion = 3;
+/// The store's layout version: the name of its directory, `v4` (BGS1, BGS10).
+/// 3: a key is marked while its result moves (BGS5). 4: a lease is a line in
+/// its holder's journal, and recency comes from the journals (BGS4, BGS5).
+enum uint layoutVersion = 4;
 
 /// Every field a file's identity is compared by (BGK5, BGS12): its device
 /// and inode, size, and modification and status-change times.
@@ -76,6 +80,36 @@ enum uint formatVersion = 2;
 
 /// How many manifests a declared key keeps (BGK3).
 enum size_t manifestBound = 16;
+
+/// How many ended lease journals a closing process leaves before it folds
+/// them into `recency/` (BGS5).
+enum size_t endedJournalBound = 64;
+
+// A remover's reading of one holder's lease journal (BGS4): which file, how
+// much of it, and the keys its complete lines lease.
+private struct JournalSeen
+{
+    ulong device, inode, size;
+    bool[string] keys;
+}
+
+// The keys a lease journal's complete lines name.
+private string[] journalKeys(const(ubyte)[] bytes) @safe pure
+{
+    size_t end = bytes.length;
+    while (end > 0 && bytes[end - 1] != '\n')
+        --end;
+    string[] keys;
+    size_t start;
+    foreach (i; 0 .. end)
+        if (bytes[i] == '\n')
+        {
+            if (i > start)
+                keys ~= (cast(const(char)[]) bytes[start .. i]).idup;
+            start = i + 1;
+        }
+    return keys;
+}
 
 /// How many whole-run records the store keeps (BGS12): one per plan and
 /// selection a run made, the least recently written going first.
@@ -367,7 +401,20 @@ struct Store(D)
     private D v;           // `<store>`
     private string holder; // this process's lease name
     private string[] leased;
+    private bool[string] leasedNow; // `leased`, by key
     private size_t staged;
+    // BGS4: this process's lease journal, `holders/<holder>`, one leased key
+    // a line, appended as each is leased; `journaling` while it is open and
+    // whole (a failed append ends every later lease).
+    private JournalFile journal;
+    private bool journaling;
+    private size_t journalsEnded;
+    // A remover's reading of each other holder's journal, by holder.
+    private JournalSeen[string] journalsSeen;
+
+    private enum journalMode = OpenMode(Access.write, Disposition.createOrTruncate);
+    private static auto openJournal(ref D d, string name) => d.openFile!journalMode(name);
+    private alias JournalFile = typeof(openJournal(*cast(D*) null, "").value);
 
     /// Why a publication failed, or what it found; null when nothing.
     string note;
@@ -386,6 +433,10 @@ struct Store(D)
     /// result to `trash/`: a test looks it up there from another store, as
     /// another process could. Null in every real run.
     void delegate(string key) beforeTrash;
+    /// Called with a key once a removal, replacement or eviction marked it,
+    /// before it reads the leases: a test looks it up from another store in
+    /// that window. Null in every real run.
+    void delegate(string key) afterMark;
     /// Whether a holder still runs, which lets a lookup reclaim a dead
     /// process's mark (BGS5); null counts every mark as live, and the mark
     /// waits for garbage collection or the next mark on its key.
@@ -464,13 +515,20 @@ struct Store(D)
             return false;
         enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
         // BGS10: the holder file first, so a collection of this layout that
-        // has yet to look at its holders sees it.
+        // has yet to look at its holders sees it. It is the lease journal too
+        // (BGS4).
         {
             auto holders = v.value.walkAll("holders");
-            if (holders.hasError || holders.value.openFile!mode(holder).hasError)
+            if (holders.hasError)
                 return false;
+            auto j = openJournal(holders.value, holder);
+            if (j.hasError)
+                return false;
+            s.journal = move(j.value);
+            s.journaling = true;
         }
-        foreach (sub; ["results", "manifests", "leases", "staging", "trash", "preimages", "recency", "records", "digests", "probes", "fast"])
+        foreach (sub; ["results", "manifests", "leases", "staging", "trash", "preimages", "recency", "records", "digests",
+                "probes", "fast", "ended"])
             if (v.value.walkAll(sub).hasError)
                 return false;
         // BGS10: the layout's last use. A truncating create and a one-byte
@@ -1066,48 +1124,58 @@ struct Store(D)
         return readAll(v, "results/" ~ resultKey ~ "/record", source);
     }
 
-    /// Leases `resultKey` for the rest of this process's run (BGS4), and
-    /// marks the result used now: its recency is when a lease on it was
-    /// last created (BGS5, D38). False when no lease file could be made.
+    /**
+    Leases `resultKey` for the rest of this process's run (BGS4): appends
+    it to this process's lease journal, one `write`. The journal's
+    modification time is the result's recency (BGS5, D38). False when the
+    journal is not open or an append to it failed: every later lease then
+    fails too, so no lease is half written.
+    */
     bool lease(string resultKey)
     {
-        foreach (k; leased)
-            if (k == resultKey)
-                return true;
-        enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
-        // Another holder's `releaseLeases` removes the key's directory once it
-        // is empty, which can fall between making it and creating the file
-        // in it: the directory is made again.
-        bool made;
-        foreach (attempt; 0 .. 3)
-        {
-            auto dir = v.walkAll("leases/" ~ resultKey);
-            if (dir.hasError)
-                continue;
-            if (!dir.value.openFile!mode(holder).hasError)
-            {
-                made = true;
-                break;
-            }
-        }
-        if (!made)
+        if (resultKey in leasedNow)
+            return true;
+        if (!appendJournal(resultKey ~ "\n"))
             return false;
+        leasedNow[resultKey] = true;
         leased ~= resultKey;
-        // Recency only orders eviction (D38), so it is a truncating create
-        // and a one-byte write, not an atomic write: an fsync per lookup was
-        // most of a warm run's time, and a crash only reorders eviction. The
-        // byte makes every touch change the size, from one to none and back,
-        // which moves the mtime on every file system: truncating an empty
-        // file moves it on Linux, not on APFS.
-        auto recency = v.walkAll("recency");
-        if (!recency.hasError)
-        {
-            auto touched = recency.value.openFile!mode(resultKey);
-            if (!touched.hasError)
+        return true;
+    }
+
+    /// BGS12: leases every key of `keys` as `lease` does, in one append.
+    bool leaseAll(const string[] keys)
+    {
+        string lines;
+        foreach (k; keys)
+            if (k !in leasedNow)
+                lines ~= k ~ "\n";
+        if (lines.length && !appendJournal(lines))
+            return false;
+        foreach (k; keys)
+            if (k !in leasedNow)
             {
-                static immutable ubyte[1] mark = ['\n'];
-                cast(void) touched.value.write(mark[]);
+                leasedNow[k] = true;
+                leased ~= k;
             }
+        return true;
+    }
+
+    // Appends `lines` to the lease journal, whole or not at all.
+    private bool appendJournal(string lines)
+    {
+        if (!journaling)
+            return false;
+        auto rest = cast(const(ubyte)[]) lines;
+        while (rest.length)
+        {
+            auto n = journal.write(rest);
+            if (n.hasError || n.value == 0)
+            {
+                // A partial line would run into the next: no more leases.
+                journaling = false;
+                return false;
+            }
+            rest = rest[n.value .. $];
         }
         return true;
     }
@@ -1115,6 +1183,24 @@ struct Store(D)
     /// BGS12: leases `resultKey` as a lookup does, then checks that no other
     /// process marks it (BGS4): false when either says the lookup would miss.
     bool hold(string resultKey) => lease(resultKey) && !markedByOthers(resultKey);
+
+    /// BGS12: `hold` for every key of `keys`, leased in one append before any
+    /// mark is read: the first key a lookup would miss on, or null.
+    string holdAll(const string[] keys)
+    {
+        if (!leaseAll(keys))
+            return keys.length ? keys[0] : null;
+        // The marks from one listing of `leases/`, read after the append: a
+        // key with no directory there has no mark (BGS5's mark makes it).
+        bool complete;
+        bool[string] marked;
+        foreach (k; names("leases", complete))
+            marked[k] = true;
+        foreach (k; keys)
+            if ((!complete || k in marked) && markedByOthers(k))
+                return k;
+        return null;
+    }
 
     /// BGS6: whether this hit is among those rehashed, drawn as a lookup
     /// draws it.
@@ -1126,6 +1212,8 @@ struct Store(D)
         import sparkles.base.vfs.types : StatMask;
 
         StoreEntry[] all;
+        // BGS5: a lease since the last fold is in a journal, live or ended.
+        const leasedAt = journalRecency();
         foreach (key; names("results"))
         {
             string source;
@@ -1146,6 +1234,9 @@ struct Store(D)
             }
             if (!st.hasError)
                 e.recency = st.value.mtimeNs;
+            if (auto t = key in leasedAt)
+                if (*t > e.recency)
+                    e.recency = *t;
             all ~= e;
         }
         return all;
@@ -1172,16 +1263,26 @@ struct Store(D)
     }
 
     /// Whether another process holds a live lease or mark on `resultKey`:
-    /// `alive` says whether a holder still runs. A dead holder's lease or
-    /// mark is reclaimed, by its own name (BGS4, BGS5). A lease directory
-    /// that cannot be read counts as held.
+    /// `alive` says whether a holder still runs. A mark is read first, then
+    /// every other live holder's lease journal (BGS4, BGS5). A dead holder's
+    /// mark is reclaimed, by its own name. A lease directory, a journal or
+    /// the holders' listing that cannot be read counts as held.
     bool leasedByOthers(string resultKey, scope bool delegate(string holder) alive)
     {
-        auto dir = v.walk("leases/" ~ resultKey);
+        if (marksByOthers(resultKey, alive))
+            return true;
+        return journalsLease(resultKey, alive);
+    }
+
+    // Whether another live process marks `key` (BGS5), reclaiming a dead
+    // one's mark by its name; an unreadable lease directory counts as one.
+    private bool marksByOthers(string key, scope bool delegate(string holder) alive)
+    {
+        auto dir = v.walk("leases/" ~ key);
         if (dir.hasError)
             return dir.error.kind != ErrorKind.notFound;
         bool complete;
-        const all = names("leases/" ~ resultKey, complete);
+        const all = names("leases/" ~ key, complete);
         bool live = !complete;
         foreach (h; all)
         {
@@ -1198,7 +1299,9 @@ struct Store(D)
 
     /**
     Garbage collection (BGS5): empties `trash/`, removes the staging entries
-    and leases of holders that no longer run. Returns how many entries went.
+    and marks of holders that no longer run, moves their journals to
+    `ended/`, and folds the ended journals into `recency/`. Returns how many
+    entries went.
     */
     size_t collectGarbage(scope bool delegate(string holder) alive)
     {
@@ -1220,16 +1323,20 @@ struct Store(D)
         auto leases = v.walk("leases");
         foreach (key; names("leases"))
         {
-            cast(void) leasedByOthers(key, alive);
-            if (!leases.hasError && !leased.canFind(key))
+            cast(void) marksByOthers(key, alive);
+            if (!leases.hasError && key != marking)
                 cast(void) leases.value.rmdirAt(key); // only when nothing is left in it
         }
-        // BGS10: the holder files of processes that ended.
+        // BGS10: the holder files of processes that ended, which are their
+        // journals: kept in `ended/` for their recency until folded.
         auto holders = v.walk("holders");
+        auto ended = v.walk("ended");
         if (!holders.hasError)
             foreach (h; names("holders"))
                 if (h != holder && !alive(h))
-                    cast(void) holders.value.unlinkAt(h);
+                    if (ended.hasError || holders.value.renameAt(h, ended.value, h ~ ".dead").hasError)
+                        cast(void) holders.value.unlinkAt(h);
+        foldJournals();
         n += sweepProbes();
         return n;
     }
@@ -1416,6 +1523,8 @@ struct Store(D)
             }
         }
         report.recordBytes = records;
+        // BGS5: the journals of runs that ended, folded into `recency/`.
+        foldJournals();
         return report;
     }
 
@@ -1438,6 +1547,7 @@ struct Store(D)
         if (d.hasError)
             return all;
         auto recency = v.walk("recency");
+        const leasedAt = dir == "manifests" ? journalRecency() : null;
         foreach (name; names(dir))
         {
             auto st = d.value.statAt(name, StatMask.mtime);
@@ -1455,6 +1565,9 @@ struct Store(D)
                         auto used = recency.value.statAt(lead[0].resultKey, StatMask.mtime);
                         if (!used.hasError && used.value.mtimeNs > mtime)
                             mtime = used.value.mtimeNs;
+                        if (auto t = lead[0].resultKey in leasedAt)
+                            if (*t > mtime)
+                                mtime = *t;
                     }
                 }
             }
@@ -1529,6 +1642,8 @@ struct Store(D)
         scope (exit)
             if (!keep || !moved)
                 unmark(key);
+        if (afterMark !is null)
+            afterMark(key);
         if (leasedByOthers(key, alive))
             return Trashed.leased;
         if (beforeTrash !is null)
@@ -1565,8 +1680,8 @@ struct Store(D)
         if (!dir.hasError)
             cast(void) dir.value.unlinkAt(markPrefix ~ holder);
         auto top = v.walk("leases");
-        if (!top.hasError && !leased.canFind(key))
-            cast(void) top.value.rmdirAt(key); // only when no lease or mark is left
+        if (!top.hasError)
+            cast(void) top.value.rmdirAt(key); // only when no other mark is left
     }
 
     /*
@@ -1605,30 +1720,187 @@ struct Store(D)
         return !results.value.renameAt(key, trash.value, lastTrashed).hasError;
     }
 
-    /// Ends every lease this process holds (BGS4).
+    /**
+    Ends every lease this process holds (BGS4): its journal moves to
+    `ended/`, where it keeps dating what it leased until eviction folds it
+    into `recency/` (BGS5), and a new, empty one takes its place.
+    */
     void releaseLeases()
     {
-        foreach (k; leased)
-        {
-            auto dir = v.walk("leases/" ~ k);
-            if (dir.hasError)
-                continue;
-            cast(void) dir.value.unlinkAt(holder);
-            auto top = v.walk("leases");
-            if (!top.hasError)
-                cast(void) top.value.rmdirAt(k); // only when no other holder's lease is left
-        }
-        leased = null;
+        endJournal();
+        auto holders = v.walk("holders");
+        if (holders.hasError)
+            return;
+        auto j = openJournal(holders.value, holder);
+        if (j.hasError)
+            return;
+        import core.lifetime : move;
+
+        journal = move(j.value);
+        journaling = true;
     }
 
-    /// Ends every lease this process holds, and its holder file: the layout
-    /// is no longer in use by it (BGS4, BGS10).
+    /// Ends every lease this process holds, and its holder file, which is its
+    /// journal: the layout is no longer in use by it (BGS4, BGS10).
     void close()
     {
-        releaseLeases();
+        endJournal();
+        // BGS5: ended journals beyond the bound are folded now, so warm runs
+        // that evict nothing do not pile them up.
+        if (names("ended").length > endedJournalBound)
+            foldJournals();
+    }
+
+    // Moves this process's journal to `ended/`, under a name no other
+    // journal there has, and forgets what it leased.
+    private void endJournal()
+    {
+        if (journaling || leased.length)
+        {
+            destroy(journal);
+            journaling = false;
+            auto holders = v.walk("holders");
+            auto ended = v.walk("ended");
+            const name = text(holder, ".", journalsEnded++);
+            if (!holders.hasError && (ended.hasError || holders.value.renameAt(holder, ended.value, name).hasError))
+                cast(void) holders.value.unlinkAt(holder);
+        }
+        leased = null;
+        leasedNow = null;
+    }
+
+    /*
+    BGS4: whether another live process leases `key`: whether its journal
+    lists it, read after the caller marked the key (BGS5). A journal is read
+    again only when its identity or size changed since this process last
+    read it; a line not yet ended by a line break is not yet a lease, and
+    the lookup that is writing it will meet the mark. A holder that has
+    ended (by `alive`) leases nothing. A journal or listing that cannot be
+    read counts as a lease.
+    */
+    private bool journalsLease(string key, scope bool delegate(string holder) alive)
+    {
+        bool complete;
+        const all = names("holders", complete);
+        if (!complete)
+            return true;
         auto holders = v.walk("holders");
-        if (!holders.hasError)
-            cast(void) holders.value.unlinkAt(holder);
+        if (holders.hasError)
+            return true;
+        foreach (h; all)
+        {
+            if (h == holder || !alive(h))
+                continue;
+            auto st = holders.value.statAt(h, identityMask);
+            if (st.hasError)
+            {
+                if (st.error.kind == ErrorKind.notFound)
+                    continue; // it ended meanwhile
+                return true;
+            }
+            auto seen = h in journalsSeen;
+            if (seen is null || seen.device != st.value.device || seen.inode != st.value.inode
+                || seen.size != st.value.size)
+            {
+                ubyte[] bytes;
+                if (!readBytes(holders.value, h, bytes))
+                    return true;
+                JournalSeen s = JournalSeen(st.value.device, st.value.inode, bytes.length);
+                foreach (line; journalKeys(bytes))
+                    s.keys[line] = true;
+                journalsSeen[h] = s;
+                seen = h in journalsSeen;
+            }
+            if (key in seen.keys)
+                return true;
+        }
+        return false;
+    }
+
+    /*
+    BGS5: each result's recency from the journals, live and ended: the
+    latest modification time of a journal that lists it.
+    */
+    private long[string] journalRecency()
+    {
+        long[string] at;
+        foreach (dir; ["holders", "ended"])
+        {
+            auto d = v.walk(dir);
+            if (d.hasError)
+                continue;
+            foreach (name; names(dir))
+            {
+                auto st = d.value.statAt(name, StatMask.mtime);
+                ubyte[] bytes;
+                if (st.hasError || !readBytes(d.value, name, bytes))
+                    continue;
+                foreach (k; journalKeys(bytes))
+                    if (auto t = k in at)
+                    {
+                        if (st.value.mtimeNs > *t)
+                            *t = st.value.mtimeNs;
+                    }
+                    else
+                        at[k] = st.value.mtimeNs;
+            }
+        }
+        return at;
+    }
+
+    /*
+    BGS5: folds the ended journals into `recency/`: each published result
+    one lists is touched once, in the order of the latest journal listing
+    it, oldest first, so their order stays; then the journals go.
+    */
+    private void foldJournals()
+    {
+        import std.algorithm.sorting : sort;
+
+        auto ended = v.walk("ended");
+        auto recency = v.walkAll("recency");
+        if (ended.hasError || recency.hasError)
+            return;
+        static struct Aged
+        {
+            string name;
+            long mtime;
+            string[] keys;
+        }
+        Aged[] all;
+        foreach (name; names("ended"))
+        {
+            auto st = ended.value.statAt(name, StatMask.mtime);
+            ubyte[] bytes;
+            if (st.hasError || !readBytes(ended.value, name, bytes))
+                continue;
+            string[] keys;
+            foreach (k; journalKeys(bytes))
+                keys ~= k;
+            all ~= Aged(name, st.value.mtimeNs, keys);
+        }
+        all.sort!((a, b) => a.mtime < b.mtime || a.mtime == b.mtime && a.name < b.name);
+        size_t[string] latest;
+        foreach (i, ref a; all)
+            foreach (k; a.keys)
+                latest[k] = i;
+        enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
+        foreach (i, ref a; all)
+        {
+            foreach (k; a.keys)
+                if (latest[k] == i && !statPath(v, "results/" ~ k).hasError)
+                {
+                    // A truncating create and a one-byte write: no fsync,
+                    // and the size changes, so the time moves everywhere.
+                    auto touched = recency.value.openFile!mode(k);
+                    if (!touched.hasError)
+                    {
+                        static immutable ubyte[1] mark = ['\n'];
+                        cast(void) touched.value.write(mark[]);
+                    }
+                }
+            cast(void) ended.value.unlinkAt(a.name);
+        }
     }
 
     private const(ResultRecord)* failed(string why)
@@ -2455,11 +2727,17 @@ private bool word(scope const(char)[] line, string keyword, out string rest) @sa
     // Another live process's mark holds it too: the replacement waits and
     // publishes nothing, a plain publication of the key publishes nothing,
     // and a lookup misses.
-    auto leases = build.value.walkAll(layoutDir ~ "/leases/a-key");
+    // The key's directory holds only marks, and goes with its last one.
     void markAs(string h)
     {
         enum mode = OpenMode(Access.write, Disposition.createNew);
+        auto leases = build.value.walkAll(layoutDir ~ "/leases/a-key");
         assert(!leases.value.openFile!mode(S.markPrefix ~ h).hasError);
+    }
+    void unmarkAs(string h)
+    {
+        auto leases = build.value.walk(layoutDir ~ "/leases/a-key");
+        assert(!leases.hasError && !leases.value.unlinkAt(S.markPrefix ~ h).hasError);
     }
     markAs("7-7");
     assert(publishOne("a", 'z', true) is null && store.replaceWaits, store.note);
@@ -2471,7 +2749,7 @@ private bool word(scope const(char)[] line, string keyword, out string rest) @sa
 
     // A dead holder's mark is reclaimed by its name: by garbage collection,
     // by a lookup that knows its holder ended, and by a replacement.
-    assert(!leases.value.unlinkAt(S.markPrefix ~ "7-7").hasError);
+    unmarkAs("7-7");
     markAs("9-9");
     assert(reader.find("a-key") is null, "a lookup that cannot tell misses");
     reader.releaseLeases();
@@ -2523,6 +2801,101 @@ private bool word(scope const(char)[] line, string keyword, out string rest) @sa
     assert(!older.value.unlinkAt(S.markPrefix ~ "2-2").hasError);
     assert(!older.value.openFile!(OpenMode(Access.write, Disposition.createNew))(S.markPrefix ~ "9-9").hasError);
     assert(collectOlderLayouts(build.value, &alive, layoutVersion, 0, force: true) == ["v1"], "a dead one does not");
+}
+
+/// BGS4, BGS5: the handshake through the lease journals. A lookup appends
+/// its lease, then reads the marks; a removal marks, then reads the journals.
+/// A lookup in between misses on the mark and the removal waits on its lease;
+/// a journal is read again once it grows or is replaced; a line not yet ended
+/// is no lease; a dead holder's journal leases nothing and goes to `ended/`.
+@("build_graph.store.leaseJournalRacesTheMove")
+@system unittest
+{
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
+    import std.process : environment, thisProcessID;
+
+    auto vfs = new BlockingVfs;
+    auto tmp = openRoot!(Rights.all)(vfs, environment.get("TMPDIR", "/tmp"), ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    assert(!tmp.hasError);
+    const name = text("sparkles-store-journal-", thisProcessID);
+    cast(void) tmp.value.removeTree(name);
+    auto top = tmp.value.walkAll(name);
+    assert(!top.hasError);
+    scope (exit)
+        cast(void) tmp.value.removeTree(name);
+    auto build = top.value.walkAll("build");
+    alias S = Store!(typeof(build.value));
+    S store, reader;
+    assert(S.open(build.value, "1-1", store));
+    assert(S.open(build.value, "2-2", reader));
+    bool alive(string h) => h != "9-9";
+    auto out_ = top.value.walkAll("runs/r/out");
+    void publishOne(string task)
+    {
+        cast(void) out_.value.removeTree(task); // the link the last one left
+        auto dir = out_.value.walkAll(task);
+        char[4] bytes = task[0];
+        assert(!dir.value.writeFileAtomic("f", bytes[]).hasError);
+        ResultRecord r;
+        r.task = task;
+        r.resultKey = task ~ "-key";
+        r.outputs = [OutputRecord("f", 4, false, blake3(cast(const(ubyte)[]) bytes[]))];
+        assert(store.publish(out_.value, task, r, "../../../build/" ~ layoutDir ~ "/results/{}/out") !is null,
+            store.note);
+    }
+    foreach (t; ["a", "b", "c", "d", "e"])
+        publishOne(t);
+    store.releaseLeases(); // the publisher holds none
+    string[] held;
+    string[] removing(string key) => store.remove((ref const ResultRecord r) => r.resultKey == key, &alive, held);
+
+    // A lookup after the mark, before the journals are read: it appends its
+    // lease and then meets the mark, so it misses, and the removal meets the
+    // lease, so it waits.
+    bool missed;
+    store.afterMark = (string key) { missed = reader.find(key) is null; };
+    assert(removing("a-key") == [] && held == ["a-key"] && missed, text(held));
+    store.afterMark = null;
+    assert(reader.find("a-key") !is null, "once the mark is gone the lookup hits");
+
+    // The removal read the reader's journal once; a lease appended since is
+    // seen, for the journal grew.
+    held = null;
+    assert(removing("b-key") == ["b-key"], "nothing leases b");
+    assert(reader.find("c-key") !is null);
+    assert(removing("c-key") == [] && held == ["c-key"], text(held));
+    // A journal replaced (its leases ended, a new one begun) is read again.
+    reader.releaseLeases();
+    held = null;
+    assert(reader.find("d-key") !is null);
+    assert(removing("c-key") == ["c-key"], "the ended journal leases nothing");
+    assert(removing("d-key") == [] && held == ["d-key"], text(held));
+    reader.releaseLeases();
+
+    // Another live holder's journal: a line not yet ended is no lease, an
+    // ended one is.
+    auto holders = build.value.walk(layoutDir ~ "/holders");
+    assert(!holders.value.writeFileAtomic("3-3", "e-ke").hasError);
+    held = null;
+    store.afterMark = (string key) { assert(!holders.value.writeFileAtomic("3-3", "e-key\n").hasError); };
+    assert(removing("e-key") == [] && held == ["e-key"], "the line ended after the mark");
+    store.afterMark = null;
+    assert(!holders.value.writeFileAtomic("3-3", "e-ke").hasError);
+    assert(removing("e-key") == ["e-key"], "an unended line is no lease");
+    publishOne("e");
+    store.releaseLeases();
+    // A dead holder's journal leases nothing, and garbage collection keeps it
+    // in `ended/` for its recency.
+    assert(!holders.value.unlinkAt("3-3").hasError);
+    assert(!holders.value.writeFileAtomic("9-9", "e-key\n").hasError);
+    assert(removing("e-key") == ["e-key"]);
+    cast(void) store.collectGarbage(&alive);
+    assert(statPath(holders.value, "9-9").hasError);
+    assert(statPath(build.value, layoutDir ~ "/ended/9-9.dead").hasError, "folded once it was ended");
 }
 
 /// BGS4, BGS6: verification leases each result it rehashes, so another
@@ -2888,7 +3261,7 @@ private string[] repeatLines(string s, size_t n) @safe pure
     import sparkles.event_horizon.sys : BlockingVfs;
     import std.conv : octal;
     import std.datetime.systime : Clock, SysTime;
-    import std.file : setAttributes, setTimes;
+    import std.file : dirEntries, setAttributes, setTimes, SpanMode;
     import std.path : buildPath;
     import std.process : environment, thisProcessID;
 
@@ -2981,11 +3354,13 @@ private string[] repeatLines(string s, size_t n) @safe pure
     cast(void) lists.value.unlinkAt("d");
     cast(void) lists.value.unlinkAt("locked");
     const b = publishOne("b");
-    // `b`'s publication dated it moments before the hit on `a` below; on a
-    // kernel whose file clock ticks coarsely (HZ 100: 10 ms) the two can
-    // share a timestamp, and the tie then goes by name. Date it earlier.
-    setTimes(buildPath(v, "recency", b), SysTime(Clock.currStdTime - 200_000_000L),
-        SysTime(Clock.currStdTime - 200_000_000L));
+    // `b`'s publication dated it, in the journal it ended, moments before the
+    // hit on `a` below, in a journal of its own; on a kernel whose file clock
+    // ticks coarsely (HZ 100: 10 ms) the two can share a timestamp, and the
+    // tie then goes by name. Date it earlier.
+    store.releaseLeases();
+    foreach (e; dirEntries(buildPath(v, "ended"), SpanMode.shallow))
+        setTimes(e.name, SysTime(Clock.currStdTime - 200_000_000L), SysTime(Clock.currStdTime - 200_000_000L));
     const mFirst = Manifest([ManifestEntry("first.d", zero)]), mSecond = Manifest([ManifestEntry("second.d", zero)]);
     store.useManifest("first", mFirst, a);
     const earlier = SysTime(Clock.currStdTime - 100_000_000L);

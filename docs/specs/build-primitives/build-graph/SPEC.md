@@ -811,21 +811,22 @@ what an action uses without changing anything it read.
 
 The store's layout is:
 
-| Directory                  | Holds                                                                                  |
-| -------------------------- | -------------------------------------------------------------------------------------- |
-| `<store>/results/<key>/`   | a published result: outputs, diagnostics, digests                                      |
-| `<store>/manifests/<key>`  | the manifest list of a declared key                                                    |
-| `<store>/records/<key>`    | the digest record of an evicted result (BGS5)                                          |
-| `<store>/preimages/<task>` | the declared-key preimage a task last published (BGS8)                                 |
-| `<store>/leases/<key>/`    | one lease file per process using a result, and the marks of processes moving it (BGS5) |
-| `<store>/last-used`        | touched by every run that opens the store (BGS10)                                      |
-| `<store>/holders/<holder>` | one file per process that has the store open (BGS10)                                   |
-| `<store>/staging/`         | entries being written                                                                  |
-| `<store>/trash/`           | entries being evicted or discarded                                                     |
-| `<store>/prune-token`      | replaced by each change that can make a manifest prunable                              |
-| `<store>/pruned`           | the prune token a complete scan of the lists started with                              |
-| `<store>/probes/<digest>`  | a probe block (BGK2), shared by every manifest naming it                               |
-| `<store>/fast/<run key>`   | the whole-run record of a run that reused every keyed action (BGS12)                   |
+| Directory                  | Holds                                                                         |
+| -------------------------- | ----------------------------------------------------------------------------- |
+| `<store>/results/<key>/`   | a published result: outputs, diagnostics, digests                             |
+| `<store>/manifests/<key>`  | the manifest list of a declared key                                           |
+| `<store>/records/<key>`    | the digest record of an evicted result (BGS5)                                 |
+| `<store>/preimages/<task>` | the declared-key preimage a task last published (BGS8)                        |
+| `<store>/leases/<key>/`    | the marks of processes moving a result (BGS5)                                 |
+| `<store>/last-used`        | touched by every run that opens the store (BGS10)                             |
+| `<store>/holders/<holder>` | one file per process that has the store open, its lease journal (BGS4, BGS10) |
+| `<store>/ended/`           | the lease journals of processes that ended, until eviction folds them (BGS5)  |
+| `<store>/staging/`         | entries being written                                                         |
+| `<store>/trash/`           | entries being evicted or discarded                                            |
+| `<store>/prune-token`      | replaced by each change that can make a manifest prunable                     |
+| `<store>/pruned`           | the prune token a complete scan of the lists started with                     |
+| `<store>/probes/<digest>`  | a probe block (BGK2), shared by every manifest naming it                      |
+| `<store>/fast/<run key>`   | the whole-run record of a run that reused every keyed action (BGS12)          |
 
 **BGS1: One store per machine.** Results **must** live in one store per user and
 machine, under `$XDG_CACHE_HOME/sparkles/build` (`~/.cache/sparkles/build` when
@@ -875,12 +876,17 @@ holds.
 **BGS4: Leases.** A process **must** lease every result it looks up or
 publishes, and **must** hold the lease until its run ends.
 
-- **Lease files:** a lease is a file under `leases/<key>/`, named by the
-  holder's process id and start time, and on Linux its PID namespace. A
-  lease whose holder is gone is reclaimed. A holder is gone when no process
-  has its id in its namespace; a holder in another namespace, such as a
-  container sharing the cache, counts as running, so its leases and marks
-  (BGS5) wait for garbage collection in its own namespace.
+- **Lease journals:** a lease is a line, the result key, in the holder's
+  journal, `holders/<holder>`: one file per process, named by its process id
+  and start time, and on Linux its PID namespace, which it creates as it
+  opens the store and appends to with one write per lease, or one for many. A
+  line not yet ended by a line break is no lease. Ending its leases moves the
+  journal to `ended/` and begins an empty one; ending its run moves it there
+  too. A holder is gone when no process has its id in its namespace; a holder
+  in another namespace, such as a container sharing the cache, counts as
+  running, so its leases and marks (BGS5) wait for garbage collection in its
+  own namespace. A gone holder's journal leases nothing, and garbage
+  collection moves it to `ended/`.
 - **Lookup:** an action's lookup happens when the executor admits it (TDM7),
   not when the graph is planned, so it sees what concurrent producers
   published meanwhile. Lookup creates the lease, then checks that no other
@@ -901,10 +907,15 @@ by evicting its least recently used entries first:
   preimages, 1 GiB by default. Large results therefore never evict the small records that later
   lookups need.
 
-A result's recency is the time a lease on it was last created (BGS4); the
-store does not read access times
+A result's recency is the last time a lease on it was written: the latest
+modification time of a journal, live or ended, that lists it (BGS4), or of
+`recency/<key>`, into which eviction and garbage collection fold the ended
+journals, touching each listed result once in the order of the latest
+journal listing it; a result no lease names is dated by its publication.
+The store does not read access times
 ([D38](./decisions.md#d38-plain-lru-touched-at-lease-creation-accepted)).
-Eviction follows these rules:
+A process that ends leaves its journal in `ended/`, and one that would
+leave more than 64 there folds them first. Eviction follows these rules:
 
 - **Off the publish path:** eviction runs when a bound is exceeded, in a task
   of its own, and evicts down to 90 % of the bound. Publication never waits
@@ -958,16 +969,18 @@ An eviction of a result:
 
 1. marks the key as moving its result: `leases/<key>/.moving-<holder>`,
    named by the process as its lease is;
-2. skips a result with a live lease or another live process's mark, and
-   one whose lease directory cannot be read;
+2. skips a result that another live process's journal leases or its mark
+   marks, and one whose lease directory, journal or holders cannot be read;
 3. writes its digest record;
 4. renames the result into `trash/` under a unique name;
 5. removes the mark.
 
-The mark is made before the leases are read, and a lookup reads it after
-it made its lease (BGS4), so of the two at least one sees the other: either
-the eviction sees the lease and skips the result, or the lookup sees the
-mark and misses. No process reads an entry that moves, and none is moved
+The mark is made before the journals are read, and a lookup reads it after
+it appended its lease (BGS4), so of the two at least one sees the other:
+either the eviction sees the lease and skips the result, or the lookup sees
+the mark and misses. A journal is read again whenever its identity or size
+changed since the process last read it, and a line still being written is
+no lease: the lookup writing it then meets the mark. No process reads an entry that moves, and none is moved
 back. Of two processes that mark one key at once, at least one skips it,
 and a mark made after a replacement moved the result meets its lease. A
 mark is removed only by its own process, or by name once its holder has
@@ -976,9 +989,9 @@ mark that holds its key's lookups to misses until a lookup that can tell
 its holder ended, garbage collection, or the next mark on the key reclaims
 it.
 
-Garbage collection removes `trash/`, stale `staging/` entries, the marks
-and leases of processes that have ended, and older layouts as BGS10
-allows.
+Garbage collection removes `trash/`, stale `staging/` entries and the marks
+of processes that have ended, moves their journals to `ended/` and folds
+them, and removes older layouts as BGS10 allows.
 
 _Rationale:_ archive and link keys digest their inputs' outputs. Without the
 record, evicting an archive whose link result survives would force the archive
@@ -1089,13 +1102,14 @@ process that does. A change to how a list is read, such as the
 probe blocks and cached result keys of layout 2, takes a layout of its own,
 so an older revision, which would read the new lists without them, never
 reads or prunes them. A change to the protocol by which processes share an
-entry, such as the marks of layout 3 (BGS5), takes one too, so a revision
-that does not follow it never shares a store with one that does.
+entry, such as the marks of layout 3 (BGS5) and the lease journals of
+layout 4 (BGS4), takes one too, so a revision that does not follow it never
+shares a store with one that does.
 
 Revisions take turns on one machine: worktrees and agents on different
 revisions run at once, or one after another. Every run that opens a layout
-makes a holder file, `holders/<holder>`, which it removes when it ends, and
-touches its `last-used` stamp. A layout's last use is the latest
+makes a holder file, `holders/<holder>`, its lease journal, which it moves
+to `ended/` when it ends, and touches its `last-used` stamp. A layout's last use is the latest
 modification time of its directory and of each entry in it: the stamp, its
 clock probe (BGK5), which every run writes as it opens the store, and its
 `holders/`, `leases/`, `staging/`, `results/` and other directories, which

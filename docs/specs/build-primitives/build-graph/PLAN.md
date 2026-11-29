@@ -461,6 +461,7 @@ Stages, each measured as it lands:
     | ------------------------------------------------------------------ | ------- |
     | before                                                             | 0.826 s |
     | the whole-run record (BGS12): every fact checked, no key or lookup | 0.534 s |
+    | a lease is a line in the run's journal (layout 4)                  | 0.497 s |
 
     The record holds 593 results and the facts their keys and lookups rested
     on; a run that finds every one holding links each action to its result.
