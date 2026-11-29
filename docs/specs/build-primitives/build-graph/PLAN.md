@@ -454,6 +454,18 @@ Stages, each measured as it lands:
    and a run whose every input holds by identity taking the last all-hit
    run's result keys without deriving them.
 
+10. **A run with nothing changed decides once.** On pc2-local, a fully warm
+    `ci test --build-only` over one cache, 7 runs per commit, medians:
+
+    | Commit                                                             | Wall    |
+    | ------------------------------------------------------------------ | ------- |
+    | before                                                             | 0.826 s |
+    | the whole-run record (BGS12): every fact checked, no key or lookup | 0.534 s |
+
+    The record holds 593 results and the facts their keys and lookups rested
+    on; a run that finds every one holding links each action to its result.
+    The run phase 0.49–0.62 s → 0.22–0.34 s.
+
 Gate:
 
 - Oracle `bgp2`: a second request with nothing changed takes the kept plan,

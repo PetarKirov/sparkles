@@ -556,6 +556,8 @@ struct Checked
     string why;         /// why not, when not
     ReusablePlan plan;  /// the plan, when reused
     size_t rehashed;    /// files read because their identity did not settle it
+    /// The kept plan's digest, as hex, when reused: what names its actions (BGS12).
+    string digest;
 }
 
 /**
@@ -690,7 +692,8 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
         if (t.values.length)
             p.singleFileErrors[t.key] = t.values[0];
     p.artifacts = s.artifacts;
-    return Checked(reused: true, plan: p, rehashed: c.rehashed);
+    ubyte[32] kept = source[planMagic.length .. head];
+    return Checked(reused: true, plan: p, rehashed: c.rehashed, digest: hex(kept));
 }
 
 

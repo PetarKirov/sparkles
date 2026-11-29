@@ -825,6 +825,7 @@ The store's layout is:
 | `<store>/prune-token`      | replaced by each change that can make a manifest prunable                              |
 | `<store>/pruned`           | the prune token a complete scan of the lists started with                              |
 | `<store>/probes/<digest>`  | a probe block (BGK2), shared by every manifest naming it                               |
+| `<store>/fast/<run key>`   | the whole-run record of a run that reused every keyed action (BGS12)                   |
 
 **BGS1: One store per machine.** Results **must** live in one store per user and
 machine, under `$XDG_CACHE_HOME/sparkles/build` (`~/.cache/sparkles/build` when
@@ -1128,6 +1129,56 @@ remote cache it gains **must** meet this requirement first.
 
 _Rationale:_ a snapshot is the only design without a timestamp window, and a
 wrong result in a shared cache reaches every machine that uses it.
+
+**BGS12: The whole-run record.** A run that reused every keyed action from
+the store **may** keep a record of it, `<store>/fast/<run key>`: each keyed
+action's declared key, result key and outputs digest, and every fact its keys
+and lookups rested on. A later run with the same run key **may** take each
+keyed action's result from the record, building no key and looking nothing
+up, only when every fact still holds. Otherwise it **must** look every
+action up as a run without a record does.
+
+- **The run key** names the run's actions: the plan's request, the kept
+  plan's digest (BGP2), and the selection made from it (`--build-only`, the
+  tasks a selection kept). Only a run that reused its plan keeps or reads a
+  record, and a determinism check (BGS9), an explanation (BGS8), a
+  replacement (BGS7), a confined run, a run with the cache inside the worktree
+  and one with `SPARKLES_CI_FAST_PATH=0` keep and read none. The record also
+  names the toolchain identity, the worktree, the cache and the digest of the
+  store's secret (BGS8), and is another run's record when any differs.
+- **Facts:** each worktree file a key or a manifest read, by its identity
+  (device, inode, size, modification and status-change times) when both its
+  times predate the store's clock by BGK5's two seconds, and otherwise by the
+  digest of its content, read again; each absolute file by its content; each
+  file that could not be read; each path whose existence a key or lookup
+  asked; each directory a listing answered from (BGK2) or a tree walk read
+  (BGK6), by its identity under the same rule and otherwise by its names,
+  listed again; and each store path a lookup read or found missing: the
+  result's entry, record, `out/` and outputs, the manifest list, the probe
+  block, by identity. A path checked by identity is read through a root that
+  refuses every symbolic link, so a link anywhere on it falls back; a worktree
+  file read through its links is resolved again and must lead where it did.
+- **What keeps no record:** a run with any miss, failure replayed, result
+  served from a digest record, action without a key, or action not reached;
+  a lookup that met a mark, a lease it could not make or a corrupt entry; a
+  key or lookup that read the run directory outside `out/`, or a path the
+  run writes; a file dated in the future (BGK5); a tree walk that could not
+  list or stat an entry; and a path with a tab or a line break.
+- **Leases and corruption:** a run the record serves leases every recorded
+  result, then checks that no other process marks it, before it checks any
+  fact (BGS4). It draws BGS6's sample of hits and rehashes each one drawn as
+  a lookup would, and a result that does not match falls back.
+- **A link that fails:** when linking a served action's output directory
+  fails, that action and every later one are looked up; the ones already
+  linked rested on facts that held, and every looked-up action's consumers
+  key on the recorded outputs digests.
+- **Bound:** the store keeps the 64 most recently written records.
+
+_Rationale:_ a run with nothing changed spends almost all its time building
+keys and looking up results it will reuse. The record's facts are the union
+of what those keys and lookups read, so checking them is the same decision
+made from one pass over the file system, and any doubt costs only the full
+lookups.
 
 The store also reports each lookup's outcome and miss reason, and keeps a
 bounded journal of evicted keys to tell an eviction from a first build

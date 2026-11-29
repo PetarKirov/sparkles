@@ -19,6 +19,8 @@ $(LIST
         * `staging/` entries being written, published by one rename (BGS2);
         * `trash/` entries a loser, a corruption or a removal moved aside;
         * `probes/<digest>` a probe block, which every manifest naming it shares (BGK2);
+        * `fast/<run key>` the whole-run record of a run that reused every keyed
+        action (BGS12);
         * `pruned` present while no manifest list holds a manifest whose
         result is neither published nor recorded (BGS5).
 )
@@ -61,6 +63,10 @@ private extern (C) void arc4random_buf(void* buf, size_t nbytes) nothrow @nogc;
 /// 3: a key is marked while its result moves (BGS5).
 enum uint layoutVersion = 3;
 
+/// Every field a file's identity is compared by (BGK5, BGS12): its device
+/// and inode, size, and modification and status-change times.
+enum StatMask identityMask = cast(StatMask)(StatMask.mtime | StatMask.identity | StatMask.change);
+
 /// The layout directory's name beneath the store's top directory.
 enum string layoutDir = text("v", layoutVersion);
 
@@ -70,6 +76,10 @@ enum uint formatVersion = 2;
 
 /// How many manifests a declared key keeps (BGK3).
 enum size_t manifestBound = 16;
+
+/// How many whole-run records the store keeps (BGS12): one per plan and
+/// selection a run made, the least recently written going first.
+enum size_t fastRecordBound = 64;
 
 /// The marker that no manifest list holds a prunable manifest (BGS5): the
 /// prune token a prune started with, written once it scanned every list.
@@ -381,6 +391,18 @@ struct Store(D)
     /// waits for garbage collection or the next mark on its key.
     bool function(string holder) @safe nothrow holderAlive;
 
+    /**
+    BGS12: what a lookup's answer rests on, for a run that records it: called
+    with each store path a lookup read or found missing, relative to
+    `<store>`, and its metadata as read (the open file's, for one it read),
+    or null for one that is missing. Null records nothing.
+    */
+    void delegate(string path, const(Stat)* st) evidence;
+    /// BGS12: set when a lookup's answer rested on what does not last: a
+    /// lease that could not be made, another process's mark, or an entry
+    /// found corrupt. Only the caller clears it.
+    bool unsettled;
+
     /// BGS6: the fraction of hits whose every recorded digest a lookup
     /// rehashes, chosen at random; one rehashes every hit.
     double hashSample = 1.0 / 64;
@@ -448,7 +470,7 @@ struct Store(D)
             if (holders.hasError || holders.value.openFile!mode(holder).hasError)
                 return false;
         }
-        foreach (sub; ["results", "manifests", "leases", "staging", "trash", "preimages", "recency", "records", "digests", "probes"])
+        foreach (sub; ["results", "manifests", "leases", "staging", "trash", "preimages", "recency", "records", "digests", "probes", "fast"])
             if (v.value.walkAll(sub).hasError)
                 return false;
         // BGS10: the layout's last use. A truncating create and a one-byte
@@ -564,12 +586,24 @@ struct Store(D)
     {
         if (auto cached = digest in probeBlocks)
             return *cached;
-        string source;
+        ubyte[] bytes;
+        Stat st;
         Probes* p = new Probes;
         string[] rest;
-        if (!readAll(v, "probes/" ~ digest, source) || !parseProbes(source, *p, rest) || rest.length
-            || p.digest != digest)
+        if (!readBytes(v, "probes/" ~ digest, bytes, st, identityMask))
+        {
+            if (evidence !is null)
+                evidence("probes/" ~ digest, null);
             return null;
+        }
+        const source = (() @trusted => cast(string) bytes)();
+        if (!parseProbes(source, *p, rest) || rest.length || p.digest != digest)
+        {
+            unsettled = true;
+            return null;
+        }
+        if (evidence !is null)
+            evidence("probes/" ~ digest, &st);
         probeBlocks[digest] = p;
         return p;
     }
@@ -622,10 +656,14 @@ struct Store(D)
     /// The manifests recorded for `declaredKey`, most recently used first.
     Manifest[] manifests(string declaredKey)
     {
-        string source;
-        if (!readAll(v, "manifests/" ~ declaredKey, source))
+        ubyte[] bytes;
+        Stat st;
+        const read = readBytes(v, "manifests/" ~ declaredKey, bytes, st, identityMask);
+        if (evidence !is null)
+            evidence("manifests/" ~ declaredKey, read ? &st : null);
+        if (!read)
             return null;
-        return parseManifestList(source);
+        return parseManifestList((() @trusted => cast(string) bytes)());
     }
 
     /// Records `m`, whose result key is `key`, as the most recently used
@@ -674,31 +712,69 @@ struct Store(D)
         // BGS4: the lease first, then the mark, so a removal either sees the
         // lease or this sees its mark.
         if (!lease(resultKey) || markedByOthers(resultKey))
+        {
+            unsettled = true;
             return null;
+        }
         // The entry examined, the one a corruption found in it moves (BGS6).
         ulong[2] seen;
-        if (!identityOf(resultKey, seen))
+        Stat entry;
+        const entryPath = "results/" ~ resultKey;
+        if (!identityOf(resultKey, seen, entry))
+        {
+            if (evidence !is null)
+                evidence(entryPath, null);
             return null;
-        string source;
-        if (!readAll(v, "results/" ~ resultKey ~ "/record", source))
+        }
+        if (evidence !is null)
+            evidence(entryPath, &entry);
+        ubyte[] recordBytes;
+        Stat held;
+        // A record that cannot be read or parsed beside a published entry is
+        // no answer to keep.
+        if (!readBytes(v, entryPath ~ "/record", recordBytes, held, identityMask))
+        {
+            unsettled = true;
             return null;
+        }
         auto r = new ResultRecord;
-        if (!parseRecord(source, *r) || r.resultKey != resultKey)
+        if (!parseRecord((() @trusted => cast(string) recordBytes)(), *r) || r.resultKey != resultKey)
+        {
+            unsettled = true;
             return null;
+        }
+        if (evidence !is null)
+            evidence(entryPath ~ "/record", &held);
         // BGF4: the store refuses links, so every component an output's path
         // crosses is checked before anything is read through it.
-        if (const link = linkIn("results/" ~ resultKey ~ "/out"))
+        if (const link = linkIn(entryPath ~ "/out"))
             return discard(resultKey, link, seen);
-        auto out_ = v.walk("results/" ~ resultKey ~ "/out");
+        auto out_ = v.walk(entryPath ~ "/out");
         if (out_.hasError)
             return discard(resultKey, "its out directory is missing", seen);
+        if (evidence !is null)
+        {
+            auto st = out_.value.stat(identityMask);
+            if (st.hasError)
+                unsettled = true;
+            else
+            {
+                const s = st.value;
+                evidence(entryPath ~ "/out", &s);
+            }
+        }
         foreach (ref o; r.outputs)
         {
-            if (const link = linkIn("results/" ~ resultKey ~ "/out/" ~ o.path))
+            if (const link = linkIn(entryPath ~ "/out/" ~ o.path))
                 return discard(resultKey, link, seen);
-            auto st = statPath(out_.value, o.path);
+            auto st = statPath(out_.value, o.path, identityMask);
             if (st.hasError || st.value.kind != EntryKind.regular || st.value.size != o.size)
                 return discard(resultKey, "output " ~ o.path ~ " is missing or changed size", seen);
+            if (evidence !is null)
+            {
+                const s = st.value;
+                evidence(entryPath ~ "/out/" ~ o.path, &s);
+            }
         }
         // BGS6: a sample of hits is rehashed.
         if (hashSample > 0 && (hashSample >= 1 || sampled(hashSample)))
@@ -943,6 +1019,34 @@ struct Store(D)
                 st.ctimeNs, "\nrecorded ", recordedNs, "\ndigest ", hexOf(digest), "\n"));
     }
 
+    /// BGS12: the whole-run record kept under `key`, or null.
+    string fastRecord(string key)
+    {
+        string source;
+        return readAll(v, "fast/" ~ key, source) ? source : null;
+    }
+
+    /// BGS12: keeps `text` as the whole-run record under `key`, replacing
+    /// the one there; past `fastRecordBound`, the least recently written go.
+    void keepFastRecord(string key, string text_)
+    {
+        auto dir = v.walkAll("fast");
+        if (dir.hasError || dir.value.writeFileAtomic(key, text_).hasError)
+            return;
+        auto all = oldestFirst("fast");
+        foreach (ref e; all.length > fastRecordBound ? all[0 .. $ - fastRecordBound] : null)
+            if (e.name != key)
+                cast(void) dir.value.unlinkAt(e.name);
+    }
+
+    /// BGS12: removes the whole-run record under `key`, if any.
+    void dropFastRecord(string key)
+    {
+        auto dir = v.walk("fast");
+        if (!dir.hasError)
+            cast(void) dir.value.unlinkAt(key);
+    }
+
     /// The digest record an evicted `resultKey` left (BGS5), or null.
     ResultRecord* record(string resultKey)
     {
@@ -1007,6 +1111,14 @@ struct Store(D)
         }
         return true;
     }
+
+    /// BGS12: leases `resultKey` as a lookup does, then checks that no other
+    /// process marks it (BGS4): false when either says the lookup would miss.
+    bool hold(string resultKey) => lease(resultKey) && !markedByOthers(resultKey);
+
+    /// BGS6: whether this hit is among those rehashed, drawn as a lookup
+    /// draws it.
+    bool sampledHit() => hashSample > 0 && (hashSample >= 1 || sampled(hashSample));
 
     /// Every published result, with its output bytes and recency (BGS7).
     StoreEntry[] entries()
@@ -1532,6 +1644,7 @@ struct Store(D)
     // moves.
     private ResultRecord* discard(string key, string why, const ulong[2] seen)
     {
+        unsettled = true;
         note = "corrupt result " ~ key ~ ": " ~ why;
         discarded ~= note;
         unpruned();
@@ -1555,10 +1668,18 @@ struct Store(D)
     // is there.
     private bool identityOf(string key, out ulong[2] id)
     {
-        auto st = statPath(v, "results/" ~ key, StatMask.identity);
-        if (st.hasError || !st.value.hasIdentity)
+        Stat ignored;
+        return identityOf(key, id, ignored);
+    }
+
+    // ditto, with the entry's metadata under `identityMask`.
+    private bool identityOf(string key, out ulong[2] id, out Stat st)
+    {
+        auto s = statPath(v, "results/" ~ key, identityMask);
+        if (s.hasError || !s.value.hasIdentity)
             return false;
-        id = [st.value.device, st.value.inode];
+        st = s.value;
+        id = [st.device, st.inode];
         return true;
     }
 }
@@ -2039,6 +2160,14 @@ bool readAll(D)(ref D dir, scope const(char)[] path, out string text_)
 /// ditto, as bytes.
 bool readBytes(D)(ref D dir, scope const(char)[] path, out ubyte[] bytes)
 {
+    Stat ignored;
+    return readBytes(dir, path, bytes, ignored, StatMask.basic);
+}
+
+/// ditto, with `identity` the open file's metadata under `mask`: what was
+/// read, whatever replaced the name since.
+bool readBytes(D)(ref D dir, scope const(char)[] path, out ubyte[] bytes, out Stat identity, StatMask mask)
+{
     size_t slash = path.length;
     while (slash > 0 && path[slash - 1] != '/')
         --slash;
@@ -2053,7 +2182,12 @@ bool readBytes(D)(ref D dir, scope const(char)[] path, out ubyte[] bytes)
         // end needs no growth, and never zeroed: an archive is megabytes.
         static ubyte[] fresh(size_t n) @trusted => uninitializedArray!(ubyte[])(n);
         enum size_t initial = 64 * 1024;
-        const st = file.value.stat();
+        const st = file.value.stat(mask);
+        // A plain read sizes its buffer by guess without it.
+        if (st.hasError && mask != StatMask.basic)
+            return false;
+        if (!st.hasError)
+            identity = st.value;
         ubyte[] buffer = fresh(st.hasError || st.value.size >= size_t.max / 2 ? initial
             : cast(size_t) st.value.size + 1);
         size_t n;

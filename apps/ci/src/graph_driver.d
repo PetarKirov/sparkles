@@ -1494,7 +1494,7 @@ private PlanClock planClock(string cache) @safe
 
 // Takes the plan kept in `file` for `request` into `plan` when nothing it
 // read changed; says why not at trace level.
-private bool takeKeptPlan(string file, string request, out Planned plan)
+private bool takeKeptPlan(string file, string request, out Planned plan, out string digest)
 {
     import std.exception : assumeUnique;
     import std.file : exists, read;
@@ -1539,6 +1539,7 @@ private bool takeKeptPlan(string file, string request, out Planned plan)
         return false;
     }
     trace(i"plan: reused, $(c.plan.reads.entries.length) reads checked, $(c.rehashed) files read");
+    digest = c.digest;
     plan.graph = cast(ActionGraph) c.plan.graph;
     plan.reads = cast(ReadSet) c.plan.reads;
     plan.text = c.plan.text;
@@ -1592,6 +1593,44 @@ private void keepPlan(string cache, string request, const ref Planned plan, Plan
     if (bytes.length && openPlans(cache, plans))
         cast(void) plans.writeFileAtomic(request ~ ".plan", bytes);
 }
+/**
+BGS12: what names a run's actions for its whole-run record: the plan's
+request and the kept plan's digest, which name every action planned, and the
+selection made from them: `--build-only`, and the ids a task selection kept
+(`selected`, null for the whole plan). Another plan, another selection, or
+another `ci` (in the request) is another record.
+*/
+string fastPathKey(string request, string planDigest, bool buildOnly, scope const ActionGraph* selected) @safe
+{
+    import std.algorithm.sorting : sort;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.store : hexOf;
+
+    string s = text("fast-path 1\nrequest ", request, "\nplan ", planDigest, "\nbuild-only ", buildOnly, "\n");
+    if (selected !is null)
+    {
+        s ~= "selection\n";
+        string[] ids;
+        foreach (ref a; selected.actions)
+            ids ~= a.id.text;
+        foreach (id; ids.sort.release)
+            s ~= "selected " ~ id ~ "\n";
+    }
+    return hexOf(blake3(s)[]);
+}
+
+///
+@("graph_driver.fastPathKey")
+@safe unittest
+{
+    const whole = fastPathKey("r", "p", true, null);
+    assert(whole != fastPathKey("r", "q", true, null), "another plan");
+    assert(whole != fastPathKey("r", "p", false, null), "another selection");
+    assert(whole != fastPathKey("s", "p", true, null), "another request");
+    ActionGraph g;
+    assert(whole != fastPathKey("r", "p", true, &g), "a task selection");
+}
+
 /// A run planned and lowered onto the executor's nodes, not yet run
 /// ($(LREF prepareGraph)).
 struct PreparedRun
@@ -1696,13 +1735,13 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     g.phases.toolchain = toolsAt - g.began;
     // BGP2: the plan kept for this request, when nothing it read changed.
     const reuse = o.reusePlan && o.cache.length && !o.traceCompiles;
-    string request;
+    string request, planDigest;
     bool reused;
     if (reuse)
     {
         request = planRequestOf(root, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages, o.coverage,
             o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration, o.testBuildType);
-        reused = takeKeptPlan(buildPath(o.cache, "plans", request ~ ".plan"), request, g.plan);
+        reused = takeKeptPlan(buildPath(o.cache, "plans", request ~ ".plan"), request, g.plan, planDigest);
     }
     if (!reused)
     {
@@ -1822,6 +1861,12 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     layout.checkTasks = o.checkTasks.dup;
     layout.replaceTasks = o.replaceTasks.dup;
     layout.hashSample = o.hashSample;
+    // BGS12: the whole-run record, for a run whose actions are the kept
+    // plan's as selected, and nothing else changes them.
+    if (reused && !dry && planDigest.length && !o.check && !o.replaceTasks.length && o.confine == Confinement.none
+        && o.adjustPlan is null && o.adjustExecution is null && o.adjustTools is null
+        && environment.get("SPARKLES_CI_FAST_PATH", "1") != "0")
+        layout.fastPath = fastPathKey(request, planDigest, o.buildOnly, o.tasks.length ? &g.plan.graph : null);
     // TDM10: the host's parallelism, its quotas and load folded in, read once:
     // what the run admits, and what each test leg's `$JOBS` is bound to (BGA8).
     layout.capacity = o.jobs ? o.jobs : defaultCapacity(o.cache.length > 0);
@@ -1984,6 +2029,12 @@ GraphRun runGraph(string root, string only, RunOptions o)
     const r = runActions(p.nodes, p.run.plan.graph, p.layout, w, p.layout.capacity,
         &p.run.stats, o.failFast, p.handlers, o.reporting);
     p.run.exitCode = r.exitCode;
+    if (p.run.stats.fastPath.length)
+    {
+        import sparkles.base.logger : trace;
+
+        trace(i"whole-run record (BGS12): $(p.run.stats.fastPath) $(p.run.stats.fastPathDetail)");
+    }
     const executed = MonoTime.currTime;
     p.run.phases.execution = executed - executing;
     version (linux)
