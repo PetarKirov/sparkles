@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:ui:special:serial","series":"ec64a6f929b1923ec3b75a8f1e496206e0caaf54353084bbd36612add2225c37","outcome":"passed","start":868620639400,"end":871390116700,"metrics":{"task.wall":2769477300}}]}
