@@ -4995,7 +4995,10 @@ in (stats.length == parts.length, "one stats slot per part")
     // nothing. Their fibers come on top of the execution's.
     const lookupSlots = capacity < 1024 ? capacity : 1024;
     const fibers = (budget * 10 + 256 > 1024 ? budget * 10 + 256 : 1024) + lookupSlots;
-    if (Sched.create(s, SchedOptions(stackSize: 256 * 1024, maxFibers: fibers), LoopConfig()).hasError)
+    // Room for the widest run, its stacks made as its spawns first need them:
+    // a run whose every action reuses its result spawns a few at a time.
+    if (Sched.create(s, SchedOptions(stackSize: 256 * 1024, maxFibers: fibers, prefill: 64),
+            LoopConfig()).hasError)
         return RunResult(exitCode: 2);
     // A driver per part, each over the whole run's nodes (its process driver
     // keeps a record per task of the run), routed by the part a task is in.
