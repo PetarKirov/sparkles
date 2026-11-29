@@ -754,6 +754,8 @@ struct TaskUsage
     TaskIndex task;      ///
     ulong rssBytes;      ///
     Duration cpu;        ///
+    /// The resident set the task holds now; `rssBytes` is its peak so far.
+    ulong currentRssBytes;
 }
 
 /// A task reached its terminal outcome.

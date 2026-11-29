@@ -101,7 +101,7 @@ struct TaskContext(X)
     const(TaskNode)* node;   ///
 
     private void delegate(TaskIndex, OutputStream, scope const(char)[], bool) outputFn;
-    private void delegate(TaskIndex, ulong, Duration) usageFn;
+    private void delegate(TaskIndex, ulong, Duration, ulong) usageFn;
     private void delegate(TaskIndex) reusedFn;
     private void delegate(TaskIndex, scope const(char)[]) noticeFn;
     private bool delegate(TaskIndex) executeFn;
@@ -121,8 +121,15 @@ struct TaskContext(X)
     void output(OutputStream stream, scope const(char)[] line, bool unterminated = false)
         => outputFn(task, stream, line, unterminated);
 
-    /// Reports a resource-usage sample.
-    void usage(ulong rssBytes, Duration cpu) => usageFn(task, rssBytes, cpu);
+    /// Reports a resource-usage sample whose resident set now is its peak.
+    void usage(ulong rssBytes, Duration cpu) => usageFn(task, rssBytes, cpu, rssBytes);
+
+    /// Reports a resource-usage sample: the peak resident set `rssBytes`, which
+    /// charges the task (TDM18), and the resident set it holds now,
+    /// `currentRssBytes`, which the budget credits against the host's free
+    /// memory.
+    void usage(ulong rssBytes, Duration cpu, ulong currentRssBytes)
+        => usageFn(task, rssBytes, cpu, currentRssBytes);
 
     /// Reports that the task adopts a stored result rather than executing
     /// its action (TDM17); the executor forwards it as a `TaskReused` event.
@@ -514,6 +521,7 @@ private:
     MonoTime lastFinish;
     string gateMessage; // why the gate cancelled the run
     size_t running;
+    size_t decided; // the tasks with an outcome
     ulong sequence;
     bool sinkGone;
     // The sink's one producer turn: the holder numbers its event and puts
@@ -607,6 +615,7 @@ private:
     {
         outcomes[t.value] = outcome;
         state[t.value] = TaskState.done;
+        ++decided;
         emit(TaskEventPayload(TaskFinished(t, outcome, elapsed)));
     }
 
@@ -874,7 +883,9 @@ private:
         // fits, TDM18),
         // so a file system under its floor cancels a run whose ready
         // nodes all wait on tokens.
-        if (options.gate !is null && !cancelling && (running > 0 || options.memoryBudget))
+        // Once every node is decided nothing is left to admit, and a gate
+        // asked then could only turn a finished run into a cancelled one.
+        if (options.gate !is null && !cancelling && decided < state.length && (running > 0 || options.memoryBudget))
         {
             askGate();
             if (gate.kind == AdmissionGate.Kind.cancel)
@@ -1245,25 +1256,29 @@ private:
             line.idup);
     }
 
-    void onUsage(TaskIndex t, ulong rss, Duration cpu)
+    void onUsage(TaskIndex t, ulong rss, Duration cpu, ulong current)
     {
         // TDM18: a node holds the larger of its charge at its start and the
         // largest resident set it has reported, clamped to the budget. A
         // conservative charge is never released while the node runs: a
         // compile grows for most of its life, and an early sample says
-        // little of its peak.
+        // little of its peak. The budget credits what it holds now
+        // (`current`), which falls as it frees memory the host's headroom
+        // then counts. A sample of no resident set counts for nothing.
+        const charged = state[t.value] == TaskState.running && phase[t.value] == Phase.charged;
         const used = rss < options.memoryBudget ? rss : options.memoryBudget;
-        if (rss && state[t.value] == TaskState.running && phase[t.value] == Phase.charged)
+        if (rss && charged)
         {
-            rssInUse = rssInUse - rssNow[t.value] + used;
-            rssNow[t.value] = used;
+            const now = current < used ? current : used;
+            rssInUse = rssInUse - rssNow[t.value] + now;
+            rssNow[t.value] = now;
         }
-        if (state[t.value] == TaskState.running && phase[t.value] == Phase.charged && used > memoryHeld[t.value])
+        if (charged && used > memoryHeld[t.value])
         {
             memoryInUse += used - memoryHeld[t.value];
             memoryHeld[t.value] = used;
         }
-        emit(TaskEventPayload(TaskUsage(t, rss, cpu)));
+        emit(TaskEventPayload(TaskUsage(t, rss, cpu, current)));
     }
 
     void onReused(TaskIndex t)
@@ -1803,6 +1818,95 @@ unittest
     assert(run.outcomeOf(g, "a") == "succeeded" && run.outcomeOf(g, "b") == "succeeded", "nothing is stopped");
     assert(run.finishedAt["a"] - MonoTime.zero == 20.msecs && run.finishedAt["b"] - MonoTime.zero == 20.msecs);
     assert(run.startedAt["c"] - MonoTime.zero == 20.msecs, "c waits for them, not for its 6 ms");
+    // The budget it waited under: what `a` and `b` hold now, 6, not their 8
+    // nor zero.
+    bool six;
+    foreach (ref e; run.events)
+        e.payload.match!((AdmissionState s) { six |= s.memoryBudget == 6 && s.memoryCap == 20; }, (_) {});
+    assert(six, "the budget credits the resident sets the nodes hold");
+}
+
+/// TDM18: the budget credits what the charged nodes hold now, their current
+/// resident sets: a node using its charge leaves room beside it that the
+/// headroom alone does not, and memory it frees stops being credited.
+@("build_primitives.task.executor.admission.budgetCreditsCurrentResidentSets")
+@system
+unittest
+{
+    // `a` holds 2 and uses 2 from 1 ms; `b`, ready at 2 ms, claims 4. The
+    // host has 4 to spare: the budget is 2 + 4 = 6, and `b` fits beside `a`.
+    auto nodes = [tnode("a"), tnode("b"), tnode("s")];
+    nodes[0].resources.memoryBytes = 2;
+    nodes[1].resources.memoryBytes = 4;
+    const g = graphOf(nodes, [tedge("s", "b")]);
+    AdmissionGate four()
+    {
+        AdmissionGate gate;
+        gate.headroom = 4;
+        return gate;
+    }
+    auto run = runFake(g, ["a": Script(10.msecs, rss: 2, rssAfter: 1.msecs), "b": Script(1.msecs),
+        "s": Script(2.msecs)], ExecutorOptions(capacity: 8, memoryBudget: 20, gate: &four));
+    assert(run.startedAt["b"] - MonoTime.zero == 2.msecs, "credited, b starts beside a");
+
+    // `a` peaks at 6 and frees all but 1 by 3 ms; `b`, ready at 4 ms, claims
+    // 4 beside `a`'s charge of 6. Credited its peak the budget would be 12;
+    // credited what it holds, 1 + 6 = 7, under the 10 `b` needs.
+    nodes[0].resources.memoryBytes = 6;
+    const h = graphOf(nodes, [tedge("s", "b")]);
+    AdmissionGate six()
+    {
+        AdmissionGate gate;
+        gate.headroom = 6;
+        return gate;
+    }
+    auto freed = runFake(h, ["a": Script(10.msecs, rss: 6, rssAfter: 1.msecs, fallAfter: 3.msecs, fallTo: 1),
+        "b": Script(1.msecs), "s": Script(4.msecs)], ExecutorOptions(capacity: 8, memoryBudget: 20, gate: &six));
+    assert(freed.startedAt["b"] - MonoTime.zero == 10.msecs, "what a freed is the headroom's, not a's credit");
+}
+
+/// TDM19: a bounded hold's bound lifts the hold, not the budget: past it a
+/// node starts only if its claim fits what the headroom leaves.
+@("build_primitives.task.executor.gate.boundedHoldWithinTheBudget")
+@system
+unittest
+{
+    // `a` holds 4 and uses 4 throughout; the gate holds, bounded at 8 ms,
+    // with 2 to spare. `b` (2) starts at the bound; `c` (3) waits for `a`.
+    auto nodes = [tnode("a"), tnode("b"), tnode("c")];
+    nodes[0].resources.memoryBytes = 4;
+    nodes[0].resources.predictedDuration = 10.seconds;
+    nodes[1].resources.memoryBytes = 2;
+    nodes[1].resources.predictedDuration = 5.seconds;
+    nodes[2].resources.memoryBytes = 3;
+    const g = graphOf(nodes, null);
+    AdmissionGate holding()
+    {
+        AdmissionGate gate = AdmissionGate(AdmissionGate.Kind.holdBounded, "memory pressure 20 %");
+        gate.headroom = 2;
+        return gate;
+    }
+    auto run = runFake(g, ["a": Script(40.msecs, rss: 4), "b": Script(1.msecs), "c": Script(1.msecs)],
+        ExecutorOptions(capacity: 8, memoryBudget: 20, gate: &holding, holdBound: 8.msecs));
+    assert(run.result.exitCode == 0);
+    const b = run.startedAt["b"] - MonoTime.zero;
+    assert(b >= 8.msecs && b < 11.msecs, "b fits the budget and starts at the bound");
+    assert(run.startedAt["c"] - MonoTime.zero >= 40.msecs, "c does not fit, bound or not");
+}
+
+/// TDC5, TDM19: once every node is decided the gate is not asked, so a
+/// file system that fills as the run ends does not cancel a finished run.
+@("build_primitives.task.executor.gate.notAskedOnceDecided")
+@system
+unittest
+{
+    auto nodes = [tnode("a")];
+    nodes[0].resources.memoryBytes = 1;
+    const g = graphOf(nodes, null);
+    AdmissionGate filling() => fakeClock.now() - MonoTime.zero < 5.msecs ? AdmissionGate.init
+        : AdmissionGate(AdmissionGate.Kind.cancel, "/: under its floor");
+    auto run = runFake(g, ["a": Script(5.msecs)], ExecutorOptions(capacity: 2, memoryBudget: 10, gate: &filling));
+    assert(run.result.exitCode == 0 && !run.result.cancelled, "the run that finished succeeds");
 }
 
 /// TDM18: a running task that reports a resident set above its prediction
