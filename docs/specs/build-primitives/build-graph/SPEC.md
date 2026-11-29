@@ -580,12 +580,16 @@ computed in two steps, as ccache's direct mode does.
 
 - the action kind;
 - its argument vector, normalized per BGA6;
-- its declared environment;
+- its declared environment, each value that names a producer's outputs
+  (`$IN`) by their digest, as an argument names them;
 - the toolchain identity (§8);
 - the content digests of its declared inputs. For a compile, these are the
   variant's own source files, the recipe files that resolved it, the generator
   outputs it reads, and the digest of the file listing that version pruning
   scanned (BGV1). For a link or archive, they are the outputs it consumes;
+- the content digest of every file an argument names outside the Nix store,
+  in the worktree or not, a linker input `-L<path>` included, but the program
+  it runs, which the toolchain identity covers;
 - a format version. It changes with any change to this specification's key
   layout, to how a manifest is extracted from the compiler's dependency
   output, or to argument normalization (BGA6).
@@ -610,7 +614,9 @@ and every path probed by a lookup that failed. An absent candidate also stands
 for each missing parent directory on its path. The C preprocessor cannot
 report its failed lookups (`__has_include`, the includer's own directory,
 `#include_next`), so a compile with ImportC sources also keys on the paths and
-content digests of every file under its C include roots, as BGK6 does.
+content digests of every file under its C include roots, as BGK6 does. A C
+source's compile with a C include root or import root outside the worktree and
+the Nix store has no declared key: it runs every time, and publishes nothing.
 
 The manifest comes from the compiler's dependency output. On LDC, that is
 `--makedeps` plus the fork's extensions for C headers and absent candidates
@@ -761,7 +767,10 @@ paths and content digests of every file under every import, C import and
 string import root it searches: the input state id of its declared read set
 (BGW7 and BGW9 of the
 [fileset-native workspace](./fileset-native-workspace.md)), which needs no
-listing code of its own. Its result is published under that key and reported
+listing code of its own. A root outside the worktree and the Nix store, whose
+files the key would have to digest from elsewhere, leaves the compile without a
+declared key: it runs every time, and publishes nothing. Otherwise its result
+is published under that key and reported
 as conservatively keyed: the run's statistics name the task, and a failed
 compile keyed so because it wrote none of the dependency output it was asked
 for says so among its lines (BGA8), and again when a hit replays them
@@ -794,8 +803,9 @@ what their searches did not find, as compiles do (BGK2):
   action that uses the query's results.
 - **The link:** a link's declared key covers its `-L` search order. For every
   library it links, including those that `pragma(lib)` names in its inputs,
-  the key covers the path the library resolved to and the candidates absent
-  before it in that order. Each library is resolved over the search order as
+  the key covers the path the library resolved to, the digest of its bytes
+  when it lies outside the Nix store, and the candidates absent before it in
+  that order. Each library is resolved over the search order as
   the linker does: a `-l` library at planning, and a library that
   `pragma(lib)` names when the link is keyed, once the objects naming it
   exist. The names an object or archive carries are read from its bytes when
@@ -1181,8 +1191,8 @@ action up as a run without a record does.
   record, and a determinism check (BGS9), an explanation (BGS8), a
   replacement (BGS7), a confined run, a run with the cache inside the worktree
   and one with `SPARKLES_CI_FAST_PATH=0` keep and read none. The record also
-  names the toolchain identity, the worktree, the cache and the digest of the
-  store's secret (BGS8), and is another run's record when any differs.
+  names the toolchain identity with the in-process generators' code (BGT1),
+  the worktree, the cache and the digest of the store's secret (BGS8), and is another run's record when any differs.
 - **Facts:** each worktree file a key or a manifest read, by its identity
   (device, inode, size, modification and status-change times) when both its
   times predate the store's clock by BGK5's two seconds, and otherwise by the
@@ -1328,7 +1338,11 @@ artifact, or run a program, that dub does not.
 - the C compiler driver that the D compiler invokes for preprocessing and
   linking, the C library, startup objects and system headers;
 - the linker;
-- every generator tool;
+- every generator tool, and for an in-process generator (§7), the code that
+  runs it: the identity of the binary that holds it, its path, size and
+  modification time (and on POSIX its device, inode and status-change time),
+  so a rebuilt binary runs its generators again while their consumers, keyed
+  on the outputs' digest, still hit when the bytes are the same;
 - for a test action, the **runner core** that runs it: the identity of the
   `ci` build whose core drives the test binary. The test runner runs out of
   process, and this item follows TRM8 of its process model
