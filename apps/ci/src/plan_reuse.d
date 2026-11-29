@@ -47,7 +47,7 @@ import sparkles.build_primitives.resolve.tree : ResolveTree, WalkedDirectory;
 import sparkles.build_primitives.task.action : EnvEntry, InertAction, InProcessAction, ProcessAction,
     SandboxPolicy, StdinPolicy, TaskAction;
 import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, TaskEdge, TaskId;
-import sparkles.base.vfs.types : Stat;
+import sparkles.base.vfs.types : EntryKind, Stat;
 import sparkles.build_primitives.workspace.discovery : ReadEntry, ReadKind, ReadSet;
 
 /// The cache's own format: any change to what it holds, or to how a request
@@ -704,7 +704,35 @@ private string checkOnDisk(const StoredEntry[] reads, const size_t[] part, Resol
     import std.array : array;
     import sparkles.base.hash.blake3 : blake3;
 
+    // The files' entries found in one pass, each directory on the way opened
+    // once; one reached through a link, or not regular, is found as
+    // planning found it, below.
+    string[] files;
+    size_t[] fileAt;
     foreach (i; part)
+        if (reads[i].kind == ReadKind.file && reads[i].found)
+        {
+            fileAt ~= files.length;
+            files ~= reads[i].path;
+        }
+        else
+            fileAt ~= size_t.max;
+    auto fileStats = new Stat[files.length];
+    auto fileFound = new bool[files.length];
+    tree.identifyEntries(files, fileStats, fileFound);
+    // The identity of the file at `k` in `part`: the pass's, else through the tree.
+    bool identity(size_t k, string path, out Stat st)
+    {
+        const f = fileAt[k];
+        if (f != size_t.max && fileFound[f] && fileStats[f].kind == EntryKind.regular)
+        {
+            st = fileStats[f];
+            return true;
+        }
+        return tree.identify(path, st);
+    }
+
+    foreach (k, i; part)
     {
         const e = reads[i];
         ubyte[32] want;
@@ -720,9 +748,9 @@ private string checkOnDisk(const StoredEntry[] reads, const size_t[] part, Resol
                 break;
             }
             Stat st;
-            if (e.path.startsWith("/nix/store/") && tree.identify(e.path, st))
+            if (e.path.startsWith("/nix/store/") && identity(k, e.path, st))
                 break; // a store path's contents are its name's
-            if (e.identified && clocked && tree.identify(e.path, st) && st.device == clockDevice
+            if (e.identified && clocked && identity(k, e.path, st) && st.device == clockDevice
                 && !st.ctimeSettable && st.device == e.device && st.inode == e.inode && st.size == e.size
                 && st.mtimeNs == e.mtime && st.ctimeNs == e.ctime && st.mtimeNs < madeAtNs - racyNs
                 && st.ctimeNs < madeAtNs - racyNs)
@@ -844,11 +872,14 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
                 *why = checkOnDisk(reads, part, tree, clocked, clockDevice, madeAtNs, *rehashed);
             });
         }
-        // Dealt out in turn: the listings, each a fileset resolution, lie
-        // together in the set, and a run of them would keep one thread busy.
+        // In order of their paths, a share of neighbours each, so a thread
+        // opens each directory on the way to its files once.
+        import std.algorithm.sorting : sort;
+
+        onDisk.sort!((a, b) => s.reads[a].path < s.reads[b].path);
         auto parts = new size_t[][threads];
         foreach (k, i; onDisk)
-            parts[k % threads] ~= i;
+            parts[k * threads / onDisk.length] ~= i;
         // Every thread started is joined, however this ends: they write to
         // this frame. A share no thread could start is checked here; one
         // that threw says nothing held.

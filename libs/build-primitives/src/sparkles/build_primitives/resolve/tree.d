@@ -122,6 +122,15 @@ interface ResolveTree
     before it, open each directory once.
     */
     void identifyDirectories(scope const(string)[] paths, scope Stat[] stats, scope bool[] found) @safe;
+
+    /**
+    The entry each of `paths` names (absolute), as `identifyDirectories`
+    finds a directory: reached one entry at a time through directories, no
+    link among them, its own entry statted without following it (a link's
+    stat is its own). `found` says whether it was reached. Nothing is
+    recorded in the read set.
+    */
+    void identifyEntries(scope const(string)[] paths, scope Stat[] stats, scope bool[] found) @safe;
 }
 
 /// A directory a listing rests on ($(LREF ResolveTree.walkIdentified)).
@@ -562,6 +571,14 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
 
     void identifyDirectories(scope const(string)[] paths, scope Stat[] stats, scope bool[] found) @safe
     {
+        identifyEntries(paths, stats, found);
+        foreach (i, ref st; stats)
+            if (found[i] && st.kind != EntryKind.directory)
+                found[i] = false;
+    }
+
+    void identifyEntries(scope const(string)[] paths, scope Stat[] stats, scope bool[] found) @safe
+    {
         assert(stats.length == paths.length && found.length == paths.length, "a stat and a verdict per path");
         import core.lifetime : move;
 
@@ -603,7 +620,7 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
             if (parts.length == 0)
             {
                 auto st = mounts[at].dir.stat(identityMask);
-                if (!st.hasError && st.value.kind == EntryKind.directory)
+                if (!st.hasError)
                 {
                     stats[i] = st.value;
                     found[i] = true;
@@ -613,12 +630,12 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
             bool reached = true;
             foreach (k; depth .. parts.length)
             {
-                // `statAt` never follows a link: one met is no directory.
+                // `statAt` never follows a link: one met on the way is no
+                // directory, and one at the end is the link's own entry.
                 auto st = k == 0 ? mounts[at].dir.statAt(parts[k], identityMask)
                     : held[k - 1].statAt(parts[k], identityMask);
                 // A root that crosses no mount is not crossed here either.
-                if (st.hasError || st.value.kind != EntryKind.directory
-                        || !mounts[at].dir.policy.crossMounts && st.value.device != mountDevice(at))
+                if (st.hasError || !mounts[at].dir.policy.crossMounts && st.value.device != mountDevice(at))
                 {
                     reached = false;
                     break;
@@ -1284,4 +1301,37 @@ unittest
         symlink("pkg2", buildPath(top, "pkg"));
     });
     assert(!rootedTree([top]).walkIdentified(lib, ["*.d"], digest, none), "a link on the way down");
+}
+
+/// `identifyEntries` reaches each path through directories and no link: a
+/// link at the end is its own entry, one on the way is not reached, a path
+/// after its own child is statted still, and the mount itself is found.
+version (Posix) // links made on the file system
+@("build_primitives.resolve.tree.identifyEntries")
+@system
+unittest
+{
+    import std.conv : to;
+    import std.file : mkdirRecurse, rmdirRecurse, symlink, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    const top = buildPath(tempDir, "tree-entries-" ~ thisProcessID.to!string);
+    scope (exit)
+        rmdirRecurse(top);
+    mkdirRecurse(buildPath(top, "a", "b"));
+    write(buildPath(top, "a", "b", "f.d"), "");
+    symlink("b", buildPath(top, "a", "l"));
+    auto tree = rootedTree([top]);
+    const paths = [top, buildPath(top, "a", "b", "f.d"), buildPath(top, "a", "b"), buildPath(top, "a", "l"),
+        buildPath(top, "a", "l", "f.d"), buildPath(top, "a", "none"), "/elsewhere/x"];
+    auto stats = new Stat[paths.length];
+    auto found = new bool[paths.length];
+    tree.identifyEntries(paths, stats, found);
+    assert(found == [true, true, true, true, false, false, false], found.text);
+    assert(stats[0].kind == EntryKind.directory && stats[1].kind == EntryKind.regular);
+    assert(stats[2].kind == EntryKind.directory && stats[2].hasIdentity, "a parent after its child");
+    assert(stats[3].kind == EntryKind.symlink, "a link at the end is its own entry");
+    tree.identifyDirectories(paths, stats, found);
+    assert(found == [true, false, true, false, false, false, false], found.text);
 }
