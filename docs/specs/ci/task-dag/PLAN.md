@@ -321,8 +321,12 @@ invocations remain green after their migration.
 
 Progress: every `ci check`, `ci fix` and `ci docs` command runs as a one-node
 graph on the executor (`apps/ci/src/one_node.d`, CIC2); the fixes take
-`--dry-run` and replace each file whole. Open: §5.6's finer graphs (a node
-per file or per clone), and parity fixtures beyond the checks' own tests.
+`--dry-run` and replace each file whole. The reference-link fixture
+(`ci.check.referenceLinks.fixture`) fails the check on a duplicate URL,
+writes nothing under `--dry-run`, rewrites only the file holding the
+duplicate by rename, and passes the check after. Open: §5.6's finer graphs
+(a node per file or per clone), and parity fixtures for the other checks
+and for `ci fix spec-evidence-backlog`.
 
 ## M11: Statistics, commit checks and maintenance commands
 
