@@ -291,7 +291,11 @@ Gate:
   run, and comparable to a large compile in a cold one, so the scope contains
   it too.
 
-Status: every item delivered, the gate partly verified.
+Status: every item delivered, and the gate verified by tests but for two
+bullets: `ci`'s own OOM score, checked by hand, and the developer host's cold
+run, simulated on pc2-local in a 24 GiB scope (below). The tests that need a
+delegated user scope skip on a host without one, as a CI runner may be; they
+ran and passed on the 29 GiB developer host (2026-11-30).
 
 - Items 1 and 2: `ci`'s CIC22 (`apps/ci/src/run_scope.d`), Event Horizon's
   `delegateRuns` and `writeOomScoreAdj`, `oomScoreAdj` through
@@ -305,18 +309,37 @@ Status: every item delivered, the gate partly verified.
 The gate, bullet by bullet:
 
 - Memory admission: `executor.admission.memoryBudget`, over one run of a fake
-  graph; the two-run form, in a real scope, is not automated.
+  graph, and `process.run.memoryAdmissionAcrossRuns`, the two-run form: in a
+  delegated user scope of 1 GiB, five processes that touch 64 MiB (four) and
+  320 MiB (one) run once to measure their run cgroups' peaks, then again
+  predicted from them under a 256 MiB budget, with limits at twice each
+  prediction: several small ones run at once, the running predictions never
+  exceed the budget, the large one runs alone, and none is killed.
 - A limit per action: `process.run.memoryLimitFailure` and
   `supervise.memoryLimitKillsTheRunAlone`, each re-running itself in a
-  delegated user scope; that the next run predicts the limit is `ci`'s
-  (`RunStats.memoryPeaks`), not tested automatically.
-- OOM scores: `supervise.oomScoreAdjReachesTheChild` and a check by hand (`ci`
-  at 900, its `ldc2` at 1000); a test worker's and an example's are not
-  tested automatically.
+  delegated user scope. That the next run predicts the limit:
+  `build_graph.execute.memoryPeaks.aKillRecordsItsLimit`, in a delegated
+  scope, records an action killed at its 512 MiB limit as that limit, a
+  kill, in `RunStats.memoryPeaks`, and `run_resources.predict.theLimitAKillRecorded`
+  saves it with the cache's peaks and predicts it an edit later, so the next
+  limit is twice it.
+- OOM scores, each raised from a starting score below 1000 (a test process
+  at 1000 lowers its own to 999 first, as it may without privilege): a build
+  action's, `build_graph.execute.oomScore.anActionRunsAt1000`; a test
+  worker's, `test_leg.runTestLeg.workerOomScore`; an example's,
+  `example_graph.runExample.oomScore`; any supervised child's,
+  `supervise.oomScoreAdjReachesTheChild`. `ci` at 900 is checked by hand: it
+  raises its own score in its entry point, as it re-executes in its scope
+  (`apps/ci/src/run_scope.d`), which no test inside a test binary runs.
 - Pressure: `executor.gate.boundedHold`, the pressure injected.
-- Disk: `run_resources.decideGate` (reserve, floor, a 1 GiB `tmpfs`) and
-  `executor.gate.diskCancels`; the eviction a gate starts is not tested
-  automatically.
+- Disk: `run_resources.decideGate` (reserve, floor, a 1 GiB `tmpfs`),
+  `executor.gate.diskCancels`, and `run_resources.RunWatch.gateEvictsUnderTheReserve`:
+  with the free space injected, a gate that finds the store's file system
+  under its reserve holds and evicts a real store's results, and one above it
+  evicts nothing. Build-graph oracle 16 step 5 fills the store's `tmpfs` from
+  inside a run's last compile to fail its publication, and runs without the
+  gate (`RunOptions.withoutGate`): with it, the run is cancelled whenever the
+  gate samples the disk under its floor before the run ends, as TDM19 asks.
 - The developer host, simulated on pc2-local (32 cores) in a 24 GiB scope
   (`--memory-max=24G`), every package's `ci test --build-only` from an empty
   cache (2026-11-27): it completed in 219 s against 137 s unbounded, the
