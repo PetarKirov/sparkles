@@ -2349,20 +2349,39 @@ string[] configDirectories(string config, string[]* mentioned = null)
     }
     else
         text_ = readText(config);
-    // Whether the string at hand lies in a `//` comment: a path named there
-    // configures nothing. The directories keep their reading of every string.
-    bool commented;
+    // A comment (LDC's `//` to the end of the line; `#` and `/* … */`, which
+    // libconfig has and LDC rejects, alike) is skipped whole, quotes and
+    // all: a path named there configures nothing, and is neither mentioned
+    // nor a directory. LDC's own
+    // `00-docs.conf` names `/usr/local/lib/` and `-I/usr/local/include` in
+    // its examples: read as directories, every file beneath them would be
+    // hashed into the identity, which on an Ubuntu runner is the whole of
+    // `/usr/local/lib`, its Android SDK among them: ten minutes a run.
+    import std.string : indexOf;
+
     for (size_t i; i < text_.length; ++i)
     {
-        if (text_[i] == '\n')
-            commented = false;
-        else if (text_[i] == '/' && i + 1 < text_.length && text_[i + 1] == '/')
-            commented = true;
-        if (text_[i] != '"')
+        const lineComment = text_[i] == '#'
+            || (text_[i] == '/' && i + 1 < text_.length && text_[i + 1] == '/');
+        if (lineComment || (text_[i] == '/' && i + 1 < text_.length && text_[i + 1] == '*'))
+        {
+            const from = lineComment && text_[i] == '#' ? i + 1 : i + 2;
+            const end = text_[from .. $].indexOf(lineComment ? "\n" : "*/");
+            if (end < 0)
+                break;
+            // Onto the line feed, which ends nothing, or the comment's `/`.
+            i = from + end + (lineComment ? 0 : 1);
+            continue;
+        }
+        // A string: `"…"`, with escapes, or LDC's WYSIWYG `` `…` ``.
+        const quote = text_[i];
+        if (quote != '"' && quote != '`')
             continue;
         size_t j = i + 1;
-        while (j < text_.length && text_[j] != '"')
-            ++j;
+        while (j < text_.length && text_[j] != quote)
+            j += quote == '"' && text_[j] == '\\' ? 2 : 1; // `\"` is no string's end
+        if (j > text_.length)
+            j = text_.length;
         auto s = text_[i + 1 .. j];
         i = j;
         if (s.startsWith("-I="))
@@ -2371,12 +2390,42 @@ string[] configDirectories(string config, string[]* mentioned = null)
             s = s[2 .. $];
         else if (s.startsWith("-L-L"))
             s = s[4 .. $];
-        if (mentioned !is null && !commented && s.startsWith("/") && !s.canFind('%'))
+        if (mentioned !is null && s.startsWith("/") && !s.canFind('%'))
             *mentioned ~= s.idup;
         if (s.startsWith("/") && !s.canFind('%') && exists(s) && isDir(s) && !dirs.canFind(s))
             dirs ~= s.idup;
     }
     return dirs;
+}
+
+/// A path a comment names is no directory of the configuration, nor
+/// mentioned by it: LDC's `00-docs.conf` names `/usr/local/lib/` so.
+@("graph_driver.configDirectories.commentsNameNothing")
+@system unittest
+{
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.process : thisProcessID;
+
+    const made = buildPath(tempDir, text("config-directories-test-", thisProcessID));
+    const named = buildPath(made, "lib");
+    const commentedOut = buildPath(made, "commented");
+    mkdirRecurse(named);
+    mkdirRecurse(commentedOut);
+    scope (exit)
+        rmdirRecurse(made);
+    const config = buildPath(made, "ldc2.conf");
+    write(config, text("// lib-dirs = [ \"", commentedOut, "/\" ];\n",
+        "//     post-switches = [ \"-I", commentedOut, "\" ];\n",
+        "# \"", commentedOut, "\"\n/* \"", commentedOut, "\"\n \"", commentedOut, "\" */\n",
+        // An unbalanced quote in a comment pairs with nothing, and an
+        // escaped one ends no string.
+        "// say \"hi\n", "\"a \\\" // b\"\n",
+        // Nor do comment markers inside a WYSIWYG string.
+        "rpath = `x/*sdk # y`;\n",
+        "\"default\": { lib-dirs = [ \"", named, "\" ]; }; // \"", commentedOut, "\"\n"));
+    string[] mentioned;
+    assert(configDirectories(config, &mentioned) == [named]);
+    assert(mentioned == [named]);
 }
 
 // The C compiler's startup objects and C library, as it resolves them in the
