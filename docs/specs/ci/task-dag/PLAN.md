@@ -253,8 +253,10 @@ Progress: delivered on the build graph, beside M7b.
   and the failing fallback, and that a test run after `--build-only` takes
   its plan and executes no build action, with coverage and without it.
 - **`--sanitize address`:** `-fsanitize=address` in every compile and link
-  and `ASAN_OPTIONS` in every test and generator (`Tools.extraFlags`,
-  `Tools.runtimeEnvironment`), one leg keeping the `@slow` tests.
+  of the test roots and their dependency libraries, and `ASAN_OPTIONS` in
+  every test, as each test request's profile (`RequestProfile`: its flags
+  in its variants' settings, its variables and legs on its root), one leg
+  keeping the `@slow` tests.
 - **`--slow`:** each package's chosen `@slow` tests are one leg,
   `--only-slow -i <names>` (`Tools.testArguments`).
 - **`--special-modes`:** each package's modes are one leg, which runs the
@@ -422,9 +424,10 @@ Each route of the dub path above still runs, and nothing else starts dub.
 Forced cancellation leaves no child process or live-region control residue.
 Default non-TTY output is stable across a randomized completion stress run.
 
-Progress: `ci pipeline` runs the tests, the extracted modes, the checks and
-commit scopes as one build graph run, then the examples, the sanitized and
-slow tests and the determinism check as graphs of their own, and reports
+Progress: `ci pipeline` runs the tests, the sanitized tests (LDC on Linux),
+the extracted modes, the checks and commit scopes as one build graph run,
+which `--dry-run` prints, then the examples, the slow tests and the
+determinism check as graphs of their own, and reports
 every `ci.yml` job, ran or skipped with its reason (`apps/ci/src/pipeline.d`).
 The dub path keeps each route: the watch rounds plan `dub test` legs as
 tasks (`watch_round.d`), `ci commits build-each` builds a package planning
@@ -460,12 +463,18 @@ other 17 within the run); the rest are coverage attempts' fallbacks the run
 leaves unneeded. An edit's run took about as long as the cold one, though
 it ran about half its compiles.
 
-Open: one graph for all of it. The sanitizer's flags apply to every compile
-and link through the run's `Tools.extraFlags`, and its tests need their own
-runtime environment and legs (`Tools.runtimeEnvironment`,
-`Tools.testLegs`), which are the plan's, not a variant's; a sanitized
-variant beside the plain one needs those three per variant in the build
-graph's planning, where its keys and variants are.
+The sanitized tests share the one graph. A request's profile
+(`RequestProfile`, build graph planning) carries the flags, which join its
+variants' settings and so their keys, and its root's test variables and
+legs, which `Tools.testLegs` only defaults; `ci pipeline` plans each test
+root again under the sanitizer's profile (`graph_driver.TestProfile`), its
+libraries too, beside the plain one. No compile, link or test of the two
+shares an id, a key or a store entry
+(`build_graph.actions.planActions.profilesKeyVariantsApart`), and
+`ci pipeline --dry-run --from base versions` plans each package's plain
+legs and its `sanitize` leg, each library three times (the coverage
+attempt, its fallback, the sanitized one). The tools a generator runs are
+planned without a profile, so they run uninstrumented.
 
 ## M13: Repository migration
 

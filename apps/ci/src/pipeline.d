@@ -4,12 +4,13 @@ build graph's shared store.
 
 $(UL
     $(LI $(B The build graph's run:) every selected package's test legs (the
-        placement's, with its coverage), the extracted modes of the packages
+        placement's, with its coverage), its sanitized test leg (LDC on
+        Linux: each test root again with the sanitizer's flags in its
+        variants' settings, keyed apart), the extracted modes of the packages
         that use them as legs of their own, the repository's checks, and
         `ci check commit-scope` over the branch's commits, as one graph.)
-    $(LI $(B Stages after it:) the Markdown and standalone examples, the
-        sanitized tests and the `@slow` tests, each a graph of its own (the
-        sanitizer's flags change every compile), and the determinism check
+    $(LI $(B Stages after it:) the Markdown and standalone examples and the
+        `@slow` tests, each a graph of its own, and the determinism check
         over the first run's actions (CIC13).)
     $(LI $(B The report:) each job `ci.yml` runs, and what the pipeline did
         for it: ran it, or skipped it, naming why (another host system, the
@@ -25,7 +26,7 @@ module pipeline;
 import cache_home : sparklesCache;
 import core.time : Duration;
 
-import std.algorithm : any, canFind, filter, map, sort, startsWith;
+import std.algorithm : any, canFind, endsWith, filter, map, sort, startsWith;
 import std.array : array, join, split;
 import std.conv : text;
 import std.path : baseName, buildPath;
@@ -47,6 +48,7 @@ struct PipelineRequest
     uint jobs;          /// 0: the host's
     bool interlaced;    ///
     uint determinismSample = 4; ///
+    bool dryRun;        /// the build graph's plan, printed; nothing run
 }
 
 /// One job of `ci.yml`, and what the pipeline did for it.
@@ -54,6 +56,15 @@ struct JobVerdict
 {
     string job;
     string verdict; /// `passed`, `failed`, or `skipped (<why>)`
+}
+
+// Whether this host runs the sanitized tests: LDC, on Linux (M8).
+private bool sanitizeHere()
+{
+    import commands.toolchain : compilerIsLdc, sanitizePlatformSupported;
+    import std.process : environment;
+
+    return compilerIsLdc(environment.get("DC", "")) && sanitizePlatformSupported();
 }
 
 /// Runs the pipeline `r` asks for; fails when any job it ran failed.
@@ -67,11 +78,13 @@ RunExpected!void runPipeline(in PipelineRequest r)
     import commands.files : detectRepoRoot;
     import commands.test_ : runTestCommand, specialModeArguments;
     import dub_deps : subPackageDirectories;
-    import graph_driver : LastRun, Planned, recordLastRun, rerunCheck, runGraph, RunOptions;
+    import commands.toolchain : sanitizeAsanOptions, sanitizeCompilerFlags;
+    import graph_driver : LastRun, Planned, recordLastRun, rerunCheck, runGraph, RunOptions, TestProfile;
+    import sparkles.build_graph.variants : RequestProfile;
     import placements_run : loadPlacements;
     import sparkles.build_graph.actions : Action, ActionKind, TestLeg;
     import sparkles.build_graph.execute : RunReporting;
-    import sparkles.build_primitives.task.action : InProcessAction, ProcessAction, TaskAction;
+    import sparkles.build_primitives.task.action : EnvEntry, InProcessAction, ProcessAction, TaskAction;
     import sparkles.build_primitives.task.executor : TaskContext;
     import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, Failed, FailureReason, Skipped,
         SkipReason, Succeeded, TaskEdge, TaskOutcome, taskId;
@@ -109,6 +122,9 @@ RunExpected!void runPipeline(in PipelineRequest r)
         parallelLeg = p.parallelLeg;
         coverage = p.coverage;
     }
+
+    if (r.dryRun && mode != "all" && mode != "test")
+        return failRun("ci pipeline --dry-run plans the build graph's run, which a " ~ mode ~ " placement has not", 2);
 
     string[] subPackages = subPackageDirectories(root).dup;
     if (r.from.length)
@@ -189,8 +205,16 @@ RunExpected!void runPipeline(in PipelineRequest r)
         o.failFast = r.failFast;
         o.echo = true;
         o.jobs = capacity;
-        o.reporting = RunReporting(interlaced: r.interlaced, timings: true, ci: CiLog.detect(&systemEnvironment));
+        o.reporting = RunReporting(interlaced: r.interlaced, timings: true, dryRun: r.dryRun,
+            ci: CiLog.detect(&systemEnvironment));
         o.handlers["pipeline:check"] = &checkNode;
+        // M12: the sanitized tests, LDC on Linux, in this graph: each test
+        // root again with the sanitizer's flags in its variants' settings, so
+        // every compile and link is keyed apart from the plain one's.
+        const sanitized = mode == "all" && sanitizeHere();
+        if (sanitized)
+            o.profiles = [TestProfile(names.dup, RequestProfile([sanitizeCompilerFlags],
+                [EnvEntry("ASAN_OPTIONS", sanitizeAsanOptions)], [TestLeg(parallelN, false, "sanitize")]))];
         o.adjustPlan = (ref Planned p) {
             // Each extracted-mode package's leg: a clone of one of its test
             // actions, given the modes' flags (§5.3).
@@ -198,7 +222,8 @@ RunExpected!void runPipeline(in PipelineRequest r)
             TaskEdge[] edges;
             foreach (pkg, flags; special)
                 foreach (ref a; p.graph.actions)
-                    if (a.kind == ActionKind.test && a.id.text.startsWith("test:sparkles." ~ pkg ~ ":"))
+                    if (a.kind == ActionKind.test && a.id.text.startsWith("test:sparkles." ~ pkg ~ ":")
+                        && !a.id.text.endsWith(":sanitize"))
                     {
                         auto parts = a.id.text.split(":");
                         const id = taskId(parts[0 .. 5] ~ "special").value;
@@ -232,9 +257,19 @@ RunExpected!void runPipeline(in PipelineRequest r)
         auto g = runGraph(root, null, o);
         if (g.error.length)
             return failRun("ci pipeline: " ~ g.error);
-        const testsFailed = g.stats.succeeded.byKeyValue.any!(kv => kv.key.startsWith("test:") && !kv.value);
+        // A dry run prints the plan and runs nothing more (CIC1).
+        if (r.dryRun)
+            return ranOk();
+        const testsFailed = g.stats.succeeded.byKeyValue.any!(kv => kv.key.startsWith("test:")
+            && !kv.key.endsWith(":sanitize") && !kv.value);
         anyFailed |= g.exitCode != 0;
         verdicts ~= JobVerdict("test", testsFailed ? "failed" : "passed");
+        if (sanitized)
+        {
+            const sanitizeFailed = g.stats.succeeded.byKeyValue.any!(kv => kv.key.startsWith("test:")
+                && kv.key.endsWith(":sanitize") && !kv.value);
+            verdicts ~= JobVerdict("sanitize", sanitizeFailed ? "failed" : "passed");
+        }
         if (mode == "all")
         {
             const specialFailed = g.stats.succeeded.byKeyValue.any!(kv => kv.key.startsWith("test:")
@@ -263,15 +298,14 @@ RunExpected!void runPipeline(in PipelineRequest r)
         record("examples verify", runMarkdownExamplesCommand(ExampleAction.verify, FileSelection(["**.md"],
             ["libs/syntax/test/data/**", "libs/source-view/test/data/**"]), r.failFast));
     }
-    // The sanitized tests: LDC on Linux, a graph of their own.
-    if (mode == "all" || mode == "sanitize")
-    {
-        version (linux)
-            record("sanitize", runTestCommand(TestCommand(sanitize: Sanitizer.address, failFast: r.failFast, from: r.from.dup,
-                placement: r.placement, shard: r.shard, historyTip: r.historyTip, interlaced: r.interlaced)));
-        else
-            skip("sanitize", "AddressSanitizer runs on Linux");
-    }
+    // The sanitized tests ran in the graph above with everything else; a
+    // sanitize placement runs them alone, as `ci test --sanitize` does.
+    if (mode == "sanitize" && sanitizeHere())
+        record("sanitize", runTestCommand(TestCommand(sanitize: Sanitizer.address, failFast: r.failFast,
+            from: r.from.dup, placement: r.placement, shard: r.shard, historyTip: r.historyTip,
+            interlaced: r.interlaced)));
+    else if ((mode == "all" || mode == "sanitize") && !sanitizeHere())
+        skip("sanitize", "AddressSanitizer runs with LDC on Linux");
     if (mode == "extracted")
         record("extracted-tests", runTestCommand(TestCommand(specialModes: SpecialModes.all,
             failFast: r.failFast, placement: r.placement)));

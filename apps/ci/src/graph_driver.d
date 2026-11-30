@@ -32,7 +32,7 @@ import sparkles.build_graph.actions : ActionGraph, ActionKind, CoverageAttempt, 
 import sparkles.build_graph.execute : RunLayout, RunReporting, RunStats;
 import sparkles.build_graph.platforms : HostToolchain, ToolchainTable;
 import sparkles.base.expected : Expected;
-import sparkles.build_graph.variants : LayoutCheck, PlanError, PlanOptions, Role, ToolchainIdentity,
+import sparkles.build_graph.variants : LayoutCheck, PlanError, PlanOptions, RequestProfile, Role, ToolchainIdentity,
     VariantPlan, planVariants;
 import sparkles.build_primitives.task.model : OutputPolicy, PlanExpected, TaskNode, planErr, planOk;
 import sparkles.build_primitives.resolve.configure : processEnvironment, Resolution, ResolveRequest, resolve;
@@ -485,11 +485,30 @@ void instrumentOnlyUnder(ref Resolution r, string root, scope const(Resolution)*
     instrumentOnlyUnder(inside, "/repo", null, ["dmd"]);
     assert(!(inside.targets[0].settings.options & BuildOption.coverage));
 }
+
+/**
+A set of test roots planned again with a profile of their own (ci task-DAG
+M12): the packages it applies to, of those chosen (empty: every one), each
+planned as its plain test root with the profile's flags, variables and legs.
+The sanitized tests and the plain ones so share one graph, every variant
+keyed apart.
+*/
+struct TestProfile
+{
+    string[] packages;      ///
+    RequestProfile profile; ///
+}
+
+// A plan request's line for a test request profile: what planning reads of it.
+private string profileText(const ref RequestProfile p) @safe
+    => text(p.dflags, " ", p.runtimeEnvironment, " ", p.testLegs);
+
 Planned planRepository(string root, bool markers = false, string only = null, Tools tools = Tools.init,
     string toolchain = "dev-shell", bool lint = true, const string[] packages = null, bool coverage = false,
     const string[] singleFiles = null, const string[] applications = null,
     const string[][string] hostApplications = null, const PackageRequest[] requests = null,
-    string testConfiguration = null, string testBuildType = null)
+    string testConfiguration = null, string testBuildType = null, const RequestProfile base = RequestProfile.init,
+    const TestProfile[] profiles = null)
 {
     // The platform the tools' compiler builds for (D19).
     auto platform = platformOf(tools.compiler).dup;
@@ -535,6 +554,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
 
     Resolution[] rs;
     size_t[][] testRequests; // per chosen package, its test requests' indices
+    RequestProfile[size_t] profileAt; // a test request's profile, by its index
     CoverageAttempt[] attempts;
     foreach (ref pkg; graph.value.packages)
     {
@@ -555,6 +575,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
             if (r.hasError)
                 return Planned(fault() ? fault() : text(pkg.shortName, ": ", r.error.message));
             mine ~= rs.length;
+            profileAt[rs.length] = RequestProfile(base.dflags.dup, base.runtimeEnvironment.dup, base.testLegs.dup);
             rs ~= r.value;
         }
         // The registry's packages without coverage, where that makes them the
@@ -563,6 +584,24 @@ Planned planRepository(string root, bool markers = false, string only = null, To
             instrumentOnlyUnder(rs[mine[0]], root, &rs[mine[1]], registry.value.keys);
         if (coverage)
             attempts ~= CoverageAttempt(mine[0], mine[1]);
+        // M12: the test root again under each profile that names it, its
+        // plain build type, without coverage.
+        foreach (ref tp; profiles)
+        {
+            if (tp.packages.length && !tp.packages.canFind(pkg.shortName))
+                continue;
+            auto request = ResolveRequest(directory: root, subPackage: pkg.shortName,
+                configuration: testConfiguration, buildType: plain, platform: platform, testRoot: true);
+            foreach (n, s; registry.value)
+                request.registry[n] = s;
+            auto r = resolve(request, tree);
+            if (r.hasError)
+                return Planned(fault() ? fault() : text(pkg.shortName, ": ", r.error.message));
+            mine ~= rs.length;
+            profileAt[rs.length] = RequestProfile(tp.profile.dflags.dup, tp.profile.runtimeEnvironment.dup,
+                tp.profile.testLegs.dup);
+            rs ~= r.value;
+        }
         testRequests ~= mine;
     }
     // `ci commits build-each` (M11): packages' default configurations as
@@ -789,6 +828,10 @@ Planned planRepository(string root, bool markers = false, string only = null, To
     }
     options.resolveTool = &resolveTool;
     options.root = root;
+    auto profileOf = new RequestProfile[](rs.length);
+    foreach (ri, profile; profileAt)
+        profileOf[ri] = profile;
+    options.profiles = profileOf;
     auto planned = planVariants(rs, options, tree);
     if (planned.hasError)
         return Planned(text(planned.error));
@@ -1281,10 +1324,14 @@ struct RunOptions
     RunReporting reporting;
     /// CIC12: the kinds whose actions must reuse a stored result.
     string[] requireCached;
-    /// `--sanitize address` (M8): flags every compile and link takes, and the
-    /// variables every test and generator runs with.
+    /// `--sanitize address` (M8): flags every compile and link of the test
+    /// roots takes, their dependency libraries' too, and the variables their
+    /// tests run with: the profile of each test request (M12).
     string[] extraFlags;
     EnvEntry[] runtimeEnvironment; /// ditto
+    /// Test roots planned again, beside the others, with a profile of their
+    /// own (M12): `ci pipeline`'s sanitized tests in its one graph.
+    TestProfile[] profiles;
     /// Runner options a package's legs add, by its name (`sparkles:base`).
     string[][string] testArguments;
     /// CIC23: the packages, by name, whose legs run a narrower selection than
@@ -1366,7 +1413,7 @@ private string[string] pkgConfigEnvironment() @safe
 private string planRequestOf(string root, string only, const ref Tools tools, string toolchain, bool lint,
     const string[] packages, bool coverage, const string[] singleFiles, const string[] applications,
     const string[][string] hostApplications, const PackageRequest[] requests, string testConfiguration,
-    string testBuildType)
+    string testBuildType, const RequestProfile base = RequestProfile.init, const TestProfile[] profiles = null)
 {
     import std.algorithm.sorting : sort;
     import std.array : join;
@@ -1389,6 +1436,9 @@ private string planRequestOf(string root, string only, const ref Tools tools, st
         parts ~= "request " ~ r.toString;
     if (testConfiguration.length || testBuildType.length)
         parts ~= "test " ~ testConfiguration ~ "|" ~ testBuildType;
+    parts ~= "profile " ~ profileText(base);
+    foreach (ref tp; profiles)
+        parts ~= "profile " ~ tp.packages.join(" ") ~ " " ~ profileText(tp.profile);
     foreach (config; hostApplications.keys.sort.release)
         parts ~= "for " ~ config ~ " " ~ hostApplications[config].join(" ");
     const vars = pkgConfigEnvironment();
@@ -1925,8 +1975,6 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     }
     if (o.legs.length)
         tools.testLegs = o.legs;
-    tools.extraFlags = o.extraFlags.dup;
-    tools.runtimeEnvironment = o.runtimeEnvironment.dup;
     foreach (pkg, more; o.testArguments)
         tools.testArguments[pkg] = more.dup;
     if (const why = hostTools(tools, o.hostApplications.keys, o.cache, !dry))
@@ -1934,6 +1982,8 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     // CIC29: the toolchain identified, planning begins.
     const toolsAt = MonoTime.currTime;
     g.phases.toolchain = toolsAt - g.began;
+    // M12: every test request's profile: `--sanitize`'s flags and variables.
+    const base = RequestProfile(o.extraFlags.dup, o.runtimeEnvironment.dup);
     // BGP2: the plan kept for this request, when nothing it read changed.
     const reuse = o.reusePlan && o.cache.length && !o.traceCompiles;
     string request, planDigest;
@@ -1941,7 +1991,8 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     if (reuse)
     {
         request = planRequestOf(root, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages, o.coverage,
-            o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration, o.testBuildType);
+            o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration, o.testBuildType,
+            base, o.profiles);
         reused = takeKeptPlan(buildPath(o.cache, "plans", request ~ ".plan"), request, g.plan, planDigest);
     }
     if (!reused)
@@ -1954,7 +2005,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         forgetPkgConfigAnswers();
         g.plan = planRepository(root, false, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages,
             o.coverage, o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration,
-            o.testBuildType);
+            o.testBuildType, base, o.profiles);
         if (reuse && !dry && !g.plan.error.length)
             keepPlan(o.cache, request, g.plan, clock);
     }

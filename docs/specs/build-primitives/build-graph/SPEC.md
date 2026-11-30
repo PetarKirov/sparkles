@@ -255,6 +255,15 @@ the same variant exactly when they produce interchangeable object code.
 Two requests that resolve to equal variant keys **must** share one set of
 actions.
 
+A request **may** carry a profile (`RequestProfile`): flags every compile and
+link of its variants takes after the recipe's, such as a sanitizer's, and,
+for its root, the variables its tests run with and the legs they run in. The
+flags join each variant's resolved flags, so a profiled request's variants,
+its dependency libraries' included, are keyed apart from an unprofiled
+one's and share no action or stored result with them; the variables and legs
+change only its tests' actions. Two requests whose roots resolve to one
+variant with different variables or legs **must** fail planning.
+
 **Pruning.** A downward-inherited version or debug identifier **must** be kept
 only if a file the variant's compile can **reach** **mentions** it. Mentioned
 means it appears in a `version (…)` or `debug (…)` condition, or in a
