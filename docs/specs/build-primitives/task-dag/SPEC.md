@@ -586,6 +586,14 @@ and an interlaced transcript writes each as it arrives. A notice changes no
 outcome. The action's own output, and the driver's notes that only explain
 an outcome, such as a cache note, remain output lines.
 
+**TDM22: A thrown task.** Whatever a driver throws while it runs a node, an
+`Error` such as a failed assertion or a range violation included, and any
+`Error` it throws saying whether the node is fresh, **must** end that node
+`Failed(contract)`, with a notice (TDM21) naming what was thrown: its type,
+its source position and its message. The node never ends with another
+outcome or none, and the run goes on as after any failure: its dependents are blocked, fail-fast cancels, and a
+protected cleanup that throws fails the same way.
+
 ## 4. Event Horizon-only execution
 
 **TDE1: One runtime.** `sparkles:event-horizon` **must** be the sole concurrency

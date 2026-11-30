@@ -1197,17 +1197,24 @@ private:
         }
         auto ctx = TaskContext!X(exec, t, &(*graph)[t], &onOutput, &onUsage, &onReused, &onNotice,
             &onExecute);
-        if (isCleanup(t))
-            outcome = protect!(() => driveCatching(ctx))(*exec);
-        else if (cancelling)
-            outcome = TaskOutcome(Cancelled(CancelReason.interrupted));
-        else if (isFresh(ctx))
-            outcome = TaskOutcome(Succeeded());
-        else
+        // TDM22: whatever the driver throws, an `Error` included, ends the
+        // task failed: its fiber never ends with another outcome, or none.
+        try
         {
-            ran[t.value] = true;
-            outcome = driveCatching(ctx);
+            if (isCleanup(t))
+                outcome = protect!(() => driveCatching(ctx))(*exec);
+            else if (cancelling)
+                outcome = TaskOutcome(Cancelled(CancelReason.interrupted));
+            else if (isFresh(ctx))
+                outcome = TaskOutcome(Succeeded());
+            else
+            {
+                ran[t.value] = true;
+                outcome = driveCatching(ctx);
+            }
         }
+        catch (Throwable error)
+            outcome = thrown(t, error);
     }
 
     // TDM16: asks the driver, when it can say, and reports its answer. A
@@ -1245,8 +1252,26 @@ private:
     {
         try
             return driver.run(ctx);
+        catch (Throwable error)
+            return thrown(ctx.task, error);
+    }
+
+    // TDM22: what a driver threw fails its task, and a notice names it.
+    TaskOutcome thrown(TaskIndex t, Throwable error)
+    {
+        import std.conv : text;
+
+        string line;
+        try
+            line = text(typeid(error).name, "@", error.file, "(", error.line, "): ", error.msg);
         catch (Exception)
-            return TaskOutcome(Failed(FailureReason.contract));
+            line = "the task threw an error";
+        try
+            onNotice(t, line);
+        catch (Throwable)
+        {
+        }
+        return TaskOutcome(Failed(FailureReason.contract));
     }
 
     void onOutput(TaskIndex t, OutputStream stream, scope const(char)[] line, bool unterminated)
@@ -2147,6 +2172,37 @@ unittest
             (TaskNotice n) { seen ~= text("notice ", g[n.task].id.text, " ", e.text); },
             (_) {});
     assert(seen == ["output out", "notice a not published: no room"], seen.join(", "));
+}
+
+/// TDM22: a driver that throws an `Error` fails its task, and a notice names
+/// the error; the run ends, its dependents blocked and the rest run.
+@("build_primitives.task.executor.thrown.anErrorFailsTheTask")
+@system
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.array : join;
+
+    const g = graphOf([tnode("a"), tnode("b"), tnode("c"), tnode("z", 1, TaskKind.cleanup)],
+        [tedge("a", "b"), tedge("c", "z", EdgeCondition.always)]);
+    auto run = runFake(g, ["a": Script(2.msecs, error: "a broken invariant"),
+        "c": Script(3.msecs), "z": Script(1.msecs, error: "a broken cleanup")],
+        ExecutorOptions(capacity: 2));
+    assert(run.result.exitCode == 1);
+    assert(run.outcomeOf(g, "a") == "failed");
+    assert(run.result.outcomes[g.indexOf(tid("a")).value].match!(
+        (Failed f) => f.reason == FailureReason.contract, (_) => false));
+    assert(run.outcomeOf(g, "b") == "blocked");
+    assert(run.outcomeOf(g, "c") == "succeeded");
+    assert(run.outcomeOf(g, "z") == "failed", "a protected cleanup's error fails it too");
+    string[] notices;
+    foreach (e; run.events)
+        e.payload.match!((TaskNotice n) { notices ~= g[n.task].id.text ~ " " ~ e.text; }, (_) {});
+    assert(notices.length == 2, notices.join(", "));
+    assert(notices[0].canFind("a core.exception.AssertError@") && notices[0].canFind("): a broken invariant"),
+        notices[0]);
+    assert(notices[1].canFind("z core.exception.AssertError@") && notices[1].canFind("): a broken cleanup"),
+        notices[1]);
 }
 
 @("build_primitives.task.executor.failFast.simultaneousFailuresPickTheLowestKey")
