@@ -161,6 +161,12 @@ RunExpected!void fileNodesResult(string name, const RunExpected!void[] items, bo
 {
     import std.conv : text;
 
+    import std.algorithm.searching : canFind;
+
+    // A run interrupted (SIGINT, SIGTERM) ends with its own status, though
+    // the parts it stopped left their items unrun.
+    if ([130, 143].canFind(exitCode))
+        return failRun(text(name, ": interrupted"), exitCode);
     foreach (ref r; items)
         if (r.hasError && !r.error.skipped)
             return r;
@@ -187,6 +193,8 @@ RunExpected!void fileNodesResult(string name, const RunExpected!void[] items, bo
         masked.error.message);
     // A run that ended otherwise, its items and report passing, fails too.
     assert(fileNodesResult("c", [ok, ok], true, ok, 130).error.exitCode == 130);
+    // An interrupt that left an item unrun ends with the interrupt's status.
+    assert(fileNodesResult("c", [ok, unrun], false, ok, 143).error.exitCode == 143);
     // The first failed item's result, in the items' order.
     const failed = fileNodesResult("c", [ok, failRun("b", 3), failRun("c", 4)], true, failRun("report"), 1);
     assert(failed.error.message == "b" && failed.error.exitCode == 3);

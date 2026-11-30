@@ -101,10 +101,11 @@ struct RunLayout
     */
     string handlers;
     /**
-    BGT1: the client's in-process handlers that state a cache contract: what
-    one reads is its arguments and the inputs they name, and its code is
-    this binary's (`handlers`). Their actions are keyed as a built-in
-    generator's are; every other client handler's action has no key.
+    BGT1: the client's in-process handlers it keys: their code is this
+    binary's (`handlers`), and the client answers for their key covering
+    what they read, as ci's examples do under CIC31. Their actions are keyed
+    as a built-in generator's are; every other client handler's action has
+    no key.
     */
     string[] keyedHandlers;
 

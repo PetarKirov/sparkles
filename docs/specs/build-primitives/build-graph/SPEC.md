@@ -1431,9 +1431,9 @@ artifact, or run a program, that dub does not.
   so a rebuilt binary runs its generators again while their consumers, keyed
   on the outputs' digest, still hit when the bytes are the same; an
   in-process action whose handler is a client's has no declared key unless
-  the client states the handler's cache contract (`RunLayout.keyedHandlers`:
-  it reads its arguments and the inputs they name), when it is keyed as a
-  built-in generator's is;
+  the client keys it (`RunLayout.keyedHandlers`), answering for its key
+  covering what it reads, as `ci`'s Markdown and standalone examples do under
+  their reuse rule (ci CIC31); it is then keyed as a built-in generator's is;
 - for a test action, the **runner core** that runs it: the identity of the
   `ci` build whose core drives the test binary. The test runner runs out of
   process, and this item follows TRM8 of its process model

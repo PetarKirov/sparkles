@@ -12,7 +12,7 @@ import commands.output :
     RunMonitor, displayTestRunSummary, flushStdout, resultFooterRight, resultVerdict,
     streamResultBox, uiWidth;
 import commands.toolchain :
-    compilerIsLdc, dubTestCommand, mergeEnv, nominalTestThreads,
+    dubTestCommand, mergeEnv, nominalTestThreads,
     resolvedCompiler, sanitizeAsanOptions, sanitizeChildEnv, sanitizeCompilerFlags, sanitizePlatformSupported,
     testBinaryRan, testBuildType, withLdcDflags, withTestArgs;
 import sparkles.build_primitives.task.action : EnvEntry;
@@ -42,7 +42,7 @@ import std.stdio : stderr, stdout, writeln;
 import std.algorithm.searching : startsWith;
 import std.array : split;
 import std.string : endsWith, replace;
-import graph_driver : defaultCapacity, GraphRun;
+import graph_driver : compilerName, defaultCapacity, GraphRun;
 import watch_mode : runWatchMode, WatchAction;
 
 /// `ci test`: the mode its options select.
@@ -66,7 +66,8 @@ RunExpected!void runTestCommand(in TestCommand cmd)
         // plain run's `build/coverage`.
         if (cmd.coverage)
             info(i"coverage is off under --sanitize (ASan and -cov instrumentation do not mix)");
-        if (!compilerIsLdc(environment.get("DC", "")))
+        // The compiler the graph builds with: `$DC`, LDC by default.
+        if (compilerName() != "ldc2")
             return failRun("ci test --sanitize address requires LDC (set DC=ldc2)");
         if (!sanitizePlatformSupported())
             return failRun("ci test --sanitize address is Linux-only: nixpkgs LDC has no ASan runtime on Darwin");

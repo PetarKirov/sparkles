@@ -1383,9 +1383,8 @@ struct RunOptions
     string testBuildType; /// ditto
     /// The client's own in-process actions, by name.
     InProcessHandler[string] handlers;
-    /// Those of `handlers` whose cache contract the client states: each
-    /// reads its arguments and the inputs they name, nothing else, so its
-    /// actions are keyed (BGT1, `RunLayout.keyedHandlers`).
+    /// Those of `handlers` whose actions the client keys, answering for the
+    /// key covering what they read (BGT1, `RunLayout.keyedHandlers`).
     string[] keyedHandlers;
     /// BGS8's explain: every action looked up, nothing executed or written;
     /// `GraphRun.stats.explained` holds the verdicts.
@@ -4054,14 +4053,18 @@ int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref
     foreach (line; g.log.lineSplitter)
         if (line.canFind("nondeterministic"))
             say(line.idup);
-    // Every sampled action must be one the re-plan holds: one it does not
-    // was never checked, which is no pass.
+    // Every sampled action must have run again: one the re-plan lacks, or
+    // one it left unneeded (a coverage fallback), was never checked, which
+    // is no pass.
     string[] absent;
     foreach (id; sample)
-        if (!g.plan.graph.actions.canFind!(a => a.id.text == id))
+        if (!g.stats.executedTasks.canFind(id))
+        {
             absent ~= id;
-    foreach (id; absent)
-        say("verify --rerun: the re-plan holds no " ~ id ~ "; it was not checked");
+            say(g.plan.graph.actions.canFind!(a => a.id.text == id)
+                ? "verify --rerun: " ~ id ~ " did not run again; it was not checked"
+                : "verify --rerun: the re-plan holds no " ~ id ~ "; it was not checked");
+        }
     const differing = g.stats.misses.get("nondeterministic", 0);
     say(text("verify --rerun: ", sample.length, " action(s) re-executed, ", differing, " differed",
         differing ? "; their results are removed" : ""));

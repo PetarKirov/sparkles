@@ -292,11 +292,14 @@ does so only where that is faster than its single node. The parts run on a
 blocking pool at once, each item's diagnostics kept apart, and the report
 prints them in the items' order, so its messages and exit status are the
 single node's. After a failed item the report prints nothing, as the single
-node stopped by that failure printed nothing. The transcript writes only
-what did not simply succeed (TDO12), and its summary counts the parts and
-the report. The outcome is the first failed item's in order (an item whose
-part never ran fails, named), else the report's failure, else, when the run
-ended otherwise than by success, a failure with the run's exit status.
+node stopped by that failure printed nothing; a rewrite's parts, writing at
+once, may have written items after the failed one, which the report does
+not list. The transcript writes only what did not simply succeed (TDO12),
+and its summary counts the parts and the report. The outcome is an
+interrupted run's own status, else the first failed item's in order (an
+item whose part never ran fails, named), else the report's failure, else,
+when the run ended otherwise than by success, a failure with the run's exit
+status.
 
 **CIC3: Backends.** `--backend local`, the default, runs build actions on the
 local executor and the shared store. `--backend nix` lowers them to Nix
