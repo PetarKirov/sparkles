@@ -200,8 +200,12 @@ to the binary cache, so retrying the same capped build does not warm that artifa
 No test or example is skipped to fit these budgets; a completed job still needs
 every enabled step to pass.
 
-The aggregate Nix build job allows 60 minutes on Linux and 90 on macOS.
-The macOS leg of run `37375104839` hit its previous 40-minute cap while
+The aggregate Nix build job allows 90 minutes on macOS. On x86-64 Linux it
+builds in four shards (`legacyPackages.<system>.allDesktopShards`,
+`nix/packages/all.nix`), each on its own runner with 60 minutes: building one
+derivation at a time, a rebuild of every application in one job reached 90
+minutes, of which each shard's share is 22–30. The `examples` shard holds every
+example, so it alone runs and hashes them after its build. The macOS leg of run `37375104839` hit its previous 40-minute cap while
 still compiling desktop applications after cold dependency builds.
 `with-cache.sh` publishes completed paths throughout the build, but the
 job must finish the full closure and runnable examples in one attempt.
@@ -464,7 +468,8 @@ directly.
 R2 does not evict, so the bucket needs collecting, and Nix cannot collect a
 binary cache. The roots it keeps are objects in the bucket itself:
 `gc-roots/<tree>/<label>-<system>`, one store path per line, written after a
-build by `gc-root.sh` (`all-desktop`, `all-android`, `static-apps`) and by
+build by `gc-root.sh` (`all-desktop`, `all-desktop-<shard>`, `all-android`,
+`static-apps`) and by
 `push-pin-set-r2.sh` (`pin-set`). `gc-root.sh` copies the paths' closures
 first, so a root names only what the bucket can serve.
 
