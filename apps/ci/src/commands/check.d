@@ -1366,3 +1366,41 @@ void writeAtomically(string pathGiven, scope const(char)[] content)
     assert(isSymlink(link), "the link stays a link");
     assert(readText(target) == "new\n" && (getAttributes(target) & octal!777) == octal!640);
 }
+
+/// M10: `ci fix spec-evidence-backlog --dry-run` over this repository
+/// writes nothing: the backlog keeps its bytes and its modification time.
+@("ci.check.specEvidenceBacklog.dryRunWritesNothing")
+@system unittest
+{
+    import std.file : exists, readText, timeLastModified;
+    import std.path : buildPath;
+
+    const backlog = buildPath(detectRepoRoot(), backlogPath);
+    assert(exists(backlog), backlog);
+    const before = readText(backlog), at = timeLastModified(backlog);
+    assert(!runCheckSpecEvidence(true, true).hasError);
+    assert(readText(backlog) == before && timeLastModified(backlog) == at, "a dry run writes nothing");
+}
+
+/// M10's fixture for `ci check vcs-urls` (§5.6): a GitHub URL pinned to a
+/// 40-digit commit passes, one naming a branch fails, and one holding a
+/// placeholder is skipped, as the pre-commit hook relies on.
+@("ci.check.vcsUrls.fixture")
+@system unittest
+{
+    import std.conv : text;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    const dir = buildPath(tempDir, text("ci-vcs-urls-", thisProcessID));
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    const pinned = buildPath(dir, "pinned.md"), branch = buildPath(dir, "branch.md");
+    write(pinned, "See https://github.com/o/r/blob/0123456789abcdef0123456789abcdef01234567/a.d and\n"
+        ~ "https://github.com/o/r/blob/$REV/a.d.\n");
+    write(branch, "See https://github.com/o/r/blob/main/a.d.\n");
+    assert(!runCheckVcsUrls([pinned]).hasError, "a pinned URL and a placeholder pass");
+    assert(runCheckVcsUrls([pinned, branch]).hasError, "a branch URL fails");
+}
