@@ -9,6 +9,7 @@ configuration and shipped by the `testing` one, so a consumer's tests (the
 +/
 module sparkles.build_primitives.task.testing;
 
+import core.exception : AssertError;
 import core.lifetime : move;
 import core.time : Duration, MonoTime;
 import std.sumtype : match;
@@ -64,6 +65,9 @@ struct Script
     /// whether it finds a stored result, succeeding without executing.
     Duration lookup;
     bool hit; /// ditto
+    /// An `AssertError` with this message, thrown once the duration has
+    /// passed (TDM22); empty throws nothing.
+    string error;
 }
 
 /// Sleeps each task's scripted duration on the virtual clock, then
@@ -125,6 +129,8 @@ struct FakeDriver
             ctx.usage(script.rss, Duration.zero, script.fallTo);
         }
         cast(void) clock.sleep(script.duration - slept);
+        if (script.error.length)
+            throw new AssertError(script.error);
         foreach (_; 0 .. script.yields)
         {
             ctx.exec.wake(ctx.exec.currentContext());
