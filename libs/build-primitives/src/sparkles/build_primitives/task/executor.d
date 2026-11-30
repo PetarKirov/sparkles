@@ -1264,7 +1264,7 @@ private:
         string line;
         try
             line = text(typeid(error).name, "@", error.file, "(", error.line, "): ", error.msg);
-        catch (Exception)
+        catch (Throwable) // formatting may fail too: out of memory
             line = "the task threw an error";
         try
             onNotice(t, line);

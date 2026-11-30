@@ -285,16 +285,18 @@ did not end keeps no summary.
 `ci check sidebar`, **must** plan a one-node graph. It runs through the
 executor and reporter, so its outcome, exit status and output follow the same
 rules as every other command.
-A check over many files that §5.6 splits per file plans at most eight
-parts, each a contiguous batch of the sorted files labelled with its first
-and last, and the report after them: the parts scan on a blocking pool at
-once, each file's diagnostics kept apart, and the report prints them in the
-files' order, so its messages and exit status are the single node's. Its
-transcript writes only what did not simply succeed (TDO12), and its summary
-counts the parts and the report. Its outcome is the first failed file's in
-order, else the report's failure, else, when the run ended otherwise than
-by success, a failure with the run's exit status; a part that never ran is
-no pass.
+A check over many files that §5.6 splits per file **may** plan at most
+eight parts instead, each a contiguous batch of its sorted items (files, or
+clones) labelled with its first and last, and the report after them, and
+does so only where that is faster than its single node. The parts run on a
+blocking pool at once, each item's diagnostics kept apart, and the report
+prints them in the items' order, so its messages and exit status are the
+single node's. After a failed item the report prints nothing, as the single
+node stopped by that failure printed nothing. The transcript writes only
+what did not simply succeed (TDO12), and its summary counts the parts and
+the report. The outcome is the first failed item's in order (an item whose
+part never ran fails, named), else the report's failure, else, when the run
+ended otherwise than by success, a failure with the run's exit status.
 
 **CIC3: Backends.** `--backend local`, the default, runs build actions on the
 local executor and the shared store. `--backend nix` lowers them to Nix

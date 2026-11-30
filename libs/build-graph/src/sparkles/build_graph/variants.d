@@ -99,6 +99,10 @@ struct Variant
     /// For the root of a request with a profile ($(LREF RequestProfile)): the
     /// variables its tests run with, and the legs they run in, empty for the
     /// graph's. Neither changes object code, so neither is in the key.
+    /// The flags of its request's profile, which every compile and link of
+    /// it takes after the recipe's: in the key, apart from `settings`, so a
+    /// test runner's own compiles, which take the recipe's, do not.
+    string[] profileFlags;
     EnvEntry[] runtimeEnvironment;
     TestLeg[] testLegs; /// ditto
     /// The SHA-256 of $(LREF Variant.keyText).
@@ -123,7 +127,9 @@ struct Variant
             text("inheritance=", inheritance),
             "toolchain=" ~ toolchain.vendor ~ ":" ~ toolchain.identity,
             "platform=" ~ platformText(platform),
-        ].join("\n") ~ "\n";
+        ].join("\n") ~ "\n"
+            // Only a profiled variant has the line, so no other key moves.
+            ~ (profileFlags.length ? "profileFlags=" ~ profileFlags.join("\x1f") ~ "\n" : "");
     }
 
     /// The key as lowercase hexadecimal.
@@ -307,7 +313,7 @@ PlanExpected!(VariantPlan, PlanError) planVariants(const Resolution[] resolution
             {
                 import std.digest.sha : sha256Of;
 
-                variant.settings.dflags ~= profile.dflags;
+                variant.profileFlags = profile.dflags.dup;
                 variant.key = sha256Of(variant.keyText);
             }
             if (i == 0)
@@ -1384,4 +1390,39 @@ version (unittest)
     const refusedDll = planVariants([onWindows.value], native, dll);
     assert(refusedDll.hasError && refusedDll.error.message.canFind("Windows shared library"),
         refusedDll.hasError ? refusedDll.error.message : null);
+}
+
+/// BGV1: two requests whose roots resolve to one variant, flags alike, but
+/// whose tests run differently, are refused.
+@("build_graph.variants.planVariants.profilesThatTestOneVariantApart")
+@safe unittest
+{
+    import sparkles.build_graph.actions : TestLeg;
+    import sparkles.build_primitives.resolve.configure : ResolveRequest, resolve;
+    import sparkles.build_primitives.resolve.platform : BuildPlatform;
+    import sparkles.build_primitives.resolve.tree : memoryTree;
+    import sparkles.build_primitives.task.action : EnvEntry;
+
+    auto tree = memoryTree([
+        "/r/dub.sdl": "name \"r\"\nconfiguration \"library\" {\n}\nconfiguration \"unittest\" {\n}\n",
+        "/r/source/r.d": "module r;\n",
+    ]);
+    const platform = BuildPlatform(["linux", "posix"], ["x86_64"], "ldc", "ldc2", 2111, "1.41.0");
+    Resolution[] rs;
+    foreach (_; 0 .. 2)
+    {
+        auto r = resolve(ResolveRequest(directory: "/r", buildType: "unittest", platform: platform.dup,
+            testRoot: true), tree);
+        assert(r.hasValue, r.hasError ? r.error.message : null);
+        rs ~= r.value;
+    }
+    auto options = PlanOptions(ToolchainIdentity("ldc", "toolchain-1"));
+    options.profiles = [RequestProfile(null, null, [TestLeg(1, true, "serial")]),
+        RequestProfile(null, [EnvEntry("ASAN_OPTIONS", "x")])];
+    const refused = planVariants(rs, options, tree);
+    assert(refused.hasError && refused.error.message.canFind("different test legs or variables"));
+    // Alike, they share the variant.
+    options.profiles = [RequestProfile.init, RequestProfile.init];
+    const shared_ = planVariants(rs, options, tree);
+    assert(shared_.hasValue && shared_.value.requests[0] == shared_.value.requests[1]);
 }

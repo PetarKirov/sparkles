@@ -917,6 +917,7 @@ string[] compileArgv(ref const Variant v, string root, const Tools build, TaskId
         argv ~= "--cov-increment=atomic";
     foreach (f; s.dflags)
         argv ~= f;
+    argv ~= v.profileFlags; // a request profile's, as a sanitizer's (M12)
     foreach (p; s.importPaths)
         argv ~= "-I=" ~ relative(p, root);
     // The C preprocessor's include roots, as dub passes them (ImportC).
@@ -968,6 +969,7 @@ string[] linkArgv(ref const Variant v, string root, const Tools build, TaskId co
         argv ~= "-shared";
     foreach (f; s.dflags)
         argv ~= f;
+    argv ~= v.profileFlags; // a request profile's, as a sanitizer's (M12)
     // A Darwin link names its binary from the run directory it runs in, as
     // `dsymutil`'s relocation map records it (`binary-path`).
     argv ~= [(darwinLink(v) ? "-of=$OUTREL/" : "-of=$OUT/") ~ binaryName(v), inputPath(compile, objectName(v))];
@@ -1581,6 +1583,7 @@ version (unittest)
         if (a.kind == ActionKind.test)
         {
             const asan = p.envDelta.canFind(EnvEntry("ASAN_OPTIONS", "detect_leaks=1"));
+            assert(!p.argv.canFind("--dflag=-fsanitize=address"), "the runner's probe compiles take the recipe's");
             assert(asan == a.id.text.endsWith(":sanitize"), a.id.text);
             (asan ? sanitized : plain) ~= a.id.text;
         }

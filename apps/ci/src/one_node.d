@@ -91,18 +91,21 @@ enum maxParts = 8;
 A graph of parts and a report (ci task-DAG §5.6, M10): `items` split, in
 order, into at most $(LREF maxParts) contiguous batches, node
 `<kind>:<name>:<n>` per batch, labelled with its first and last items; and
-`<kind>:<name>` after them, which runs `report` once every part has ended,
-whatever its outcome but a cancellation. A part runs `part(i)` for each of
+`<kind>:<name>` after them, which, once every part has ended whatever its
+outcome but a cancellation, runs `report` when no item failed (a skip is no
+failure), and otherwise prints nothing and fails as the first failed item
+did, as a single node stopped by that failure would have. A part runs `part(i)` for each of
 its items on a worker of a blocking pool, the parts at once: `part` must be
 safe to call from several threads for distinct items, and leave what it
 would print to `report`, which runs on the scheduler's thread. The
 transcript writes only what did not simply succeed (TDO12); its summary
 counts the parts and the report.
 
-The result is the first failed item's, in the items' order; else the
-report's failure; else, when the run ended otherwise than by success (a
-part that could not start, a cancellation), a failure saying so with the
-run's exit status; else the report's.
+The result is the first failed item's, in the items' order (an item whose
+part never ran fails, named, with exit status 2); else the report's
+failure; else, when the run ended otherwise than by success (a
+cancellation), a failure saying so with the run's exit status; else the
+report's.
 */
 RunExpected!void runFileNodes(string name, TaskKind kind, const string[] items,
     RunExpected!void delegate(size_t) part, RunExpected!void delegate() report)
@@ -161,7 +164,7 @@ RunExpected!void fileNodesResult(string name, const RunExpected!void[] items, bo
     foreach (ref r; items)
         if (r.hasError && !r.error.skipped)
             return r;
-    if (reportRan && report.hasError)
+    if (reportRan && report.hasError && !report.error.skipped)
         return report;
     if (exitCode != 0)
         return failRun(text(name, ": the run ended with exit status ", exitCode, reportRan ? ""
@@ -176,10 +179,14 @@ RunExpected!void fileNodesResult(string name, const RunExpected!void[] items, bo
 @system unittest
 {
     const ok = ranOk();
-    // A part that never ran fails the run even though every item that ran
-    // and the report passed.
-    const masked = fileNodesResult("c", [ok, ok], true, ok, 1);
-    assert(masked.hasError && masked.error.exitCode == 1, masked.error.message);
+    // A part that never ran fails the run, naming its item, though every
+    // item that ran and the report passed.
+    const unrun = failRun("c: b.md did not run", 2);
+    const masked = fileNodesResult("c", [ok, unrun], true, ok, 1);
+    assert(masked.hasError && masked.error.exitCode == 2 && masked.error.message == "c: b.md did not run",
+        masked.error.message);
+    // A run that ended otherwise, its items and report passing, fails too.
+    assert(fileNodesResult("c", [ok, ok], true, ok, 130).error.exitCode == 130);
     // The first failed item's result, in the items' order.
     const failed = fileNodesResult("c", [ok, failRun("b", 3), failRun("c", 4)], true, failRun("report"), 1);
     assert(failed.error.message == "b" && failed.error.exitCode == 3);
@@ -253,7 +260,7 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
             {
                 try
                     b.results[i] = failRun(e.msg);
-                catch (Exception)
+                catch (Throwable)
                 {
                     // Its "did not run" result stands.
                 }
@@ -262,7 +269,7 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
             {
                 try
                     b.results[i] = failRun(text(typeid(e).name, ": ", e.msg));
-                catch (Exception)
+                catch (Throwable)
                 {
                     // Its "did not run" result stands.
                 }
@@ -277,8 +284,8 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
         RunExpected!void[] results; // each item's, by index
     }
     auto job = new Job(body, ranOk(), false, new RunExpected!void[](items.length));
-    foreach (ref r; job.results)
-        r = failRun("did not run", 2);
+    foreach (n, ref r; job.results)
+        r = failRun(text(name, ": ", items[n], " did not run"), 2);
 
     Sched s;
     if (Sched.create(s, SchedOptions(), LoopConfig()).hasError)
@@ -306,13 +313,24 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
         scope (exit)
             running = null;
         degraded = false;
-        RunExpected!void result;
-        try
-            result = job.body();
-        catch (Exception e)
-            result = failRun(e.msg);
-        job.result = result;
+        // Ran, whatever it throws: an `Error` fails it (TDM22).
         job.reportRan = true;
+        job.result = failRun(name ~ ": its report threw", 1);
+        RunExpected!void result;
+        // A part that failed is the run's result, and the report prints
+        // nothing over the parts that passed, as the single node, stopped by
+        // the failure, printed nothing.
+        foreach (ref r; job.results)
+            if (r.hasError && !r.error.skipped && !result.hasError)
+                result = r;
+        if (!result.hasError)
+        {
+            try
+                result = job.body();
+            catch (Exception e)
+                result = failRun(e.msg);
+        }
+        job.result = result;
         // A skip is a degraded environment, which this host cannot run.
         return !result.hasError ? (degraded ? TaskOutcome(Degraded(degradedReason)) : TaskOutcome(Succeeded()))
             : result.error.skipped ? TaskOutcome(Skipped(SkipReason.platform))
@@ -364,7 +382,7 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
 @("one_node.runFileNodes.partsThenReport")
 @system unittest
 {
-    import core.atomic : atomicOp;
+    import core.atomic : atomicLoad, atomicOp, atomicStore;
     import core.thread : Thread;
     import std.array : appender;
     import std.algorithm.searching : all, canFind;
@@ -375,8 +393,11 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
     auto main = Thread.getThis();
     bool reportAfterAll, reportOnMain;
     auto transcript = appender!string;
+    shared bool offMain;
     const ok = runFileNodesInto("parts", TaskKind.scan, items, (size_t n) {
         calls[n].atomicOp!"+="(1);
+        if (Thread.getThis() !is main)
+            atomicStore(offMain, true);
         return ranOk();
     }, () {
         reportAfterAll = calls[].all!(c => c == 1);
@@ -386,6 +407,7 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
     assert(!ok.hasError, ok.error.message);
     assert(calls[].all!(c => c == 1), text(calls));
     assert(reportAfterAll && reportOnMain);
+    assert(atomicLoad(offMain), "the parts run on the pool's workers");
     assert(!transcript[].canFind(": succeeded"), "a passing part writes nothing (TDO12)");
     assert(transcript[].canFind("summary: 9 tasks: 9 succeeded"), transcript[]);
 
@@ -528,4 +550,29 @@ version (unittest)
     assert(!runOneNodeInto("stats", TaskKind.scan, () => ranOk(), again).hasError);
     assert(again[].canFind("stats: succeeded"), again[]);
     assert(!degradedRun(DegradedReason.partialPopulation).hasError, "outside a body, a plain success");
+}
+
+/// A part that throws fails the run with its message, and the report, which
+/// would print over the parts that passed, does not run; nor does a report
+/// whose `Error` fails its node read as one that never ran.
+@("one_node.runFileNodes.aThrowingPartStopsTheReport")
+@system unittest
+{
+    import std.array : appender;
+
+    bool reported;
+    auto transcript = appender!string;
+    const failed = runFileNodesInto("parts", TaskKind.scan, ["a.md", "b.md"], (size_t n) {
+        if (n == 1)
+            throw new Exception("b.md: unreadable");
+        return ranOk();
+    }, () { reported = true; return ranOk(); }, transcript);
+    assert(failed.hasError && failed.error.message == "b.md: unreadable", failed.error.message);
+    assert(!reported, "the report prints nothing after a failed part");
+
+    auto again = appender!string;
+    bool broken = true;
+    const threw = runFileNodesInto("parts", TaskKind.scan, ["a.md"], (size_t n) => ranOk(),
+        () { assert(!broken, "a broken report"); return ranOk(); }, again);
+    assert(threw.hasError && threw.error.message == "parts: its report threw", threw.error.message);
 }
