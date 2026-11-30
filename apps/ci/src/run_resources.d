@@ -1753,8 +1753,11 @@ RunResources resourcesFor(RunWatch watch, string limitCgroup, bool accounted, ou
     mkdirRecurse(run);
     ActionGraph g;
     g.actions ~= Action(ActionKind.generate, taskId("generate", "r.out", "library", "ldc", "abc123abc123").value, 0,
-        TaskAction(ProcessAction(argv: [sh, "-c", "head -c 1048576 /dev/zero > $OUT/done"])), [DeclaredOutput("done")],
-        defaultWeight(ActionKind.generate));
+        // It states its environment: a generator that states none has no key,
+        // so it would publish nothing.
+        TaskAction(ProcessAction(argv: [sh, "-c", "head -c 1048576 /dev/zero > $OUT/done"],
+            envDelta: [EnvEntry("PATH", environment.get("PATH", ""))])),
+        [DeclaredOutput("done")], defaultWeight(ActionKind.generate));
     auto layout = RunLayout(root, run, cache);
     auto log = appender!string;
     assert(runActions(executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]), g, layout, log, 1)

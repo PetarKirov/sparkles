@@ -682,11 +682,14 @@ and one classification node. With coverage:
   provisional blocks it causes, neither triggers fail-fast nor fails the
   command (TDC4).
 - **Repository packages only:** only a target whose directory lies in the
-  repository is built with `-cov`. A registry package is built as the plain
+  repository, and that is no registry package by name, is built with `-cov`. A registry package is built as the plain
   test builds it: its coverage is never reported, and instrumenting it would
   only lengthen its compile. Its variant, keyed by its settings like every
   variant (BGV1), is then the plain test's, and both requests share its
-  actions. They are the plain chain's, not provisional: a failure of one fails
+  actions; its literal `-cov` flags go too. A registry target whose
+  settings without coverage still differ from the plain test's (a recipe's
+  own `unittest-cov` build type) keeps its coverage and shares nothing.
+  Shared actions are the plain chain's, not provisional: a failure of one fails
   the command, as it would fail the plain test. A registry source library
   that folds into a repository target compiles with that target, `-cov`
   included.

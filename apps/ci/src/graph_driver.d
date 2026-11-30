@@ -384,10 +384,17 @@ target whose directory lies outside `root`, a registry package's, is built
 without `-cov` (and LDC's atomic counters): its coverage is not reported,
 and instrumenting it costs its compile, as the `dmd` frontend's does. Its
 variant is then the plain test's, keyed by its settings (BGV1) as any
-variant is, and both requests share its actions.
+variant is, and both requests share its actions. Literal `-cov` flags go
+too. With `plain`, the plain test's resolution, a target whose settings
+without coverage are not the plain test's (a recipe's own `unittest-cov`
+build type that differs from `unittest` in more than coverage) keeps its
+coverage: it shares nothing, so it gains nothing by losing it.
 */
-void instrumentOnlyUnder(ref Resolution r, string root) @safe pure nothrow
+void instrumentOnlyUnder(ref Resolution r, string root, scope const(Resolution)* plain = null,
+    scope const string[] registry = null) @safe pure
 {
+    import std.algorithm.iteration : filter;
+    import std.array : array;
     import sparkles.build_primitives.resolve.settings : BuildOption;
 
     enum uint instrumented = BuildOption.coverage | BuildOption.coverageCTFE;
@@ -399,14 +406,31 @@ void instrumentOnlyUnder(ref Resolution r, string root) @safe pure nothrow
         auto dir = t.directory;
         while (dir.length > 1 && dir[$ - 1] == '/')
             dir = dir[0 .. $ - 1];
-        if (dir != root && !dir.startsWith(under))
-            t.settings.options &= ~instrumented;
+        // A registry package by name, wherever its sources lie (a bundle inside
+        // the checkout too); any other by its directory.
+        const base = t.package_.indexOf(':') < 0 ? t.package_ : t.package_[0 .. t.package_.indexOf(':')];
+        if ((dir == root || dir.startsWith(under)) && !registry.canFind(base))
+            continue;
+        auto s = t.settings;
+        s.options &= ~instrumented;
+        s.dflags = s.dflags.filter!(f => f != "-cov" && !f.startsWith("-cov=")).array;
+        if (plain !is null)
+        {
+            bool same = true;
+            foreach (ref p; plain.targets)
+                if (p.package_ == t.package_)
+                    // Compared, never written: the const is the AAs' alone.
+                    same = (() @trusted => cast() p.settings == s)();
+            if (!same)
+                continue;
+        }
+        t.settings = s;
     }
 }
 
 ///
 @("graph_driver.instrumentOnlyUnder")
-@safe pure nothrow unittest
+@safe pure unittest
 {
     import sparkles.build_primitives.resolve.configure : ResolvedTarget;
     import sparkles.build_primitives.resolve.settings : BuildOption;
@@ -426,6 +450,40 @@ void instrumentOnlyUnder(ref Resolution r, string root) @safe pure nothrow
     assert(r.targets[2].settings.options == BuildOption.debugMode, "a registry package, uninstrumented");
     assert(r.targets[3].settings.options == BuildOption.debugMode, "a sibling directory sharing a prefix");
     assert(r.targets[4].settings.options == (cov | BuildOption.coverageCTFE));
+
+    // A literal `-cov` flag goes with the option; and against the plain
+    // test's resolution, a registry target whose settings would still differ
+    // from the plain one's (a custom build type) keeps its coverage.
+    Resolution c, p;
+    foreach (pkg; ["a", "b"])
+    {
+        ResolvedTarget t;
+        t.package_ = pkg;
+        t.directory = "/nix/store/x-" ~ pkg;
+        t.settings.options = BuildOption.debugMode;
+        p.targets ~= t;
+        t.settings.options |= BuildOption.coverage;
+        t.settings.dflags = ["-cov=75", "-w"];
+        if (pkg == "b")
+            t.settings.dflags ~= "-O";
+        c.targets ~= t;
+    }
+    p.targets[0].settings.dflags = ["-w"];
+    p.targets[1].settings.dflags = ["-w"];
+    instrumentOnlyUnder(c, "/repo", &p);
+    assert(c.targets[0].settings == p.targets[0].settings, "the plain variant, -cov=75 gone");
+    assert(c.targets[1].settings.options & BuildOption.coverage, "a target unlike the plain one keeps coverage");
+    assert(c.targets[1].settings.dflags == ["-cov=75", "-w", "-O"]);
+
+    // A registry package whose sources lie inside the checkout, by its name.
+    Resolution inside;
+    ResolvedTarget bundled;
+    bundled.package_ = "dmd:frontend";
+    bundled.directory = "/repo/.cache/dub/dmd";
+    bundled.settings.options = BuildOption.coverage;
+    inside.targets ~= bundled;
+    instrumentOnlyUnder(inside, "/repo", null, ["dmd"]);
+    assert(!(inside.targets[0].settings.options & BuildOption.coverage));
 }
 Planned planRepository(string root, bool markers = false, string only = null, Tools tools = Tools.init,
     string toolchain = "dev-shell", bool lint = true, const string[] packages = null, bool coverage = false,
@@ -496,10 +554,13 @@ Planned planRepository(string root, bool markers = false, string only = null, To
             auto r = resolve(request, tree);
             if (r.hasError)
                 return Planned(fault() ? fault() : text(pkg.shortName, ": ", r.error.message));
-            instrumentOnlyUnder(r.value, root);
             mine ~= rs.length;
             rs ~= r.value;
         }
+        // The registry's packages without coverage, where that makes them the
+        // plain test's (CIC7).
+        if (coverage)
+            instrumentOnlyUnder(rs[mine[0]], root, &rs[mine[1]], registry.value.keys);
         if (coverage)
             attempts ~= CoverageAttempt(mine[0], mine[1]);
         testRequests ~= mine;
@@ -1409,6 +1470,9 @@ private final class QueryCheck
             label = args[0][0 .. $ - 1];
             args = args[1 .. $];
         }
+        // A query naming a file (`/opt/sdk/foo.pc`) reads it whatever the
+        // search path: asked again, never held unasked.
+        const namesFile = args.any!(a => a.canFind('/') || a.endsWith(".pc"));
         PkgConfigDriver driver;
         if (label.length)
         {
@@ -1416,7 +1480,7 @@ private final class QueryCheck
             const entry = table.hasValue ? table.value.host(label) : null;
             if (entry is null || !entry.pkgConfigLibdir.length)
                 return false;
-            if (inNixStore(d.pkgConfig) && storeOnly(entry.pkgConfigLibdir))
+            if (!namesFile && inNixStore(d.pkgConfig) && storeOnly(entry.pkgConfigLibdir))
                 return true;
             driver = new SystemPkgConfig(d.pkgConfig, ["PKG_CONFIG_LIBDIR": entry.pkgConfigLibdir,
                 "PKG_CONFIG_PATH": ""]);
@@ -1425,7 +1489,7 @@ private final class QueryCheck
         {
             if (buildUnasked < 0)
                 buildUnasked = storeBound() ? 1 : 0;
-            if (buildUnasked == 1)
+            if (buildUnasked == 1 && !namesFile)
                 return true;
             driver = new SystemPkgConfig(d.pkgConfig);
         }
@@ -2382,8 +2446,11 @@ Toolchain toolchainOf(const Tools tools)
         import std.file : exists, isFile;
 
         foreach (m; mentioned)
-            if (!m.startsWith("/nix/store/") && exists(m) && isFile(m) && !files.canFind(m))
-                files ~= m;
+        {
+            const f = m.startsWith("@") ? m[1 .. $] : m;
+            if (!f.startsWith("/nix/store/") && exists(f) && isFile(f) && !files.canFind(f))
+                files ~= f;
+        }
     }
     string[] runtime, includes, ignored;
     bool runtimeAnswered = true, includesAnswered = true;
@@ -2400,10 +2467,20 @@ Toolchain toolchainOf(const Tools tools)
 
     const listing = identityListing(files, trees, toDelegate(&storeClosure));
     t.identity = hexOf(sha256Of(listing));
+    // A response file outside the store that the configuration names may
+    // name more inputs than any identity here reads: the identity is this
+    // run's alone, so no key built on it is ever reused.
+    if (mentioned.any!(m => m.startsWith("@") && (!m[1 .. $].startsWith("/nix/store/") || m.canFind("/../"))))
+    {
+        import std.datetime.systime : Clock;
+        import std.process : thisProcessID;
+
+        t.identity = hexOf(sha256Of(text(listing, "\nunreproducible ", thisProcessID, " ", Clock.currStdTime)));
+    }
     // BGT5: every component in the store, as it is named, the configuration
     // found and every path it names among them, and every probe answered.
     t.inStore = reported.status == 0 && inNixStore(t.config) && (!t.root.length || inNixStore(t.root))
-        && mentioned.all!(p => inNixStore(p)) && ignored.all!(p => inNixStore(buildNormalizedPath(p)))
+        && mentioned.all!(p => inNixStore(p.startsWith("@") ? p[1 .. $] : p)) && ignored.all!(p => inNixStore(buildNormalizedPath(p)))
         && runtimeAnswered && includesAnswered && (!tools.cc.length || runtime.length && includes.length)
         && listing.length > 0 && listing.splitter('\n').all!(l => l.startsWith("/nix/store/"));
     return t;
@@ -2446,8 +2523,11 @@ string[] configDirectories(string config, string[]* mentioned = null)
     // (`-P-I/opt/headers`, `-L/opt/lib/x.a`), which `mentioned` takes too.
     void consider(const(char)[] s)
     {
+        if (mentioned !is null && s.startsWith("@") && s.length > 1)
+            *mentioned ~= s.idup; // a response file, kept as one
+        // `@file` too: LDC expands a response file a configuration names.
         foreach (prefix; ["-I=", "-P=-I", "-P-I", "-P-isystem", "-P-idirafter", "-L-L", "-L-rpath=", "-L", "-I",
-                "-J=", "-J", "-conf=", "-defaultlib=", "-gcc=", "-linker="])
+                "-J=", "-J", "-conf=", "--conf=", "-defaultlib=", "-gcc=", "-linker=", "-Xcc=-I", "-Xcc=", "@"])
             if (s.startsWith(prefix))
             {
                 s = s[prefix.length .. $];

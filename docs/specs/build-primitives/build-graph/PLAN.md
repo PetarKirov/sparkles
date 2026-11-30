@@ -259,8 +259,10 @@ action kind, of toolchain identity, of plan reuse and of the whole-run record,
 with where its key covers it and the test that changes it alone. It found
 inputs no key covered, each now covered: a library's bytes outside the Nix
 store and the linker's static, exact-name and Darwin candidates (BGK9), the
-files arguments name (response files, linker scripts and version scripts,
-`$ROOT/` operands, files outside the worktree; BGK1), a generator's
+files arguments name (version scripts, `$ROOT/` operands, files outside the
+worktree; BGK1), with the forms whose inputs no key can establish (response
+files, linker scripts, the C driver's options but an allow-list) left
+unkeyed, a generator's
 environment (BGK1), an in-process generator's code (BGT1), the C include
 roots' other spellings and links beneath a root, and roots outside the
 worktree and the store, which leave a compile without a key (BGK2, BGK6);
