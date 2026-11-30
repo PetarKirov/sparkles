@@ -248,18 +248,39 @@ RunExpected!void runCheckVcsUrlsCommand(in FileSelection files)
         .andThen!(mdFiles => runCheckVcsUrls(mdFiles));
 }
 
-/// `ci check vcs-urls` as a graph of a scan per file and a report after them
+/// `ci check vcs-urls` as a graph of scan parts and a report after them
 /// (§5.6, M10): what it prints and its exit are `runCheckVcsUrlsCommand`'s.
 RunExpected!void runCheckVcsUrlsNodes(in FileSelection files)
 {
-    import one_node : runFileNodes;
+    import std.stdio : stdout;
+
+    auto writer = stdout.lockingTextWriter;
+    return vcsUrlsOnNodes(files, writer);
+}
+
+// `runCheckVcsUrlsNodes`, its transcript to `writer`: the parts scan their
+// files at once, each file's findings kept apart, and the report writes
+// them in the files' order.
+private RunExpected!void vcsUrlsOnNodes(W)(in FileSelection files, ref W writer)
+{
+    import one_node : runFileNodesInto;
     import sparkles.build_primitives.task.model : TaskKind;
 
     return collectInputFiles(files, InputFiles.markdown, "ci check vcs-urls").andThen!((string[] mdFiles) {
-        int totalErrors;
-        return runFileNodes("check-vcs-urls", TaskKind.scan, mdFiles,
-            (size_t n) { totalErrors += vcsViolationsIn(mdFiles[n]); return ranOk(); },
-            () => vcsReport(totalErrors));
+        auto findings = new string[](mdFiles.length);
+        auto counts = new int[](mdFiles.length);
+        return runFileNodesInto("check-vcs-urls", TaskKind.scan, mdFiles, (size_t n) {
+            counts[n] = vcsViolationsIn(mdFiles[n], findings[n]);
+            return ranOk();
+        }, () {
+            int totalErrors;
+            foreach (n, found; findings)
+            {
+                stderr.write(found);
+                totalErrors += counts[n];
+            }
+            return vcsReport(totalErrors);
+        }, writer);
     });
 }
 
@@ -321,13 +342,24 @@ private RunExpected!void runCheckVcsUrls(string[] files)
 {
     int totalErrors = 0;
     foreach (filePath; files)
-        totalErrors += vcsViolationsIn(filePath);
+    {
+        string found;
+        totalErrors += vcsViolationsIn(filePath, found);
+        stderr.write(found);
+    }
     return vcsReport(totalErrors);
 }
 
-// The unpinned GitHub URLs of one file, each reported on standard error.
-private int vcsViolationsIn(string filePath)
+// The unpinned GitHub URLs of one file, each reported in `found` as standard
+// error shows it; safe to call from several threads at once.
+private int vcsViolationsIn(string filePath, out string found)
 {
+    import std.array : appender;
+    import std.format : formattedWrite;
+
+    auto o = appender!string;
+    scope (exit)
+        found = o[];
     import std.file : readText;
     import std.regex : regex, matchAll, matchFirst;
     import std.string : lineSplitter;
@@ -358,7 +390,7 @@ private int vcsViolationsIn(string filePath)
             // A file we cannot read (e.g. invalid UTF-8) cannot be scanned for
             // unpinned URLs. Surface it and fail rather than silently passing —
             // a silent skip would defeat the guarantee this check exists for.
-            stderr.writefln("✗ %s: could not read file to check URLs (%s)", filePath, e.msg);
+            o.formattedWrite!"✗ %s: could not read file to check URLs (%s)\n"(filePath, e.msg);
             return 1;
         }
 
@@ -381,10 +413,9 @@ private int vcsViolationsIn(string filePath)
 
                 if (matchFirst(rText, shaRe).empty)
                 {
-                    stderr.writefln("✗ %s:%d: URL refers to branch/tag '%s' instead of a specific commit SHA:",
+                    o.formattedWrite!"✗ %s:%d: URL refers to branch/tag '%s' instead of a specific commit SHA:\n"(
                         filePath, lineNum, rText);
-                    stderr.writefln("  %s", m.hit);
-                    stderr.writeln;
+                    o.formattedWrite!"  %s\n\n"(m.hit);
                     totalErrors++;
                 }
             }
@@ -1433,6 +1464,20 @@ void writeAtomically(string pathGiven, scope const(char)[] content)
     write(pinned, "See https://github.com/o/r/blob/0123456789abcdef0123456789abcdef01234567/a.d and\n"
         ~ "https://github.com/o/r/blob/$REV/a.d.\n");
     write(branch, "See https://github.com/o/r/blob/main/a.d.\n");
-    assert(!runCheckVcsUrls([pinned]).hasError, "a pinned URL and a placeholder pass");
-    assert(runCheckVcsUrls([pinned, branch]).hasError, "a branch URL fails");
+    // Through the command's own graph (`runCheckVcsUrlsNodes`), its
+    // transcript kept.
+    import std.algorithm.searching : canFind;
+    import std.array : appender;
+
+    auto transcript = appender!string;
+    assert(!vcsUrlsOnNodes(FileSelection([pinned]), transcript).hasError, "a pinned URL and a placeholder pass");
+    const failed = vcsUrlsOnNodes(FileSelection([pinned, branch]), transcript);
+    assert(failed.hasError && failed.error.message == "1 unpinned GitHub URL(s)", failed.error.message);
+    assert(transcript[].canFind("check-vcs-urls: failed"), transcript[]);
+    // What a file's scan reports, as standard error shows it.
+    string found;
+    assert(vcsViolationsIn(branch, found) == 1);
+    assert(found == text("✗ ", branch, ":1: URL refers to branch/tag 'main' instead of a specific commit SHA:\n",
+        "  https://github.com/o/r/blob/main/a.d.\n\n"), found);
+    assert(vcsViolationsIn(pinned, found) == 0 && found == "");
 }
