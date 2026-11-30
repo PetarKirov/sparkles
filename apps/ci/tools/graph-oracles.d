@@ -145,6 +145,7 @@ immutable Oracle[] oracles = [
     Oracle("cic11", &oracleCic11),
     Oracle("m8", &oracleM8),
     Oracle("m9", &oracleM9),
+    Oracle("m12", &oracleM12),
 ];
 
 // === Fixtures ===
@@ -4478,5 +4479,140 @@ Verdict[] oracleM9()
     const third = runOnce();
     vs ~= Verdict("environment", third[0].success && !third[0].reused ? null : text("the third run: ", third[0]),
         "a changed environment variable ran the example again");
+    return vs;
+}
+
+// === ci task-DAG M12's gates: stable output, no residue ===
+
+/**
+M12: what the examples commands present is the same whatever order their
+runs complete in, over runs whose examples sleep a random time each, at
+one and at eight weighted units; and a fail-fast run that cancels an
+example leaves none of the processes it started alive.
+*/
+Verdict[] oracleM12()
+{
+    import core.sys.posix.signal : kill, SIGKILL;
+    import core.thread : Thread;
+    static import std.path;
+    import example_graph : ExampleJob, ExampleOutcome, runExamplesOnGraph;
+    import std.array : appender;
+    import std.file : dirEntries, SpanMode;
+    import std.random : uniform;
+    import sparkles.wired.sdl : toSDL, writeEmbeddedRecipe;
+
+    Verdict[] vs;
+    const cache = freshCache("m12");
+    const dir = buildPath(root, "build", text("oracle-m12-", thisProcessID));
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    string single(string name, string body)
+    {
+        DubManifest m;
+        m.name = name;
+        const sdl = toSDL(m);
+        assert(sdl.hasValue, sdl.error.toString);
+        auto text_ = appender!string;
+        writeEmbeddedRecipe(text_, sdl.value[]);
+        text_ ~= "import core.thread : Thread;\nimport core.time : msecs;\nimport std.conv : to;\n"
+            ~ "import std.stdio : writeln;\n" ~ body;
+        const path = buildPath(dir, name ~ ".d");
+        write(path, text_[]);
+        return path;
+    }
+    // Each sleeps the milliseconds its file names, then prints its number:
+    // its arguments, and so its task, are the same every round.
+    const sleeper = single("m12_sleeper", "import std.file : readText;\n"
+        ~ "void main(string[] a) { Thread.sleep(readText(\"" ~ dir ~ "/delay-\" ~ a[1]).to!long.msecs); "
+        ~ "writeln(\"slept \", a[1]); }\n");
+    string[] presented(uint capacity)
+    {
+        ExampleJob[] jobs;
+        foreach (i; 0 .. 8)
+        {
+            write(buildPath(dir, text("delay-", i)), text(uniform(0, 400)));
+            // run-always: every request runs, so the order is the run's.
+            jobs ~= ExampleJob(sleeper, text("s", i), [text(i)], runAlways: true);
+        }
+        string error, log;
+        const got = runExamplesOnGraph(root, cache, jobs, capacity, 60.seconds, false, error, &log);
+        string[] lines = [error];
+        foreach (o; got)
+            lines ~= text(o.success, " ", o.output);
+        // The reporter's transcript, each line without its time: what a
+        // non-terminal run prints.
+        foreach (l; log.lineSplitter)
+        {
+            import std.regex : regex, replaceAll;
+
+            lines ~= l.idup.replaceAll(regex(` \([0-9.]+(µs|ms|s|m)\)$`), "").replaceAll(regex(`^time: .*`), "time");
+        }
+        return lines;
+    }
+    // The first run builds; the rest reuse, and so read alike.
+    cast(void) presented(8);
+    const expected = presented(8);
+    string why;
+    foreach (round; 0 .. 6)
+    {
+        const got = presented(round % 2 ? 1 : 8);
+        if (got != expected)
+        {
+            string[] differ;
+            foreach (k; 0 .. got.length > expected.length ? got.length : expected.length)
+                if (k >= got.length || k >= expected.length || got[k] != expected[k])
+                    differ ~= text(k < expected.length ? expected[k] : "(none)", " -> ", k < got.length ? got[k] : "(none)");
+            why = text("round ", round, " differs: ", differ);
+        }
+    }
+    vs ~= Verdict("stable", why.length ? why : expected.length > 9 && expected[1 .. 9].all!(l => l.startsWith("true slept")) ? null
+        : text("the examples did not pass: ", expected), "six randomized runs, at 1 and 8 units, gave the same outcomes and the same transcript, times aside");
+
+    // Fail-fast: one example fails at once while another waits on a child.
+    const marker = text("m12residue", thisProcessID);
+    const started = buildPath(dir, "started");
+    // Its grandchild carries the marker in its own argv (`exec -a`).
+    const parent = single("m12_parent", "import std.process : spawnShell;\nimport std.file : write;\n"
+        ~ "void main() { auto p = spawnShell(\"exec bash -c 'exec -a " ~ marker ~ " sleep 3000'\"); write(\"" ~ started
+        ~ "\", \"\"); Thread.sleep(300_000.msecs); }\n");
+    // It fails once the parent has started its child.
+    const failing = single("m12_fails", "import core.stdc.stdlib : exit;\nimport std.file : exists;\n"
+        ~ "void main() { foreach (_; 0 .. 600) { if (exists(\"" ~ started ~ "\")) break; Thread.sleep(100.msecs); }\n"
+        ~ "    Thread.sleep(500.msecs); exit(1); }\n");
+    string error;
+    const began = core.time.MonoTime.currTime;
+    const ended = runExamplesOnGraph(root, cache, [ExampleJob(parent, "parent", runAlways: true),
+        ExampleJob(failing, "fails", runAlways: true)], 8, 600.seconds, true, error);
+    const took = core.time.MonoTime.currTime - began;
+    string[] alive;
+    foreach (attempt; 0 .. 20)
+    {
+        alive = null;
+        try
+        {
+            foreach (e; dirEntries("/proc", SpanMode.shallow))
+            {
+                try
+                {
+                    if (readText(buildPath(e.name, "cmdline")).canFind(marker))
+                        alive ~= std.path.baseName(e.name);
+                }
+                catch (Exception) {} // gone meanwhile
+            }
+        }
+        catch (Exception) {} // /proc changed under the walk: try again
+        if (!alive.length)
+            break;
+        Thread.sleep(250.msecs);
+    }
+    foreach (pid; alive)
+        kill(pid.to!int, SIGKILL);
+    vs ~= Verdict("residue", error.length ? "the run could not start: " ~ error
+        : !exists(started) ? "the waiting example never started its child"
+        : ended.length != 2 || ended[0].success || !ended[0].output.canFind("cancelled") ? text("the waiting example was not cancelled: ", ended)
+        : took > 120.seconds ? text("fail-fast took ", took, ": the waiting example was not stopped")
+        : alive.length ? text("processes of the cancelled example are alive: ", alive) : null,
+        "fail-fast cancelled the waiting example and left none of its processes alive");
     return vs;
 }

@@ -553,10 +553,11 @@ final class ExamplePlan
 /**
 Builds and runs `jobs` on the build graph beneath the store at `cache`,
 `capacity` weighted units at once (CIC1), each run limited to `timeout`;
-the outcomes in `jobs`' order. `error` is why the graph could not run.
+the outcomes in `jobs`' order. `error` is why the graph could not run;
+`log`, when given, receives the reporter's transcript.
 */
 ExampleOutcome[] runExamplesOnGraph(string root, string cache, const ExampleJob[] jobs, uint capacity,
-    Duration timeout, bool failFast, out string error)
+    Duration timeout, bool failFast, out string error, string* log = null)
 {
     import core.atomic : atomicOp;
     import graph_driver : Planned, runGraph, RunOptions;
@@ -577,6 +578,8 @@ ExampleOutcome[] runExamplesOnGraph(string root, string cache, const ExampleJob[
         o.handlers[name] = handler;
     o.adjustPlan = (ref Planned p) { plan.contribute(p); };
     auto g = runGraph(root, null, o);
+    if (log !is null)
+        *log = g.log;
     if (g.error.length)
     {
         error = g.error;
