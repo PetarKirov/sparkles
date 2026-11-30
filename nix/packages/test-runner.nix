@@ -16,15 +16,26 @@
 { lib, ... }:
 {
   perSystem =
-    { config, pkgs, ... }:
+    { config, ... }:
     let
       pin = lib.importJSON ../test-runner-pin.json;
       pinned = pin.rev != null;
-      src = pkgs.fetchFromGitHub {
-        owner = "PetarKirov";
-        repo = "sparkles";
-        inherit (pin) rev hash;
-      };
+      # Fetched at evaluation, not by a fixed-output derivation: the pinned
+      # tree is arbitrary repository content, and a file in it that quotes a
+      # store path (a probe's log naming the fetcher's own `bash`) fails a
+      # builder-made fetch's reference scan. `hash` is the tree's NAR hash,
+      # exactly what `nix flake prefetch` prints.
+      src =
+        builtins.fetchTree {
+          type = "github";
+          owner = "PetarKirov";
+          repo = "sparkles";
+          inherit (pin) rev;
+          narHash = pin.hash;
+        }
+        // {
+          name = "source";
+        };
     in
     {
       packages.test-runner = config.legacyPackages.buildSparklesApp (
@@ -45,8 +56,8 @@
         // lib.optionalAttrs pinned {
           inherit src;
           sourceRoot = "${src.name}/libs/test-runner-impl";
-          # The pinned tree's own lock, read at evaluation (the fetch is
-          # fixed-output, so this import builds nothing).
+          # The pinned tree's own lock, read at evaluation (the tree is
+          # fetched at evaluation, so this import builds nothing).
           dubLock = lib.importJSON "${src}/nix/dub-lock.json";
         }
       );
