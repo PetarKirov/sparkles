@@ -1169,6 +1169,12 @@ struct RunOptions
     EnvEntry[] runtimeEnvironment; /// ditto
     /// Runner options a package's legs add, by its name (`sparkles:base`).
     string[][string] testArguments;
+    /// CIC23: the packages, by name, whose legs run a narrower selection than
+    /// their whole legs (a caller's `-- -i x`, `--slow --tests x`): their peaks
+    /// and wall times predict nothing. Runner options that select the whole
+    /// leg (every special mode its package has, every slow test) are not a
+    /// narrowing; one of a package's two special modes is.
+    string[] narrowed;
     /// Single-file packages to plan as applications (CIC8): examples.
     string[] singleFiles;
     /// Packages to plan in their default configurations, as `dub build`
@@ -2006,8 +2012,8 @@ GraphRun runGraph(string root, string only, RunOptions o)
     // limits, and the free space of the file systems it writes.
     version (linux)
     {
-        import run_resources : RunWatch, loadPeaks, loadTimings, predict, predictTimes, resourcesFor, savePeaks,
-            saveTimings;
+        import run_resources : RunWatch, loadPeaks, loadTimings, predict, predictTimes, representativeOf,
+            resourcesFor, savePeaks, saveTimings;
         import run_scope : actionsAccounted, limitingCgroup;
         import sparkles.base.logger : error, info;
 
@@ -2057,8 +2063,10 @@ GraphRun runGraph(string root, string only, RunOptions o)
             import sparkles.build_primitives.task.model : CancelCause;
 
             watch.finish();
-            savePeaks(o.cache, [p.run.stats]);
-            saveTimings(o.cache, [p.run.stats]);
+            // CIC23: a leg narrowed by its caller's runner options predicts nothing.
+            const kept = representativeOf(p.run.stats, o.narrowed);
+            savePeaks(o.cache, [kept]);
+            saveTimings(o.cache, [kept]);
             if (r.cancelled && r.cancelCause == CancelCause.resources)
                 error(i"the run stopped: $(r.cancelMessage)");
             info(i"disk at the end: $(watch.report())");

@@ -1046,10 +1046,31 @@ private bool rebindThreads(ref string[] args, uint threads, bool orLastCount = t
 
 /// The timings file's format: what a line holds, and the task identities it
 /// is keyed by. It names the file, as the peaks file's format does.
-enum uint timingsFormat = 1;
+enum uint timingsFormat = 2;
 
 /// The timings file beneath the cache directory: `timings-v<format>`.
 string timingsPath(string cacheDir) @safe pure => text(cacheDir, "/timings-v", timingsFormat);
+
+/**
+The records at `path`, or, before any were written in its format, those at
+`previous`, the format before it, but for the test legs' (CIC23): a leg its
+caller narrowed recorded its peak and wall time there under the whole leg's
+identity, so the legs start again from their kinds' defaults. Throws when
+neither can be read.
+*/
+string recordsText(string path, string previous) @safe
+{
+    import std.algorithm.iteration : filter, map;
+    import std.algorithm.searching : canFind;
+    import std.array : join;
+    import std.file : exists, readText;
+    import std.string : lineSplitter;
+
+    if ((() @trusted => exists(path))())
+        return (() @trusted => readText(path))();
+    const old = (() @trusted => readText(previous))();
+    return old.lineSplitter.filter!(l => !l.canFind(" test:")).map!(l => l ~ "\n").join;
+}
 
 /// Reads the recorded timings; none when the file is missing or unreadable.
 Timings loadTimings(string cacheDir) @safe
@@ -1057,7 +1078,7 @@ Timings loadTimings(string cacheDir) @safe
     import std.file : readText;
 
     try
-        return Timings.parse((() @trusted => readText(timingsPath(cacheDir)))());
+        return Timings.parse(recordsText(timingsPath(cacheDir), text(cacheDir, "/timings-v", timingsFormat - 1)));
     catch (Exception)
         return Timings.init;
 }
@@ -1369,7 +1390,7 @@ ulong residentBytes() @safe
 /// The peaks file's format: what a line holds, and the task identities it
 /// is keyed by. It names the file, so revisions with another format keep
 /// their own beside this one's and never misread it.
-enum uint peaksFormat = 2;
+enum uint peaksFormat = 3;
 
 /// The peaks file beneath the cache directory: `memory/peaks-v<format>`.
 string peaksPath(string cacheDir) @safe pure => text(cacheDir, "/memory/peaks-v", peaksFormat);
@@ -1387,9 +1408,110 @@ MemoryPeaks loadPeaks(string cacheDir) @safe
     import std.file : readText;
 
     try
-        return MemoryPeaks.parse((() @trusted => readText(peaksPath(cacheDir)))());
+        return MemoryPeaks.parse(recordsText(peaksPath(cacheDir), text(cacheDir, "/memory/peaks-v", peaksFormat - 1)));
     catch (Exception)
         return MemoryPeaks.init;
+}
+
+/**
+What of `stats` may predict the next run (CIC23, TDM18), as `savePeaks` and
+`saveTimings` read it (its peaks, wall and CPU times, and outcomes): all of it
+but the peaks and wall times of the test legs of the packages in `narrowed`
+(`RunOptions.narrowed`, by name: `sparkles:base`), which ran a narrower
+selection than their whole legs (`ci test :base -- -i Buffer`) under the same
+identity. A filtered leg's small peak would set the whole leg's limit, which
+kills it and doubles until it fits. Its own prediction is the leg's, at most
+what the whole leg needs.
+*/
+RunStats representativeOf(const ref RunStats stats, const string[] narrowed) @safe pure
+{
+    import std.algorithm.searching : any, startsWith;
+    import std.array : replace;
+
+    RunStats kept;
+    string[] prefixes;
+    foreach (name; narrowed)
+        prefixes ~= "test:" ~ name.replace(":", ".") ~ ":";
+    bool narrowedLeg(string id) => prefixes.any!(p => id.startsWith(p));
+    foreach (k, v; stats.memoryPeaks)
+        if (!narrowedLeg(k))
+            kept.memoryPeaks[k] = v;
+    foreach (k, v; stats.wallTimes)
+        if (!narrowedLeg(k))
+            kept.wallTimes[k] = v;
+    foreach (k, v; stats.succeeded)
+        kept.succeeded[k] = v;
+    foreach (k, v; stats.cpuTimes)
+        kept.cpuTimes[k] = v;
+    foreach (k, v; stats.outcomes)
+        kept.outcomes[k] = v;
+    return kept;
+}
+
+/// The kills a narrowed leg used to cause: `ci test :build-primitives -- -i x`
+/// recorded its leg's 100 MiB peak, so the next unfiltered run predicted the
+/// leg at 100 MiB and limited it at 512 MiB, the floor, killing it there and
+/// again at 1 GiB before its 1.7 GB fit. A narrowed leg records nothing; the
+/// other actions of its run, and the legs of other packages, still do.
+@("run_resources.representativeOf.aNarrowedLegPredictsNothing")
+@system unittest
+{
+    import std.array : split;
+    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import sparkles.build_primitives.task.model : taskId;
+    import sparkles.build_primitives.task.process : ProcessDriverOptions, memoryLimitOf;
+
+    const cache = buildPath(tempDir, text("ci-narrowed-", thisProcessID));
+    mkdirRecurse(cache);
+    scope (exit)
+        if (exists(cache))
+            rmdirRecurse(cache);
+    enum leg = "test:sparkles.build-primitives:test-root:ldc:752a6027f532:parallel";
+    enum other = "test:sparkles.base:test-root:ldc:0a7009e2bb3a:parallel";
+    enum compile = "compile:sparkles.build-primitives:test-root:ldc:752a6027f532";
+    // A cache from before: its previous format holds the filtered leg's record.
+    {
+        import std.file : write;
+
+        mkdirRecurse(buildPath(cache, "memory"));
+        write(text(cache, "/memory/peaks-v", peaksFormat - 1), text(100 * mib, " ", memoryIdentity(leg), "\n",
+            3 * gib, " ", memoryIdentity(compile), "\n"));
+        auto legacy = loadPeaks(cache);
+        assert(memoryIdentity(leg) !in legacy.peaks, "a legacy leg record predicts nothing");
+        assert(legacy.predict(compile) == 3 * gib, "the rest carries over");
+        // Its timings too: wall and CPU milliseconds, then the identity.
+        write(text(cache, "/timings-v", timingsFormat - 1), text("2000 1500 ", memoryIdentity(leg), "\n",
+            "9000 8000 ", memoryIdentity(compile), "\n"));
+        const times = loadTimings(cache).times;
+        assert(memoryIdentity(leg) !in times && memoryIdentity(compile) in times, text(times));
+    }
+    RunStats filtered;
+    filtered.memoryPeaks[memoryIdentity(leg)] = MemoryPeak(100 * mib);
+    filtered.memoryPeaks[memoryIdentity(other)] = MemoryPeak(300 * mib);
+    filtered.memoryPeaks[memoryIdentity(compile)] = MemoryPeak(3 * gib);
+    filtered.wallTimes[leg] = 2.seconds;
+    filtered.succeeded[leg] = true;
+    const narrowed = ["sparkles:build-primitives"];
+    savePeaks(cache, [representativeOf(filtered, narrowed)]);
+
+    auto peaks = loadPeaks(cache);
+    TaskNode[] next = [TaskNode(id: taskId(leg.split(":")).value)];
+    predict(next, peaks);
+    assert(!next[0].resources.memoryMeasured, "the narrowed leg recorded nothing");
+    const options = ProcessDriverOptions(memoryLimitFactor: 2, memoryLimitFloor: 512 * mib,
+        memoryLimitCeiling: 22 * gib);
+    assert(memoryLimitOf(next[0], options) == 22 * gib, "unmeasured: the ceiling alone, never the 512 MiB floor");
+    assert(peaks.predict(other) == 300 * mib && peaks.predict(compile) == 3 * gib, "the rest of the run records");
+    const kept = representativeOf(filtered, narrowed);
+    assert(timingsOf(kept).length == 0, "nor its wall time");
+
+    // Unnarrowed, the same run records the leg: what the next one predicts.
+    savePeaks(cache, [representativeOf(filtered, null)]);
+    peaks = loadPeaks(cache);
+    predict(next, peaks);
+    assert(next[0].resources.memoryMeasured && next[0].resources.memoryBytes == 100 * mib);
 }
 
 /**
@@ -1405,7 +1527,7 @@ void savePeaks(string cacheDir, const RunStats[] stats) @safe
         any |= st.memoryPeaks.length > 0;
     if (!any)
         return;
-    rewriteLocked(peaksPath(cacheDir), (string current) {
+    rewriteLocked(peaksPath(cacheDir), text(cacheDir, "/memory/peaks-v", peaksFormat - 1), (string current) {
         auto peaks = MemoryPeaks.parse(current);
         bool changed;
         foreach (ref st; stats)
@@ -1433,17 +1555,18 @@ void saveTimings(string cacheDir, const RunStats[] stats) @safe
                 measured[k] = v;
     if (!measured.length)
         return;
-    rewriteLocked(timingsPath(cacheDir), (string current) {
+    rewriteLocked(timingsPath(cacheDir), text(cacheDir, "/timings-v", timingsFormat - 1), (string current) {
         auto timings = Timings.parse(current);
         return timings.merge(measured) ? timings.text : null;
     });
 }
 
-// Replaces the file at `path` with what `update` makes of its text (empty
-// when it is missing), under an exclusive lock on `<path>.lock`, through a
-// temporary file of its own renamed over it; `update` returning null writes
+// Replaces the file at `path` with what `update` makes of its text (when it
+// is missing, `previous`'s as `recordsText` keeps it, else empty), under an
+// exclusive lock on `<path>.lock`, through a temporary file of its own
+// renamed over it; `update` returning null writes
 // nothing. A failure to lock or write loses the record, never the run.
-private void rewriteLocked(string path, scope string delegate(string) @safe update) @safe
+private void rewriteLocked(string path, string previous, scope string delegate(string) @safe update) @safe
 {
     import core.sys.posix.fcntl : F_SETLKW, F_WRLCK, O_CLOEXEC, O_CREAT, O_RDWR, fcntl, flock, open;
     import core.sys.posix.unistd : close;
@@ -1468,7 +1591,7 @@ private void rewriteLocked(string path, scope string delegate(string) @safe upda
         return;
     string current;
     try
-        current = (() @trusted => readText(path))();
+        current = recordsText(path, previous);
     catch (Exception)
     {
     }

@@ -896,7 +896,15 @@ after a kill, in a later run, replaces the kill, and a kill replaces only a
 smaller record; within one run a kill stands over a success of the same
 identity, a coverage compile's over its plain fallback's. Runs
 sharing the cache merge their peaks under a lock on the file, and a run that
-measured nothing new writes nothing. An action on its kind's default, or on a record
+measured nothing new writes nothing. A test leg narrowed to fewer tests than its whole leg
+(`ci test :base -- -i Buffer`, any options after `--`, or `--slow --tests`
+choosing some) records neither its peak nor its wall time: it runs other
+tests than its leg under the same identity, and a filtered leg's small peak
+would set the whole leg's limit, killing it at each doubling until it fit. A
+special-modes leg running every mode its package has, or every slow test, is
+no narrowing; one running one of a package's two modes is. The files' formats
+changed with this rule: a cache's records of the previous format carry over
+but for the test legs', which such a leg may have set. An action on its kind's default, or on a record
 of such a kill, killed by `SIGKILL`, which nothing in a run sends but the
 kernel's OOM killer, records an `oom` kill at the larger of the peak it
 reached and twice the prediction it ran under: a victim of the scope may
