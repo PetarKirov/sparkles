@@ -1297,6 +1297,12 @@ jobs:
   sync:
     name: base.sync portable parker and protocol model
     runs-on: ubuntu-latest
+    # About 10 minutes with the dev shell in the cache, 18 when this run
+    # builds its `ci` (a change to apps/ci, before `nix-build` pushes it):
+    # the shell 1.5–8.5, `ci test` 1, the TLA+ model 4, the three `ci run`
+    # oracles 4. `ci test` took 11 minutes, and more than 21 in the run that
+    # hit this cap (46293237357), while every Ubuntu runner hashed its
+    # /usr/local/lib into LDC's toolchain identity.
     timeout-minutes: 30
     steps:
       - name: Checkout
