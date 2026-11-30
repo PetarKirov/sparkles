@@ -369,7 +369,7 @@ warns of each. `ci check commit-scope` runs as a compact one-node graph, its
 transcript printed only when it fails (`one_node.compactTranscript.silentWhenPassing`): a
 passing commit hook prints nothing. Each of `ci stats`' requests runs on a worker of a blocking
 pool while its fiber is parked (`commands.stats.pooledFetch.offTheSchedulerThread`),
-so the gate and the deliverables are met.
+as §5.7 asks.
 
 ## M12: `ci pipeline`, beside the dub path
 
@@ -414,9 +414,40 @@ refuses with dub (`each_commit.refusedUnit.byNameAndHost`), and the
 forwarding `dub` falls back to dub (`dub_forward.rules.decide`). Oracle `m12`
 gives eight examples that each sleep a random time the same outcomes and the
 same transcript, times aside, over six runs at one and at eight weighted units, and a fail-fast run that cancels an
-example waiting on a child leaves none of its processes alive. Open: one graph for all of it (the sanitizer's flags apply to every compile,
-so it needs a variant beside the plain one), the measurements, and the
-cancellation and stress gates.
+example waiting on a child leaves none of its processes alive: the
+cancellation and stress gates hold for the examples commands.
+
+The measurements, on a 32-core host against a cache of its own, `ci test
+--build-only` over the whole repository (769 actions planned; 416 compiles,
+176 links, 177 generators, 86 packages):
+
+| Run                                      | Wall    | Planning       | Compiles ran | Links ran |
+| ---------------------------------------- | ------- | -------------- | ------------ | --------- |
+| cold                                     | 149.4 s | 9.8 s, fresh   | 313          | 90        |
+| no change, first                         | 0.65 s  | 0.12 s, reused | 0            | 0         |
+| no change, second and third              | 0.25 s  | 0.13 s, reused | 0            | 0         |
+| a unittest's body in `base.text.writers` | 153.4 s | 10.7 s, fresh  | 159          | 1         |
+| a line inserted above its module         | 164.0 s | 10.8 s, fresh  | 159          | 78        |
+| a public symbol added to it              | 164.6 s | 10.8 s, fresh  | 159          | 76        |
+
+Every edit reran the compile of each package that imports the module (159),
+whether or not its interface changed: no compile is cut off, and only links
+are, when the objects they read come out the same (89 of 90 after the body
+edit). That is what interface cutoff (build graph D35) would save, about
+158 compiles of a body-only edit. No-op planning takes 0.12 s, under the
+second past which D37 asks for a planning memo, but any edit plans afresh
+(about 10 s). Of the 416 compiles and 176 links planned, 330 compiles and
+90 links are needed (the cold run ran 313 of the compiles and reused the
+other 17 within the run); the rest are coverage attempts' fallbacks the run
+leaves unneeded. An edit's run took about as long as the cold one, though
+it ran about half its compiles.
+
+Open: one graph for all of it. The sanitizer's flags apply to every compile
+and link through the run's `Tools.extraFlags`, and its tests need their own
+runtime environment and legs (`Tools.runtimeEnvironment`,
+`Tools.testLegs`), which are the plan's, not a variant's; a sanitized
+variant beside the plain one needs those three per variant in the build
+graph's planning, where its keys and variants are.
 
 ## M13: Repository migration
 
