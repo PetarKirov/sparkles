@@ -380,7 +380,10 @@ every request carries as its header, and a dry run of `ci github
 mirror-checks` writes nothing and keeps the token to its header
 (`check_mirror.mirrorChecks.dryRunWritesNothingAndKeepsTheToken`). `ci stats
 --json` prints the report with its `degradations[]`, and the human report
-warns of each. `ci check commit-scope` runs as a compact one-node graph, its
+warns of each. A report with degradations ends its node degraded, by its
+first degradation (`commands.stats.degradedKind.byTheFirstDegradation`),
+through `one_node.degradedRun` (`one_node.degradedRun.aDegradedNode`), and
+exits zero. `ci check commit-scope` runs as a compact one-node graph, its
 transcript printed only when it fails (`one_node.compactTranscript.silentWhenPassing`): a
 passing commit hook prints nothing. Each of `ci stats`' requests runs on a worker of a blocking
 pool while its fiber is parked (`commands.stats.pooledFetch.offTheSchedulerThread`),
