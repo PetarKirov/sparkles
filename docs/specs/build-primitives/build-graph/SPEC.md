@@ -581,7 +581,9 @@ computed in two steps, as ccache's direct mode does.
 - the action kind;
 - its argument vector, normalized per BGA6;
 - its declared environment, each value that names a producer's outputs
-  (`$IN`) by their digest, as an argument names them;
+  (`$IN`) by their digest, as an argument names them. A generator that
+  states no environment of its own runs in its caller's, finding its tools on
+  that `PATH`, and has no declared key;
 - the toolchain identity (§8);
 - the content digests of its declared inputs. For a compile, these are the
   variant's own source files, the recipe files that resolved it, the generator
@@ -590,17 +592,33 @@ computed in two steps, as ccache's direct mode does.
 - the content digest of every regular file an argument names outside the Nix
   store, in the worktree (by a path relative to the working directory, by
   `$ROOT/…` or absolutely) or not: a plain operand (one with a `/`, or a
-  bare linker input such as `libfoo.a`), a response file
-  (`@file`), `-conf=`, and a linker's files through `-L` and `-Xcc=-Wl,` (an
-  operand, a script, a version script, a dynamic list, a response file); but
-  the program it runs, which the toolchain identity covers. A configuration
+  bare linker input such as `libfoo.a` or `libfoo.so.1`), `-conf=`, and a
+  linker's files through `-L` and `-Xcc=-Wl,` (an operand); but the program it runs, which the toolchain identity
+  covers. A path with a `..` is resolved by the file system, never collapsed
+  first. An argument whose inputs no key can establish leaves the action
+  without a declared key: an option apart from its value (`-L` `-lfoo`) or
+  spelled `-L=…` or `--L…`, a response file (`@file`), a linker script (`-T`,
+  `--script`, `--default-script`, `-dT`), the linker's state stack, `-L` or
+  `-l` split from its operand, `--library`, a symbol-ordering file,
+  `-R`/`--just-symbols`, a version script or dynamic list (which lld also
+  finds along `-L`), a separate `-conf` or `--conf`, a `-P` search or
+  read option the C roots do not read (`-imacros`, `-iprefix`, `-F`,
+  `--embed-dir` and the like) outside the store, and a C driver option
+  through `-Xcc=` outside an allow-list (a target, machine, code, warning,
+  macro, optimization, debug or standard flag, a search root in the store,
+  `-B`, which names the toolchain's linker (§8), and `-Wl,` parts each
+  checked as `-L` passes one). A library found outside the store that is no
+  ELF or Mach-O object, archive or Darwin stub (a linker script, a thin
+  archive) leaves the link without a declared key. A configuration
   outside the store that an argument names after the toolchain's (`-conf=`),
   whose import and library directories no key reads, leaves the action
   without a declared key. One that is there
   but cannot be read, or that a link leads to outside the worktree, leaves
   the action without a declared key: it runs every time. A file outside the
-  worktree is read where its links lead, the link named in the key, and a run
-  that reads one so keeps no whole-run record (BGS12);
+  worktree is read where its links lead, the link named in the key. A named
+  file's absence, and a named directory's existence, are facts of the
+  whole-run record (BGS12); a run whose argument is a special file, is read
+  through a link, or holds a `..`, keeps no record;
 - a format version. It changes with any change to this specification's key
   layout, to how a manifest is extracted from the compiler's dependency
   output, or to argument normalization (BGA6).
@@ -999,7 +1017,11 @@ leave more than 64 there folds them first. Eviction follows these rules:
   action whose result is only recorded is executed only when an action that
   misses needs its bytes. If that execution's output digests differ from the
   record, the new digests replace it and the action is reported as
-  nondeterministic, as BGS3 reports.
+  nondeterministic, as BGS3 reports; the action that needed its bytes, keyed
+  on the recorded digests, runs and publishes nothing. A digest record
+  serves a success only, and not for an action whose published entry the
+  lookup found corrupt or could not read. A store that cannot be opened (its
+  directory a file, or refused) is no store: the run goes on without one.
 - **Manifests:** a manifest whose result is neither present nor recorded is a
   miss, and is dropped from its list. A list left empty is removed. A list
   records each manifest's result key beside it, so dropping one and recording
@@ -1071,7 +1093,8 @@ published in its place meanwhile stays. Verification leases each result it
 rehashes, as a lookup does (BGS4). Corruption is detected at three points:
 
 - **Every lookup** checks that each of the entry's declared outputs exists,
-  with its recorded type and size, and that the entry is a directory whose
+  with its recorded type, size and execute bit, that a success records
+  every file its action declares, and that the entry is a directory whose
   record is a regular file that parses as its key's: its `task`, `declared`,
   `result` and `status` lines, through its last line, `end`. Every file the
   store reads it opens as a regular file only, so a FIFO never blocks a
@@ -1084,11 +1107,14 @@ rehashes, as a lookup does (BGS4). Corruption is detected at three points:
   read, for a permission or an I/O error, says nothing wrong of the entry:
   each is only a miss, the entry stays, and the action's outputs serve the
   run unpublished. A corrupt entry's publication in place takes its key once
-  it moved. The move is checked to have moved the entry examined: one that
-  took its place meanwhile, which a concurrent repair's rename could reach,
-  goes back. Between the two renames a reader leasing that result can find
-  it missing, and misses or fails as it would on a removed result: repair
-  and publication of one key are not serialized.
+  it moved. One repair of a key runs at a time (`leases/<key>/.repair`,
+  written whole and made new; one a process that ended left is taken over),
+  and a publication never renames over an entry, an empty directory
+  included (a no-replace rename, VFB8; where the file system has none, only
+  while the key has no entry): so the entry a repair examined is the one at
+  the key until it moves it, and a move found to have taken another goes
+  back. Verification takes an output it cannot read for no corruption, as
+  a lookup does.
 - **A sample of hits,** one in 64 by default and chosen at random, also has
   every recorded digest rehashed. The fraction is configurable, and a value of
   one rehashes every hit.
@@ -1393,7 +1419,9 @@ artifact, or run a program, that dub does not.
   the binary that holds it, its store path when it lies in the Nix store, else its path, size and modification time (and on
   POSIX its device, inode and status-change time),
   so a rebuilt binary runs its generators again while their consumers, keyed
-  on the outputs' digest, still hit when the bytes are the same;
+  on the outputs' digest, still hit when the bytes are the same; an
+  in-process action whose handler is a client's, which states no cache
+  contract, has no declared key;
 - for a test action, the **runner core** that runs it: the identity of the
   `ci` build whose core drives the test binary. The test runner runs out of
   process, and this item follows TRM8 of its process model

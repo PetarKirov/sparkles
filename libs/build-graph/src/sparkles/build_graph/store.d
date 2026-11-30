@@ -484,6 +484,9 @@ struct Store(D)
     /// result to `trash/`: a test looks it up there from another store, as
     /// another process could. Null in every real run.
     void delegate(string key) beforeTrash;
+    /// Called by a repair between its check of the entry and its move: for
+    /// tests of what may happen there (BGS6).
+    void delegate(string key) beforeRepairRename;
     /// Called with a key once a removal, replacement or eviction marked it,
     /// before it reads the leases: a test looks it up from another store in
     /// that window. Null in every real run.
@@ -819,7 +822,7 @@ struct Store(D)
     `trash/` (BGS4, BGS6). Null too when no lease could be made, or another
     process marks the key while it moves the result (BGS5).
     */
-    ResultRecord* find(string resultKey)
+    ResultRecord* find(string resultKey, scope const string[] required = null)
     {
         // BGS4: the lease first, then the mark, so a removal either sees the
         // lease or this sees its mark.
@@ -878,6 +881,11 @@ struct Store(D)
             }
             return discard(resultKey, "its record does not parse as this key's", seen);
         }
+        // A success records every output its action must leave.
+        if (r.status == 0)
+            foreach (want; required)
+                if (!r.outputs.canFind!(o => o.path == want))
+                    return discard(resultKey, "its record lacks output " ~ want, seen);
         if (evidence !is null)
             evidence(entryPath ~ "/record", &held, recordBytes);
         // BGF4: the store refuses links, so every component an output's path
@@ -916,6 +924,10 @@ struct Store(D)
                 return unreadable();
             if (st.hasError || st.value.kind != EntryKind.regular || st.value.size != o.size)
                 return discard(resultKey, "output " ~ o.path ~ " is missing or changed size", seen);
+            // A program that lost its execute bit, or a file that gained one,
+            // is not what was published.
+            if (st.value.executable != o.executable)
+                return discard(resultKey, "output " ~ o.path ~ " changed its execute bit", seen);
             if (evidence !is null)
             {
                 const s = st.value;
@@ -1044,23 +1056,26 @@ struct Store(D)
         // moved the old result the key is its own: a later mark meets this
         // lease and moves nothing.
         if (replaceWaits || !trashedOld && markedByOthers(key) || results.hasError
-            || staging.value.renameAt(stage, results.value, key).hasError)
+            || !install(staging.value, stage, results.value, key))
         {
             // BGS3: the first rename won; adopt its entry, if it is whole. A
             // corrupt one goes to `discarded`; the note stays this one's.
             const kept = note;
             lastDiscardMoved = false;
-            const(ResultRecord)* winner = find(key);
+            string[] required;
+            foreach (ref o; record.outputs)
+                required ~= o.path;
+            const(ResultRecord)* winner = find(key, required);
             note = kept;
             // A corrupt entry the lookup moved aside (BGS6) leaves the key to
             // this one: published by a second rename, or, when another
             // publication took it first, adopted.
             if (winner is null && lastDiscardMoved && !replaceWaits && !markedByOthers(key) && !results.hasError)
             {
-                if (!staging.value.renameAt(stage, results.value, key).hasError)
+                if (install(staging.value, stage, results.value, key))
                     winner = &record;
                 else
-                    winner = find(key);
+                    winner = find(key, required);
                 note = kept;
             }
             if (winner is null)
@@ -1448,6 +1463,17 @@ struct Store(D)
         bool live = !complete;
         foreach (h; all)
         {
+            // A repair's lock (BGS6) is live while its holder runs; only the
+            // next repair takes over a dead one.
+            if (h.startsWith(repairLock) && h != repairLock)
+                continue; // a lock a takeover set aside: its taker's to remove
+            if (h == repairLock)
+            {
+                string owner;
+                if (!readAll(dir.value, h, owner) || owner != holder && alive(owner))
+                    live = true;
+                continue;
+            }
             const who = h.startsWith(markPrefix) ? h[markPrefix.length .. $] : h;
             if (who == holder)
                 continue;
@@ -1545,8 +1571,22 @@ struct Store(D)
             foreach (ref o; r.outputs)
             {
                 ubyte[] bytes;
-                if (!readBytes(v, "results/" ~ key ~ "/out/" ~ o.path, bytes) || bytes.length != o.size
-                    || blake3(bytes) != o.digest)
+                // An output gone or of another kind is corrupt; one this process
+                // cannot read (a permission, an I/O error) is left, as a lookup
+                // leaves it.
+                const at = "results/" ~ key ~ "/out/" ~ o.path;
+                bool gone;
+                if (!readBytes(v, at, bytes))
+                {
+                    auto there = statPath(v, at);
+                    // Gone or of another kind is corrupt; anything else (a
+                    // permission on the file or a directory above it) is not.
+                    if (there.hasError ? there.error.kind != ErrorKind.notFound
+                            && there.error.kind != ErrorKind.notADirectory : there.value.kind == EntryKind.regular)
+                        continue;
+                    gone = true;
+                }
+                if (gone || bytes.length != o.size || blake3(bytes) != o.digest)
                 {
                     corrupt ~= key;
                     discard(key, "output " ~ o.path ~ " does not match its digest", seen);
@@ -1802,6 +1842,7 @@ struct Store(D)
     /// key's lease directory while it moves the result,
     /// `.moving-<holder>` (BGS4, BGS5).
     enum markPrefix = ".moving-";
+    enum repairLock = ".repair"; // BGS6: one repair of a key at a time
 
     private string marking; // the key this process marks, if any
     private bool lastDiscardMoved; // the last `discard` moved its entry to `trash/`
@@ -2180,11 +2221,21 @@ struct Store(D)
         scope (exit)
             if (!held)
                 unmark(key);
+        // One repair of a key at a time: two that both examined the entry
+        // would otherwise move it and then what a publication put in its
+        // place. A publication never replaces an entry (`install`), so the
+        // entry this repair examined is the one at the key until it moves it.
+        if (!lockRepair(key))
+            return null;
+        scope (exit)
+            unlockRepair(key);
         if (beforeTrash !is null)
             beforeTrash(key);
         ulong[2] now;
         if (!identityOf(key, now) || now != seen)
             return null;
+        if (beforeRepairRename !is null)
+            beforeRepairRename(key);
         auto results = v.walk("results");
         auto trash = v.walk("trash");
         if (results.hasError || trash.hasError)
@@ -2193,14 +2244,80 @@ struct Store(D)
         if (results.value.renameAt(key, trash.value, name).hasError)
             return null;
         lastDiscardMoved = true;
-        // The entry moved must be the one examined: another process's repair
-        // of the same key may have moved that first, and a publication taken
-        // its place between the check and the rename. One moved by mistake
-        // goes back, unless the key is taken again.
+        // The entry moved must be the one examined, which the repair lock and
+        // `install` ensure; should a backend without a no-replace rename have
+        // let a publication in, the entry goes back, unless the key is taken
+        // again.
         auto st = statPath(trash.value, name, identityMask);
         if (!st.hasError && (st.value.device != seen[0] || st.value.inode != seen[1]))
             lastDiscardMoved = trash.value.renameAt(name, results.value, key).hasError;
         return null;
+    }
+
+    // BGS2, BGS6: publishes the staging entry `stage` as `results/<key>`, never
+    // in place of an entry there, an empty directory included: a rename
+    // that cannot refuse to replace (a backend or file system without one)
+    // goes ahead only while the key has no entry, which leaves a window a
+    // no-replace rename closes.
+    private bool install(S, R)(ref S staging, string stage, ref R results, string key)
+    {
+        auto r = staging.renameNoReplaceAt(stage, results, key);
+        if (!r.hasError)
+            return true;
+        if (r.error.kind != ErrorKind.unsupported)
+            return false;
+        ulong[2] taken;
+        return !identityOf(key, taken) && !staging.renameAt(stage, results, key).hasError;
+    }
+
+    // BGS6: this process's repair of `key`, exclusive: `leases/<key>/.repair`,
+    // made new, holding the holder's name. One a process that ended left is
+    // taken over once.
+    private bool lockRepair(string key)
+    {
+        import sparkles.base.vfs.types : AtomicDisposition, AtomicMode;
+
+        // Written whole, then linked in without replacing: never empty.
+        enum fresh = AtomicMode(AtomicDisposition.createNew);
+        foreach (attempt; 0 .. 2)
+        {
+            auto dir = v.walkAll("leases/" ~ key);
+            if (dir.hasError)
+                return false;
+            auto f = dir.value.writeFileAtomic!fresh(repairLock, holder);
+            if (!f.hasError)
+                return true;
+            if (f.error.kind != ErrorKind.exists)
+                return false;
+            string owner;
+            if (!readAll(dir.value, repairLock, owner) || owner == holder
+                || holderAlive is null || holderAlive(owner))
+                return false;
+            // A dead holder's lock: moved aside by one rename, which only one
+            // taker wins, then removed; the loser tries again.
+            const aside = text(repairLock, "-", holder, "-", staged++);
+            if (!dir.value.renameAt(repairLock, dir.value, aside).hasError)
+            {
+                // Another taker's fresh lock, moved by mistake, goes back.
+                string moved;
+                if (readAll(dir.value, aside, moved) && moved != owner)
+                {
+                    cast(void) dir.value.renameNoReplaceAt(aside, dir.value, repairLock);
+                    return false;
+                }
+                cast(void) dir.value.unlinkAt(aside);
+            }
+        }
+        return false;
+    }
+
+    // Only this process's own lock goes.
+    private void unlockRepair(string key)
+    {
+        auto dir = v.walk("leases/" ~ key);
+        string owner;
+        if (!dir.hasError && readAll(dir.value, repairLock, owner) && owner == holder)
+            cast(void) dir.value.unlinkAt(repairLock);
     }
 
     // The identity of `results/<key>`, its device and inode: which entry
@@ -3776,4 +3893,146 @@ private string[] repeatLines(string s, size_t n) @safe pure
     const preimageFile = "preimages/" ~ taskFileName("task:p");
     cast(void) store.evict(1UL << 30, store.recordBytes - 1, &dead);
     assert(read(preimageFile) is null && read("records/gone-key") !is null);
+}
+
+/// BGS6: one repair of a key at a time, and no publication in place of an
+/// entry. Between a repair's check of a corrupt entry and its move, another
+/// process's repair of the key moves nothing and a publication of it
+/// replaces nothing; after the move, the publication takes the key, and the
+/// repair moved exactly the entry it examined.
+@("build_graph.store.repairRacesThePublication")
+@system unittest
+{
+    import std.file : dirEntries, exists, SpanMode;
+    import std.path : buildPath;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
+    import std.process : environment, thisProcessID;
+
+    auto vfs = new BlockingVfs;
+    const tmpDir = environment.get("TMPDIR", "/tmp");
+    auto tmp = openRoot!(Rights.all)(vfs, tmpDir, ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    assert(!tmp.hasError);
+    const name = text("sparkles-store-repair-", thisProcessID);
+    cast(void) tmp.value.removeTree(name);
+    auto top = tmp.value.walkAll(name);
+    assert(!top.hasError);
+    scope (exit)
+        cast(void) tmp.value.removeTree(name);
+    auto build = top.value.walkAll("build");
+    alias S = Store!(typeof(build.value));
+    // A repair, another process's repair, and a publisher.
+    S repair, other, publisher;
+    assert(S.open(build.value, "1-1", repair));
+    assert(S.open(build.value, "2-2", other));
+    assert(S.open(build.value, "3-3", publisher));
+    foreach (s; [&repair, &other, &publisher])
+        s.holderAlive = (string h) => true;
+    auto out_ = top.value.walkAll("runs/r/out");
+    const(ResultRecord)* publishAs(ref S s, char b)
+    {
+        cast(void) out_.value.removeTree("t");
+        auto dir = out_.value.walkAll("t");
+        char[8] bytes = b;
+        assert(!dir.value.writeFileAtomic("f", bytes[]).hasError);
+        ResultRecord r;
+        r.task = "t";
+        r.resultKey = "t-key";
+        r.outputs = [OutputRecord("f", 8, false, blake3(cast(const(ubyte)[]) bytes[]))];
+        return s.publish(out_.value, "t", r, "../../../build/" ~ layoutDir ~ "/results/{}/out");
+    }
+    const entry = buildPath(tmpDir, name, "build", layoutDir, "results", "t-key");
+    string bytesOf()
+    {
+        string s;
+        return readAll(build.value, layoutDir ~ "/results/t-key/out/f", s) ? s : null;
+    }
+
+    assert(publishAs(publisher, 'x') !is null, publisher.note);
+    publisher.releaseLeases();
+    // The entry turns corrupt: its record goes.
+    assert(!build.value.walk(layoutDir ~ "/results/t-key").value.unlinkAt("record").hasError);
+
+    size_t windows;
+    repair.beforeRepairRename = (string key) {
+        ++windows;
+        // Another repair examines the same entry: it holds no lock, moves
+        // nothing.
+        assert(other.find(key) is null);
+        assert(statPath(build.value, layoutDir ~ "/results/" ~ key).hasError == false, "the other repair moved it");
+        // Another process's collection and lease scan leave the live lock.
+        cast(void) other.collectGarbage((string h) => h == "1-1" || h == "2-2" || h == "3-3");
+        assert(exists(buildPath(tmpDir, name, "build", layoutDir, "leases", key, ".repair")),
+            "a scan removed a live repair's lock");
+        // A publication: it may not replace the corrupt entry.
+        assert(publishAs(publisher, 'y') is null, "a publication replaced the entry under repair");
+        assert(bytesOf() == "xxxxxxxx", "the examined entry is still the one at the key");
+    };
+    assert(repair.find("t-key") is null);
+    assert(windows == 1, text(windows));
+    repair.beforeRepairRename = null;
+    // The key is free: the publication takes it, and the repair moved only
+    // the corrupt entry.
+    assert(publishAs(publisher, 'y') !is null, publisher.note);
+    assert(bytesOf() == "yyyyyyyy");
+    assert(other.find("t-key") !is null, other.note);
+    size_t trashed;
+    foreach (e; dirEntries(buildPath(tmpDir, name, "build", layoutDir, "trash"), SpanMode.shallow))
+        ++trashed;
+    assert(trashed >= 1);
+    assert(!exists(buildPath(tmpDir, name, "build", layoutDir, "leases", "t-key", ".repair")), "the lock is released");
+
+    size_t trashCount()
+    {
+        size_t n;
+        foreach (e; dirEntries(buildPath(tmpDir, name, "build", layoutDir, "trash"), SpanMode.shallow))
+            ++n;
+        return n;
+    }
+    // Another live process's repair lock: this repair moves nothing, and the
+    // lookup misses. One a process that ended left is taken over.
+    assert(!build.value.walk(layoutDir ~ "/results/t-key").value.unlinkAt("record").hasError);
+    auto leases = build.value.walkAll(layoutDir ~ "/leases/t-key");
+    assert(!leases.value.writeFileAtomic(".repair", "9-9").hasError);
+    const before = trashCount();
+    assert(repair.find("t-key") is null);
+    assert(trashCount() == before && bytesOf() == "yyyyyyyy", "a repair moved an entry another holds the lock on");
+    repair.holderAlive = (string h) => h != "9-9";
+    assert(repair.find("t-key") is null);
+    assert(trashCount() == before + 1 && bytesOf() is null, "a dead holder's lock was not taken over");
+
+    // An empty directory at the key, as a crashed copy could leave: a
+    // publication never renames over it (a plain rename would, silently).
+    // It fails, the lookup in it moves the directory aside, and the second
+    // rename publishes.
+    assert(!build.value.walkAll(layoutDir ~ "/results/t-key").hasError);
+    assert(publishAs(publisher, 'z') !is null, publisher.note);
+    assert(bytesOf() == "zzzzzzzz");
+    assert(trashCount() == before + 2, "the empty directory was replaced, not moved aside");
+
+    // Verification: an output this process cannot read is left, not taken for
+    // corruption; a missing one is corrupt.
+    import core.sys.posix.unistd : geteuid;
+    import std.file : remove, setAttributes;
+    import std.conv : octal;
+
+    const f = buildPath(tmpDir, name, "build", layoutDir, "results", "t-key", "out", "f");
+    if (geteuid() != 0) // permissions do not bind root: this case only
+    {
+        setAttributes(f, octal!0);
+        assert(!repair.verify(["t-key"]).length, "an unreadable output was taken for corruption");
+        setAttributes(f, octal!644);
+        assert(bytesOf() == "zzzzzzzz");
+    }
+    remove(f);
+    assert(repair.verify(["t-key"]) == ["t-key"]);
+    if (geteuid() == 0)
+    {
+        import sparkles.test_runner.skip : skipTest;
+
+        skipTest("the unreadable-output case: permissions do not bind root");
+    }
 }
