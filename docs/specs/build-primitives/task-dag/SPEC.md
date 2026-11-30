@@ -395,7 +395,7 @@ only until its next sample. The budget so rises as soon as
 the gate sees memory freed; when it shrinks below what the charged nodes
 hold, admission stops and nothing that runs is stopped. A claim runs alone by
 the cap, not by the budget of the moment. The predictions are the planner's: `ci` records each action's measured peak and
-predicts from it ([CIC23](../../ci/task-dag/SPEC.md#_5-8-commit-checks)).
+predicts from it, but for a test leg its caller narrows with runner options of its own ([CIC23](../../ci/task-dag/SPEC.md#_5-8-commit-checks)).
 
 **TDM19: The admission gate.** A run **may** have a gate the executor asks
 before it charges a node, and under a memory budget at every admission pass,

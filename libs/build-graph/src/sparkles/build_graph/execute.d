@@ -420,7 +420,8 @@ struct RunStats
     /// and their sampled resident set elsewhere, or the limit they were killed
     /// at (ci task-DAG CIC23, task-DAG TDM20). Only an action that succeeded
     /// or was killed at its own limit says how much it needs; the largest of
-    /// the run's is kept.
+    /// the run's is kept. `ci` records none from a test leg its caller
+    /// narrowed with runner options (`run_resources.representativeOf`).
     MemoryPeak[string] memoryPeaks;
     size_t[string] reused;   /// by kind
     size_t[string] executed; /// by kind

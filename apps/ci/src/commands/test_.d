@@ -379,7 +379,8 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
         extraFlags: sanitize ? [sanitizeCompilerFlags] : null,
         runtimeEnvironment: sanitize ? [EnvEntry("ASAN_OPTIONS", sanitizeAsanOptions)] : null,
         reusePlan: true,
-        testConfiguration: cmd.configuration, testBuildType: cmd.buildType, testArguments: runnerArguments));
+        testConfiguration: cmd.configuration, testBuildType: cmd.buildType, testArguments: runnerArguments,
+        narrowed: runnerArguments.keys));
     // CIC29: what follows the run is its records and its coverage.
     const ran = MonoTime.currTime;
     if (cmd.dryRun)
@@ -902,9 +903,12 @@ private RunExpected!void runExtractedTestsMode(bool failFast, in string[] reques
     }
 
     Job[] jobs;
+    string[] narrowed; // CIC23: a package with both modes, run in one
     foreach (pkg; subPackages)
     {
         const modes = extractedModesOf(repoRoot, pkg);
+        if (modes.betterC && modes.wasm && !(wanted.betterC && wanted.wasm))
+            narrowed ~= "sparkles:" ~ pkg.baseName;
         if (modes.betterC && wanted.betterC)
             jobs ~= Job(pkg, pkg.baseName, "--better-c");
         if (modes.wasm && wanted.wasm)
@@ -949,7 +953,7 @@ private RunExpected!void runExtractedTestsMode(bool failFast, in string[] reques
     const cache = sparklesCache();
     auto g = runGraph(repoRoot, null, RunOptions(into: buildPath(cache, "runs",
         text("ci-test-special-", Clock.currTime.toUnixTime, "-", thisProcessID)), cache: cache, runnerCore: true,
-        packages: packages, legs: [TestLeg(1, false, "special")], testArguments: arguments,
+        packages: packages, legs: [TestLeg(1, false, "special")], testArguments: arguments, narrowed: narrowed,
         failFast: failFast, echo: true, buildOnly: buildOnly));
     if (g.error.length)
         return failRun(g.error);
@@ -1068,7 +1072,7 @@ private RunExpected!void runSlowTestsMode(in string[] packageNames, in string[] 
     import std.datetime.systime : Clock;
     import std.process : thisProcessID;
 
-    string[] packages;
+    string[] packages, narrowed;
     string[][string] arguments;
     foreach (job; all)
     {
@@ -1080,13 +1084,15 @@ private RunExpected!void runSlowTestsMode(in string[] packageNames, in string[] 
             continue;
         packages ~= job.packageName;
         arguments["sparkles:" ~ job.packageName] = ["--only-slow", "-i", exactNamesPattern(selected)];
+        if (selected.length < marked.length)
+            narrowed ~= "sparkles:" ~ job.packageName; // CIC23: `--tests` chose some
     }
     info(i"the slow tests of $(packages.length) package(s): $(packages.join(", "))");
     const cache = sparklesCache();
     const threads = nominalTestThreads();
     auto g = runGraph(repoRoot, null, RunOptions(into: buildPath(cache, "runs",
         text("ci-test-slow-", Clock.currTime.toUnixTime, "-", thisProcessID)), cache: cache, runnerCore: true,
-        packages: packages, legs: [TestLeg(threads, false, "slow")], testArguments: arguments,
+        packages: packages, legs: [TestLeg(threads, false, "slow")], testArguments: arguments, narrowed: narrowed,
         failFast: failFast, echo: true, buildOnly: buildOnly));
     if (g.error.length)
         return failRun(g.error);
