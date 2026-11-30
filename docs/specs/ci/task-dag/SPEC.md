@@ -285,6 +285,16 @@ did not end keeps no summary.
 `ci check sidebar`, **must** plan a one-node graph. It runs through the
 executor and reporter, so its outcome, exit status and output follow the same
 rules as every other command.
+A check over many files that §5.6 splits per file plans at most eight
+parts, each a contiguous batch of the sorted files labelled with its first
+and last, and the report after them: the parts scan on a blocking pool at
+once, each file's diagnostics kept apart, and the report prints them in the
+files' order, so its messages and exit status are the single node's. Its
+transcript writes only what did not simply succeed (TDO12), and its summary
+counts the parts and the report. Its outcome is the first failed file's in
+order, else the report's failure, else, when the run ended otherwise than
+by success, a failure with the run's exit status; a part that never ran is
+no pass.
 
 **CIC3: Backends.** `--backend local`, the default, runs build actions on the
 local executor and the shared store. `--backend nix` lowers them to Nix
@@ -836,7 +846,7 @@ nodes, so fail-fast and summaries treat them consistently.
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `docs links check`                          | file reads -> pure duplicate groups -> report node. Duplicate groups make the report fail.                                                                                                |
 | `docs links fix`                            | file reads -> duplicate groups -> one atomic rewrite node per changed file -> report. Reads complete before writes.                                                                       |
-| `docs vcs-urls check`                       | one scan node per selected markdown file -> deterministic violation reducer.                                                                                                              |
+| `docs vcs-urls check`                       | scan parts over the selected markdown files (CIC2) -> deterministic violation reducer.                                                                                                    |
 | `docs sidebar check`                        | load sidebar + load docs config + enumerate tracked docs -> pure bidirectional consistency check -> report.                                                                               |
 | `docs blob-paths check`                     | parse citations -> index local clones -> one batched git query node per clone/revision group -> report. Missing clone/revision evidence is degraded; a resolvable missing path is failed. |
 | `docs fences audit`                         | load site config + select corpus -> one parse/classification node per file -> aggregate inventory -> optional atomic JSON write -> report.                                                |
