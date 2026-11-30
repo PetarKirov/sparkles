@@ -3,7 +3,7 @@ module commands.docs;
 
 import cli : FileSelection;
 import commands.files : selectedFiles;
-import fence_audit : AuditScope, FenceAuditOptions, runFenceAudit;
+import fence_audit : AuditScope, FenceAuditOptions, runFenceAudit, runFenceAuditNodes;
 import sparkles.core_cli.args : RunExpected;
 import std.algorithm : filter;
 import std.array : array;
@@ -22,4 +22,19 @@ RunExpected!void runAuditFencesCommand(in FileSelection files, string json, stri
         jsonPath: json,
         auditScope: auditScope,
     ));
+}
+
+/// `ci docs fences-audit` as a graph of scan parts and its report (§5.6,
+/// M10): what it prints and its exit are `runAuditFencesCommand`'s.
+RunExpected!void runAuditFencesNodes(in FileSelection files, string json, string root, AuditScope auditScope)
+{
+    import std.stdio : stdout;
+
+    auto writer = stdout.lockingTextWriter;
+    return runFenceAuditNodes(FenceAuditOptions(
+        root: root,
+        files: selectedFiles(files.include).filter!(path => path.endsWith(".md")).array,
+        jsonPath: json,
+        auditScope: auditScope,
+    ), writer);
 }

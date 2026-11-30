@@ -904,8 +904,48 @@ Runs the census over already-read files.
 Kept separate from I/O so the aggregation is unit-testable: `runFenceAudit`
 reads the files, this decides what the numbers are.
 */
+/// A file's fences and features, as a part of the audit scans it (ci
+/// task-DAG §5.6): `scanned` is false for a file the scope leaves out.
+struct ScannedMarkdown
+{
+    string path;         ///
+    bool scanned;        ///
+    Fence[] fences;      ///
+    FeatureHit[] features; ///
+}
+
+/// Whether `scope_` censuses a file `excluded` by `srcExclude` or not.
+bool inScope(AuditScope scope_, bool excluded) @safe pure nothrow @nogc
+    => scope_ == AuditScope.all || (scope_ == AuditScope.site) != excluded;
+
+/// `file` scanned for the audit under `scope_`, or only named when the scope
+/// leaves it out.
+ScannedMarkdown scanMarkdown(const MarkdownFile file, AuditScope scope_, in string[] srcExclude) @safe pure
+{
+    if (!inScope(scope_, isSrcExcluded(file.path, srcExclude)))
+        return ScannedMarkdown(file.path);
+    auto fences = scanFences(file.path, file.content);
+    auto features = scanFeatures(file.path, file.content, fences);
+    return ScannedMarkdown(file.path, true, fences, features);
+}
+
+/// The census of `files`: each scanned ($(LREF scanMarkdown)), then counted.
 AuditResult auditFiles(
     in MarkdownFile[] files,
+    in bool[string] bundled,
+    AuditScope scope_,
+    in string[] srcExclude,
+) @safe pure
+{
+    ScannedMarkdown[] scanned;
+    foreach (const ref file; files)
+        scanned ~= scanMarkdown(file, scope_, srcExclude);
+    return auditScanned(scanned, bundled, scope_, srcExclude);
+}
+
+/// The census of files already scanned, in their order: the audit's reducer.
+AuditResult auditScanned(
+    in ScannedMarkdown[] files,
     in bool[string] bundled,
     AuditScope scope_,
     in string[] srcExclude,
@@ -939,10 +979,9 @@ AuditResult auditFiles(
 
         result.filesScanned++;
 
-        auto fences = scanFences(file.path, file.content);
-        result.features ~= scanFeatures(file.path, file.content, fences);
+        result.features ~= file.features;
 
-        foreach (const ref f; fences)
+        foreach (const ref f; file.fences)
         {
             if (f.depth != 0)
             {
@@ -1378,6 +1417,64 @@ RunExpected!void runFenceAudit(in FenceAuditOptions opts)
     }
 
     auto result = auditFiles(files, bundled, opts.auditScope, srcExclude);
+    return reportAudit(result, opts, registry, bundled, srcExclude);
+}
+
+/**
+`runFenceAudit` as a graph (ci task-DAG §5.6, M10): parts that read and scan
+the files at once, and the report, which counts them in the files' order,
+prints and writes the JSON; its transcript goes to `writer`. What it prints
+and its exit are `runFenceAudit`'s.
+*/
+RunExpected!void runFenceAuditNodes(W)(in FenceAuditOptions opts, ref W writer)
+{
+    import std.file : readText;
+    import sparkles.base.logger : warning;
+    import sparkles.build_primitives.task.model : TaskKind;
+    import one_node : runFileNodesInto;
+
+    auto registry = GrammarRegistry.fromEnvironment();
+    auto bundled = bundledLanguages(registry);
+    if (bundled.length == 0)
+        return failRun(text(i"No tree-sitter grammars found. Set $SPARKLES_TS_GRAMMAR_PATH to the grammar bundle (nix build .#ts-grammars)."));
+    auto docsConfig = loadDocsConfig(opts.root.length ? opts.root : ".");
+    if (docsConfig.hasError)
+        return failRun(text(i"Could not read $(docsConfigPath): $(docsConfig.error)"));
+    const srcExclude = docsConfig.value.srcExclude;
+    auto paths = opts.files.length ? opts.files.dup : trackedDocMarkdown(opts.root);
+    if (paths.length == 0)
+        return failRun("No markdown files to audit.");
+
+    auto scanned = new ScannedMarkdown[](paths.length);
+    auto unread = new string[](paths.length); // why a file could not be read
+    return runFileNodesInto("docs-fences-audit", TaskKind.scan, paths, (size_t n) {
+        import std.path : buildPath;
+
+        const full = opts.root.length ? buildPath(opts.root, paths[n]) : paths[n];
+        try
+            scanned[n] = scanMarkdown(MarkdownFile(paths[n], readText(full)), opts.auditScope, srcExclude);
+        catch (Exception e)
+            unread[n] = e.msg;
+        return ranOk();
+    }, () {
+        ScannedMarkdown[] read;
+        foreach (n, why; unread)
+            if (why !is null)
+                warning(i"Skipping $(paths[n]): $(why)");
+            else
+                read ~= scanned[n];
+        auto result = auditScanned(read, bundled, opts.auditScope, srcExclude);
+        return reportAudit(result, opts, registry, bundled, srcExclude);
+    }, writer);
+}
+
+// The audit's report: its counts and tables, and the JSON when asked for.
+private RunExpected!void reportAudit(R)(ref AuditResult result, in FenceAuditOptions opts, ref R registry,
+    in bool[string] bundled, in string[] srcExclude)
+{
+    import std.stdio : writeln;
+    import sparkles.base.logger : error, info, warning;
+    import sparkles.ui.components.table : drawTable, TableProps;
 
     const distinct = result.labels.length;
     const scopeName = opts.auditScope.to!string;

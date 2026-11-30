@@ -227,6 +227,15 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
         {
             try
                 b.results[i] = b.part(i);
+            catch (Exception e)
+            {
+                try
+                    b.results[i] = failRun(e.msg);
+                catch (Exception)
+                {
+                    // Its "did not run" result stands.
+                }
+            }
             catch (Throwable e)
             {
                 try

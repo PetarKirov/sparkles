@@ -842,16 +842,16 @@ nodes, so fail-fast and summaries treat them consistently.
 
 ### 5.6 Documentation commands
 
-| Command                                     | DAG                                                                                                                                                                                       |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `docs links check`                          | file reads -> pure duplicate groups -> report node. Duplicate groups make the report fail.                                                                                                |
-| `docs links fix`                            | file reads -> duplicate groups -> one atomic rewrite node per changed file -> report. Reads complete before writes.                                                                       |
-| `docs vcs-urls check`                       | scan parts over the selected markdown files (CIC2) -> deterministic violation reducer.                                                                                                    |
-| `docs sidebar check`                        | load sidebar + load docs config + enumerate tracked docs -> pure bidirectional consistency check -> report.                                                                               |
-| `docs blob-paths check`                     | parse citations -> index local clones -> one batched git query node per clone/revision group -> report. Missing clone/revision evidence is degraded; a resolvable missing path is failed. |
-| `docs fences audit`                         | load site config + select corpus -> one parse/classification node per file -> aggregate inventory -> optional atomic JSON write -> report.                                                |
-| `docs glossary`, `credits`, `spec-evidence` | one check node, reading its inputs and reporting its violations.                                                                                                                          |
-| `docs wasm check`                           | build the WebAssembly modules and their native counterparts -> one comparison node per module.                                                                                            |
+| Command                                     | DAG                                                                                                                                                                                                      |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `docs links check`                          | file-read parts (CIC2) -> pure duplicate groups -> report node. Duplicate groups make the report fail.                                                                                                   |
+| `docs links fix`                            | file-read parts, each changed file's rewrite computed -> duplicate groups -> report -> write parts (CIC2), each changed file replaced whole by rename. Reads complete before writes.                     |
+| `docs vcs-urls check`                       | scan parts over the selected markdown files (CIC2) -> deterministic violation reducer.                                                                                                                   |
+| `docs sidebar check`                        | load sidebar + load docs config + enumerate tracked docs -> pure bidirectional consistency check -> report.                                                                                              |
+| `docs blob-paths check`                     | parse citations -> index local clones -> query parts (CIC2), one batched git query per clone/revision group -> report. Missing clone/revision evidence is degraded; a resolvable missing path is failed. |
+| `docs fences audit`                         | load site config + select corpus -> parse/classification parts over the files (CIC2) -> aggregate inventory -> optional atomic JSON write -> report.                                                     |
+| `docs glossary`, `credits`, `spec-evidence` | one check node, reading its inputs and reporting its violations.                                                                                                                                         |
+| `docs wasm check`                           | build the WebAssembly modules and their native counterparts -> one comparison node per module.                                                                                                           |
 
 File selection preserves `--include-files`/`--files` and `--exclude-files`
 semantics. Inputs and diagnostics are sorted by normalized repository-relative
