@@ -225,6 +225,22 @@ struct ProcessDriver
     /// The record of task `t`.
     ref ProcessRecord record(TaskIndex t) return @safe pure nothrow @nogc => records[t.value];
 
+    // Whether `t` has a record: a graph with more tasks than the driver was
+    // made for indexed past them, a range error inside the task's fiber that
+    // ended it without an outcome and left the run waiting. The records stay
+    // where they are (a running task keeps a pointer to its own), so such a
+    // task fails, saying why.
+    private bool recorded(ref TaskContext!Sched ctx)
+    {
+        import std.conv : text;
+
+        if (ctx.task.value < records.length)
+            return true;
+        ctx.output(OutputStream.stderr, text("the process driver was made for ", records.length,
+            " tasks; this is task ", ctx.task.value + 1), false);
+        return false;
+    }
+
     /// Runs `ctx`'s action (the `isActionDriver` entry point).
     TaskOutcome run(ref TaskContext!Sched ctx)
     {
@@ -237,6 +253,8 @@ struct ProcessDriver
                     // the limit a process task would get, and reports their
                     // peak and a kill at it.
                     ctx.memoryLimit = memoryLimitOf(*ctx.node, options);
+                    if (!recorded(ctx))
+                        return TaskOutcome(Failed(FailureReason.contract));
                     auto outcome = (*handler)(ctx, c);
                     auto rec = &records[ctx.task.value];
                     rec.usage.peakCgroupMemoryBytes = ctx.memoryPeak;
@@ -265,6 +283,8 @@ private:
     {
         import std.path : buildPath, isAbsolute;
 
+        if (!recorded(ctx))
+            return TaskOutcome(Failed(FailureReason.contract));
         auto rec = &records[ctx.task.value];
         rec.ran = true;
         rec.output = OutputSpool(options.outputMemoryBudget,
