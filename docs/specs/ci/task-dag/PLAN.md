@@ -411,7 +411,10 @@ every `ci.yml` job, ran or skipped with its reason (`apps/ci/src/pipeline.d`).
 The dub path keeps each route: the watch rounds plan `dub test` legs as
 tasks (`watch_round.d`), `ci commits build-each` builds a package planning
 refuses with dub (`each_commit.refusedUnit.byNameAndHost`), and the
-forwarding `dub` falls back to dub (`dub_forward.rules.decide`). Open: one graph for all of it (the sanitizer's flags apply to every compile,
+forwarding `dub` falls back to dub (`dub_forward.rules.decide`). Oracle `m12`
+gives eight examples that each sleep a random time the same outcomes and the
+same transcript, times aside, over six runs at one and at eight weighted units, and a fail-fast run that cancels an
+example waiting on a child leaves none of its processes alive. Open: one graph for all of it (the sanitizer's flags apply to every compile,
 so it needs a variant beside the plain one), the measurements, and the
 cancellation and stress gates.
 
@@ -437,8 +440,8 @@ theirs from `ci placements list` at run time, and GitHub's `platform` legs
 and each CircleCI job's `parallelism` are written from `ci/placements.json`
 by `ci fix workflow-matrices`, which `ci check workflow-matrices` (a
 pre-commit hook, and `workflow_matrices.repository.noDrift` in `ci test`)
-holds them to; the generated workflows parse to the jobs they replaced. No
-workflow passes `--since`.
+holds them to: each marker present once, in the job it names. No workflow
+passes `--since`.
 
 ## Progress
 
