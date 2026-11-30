@@ -258,8 +258,9 @@ actions.
 A request **may** carry a profile (`RequestProfile`): flags every compile and
 link of its variants takes after the recipe's, such as a sanitizer's, and,
 for its root, the variables its tests run with and the legs they run in. The
-flags join each variant's resolved flags, so a profiled request's variants,
-its dependency libraries' included, are keyed apart from an unprofiled
+flags are in each variant's key and every compile and link of it takes them
+after the recipe's (a test runner's own probe compiles do not), so a
+profiled request's variants, its dependency libraries' included, are keyed apart from an unprofiled
 one's and share no action or stored result with them; the variables and legs
 change only its tests' actions. Two requests whose roots resolve to one
 variant with different variables or legs **must** fail planning.

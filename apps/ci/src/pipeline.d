@@ -58,13 +58,14 @@ struct JobVerdict
     string verdict; /// `passed`, `failed`, or `skipped (<why>)`
 }
 
-// Whether this host runs the sanitized tests: LDC, on Linux (M8).
+// Whether this run sanitizes its tests: the graph builds with LDC (`$DC`,
+// LDC by default), on Linux (M8).
 private bool sanitizeHere()
 {
-    import commands.toolchain : compilerIsLdc, sanitizePlatformSupported;
-    import std.process : environment;
+    import commands.toolchain : sanitizePlatformSupported;
+    import graph_driver : compilerName;
 
-    return compilerIsLdc(environment.get("DC", "")) && sanitizePlatformSupported();
+    return compilerName() == "ldc2" && sanitizePlatformSupported();
 }
 
 /// Runs the pipeline `r` asks for; fails when any job it ran failed.
@@ -79,7 +80,8 @@ RunExpected!void runPipeline(in PipelineRequest r)
     import commands.test_ : runTestCommand, specialModeArguments;
     import dub_deps : subPackageDirectories;
     import commands.toolchain : sanitizeAsanOptions, sanitizeCompilerFlags;
-    import graph_driver : LastRun, Planned, recordLastRun, rerunCheck, runGraph, RunOptions, TestProfile;
+    import graph_driver : copyProfiles, LastRun, Planned, recordLastRun, rerunCheck, runGraph, RunOptions,
+        TestProfile;
     import sparkles.build_graph.variants : RequestProfile;
     import placements_run : loadPlacements;
     import sparkles.build_graph.actions : Action, ActionKind, TestLeg;
@@ -184,6 +186,9 @@ RunExpected!void runPipeline(in PipelineRequest r)
             // The body runs on the scheduler's thread, whose module state it
             // reads (`one_node`).
             const name = a.arguments[0];
+            // An `Error` the check throws fails its task (TDM22): its verdict
+            // is failed until it returns.
+            checkVerdicts[name] = "failed";
             RunExpected!void outcome;
             try
                 outcome = checks[name]();
@@ -215,7 +220,11 @@ RunExpected!void runPipeline(in PipelineRequest r)
         if (sanitized)
             o.profiles = [TestProfile(names.dup, RequestProfile([sanitizeCompilerFlags],
                 [EnvEntry("ASAN_OPTIONS", sanitizeAsanOptions)], [TestLeg(parallelN, false, "sanitize")]))];
+        string[] sanitizeTests; // the sanitized tests planned, which its verdict needs all of
         o.adjustPlan = (ref Planned p) {
+            foreach (ref a; p.graph.actions)
+                if (a.kind == ActionKind.test && a.id.text.endsWith(":sanitize"))
+                    sanitizeTests ~= a.id.text;
             // Each extracted-mode package's leg: a clone of one of its test
             // actions, given the modes' flags (§5.3).
             Action[] added;
@@ -257,17 +266,20 @@ RunExpected!void runPipeline(in PipelineRequest r)
         auto g = runGraph(root, null, o);
         if (g.error.length)
             return failRun("ci pipeline: " ~ g.error);
-        // A dry run prints the plan and runs nothing more (CIC1).
+        // A dry run prints the plan and runs nothing more (CIC1); a plan
+        // that fails fails it.
         if (r.dryRun)
-            return ranOk();
+            return g.exitCode ? failRun("ci pipeline --dry-run: the plan failed", g.exitCode) : ranOk();
         const testsFailed = g.stats.succeeded.byKeyValue.any!(kv => kv.key.startsWith("test:")
             && !kv.key.endsWith(":sanitize") && !kv.value);
         anyFailed |= g.exitCode != 0;
         verdicts ~= JobVerdict("test", testsFailed ? "failed" : "passed");
         if (sanitized)
         {
-            const sanitizeFailed = g.stats.succeeded.byKeyValue.any!(kv => kv.key.startsWith("test:")
-                && kv.key.endsWith(":sanitize") && !kv.value);
+            // Each planned sanitized test must have passed: one its failed
+            // compile or link blocked never reached the statistics.
+            const sanitizeFailed = !sanitizeTests.length
+                || sanitizeTests.any!(id => !g.stats.succeeded.get(id, false));
             verdicts ~= JobVerdict("sanitize", sanitizeFailed ? "failed" : "passed");
         }
         if (mode == "all")
@@ -279,7 +291,13 @@ RunExpected!void runPipeline(in PipelineRequest r)
             foreach (name; checkVerdicts.keys.sort)
                 verdicts ~= JobVerdict(name, checkVerdicts[name]);
         }
-        recordLastRun(cache, LastRun(names.dup, null, legs, coverage, false, g.stats.resultKeys.dup));
+        {
+            auto last = LastRun(names.dup, null, legs, coverage, false, g.stats.resultKeys.dup);
+            // The sanitized test roots, so the determinism check and `ci cache
+            // explain` re-plan the actions this run ran (M12).
+            last.profiles = copyProfiles(o.profiles);
+            recordLastRun(cache, last);
+        }
 
         // CIC13: the determinism check over this run's actions.
         import std.stdio : stdout;
@@ -304,7 +322,10 @@ RunExpected!void runPipeline(in PipelineRequest r)
         record("sanitize", runTestCommand(TestCommand(sanitize: Sanitizer.address, failFast: r.failFast,
             from: r.from.dup, placement: r.placement, shard: r.shard, historyTip: r.historyTip,
             interlaced: r.interlaced)));
-    else if ((mode == "all" || mode == "sanitize") && !sanitizeHere())
+    else if (mode == "sanitize")
+        // The placement asked for them: no run of them is no pass.
+        record("sanitize", failRun("AddressSanitizer runs with LDC on Linux"));
+    else if (mode == "all" && !sanitizeHere())
         skip("sanitize", "AddressSanitizer runs with LDC on Linux");
     if (mode == "extracted")
         record("extracted-tests", runTestCommand(TestCommand(specialModes: SpecialModes.all,

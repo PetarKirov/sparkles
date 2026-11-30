@@ -592,7 +592,8 @@ an outcome, such as a cache note, remain output lines.
 `Failed(contract)`, with a notice (TDM21) naming what was thrown: its type,
 its source position and its message. The node never ends with another
 outcome or none, and the run goes on as after any failure: its dependents are blocked, fail-fast cancels, and a
-protected cleanup that throws fails the same way.
+protected cleanup that throws fails the same way. A node the run had asked to
+stop when it threw ends cancelled, as TDC3 has it, its notice still written.
 
 ## 4. Event Horizon-only execution
 

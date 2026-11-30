@@ -499,6 +499,16 @@ struct TestProfile
     RequestProfile profile; ///
 }
 
+/// A deep copy of `profiles`.
+TestProfile[] copyProfiles(const TestProfile[] profiles) @safe pure nothrow
+{
+    TestProfile[] copy;
+    foreach (ref tp; profiles)
+        copy ~= TestProfile(tp.packages.dup, RequestProfile(tp.profile.dflags.dup,
+            tp.profile.runtimeEnvironment.dup, tp.profile.testLegs.dup));
+    return copy;
+}
+
 // A plan request's line for a test request profile: what planning reads of it.
 private string profileText(const ref RequestProfile p) @safe
     => text(p.dflags, " ", p.runtimeEnvironment, " ", p.testLegs);
@@ -745,9 +755,24 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                     auto r = resolve(request, tree);
                     if (r.hasError)
                         return Planned(fault() ? fault() : text(file, ": ", r.error.message));
-                    rs ~= r.value;
+                    // A program is built as each test that runs it is (M12): once
+                    // per distinct profile flags among them, a sanitized test
+                    // running a sanitized program.
+                    size_t[string] programOf;
                     foreach (test; testRequests[ti])
-                        programs ~= TestProgram(test: test, program: rs.length - 1, variable: entry["variable"].str);
+                    {
+                        const flags = test in profileAt ? profileAt[test].dflags.dup : null;
+                        const flagsKey = flags.join("\x1f");
+                        if (flagsKey !in programOf)
+                        {
+                            programOf[flagsKey] = rs.length;
+                            if (flags.length)
+                                profileAt[rs.length] = RequestProfile(flags.dup);
+                            rs ~= r.value;
+                        }
+                        programs ~= TestProgram(test: test, program: programOf[flagsKey],
+                            variable: entry["variable"].str);
+                    }
                 }
             }
             catch (JSONException e)
@@ -1445,6 +1470,28 @@ private string planRequestOf(string root, string only, const ref Tools tools, st
     foreach (name; vars.keys.sort.release)
         parts ~= "env " ~ name ~ "=" ~ vars[name];
     return planRequest(tools, parts);
+}
+
+/// M12, BGP2: a kept plan is keyed on its test requests' profiles: the base
+/// one (`--sanitize`) and each set planned again.
+@("graph_driver.planRequestOf.keysOnProfiles")
+@system unittest
+{
+    import sparkles.build_primitives.task.action : EnvEntry;
+
+    const Tools tools;
+    string requestWith(const RequestProfile base, const TestProfile[] profiles)
+        => planRequestOf("/r", null, tools, "t", true, ["base"], false, null, null, null, null, null, null,
+            base, profiles);
+
+    auto sanitize = RequestProfile(["-fsanitize=address"], [EnvEntry("ASAN_OPTIONS", "x")],
+        [TestLeg(8, false, "sanitize")]);
+    const plain = requestWith(RequestProfile.init, null);
+    assert(plain == requestWith(RequestProfile.init, null), "the same request, the same key");
+    assert(plain != requestWith(sanitize, null));
+    assert(plain != requestWith(RequestProfile.init, [TestProfile(["base"], sanitize)]));
+    assert(requestWith(RequestProfile.init, [TestProfile(["base"], sanitize)])
+        != requestWith(RequestProfile.init, [TestProfile(["versions"], sanitize)]));
 }
 
 // `ci`'s own binary's identity (device, inode, size, modification and change
@@ -3634,6 +3681,7 @@ int explainTask(W)(string root, string cache, string task, ref W writer)
         o.buildOnly = last.buildOnly;
         o.extraFlags = last.extraFlags.dup;
         o.runtimeEnvironment = last.runtimeEnvironment.dup;
+        o.profiles = copyProfiles(last.profiles);
         o.testConfiguration = last.configuration;
         o.testBuildType = last.buildType;
         o.runnerCore = true;
@@ -3781,10 +3829,13 @@ struct LastRun
     /// `-b`); null for dub's defaults.
     string configuration;
     string buildType; /// ditto
+    /// The test roots it planned again under a profile of their own (M12):
+    /// `ci pipeline`'s sanitized tests. A replay plans them too.
+    TestProfile[] profiles;
 }
 
 /// The last run's format: any change to what it holds moves it.
-enum uint lastRunFormat = 3;
+enum uint lastRunFormat = 4;
 
 /// The last run's file beneath `cache`:
 /// `runs/last-ci-test-<format>-v<layout>-<store format>.json`.
@@ -3822,6 +3873,19 @@ void recordLastRun(string cache, const LastRun run)
     j["runtimeEnvironment"] = JSONValue(environment);
     j["configuration"] = run.configuration;
     j["buildType"] = run.buildType;
+    JSONValue[] profiles;
+    foreach (ref tp; run.profiles)
+    {
+        JSONValue[] env, plegs;
+        foreach (e; tp.profile.runtimeEnvironment)
+            env ~= JSONValue(["name": e.name, "value": e.value]);
+        foreach (l; tp.profile.testLegs)
+            plegs ~= JSONValue(["threads": JSONValue(l.threads), "skipSlow": JSONValue(l.skipSlow),
+                "name": JSONValue(l.name)]);
+        profiles ~= JSONValue(["packages": JSONValue(tp.packages), "flags": JSONValue(tp.profile.dflags),
+            "runtimeEnvironment": JSONValue(env), "legs": JSONValue(plegs)]);
+    }
+    j["profiles"] = JSONValue(profiles);
     mkdirRecurse(buildPath(cache, "runs"));
     // Renamed into place: a concurrent reader sees the old run or this one.
     const path = lastRunPath(cache);
@@ -3868,6 +3932,23 @@ LastRun lastRun(string cache, out string why)
         if (auto environment = "runtimeEnvironment" in j.object)
             foreach (e; environment.array)
                 run.runtimeEnvironment ~= EnvEntry(e["name"].str, e["value"].str);
+        if (auto profiles = "profiles" in j.object)
+            foreach (p; profiles.array)
+            {
+                TestProfile tp;
+                foreach (s; p["packages"].array)
+                    tp.packages ~= s.str;
+                string[] flags;
+                foreach (s; p["flags"].array)
+                    flags ~= s.str;
+                tp.profile.dflags = flags;
+                foreach (e; p["runtimeEnvironment"].array)
+                    tp.profile.runtimeEnvironment ~= EnvEntry(e["name"].str, e["value"].str);
+                foreach (l; p["legs"].array)
+                    tp.profile.testLegs ~= TestLeg(cast(uint) l["threads"].integer,
+                        l["skipSlow"].type == JSONType.true_, l["name"].str);
+                run.profiles ~= tp;
+            }
     }
     catch (Exception e) // unreadable, or not the JSON it should be
         why = file ~ ": " ~ e.msg;
@@ -3891,6 +3972,13 @@ LastRun lastRun(string cache, out string why)
     const back = lastRun(cache, why);
     assert(!why.length, why);
     assert(back.packages == ["text-wasm"] && back.hosts == ["wasm32-unknown-wasip1"] && back.buildOnly);
+    // M12: the sets planned again under a profile survive it too.
+    auto withProfiles = LastRun(["base"]);
+    withProfiles.profiles = [TestProfile(["base"], RequestProfile(["-fsanitize=address"],
+        [EnvEntry("ASAN_OPTIONS", "x")], [TestLeg(8, false, "sanitize")]))];
+    recordLastRun(cache, withProfiles);
+    const profiled = lastRun(cache, why);
+    assert(!why.length && profiled.profiles == withProfiles.profiles, text(profiled.profiles));
     assert(!back.extraFlags.length && !back.runtimeEnvironment.length);
     // A sanitized run's flags and variables survive it, so a replay plans
     // the sanitized variants (M8).
@@ -3952,7 +4040,7 @@ int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref
         checkTasks: sample, packages: run.hosts.length ? null : run.packages.dup,
         hostApplications: hostApplications, legs: run.legs.dup, coverage: run.coverage, buildOnly: true,
         extraFlags: run.extraFlags.dup, runtimeEnvironment: run.runtimeEnvironment.dup,
-        testConfiguration: run.configuration, testBuildType: run.buildType));
+        profiles: copyProfiles(run.profiles), testConfiguration: run.configuration, testBuildType: run.buildType));
     if (g.error.length)
     {
         say("verify --rerun: " ~ g.error);
@@ -3961,10 +4049,18 @@ int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref
     foreach (line; g.log.lineSplitter)
         if (line.canFind("nondeterministic"))
             say(line.idup);
+    // Every sampled action must be one the re-plan holds: one it does not
+    // was never checked, which is no pass.
+    string[] absent;
+    foreach (id; sample)
+        if (!g.plan.graph.actions.canFind!(a => a.id.text == id))
+            absent ~= id;
+    foreach (id; absent)
+        say("verify --rerun: the re-plan holds no " ~ id ~ "; it was not checked");
     const differing = g.stats.misses.get("nondeterministic", 0);
     say(text("verify --rerun: ", sample.length, " action(s) re-executed, ", differing, " differed",
         differing ? "; their results are removed" : ""));
-    return differing || g.exitCode != 0 ? 1 : 0;
+    return differing || absent.length || g.exitCode != 0 ? 1 : 0;
 }
 
 int replaceTask(W)(string root, string cache, string task, ref W writer)

@@ -605,9 +605,12 @@ Returns one `bool` per input spec, in order.
 private bool[] batchObjectsExist(string cloneDir, in string[] specs, size_t chunk = 256)
 {
     import std.algorithm : endsWith;
-    import std.process : pipeProcess, Redirect, wait;
+    import std.process : Config, pipeProcess, Redirect, wait;
     import std.string : lineSplitter, strip;
+    import sparkles.build_primitives.git_env : gitChildEnvironment;
 
+    // The clone is named, so no `GIT_DIR` a hook exported may redirect it.
+    const env = gitChildEnvironment();
     bool[] found;
     found.reserve(specs.length);
 
@@ -618,7 +621,7 @@ private bool[] batchObjectsExist(string cloneDir, in string[] specs, size_t chun
 
         auto pipes = pipeProcess(
             ["git", "-C", cloneDir, "cat-file", "--batch-check"],
-            Redirect.stdin | Redirect.stdout | Redirect.stderrToStdout);
+            Redirect.stdin | Redirect.stdout | Redirect.stderrToStdout, env, Config.newEnv);
 
         foreach (spec; slice)
             pipes.stdin.writeln(spec);
@@ -779,13 +782,12 @@ private RunExpected!void blobPathsWith(string[] files, string cloneRoot,
     }
     report.uniqueCount = seen.length;
 
-    string[] dirs;
+    // The clones in order, so the parts and the failures' order are the same
+    // in every run.
+    string[] dirs = byClone.keys.sort.release;
     BlobRef[][] groups;
-    foreach (dir, group; byClone)
-    {
-        dirs ~= dir;
-        groups ~= group;
-    }
+    foreach (dir; dirs)
+        groups ~= byClone[dir];
     return query(dirs, groups, report, () => blobReport(refs.length, report));
 }
 
@@ -872,6 +874,15 @@ private RunExpected!void blobReport(size_t citations, ref BlobPathReport report)
     }
 
     info(i"{green ✓} All $(report.okCount) verifiable blob citation(s) resolve at their pinned commit.");
+    // §5.6: a citation with no clone or revision to check it is missing
+    // evidence, which degrades the node; a path that is not there fails it.
+    if (report.unchecked.length)
+    {
+        import one_node : degradedRun;
+        import sparkles.build_primitives.task.model : DegradedReason;
+
+        return degradedRun(DegradedReason.evidenceMissing);
+    }
     return ranOk();
 }
 

@@ -212,10 +212,10 @@ struct Ci
 
 @(Command("pipeline",
     shortDescription: "Every CI job's work, on the build graph's shared store (§1.3)",
-    description: "Runs the tests (the placement's legs and coverage), the extracted modes, the "
-    ~ "repository's checks and commit scopes as one build graph run, then the examples, the "
-    ~ "sanitized and slow tests and the determinism check, and reports each CI job: ran, or skipped "
-    ~ "and why. With --placement, only that placement's mode runs.",
+    description: "Runs the tests (the placement's legs and coverage), the sanitized tests (LDC on "
+    ~ "Linux), the extracted modes, the repository's checks and commit scopes as one build graph run, "
+    ~ "then the examples, the slow tests and the determinism check, and reports each CI job: ran, or "
+    ~ "skipped and why. With --placement, only that placement's mode runs.",
 ))
 struct PipelineCommand
 {
@@ -256,6 +256,8 @@ struct PipelineCommand
 
         if (shard.length && !placement.length)
             return failRun("--shard needs --placement", 2);
+        if (dryRun && interlaced)
+            return failRun("--dry-run prints a plan, which --interlaced has no lines to stream", 2);
         if (jobs.length && !parseCapacity(jobs))
             return failRun("--jobs takes a positive capacity", 2);
         if (determinismSample.length && !parseCapacity(determinismSample))
@@ -264,7 +266,7 @@ struct PipelineCommand
             historyTip: historyTip, historyRemote: history.historyRemote, from: from, failFast: failFast,
             jobs: jobs.length ? parseCapacity(jobs) : 0, interlaced: interlaced,
             determinismSample: determinismSample.length ? parseCapacity(determinismSample) : 4,
-            dryRun: dryRun)))(containment);
+            dryRun: dryRun)))(containment, dryRun);
     }
 }
 

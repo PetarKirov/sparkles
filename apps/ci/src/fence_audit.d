@@ -1446,24 +1446,33 @@ RunExpected!void runFenceAuditNodes(W)(in FenceAuditOptions opts, ref W writer)
         return failRun("No markdown files to audit.");
 
     auto scanned = new ScannedMarkdown[](paths.length);
+    auto read = new bool[](paths.length);
     auto unread = new string[](paths.length); // why a file could not be read
     return runFileNodesInto("docs-fences-audit", TaskKind.scan, paths, (size_t n) {
         import std.path : buildPath;
 
         const full = opts.root.length ? buildPath(opts.root, paths[n]) : paths[n];
+        // Only an unreadable file is skipped, as `runFenceAudit` skips it; a
+        // scan that throws fails the part.
+        string content;
         try
-            scanned[n] = scanMarkdown(MarkdownFile(paths[n], readText(full)), opts.auditScope, srcExclude);
+            content = readText(full);
         catch (Exception e)
+        {
             unread[n] = e.msg;
+            return ranOk();
+        }
+        scanned[n] = scanMarkdown(MarkdownFile(paths[n], content), opts.auditScope, srcExclude);
+        read[n] = true;
         return ranOk();
     }, () {
-        ScannedMarkdown[] read;
-        foreach (n, why; unread)
-            if (why !is null)
-                warning(i"Skipping $(paths[n]): $(why)");
+        ScannedMarkdown[] files;
+        foreach (n, ok; read)
+            if (!ok)
+                warning(i"Skipping $(paths[n]): $(unread[n])");
             else
-                read ~= scanned[n];
-        auto result = auditScanned(read, bundled, opts.auditScope, srcExclude);
+                files ~= scanned[n];
+        auto result = auditScanned(files, bundled, opts.auditScope, srcExclude);
         return reportAudit(result, opts, registry, bundled, srcExclude);
     }, writer);
 }
