@@ -4,6 +4,9 @@ module commands.stats;
 
 import cli : StatsCommand;
 import sparkles.base.logger : error, info;
+import ci_stats : Degradation;
+import one_node : degradedRun;
+import sparkles.build_primitives.task.model : DegradedReason;
 import sparkles.core_cli.args : failRun, ranOk, RunExpected;
 import std.array : split;
 import std.conv : text, to;
@@ -62,8 +65,31 @@ RunExpected!void runCiStatsCommand(in StatsCommand cli)
         string errMsg = res.error;
         return failRun(text(i"ci-stats failed: $(errMsg)"));
     }
-
+    // §5.7: a report with degradations is a degraded node, which exits 0.
+    if (const kind = degradedKind(res.value.degradations))
+        return degradedRun(*kind);
     return ranOk();
+}
+
+/// The task outcome's reason for a report's first degradation, or null for
+/// a complete report: a missing page or comparison side is a partial
+/// population, a view without its labels or timings missing evidence.
+const(DegradedReason)* degradedKind(in Degradation[] degradations) @safe pure nothrow
+{
+    if (!degradations.length)
+        return null;
+    const partial = degradations[0].kind == "partialPopulation" || degradations[0].kind == "partialComparison";
+    return new DegradedReason(partial ? DegradedReason.partialPopulation : DegradedReason.evidenceMissing);
+}
+
+///
+@("commands.stats.degradedKind.byTheFirstDegradation")
+@safe pure nothrow unittest
+{
+    assert(degradedKind(null) is null);
+    assert(*degradedKind([Degradation("partialPopulation")]) == DegradedReason.partialPopulation);
+    assert(*degradedKind([Degradation("missingStepTiming"), Degradation("partialPopulation")])
+        == DegradedReason.evidenceMissing);
 }
 
 /// `ci stats --merges`: what landed on the default branch, and what it would

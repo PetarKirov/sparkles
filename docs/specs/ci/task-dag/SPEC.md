@@ -880,7 +880,10 @@ Statistics use these degraded semantics:
 - A requested comparison side with no complete observations is `Failed`; a
   partial side is degraded and visibly marked.
 - Missing step timing, runner labels, or optional rate-limit metadata degrades
-  only the affected view. It does not invent zero-duration observations.
+  only the affected view, and the report's node is
+  `Degraded(evidenceMissing)` unless a partial population came first. It
+  does not invent zero-duration observations. Every degraded report exits
+  zero.
 - Unavailable process RSS/CPU sampling is a reported absence in the run
   record and a run degradation
   ([observability OBD11](../../build-primitives/observability/SPEC.md#_11-run-records)),

@@ -23,6 +23,28 @@ holding up the scheduler (ci task-DAG M11).
 */
 Sched* runningScheduler() @safe nothrow @nogc => running;
 
+import sparkles.build_primitives.task.model : DegradedReason;
+
+// Set by `degradedRun` while a one-node body runs: how it was degraded.
+private bool degraded;
+private DegradedReason degradedReason;
+
+/**
+A body's result when its contract held but optional evidence is missing
+(task-DAG TDM11): a success, which a one-node graph ends as
+`Degraded(reason)`, so the transcript says so and the command still exits
+0. Outside a one-node body it is a plain success.
+*/
+RunExpected!void degradedRun(DegradedReason reason) @safe nothrow
+{
+    if (running !is null)
+    {
+        degraded = true;
+        degradedReason = reason;
+    }
+    return ranOk();
+}
+
 /**
 Runs `body` as the node `<kind>:<name>` of a one-node graph and returns its
 outcome: success when `body` succeeded, else a failure carrying its
@@ -176,8 +198,8 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
     import sparkles.build_primitives.task.action : InProcessAction, TaskAction;
     import sparkles.build_primitives.task.executor : ExecutorOptions, runGraph, TaskContext;
     import sparkles.build_primitives.task.graph : TaskGraphBuilder;
-    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, Failed, FailurePolicy, FailureReason,
-        OutputPolicy, PresentationKey, ResourceClaim, Skipped, SkipReason, Succeeded, TaskEdge, TaskNode,
+    import sparkles.build_primitives.task.model : Degraded, EdgeCondition, EdgeReason, Failed, FailurePolicy,
+        FailureReason, OutputPolicy, PresentationKey, ResourceClaim, Skipped, SkipReason, Succeeded, TaskEdge, TaskNode,
         TaskOutcome, taskId;
     import sparkles.build_primitives.task.process : EventChannel, MonotonicClock, ProcessDriver,
         ProcessDriverOptions;
@@ -283,6 +305,7 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
         running = ctx.exec;
         scope (exit)
             running = null;
+        degraded = false;
         RunExpected!void result;
         try
             result = job.body();
@@ -291,7 +314,7 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
         job.result = result;
         job.reportRan = true;
         // A skip is a degraded environment, which this host cannot run.
-        return !result.hasError ? TaskOutcome(Succeeded())
+        return !result.hasError ? (degraded ? TaskOutcome(Degraded(degradedReason)) : TaskOutcome(Succeeded()))
             : result.error.skipped ? TaskOutcome(Skipped(SkipReason.platform))
             : TaskOutcome(Failed(FailureReason.exitStatus, result.error.exitCode));
     });
@@ -484,4 +507,25 @@ version (unittest)
         enum printOwnOomScore = `i=0; s=; while [ $i -lt 200000 ]; do read -r s < /proc/self/oom_score_adj; `
             ~ `[ "$s" = 1000 ] && break; i=$((i+1)); done; echo "$s"`;
     }
+}
+
+/// A body that returns `degradedRun` ends its node degraded: the transcript
+/// says so, and the run is still a success, exiting 0.
+@("one_node.degradedRun.aDegradedNode")
+@system unittest
+{
+    import std.array : appender;
+    import std.algorithm.searching : canFind;
+
+    auto transcript = appender!string;
+    const result = runOneNodeInto("stats", TaskKind.scan, () => degradedRun(DegradedReason.partialPopulation),
+        transcript);
+    assert(!result.hasError, result.error.message);
+    assert(transcript[].canFind("stats: degraded") && transcript[].canFind("1 degraded")
+        && transcript[].canFind("exit: 0"), transcript[]);
+    // The mark is the body's own: the next run succeeds plainly.
+    auto again = appender!string;
+    assert(!runOneNodeInto("stats", TaskKind.scan, () => ranOk(), again).hasError);
+    assert(again[].canFind("stats: succeeded"), again[]);
+    assert(!degradedRun(DegradedReason.partialPopulation).hasError, "outside a body, a plain success");
 }
