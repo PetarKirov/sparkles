@@ -244,6 +244,9 @@ struct PipelineCommand
         description: "How many compiles, and how many other actions, the determinism check re-executes (default 4)."))
     string determinismSample;
 
+    @(Option(`dry-run`, description: "Print the build graph's plan, its sanitized tests included, and run nothing."))
+    bool dryRun;
+
     @(Flatten) HistoryOptions history;
     @(Flatten) ContainmentOptions containment;
 
@@ -260,7 +263,8 @@ struct PipelineCommand
         return contained!(() => runPipeline(PipelineRequest(placement: placement, shard: shard,
             historyTip: historyTip, historyRemote: history.historyRemote, from: from, failFast: failFast,
             jobs: jobs.length ? parseCapacity(jobs) : 0, interlaced: interlaced,
-            determinismSample: determinismSample.length ? parseCapacity(determinismSample) : 4)))(containment);
+            determinismSample: determinismSample.length ? parseCapacity(determinismSample) : 4,
+            dryRun: dryRun)))(containment);
     }
 }
 

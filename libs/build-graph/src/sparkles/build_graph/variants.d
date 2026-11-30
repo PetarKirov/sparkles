@@ -34,6 +34,8 @@ import sparkles.build_primitives.resolve.libraries : PkgConfigDriver;
 import sparkles.build_primitives.resolve.settings : BuildSettings, TargetType, optionNames, requirementNames;
 import sparkles.build_primitives.resolve.tree : ResolveTree;
 import sparkles.build_primitives.task.model : PlanExpected, planErr, planOk;
+import sparkles.build_primitives.task.action : EnvEntry;
+import sparkles.build_graph.actions : TestLeg;
 import sparkles.build_graph.generators : Generator, GeneratorError, GeneratorKind, recognizeGenerator;
 import sparkles.d_source.mentions : Mention, ScannedSource, StringConditionKind, isPredefinedVersion,
     isVersionUses, scanSource, scanText;
@@ -94,6 +96,11 @@ struct Variant
     /// The generators its compile waits for, as indices into
     /// `VariantPlan.generators` (§7), in the order its settings run them.
     size_t[] generators;
+    /// For the root of a request with a profile ($(LREF RequestProfile)): the
+    /// variables its tests run with, and the legs they run in, empty for the
+    /// graph's. Neither changes object code, so neither is in the key.
+    EnvEntry[] runtimeEnvironment;
+    TestLeg[] testLegs; /// ditto
     /// The SHA-256 of $(LREF Variant.keyText).
     ubyte[32] key;
 
@@ -172,6 +179,21 @@ struct PlanError
     }
 }
 
+/**
+How one request's variants differ from what its recipes say (ci task-DAG
+M12): the flags every compile and link of its variants takes after the
+recipe's, such as a sanitizer's, which are part of each variant's settings and
+so of its key; and, for its root, the variables its tests run with and the
+legs they run in. A sanitized test root and a plain one are two variants,
+keyed apart, in one plan.
+*/
+struct RequestProfile
+{
+    string[] dflags;               ///
+    EnvEntry[] runtimeEnvironment; ///
+    TestLeg[] testLegs;            /// empty: the graph's
+}
+
 /// What planning takes besides the resolutions.
 /// One finding of the layout lint (BGV5).
 struct LayoutFinding
@@ -233,6 +255,9 @@ struct PlanOptions
     /// The toolchain of each host other than the build platform, by its
     /// `config` (BGH7); `toolchain` is the build platform's.
     ToolchainIdentity[string] hostToolchains;
+    /// Each given request's profile, by its index; one past the end, or a
+    /// default profile, changes nothing.
+    const(RequestProfile)[] profiles;
     /// Resolves the `libs` of each host other than the build platform, by its
     /// `config` (BGH6); a host without one resolves none, and a target of it
     /// that names any is refused.
@@ -268,18 +293,39 @@ PlanExpected!(VariantPlan, PlanError) planVariants(const Resolution[] resolution
     VariantPlan plan;
     size_t[string] byKey;
 
-    foreach (ref r; resolutions)
+    foreach (ri, ref r; resolutions)
     {
         size_t[] indices;
+        const profile = ri < options.profiles.length ? options.profiles[ri] : RequestProfile.init;
         foreach (i, ref t; r.targets)
         {
             auto v = variantOf(r, t, i == 0, options, pkgConfigFor(options, r.platform), scans);
             if (v.hasError)
                 return planErr!VariantPlan(v.error);
             auto variant = v.value;
+            if (profile.dflags.length)
+            {
+                import std.digest.sha : sha256Of;
+
+                variant.settings.dflags ~= profile.dflags;
+                variant.key = sha256Of(variant.keyText);
+            }
+            if (i == 0)
+            {
+                variant.runtimeEnvironment = profile.runtimeEnvironment.dup;
+                variant.testLegs = profile.testLegs.dup;
+            }
             const hexKey = variant.keyHex;
             if (auto existing = hexKey in byKey)
+            {
+                // One variant runs its tests one way: two profiles that plan
+                // it alike but test it apart are refused.
+                if (i == 0 && (plan.variants[*existing].testLegs != variant.testLegs
+                    || plan.variants[*existing].runtimeEnvironment != variant.runtimeEnvironment))
+                    return planErr!VariantPlan(PlanError(text(variant.package_,
+                        ": two requests plan one variant with different test legs or variables")));
                 indices ~= *existing;
+            }
             else
             {
                 byKey[hexKey] = plan.variants.length;

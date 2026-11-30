@@ -179,14 +179,9 @@ struct Tools
     /// for every other process. `Duration.zero` sets none.
     Duration testLimit = 20.minutes;
     Duration actionLimit = 30.minutes; /// ditto
-    /// The legs each test binary runs in, each its own test action.
+    /// The legs each test binary runs in, each its own test action, unless
+    /// its variant names its own (`Variant.testLegs`).
     TestLeg[] testLegs = [TestLeg.init];
-    /// Flags every compile and link takes after the recipe's, such as a
-    /// sanitizer's (ci task-DAG M8); they are part of each declared key.
-    string[] extraFlags;
-    /// Variables every program the graph builds and runs takes: each test's
-    /// and each generator's, such as the sanitizer's runtime options.
-    EnvEntry[] runtimeEnvironment;
     /// Directories every link searches for libraries a recipe names by
     /// `libs` without `pkg-config`: what `$LIBRARY_PATH` gives a C driver,
     /// which a build action's empty environment (BGA4) does not. Each is a
@@ -209,8 +204,7 @@ struct Tools
     Tools of(string config) const @safe pure nothrow
     {
         auto t = Tools(compiler, archiver, cc, linker, fail, deviceCompiler, shaderTools.dup, dependencyOutput,
-            probesOutput, this.config, prefixMaps.dup, testLimit, actionLimit, testLegs.dup, extraFlags.dup,
-            runtimeEnvironment.dup, libraryPath.dup);
+            probesOutput, this.config, prefixMaps.dup, testLimit, actionLimit, testLegs.dup, libraryPath.dup);
         foreach (pkg, more; testArguments)
             t.testArguments[pkg] = more.dup;
         if (auto h = config in hosts)
@@ -406,7 +400,7 @@ PlanExpected!(ActionGraph, ActionError) planActions(ref const VariantPlan plan,
             id = taskId("generate", "shader-compile", "generator", vendor, d).value;
             add(Action(ActionKind.generate, id, gen.tool,
                 TaskAction(ProcessAction(argv: argv,
-                    envDelta: [EnvEntry("PATH", ""), EnvEntry("TMPDIR", "$MEASURE")] ~ tools.runtimeEnvironment.dup,
+                    envDelta: [EnvEntry("PATH", ""), EnvEntry("TMPDIR", "$MEASURE")],
                     sandbox: SandboxPolicy.taskDirectory)),
                 [DeclaredOutput(".", true)], defaultWeight(ActionKind.generate)));
             edge(toolLink, id);
@@ -437,7 +431,7 @@ PlanExpected!(ActionGraph, ActionError) planActions(ref const VariantPlan plan,
                 sandbox: SandboxPolicy.taskDirectory)),
             [DeclaredOutput(binaryName(*t))], linkWeight));
         edge(toolCompile, toolLink);
-        EnvEntry[] env = [EnvEntry("PATH", "")] ~ tools.runtimeEnvironment.dup;
+        EnvEntry[] env = [EnvEntry("PATH", "")];
         if (tools.fail.length)
         {
             if (shim.empty)
@@ -560,7 +554,9 @@ PlanExpected!(ActionGraph, ActionError) planActions(ref const VariantPlan plan,
             edge(a, linkId);
 
         if (v.role == Role.testRoot && !programs.canFind!(p => p.program == ri))
-            foreach (leg; tools.testLegs)
+            // A variant's own legs (a request's profile, ci task-DAG M12),
+            // else the graph's.
+            foreach (leg; v.testLegs.length ? v.testLegs : tools.testLegs)
             {
                 // A coverage test writes its listings to its own directory,
                 // recording root-relative paths (CIC7).
@@ -589,7 +585,7 @@ PlanExpected!(ActionGraph, ActionError) planActions(ref const VariantPlan plan,
                 // BGX1: a test runs in the repository root, whatever the
                 // recipe's `workingDirectory`.
                 auto t = Action(ActionKind.test, id, rootVariant,
-                    TaskAction(ProcessAction(argv: testArgv, envDelta: tools.runtimeEnvironment.dup,
+                    TaskAction(ProcessAction(argv: testArgv, envDelta: v.runtimeEnvironment.dup,
                         sandbox: SandboxPolicy.taskDirectory)),
                     coverage ? [DeclaredOutput(".", true)] : null, leg.threads);
                 // The legs run the same tests, one after another, as dub's
@@ -921,7 +917,6 @@ string[] compileArgv(ref const Variant v, string root, const Tools build, TaskId
         argv ~= "--cov-increment=atomic";
     foreach (f; s.dflags)
         argv ~= f;
-    argv ~= tools.extraFlags;
     foreach (p; s.importPaths)
         argv ~= "-I=" ~ relative(p, root);
     // The C preprocessor's include roots, as dub passes them (ImportC).
@@ -973,7 +968,6 @@ string[] linkArgv(ref const Variant v, string root, const Tools build, TaskId co
         argv ~= "-shared";
     foreach (f; s.dflags)
         argv ~= f;
-    argv ~= tools.extraFlags;
     // A Darwin link names its binary from the run directory it runs in, as
     // `dsymutil`'s relocation map records it (`binary-path`).
     argv ~= [(darwinLink(v) ? "-of=$OUTREL/" : "-of=$OUT/") ~ binaryName(v), inputPath(compile, objectName(v))];
@@ -1120,7 +1114,7 @@ string[] optionFlags(uint options, bool ldc) @safe pure nothrow
 
 version (unittest)
 {
-    import sparkles.build_graph.variants : PlanOptions, ToolchainIdentity, planVariants;
+    import sparkles.build_graph.variants : PlanOptions, RequestProfile, ToolchainIdentity, planVariants;
     import sparkles.build_primitives.resolve.configure : ResolveRequest, resolve;
     import sparkles.build_primitives.resolve.platform : BuildPlatform;
     import sparkles.build_primitives.resolve.tree : memoryTree;
@@ -1137,7 +1131,8 @@ version (unittest)
     // The same packages, each request a sub-package and a build type.
     private ActionGraph graphWith(const string[2][] requests, const CoverageAttempt[] attempts = null,
         const Tools tools = Tools.init, const TestProgram[] programs = null,
-        const string[] platform = ["linux", "posix"], string compiler = "ldc") @safe
+        const string[] platform = ["linux", "posix"], string compiler = "ldc",
+        const RequestProfile[] profiles = null) @safe
     {
         auto tree = memoryTree([
             "/r/dub.sdl": "name \"r\"\nsubPackage \"t1\"\nsubPackage \"t2\"\nsubPackage \"mid\"\nsubPackage \"leaf\"\n",
@@ -1162,8 +1157,10 @@ version (unittest)
             assert(r.hasValue, r.hasError ? r.error.message : null);
             rs ~= r.value;
         }
-        const plan = planVariants(rs, PlanOptions(ToolchainIdentity(compiler, "toolchain-1")), tree);
-        assert(plan.hasValue);
+        auto options = PlanOptions(ToolchainIdentity(compiler, "toolchain-1"));
+        options.profiles = profiles;
+        const plan = planVariants(rs, options, tree);
+        assert(plan.hasValue, plan.hasError ? plan.error.message : null);
         auto g = planActions(plan.value, rs, "/r", tools, attempts, programs);
         assert(g.hasValue, g.hasError ? g.error.message : null);
         return g.value;
@@ -1556,6 +1553,46 @@ version (unittest)
     assert(legs[0].id.text.endsWith(":serial") != legs[1].id.text.endsWith(":serial"));
     // They run the same tests, so never at once.
     assert(legs[0].exclusiveKeys.length == 1 && legs[0].exclusiveKeys == legs[1].exclusiveKeys);
+}
+
+/// ci task-DAG M12: a sanitized test root and a plain one in one plan. The
+/// profile's flags are in its variants' settings, so every compile and link
+/// of the sanitized request, its dependency libraries' too, is another
+/// variant, keyed and named apart from the plain one's, and they never share
+/// a store entry; its tests run its own legs with its variables, the plain
+/// tests the graph's legs with none.
+@("build_graph.actions.planActions.profilesKeyVariantsApart")
+@safe unittest
+{
+    import std.algorithm.searching : endsWith;
+
+    const sanitize = RequestProfile(["-fsanitize=address"], [EnvEntry("ASAN_OPTIONS", "detect_leaks=1")],
+        [TestLeg(8, false, "sanitize")]);
+    const g = graphWith([[":t1", "unittest"], [":t1", "unittest"]], null,
+        Tools(testLegs: [TestLeg(1, true, "serial"), TestLeg(8, true)]), null, ["linux", "posix"], "ldc",
+        [RequestProfile.init, sanitize]);
+    string[] plain, sanitized;
+    foreach (ref a; g.actions)
+    {
+        if (a.kind != ActionKind.compile && a.kind != ActionKind.link && a.kind != ActionKind.test)
+            continue;
+        const p = a.action.match!((ref const ProcessAction p) => p, (_) => ProcessAction.init);
+        const flagged = p.argv.canFind("-fsanitize=address");
+        if (a.kind == ActionKind.test)
+        {
+            const asan = p.envDelta.canFind(EnvEntry("ASAN_OPTIONS", "detect_leaks=1"));
+            assert(asan == a.id.text.endsWith(":sanitize"), a.id.text);
+            (asan ? sanitized : plain) ~= a.id.text;
+        }
+        else
+            (flagged ? sanitized : plain) ~= a.id.text;
+    }
+    // t1, mid and leaf, each compiled twice; t1 linked twice; the plain
+    // tests' two legs and the sanitized one.
+    assert(plain.length == 3 + 1 + 2 && sanitized.length == 3 + 1 + 1, text(plain, " ", sanitized));
+    // An id carries its variant's key: no id, and so no key, is shared.
+    foreach (id; sanitized)
+        assert(!plain.canFind(id), id);
 }
 
 /// BGH3, BGH5, BGH7: a WebAssembly request and the generator its library

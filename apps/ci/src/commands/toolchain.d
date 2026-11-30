@@ -301,7 +301,7 @@ unittest
 }
 
 /// True when `$DC` (or its basename) is LDC.
-package bool compilerIsLdc(string dc) @safe
+bool compilerIsLdc(string dc) @safe
 {
     const n = dc.baseName;
     return n == "ldc2" || n == "ldc"
