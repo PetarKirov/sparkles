@@ -100,6 +100,13 @@ struct RunLayout
     ($(LREF thisBinaryIdentity)), which holds them.
     */
     string handlers;
+    /**
+    BGT1: the client's in-process handlers that state a cache contract: what
+    one reads is its arguments and the inputs they name, and its code is
+    this binary's (`handlers`). Their actions are keyed as a built-in
+    generator's are; every other client handler's action has no key.
+    */
+    string[] keyedHandlers;
 
     /// The output directory of action `id`: its `$OUT`.
     string outOf(TaskId id) const @safe pure nothrow => runDirectory ~ "/out/" ~ idPath(id);
@@ -2839,10 +2846,10 @@ struct ActionDriver
             (ref const InProcessAction i) {
                 // BGT1: the code that runs it, as a process's tool is keyed: a
                 // built-in generator's is this binary's. A client's handler
-                // states no cache contract (what it reads beyond its
-                // arguments), so its action has no key.
+                // has a key only when the client states its cache contract
+                // (`RunLayout.keyedHandlers`): no other says what it reads.
                 const code = handlerCode();
-                if (!code.length || !builtInHandler(i.handler))
+                if (!code.length || (!builtInHandler(i.handler) && !layout.keyedHandlers.canFind(i.handler)))
                     known = false;
                 s ~= "handler " ~ i.handler ~ "\n";
                 s ~= "handler-code " ~ code ~ "\n";
