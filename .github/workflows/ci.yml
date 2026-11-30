@@ -688,26 +688,55 @@ jobs:
   # aggregate defined in nix/packages/all.nix: the full dev shell, every
   # desktop package, and every standalone example. The Android closure builds
   # in its own `nix-build-android` job below.
+  #
+  # macOS builds the aggregate in one job. x86_64 Linux builds it in four
+  # shards (`allDesktopShards`, nix/packages/all.nix), on runners of their own
+  # and in parallel: it builds one derivation at a time, and a change to a
+  # library every application links rebuilds about 25 of them, 2–6 minutes
+  # each, which in one job reached its 90-minute cap (runs 46196983118,
+  # 46214175315 and 46293237357; their reruns passed on what the first had
+  # pushed). That run's derivations add up to 22–30 minutes a shard. The
+  # `examples` shard holds every example and what is run and hashed after
+  # the build, so those steps run on that shard alone.
   nix-build:
-    name: Nix build & push (${{ matrix.runner }})
+    name: Nix build & push (${{ matrix.runner }}${{ matrix.shard != 'all' && format(', {0}', matrix.shard) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        runner:
-          - ubuntu-latest
-          - macos-latest
+        include:
+          - runner: ubuntu-latest
+            shard: tools
+            attr: legacyPackages.x86_64-linux.allDesktopShards.tools
+            timeout: 60
+          - runner: ubuntu-latest
+            shard: gui-1
+            attr: legacyPackages.x86_64-linux.allDesktopShards.gui-1
+            timeout: 60
+          - runner: ubuntu-latest
+            shard: gui-2
+            attr: legacyPackages.x86_64-linux.allDesktopShards.gui-2
+            timeout: 60
+          - runner: ubuntu-latest
+            shard: examples
+            attr: legacyPackages.x86_64-linux.allDesktopShards.examples
+            timeout: 60
+          # The macOS cold aggregate in run 37375104839 was still compiling
+          # desktop applications at its 40m cap; allow the remaining closure
+          # and example run.
+          - runner: macos-latest
+            shard: all
+            attr: all-desktop
+            timeout: 90
     runs-on: ${{ matrix.runner }}
-    # `.#all-desktop` builds the whole closure; normally 2-4m from cache, but
+    # A leg builds its whole closure; normally 2-4m from cache, but
     # a cold rebuild needs real margin: a change to a shared library rebuilds
     # every application, which took 26m on x86_64 in run 41293450019. The
     # toolchain itself is pinned in Cachix (nix/pin-targets.nix, TC24), so
     # no run compiles LLVM or the LDC fork.
     # `with-cache.sh` pushes each path as it completes, so even a run that
     # hits this cap leaves progress in the cache for the next one.
-    # The macOS cold aggregate in run 37375104839 was still compiling desktop
-    # applications at its 40m cap; allow the remaining closure and example run.
-    # Linux builds one derivation at a time (below), and has the same 90m.
-    timeout-minutes: 90
+    # A Linux shard's 60m is twice its cold build; the setup is 2-3m more.
+    timeout-minutes: ${{ matrix.timeout }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -726,13 +755,13 @@ jobs:
       # every app built on both arms, the default parallelism ran the runner out
       # of memory mid-build, cancelled with no failed step (PR #719's runs
       # 42404867685 and 42413552229, while terminal and hue-raylib compiled).
-      - name: Build & push devShells.full, all packages, and all examples
+      - name: Build & push the dev shells, the packages and the examples
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
-        run: ci/with-cache.sh nix build --print-build-logs ${{ matrix.runner == 'ubuntu-latest' && '--max-jobs 1' || '' }} .#all-desktop
+        run: ci/with-cache.sh nix build --print-build-logs ${{ matrix.runner == 'ubuntu-latest' && '--max-jobs 1' || '' }} '.#${{ matrix.attr }}'
 
       # Roots the build in the R2 cache's garbage collection (ci/gc-root.sh).
       - name: Record the build as an R2 cache root
@@ -741,9 +770,10 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
-        run: ci/gc-root.sh all-desktop
+        run: ci/gc-root.sh ${{ matrix.shard == 'all' && 'all-desktop' || format('all-desktop-{0}', matrix.shard) }}
 
       - name: Run all runnable examples
+        if: matrix.shard == 'all' || matrix.shard == 'examples'
         run: nix run .#run-all-examples
 
       # sparkles:shaders SHT3: the same sources and toolchain must generate the
@@ -751,6 +781,7 @@ jobs:
       # hash of its `ui-shaders` and `vulkan-wsi-shaders` (names, bytes, modes),
       # and `shader-reproducibility` compares them.
       - name: Hash the generated shaders
+        if: matrix.shard == 'all' || matrix.shard == 'examples'
         run: |
           for p in ui-shaders vulkan-wsi-shaders; do
             out="$(nix build --no-link --print-out-paths ".#$p")"
@@ -759,6 +790,7 @@ jobs:
           done | tee "shaders-${{ runner.os }}-${{ runner.arch }}.hash"
 
       - name: Upload the generated shaders' hash
+        if: matrix.shard == 'all' || matrix.shard == 'examples'
         uses: actions/upload-artifact@v7
         with:
           name: shaders-${{ runner.os }}-${{ runner.arch }}
@@ -767,6 +799,7 @@ jobs:
       # Toolchain spec TCM2: the WebAssembly modules are the same bytes on
       # every build host. `wasm-reproducibility` compares the hashes.
       - name: Hash the WebAssembly modules
+        if: matrix.shard == 'all' || matrix.shard == 'examples'
         run: |
           for p in text-wasm table-wasm wired-wasm dub-manifest-nix-wasm; do
             out="$(nix build --no-link --print-out-paths ".#$p")"
@@ -775,6 +808,7 @@ jobs:
           done | tee "wasm-${{ runner.os }}-${{ runner.arch }}.hash"
 
       - name: Upload the WebAssembly modules' hash
+        if: matrix.shard == 'all' || matrix.shard == 'examples'
         uses: actions/upload-artifact@v7
         with:
           name: wasm-${{ runner.os }}-${{ runner.arch }}
