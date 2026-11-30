@@ -767,6 +767,15 @@ its reporter go on and end without it. An observer writes nothing to the
 user-facing streams (TDO1); what it gathers is the command's to report, such
 as `ci test`'s summary of a run (ci task-DAG CIC29).
 
+**TDO12: Quiet success.** The plain reporter **may** be asked to write
+nothing for a task that succeeded with no notice that ran for no stale input: in
+block output neither its lines nor its terminal line; interlaced, whose lines
+are written as they come, held ones included, not its terminal line; every other task,
+the failure replay and the summary are written as without it. It is off by
+default, so a command shows each task unless it asks otherwise: a command
+whose graph holds a node per file asks, so that its transcript names what
+failed, not every file that passed.
+
 ### 7.3 Non-TTY default
 
 **TDO3: Deterministic blocks.** Non-TTY output **must** contain no cursor
