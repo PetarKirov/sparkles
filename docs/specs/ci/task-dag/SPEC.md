@@ -423,8 +423,10 @@ one data file:
   a skip reason beside `platform`; none is dropped from the graph.
 - **Listing them:** `ci placements list` prints the placements and their
   shards as JSON, and sets it as an output through the CI-provider module
-  (TDO6). The repository's workflows are generated from that output. Listing
-  is its own command, not an option of `ci pipeline`, because it plans nothing
+  (TDO6). The repository's workflows take their matrices from that output,
+  or, for the legs and node counts a workflow states, from the placements
+  file through `ci fix workflow-matrices`, which `ci check workflow-matrices`
+  holds them to. Listing is its own command, not an option of `ci pipeline`, because it plans nothing
   and runs on the API-only build of `ci`.
 - **Shards:** a placement's tasks are packed into its shards longest first, by
   the `task.wall` that the

@@ -2,6 +2,43 @@
   "schema": "sparkles.ci.placements",
   "version": 1,
   "pinBuildBudgetMinutes": 300,
+  "platforms": [
+    {
+      "system": "x86_64-linux",
+      "compiler": "ldc2",
+      "runner": "ubuntu-latest",
+      "timeoutMinutes": 75
+    },
+    {
+      "system": "x86_64-linux",
+      "compiler": "dmd",
+      "runner": "ubuntu-latest",
+      "timeoutMinutes": 60
+    },
+    {
+      "system": "aarch64-darwin",
+      "compiler": "ldc2",
+      "runner": "macos-latest",
+      "timeoutMinutes": 60
+    },
+    {
+      "system": "aarch64-linux",
+      "compiler": "ldc2",
+      "runner": "ubuntu-24.04-arm",
+      "timeoutMinutes": 60
+    },
+    {
+      "system": "x86_64-windows",
+      "compiler": "ldc2",
+      "runner": "windows-latest",
+      "timeoutMinutes": 40
+    }
+  ],
+  "circleciParallelism": {
+    "test-linux": 2,
+    "test-macos": 2,
+    "sanitize-tests": 2
+  },
   "placements": [
     {
       "name": "x86_64-linux-ldc2",

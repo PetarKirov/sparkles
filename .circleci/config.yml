@@ -212,7 +212,7 @@ jobs:
     # Shards of the placement (ci/placements.json), packed from refs/perf/data by
     # `ci`: every node reads the same history commit, found from HEAD's committer
     # time, so no package list lives here (CIC14, apps/ci PLAN M3a).
-    parallelism: 2
+    parallelism: 2 # ci placements: test-linux
     environment:
       DC: << parameters.dc >>
     steps:
@@ -275,7 +275,7 @@ jobs:
     # Shards of the placement (ci/placements.json), packed from refs/perf/data by
     # `ci`: every node reads the same history commit, found from HEAD's committer
     # time, so no package list lives here (CIC14, apps/ci PLAN M3a).
-    parallelism: 2
+    parallelism: 2 # ci placements: test-macos
     environment:
       DC: ldc2
     steps:
@@ -345,7 +345,7 @@ jobs:
     # Shards of the placement (ci/placements.json), packed from refs/perf/data by
     # `ci`: every node reads the same history commit, found from HEAD's committer
     # time, so no package list lives here (CIC14, apps/ci PLAN M3a).
-    parallelism: 2
+    parallelism: 2 # ci placements: sanitize-tests
     environment:
       DC: ldc2
     steps:

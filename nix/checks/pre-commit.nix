@@ -457,6 +457,24 @@ in
                 require_serial = true;
               };
 
+              # The workflows' job matrices are ci/placements.json's (apps/ci
+              # check workflow-matrices, ci task-DAG M13): GitHub's platform
+              # legs and CircleCI's parallelism, written by `ci fix
+              # workflow-matrices`.
+              check-workflow-matrices = {
+                enable = true;
+                name = "check-workflow-matrices";
+                files = "(^ci/placements\\.json$|^\\.github/workflows/ci\\.yml$|^\\.circleci/config\\.yml$)";
+                entry = lib.getExe config.packages.ci;
+                args = [
+                  "check"
+                  "workflow-matrices"
+                ];
+                language = "system";
+                pass_filenames = false;
+                require_serial = true;
+              };
+
               # No recipe entry that no input set can hold, unless reviewed
               # (apps/ci check opaque-recipes; fileset-native workspace
               # BGW3/BGW4): a command, a flag carrying a path, or a path through

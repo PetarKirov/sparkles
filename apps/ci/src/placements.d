@@ -15,7 +15,8 @@ history lives in `perf_history`.
 module placements;
 
 import std.algorithm.iteration : filter, map;
-import std.algorithm.searching : startsWith;
+import std.algorithm.searching : canFind, startsWith;
+import sparkles.base.text.case_text : asciiLower;
 import std.algorithm.sorting : sort;
 import std.array : array;
 import std.conv : ConvException, to;
@@ -53,10 +54,27 @@ struct Placement
     bool coverage;
 }
 
+/**
+One leg of GitHub's `platform` job, whose matrix `ci fix workflow-matrices`
+writes from these (ci task-DAG M13): its system, compiler, runner label and
+time limit.
+*/
+struct PlatformLeg
+{
+    string system;         ///
+    string compiler;       /// the matrix's `DC`
+    string runner;         /// the GitHub runner label
+    uint timeoutMinutes;   ///
+}
+
 /// The placements file.
 struct Placements
 {
     Placement[] placements;
+    /// GitHub's `platform` job's legs, in the matrix's order (M13).
+    PlatformLeg[] platforms;
+    /// Each CircleCI job's `parallelism`, by job name (M13).
+    uint[string] circleciParallelism;
     /// The minutes a toolchain pin build may take in a CI job before the build
     /// plan leaves it to a developer host (toolchain TC23).
     uint pinBuildBudgetMinutes = 300;
@@ -171,6 +189,49 @@ Expected!(Placements, string) parsePlacements(string json) @safe
         if (budget.type != JSONType.integer || budget.integer <= 0 || budget.integer >= 360)
             return err!Placements("pinBuildBudgetMinutes must be between 1 and 359");
         parsed.pinBuildBudgetMinutes = cast(uint) budget.integer;
+    }
+    if ("platforms" in root)
+    {
+        if (root["platforms"].type != JSONType.array)
+            return err!Placements("platforms is not an array");
+        foreach (leg; (() @trusted => root["platforms"].array)())
+        {
+            if (leg.type != JSONType.object)
+                return err!Placements("a platform leg is not an object");
+            // Plain words only: the values are written into YAML unquoted.
+            static bool plain(string s) @safe pure nothrow
+            {
+                foreach (c; s)
+                    if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+                            || c == '-' || c == '_' || c == '.'))
+                        return false;
+                // Nor a word YAML reads as a boolean, null or number.
+                static immutable typed = ["true", "false", "yes", "no", "on", "off", "null", "y", "n"];
+                bool digits = true;
+                foreach (c; s)
+                    digits &= c >= '0' && c <= '9' || c == '.';
+                return s.length > 0 && !digits && !typed.canFind(s.asciiLower);
+            }
+            foreach (key; ["system", "compiler", "runner"])
+                if (key !in leg || leg[key].type != JSONType.string || !plain(leg[key].str))
+                    return err!Placements("a platform leg's " ~ key ~ " must be a plain label");
+            if ("timeoutMinutes" !in leg || leg["timeoutMinutes"].type != JSONType.integer
+                    || leg["timeoutMinutes"].integer <= 0 || leg["timeoutMinutes"].integer > 360)
+                return err!Placements("a platform leg's timeoutMinutes must be between 1 and 360");
+            parsed.platforms ~= PlatformLeg(leg["system"].str, leg["compiler"].str, leg["runner"].str,
+                cast(uint) leg["timeoutMinutes"].integer);
+        }
+    }
+    if ("circleciParallelism" in root)
+    {
+        if (root["circleciParallelism"].type != JSONType.object)
+            return err!Placements("circleciParallelism is not an object");
+        foreach (job, nodes; (() @trusted => root["circleciParallelism"].object)())
+        {
+            if (nodes.type != JSONType.integer || nodes.integer <= 0 || nodes.integer > 16)
+                return err!Placements("circleciParallelism of " ~ job ~ " must be between 1 and 16");
+            parsed.circleciParallelism[job] = cast(uint) nodes.integer;
+        }
     }
     if (parsed.placements.length == 0)
         return err!Placements("the placements file declares no placement");
