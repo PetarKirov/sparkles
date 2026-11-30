@@ -26,10 +26,10 @@ import sparkles.core_cli.args;
 import sparkles.wired : CaseStyle, WireCase;
 
 import app : applyLogLevel, logHostResources;
-import commands.check : runCheckAdHocSdl, runCheckBlobPathsCommand, runCheckCommitScope, runCheckCredits,
+import commands.check : runCheckAdHocSdl, runCheckBlobPathsNodes, runCheckCommitScope, runCheckCredits,
     runCheckDocsSidebar, runCheckGlossary, runCheckOpaqueRecipes, runCheckPinCache, runCheckSpecEvidence,
-    runCheckVcsUrlsCommand, runCheckVcsUrlsNodes, runReferenceLinksCommand;
-import commands.docs : runAuditFencesCommand;
+    runCheckVcsUrlsNodes, runReferenceLinksNodes;
+import commands.docs : runAuditFencesNodes;
 import commands.examples : runMarkdownExamplesCommand, runStandaloneExamplesCommand;
 import commands.files : detectRepoRoot;
 import commands.github : runMirrorChecksCommand, runReportLinkRotCommand;
@@ -1009,7 +1009,7 @@ struct CheckCommand
     {
         @(Flatten) FileSelection files;
 
-        RunExpected!void run() => runOneNode("check-reference-links", TaskKind.scan, () => runReferenceLinksCommand(files, fix: false));
+        RunExpected!void run() => runReferenceLinksNodes(files, fix: false);
     }
 
     @(Command("vcs-urls",
@@ -1035,7 +1035,7 @@ struct CheckCommand
 
         @(Flatten) FileSelection files;
 
-        RunExpected!void run() => runOneNode("check-blob-paths", TaskKind.scan, () => runCheckBlobPathsCommand(files, cloneRoot));
+        RunExpected!void run() => runCheckBlobPathsNodes(files, cloneRoot);
     }
 
     @(Command("sidebar",
@@ -1204,8 +1204,7 @@ struct FixCommand
         @(Option(`dry-run`, description: "Report what would change; write nothing."))
         bool dryRun;
 
-        RunExpected!void run() => runOneNode("fix-reference-links", TaskKind.rewrite,
-            () => runReferenceLinksCommand(files, fix: true, dryRun: dryRun));
+        RunExpected!void run() => runReferenceLinksNodes(files, fix: true, dryRun: dryRun);
     }
 
     @(Command("spec-evidence-backlog",
@@ -1245,8 +1244,7 @@ struct DocsCommand
 
         @(Flatten) FileSelection files;
 
-        RunExpected!void run() => runOneNode("docs-fences-audit", TaskKind.scan,
-            () => runAuditFencesCommand(files, json, root, auditScope));
+        RunExpected!void run() => runAuditFencesNodes(files, json, root, auditScope);
     }
 
     @(Command("stage-wasm",

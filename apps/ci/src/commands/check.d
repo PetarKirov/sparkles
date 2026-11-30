@@ -241,6 +241,105 @@ RunExpected!void runReferenceLinksCommand(in FileSelection files, bool fix, bool
         .andThen!(mdFiles => runReferenceLinkMode(mdFiles, fix, dryRun));
 }
 
+/**
+`ci check reference-links` and `ci fix reference-links` as graphs (§5.6,
+M10): parts that read the files and find their duplicate groups, and for the
+fix each changed file's rewrite, then the report; the fix then writes each
+changed file, by rename, as the parts of a second graph. What they print
+before the transcripts, and their exits, are `runReferenceLinksCommand`'s.
+*/
+RunExpected!void runReferenceLinksNodes(in FileSelection files, bool fix, bool dryRun = false)
+{
+    auto writer = stdout.lockingTextWriter;
+    return collectInputFiles(files, InputFiles.markdown, fix ? "ci fix reference-links" : "ci check reference-links")
+        .andThen!(mdFiles => referenceLinksOnNodes(mdFiles, fix, dryRun, writer));
+}
+
+private RunExpected!void referenceLinksOnNodes(W)(string[] mdFiles, bool fix, bool dryRun, ref W writer)
+{
+    import one_node : runFileNodesInto;
+    import sparkles.build_primitives.task.model : TaskKind;
+
+    const title = fix
+        ? "Rewriting duplicate markdown reference links"
+        : "Checking duplicate markdown reference links";
+    title
+        .drawHeader(HeaderProps(style: HeaderStyle.banner, width: uiWidth()))
+        .writeln("\n");
+
+    string[] existingFiles;
+    int missingFiles = 0;
+    foreach (filePath; mdFiles)
+    {
+        if (!filePath.exists)
+        {
+            error(i"File not found: $(filePath)");
+            missingFiles++;
+            continue;
+        }
+        existingFiles ~= filePath;
+    }
+    const missing = () => missingFiles > 0 ? failRun(text(missingFiles, " file(s) not found")) : ranOk();
+
+    const name = fix ? "fix-reference-links" : "check-reference-links";
+    const kind = fix ? TaskKind.rewrite : TaskKind.scan;
+    auto groupsOf = new DuplicateGroup[][](existingFiles.length);
+    auto rewrites = new string[](existingFiles.length);
+    string[] changed, changedTexts;
+    const found = runFileNodesInto(name, kind, existingFiles, (size_t n) {
+        groupsOf[n] = sortedGroups(duplicateGroupsIn(existingFiles[n]));
+        if (fix && groupsOf[n].length)
+            rewrites[n] = rewrittenText(existingFiles[n], groupsOf[n]);
+        return ranOk();
+    }, () {
+        DuplicateGroup[] groups;
+        foreach (g; groupsOf)
+            groups ~= g;
+        groups = sortedGroups(groups);
+        if (groups.length == 0)
+        {
+            info(i"{green ✓} No duplicate markdown reference URLs found.");
+            return missing();
+        }
+        printDuplicateGroups(groups);
+        if (!fix)
+            return failRun(text(groups.length, " duplicate reference group(s)"));
+        foreach (n, rewritten; rewrites)
+            if (rewritten !is null)
+            {
+                changed ~= existingFiles[n];
+                changedTexts ~= rewritten;
+            }
+        if (dryRun)
+        {
+            writeln();
+            info(i"{green ✓} Would update $(changed.length) file(s) (--dry-run: nothing written).");
+            foreach (filePath; changed)
+                writeln("  ", filePath);
+        }
+        else if (!changed.length)
+        {
+            writeln();
+            info(i"{green ✓} Updated 0 file(s).");
+        }
+        // The writes, when there are any, report what is missing after them.
+        return !dryRun && changed.length ? ranOk() : missing();
+    }, writer);
+    if (found.hasError || !fix || dryRun || !changed.length)
+        return found;
+    // Every read is done; each changed file is written whole, by rename.
+    return runFileNodesInto("write-reference-links", TaskKind.rewrite, changed, (size_t n) {
+        writeAtomically(changed[n], changedTexts[n]);
+        return ranOk();
+    }, () {
+        writeln();
+        info(i"{green ✓} Updated $(changed.length) file(s).");
+        foreach (filePath; changed)
+            writeln("  ", filePath);
+        return missing();
+    }, writer);
+}
+
 /// `ci check vcs-urls`.
 RunExpected!void runCheckVcsUrlsCommand(in FileSelection files)
 {
@@ -556,6 +655,69 @@ check and why an unclonable repository is reported rather than failed.
 +/
 private RunExpected!void runCheckBlobPaths(string[] files, string cloneRoot)
 {
+    return blobPathsWith(files, cloneRoot, (string[] dirs, BlobRef[][] groups, ref BlobPathReport report,
+        RunExpected!void delegate() finish) {
+        foreach (n, dir; dirs)
+        {
+            auto r = checkClone(dir, groups[n]);
+            report.add(r);
+        }
+        return finish();
+    });
+}
+
+/**
+`ci check blob-paths` as a graph (§5.6, M10): parts that query their clones
+at once, a batched `git` query per clone and revision group, and the report,
+which merges them in the clones' order; its transcript goes to `writer`.
+What it prints and its exit are `runCheckBlobPathsCommand`'s.
+*/
+RunExpected!void runCheckBlobPathsNodes(in FileSelection files, string cloneRoot)
+{
+    auto writer = stdout.lockingTextWriter;
+    return collectInputFiles(files, InputFiles.markdown, "ci check blob-paths")
+        .andThen!(mdFiles => blobPathsOnNodes(mdFiles, cloneRoot, writer));
+}
+
+private RunExpected!void blobPathsOnNodes(W)(string[] files, string cloneRoot, ref W writer)
+{
+    import one_node : runFileNodesInto;
+    import sparkles.build_primitives.task.model : TaskKind;
+
+    return blobPathsWith(files, cloneRoot, (string[] dirs, BlobRef[][] groups, ref BlobPathReport report,
+        RunExpected!void delegate() finish) {
+        auto results = new CloneResult[](dirs.length);
+        auto merged = &report;
+        return runFileNodesInto("check-blob-paths", TaskKind.scan, dirs, (size_t n) {
+            results[n] = checkClone(dirs[n], groups[n]);
+            return ranOk();
+        }, () {
+            foreach (ref r; results)
+                add(*merged, r);
+            return finish();
+        }, writer);
+    });
+}
+
+// What one clone says of its citations.
+private struct CloneResult
+{
+    BlobResult[] unchecked, failures;
+    size_t okCount;
+}
+
+private void add(ref BlobPathReport report, ref CloneResult r)
+{
+    report.unchecked ~= r.unchecked;
+    report.failures ~= r.failures;
+    report.okCount += r.okCount;
+}
+
+// The check up to its clones' queries, which `query` runs over each clone's
+// group in the clones' order, and then `finish`, which reports.
+private RunExpected!void blobPathsWith(string[] files, string cloneRoot,
+    scope RunExpected!void delegate(string[], BlobRef[][], ref BlobPathReport, RunExpected!void delegate()) query)
+{
     import std.array : array;
     import std.algorithm : map, sort, uniq;
     import std.file : exists, isDir, readText;
@@ -617,7 +779,21 @@ private RunExpected!void runCheckBlobPaths(string[] files, string cloneRoot)
     }
     report.uniqueCount = seen.length;
 
+    string[] dirs;
+    BlobRef[][] groups;
     foreach (dir, group; byClone)
+    {
+        dirs ~= dir;
+        groups ~= group;
+    }
+    return query(dirs, groups, report, () => blobReport(refs.length, report));
+}
+
+// The batched `git` queries of one clone's citations; safe to call from
+// several threads at once.
+private CloneResult checkClone(string dir, BlobRef[] group)
+{
+    CloneResult report;
     {
         // Ask about each distinct commit alongside the paths, so a shallow or
         // stale clone is reported as unchecked rather than accused of carrying
@@ -648,8 +824,15 @@ private RunExpected!void runCheckBlobPaths(string[] files, string cloneRoot)
                 report.failures ~= BlobResult(r, BlobStatus.missingPath, dir);
         }
     }
+    return report;
+}
 
-    info(i"$(refs.length) citation(s), $(report.uniqueCount) distinct (repo, sha, path) triple(s)");
+// The check's verdict over `citations` citations and their `report`.
+private RunExpected!void blobReport(size_t citations, ref BlobPathReport report)
+{
+    import std.algorithm : map, sort, uniq;
+
+    info(i"$(citations) citation(s), $(report.uniqueCount) distinct (repo, sha, path) triple(s)");
 
     if (report.unchecked.length != 0)
     {
@@ -1114,8 +1297,16 @@ RunExpected!void runCheckDocsSidebar()
 private DuplicateGroup[] collectDuplicateGroups(string[] mdFiles)
 {
     DuplicateGroup[] groups;
-
     foreach (filePath; mdFiles)
+        groups ~= duplicateGroupsIn(filePath);
+    return sortedGroups(groups);
+}
+
+// The duplicate groups `parseReferenceDefs` finds in one file, in no order;
+// safe to call from several threads at once.
+private DuplicateGroup[] duplicateGroupsIn(string filePath)
+{
+    DuplicateGroup[] groups;
     {
         auto refsByUrl = parseReferenceDefs(filePath);
 
@@ -1134,7 +1325,12 @@ private DuplicateGroup[] collectDuplicateGroups(string[] mdFiles)
             );
         }
     }
+    return groups;
+}
 
+// The groups in the order the report lists them: by file, then URL.
+private DuplicateGroup[] sortedGroups(DuplicateGroup[] groups)
+{
     groups.sort!((a, b)
         => a.filePath < b.filePath
         || (a.filePath == b.filePath && a.url < b.url)
@@ -1148,9 +1344,13 @@ private ReferenceDef[][string] parseReferenceDefs(string filePath)
     ReferenceDef[][string] refsByUrl;
     const lines = filePath.readText.lineSplitter.array;
 
+    // Compiled once per thread: a run reads every Markdown file.
+    static typeof(refDefRegex()) re;
+    if (re.empty)
+        re = refDefRegex();
     foreach (lineIndex, line; lines)
     {
-        auto match = matchFirst(line, refDefRegex);
+        auto match = matchFirst(line, re);
         if (match.empty)
             continue;
 
@@ -1257,12 +1457,29 @@ private string[] fixDuplicateGroups(string[] mdFiles, DuplicateGroup[] groups, b
         groupsByFile[group.filePath] ~= group;
 
     string[] changedFiles;
-
+    // Every file's rewrite is computed before any is written; each write
+    // replaces its file whole (§5.6).
+    string[string] rewrites;
     foreach (filePath; mdFiles)
-    {
-        if (filePath !in groupsByFile)
-            continue;
+        if (auto groupsOf = filePath in groupsByFile)
+            if (auto rewritten = rewrittenText(filePath, *groupsOf))
+                rewrites[filePath] = rewritten;
+    foreach (filePath; mdFiles)
+        if (auto rewritten = filePath in rewrites)
+        {
+            if (!dryRun)
+                writeAtomically(filePath, *rewritten);
+            changedFiles ~= filePath;
+        }
+    return changedFiles;
+}
 
+// The text of `filePath` with its duplicate `groups` collapsed onto their
+// canonical labels, or null when that changes nothing; safe to call from
+// several threads at once.
+private string rewrittenText(string filePath, DuplicateGroup[] groups)
+{
+    {
         const originalText = filePath.readText;
         auto lines = originalText.lineSplitter.array;
         const hadTrailingNewline = originalText.length > 0 && originalText[$ - 1] == '\n';
@@ -1270,7 +1487,7 @@ private string[] fixDuplicateGroups(string[] mdFiles, DuplicateGroup[] groups, b
         bool[] removeLine = new bool[](lines.length);
         string[string] replacementByLabel;
 
-        foreach (group; groupsByFile[filePath])
+        foreach (group; groups)
         {
             size_t keepLine = size_t.max;
             foreach (def; group.defs)
@@ -1327,17 +1544,8 @@ private string[] fixDuplicateGroups(string[] mdFiles, DuplicateGroup[] groups, b
         if (hadTrailingNewline)
             rewritten ~= "\n";
 
-        if (rewritten != originalText)
-        {
-            // Every file's rewrite is computed before any is written; each
-            // write replaces its file whole (§5.6).
-            if (!dryRun)
-                writeAtomically(filePath, rewritten);
-            changedFiles ~= filePath;
-        }
+        return rewritten != originalText ? rewritten : null;
     }
-
-    return changedFiles;
 }
 
 /// Replaces `pathGiven` with `content` whole: written beside it, then renamed
@@ -1396,12 +1604,23 @@ void writeAtomically(string pathGiven, scope const(char)[] content)
     write(clean, cleanText);
     const files = [dup, clean];
 
+    // The single node the pipeline runs, and the commands' graphs, alike.
+    import std.array : appender;
+
+    auto transcript = appender!string;
     assert(runReferenceLinkMode(files.dup, false).hasError, "a duplicate URL fails the check");
+    assert(referenceLinksOnNodes(files.dup, false, false, transcript).hasError, "and on the graph");
+    assert(!referenceLinksOnNodes(files.dup, true, true, transcript).hasError);
     assert(!runReferenceLinkMode(files.dup, true, true).hasError);
     assert(readText(dup) == dupText && readText(clean) == cleanText, "a dry run writes nothing");
+    // The graph's rewrite is the single node's, byte for byte.
     assert(!runReferenceLinkMode(files.dup, true).hasError);
-    assert(readText(dup) != dupText && readText(clean) == cleanText, readText(dup));
+    const fixedByNode = readText(dup);
+    write(dup, dupText);
+    assert(!referenceLinksOnNodes(files.dup, true, false, transcript).hasError);
+    assert(readText(dup) == fixedByNode && fixedByNode != dupText && readText(clean) == cleanText, readText(dup));
     assert(!runReferenceLinkMode(files.dup, false).hasError, "after the fix the check passes");
+    assert(!referenceLinksOnNodes(files.dup, false, false, transcript).hasError);
     size_t entries;
     foreach (_; dirEntries(dir, SpanMode.shallow))
         ++entries;
@@ -1480,4 +1699,45 @@ void writeAtomically(string pathGiven, scope const(char)[] content)
     assert(found == text("✗ ", branch, ":1: URL refers to branch/tag 'main' instead of a specific commit SHA:\n",
         "  https://github.com/o/r/blob/main/a.d.\n\n"), found);
     assert(vcsViolationsIn(pinned, found) == 0 && found == "");
+}
+
+/// M10's fixture for `ci check blob-paths` (§5.6): over a clone holding one
+/// commit, a citation of a path at it resolves, one of a path not there
+/// fails, and one of a clone that is not there is unverified; the per-clone
+/// graph says what the single node says.
+@("ci.check.blobPaths.fixture")
+@system unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.array : appender;
+    import std.conv : text;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import sparkles.build_primitives.git_env : runGit;
+
+    const dir = buildPath(tempDir, text("ci-blob-paths-", thisProcessID));
+    const clone = buildPath(dir, "clones", "o", "r");
+    mkdirRecurse(clone);
+    scope (exit)
+        rmdirRecurse(dir);
+    write(buildPath(clone, "a.d"), "module a;\n");
+    foreach (args; [["init", "-q"], ["add", "a.d"],
+        ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "a"]])
+        assert(runGit(args, clone).status == 0, text(args));
+    import std.string : strip;
+
+    const sha = runGit(["rev-parse", "HEAD"], clone).output.strip;
+    const good = buildPath(dir, "good.md"), bad = buildPath(dir, "bad.md");
+    write(good, text("[a](https://github.com/o/r/blob/", sha, "/a.d) [x](https://github.com/x/y/blob/", sha,
+        "/z.d)\n"));
+    write(bad, text("[b](https://github.com/o/r/blob/", sha, "/b.d)\n"));
+    const root = buildPath(dir, "clones");
+    auto transcript = appender!string;
+    assert(!runCheckBlobPaths([good], root).hasError, "a path at its commit resolves; a missing clone is unverified");
+    assert(!blobPathsOnNodes([good], root, transcript).hasError);
+    const single = runCheckBlobPaths([good, bad], root);
+    const graph = blobPathsOnNodes([good, bad], root, transcript);
+    assert(single.hasError && graph.hasError && single.error.message == graph.error.message, graph.error.message);
+    assert(transcript[].canFind("check-blob-paths: failed"), transcript[]);
 }

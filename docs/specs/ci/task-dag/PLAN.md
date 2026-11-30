@@ -331,9 +331,17 @@ exit it had: over the repository's 2,145 Markdown files it takes 421 ms
 warm, median of seven, where the single node took 669 ms and a node per file
 765 ms. A part that never ran, or a report that never did, fails the run
 (`one_node.fileNodesResult.noFailureIsMasked`), and a part is told its batch
-by its action, not its text (`one_node.runFileNodes.dispatchByAction`). Open: the other finer graphs of
-§5.6 (links and fences per file, blob paths per clone), and parity fixtures for the other checks
-and for `ci fix spec-evidence-backlog`.
+by its action, not its text (`one_node.runFileNodes.dispatchByAction`). `ci check reference-links` and `ci fix reference-links`, `ci docs
+fences-audit` and `ci check blob-paths` run the same way: the fix computes
+every rewrite in its parts and writes the changed files as the parts of a
+second graph, and the blob citations are queried per clone. Each prints
+what it printed as one node, byte for byte over the repository, and is
+faster, warm and median of seven: reference links 84 ms (303 ms as one
+node), the fence audit 97 ms (276 ms), blob paths 1,110 ms (1,712 ms). The
+fixtures run each graph beside the single node the pipeline runs
+(`ci.check.referenceLinks.fixture`, `ci.check.blobPaths.fixture`). Open:
+parity fixtures for the other checks and for `ci fix
+spec-evidence-backlog`.
 
 ## M11: Statistics, commit checks and maintenance commands
 
