@@ -10,6 +10,18 @@ module one_node;
 
 import sparkles.build_primitives.task.model : TaskKind;
 import sparkles.core_cli.args : failRun, ranOk, RunExpected;
+import sparkles.event_horizon.sched : Sched;
+
+// The scheduler the running one-node body runs on (thread-local, as the
+// body is): null outside one.
+private Sched* running;
+
+/**
+The scheduler of the one-node graph whose body is running on this thread,
+or null: what a body needs to run blocking work on a blocking pool without
+holding up the scheduler (ci task-DAG M11).
+*/
+Sched* runningScheduler() @safe nothrow @nogc => running;
 
 /**
 Runs `body` as the node `<kind>:<name>` of a one-node graph and returns its
@@ -93,6 +105,9 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
     // thread-local, and a pool's worker would see it empty. A one-node graph
     // has nothing else to schedule while it blocks.
     driver.register("one-node", (ref TaskContext!Sched ctx, const ref InProcessAction a) {
+        running = ctx.exec;
+        scope (exit)
+            running = null;
         try
             job.result = job.body();
         catch (Exception e)

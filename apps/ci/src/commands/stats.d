@@ -15,7 +15,19 @@ RunExpected!void runCiStatsCommand(in StatsCommand cli)
     import std.process : environment;
     import std.stdio : writeln;
 
-    import ci_stats : CiStatsOptions, fetchAndDeserializeJson, runCiStats;
+    import ci_stats : CiStatsOptions, runCiStats;
+    import sparkles.event_horizon.blocking_pool : BlockingPool;
+
+    // Every request blocks a worker of this pool, not the scheduler (M11).
+    BlockingPool pool;
+    if (BlockingPool.create(pool, 2).hasError)
+        return failRun("ci stats: no blocking pool for its requests");
+    statsPool = &pool;
+    scope (exit)
+    {
+        statsPool = null;
+        cast(void) pool.shutdown();
+    }
 
     string token = cli.github.token;
     if (token.length == 0)
@@ -43,7 +55,7 @@ RunExpected!void runCiStatsCommand(in StatsCommand cli)
         json: cli.json,
     );
 
-    auto res = runCiStats!fetchAndDeserializeJson(opts);
+    auto res = runCiStats!pooledFetch(opts);
     if (res.hasError)
     {
         import sparkles.base.logger : error;
@@ -60,13 +72,12 @@ private RunExpected!void runMergeAudit(string repo, string token, int limit, str
 {
     import sparkles.base.logger : error, info;
 
-    import ci_stats : fetchAndDeserializeJson;
     import merge_audit : auditMerges, fetchMergedPrs, renderMergeAudit, writeBadges;
 
     if (repo.length == 0)
     return failRun("--merges needs --repo owner/repo");
 
-    auto prs = fetchMergedPrs!fetchAndDeserializeJson(repo, token, limit);
+    auto prs = fetchMergedPrs!pooledFetch(repo, token, limit);
     if (prs.hasError)
     {
         string errMsg = prs.error;
@@ -85,4 +96,80 @@ private RunExpected!void runMergeAudit(string repo, string token, int limit, str
     }
 
     return ranOk();
+}
+
+// The pool `ci stats` runs its requests on, while it runs (thread-local: the
+// command's body and its requests' callers run on the scheduler's thread).
+private BlockingPool* statsPool;
+
+import ci_stats : fetchAndDeserializeJson;
+import sparkles.event_horizon.blocking_pool : BlockingPool;
+
+/**
+`fetchAndDeserializeJson!T` on a worker of the stats command's blocking pool,
+the calling fiber parked meanwhile, so the scheduler keeps running (ci
+task-DAG §5.7, M11); called directly outside a one-node graph or a pool.
+*/
+private auto pooledFetch(T, alias fetch = fetchAndDeserializeJson)(string url, string method = "GET",
+    string body = null, string[string] extraHeaders = null)
+{
+    import ci_stats : failure, Result;
+    import one_node : runningScheduler;
+
+    auto s = runningScheduler();
+    if (s is null || statsPool is null)
+        return fetch!T(url, method, body, extraHeaders);
+    static struct Job
+    {
+        string url, method, body;
+        string[string] headers;
+        Result!T result;
+    }
+    static void call(void* context) nothrow
+    {
+        auto job = cast(Job*) context;
+        try
+            job.result = fetch!T(job.url, job.method, job.body, job.headers);
+        catch (Exception e)
+            job.result = failure!T("HTTP/fetch error: " ~ e.msg);
+    }
+    auto job = new Job(url, method, body, extraHeaders, failure!T("the request did not run"));
+    const ran = (() @trusted => statsPool.run(*s, &call, cast(void*) job))();
+    if (ran.hasError)
+        return failure!T("the request could not run on the blocking pool: " ~ ran.error.context);
+    return job.result;
+}
+
+/// M11: inside `ci stats`' one-node graph, each request runs on a worker of
+/// the blocking pool, not on the scheduler's thread.
+@("commands.stats.pooledFetch.offTheSchedulerThread")
+@system unittest
+{
+    import core.thread : Thread, ThreadID;
+    import ci_stats : Result, success;
+    import one_node : runOneNode;
+    import sparkles.build_primitives.task.model : TaskKind;
+
+    __gshared ThreadID requestThread; // written on the worker
+    static Result!T fake(T)(string, string = "GET", string = null, string[string] = null)
+    {
+        requestThread = Thread.getThis.id;
+        return success(T.init);
+    }
+    ThreadID bodyThread;
+    const ran = runOneNode("stats-pool", TaskKind.fetch, () {
+        bodyThread = Thread.getThis.id;
+        BlockingPool pool;
+        assert(!BlockingPool.create(pool, 1).hasError);
+        statsPool = &pool;
+        scope (exit)
+        {
+            statsPool = null;
+            cast(void) pool.shutdown();
+        }
+        assert(pooledFetch!(int, fake)("u").hasValue);
+        return ranOk();
+    }, compact: true);
+    assert(!ran.hasError);
+    assert(requestThread != ThreadID.init && requestThread != bodyThread, "the request ran on a pool worker");
 }

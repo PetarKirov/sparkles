@@ -367,9 +367,9 @@ mirror-checks` writes nothing and keeps the token to its header
 --json` prints the report with its `degradations[]`, and the human report
 warns of each. `ci check commit-scope` runs as a compact one-node graph, its
 transcript printed only when it fails (`one_node.compactTranscript.silentWhenPassing`): a
-passing commit hook prints nothing. Open: `ci stats`' requests block the
-scheduler's thread of its one-node graph rather than running on the blocking
-pool.
+passing commit hook prints nothing. Each of `ci stats`' requests runs on a worker of a blocking
+pool while its fiber is parked (`commands.stats.pooledFetch.offTheSchedulerThread`),
+so the gate and the deliverables are met.
 
 ## M12: `ci pipeline`, beside the dub path
 
@@ -446,6 +446,6 @@ workflows from the placements.
 | M8        | Coverage and special modes        | done        |
 | M9        | Examples                          | done        |
 | M10       | Docs commands                     | in progress |
-| M11       | Stats, commits, maintenance       | in progress |
+| M11       | Stats, commits, maintenance       | done        |
 | M12       | `ci pipeline`, beside dub         | in progress |
 | M13       | Consumer migration                | in progress |
