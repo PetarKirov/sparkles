@@ -114,7 +114,10 @@ reporting `ENOSYS`, `EINVAL` and `ENOTSUP` as `unsupported`; `linkat` without
 `renameNoReplaceAt`, a `FileRenameInformation` with `ReplaceIfExists` clear.
 `RingVfs` offers what the `BlockingVfs` it wraps offers, on the pool.
 `MemVfs` offers `renameNoReplaceAt` and `setPermissions`, which it records
-as a `PosixMode` sharing; it has no hard links.
+as a `PosixMode` sharing; it has no hard links. A handle (`Dir`) offers
+`renameNoReplaceAt` over the backend's, failing with `unsupported` on a
+backend without it, so a caller that must never replace an entry, a
+directory included, can ask for exactly that.
 
 <a id="vfb9-directory-paths"></a>
 **VFB9: Directory paths.** A backend **may** report the absolute path of a

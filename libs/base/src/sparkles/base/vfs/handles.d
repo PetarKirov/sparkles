@@ -436,6 +436,38 @@ mixin template DirOperations(V, Rights R)
         return self.vfs.renameAt(self.handle, name, dst.self.handle, dstName);
     }
 
+    /**
+    Renames `name` to `dstName` in `dst` unless `dstName` exists (VFB8): an
+    existing entry, an empty directory included, fails with `exists`. A
+    backend without the operation, or a file system without the flag, fails
+    with `unsupported`.
+    */
+    IoResult!void renameNoReplaceAt(D)(scope const(char)[] name, ref D dst,
+        scope const(char)[] dstName) scope
+    if ((isInstanceOf!(.Dir, D) || isInstanceOf!(.DirRef, D)) && is(D.Backend == V))
+    {
+        import sparkles.base.vfs.concept : hasRenameNoReplace;
+
+        need!(Rights.rename, "renameNoReplaceAt");
+        if (!alive)
+            return emptyHandle!(void)();
+        static assert(hasRights(D.rights, Rights.rename),
+            "renameNoReplaceAt needs rename on the destination too; it has " ~ rightsText(D.rights));
+        auto k = checkName(name);
+        if (k == ErrorKind.other)
+            k = checkName(dstName);
+        if (k != ErrorKind.other)
+            return ioErr!void(lexicalError(k, OpKind.renameAt));
+        if (!dst.alive)
+            return emptyHandle!void();
+        if (dst.self.root.id != self.root.id)
+            return ioErr!void(lexicalError(ErrorKind.escapesRoot, OpKind.renameAt));
+        static if (hasRenameNoReplace!V)
+            return self.vfs.renameNoReplaceAt(self.handle, name, dst.self.handle, dstName);
+        else
+            return ioErr!void(ErrorKind.unsupported, OpKind.renameAt);
+    }
+
     /// Lists this directory (VFO7).
     IoResult!(Listing!V) list()() scope
     {
