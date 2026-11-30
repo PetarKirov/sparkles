@@ -28,7 +28,7 @@ import sparkles.wired : CaseStyle, WireCase;
 import app : applyLogLevel, logHostResources;
 import commands.check : runCheckAdHocSdl, runCheckBlobPathsCommand, runCheckCommitScope, runCheckCredits,
     runCheckDocsSidebar, runCheckGlossary, runCheckOpaqueRecipes, runCheckPinCache, runCheckSpecEvidence,
-    runCheckVcsUrlsCommand, runReferenceLinksCommand;
+    runCheckVcsUrlsCommand, runCheckVcsUrlsNodes, runReferenceLinksCommand;
 import commands.docs : runAuditFencesCommand;
 import commands.examples : runMarkdownExamplesCommand, runStandaloneExamplesCommand;
 import commands.files : detectRepoRoot;
@@ -1019,7 +1019,7 @@ struct CheckCommand
     {
         @(Flatten) FileSelection files;
 
-        RunExpected!void run() => runOneNode("check-vcs-urls", TaskKind.scan, () => runCheckVcsUrlsCommand(files));
+        RunExpected!void run() => runCheckVcsUrlsNodes(files);
     }
 
     @(Command("blob-paths",

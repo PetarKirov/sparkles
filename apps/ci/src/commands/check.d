@@ -248,6 +248,21 @@ RunExpected!void runCheckVcsUrlsCommand(in FileSelection files)
         .andThen!(mdFiles => runCheckVcsUrls(mdFiles));
 }
 
+/// `ci check vcs-urls` as a graph of a scan per file and a report after them
+/// (§5.6, M10): what it prints and its exit are `runCheckVcsUrlsCommand`'s.
+RunExpected!void runCheckVcsUrlsNodes(in FileSelection files)
+{
+    import one_node : runFileNodes;
+    import sparkles.build_primitives.task.model : TaskKind;
+
+    return collectInputFiles(files, InputFiles.markdown, "ci check vcs-urls").andThen!((string[] mdFiles) {
+        int totalErrors;
+        return runFileNodes("check-vcs-urls", TaskKind.scan, mdFiles,
+            (size_t n) { totalErrors += vcsViolationsIn(mdFiles[n]); return ranOk(); },
+            () => vcsReport(totalErrors));
+    });
+}
+
 /// `ci check blob-paths`.
 RunExpected!void runCheckBlobPathsCommand(in FileSelection files, string cloneRoot)
 {
@@ -304,6 +319,15 @@ private RunExpected!void runReferenceLinkMode(string[] mdFiles, bool fix, bool d
 
 private RunExpected!void runCheckVcsUrls(string[] files)
 {
+    int totalErrors = 0;
+    foreach (filePath; files)
+        totalErrors += vcsViolationsIn(filePath);
+    return vcsReport(totalErrors);
+}
+
+// The unpinned GitHub URLs of one file, each reported on standard error.
+private int vcsViolationsIn(string filePath)
+{
     import std.file : readText;
     import std.regex : regex, matchAll, matchFirst;
     import std.string : lineSplitter;
@@ -313,12 +337,16 @@ private RunExpected!void runCheckVcsUrls(string[] files)
     // `github.com/o/r/tree/main` (a moving branch ref, no trailing file path)
     // must still be caught, so the ref group stands alone and `(?:/…)?` wraps
     // the path. Capture indices are unchanged (the wrapper is non-capturing).
-    const urlRe = regex(`https?://(?:raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/([^#\s"'()\]]*)|(?:www\.)?github\.com/([^/]+)/([^/]+)/(blob|tree)/([^/#\s"'()\]]+)(?:/([^#\s"'()\]]*))?)`);
-    const shaRe = regex(`^[0-9a-fA-F]{40}$`);
+    // Compiled once per thread: a run scans every Markdown file.
+    import std.regex : Regex;
 
+    static Regex!char urlRe, shaRe;
+    if (urlRe.empty)
+    {
+        urlRe = regex(`https?://(?:raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/([^#\s"'()\]]*)|(?:www\.)?github\.com/([^/]+)/([^/]+)/(blob|tree)/([^/#\s"'()\]]+)(?:/([^#\s"'()\]]*))?)`);
+        shaRe = regex(`^[0-9a-fA-F]{40}$`);
+    }
     int totalErrors = 0;
-
-    foreach (filePath; files)
     {
         string content;
         try
@@ -331,8 +359,7 @@ private RunExpected!void runCheckVcsUrls(string[] files)
             // unpinned URLs. Surface it and fail rather than silently passing —
             // a silent skip would defeat the guarantee this check exists for.
             stderr.writefln("✗ %s: could not read file to check URLs (%s)", filePath, e.msg);
-            totalErrors++;
-            continue;
+            return 1;
         }
 
         size_t lineNum = 1;
@@ -364,7 +391,12 @@ private RunExpected!void runCheckVcsUrls(string[] files)
             lineNum++;
         }
     }
+    return totalErrors;
+}
 
+// The check's verdict over `totalErrors` unpinned URLs.
+private RunExpected!void vcsReport(int totalErrors)
+{
     if (totalErrors > 0)
     {
         stderr.writefln("Found %d non-conforming GitHub URL(s).", totalErrors);
