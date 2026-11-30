@@ -93,6 +93,20 @@ LayoutReport checkLayout(string fileName, const(char)[] source,
     assert(r.violations == [LayoutViolation(6, "a field")], r.violations.length ? r.violations[0].what : "");
 }
 
+/// Each lint parses afresh: DMD's location table is reset before each one,
+/// so a module linted after another reports its own lines.
+@("unittest_layout.checkLayout.eachParseAfresh")
+@safe unittest
+{
+    enum first = "module a;\nstruct S\n{\n    version (unittest) int t;\n    int a;\n}\n";
+    enum second = "module b;\n\nstruct T\n{\n    int b;\n    version (unittest) int t;\n}\n";
+    foreach (_; 0 .. 3)
+    {
+        assert(checkLayout("a.d", first, (m) => true).violations == [LayoutViolation(4, "a field")]);
+        assert(checkLayout("b.d", second, (m) => true).violations == [LayoutViolation(6, "a field")]);
+    }
+}
+
 private:
 
 __gshared bool frontendReady;
@@ -103,6 +117,7 @@ LayoutReport checkLayoutImpl(string fileName, const(char)[] source,
 {
     import dmd.frontend : initDMD, parseModule;
     import dmd.globals : global;
+    import dmd.location : Loc;
 
     if (!frontendReady)
     {
@@ -112,6 +127,12 @@ LayoutReport checkLayoutImpl(string fileName, const(char)[] source,
         frontendReady = true;
     }
 
+    // Every parse appends its source to DMD's location table and advances a
+    // 32-bit offset past it, and nothing here holds a location past the call:
+    // reset the table, or a process that lints more than 4 GiB of source
+    // (`ci commits build-each` over a long range) wraps the offset and the
+    // parser's location checks fail, and every source stays in memory.
+    Loc._init();
     // Gagging also unwinds `global.errors`, which would otherwise end the
     // process once enough modules failed to parse (libs/dmd-fmt's oracle).
     const gagged = global.startGagging();
