@@ -5,8 +5,8 @@ build graph's shared store.
 $(UL
     $(LI $(B The build graph's run:) every selected package's test legs (the
         placement's, with its coverage), its sanitized test leg (LDC on
-        Linux: each test root again with the sanitizer's flags in its
-        variants' settings, keyed apart), the extracted modes of the packages
+        Linux: each test root again with the sanitizer's flags its
+        variants' `profileFlags`, keyed apart), the extracted modes of the packages
         that use them as legs of their own, the repository's checks, and
         `ci check commit-scope` over the branch's commits, as one graph.)
     $(LI $(B Stages after it:) the Markdown and standalone examples and the
@@ -181,6 +181,10 @@ RunExpected!void runPipeline(in PipelineRequest r)
             }
         }
         string[string] checkVerdicts;
+        // A check fail-fast cancels before it starts is no pass: each is
+        // failed until it returns.
+        foreach (name; checks.keys)
+            checkVerdicts[name] = "failed";
         TaskOutcome checkNode(ref TaskContext!Sched ctx, const ref InProcessAction a)
         {
             // The body runs on the scheduler's thread, whose module state it
@@ -214,8 +218,8 @@ RunExpected!void runPipeline(in PipelineRequest r)
             ci: CiLog.detect(&systemEnvironment));
         o.handlers["pipeline:check"] = &checkNode;
         // M12: the sanitized tests, LDC on Linux, in this graph: each test
-        // root again with the sanitizer's flags in its variants' settings, so
-        // every compile and link is keyed apart from the plain one's.
+        // root again with the sanitizer's flags its variants' `profileFlags`,
+        // so every compile and link is keyed apart from the plain one's.
         const sanitized = mode == "all" && sanitizeHere();
         if (sanitized)
             o.profiles = [TestProfile(names.dup, RequestProfile([sanitizeCompilerFlags],
@@ -280,6 +284,7 @@ RunExpected!void runPipeline(in PipelineRequest r)
             // compile or link blocked never reached the statistics.
             const sanitizeFailed = !sanitizeTests.length
                 || sanitizeTests.any!(id => !g.stats.succeeded.get(id, false));
+            anyFailed |= sanitizeFailed;
             verdicts ~= JobVerdict("sanitize", sanitizeFailed ? "failed" : "passed");
         }
         if (mode == "all")

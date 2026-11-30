@@ -96,13 +96,14 @@ struct Variant
     /// The generators its compile waits for, as indices into
     /// `VariantPlan.generators` (§7), in the order its settings run them.
     size_t[] generators;
-    /// For the root of a request with a profile ($(LREF RequestProfile)): the
-    /// variables its tests run with, and the legs they run in, empty for the
-    /// graph's. Neither changes object code, so neither is in the key.
     /// The flags of its request's profile, which every compile and link of
     /// it takes after the recipe's: in the key, apart from `settings`, so a
     /// test runner's own compiles, which take the recipe's, do not.
     string[] profileFlags;
+
+    /// For the root of a request with a profile ($(LREF RequestProfile)): the
+    /// variables its tests run with, and the legs they run in, empty for the
+    /// graph's. Neither changes object code, so neither is in the key.
     EnvEntry[] runtimeEnvironment;
     TestLeg[] testLegs; /// ditto
     /// The SHA-256 of $(LREF Variant.keyText).

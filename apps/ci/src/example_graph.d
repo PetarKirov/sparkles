@@ -576,9 +576,13 @@ ExampleOutcome[] runExamplesOnGraph(string root, string cache, const ExampleJob[
     o.jobs = capacity;
     foreach (name, handler; plan.handlers)
         o.handlers[name] = handler;
-    // M9: an example's run reads its program and the arguments and
-    // variables its action names, so an unchanged one reuses its verdict.
-    o.keyedHandlers = ["example:run", "example:report"];
+    // M9, CIC31: an example's run is keyed on its program and the
+    // arguments, variables and machine its action names, so an unchanged
+    // one reuses its verdict. What the program reads as it runs (the
+    // worktree, the tools on `PATH`, the network, the clock) is not
+    // declared: an example that reads any of it is `run-always`. The
+    // report is a test, never looked up.
+    o.keyedHandlers = ["example:run"];
     o.adjustPlan = (ref Planned p) { plan.contribute(p); };
     auto g = runGraph(root, null, o);
     if (log !is null)

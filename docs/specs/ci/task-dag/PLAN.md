@@ -255,7 +255,7 @@ Progress: delivered on the build graph, beside M7b.
 - **`--sanitize address`:** `-fsanitize=address` in every compile and link
   of the test roots and their dependency libraries, and `ASAN_OPTIONS` in
   every test, as each test request's profile (`RequestProfile`: its flags
-  in its variants' settings, its variables and legs on its root), one leg
+  each variant's `profileFlags`, its variables and legs on its root), one leg
   keeping the `@slow` tests.
 - **`--slow`:** each package's chosen `@slow` tests are one leg,
   `--only-slow -i <names>` (`Tools.testArguments`).
@@ -326,20 +326,35 @@ graph on the executor (`apps/ci/src/one_node.d`, CIC2); the fixes take
 `--dry-run` and replace each file whole. The reference-link fixture
 (`ci.check.referenceLinks.fixture`) fails the check on a duplicate URL,
 writes nothing under `--dry-run`, rewrites only the file holding the
-duplicate by rename, and passes the check after. `ci check vcs-urls` runs as at most eight scan parts and a
-report after them (`one_node.runFileNodes`, CIC2), the parts on a blocking
-pool at once, printing only what did not pass (TDO12), with the messages and
-exit it had: over the repository's 2,145 Markdown files it takes 421 ms
-warm, median of seven, where the single node took 669 ms and a node per file
-765 ms. A part that never ran, or a report that never did, fails the run
-(`one_node.fileNodesResult.noFailureIsMasked`), and a part is told its batch
-by its action, not its text (`one_node.runFileNodes.dispatchByAction`). `ci check reference-links` and `ci fix reference-links`, `ci docs
-fences-audit` and `ci check blob-paths` run the same way: the fix computes
-every rewrite in its parts and writes the changed files as the parts of a
-second graph, and the blob citations are queried per clone. Each prints
-what it printed as one node, byte for byte over the repository, and is
-faster, warm and median of seven: reference links 84 ms (303 ms as one
-node), the fence audit 97 ms (276 ms), blob paths 1,110 ms (1,712 ms). The
+duplicate by rename, and passes the check after. `ci check vcs-urls`, `ci check
+reference-links`, `ci fix reference-links`, `ci docs fences-audit` and `ci
+check blob-paths` each run as at most eight parts and a report after them
+(`one_node.runFileNodes`, CIC2), the parts on a blocking pool at once,
+printing only what did not pass (TDO12): the fix computes every rewrite in
+its parts and writes the changed files as the parts of a second graph, and
+the blob citations are queried per clone. Each moved only because it is
+faster than its single node. Over this repository on pc2 (32 cores), warm,
+median of seven, the single node's binary against the parts', on one tree:
+
+| Command                            | Single node | Parts    |
+| ---------------------------------- | ----------- | -------- |
+| `ci check vcs-urls`                | 674 ms      | 322 ms   |
+| `ci check reference-links`         | 290 ms      | 79 ms    |
+| `ci fix reference-links`           | 291 ms      | 81 ms    |
+| `ci fix reference-links --dry-run` | 290 ms      | 82 ms    |
+| `ci docs fences-audit`             | 281 ms      | 97 ms    |
+| `ci check blob-paths`              | 13,020 ms   | 5,493 ms |
+
+A node per file, measured first, took `vcs-urls` 765 ms against the single
+node's 669 ms, and was not kept. Each prints what its single node printed,
+with its exit status; blob paths, whose single node listed its clones in
+hash order, now lists them sorted. A part that never ran, or a report that
+never did, fails the run (`one_node.fileNodesResult.noFailureIsMasked`), a
+part that throws stops the report
+(`one_node.runFileNodes.aThrowingPartStopsTheReport`), and a part is told
+its batch by its action, not its text
+(`one_node.runFileNodes.dispatchByAction`). `ci stats` stays one node: only
+its outcome changed (degraded, M11). The
 fixtures run each graph beside the single node the pipeline runs
 (`ci.check.referenceLinks.fixture`, `ci.check.blobPaths.fixture`). Open:
 parity fixtures for the other checks and for `ci fix
@@ -464,8 +479,9 @@ leaves unneeded. An edit's run took about as long as the cold one, though
 it ran about half its compiles.
 
 The sanitized tests share the one graph. A request's profile
-(`RequestProfile`, build graph planning) carries the flags, which join its
-variants' settings and so their keys, and its root's test variables and
+(`RequestProfile`, build graph planning) carries the flags, which are its
+variants' `profileFlags`, in their keys and every compile and link (not the
+test runner's probes), and its root's test variables and
 legs, which `Tools.testLegs` only defaults; `ci pipeline` plans each test
 root again under the sanitizer's profile (`graph_driver.TestProfile`), its
 libraries too, beside the plain one. No compile, link or test of the two
@@ -474,7 +490,18 @@ shares an id, a key or a store entry
 `ci pipeline --dry-run --from base versions` plans each package's plain
 legs and its `sanitize` leg, each library three times (the coverage
 attempt, its fallback, the sanitized one). The tools a generator runs are
-planned without a profile, so they run uninstrumented.
+planned without a profile, so they run uninstrumented. On pc2, warm, median of
+seven: `ci pipeline --dry-run` plans its one graph in 17.3 s, where the
+pipeline before planned two, the tests (`ci test --dry-run`, 10.0 s) and
+the sanitized tests (8.2 s), 18.2 s in all; `ci test --dry-run` and `ci test
+--sanitize address --dry-run` plan as before (10.0 s and 8.2 s on both
+binaries). The graph's own warm cost does not move: `ci test
+--build-only`, every action reused, takes 297 ms against 302 ms, and with
+`--sanitize address` 931 ms against 924 ms (fifteen interleaved pairs, within
+their spread). A warm `ci test` runs every test binary again, so its wall
+time is the slowest test's (`wired`, 1.2 to 1.8 minutes from run to run):
+101 s and 109 s in one set of seven interleaved pairs, 110 s and 110 s in
+another, the same tests with the same ids.
 
 ## M13: Repository migration
 
