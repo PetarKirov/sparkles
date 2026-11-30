@@ -1090,6 +1090,17 @@ struct CheckCommand
         RunExpected!void run() => runOneNode("check-adhoc-sdl", TaskKind.scan, () => runCheckAdHocSdl());
     }
 
+    @(Command("workflow-matrices",
+        shortDescription: "Check that the workflows' job matrices are ci/placements.json's",
+        description: "GitHub's platform matrix and each CircleCI job's parallelism are written from "
+        ~ "ci/placements.json by `ci fix workflow-matrices`; this fails naming a workflow that says otherwise.",
+    ))
+    struct WorkflowMatrices
+    {
+        RunExpected!void run() => runOneNode("check-workflow-matrices", TaskKind.scan,
+            () { import workflow_matrices : runCheckWorkflowMatrices; return runCheckWorkflowMatrices(); });
+    }
+
     @(Command("opaque-recipes",
         shortDescription: "Report every recipe entry no input set can hold",
         description: "Commands, flags carrying paths, and paths through variables or outside the "
@@ -1171,6 +1182,18 @@ struct CheckCommand
 @(Command("fix", shortDescription: "Rewrite what a check reports"))
 struct FixCommand
 {
+    @(Command("workflow-matrices",
+        shortDescription: "Write the workflows' job matrices from ci/placements.json",
+    ))
+    struct WorkflowMatrices
+    {
+        @(Option(`dry-run`, description: "Report what would change; write nothing."))
+        bool dryRun;
+
+        RunExpected!void run() => runOneNode("fix-workflow-matrices", TaskKind.rewrite,
+            () { import workflow_matrices : runFixWorkflowMatrices; return runFixWorkflowMatrices(dryRun); });
+    }
+
     @(Command("reference-links",
         shortDescription: "Rewrite duplicate markdown references to one canonical label per URL",
     ))

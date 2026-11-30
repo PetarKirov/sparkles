@@ -431,8 +431,14 @@ Progress: the workflows and hooks run the canonical commands; the
 developer guide leads with `ci pipeline`. The statistics specification
 (`docs/specs/ci/stats/`) names the command's real options, its one-node
 graph, its `--json` shape and its outcomes in the common reporter's terms:
-complete, degraded with `degradations[]`, or failed. Open: generating the
-workflows from the placements.
+complete, degraded with `degradations[]`, or failed. The workflows' matrices
+come from the placements: GitHub's test, sanitizer and extracted jobs take
+theirs from `ci placements list` at run time, and GitHub's `platform` legs
+and each CircleCI job's `parallelism` are written from `ci/placements.json`
+by `ci fix workflow-matrices`, which `ci check workflow-matrices` (a
+pre-commit hook, and `workflow_matrices.repository.noDrift` in `ci test`)
+holds them to; the generated workflows parse to the jobs they replaced. No
+workflow passes `--since`.
 
 ## Progress
 
@@ -448,4 +454,4 @@ workflows from the placements.
 | M10       | Docs commands                     | in progress |
 | M11       | Stats, commits, maintenance       | done        |
 | M12       | `ci pipeline`, beside dub         | in progress |
-| M13       | Consumer migration                | in progress |
+| M13       | Consumer migration                | done        |

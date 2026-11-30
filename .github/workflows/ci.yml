@@ -165,11 +165,23 @@ jobs:
   # per system: flake checks, the configuration-specific test builds, the
   # examples, the GPU read-backs and the windowing demos, and Windows' own
   # suite, which runs without Nix through ci/test-windows.sh.
+  #
+  # Native Windows is the host the `sparkles:wsi` Win32 backend had only ever
+  # been certified on through Wine. There is no Nix on the hosted runner, so
+  # that leg takes its toolchain from setup-dlang and runs the suite through
+  # ci/test-windows.sh instead of the `ci` helper (whose closure needs
+  # tree-sitter via pkg-config). Which packages it covers, and why the rest are
+  # left out, is that script's business; the Nix-only steps below are keyed off
+  # it by `runner.os`.
+  #
+  # The legs are ci/placements.json's `platforms`: edit them there and run
+  # `ci fix workflow-matrices` (`ci check workflow-matrices` fails otherwise).
   platform:
     name: platform (${{ matrix.system }}, ${{ matrix.DC }})
     strategy:
       fail-fast: false
       matrix:
+        # ci placements: platform
         include:
           - runner: ubuntu-latest
             system: x86_64-linux
@@ -187,17 +199,11 @@ jobs:
             system: aarch64-linux
             DC: ldc2
             timeout: 60
-          # Native Windows — the host the `sparkles:wsi` Win32 backend had only
-          # ever been certified on through Wine. There is no Nix on the hosted
-          # runner, so this leg takes its toolchain from setup-dlang and runs
-          # the suite through ci/test-windows.sh instead of the `ci` helper
-          # (whose closure needs tree-sitter via pkg-config). Which packages it
-          # covers, and why the rest are left out, is that script's business;
-          # the Nix-only steps below are keyed off it by `runner.os`.
           - runner: windows-latest
             system: x86_64-windows
             DC: ldc2
             timeout: 40
+        # ci placements: end
     runs-on: ${{ matrix.runner }}
     # Budget the entire job, including a cold toolchain build and cleanup:
     # in run 43782517554 these steps took 28m on x86_64 LDC, 19m on DMD, 8m on
