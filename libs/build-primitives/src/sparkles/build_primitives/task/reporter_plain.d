@@ -57,6 +57,13 @@ struct PlainOptions
     /// The CI provider's conventions (`CiLog.detect(&systemEnvironment)`);
     /// the default has none, and writes no group or mask.
     CiLog ci;
+    /**
+    TDO12: a task that succeeded with no notice writes nothing, neither its
+    lines nor its terminal line, so a graph of many small nodes (a node per
+    file) shows only what failed, was skipped or degraded, and the summary.
+    Off by default: every task's block is written.
+    */
+    bool quietSuccess;
 }
 
 /**
@@ -243,6 +250,8 @@ private:
     // folds away.
     void writeBlock(TaskIndex t)
     {
+        if (quiet(t))
+            return;
         const what = shown(t);
         const grouped = options.ci.groups && what != Shown.none;
         if (grouped)
@@ -262,6 +271,11 @@ private:
         writeTerminal(t);
     }
 
+    // TDO12: whether `t` succeeded quietly, writing nothing.
+    bool quiet(TaskIndex t)
+        => options.quietSuccess && blocks.isDone(t) && kindOf(blocks.outcome(t)) == OutcomeKind.succeeded
+            && !blocks.noticesOf(t).length && blocks.freshness(t).kind != FreshnessNote.Kind.stale;
+
     // Interlaced: the lines a non-`replay` node held until it ended, but a
     // failure's, which the failure replay shows; then its terminal line.
     void writeHeldAndTerminal(TaskIndex t)
@@ -272,7 +286,9 @@ private:
             if (what == Shown.last)
                 writeShown(t, what);
         }
-        writeTerminal(t);
+        // TDO12, interlaced: only the terminal line is withheld.
+        if (!quiet(t))
+            writeTerminal(t);
     }
 
     // `<id>: <outcome>`: a group's title.
@@ -832,4 +848,32 @@ unittest
     auto run = runFake(g, withNotices([1, 2, 3, 4, 5]), ExecutorOptions(capacity: 1));
     const interlaced = transcript(g, run.events, PlainOptions(interlaced: true, timings: false));
     assert(interlaced.startsWith("[a notice] not published: cannot publish the entry\n"), interlaced);
+}
+
+@("build_primitives.task.reporter_plain.quietSuccess")
+@system
+unittest
+{
+    const g = mixedGraph();
+    // Only what did not simply succeed is written, in order; the summary is
+    // the same as a full transcript's.
+    enum expected =
+        "[c stdout] oops\n"
+        ~ "c: failed: exit-status 3\n"
+        ~ "d: blocked: prerequisite-failed c\n"
+        ~ "e: skipped: platform\n"
+        ~ "[f stdout] f1\n"
+        ~ "f: degraded: no-coverage\n"
+        ~ "summary: 6 tasks: 2 succeeded, 1 failed, 1 degraded, 1 skipped, 1 blocked, 0 unneeded, 0 cancelled\n"
+        ~ "failed: c, d\n"
+        ~ "exit: 1\n";
+    foreach (durations; permutations([1, 2, 3, 4, 5]))
+    {
+        auto run = runFake(g, mixedScripts(durations), ExecutorOptions(capacity: 3));
+        const text = transcript(g, run.events, PlainOptions(timings: false, quietSuccess: true));
+        assert(text == expected, text);
+    }
+    // Off, the default, it writes every block (`transcriptIsIdenticalAcrossCompletionOrders`).
+    auto run = runFake(g, mixedScripts([1, 2, 3, 4, 5]), ExecutorOptions(capacity: 3));
+    assert(transcript(g, run.events, PlainOptions(timings: false)).canFind("a: succeeded\n"));
 }
