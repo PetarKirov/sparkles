@@ -324,8 +324,10 @@ graph on the executor (`apps/ci/src/one_node.d`, CIC2); the fixes take
 `--dry-run` and replace each file whole. The reference-link fixture
 (`ci.check.referenceLinks.fixture`) fails the check on a duplicate URL,
 writes nothing under `--dry-run`, rewrites only the file holding the
-duplicate by rename, and passes the check after. Open: §5.6's finer graphs
-(a node per file or per clone), and parity fixtures for the other checks
+duplicate by rename, and passes the check after. `ci check vcs-urls` runs as a scan node per file and a
+report after them (`one_node.runFileNodes`), printing only what did not pass
+(TDO12), with the messages and exit it had. Open: the other finer graphs of
+§5.6 (links and fences per file, blob paths per clone), and parity fixtures for the other checks
 and for `ci fix spec-evidence-backlog`.
 
 ## M11: Statistics, commit checks and maintenance commands

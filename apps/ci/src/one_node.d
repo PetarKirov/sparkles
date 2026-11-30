@@ -61,9 +61,26 @@ string compactTranscript(string transcript, bool passed) @safe pure nothrow @nog
     assert(compactTranscript("check: failed\n", false) == "check: failed\n");
 }
 
-/// A one-node run whose plain transcript goes to `writer`.
+/**
+A graph of a node per item and a report after them all (ci task-DAG §5.6,
+M10): node `<kind>:<name>:<n>`, labelled with its item, runs `part(n)`, and
+`<kind>:<name>` runs `report` once every part has ended, whatever their
+outcomes. Its transcript writes only what did not simply succeed (TDO12).
+The outcome is the first failed part's, else the report's.
+*/
+RunExpected!void runFileNodes(string name, TaskKind kind, const string[] items,
+    RunExpected!void delegate(size_t) part, RunExpected!void delegate() report)
+{
+    import std.stdio : stdout;
+
+    auto writer = stdout.lockingTextWriter;
+    return runOneNodeInto(name, kind, report, writer, items, part);
+}
+
+/// A one-node run whose plain transcript goes to `writer`; with `items`, a
+/// node per item before it ($(LREF runFileNodes)).
 private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpected!void delegate() body,
-    ref W writer)
+    ref W writer, const string[] items = null, RunExpected!void delegate(size_t) part = null)
 {
     import std.conv : text;
     import sparkles.build_primitives.task.action : InProcessAction, TaskAction;
@@ -85,6 +102,16 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
     builder.add(TaskNode(id: id, kind: kind, label: name, order: PresentationKey(0, name, 0, 0),
         resources: ResourceClaim(jobsWeight: 1), action: TaskAction(InProcessAction("one-node", [name])),
         failurePolicy: FailurePolicy.authoritative, outputPolicy: OutputPolicy.replay));
+    foreach (n, item; items)
+    {
+        import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, TaskEdge;
+
+        const partId = taskId(text(kind), name, text(n + 1)).value;
+        builder.add(TaskNode(id: partId, kind: kind, label: item, order: PresentationKey(0, name, 0, cast(uint) (n + 1)),
+            resources: ResourceClaim(jobsWeight: 1), action: TaskAction(InProcessAction("one-node", [text(n)])),
+            failurePolicy: FailurePolicy.authoritative, outputPolicy: OutputPolicy.replay));
+        builder.add(TaskEdge(partId, id, EdgeCondition.onCompletion, EdgeReason.reduction));
+    }
     auto built = builder.build();
     if (built.hasError)
         return failRun("cannot plan " ~ name, 2);
@@ -94,13 +121,16 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
     {
         RunExpected!void delegate() body;
         RunExpected!void result;
+        RunExpected!void delegate(size_t) part;
+        RunExpected!void failedPart; // the first part that failed
+        bool anyFailed;
     }
-    auto job = new Job(body, ranOk());
+    auto job = new Job(body, ranOk(), part, ranOk());
 
     Sched s;
     if (Sched.create(s, SchedOptions(), LoopConfig()).hasError)
         return failRun("cannot start the executor", 2);
-    auto driver = ProcessDriver(ProcessDriverOptions.init, 1);
+    auto driver = ProcessDriver(ProcessDriverOptions.init, 1 + items.length);
     // The body runs on this thread, the scheduler's: its module state is
     // thread-local, and a pool's worker would see it empty. A one-node graph
     // has nothing else to schedule while it blocks.
@@ -108,17 +138,28 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
         running = ctx.exec;
         scope (exit)
             running = null;
+        import std.conv : to;
+
+        const isPart = job.part !is null && a.arguments.length && a.arguments[0] != name;
+        RunExpected!void result;
         try
-            job.result = job.body();
+            result = isPart ? job.part(a.arguments[0].to!size_t) : job.body();
         catch (Exception e)
-            job.result = failRun(e.msg);
+            result = failRun(e.msg);
+        if (isPart && result.hasError && !result.error.skipped && !job.anyFailed)
+        {
+            job.anyFailed = true;
+            job.failedPart = result;
+        }
+        if (!isPart)
+            job.result = result;
         // A skip is a degraded environment, which this host cannot run.
-        return !job.result.hasError ? TaskOutcome(Succeeded())
-            : job.result.error.skipped ? TaskOutcome(Skipped(SkipReason.platform))
-            : TaskOutcome(Failed(FailureReason.exitStatus, job.result.error.exitCode));
+        return !result.hasError ? TaskOutcome(Succeeded())
+            : result.error.skipped ? TaskOutcome(Skipped(SkipReason.platform))
+            : TaskOutcome(Failed(FailureReason.exitStatus, result.error.exitCode));
     });
     auto reporter = PlainReporter!(W)(&writer, &graph,
-        PlainOptions(timings: true, ci: CiLog.detect(&systemEnvironment)));
+        PlainOptions(timings: true, ci: CiLog.detect(&systemEnvironment), quietSuccess: items.length > 0));
     auto sink = new EventChannel;
     MonotonicClock clock;
     auto ran = s.run(() {
@@ -130,7 +171,29 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
     });
     if (ran.hasError)
         return failRun("the executor failed: " ~ text(ran.error), 2);
-    return job.result;
+    return job.anyFailed ? job.failedPart : job.result;
+}
+
+/// A node per item, then the report: each part runs once, the report
+/// after them all, and a failed part's outcome is the run's.
+@("one_node.runFileNodes.partsThenReport")
+@system unittest
+{
+    import std.array : appender;
+    import std.algorithm.searching : canFind;
+    import std.conv : text;
+
+    string[] ran;
+    auto transcript = appender!string;
+    const ok = runOneNodeInto("parts", TaskKind.scan, () { ran ~= "report"; return ranOk(); }, transcript,
+        ["a.md", "b.md"], (size_t n) { ran ~= ["a", "b"][n]; return ranOk(); });
+    assert(!ok.hasError && ran.length == 3 && ran[$ - 1] == "report", text(ran));
+    assert(!transcript[].canFind("a.md: succeeded"), "a passing part writes nothing (TDO12)");
+    ran = null;
+    auto again = appender!string;
+    const failed = runOneNodeInto("parts", TaskKind.scan, () { ran ~= "report"; return ranOk(); }, again,
+        ["a.md", "b.md"], (size_t n) => n == 1 ? failRun("b failed") : ranOk());
+    assert(failed.hasError && failed.error.message == "b failed" && ran == ["report"], text(ran));
 }
 
 version (unittest)
