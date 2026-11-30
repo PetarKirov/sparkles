@@ -311,7 +311,13 @@
       # and paths are the recipes' own, never a list kept here; pkg-config
       # (`android-pkg-config`, one directory per ABI) resolves the C libraries
       # the recipes name, and SPARKLES_ANDROID_MIN_SDK the API level
-      # `sparkles:android` links for. Only evaluated where Android builds.
+      # `sparkles:android` links for. Its compiler maps the source root to
+      # `.` (`--ffile-prefix-map`) as the build graph does, so the absolute
+      # paths that reach the code (`__traits(getLocation)`, which `prettyprint`'s
+      # type-name links read) are relative in both, and the library exports
+      # what the graph's build of it does (build-graph E5); dub already passes
+      # the sources relative to the package. Only evaluated where Android
+      # builds.
       legacyPackages.buildSparklesAndroidLib =
         {
           pname,
@@ -359,12 +365,22 @@
           + lib.optionalString (needsUiVulkanShaders srcDirs) (
             placeUiVulkanShaders "$NIX_BUILD_TOP/${src.name}"
           );
+          # The compiler, mapping the source root to `.` as the build graph does.
+          # It maps paths only: a nested dub (a pre-generate step's, which may
+          # inherit it through `$DC`) keeps its own build type, where `DFLAGS`
+          # would turn it into dub's `$DFLAGS` type.
           buildPhase = ''
             runHook preBuild
+            mkdir -p "$NIX_BUILD_TOP/ldc-mapped"
+            cat > "$NIX_BUILD_TOP/ldc-mapped/ldc2" <<EOF
+            #!${pkgs.runtimeShell}
+            exec ${lib.getExe' ldcAndroid "ldc2"} "--ffile-prefix-map=$NIX_BUILD_TOP/${src.name}=." "\$@"
+            EOF
+            chmod +x "$NIX_BUILD_TOP/ldc-mapped/ldc2"
             ${lib.concatMapStrings (t: ''
               PKG_CONFIG_LIBDIR=${pkgConfig}/${t.abi} PKG_CONFIG_PATH= \
               SPARKLES_ANDROID_MIN_SDK=${ndk.minSdk} \
-                dub build --skip-registry=all --compiler=ldc2 --arch=${t.triple} \
+                dub build --skip-registry=all --compiler="$NIX_BUILD_TOP/ldc-mapped/ldc2" --arch=${t.triple} \
                   --config=${dubConfig} --build=${dubBuildType}
               install -Dm644 build/lib${libName}.so "$NIX_BUILD_TOP/android-libs/${t.abi}/lib${libName}.so"
               ${lib.optionalString emptyBuildInfo ''
