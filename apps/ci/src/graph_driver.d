@@ -1383,6 +1383,10 @@ struct RunOptions
     string testBuildType; /// ditto
     /// The client's own in-process actions, by name.
     InProcessHandler[string] handlers;
+    /// Those of `handlers` whose cache contract the client states: each
+    /// reads its arguments and the inputs they name, nothing else, so its
+    /// actions are keyed (BGT1, `RunLayout.keyedHandlers`).
+    string[] keyedHandlers;
     /// BGS8's explain: every action looked up, nothing executed or written;
     /// `GraphRun.stats.explained` holds the verdicts.
     bool explain;
@@ -2162,6 +2166,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     layout.explain = o.explain;
     layout.checkTasks = o.checkTasks.dup;
     layout.replaceTasks = o.replaceTasks.dup;
+    layout.keyedHandlers = o.keyedHandlers.dup;
     layout.hashSample = o.hashSample;
     // BGS12: the whole-run record, for a run whose actions are the kept
     // plan's as selected, and nothing else changes them.

@@ -576,6 +576,9 @@ ExampleOutcome[] runExamplesOnGraph(string root, string cache, const ExampleJob[
     o.jobs = capacity;
     foreach (name, handler; plan.handlers)
         o.handlers[name] = handler;
+    // M9: an example's run reads its program and the arguments and
+    // variables its action names, so an unchanged one reuses its verdict.
+    o.keyedHandlers = ["example:run", "example:report"];
     o.adjustPlan = (ref Planned p) { plan.contribute(p); };
     auto g = runGraph(root, null, o);
     if (log !is null)
