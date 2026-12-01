@@ -1,92 +1,13 @@
-OUT OF SCOPE (inline formatting) skip css-grid/abspos/grid-container-min-max-height-abspos-descendant-001#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/abspos/grid-container-min-max-height-abspos-descendant-001#3: text beside elements in a flex/block container
-SKIP css-grid/abspos/grid-positioned-items-gaps-002#2: value: Unexpected '%' when converting from type string to type double
-SKIP css-grid/abspos/grid-positioned-items-gaps-002-rtl#2: value: Unexpected '%' when converting from type string to type double
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline#1:  [0] got [0, 0, 600, 80] want [0, 0, 600, 100] [1] got [0, 40, 200, 40] want [0, 40, 200, 60] [2] got [0, 40, 200, 40] want [0, 56, 0, 56] [3] got [200, 80, 400, 80] want [200, 80, 400, 100] [4] got [200, 80, 400, 80] want [200, 96, 200, 96] [5] got [400, 40, 600, 40] want [400, 40, 600, 60] [6] got [400, 40, 600, 40] want [400, 56, 400, 56]
 DISPUTED css-grid/alignment/grid-align-baseline-001: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-002: disputed without an approved override
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-003: element br
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-004: element br
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-001#10:  [1] got [13, 88, 83, 108] want [13, 73, 83, 93] [2] got [13, 88, 33, 108] want [13, 73, 33, 93]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-001#11:  [1] got [13, 28, 83, 48] want [13, 38, 83, 58] [2] got [13, 28, 33, 48] want [13, 38, 33, 58]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-001#12:  [1] got [13, 88, 83, 108] want [13, 48, 83, 68] [2] got [13, 88, 33, 108] want [13, 48, 33, 68]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-001#14:  [1] got [13, 73, 91, 93] want [13, 53, 91, 73] [2] got [13, 73, 33, 93] want [13, 53, 33, 73]
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-flex-001#15: flex-direction column-reverse
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-flex-001#16: flex-direction column-reverse
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-001#17:  [0] got [0, 0, 226, 91] want [0, 0, 226, 121] [1] got [13, 28, 83, 48] want [13, 18, 83, 38] [2] got [13, 28, 33, 48] want [13, 18, 33, 38] [3] got [83, 13, 163, 78] want [83, 13, 163, 108] [4] got [98, 28, 118, 63] want [98, 63, 118, 93] [5] got [98, 28, 118, 48] want [98, 63, 118, 83] [6] got [118, 28, 148, 63] want [118, 63, 148, 93] [7] got [118, 28, 148, 58] want [118, 63, 148, 93] [8] got [148, 28, 158, 63] want [98, 28, 108, 63] [9] got [148, 28, 158, 38] want [98, 28, 108, 38] [10] got [158, 28, 193, 63] want [108, 28, 143, 63] [11] got [158, 28, 193, 63] want [108, 28, 143, 63]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-001#18:  [0] got [0, 0, 226, 91] want [0, 0, 226, 121] [1] got [13, 58, 83, 78] want [13, 73, 83, 93] [2] got [13, 58, 33, 78] want [13, 73, 33, 93] [3] got [83, 13, 163, 78] want [83, 13, 163, 108] [4] got [98, 28, 118, 63] want [98, 63, 118, 93] [5] got [98, 28, 118, 48] want [98, 63, 118, 83] [6] got [118, 28, 148, 63] want [118, 63, 148, 93] [7] got [118, 28, 148, 58] want [118, 63, 148, 93] [8] got [148, 28, 158, 63] want [98, 28, 108, 63] [9] got [148, 28, 158, 38] want [98, 28, 108, 38] [10] got [158, 28, 193, 63] want [108, 28, 143, 63] [11] got [158, 28, 193, 63] want [108, 28, 143, 63]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-001#19:  [0] got [0, 0, 226, 91] want [0, 0, 226, 121] [1] got [13, 28, 83, 48] want [13, 43, 83, 63] [2] got [13, 28, 33, 48] want [13, 43, 33, 63] [3] got [83, 13, 163, 78] want [83, 13, 163, 108] [4] got [128, 28, 148, 63] want [128, 63, 148, 93] [5] got [128, 28, 148, 48] want [128, 63, 148, 83] [6] got [98, 28, 128, 63] want [98, 63, 128, 93] [7] got [98, 28, 128, 58] want [98, 63, 128, 93] [8] got [88, 28, 98, 63] want [138, 28, 148, 63] [9] got [88, 28, 98, 38] want [138, 28, 148, 38] [10] got [53, 28, 88, 63] want [103, 28, 138, 63] [11] got [53, 28, 88, 63] want [103, 28, 138, 63]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-001#2:  [1] got [13, 53, 88, 73] want [13, 38, 88, 58] [2] got [13, 53, 33, 73] want [13, 38, 33, 58]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-001#20:  [0] got [0, 0, 226, 91] want [0, 0, 226, 121] [1] got [13, 58, 83, 78] want [13, 63, 83, 83] [2] got [13, 58, 33, 78] want [13, 63, 33, 83] [3] got [83, 13, 163, 78] want [83, 13, 163, 108] [4] got [128, 28, 148, 63] want [128, 63, 148, 93] [5] got [128, 28, 148, 48] want [128, 63, 148, 83] [6] got [98, 28, 128, 63] want [98, 63, 128, 93] [7] got [98, 28, 128, 58] want [98, 63, 128, 93] [8] got [88, 28, 98, 63] want [138, 28, 148, 63] [9] got [88, 28, 98, 38] want [138, 28, 148, 38] [10] got [53, 28, 88, 63] want [103, 28, 138, 63] [11] got [53, 28, 88, 63] want [103, 28, 138, 63]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-001#21:  [1] got [13, 28, 91, 48] want [13, 18, 91, 38] [2] got [13, 28, 33, 48] want [13, 18, 33, 38] [4] got [106, 28, 198, 48] want [154, 28, 198, 48] [5] got [106, 28, 126, 48] want [154, 28, 174, 48] [6] got [106, 48, 198, 78] want [154, 48, 198, 78] [7] got [106, 48, 136, 78] want [154, 48, 184, 78] [8] got [106, 78, 198, 88] want [106, 28, 154, 38] [9] got [106, 78, 116, 88] want [106, 28, 116, 38] [10] got [106, 88, 198, 123] want [106, 38, 154, 73] [11] got [106, 88, 141, 123] want [106, 38, 141, 73]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-001#22:  [1] got [13, 73, 91, 93] want [13, 58, 91, 78] [2] got [13, 73, 33, 93] want [13, 58, 33, 78] [4] got [106, 28, 198, 48] want [154, 28, 198, 48] [5] got [106, 28, 126, 48] want [154, 28, 174, 48] [6] got [106, 48, 198, 78] want [154, 48, 198, 78] [7] got [106, 48, 136, 78] want [154, 48, 184, 78] [8] got [106, 78, 198, 88] want [106, 28, 154, 38] [9] got [106, 78, 116, 88] want [106, 28, 116, 38] [10] got [106, 88, 198, 123] want [106, 38, 154, 73] [11] got [106, 88, 141, 123] want [106, 38, 141, 73]
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-flex-001#23: flex-direction column-reverse
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-flex-001#24: flex-direction column-reverse
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-001#3:  [1] got [13, 18, 88, 38] want [13, 38, 88, 58] [2] got [13, 18, 33, 38] want [13, 38, 33, 58]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-001#4:  [1] got [13, 53, 88, 73] want [13, 18, 88, 38] [2] got [13, 53, 33, 73] want [13, 18, 33, 38]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-001#6:  [1] got [13, 63, 93, 83] want [13, 48, 93, 68] [2] got [13, 63, 33, 83] want [13, 48, 33, 68]
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-flex-001#7: flex-direction column-reverse
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-flex-001#8: flex-direction column-reverse
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-002#10:  [1] got [51, 13, 71, 83] want [36, 13, 56, 83] [2] got [51, 13, 71, 33] want [36, 13, 56, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-002#11:  [1] got [73, 13, 93, 83] want [68, 13, 88, 83] [2] got [73, 13, 93, 33] want [68, 13, 88, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-002#12:  [1] got [51, 13, 71, 83] want [48, 13, 68, 83] [2] got [51, 13, 71, 33] want [48, 13, 68, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-002#14:  [1] got [43, 13, 63, 91] want [40, 13, 60, 91] [2] got [43, 13, 63, 33] want [40, 13, 60, 33]
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-flex-002#15: flex-direction column-reverse
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-flex-002#16: flex-direction column-reverse
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-002#17:  [0] got [0, 0, 91, 226] want [0, 0, 121, 226] [1] got [43, 13, 63, 83] want [78, 13, 98, 83] [2] got [43, 13, 63, 33] want [78, 13, 98, 33] [3] got [13, 83, 78, 163] want [13, 83, 108, 163] [4] got [28, 98, 63, 118] want [28, 98, 58, 118] [5] got [43, 98, 63, 118] want [38, 98, 58, 118] [6] got [28, 118, 63, 148] want [28, 118, 58, 148] [7] got [33, 118, 63, 148] want [28, 118, 58, 148] [8] got [28, 148, 63, 158] want [58, 98, 93, 108] [9] got [53, 148, 63, 158] want [83, 98, 93, 108] [10] got [28, 158, 63, 193] want [58, 108, 93, 143] [11] got [28, 158, 63, 193] want [58, 108, 93, 143]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-002#18:  [0] got [0, 0, 91, 226] want [0, 0, 121, 226] [1] got [36, 13, 56, 83] want [33, 13, 53, 83] [2] got [36, 13, 56, 33] want [33, 13, 53, 33] [3] got [13, 83, 78, 163] want [13, 83, 108, 163] [4] got [28, 98, 63, 118] want [28, 98, 58, 118] [5] got [43, 98, 63, 118] want [38, 98, 58, 118] [6] got [28, 118, 63, 148] want [28, 118, 58, 148] [7] got [33, 118, 63, 148] want [28, 118, 58, 148] [8] got [28, 148, 63, 158] want [58, 98, 93, 108] [9] got [53, 148, 63, 158] want [83, 98, 93, 108] [10] got [28, 158, 63, 193] want [58, 108, 93, 143] [11] got [28, 158, 63, 193] want [58, 108, 93, 143]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-002#19:  [0] got [0, 0, 91, 226] want [0, 0, 121, 226] [1] got [43, 13, 63, 83] want [66, 13, 86, 83] [2] got [43, 13, 63, 33] want [66, 13, 86, 33] [3] got [13, 83, 78, 163] want [13, 83, 108, 163] [4] got [28, 128, 63, 148] want [28, 128, 58, 148] [5] got [43, 128, 63, 148] want [38, 128, 58, 148] [6] got [28, 98, 63, 128] want [28, 98, 58, 128] [7] got [33, 98, 63, 128] want [28, 98, 58, 128] [8] got [28, 88, 63, 98] want [58, 138, 93, 148] [9] got [53, 88, 63, 98] want [83, 138, 93, 148] [10] got [28, 53, 63, 88] want [58, 103, 93, 138] [11] got [28, 53, 63, 88] want [58, 103, 93, 138]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-002#20:  [0] got [0, 0, 91, 226] want [0, 0, 121, 226] [1] got [36, 13, 56, 83] want [38, 13, 58, 83] [2] got [36, 13, 56, 33] want [38, 13, 58, 33] [3] got [13, 83, 78, 163] want [13, 83, 108, 163] [4] got [28, 128, 63, 148] want [28, 128, 58, 148] [5] got [43, 128, 63, 148] want [38, 128, 58, 148] [6] got [28, 98, 63, 128] want [28, 98, 58, 128] [7] got [33, 98, 63, 128] want [28, 98, 58, 128] [8] got [28, 88, 63, 98] want [58, 138, 93, 148] [9] got [53, 88, 63, 98] want [83, 138, 93, 148] [10] got [28, 53, 63, 88] want [58, 103, 93, 138] [11] got [28, 53, 63, 88] want [58, 103, 93, 138]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-002#21:  [1] got [58, 13, 78, 91] want [63, 13, 83, 91] [2] got [58, 13, 78, 33] want [63, 13, 83, 33] [4] got [58, 106, 78, 198] want [58, 154, 78, 198] [5] got [58, 106, 78, 126] want [58, 154, 78, 174] [6] got [28, 106, 58, 198] want [28, 154, 58, 198] [7] got [28, 106, 58, 136] want [28, 154, 58, 184] [8] got [18, 106, 28, 198] want [68, 106, 78, 154] [9] got [18, 106, 28, 116] want [68, 106, 78, 116] [10] got [-17, 106, 18, 198] want [33, 106, 68, 154] [11] got [-17, 106, 18, 141] want [33, 106, 68, 141]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-002#22:  [1] got [43, 13, 63, 91] want [33, 13, 53, 91] [2] got [43, 13, 63, 33] want [33, 13, 53, 33] [4] got [58, 106, 78, 198] want [58, 154, 78, 198] [5] got [58, 106, 78, 126] want [58, 154, 78, 174] [6] got [28, 106, 58, 198] want [28, 154, 58, 198] [7] got [28, 106, 58, 136] want [28, 154, 58, 184] [8] got [18, 106, 28, 198] want [68, 106, 78, 154] [9] got [18, 106, 28, 116] want [68, 106, 78, 116] [10] got [-17, 106, 18, 198] want [33, 106, 68, 154] [11] got [-17, 106, 18, 141] want [33, 106, 68, 141]
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-flex-002#23: flex-direction column-reverse
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-flex-002#24: flex-direction column-reverse
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-002#3:  [1] got [43, 13, 63, 88] want [33, 13, 53, 88] [2] got [43, 13, 63, 33] want [33, 13, 53, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-002#4:  [1] got [33, 13, 53, 88] want [43, 13, 63, 88] [2] got [33, 13, 53, 33] want [43, 13, 63, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-002#6:  [1] got [38, 13, 58, 93] want [33, 13, 53, 93] [2] got [38, 13, 58, 33] want [33, 13, 53, 33]
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-flex-002#7: flex-direction column-reverse
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-flex-002#8: flex-direction column-reverse
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-003#1:  [1] got [13, 18, 38, 38] want [13, 48, 38, 68] [2] got [13, 18, 33, 38] want [13, 48, 33, 68]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-003#2:  [1] got [13, 18, 38, 38] want [13, 48, 38, 68] [2] got [13, 18, 33, 38] want [13, 48, 33, 68]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-003#3:  [0] got [0, 0, 226, 116] want [0, 0, 226, 176] [1] got [13, 18, 38, 38] want [13, 58, 38, 78] [2] got [13, 18, 33, 38] want [13, 58, 33, 78] [3] got [38, 13, 208, 103] want [38, 13, 208, 163] [4] got [53, 28, 63, 88] want [53, 98, 63, 148] [5] got [53, 28, 63, 38] want [53, 98, 63, 108] [6] got [73, 48, 103, 78] want [73, 108, 103, 138] [7] got [73, 48, 103, 78] want [73, 108, 103, 138] [8] got [113, 28, 163, 88] want [113, 98, 163, 148] [9] got [113, 28, 163, 78] want [113, 98, 163, 148] [10] got [173, 28, 233, 88] want [53, 28, 113, 88] [11] got [173, 28, 233, 88] want [53, 28, 113, 88] [12] got [243, 38, 283, 78] want [123, 38, 163, 78] [13] got [243, 38, 283, 78] want [123, 38, 163, 78] [14] got [293, 28, 313, 88] want [173, 28, 193, 88] [15] got [293, 28, 313, 48] want [173, 28, 193, 48]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-003#4:  [0] got [0, 0, 226, 116] want [0, 0, 226, 176] [1] got [13, 18, 38, 38] want [13, 58, 38, 78] [2] got [13, 18, 33, 38] want [13, 58, 33, 78] [3] got [38, 13, 208, 103] want [38, 13, 208, 163] [4] got [53, 28, 63, 88] want [53, 98, 63, 148] [5] got [53, 28, 63, 38] want [53, 98, 63, 108] [6] got [73, 38, 103, 68] want [73, 108, 103, 138] [7] got [73, 38, 103, 68] want [73, 108, 103, 138] [8] got [113, 28, 163, 88] want [113, 98, 163, 148] [9] got [113, 28, 163, 78] want [113, 98, 163, 148] [10] got [173, 28, 233, 88] want [53, 28, 113, 88] [11] got [173, 28, 233, 88] want [53, 28, 113, 88] [12] got [243, 38, 283, 78] want [123, 38, 163, 78] [13] got [243, 38, 283, 78] want [123, 38, 163, 78] [14] got [293, 28, 313, 88] want [173, 28, 193, 88] [15] got [293, 28, 313, 48] want [173, 28, 193, 48]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-003#5:  [1] got [13, 143, 38, 163] want [13, 118, 38, 138] [2] got [13, 143, 33, 163] want [13, 118, 33, 138]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-003#6:  [1] got [13, 143, 38, 163] want [13, 118, 38, 138] [2] got [13, 143, 33, 163] want [13, 118, 33, 138]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-003#7:  [0] got [0, 0, 226, 116] want [0, 0, 226, 176] [1] got [13, 83, 38, 103] want [13, 118, 38, 138] [2] got [13, 83, 33, 103] want [13, 118, 33, 138] [3] got [38, 13, 208, 103] want [38, 13, 208, 163] [4] got [53, 28, 63, 88] want [53, 98, 63, 148] [5] got [53, 28, 63, 38] want [53, 98, 63, 108] [6] got [73, 48, 103, 78] want [73, 108, 103, 138] [7] got [73, 48, 103, 78] want [73, 108, 103, 138] [8] got [113, 28, 163, 88] want [113, 98, 163, 148] [9] got [113, 28, 163, 78] want [113, 98, 163, 148] [10] got [173, 28, 233, 88] want [53, 28, 113, 88] [11] got [173, 28, 233, 88] want [53, 28, 113, 88] [12] got [243, 38, 283, 78] want [123, 38, 163, 78] [13] got [243, 38, 283, 78] want [123, 38, 163, 78] [14] got [293, 28, 313, 88] want [173, 28, 193, 88] [15] got [293, 28, 313, 48] want [173, 28, 193, 48]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-003#8:  [0] got [0, 0, 226, 116] want [0, 0, 226, 176] [1] got [13, 83, 38, 103] want [13, 118, 38, 138] [2] got [13, 83, 33, 103] want [13, 118, 33, 138] [3] got [38, 13, 208, 103] want [38, 13, 208, 163] [4] got [53, 28, 63, 88] want [53, 98, 63, 148] [5] got [53, 28, 63, 38] want [53, 98, 63, 108] [6] got [73, 38, 103, 68] want [73, 108, 103, 138] [7] got [73, 38, 103, 68] want [73, 108, 103, 138] [8] got [113, 28, 163, 88] want [113, 98, 163, 148] [9] got [113, 28, 163, 78] want [113, 98, 163, 148] [10] got [173, 28, 233, 88] want [53, 28, 113, 88] [11] got [173, 28, 233, 88] want [53, 28, 113, 88] [12] got [243, 38, 283, 78] want [123, 38, 163, 78] [13] got [243, 38, 283, 78] want [123, 38, 163, 78] [14] got [293, 28, 313, 88] want [173, 28, 193, 88] [15] got [293, 28, 313, 48] want [173, 28, 193, 48]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-004#1:  [1] got [133, 13, 153, 38] want [113, 13, 133, 38] [2] got [133, 13, 153, 33] want [113, 13, 133, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-004#2:  [1] got [133, 13, 153, 38] want [113, 13, 133, 38] [2] got [133, 13, 153, 33] want [113, 13, 133, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-004#3:  [0] got [0, 0, 116, 226] want [0, 0, 176, 226] [1] got [73, 13, 93, 38] want [108, 13, 128, 38] [2] got [73, 13, 93, 33] want [108, 13, 128, 33] [3] got [13, 38, 103, 208] want [13, 38, 163, 208] [4] got [28, 53, 88, 63] want [28, 53, 78, 63] [5] got [78, 53, 88, 63] want [68, 53, 78, 63] [6] got [43, 73, 73, 103] want [38, 73, 68, 103] [7] got [43, 73, 73, 103] want [38, 73, 68, 103] [8] got [28, 113, 88, 163] want [28, 113, 78, 163] [9] got [38, 113, 88, 163] want [28, 113, 78, 163] [10] got [28, 173, 88, 233] want [88, 53, 148, 113] [11] got [28, 173, 88, 233] want [88, 53, 148, 113] [12] got [38, 243, 78, 283] want [98, 123, 138, 163] [13] got [38, 243, 78, 283] want [98, 123, 138, 163] [14] got [28, 293, 88, 313] want [88, 173, 148, 193] [15] got [68, 293, 88, 313] want [128, 173, 148, 193]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-004#4:  [0] got [0, 0, 116, 226] want [0, 0, 176, 226] [1] got [73, 13, 93, 38] want [108, 13, 128, 38] [2] got [73, 13, 93, 33] want [108, 13, 128, 33] [3] got [13, 38, 103, 208] want [13, 38, 163, 208] [4] got [28, 53, 88, 63] want [28, 53, 78, 63] [5] got [78, 53, 88, 63] want [68, 53, 78, 63] [6] got [48, 73, 78, 103] want [38, 73, 68, 103] [7] got [48, 73, 78, 103] want [38, 73, 68, 103] [8] got [28, 113, 88, 163] want [28, 113, 78, 163] [9] got [38, 113, 88, 163] want [28, 113, 78, 163] [10] got [28, 173, 88, 233] want [88, 53, 148, 113] [11] got [28, 173, 88, 233] want [88, 53, 148, 113] [12] got [38, 243, 78, 283] want [98, 123, 138, 163] [13] got [38, 243, 78, 283] want [98, 123, 138, 163] [14] got [28, 293, 88, 313] want [88, 173, 148, 193] [15] got [68, 293, 88, 313] want [128, 173, 148, 193]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-004#5:  [1] got [78, 13, 98, 38] want [48, 13, 68, 38] [2] got [78, 13, 98, 33] want [48, 13, 68, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-004#6:  [1] got [78, 13, 98, 38] want [48, 13, 68, 38] [2] got [78, 13, 98, 33] want [48, 13, 68, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-004#7:  [0] got [0, 0, 116, 226] want [0, 0, 176, 226] [1] got [48, 13, 68, 38] want [43, 13, 63, 38] [2] got [48, 13, 68, 33] want [43, 13, 63, 33] [3] got [13, 38, 103, 208] want [13, 38, 163, 208] [4] got [28, 53, 88, 63] want [28, 53, 78, 63] [5] got [78, 53, 88, 63] want [68, 53, 78, 63] [6] got [43, 73, 73, 103] want [38, 73, 68, 103] [7] got [43, 73, 73, 103] want [38, 73, 68, 103] [8] got [28, 113, 88, 163] want [28, 113, 78, 163] [9] got [38, 113, 88, 163] want [28, 113, 78, 163] [10] got [28, 173, 88, 233] want [88, 53, 148, 113] [11] got [28, 173, 88, 233] want [88, 53, 148, 113] [12] got [38, 243, 78, 283] want [98, 123, 138, 163] [13] got [38, 243, 78, 283] want [98, 123, 138, 163] [14] got [28, 293, 88, 313] want [88, 173, 148, 193] [15] got [68, 293, 88, 313] want [128, 173, 148, 193]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-flex-004#8:  [0] got [0, 0, 116, 226] want [0, 0, 176, 226] [1] got [48, 13, 68, 38] want [43, 13, 63, 38] [2] got [48, 13, 68, 33] want [43, 13, 63, 33] [3] got [13, 38, 103, 208] want [13, 38, 163, 208] [4] got [28, 53, 88, 63] want [28, 53, 78, 63] [5] got [78, 53, 88, 63] want [68, 53, 78, 63] [6] got [48, 73, 78, 103] want [38, 73, 68, 103] [7] got [48, 73, 78, 103] want [38, 73, 68, 103] [8] got [28, 113, 88, 163] want [28, 113, 78, 163] [9] got [38, 113, 88, 163] want [28, 113, 78, 163] [10] got [28, 173, 88, 233] want [88, 53, 148, 113] [11] got [28, 173, 88, 233] want [88, 53, 148, 113] [12] got [38, 243, 78, 283] want [98, 123, 138, 163] [13] got [38, 243, 78, 283] want [98, 123, 138, 163] [14] got [28, 293, 88, 313] want [88, 173, 148, 193] [15] got [68, 293, 88, 313] want [128, 173, 148, 193]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-grid-001#2:  [1] got [13, 133, 73, 153] want [13, 103, 73, 123] [2] got [13, 133, 33, 153] want [13, 103, 33, 123]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-grid-001#3:  [1] got [13, 28, 73, 48] want [13, 58, 73, 78] [2] got [13, 28, 33, 48] want [13, 58, 33, 78]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-grid-001#4:  [1] got [13, 133, 73, 153] want [13, 118, 73, 138] [2] got [13, 133, 33, 153] want [13, 118, 33, 138]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-grid-001#6:  [1] got [13, 133, 73, 153] want [13, 93, 73, 113] [2] got [13, 133, 33, 153] want [13, 93, 33, 113]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-grid-002#2:  [1] got [73, 13, 93, 73] want [51, 13, 71, 73] [2] got [73, 13, 93, 33] want [51, 13, 71, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-grid-002#3:  [1] got [118, 13, 138, 73] want [93, 13, 113, 73] [2] got [118, 13, 138, 33] want [93, 13, 113, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-grid-002#4:  [1] got [73, 13, 93, 73] want [36, 13, 56, 73] [2] got [73, 13, 93, 33] want [36, 13, 56, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-grid-002#6:  [1] got [73, 13, 93, 73] want [56, 13, 76, 73] [2] got [73, 13, 93, 33] want [56, 13, 76, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-grid-003#2:  [1] got [73, 13, 93, 73] want [96, 13, 116, 73] [2] got [73, 13, 93, 33] want [96, 13, 116, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-grid-003#3:  [1] got [28, 13, 48, 73] want [53, 13, 73, 73] [2] got [28, 13, 48, 33] want [53, 13, 73, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-grid-003#4:  [1] got [73, 13, 93, 73] want [111, 13, 131, 73] [2] got [73, 13, 93, 33] want [111, 13, 131, 33]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-align-baseline-grid-003#6:  [1] got [73, 13, 93, 73] want [91, 13, 111, 73] [2] got [73, 13, 93, 33] want [91, 13, 111, 33]
-OUT OF SCOPE (line-clamp) skip css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#1: layout property beyond the subset: -webkit-line-clamp
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#10: disputed without an approved override
-OUT OF SCOPE (line-clamp) skip css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#11: layout property beyond the subset: -webkit-line-clamp
-OUT OF SCOPE (line-clamp) skip css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#12: layout property beyond the subset: -webkit-line-clamp
+OUT OF SCOPE (block-in-inline+inline-box) skip css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#11: non-atomic inline box (display inline)
+OUT OF SCOPE (block-in-inline+inline-box) skip css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#12: non-atomic inline box (display inline)
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#13: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#2: disputed without an approved override
-OUT OF SCOPE (line-clamp) skip css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#3: layout property beyond the subset: -webkit-line-clamp
-OUT OF SCOPE (line-clamp) skip css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#4: layout property beyond the subset: -webkit-line-clamp
-OUT OF SCOPE (line-clamp) skip css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#5: layout property beyond the subset: -webkit-line-clamp
-OUT OF SCOPE (line-clamp) skip css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#6: layout property beyond the subset: -webkit-line-clamp
-OUT OF SCOPE (line-clamp) skip css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#7: layout property beyond the subset: -webkit-line-clamp
+SKIP css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#7: line-clamp through nested blocks
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#8: disputed without an approved override
-OUT OF SCOPE (line-clamp) skip css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#9: layout property beyond the subset: -webkit-line-clamp
+SKIP css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#9: line-clamp through nested blocks
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-002.tentative#1: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-002.tentative#2: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-002.tentative#3: disputed without an approved override
@@ -105,604 +26,82 @@ DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#6: disp
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#7: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#8: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#9: disputed without an approved override
-OUT OF SCOPE (multi-column) skip css-grid/alignment/grid-align-baseline-multicol-001#1: layout property beyond the subset: column-count
+OUT OF SCOPE (multicol) skip css-grid/alignment/grid-align-baseline-multicol-001#1: layout property beyond the subset: column-count
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-001#2: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-001#3: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-001#4: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-001#5: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-001#6: disputed without an approved override
-OUT OF SCOPE (multi-column) skip css-grid/alignment/grid-align-baseline-multicol-002#1: layout property beyond the subset: column-count
+OUT OF SCOPE (multicol) skip css-grid/alignment/grid-align-baseline-multicol-002#1: layout property beyond the subset: column-count
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-002#2: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-002#3: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-002#4: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-002#5: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-002#6: disputed without an approved override
-OUT OF SCOPE (multi-column) skip css-grid/alignment/grid-align-baseline-multicol-003#1: layout property beyond the subset: column-count
+OUT OF SCOPE (multicol) skip css-grid/alignment/grid-align-baseline-multicol-003#1: layout property beyond the subset: column-count
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-003#2: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-003#3: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-003#4: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-003#5: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-multicol-003#6: disputed without an approved override
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-overflow-001#1: element br
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-overflow-001#2: element br
+FAIL css-grid/alignment/grid-align-baseline-overflow-001#2: [1] got [13, 93, 98, 133] want [13, 58, 98, 98] [2] got [13, 93, 33, 113] want [13, 58, 33, 78] [3] got [33, 94, 33, 118] want [33, 59, 33, 83] [4] got [13, 113, 33, 133] want [13, 78, 33, 98]
 DISPUTED css-grid/alignment/grid-align-baseline-overflow-001#3: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-overflow-001#4: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-overflow-001#5: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-overflow-001#6: disputed without an approved override
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-overflow-002#1: element br
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-overflow-002#2: element br
+FAIL css-grid/alignment/grid-align-baseline-overflow-002#2: [1] got [68, 13, 108, 98] want [63, 13, 103, 98] [2] got [88, 13, 108, 33] want [83, 13, 103, 33] [3] got [86, 33, 110, 33] want [81, 33, 105, 33] [4] got [68, 13, 88, 33] want [63, 13, 83, 33]
 DISPUTED css-grid/alignment/grid-align-baseline-overflow-002#3: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-overflow-002#4: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-overflow-002#5: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-overflow-002#6: disputed without an approved override
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-overflow-003#1: element br
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-align-baseline-overflow-003#2: element br
+FAIL css-grid/alignment/grid-align-baseline-overflow-003#2: [1] got [48, 13, 88, 98] want [53, 13, 93, 98] [2] got [48, 13, 68, 33] want [53, 13, 73, 33] [3] got [46, 33, 70, 33] want [51, 33, 75, 33] [4] got [68, 13, 88, 33] want [73, 13, 93, 33]
 DISPUTED css-grid/alignment/grid-align-baseline-overflow-003#3: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-overflow-003#4: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-overflow-003#5: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-overflow-003#6: disputed without an approved override
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-001#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-001#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-001#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-001#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-002#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-002#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-002#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-002#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-003#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-003#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-003#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-003#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-004#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-004#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-004#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-004#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-005#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-005#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-005#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-005#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-006#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-006#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-006#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-006#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-007#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-007#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-007#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-007#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-008#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-008#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-008#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-008#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-009#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-009#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-009#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-009#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-010#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-010#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-010#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-010#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-011#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-011#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-011#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-011#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-012#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-012#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-012#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-012#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-013#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-013#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-013#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-013#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-014#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-014#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-014#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-014#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-015#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-015#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-015#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-015#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-016#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-016#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-016#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-016#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-017#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-017#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-017#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-column-axis-alignment-positioned-items-017#4: text beside elements in a flex/block container
-OUT OF SCOPE (floats) skip css-grid/alignment/grid-column-axis-alignment-sticky-positioned-items-001#1: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/alignment/grid-column-axis-alignment-sticky-positioned-items-001#2: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/alignment/grid-column-axis-alignment-sticky-positioned-items-002#2: layout property beyond the subset: float
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-container-baseline-001#1:  [0] got [0, 0, 764, 120] want [0, 0, 764, 100] [1] got [0, 0, 20, 10] want [0, 40, 20, 50] [2] got [0, 10, 764, 110] want [25, 0, 350, 100] [3] got [0, 10, 150, 110] want [25, 0, 175, 100] [4] got [296, 10, 371, 60] want [175, 0, 250, 50] [5] got [518, 10, 618, 85] want [250, 0, 350, 75] [6] got [0, 110, 20, 120] want [355, 40, 375, 50]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-container-baseline-001#10:  [0] got [0, 0, 190, 225] want [0, 0, 150, 255] [1] got [170, 0, 190, 10] want [75, 0, 95, 10] [2] got [20, 0, 170, 225] want [0, 15, 150, 240] [3] got [20, 0, 170, 100] want [0, 15, 150, 115] [4] got [95, 100, 170, 150] want [75, 115, 150, 165] [5] got [70, 150, 170, 225] want [50, 165, 150, 240] [6] got [0, 0, 20, 10] want [75, 245, 95, 255]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-container-baseline-001#2:  [0] got [0, 0, 764, 120] want [0, 0, 764, 100] [1] got [0, 0, 20, 10] want [0, 40, 20, 50] [2] got [0, 10, 764, 110] want [25, 0, 350, 100] [3] got [0, 10, 150, 110] want [25, 0, 175, 100] [4] got [296, 10, 371, 60] want [175, 0, 250, 50] [5] got [518, 10, 618, 85] want [250, 0, 350, 75] [6] got [0, 110, 20, 120] want [355, 40, 375, 50]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-container-baseline-001#3:  [0] got [0, 0, 764, 120] want [0, 0, 764, 100] [1] got [0, 0, 20, 10] want [0, 40, 20, 50] [2] got [0, 10, 764, 110] want [25, 0, 350, 100] [3] got [0, 10, 150, 110] want [25, 0, 175, 100] [4] got [296, 10, 371, 60] want [175, 0, 250, 50] [5] got [518, 10, 618, 85] want [250, 0, 350, 75] [6] got [0, 110, 20, 120] want [355, 40, 375, 50]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-container-baseline-001#4:  [0] got [0, 0, 190, 225] want [0, 0, 150, 255] [2] got [20, 0, 170, 225] want [0, 15, 150, 240] [3] got [20, 0, 170, 100] want [0, 15, 150, 115] [4] got [20, 100, 95, 150] want [0, 115, 75, 165] [5] got [20, 150, 120, 225] want [0, 165, 100, 240] [6] got [170, 0, 190, 10] want [0, 245, 20, 255]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-container-baseline-001#5:  [0] got [0, 0, 190, 225] want [0, 0, 150, 255] [2] got [20, 0, 170, 225] want [0, 15, 150, 240] [3] got [20, 0, 170, 100] want [0, 15, 150, 115] [4] got [20, 100, 95, 150] want [0, 115, 75, 165] [5] got [20, 150, 120, 225] want [0, 165, 100, 240] [6] got [170, 0, 190, 10] want [0, 245, 20, 255]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-container-baseline-001#7:  [0] got [0, 0, 190, 225] want [0, 0, 150, 255] [2] got [20, 0, 170, 225] want [0, 15, 150, 240] [3] got [20, 0, 170, 100] want [0, 15, 150, 115] [4] got [20, 100, 95, 150] want [0, 115, 75, 165] [5] got [20, 150, 120, 225] want [0, 165, 100, 240] [6] got [170, 0, 190, 10] want [0, 245, 20, 255]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-container-baseline-001#8:  [0] got [0, 0, 190, 225] want [0, 0, 150, 255] [1] got [170, 0, 190, 10] want [75, 0, 95, 10] [2] got [20, 0, 170, 225] want [0, 15, 150, 240] [3] got [20, 0, 170, 100] want [0, 15, 150, 115] [4] got [95, 100, 170, 150] want [75, 115, 150, 165] [5] got [70, 150, 170, 225] want [50, 165, 150, 240] [6] got [0, 0, 20, 10] want [75, 245, 95, 255]
-OUT OF SCOPE (inline formatting) fail css-grid/alignment/grid-container-baseline-001#9:  [0] got [0, 0, 190, 225] want [0, 0, 150, 255] [1] got [170, 0, 190, 10] want [75, 0, 95, 10] [2] got [20, 0, 170, 225] want [0, 15, 150, 240] [3] got [20, 0, 170, 100] want [0, 15, 150, 115] [4] got [95, 100, 170, 150] want [75, 115, 150, 165] [5] got [70, 150, 170, 225] want [50, 165, 150, 240] [6] got [0, 0, 20, 10] want [75, 245, 95, 255]
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-content-alignment-second-pass-002#8: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-fit-content-tracks-dont-stretch-001#12: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-fit-content-tracks-dont-stretch-001#18: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-fit-content-tracks-dont-stretch-001#24: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-fit-content-tracks-dont-stretch-001#30: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-fit-content-tracks-dont-stretch-001#36: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-fit-content-tracks-dont-stretch-001#6: text beside elements in a flex/block container
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#1: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#10: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#11: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#12: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#13: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#14: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#15: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#16: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#17: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#18: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#19: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#2: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#20: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#3: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#4: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#5: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#6: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#7: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#8: display table
-OUT OF SCOPE (tables) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#9: display table
+OUT OF SCOPE (sticky) skip css-grid/alignment/grid-column-axis-alignment-sticky-positioned-items-001#1: position sticky
+OUT OF SCOPE (sticky) skip css-grid/alignment/grid-column-axis-alignment-sticky-positioned-items-001#2: position sticky
+OUT OF SCOPE (sticky) skip css-grid/alignment/grid-column-axis-alignment-sticky-positioned-items-002#2: position sticky
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#1: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#10: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#11: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#12: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#13: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#14: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#15: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#16: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#17: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#18: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#19: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#2: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#20: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#3: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#4: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#5: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#6: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#7: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#8: display table
+OUT OF SCOPE (table) skip css-grid/alignment/grid-item-aspect-ratio-justify-self-002#9: display table
 DISPUTED css-grid/alignment/grid-justify-baseline-002: disputed without an approved override
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-justify-baseline-003: element br
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-justify-baseline-004: element br
+FAIL css-grid/alignment/grid-justify-baseline-003: [9] got [140, 73, 203, 83] want [140, 78, 203, 88] [10] got [140, 73, 150, 83] want [140, 78, 150, 88] [11] got [139, 83, 150, 83] want [139, 88, 150, 88] [12] got [150, 73, 160, 83] want [150, 78, 160, 88]
+FAIL css-grid/alignment/grid-justify-baseline-004: [9] got [3, 73, 66, 83] want [3, 78, 66, 88] [10] got [56, 73, 66, 83] want [56, 78, 66, 88] [11] got [56, 83, 67, 83] want [56, 88, 67, 88] [12] got [46, 73, 56, 83] want [46, 78, 56, 88]
 DISPUTED css-grid/alignment/grid-justify-baseline-005: disputed without an approved override
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-001#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-001#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-001#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-001#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-002#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-002#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-002#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-002#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-003#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-003#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-003#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-003#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-004#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-004#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-004#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-004#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-005#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-005#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-005#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-005#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-006#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-006#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-006#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-006#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-007#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-007#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-007#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-007#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-008#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-008#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-008#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-008#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-009#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-009#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-009#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-009#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-010#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-010#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-010#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-010#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-011#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-011#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-011#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-011#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-012#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-012#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-012#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-012#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-013#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-013#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-013#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-013#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-014#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-014#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-014#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-014#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-015#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-015#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-015#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-015#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-016#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-016#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-016#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-016#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-017#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-017#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-017#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-row-axis-alignment-positioned-items-017#4: text beside elements in a flex/block container
-SKIP css-grid/alignment/grid-row-axis-alignment-sticky-positioned-items-001#1: position sticky
+FAIL css-grid/alignment/grid-row-axis-alignment-positioned-items-017#2: [1] got [300, 0, 360, 10] want [340, 0, 400, 10] [2] got [150, 0, 220, 30] want [230, 0, 300, 30] [3] got [180, 0, 180, 10] want [260, 0, 260, 10] [4] got [150, 10, 150, 20] want [230, 10, 230, 20] [5] got [300, 150, 360, 160] want [340, 150, 400, 160] [6] got [150, 150, 210, 190] want [240, 150, 300, 190] [7] got [170, 150, 170, 160] want [260, 150, 260, 160] [8] got [160, 160, 160, 170] want [250, 160, 250, 170] [9] got [200, 170, 200, 180] want [290, 170, 290, 180]
+OUT OF SCOPE (sticky) skip css-grid/alignment/grid-row-axis-alignment-sticky-positioned-items-001#1: position sticky
 DISPUTED css-grid/alignment/grid-row-axis-alignment-sticky-positioned-items-001#2: disputed without an approved override
 DISPUTED css-grid/alignment/grid-row-axis-alignment-sticky-positioned-items-002#2: disputed without an approved override
-SKIP css-grid/alignment/grid-row-axis-self-baseline-synthesized-005#1: viewport property writing-mode
-SKIP css-grid/alignment/grid-row-axis-self-baseline-synthesized-005#2: viewport property writing-mode
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-001#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-001#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-001#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-001#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-002#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-002#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-002#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-002#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-003#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-003#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-003#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-003#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-004#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-004#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-004#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-004#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-005#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-005#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-005#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-005#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-006#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-006#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-006#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-006#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-007#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-007#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-007#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-007#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-008#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-008#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-008#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-008#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-009#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-009#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-009#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-009#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-010#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-010#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-010#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-010#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-011#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-011#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-011#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-011#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-012#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-012#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-012#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-non-static-positioned-items-012#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-001#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-001#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-001#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-001#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-002#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-002#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-002#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-002#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-003#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-003#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-003#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-003#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-004: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-005#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-005#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-005#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-005#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-006#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-006#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-006#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-006#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-007#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-007#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-007#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-007#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-008#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-008#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-008#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-008#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-009#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-009#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-009#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-009#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-010#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-010#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-010#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-010#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-011#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-011#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-011#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-011#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-012#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-012#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-012#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-012#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-013#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-013#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-013#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-013#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-014#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-014#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-014#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-014#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-015#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-015#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-015#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-015#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-016#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-016#2: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-016#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-016#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-001: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-002: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-003: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-004: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-005: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-006: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-007: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-008: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-lr-001: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-lr-002: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-lr-003: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-lr-004: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-lr-005: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-lr-006: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-lr-007: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-lr-008: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-rl-001: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-rl-002: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-rl-003: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-rl-004: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-rl-005: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-rl-006: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-rl-007: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/grid-self-alignment-stretch-vertical-rl-008: text beside elements in a flex/block container
 DISPUTED css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#1: disputed without an approved override
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional#10: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional#11: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional#12: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) fail css-grid/grid-definition/flex-content-resolution-columns-002#10:  [3] got [40, 0, 140, 0] want [40, 8, 140, 8]
-OUT OF SCOPE (inline formatting) fail css-grid/grid-definition/flex-content-resolution-columns-002#11:  [3] got [40, 0, 140, 0] want [40, 8, 140, 8]
-OUT OF SCOPE (inline formatting) fail css-grid/grid-definition/flex-content-resolution-columns-002#7:  [2] got [0, 0, 200, 0] want [0, 8, 200, 8]
-OUT OF SCOPE (inline formatting) fail css-grid/grid-definition/flex-content-resolution-columns-002#8:  [2] got [0, 0, 200, 0] want [0, 8, 200, 8]
-OUT OF SCOPE (inline formatting) fail css-grid/grid-definition/flex-content-resolution-columns-002#9:  [3] got [40, 0, 140, 0] want [40, 8, 140, 8]
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/flex-content-resolution-rows-001#1: text beside elements in a flex/block container
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#1: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#10: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#11: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#12: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#13: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#14: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#15: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#16: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#17: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#18: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#19: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#2: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#20: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#21: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#22: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#23: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#24: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#25: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#26: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#27: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#28: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#29: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#3: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#30: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#31: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#32: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#33: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#34: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#35: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#4: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#5: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#6: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#7: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#8: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fill-rows-001#9: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#1: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#10: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#11: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#12: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#13: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#14: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#15: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#16: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#17: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#18: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#19: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#2: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#20: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#21: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#22: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#23: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#24: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#25: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#26: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#27: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#28: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#29: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#3: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#30: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#31: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#32: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#33: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#4: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#5: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#6: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#7: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#8: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-fit-rows-001#9: layout property beyond the subset: float
-SKIP css-grid/grid-definition/grid-auto-repeat-max-size-001.tentative#14: length calc(10% + 20px)
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-max-size-001#1: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-max-size-001#2: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-max-size-001#3: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-max-size-001#4: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-001#1: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-001#10: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-001#11: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-001#12: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-001#2: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-001#3: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-001#4: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-001#5: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-001#6: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-001#7: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-001#8: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-001#9: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-002#1: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-002#2: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-002#3: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-002#4: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-003: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-definition/grid-auto-repeat-min-size-004: layout property beyond the subset: float
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-auto-rows-indefinite-height-003#3: text beside elements in a flex/block container
+FAIL css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional#11: [0] got [0, 0, 496, 667] want [0, 0, 508, 667] [3] got [172, 41, 222, 147] want [184, 41, 234, 147] [4] got [214, 49, 214, 79] want [226, 49, 226, 79] [5] got [270, 10, 370, 73] want [282, 10, 382, 73] [6] got [282, 58, 322, 58] want [294, 58, 334, 58] [7] got [388, 17, 468, 160] want [400, 17, 480, 160] [8] got [460, 25, 460, 85] want [472, 25, 472, 85] [9] got [29, 174, 109, 251] want [32, 174, 112, 251] [10] got [41, 236, 71, 236] want [44, 236, 74, 236] [11] got [172, 211, 232, 314] want [184, 211, 244, 314] [12] got [224, 219, 224, 259] want [236, 219, 236, 259] [13] got [280, 184, 340, 251] want [286, 184, 346, 251] [14] got [292, 236, 312, 236] want [298, 236, 318, 236] [15] got [388, 195, 490, 338] want [400, 195, 502, 338] [16] got [482, 203, 482, 263] want [494, 203, 494, 263] [17] got [14, 352, 154, 435] want [26, 352, 166, 435] [18] got [26, 420, 86, 420] want [38, 420, 98, 420] [19] got [172, 387, 212, 474] want [184, 387, 224, 474] [20] got [204, 419, 204, 439] want [216, 419, 216, 439] [21] got [270, 372, 370, 435] want [282, 372, 382, 435] [22] got [282, 420, 322, 420] want [294, 420, 334, 420] [23] got [388, 403, 438, 486] want [400, 403, 450, 486] [24] got [430, 411, 430, 441] want [442, 411, 442, 441] [25] got [24, 513, 124, 576] want [30, 513, 130, 576] [26] got [36, 561, 76, 561] want [42, 561, 82, 561] [27] got [172, 520, 252, 663] want [184, 520, 264, 663] [28] got [244, 528, 244, 588] want [256, 528, 256, 588] [29] got [275, 500, 355, 576] want [284, 500, 364, 576] [30] got [287, 538, 317, 538] want [296, 538, 326, 538] [31] got [388, 528, 428, 615] want [400, 528, 440, 615] [32] got [420, 560, 420, 580] want [432, 560, 432, 580]
+FAIL css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional#12: [1] got [32, 10, 92, 77] want [20, 10, 80, 77] [2] got [44, 62, 64, 62] want [32, 62, 52, 62] [3] got [212, 45, 262, 151] want [194, 45, 244, 151] [4] got [254, 53, 254, 83] want [236, 53, 236, 83] [7] got [510, 21, 590, 164] want [492, 21, 572, 164] [8] got [582, 29, 582, 89] want [564, 29, 564, 89] [9] got [54, 229, 104, 312] want [36, 229, 86, 312] [10] got [96, 237, 96, 267] want [78, 237, 78, 267] [11] got [180, 198, 280, 261] want [174, 198, 274, 261] [12] got [192, 246, 232, 246] want [186, 246, 226, 246] [13] got [382, 213, 422, 300] want [370, 213, 410, 300] [14] got [414, 245, 414, 265] want [402, 245, 402, 265] [19] got [212, 361, 252, 448] want [194, 361, 234, 448] [20] got [244, 393, 244, 413] want [226, 393, 226, 413] [23] got [510, 353, 560, 460] want [492, 353, 542, 460] [24] got [552, 385, 552, 415] want [534, 385, 534, 415] [25] got [54, 517, 114, 620] want [36, 517, 96, 620] [26] got [106, 525, 106, 565] want [88, 525, 88, 565] [29] got [382, 525, 432, 608] want [370, 525, 420, 608] [30] got [424, 533, 424, 563] want [412, 533, 412, 563] [31] got [488, 514, 548, 557] want [476, 514, 536, 557] [32] got [500, 542, 520, 542] want [488, 542, 508, 542]
 SKIP css-grid/grid-definition/grid-percentage-auto-rows-indefinite-height-003#4: length calc(50% + 10px)
-SKIP css-grid/grid-definition/grid-percentage-max-size-flex-rows-002#1: length calc(40% + 60px)
-SKIP css-grid/grid-definition/grid-percentage-max-size-flex-rows-002#2: length calc(40% + 60px)
-SKIP css-grid/grid-definition/grid-percentage-max-size-flex-rows-002#3: length calc(40% + 60px)
-SKIP css-grid/grid-definition/grid-percentage-max-size-flex-rows-002#4: length calc(40% + 60px)
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#102: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#105: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#108: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#111: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#114: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#117: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#12: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#120: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#15: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#18: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#21: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#24: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#27: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#30: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#33: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#36: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#39: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#42: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#45: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#48: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#51: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#54: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#57: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#6: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#60: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#63: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#66: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#69: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#72: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#75: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#78: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#81: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#84: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#87: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#9: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#90: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#93: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#96: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#99: text beside elements in a flex/block container
-SKIP css-grid/grid-items/grid-item-min-width-margin-box-001#10: content-box percentage size with padding or border
-SKIP css-grid/grid-items/grid-item-min-width-margin-box-001#11: length min-content
-SKIP css-grid/grid-items/grid-item-min-width-margin-box-001#12: length min-content
-SKIP css-grid/grid-items/grid-item-min-width-margin-box-001#13: length max-content
-SKIP css-grid/grid-items/grid-item-min-width-margin-box-001#14: length max-content
-SKIP css-grid/grid-items/grid-items-percentage-paddings-margins-writing-modes-001#1: content-box with fluid or percentage padding
-SKIP css-grid/grid-items/grid-items-percentage-paddings-margins-writing-modes-001#2: content-box with fluid or percentage padding
-SKIP css-grid/grid-items/grid-items-percentage-paddings-margins-writing-modes-001#3: content-box with fluid or percentage padding
-SKIP css-grid/grid-items/grid-items-percentage-paddings-margins-writing-modes-001#4: content-box with fluid or percentage padding
 DISPUTED css-grid/grid-model/compute-intrinsic-widths-scrollbar-001#1: disputed without an approved override
 DISPUTED css-grid/grid-model/compute-intrinsic-widths-scrollbar-001#2: disputed without an approved override
-OUT OF SCOPE (inline formatting) fail css-grid/grid-model/grid-container-ignores-first-letter-001#10:  [1] got [0, 0, 784, 40] want [0, 0, 138, 40] [2] got [0, 0, 784, 20] want [0, 0, 138, 20] [3] got [0, 20, 784, 40] want [0, 20, 138, 40]
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-container-ignores-first-letter-001#11: text directly in a grid
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-container-ignores-first-letter-001#12: text directly in a grid
-OUT OF SCOPE (inline formatting) fail css-grid/grid-model/grid-container-ignores-first-letter-001#2:  [1] got [0, 0, 784, 40] want [0, 0, 138, 40] [2] got [0, 0, 784, 20] want [0, 0, 138, 20] [3] got [0, 20, 784, 40] want [0, 20, 138, 40]
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-container-ignores-first-letter-001#3: text directly in a grid
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-container-ignores-first-letter-001#4: text directly in a grid
-OUT OF SCOPE (inline formatting) fail css-grid/grid-model/grid-container-ignores-first-letter-001#6:  [1] got [0, 0, 784, 40] want [0, 0, 138, 40] [2] got [0, 0, 784, 20] want [0, 0, 138, 20] [3] got [0, 20, 784, 40] want [0, 20, 138, 40]
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-container-ignores-first-letter-001#7: text directly in a grid
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-container-ignores-first-letter-001#8: text directly in a grid
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-container-ignores-first-line-001#11: font-family "dejavu sans", "bitstream vera sans", arial, sans (not Ahem) with text
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-container-ignores-first-line-001#3: font-family "dejavu sans", "bitstream vera sans", arial, sans (not Ahem) with text
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-container-ignores-first-line-001#4: font-family "dejavu sans", "bitstream vera sans", arial, sans (not Ahem) with text
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-container-ignores-first-line-001#7: font-family "dejavu sans", "bitstream vera sans", arial, sans (not Ahem) with text
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#1: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#10: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#11: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#12: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#13: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#14: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#15: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#2: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#3: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#4: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#5: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#6: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#7: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#8: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-container-sizing-constraints-001#9: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-float-002: layout property beyond the subset: float
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-gutters-and-tracks-001#13: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-gutters-and-tracks-001#3: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-gutters-and-tracks-001#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-gutters-and-tracks-001#5: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-gutters-and-tracks-001#8: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/grid-model/grid-gutters-and-tracks-001#9: text beside elements in a flex/block container
-OUT OF SCOPE (floats) skip css-grid/grid-model/grid-size-shrink-to-fit-001#4: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#1: layout property beyond the subset: float
-SKIP css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#10: length max-content
-SKIP css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#11: length max-content
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#2: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#3: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#4: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#5: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#6: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#7: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#8: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#9: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#1: layout property beyond the subset: float
-SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#10: length max-content
-SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#11: length max-content
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#2: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#3: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#4: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#5: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#6: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#7: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#8: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#9: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-border-box-001#1: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-border-box-001#2: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-border-box-001#3: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-border-box-001#4: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-border-box-001#5: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/flex-sizing-rows-min-max-height-border-box-001#6: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-container-percentage-001#1: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-container-percentage-001#11: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-container-percentage-001#16: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-container-percentage-001#6: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-find-fr-size-gutters-001#10: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-find-fr-size-gutters-001#11: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-find-fr-size-gutters-001#12: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-find-fr-size-gutters-001#13: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-find-fr-size-gutters-001#14: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-find-fr-size-gutters-001#15: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-find-fr-size-gutters-001#16: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-find-fr-size-gutters-001#17: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-find-fr-size-gutters-001#7: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-find-fr-size-gutters-001#8: layout property beyond the subset: float
-OUT OF SCOPE (floats) skip css-grid/layout-algorithm/grid-find-fr-size-gutters-001#9: layout property beyond the subset: float
-OUT OF SCOPE (inline formatting) skip css-grid/layout-algorithm/grid-percentage-of-indefinite-auto-track-size-001#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/layout-algorithm/grid-percentage-of-indefinite-auto-track-size-001#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/layout-algorithm/grid-percentage-of-indefinite-auto-track-size-001#5: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/layout-algorithm/grid-percentage-of-indefinite-auto-track-size-001#6: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/layout-algorithm/grid-percentage-of-indefinite-track-size-001#1: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/layout-algorithm/grid-percentage-of-indefinite-track-size-001#4: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/layout-algorithm/grid-percentage-of-indefinite-track-size-001#5: text beside elements in a flex/block container
-OUT OF SCOPE (inline formatting) skip css-grid/layout-algorithm/grid-percentage-of-indefinite-track-size-001#6: text beside elements in a flex/block container
-SKIP css-grid/layout-algorithm/grid-percentage-tracks-container-size-001#5: value: Unexpected '%' when converting from type string to type double
-SKIP css-grid/layout-algorithm/grid-percentage-tracks-container-size-001#6: value: Unexpected '%' when converting from type string to type double
-pass 2792 fail 0 skip 26 out-of-scope 623 (floats 149, inline formatting 442, line-clamp 9, multi-column 3, tables 20) disputed 58 of 3499
+OUT OF SCOPE (pseudo-element) skip css-grid/grid-model/grid-container-ignores-first-line-001#11: font-family "dejavu sans", "bitstream vera sans", arial, sans (not Ahem) with text
+OUT OF SCOPE (pseudo-element) skip css-grid/grid-model/grid-container-ignores-first-line-001#3: font-family "dejavu sans", "bitstream vera sans", arial, sans (not Ahem) with text
+OUT OF SCOPE (pseudo-element) skip css-grid/grid-model/grid-container-ignores-first-line-001#4: font-family "dejavu sans", "bitstream vera sans", arial, sans (not Ahem) with text
+OUT OF SCOPE (pseudo-element) skip css-grid/grid-model/grid-container-ignores-first-line-001#7: font-family "dejavu sans", "bitstream vera sans", arial, sans (not Ahem) with text
+OUT OF SCOPE (pseudo-element) fail css-grid/grid-model/grid-item-accepts-first-letter-001#1:  [0] got [0, 0, 784, 38] want [0, 0, 784, 200] [1] got [0, 0, 784, 19] want [0, 0, 784, 100] [2] got [0, 19, 784, 38] want [0, 100, 784, 200]
+OUT OF SCOPE (pseudo-element) fail css-grid/grid-model/grid-item-accepts-first-letter-001#2:  [0] got [0, 0, 138, 38] want [0, 0, 138, 200] [1] got [0, 0, 138, 19] want [0, 0, 138, 100] [2] got [0, 19, 138, 38] want [0, 100, 138, 200]
+OUT OF SCOPE (pseudo-element) fail css-grid/grid-model/grid-item-accepts-first-line-001#1:  [0] got [0, 0, 784, 38] want [0, 0, 784, 200] [1] got [0, 0, 784, 19] want [0, 0, 784, 100] [2] got [0, 19, 784, 38] want [0, 100, 784, 200]
+OUT OF SCOPE (pseudo-element) fail css-grid/grid-model/grid-item-accepts-first-line-001#2:  [0] got [0, 0, 138, 38] want [0, 0, 138, 200] [1] got [0, 0, 138, 19] want [0, 0, 138, 100] [2] got [0, 19, 138, 38] want [0, 100, 138, 200]
+pass 3397 fail 8 skip 3 out-of-scope 37 (block-in-inline+inline-box 2, multicol 3, pseudo-element 8, sticky 4, table 20) disputed 58 of 3503

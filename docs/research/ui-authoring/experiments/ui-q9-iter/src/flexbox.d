@@ -36,6 +36,8 @@ struct Flex
     GA alignItems;               // normal: stretch
     Content justifyContent, alignContent;
     int rowGap, colGap;          // px
+    bool columnReverse;          // Round 2: `column-reverse`: a column from the bottom (`column` is set too)
+    bool wrapReverse;            // Round 2: `wrap-reverse`: lines from the cross end (`wrap` is set too)
 
     enum rawKids = true;
 
@@ -44,8 +46,11 @@ struct Flex
     {
         FlexOut o;
         const w = c.boundedW ? c.maxW : intrinsic(p, Intrinsic.maxContent, kids, ctx);
-        run(p, o, w, -1, ctx);
-        return Measured(w, o.height, o.baseline);
+        // Round 2: a column's fixed height is its main size when measured too (its lines wrap in it)
+        const hs = ctx.heightOf(ctx.selfElem);
+        const ins = ctx.insetOf(ctx.selfElem);
+        run(p, o, w, p.column && hs.mode == SizeMode.fixed ? max(0, ctx.clampOf(ctx.selfElem, true, hs.value) - ins.t - ins.b) : -1, ctx);
+        return Measured(w, o.height, o.baseline, o.last);
     }
 
     static int intrinsic(in Flex p, Intrinsic which, scope const(Child)[] kids, scope ref LayoutCtx ctx)
@@ -97,13 +102,13 @@ struct Flex
 private int min(int a, int b) @safe pure nothrow @nogc => a < b ? a : b;
 private int max(int a, int b) @safe pure nothrow @nogc => a > b ? a : b;
 
-private int marL(in Margin m) @safe pure nothrow @nogc => m.autos & Margin.L ? 0 : m.l;
-private int marR(in Margin m) @safe pure nothrow @nogc => m.autos & Margin.R ? 0 : m.r;
-private int marT(in Margin m) @safe pure nothrow @nogc => m.autos & Margin.T ? 0 : m.t;
-private int marB(in Margin m) @safe pure nothrow @nogc => m.autos & Margin.B ? 0 : m.b;
+int marL(in Margin m) @safe pure nothrow @nogc => m.autos & Margin.L ? 0 : m.l;
+int marR(in Margin m) @safe pure nothrow @nogc => m.autos & Margin.R ? 0 : m.r;
+int marT(in Margin m) @safe pure nothrow @nogc => m.autos & Margin.T ? 0 : m.t;
+int marB(in Margin m) @safe pure nothrow @nogc => m.autos & Margin.B ? 0 : m.b;
 
 /// A box's width contribution for `which` (fixed, else content), clamped.
-private int crossContribution(Elem e, Intrinsic which, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+int crossContribution(Elem e, Intrinsic which, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
 {
     const s = ctx.widthOf(e);
     const v = s.mode == SizeMode.fixed ? s.value
@@ -118,7 +123,11 @@ private int minMain(Elem e, bool column, scope ref LayoutCtx ctx) @safe pure not
     const css = ctx.cssOf(e);
     const mn = column ? css.minH : css.minW;
     if (mn.mode == SizeMode.fixed)
-        return mn.value;
+        return ctx.limitOf(e, column, false, -1, 0); // (content-box: with its percentage padding)
+    // Round 2: `min-width: min-content` …: its intrinsic size (in a column: auto while its width is unknown)
+    const kMin = (column ? css.minHKey : css.minWKey) ? ctx.limitOf(e, column, false, -1, -1) : -1;
+    if (kMin >= 0)
+        return kMin;
     if (mn.mode != SizeMode.fit || ctx.clipsOf(e))
         return 0;
     const s = column ? ctx.heightOf(e) : ctx.widthOf(e);
@@ -148,6 +157,7 @@ private struct FItem
 private struct FlexOut
 {
     int height = 0, baseline = -1;
+    int last = -1; // Round 2
 }
 
 /// The flex layout algorithm (css-flexbox-1 §9) over the content box `innerW` × `innerH`
@@ -213,12 +223,13 @@ private void run(in Flex p, ref FlexOut o, int innerW, int innerH, scope ref Lay
         else
             it.base = content();
         // min/max main
-        const mnS = col ? css.minH : css.minW, mxS = col ? css.maxH : css.maxW;
-        static int lim(in Sizing s, int cb, int dflt)
-            => s.mode == SizeMode.fixed ? s.value : s.mode == SizeMode.percent && cb >= 0
-                ? cast(int) (cast(long) cb * s.value / 100) : dflt;
-        it.maxM = lim(mxS, mainAvail, int.max);
-        if (mnS.mode == SizeMode.fit && !ctx.clipsOf(e))
+        const mnS = col ? css.minH : css.minW;
+        it.maxM = ctx.limitOf(e, col, true, mainAvail, int.max);
+        // Round 2: an intrinsic keyword min is its intrinsic size (`limitOf`; −1 in a column, as auto)
+        const kMin = (col ? css.minHKey : css.minWKey) ? ctx.limitOf(e, col, false, mainAvail, -1) : -1;
+        if (kMin >= 0)
+            it.minM = kMin;
+        else if (mnS.mode == SizeMode.fit && !ctx.clipsOf(e))
         {
             // §4.5 automatic minimum: the content size suggestion (min-content), capped by a definite size
             int cmin = col ? ctx.heightForOf(e, crossFor()) : ctx.contentWOf(e, true);
@@ -229,7 +240,7 @@ private void run(in Flex p, ref FlexOut o, int innerW, int innerH, scope ref Lay
             it.minM = cmin;
         }
         else
-            it.minM = lim(mnS, mainAvail, 0);
+            it.minM = ctx.limitOf(e, col, false, mainAvail, 0);
         const ins = ctx.insetOf(e);
         const inset = col ? ins.t + ins.b : ins.l + ins.r;
         if (it.minM < inset)
@@ -263,6 +274,7 @@ private void run(in Flex p, ref FlexOut o, int innerW, int innerH, scope ref Lay
         lines = 0;
     auto lineCross = ctx.alloc!int(lines > 0 ? lines : 1);
     auto lineBase = ctx.alloc!int(lines > 0 ? lines : 1);
+    auto lineBelowL = ctx.alloc!int(lines > 0 ? lines : 1); // Round 2: below the shared last baseline
     // resolve flexible lengths (§9.7) and cross sizes, line by line
     foreach (li; 0 .. lines)
     {
@@ -273,7 +285,7 @@ private void run(in Flex p, ref FlexOut o, int innerW, int innerH, scope ref Lay
             foreach (ref it; line)
                 it.target = it.hypo;
         // hypothetical cross sizes (§9.4)
-        int lc, maxAbove, maxBelow;
+        int lc, maxAbove, maxBelow, maxAboveL, maxBelowL;
         foreach (ref it; line)
         {
             const cs = col ? ctx.widthOf(it.e) : ctx.heightOf(it.e);
@@ -303,11 +315,18 @@ private void run(in Flex p, ref FlexOut o, int innerW, int innerH, scope ref Lay
                 maxAbove = max(maxAbove, it.baseline);
                 maxBelow = max(maxBelow, outer - it.baseline);
             }
+            else if (!col && it.align_ == GA.lastBaseline && !it.aCS && !it.aCE) // Round 2: `last baseline`
+            {
+                it.baseline = ctx.lastBaselineOf(it.e, it.target) + it.cS;
+                maxAboveL = max(maxAboveL, it.baseline);
+                maxBelowL = max(maxBelowL, outer - it.baseline);
+            }
             lc = max(lc, outer);
         }
-        lc = max(lc, maxAbove + maxBelow);
+        lc = max(lc, max(maxAbove + maxBelow, maxAboveL + maxBelowL));
         lineCross[li] = lc;
         lineBase[li] = maxAbove;
+        lineBelowL[li] = maxBelowL;
     }
     // a single line in a definite cross size takes it all (§9.4 step 8)
     if (lines == 1 && !p.wrap && crossAvail >= 0)
@@ -328,6 +347,7 @@ private void run(in Flex p, ref FlexOut o, int innerW, int innerH, scope ref Lay
     // stretch items (§9.4 step 11), then main-axis alignment and cross positions
     int lineAt = p.wrap ? contentOffset(ac, crossFree, cast(int) lines, 0) : 0;
     int firstBaseline = -1;
+    int lastBaseline = -1; // Round 2: css-flexbox-1 §8.5
     foreach (li; 0 .. lines)
     {
         auto line = list[lineStart[li] .. lineStart[li + 1]];
@@ -409,11 +429,10 @@ private void run(in Flex p, ref FlexOut o, int innerW, int innerH, scope ref Lay
             {
                 const a = it.align_;
                 cy = it.cS + (a == GA.end ? cfree : a == GA.center ? cfree / 2
-                    : a == GA.baseline && !col ? lineBase[li] - it.baseline : 0);
+                    : a == GA.baseline && !col ? lineBase[li] - it.baseline
+                    : a == GA.lastBaseline && !col ? lc - lineBelowL[li] - it.baseline : 0); // Round 2: flush to the end
             }
             it.y = lineAt + cy;
-            if (firstBaseline < 0 && !col)
-                firstBaseline = it.y - it.cS + (it.align_ == GA.baseline ? it.baseline : ctx.baselineOf(it.e, it.target) + it.cS);
         }
         lineAt += lc + crossGap;
         if (p.wrap && li + 1 < lines)
@@ -437,9 +456,9 @@ private void run(in Flex p, ref FlexOut o, int innerW, int innerH, scope ref Lay
     }
     else
         o.height = innerH >= 0 ? innerH : crossTotal;
-    if (m && col)
-        firstBaseline = list[0].x + ctx.baselineOf(list[0].e, list[0].cross);
+    containerBaselines(p, list, lineStart, lines, o.height, firstBaseline, lastBaseline, ctx);
     o.baseline = firstBaseline;
+    o.last = lastBaseline;
     if (kids is null)
         return;
     foreach (ref it; list)
@@ -447,19 +466,70 @@ private void run(in Flex p, ref FlexOut o, int innerW, int innerH, scope ref Lay
         ref k = kids[it.kid];
         if (col)
         {
-            k.x = ctx.rtl ? innerW - it.y - it.cross : it.y; // Round 2: a column's cross start is the right in rtl
-            k.y = it.x;
+            k.x = ctx.rtl != p.wrapReverse ? innerW - it.y - it.cross : it.y; // Round 2: a column's cross start is the right in rtl
+            k.y = p.columnReverse ? o.height - it.x - it.target : it.x; // Round 2: `column-reverse` mirrors the main axis
             k.w = it.cross;
             k.h = it.target;
         }
         else
         {
             k.x = p.reverse != ctx.rtl ? innerW - it.x - it.target : it.x; // Round 2: rtl reverses a row
-            k.y = it.y;
+            k.y = p.wrapReverse ? o.height - it.y - it.cross : it.y; // Round 2
             k.w = it.target;
             k.h = it.cross;
         }
         k.definiteH = true; // a flex item's sizes are definite once its line is sized (as browsers do)
+    }
+}
+
+/**
+Round 2: a flex container's first and last baselines (css-flexbox-1 §8.5), from its lines in physical
+order (`wrap-reverse` puts the last line first): a row's first line's shared baseline (its `baseline`
+group, else its `last baseline` group), else the line's physically first item's (in `row-reverse` the
+last in order) first baseline; the last baseline likewise from the physically last line, preferring its
+`last baseline` group. A column takes the physically first and last items (in `column-reverse` the last
+and first in order). Positions are `run`'s, mirrored where `wrap-reverse` or `column-reverse` mirrors
+the children.
+*/
+private void containerBaselines(in Flex p, scope const(FItem)[] list, scope const(size_t)[] lineStart, size_t lines,
+    int H, ref int first, ref int last, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+{
+    if (lines == 0)
+        return;
+    const col = p.column;
+    // an item's border-box top, and its main position, as arranged
+    int top(ref const FItem it) => p.wrapReverse && !col ? H - it.y - it.cross : it.y;
+    int mainAt(ref const FItem it) => p.columnReverse ? H - it.x - it.target : it.x;
+    int baseAt(ref const FItem it, bool lst)
+        => col ? mainAt(it) + (lst ? ctx.lastBaselineOf(it.e, it.cross) : ctx.baselineOf(it.e, it.cross))
+            : top(it) + (lst ? ctx.lastBaselineOf(it.e, it.target) : ctx.baselineOf(it.e, it.target));
+    bool sharer(ref const FItem it, GA g) => !col && it.align_ == g && !it.aCS && !it.aCE;
+    foreach (pass; 0 .. 2)
+    {
+        const lst = pass == 1;
+        // the physically first (last) line
+        const li = (lst != p.wrapReverse) ? lines - 1 : 0;
+        auto line = list[lineStart[li] .. lineStart[li + 1]];
+        int v = -1;
+        foreach (k; 0 .. 2)
+        {
+            const g = (k == 0) == lst ? GA.lastBaseline : GA.baseline;
+            foreach (ref it; line)
+                if (sharer(it, g))
+                {
+                    v = baseAt(it, g == GA.lastBaseline);
+                    break;
+                }
+            if (v >= 0)
+                break;
+        }
+        if (v < 0)
+        {
+            // the physically first (last) item: a reversed main axis puts the last in order first
+            const rev = col ? p.columnReverse : p.reverse;
+            v = baseAt((lst != rev) ? line[$ - 1] : line[0], lst);
+        }
+        (lst ? last : first) = v;
     }
 }
 
@@ -589,14 +659,15 @@ struct Block
     /// between) and its last child's bottom one (with an auto height) collapse through it, out of its box
     bool collapseThrough;
     enum rawKids = true;
+    enum blockContainer = true; // Round 2
 
     static Measured measure(in Block p, Constraints c, scope const(Child)[] kids, scope ref LayoutCtx ctx)
         @safe pure nothrow @nogc
     {
         const w = c.boundedW ? c.maxW : intrinsic(p, Intrinsic.maxContent, kids, ctx);
-        int base;
-        const h = flow(w, -1, ctx, null, base, p.collapseThrough);
-        return Measured(w, h, base);
+        int base, last = -1;
+        const h = flow(w, -1, ctx, null, base, p.collapseThrough, &last);
+        return Measured(w, h, base, last);
     }
 
     static int intrinsic(in Block p, Intrinsic which, scope const(Child)[] kids, scope ref LayoutCtx ctx)
@@ -622,7 +693,7 @@ struct Block
 }
 
 private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] kids, out int baseline,
-    bool through = false) @safe pure nothrow @nogc
+    bool through = false, scope int* lastBaseline = null) @safe pure nothrow @nogc
 {
     const ins = ctx.insetOf(ctx.selfElem);
     const throughT = through && ins.t == 0, throughB = through && ins.b == 0 && ctx.heightOf(ctx.selfElem).mode == SizeMode.fit;
@@ -686,6 +757,8 @@ private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] 
             y += mt;
         if (baseline < 0)
             baseline = y + ctx.baselineOf(e, w);
+        if (lastBaseline !is null) // Round 2: the last in-flow child's last baseline (css-align-3 §9.1)
+            *lastBaseline = y + ctx.lastBaselineOf(e, w);
         if (kids !is null)
         {
             kids[i].x = ctx.rtl ? innerW - x - w : x; // Round 2: rtl mirrors a block's children

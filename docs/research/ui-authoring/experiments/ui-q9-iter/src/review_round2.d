@@ -1,7 +1,7 @@
 /**
 Round 2: fuzz coverage of the CSS box properties and layouts round 2 added —
-margins (some `auto`, some percentages), min-/max-sizes, aspect ratios, size
-keywords, percentage padding, `direction`, absolutely positioned children,
+margins (some `auto`, some percentages), min-/max-sizes (some intrinsic keywords), aspect ratios, size
+keywords, percentage padding (some content-box), `direction`, absolutely positioned children,
 named-line placement, multi-track auto tracks, and the flex and block
 layouts — over random trees, with round 1's invariants:
 
@@ -18,6 +18,7 @@ import uicore;
 import fluid;
 import grid;
 import flexbox;
+import lines; // Round 2: line boxes of atoms
 
 private struct Rng
 {
@@ -32,7 +33,8 @@ private struct Rng
 
 private final class Fz
 {
-    int kind; // 0 core box, 1 text, 2 grid, 3 flex, 4 block
+    int kind; // 0 core box, 1 text, 2 grid, 3 flex, 4 block, 5 lines (Round 2)
+    Lines lines;
     Lay lay;
     GridItem item;
     LayoutData data;
@@ -99,6 +101,17 @@ private void rndBox(ref Rng r, ref Lay lay) @safe
     if (r.below(4) == 0) lay.maxH = rndLimit(r);
     if (r.below(6) == 0) lay.aspect = Ratio(1 + r.below(3), 1 + r.below(3));
     if (r.below(8) == 0) lay.wKey = cast(SizeKey) (1 + r.below(4));
+    if (r.below(10) == 0) // Round 2: an intrinsic keyword as a min or max size (`min-content` … `fit-content`)
+    {
+        const k = cast(SizeKey) (1 + r.below(3));
+        final switch (r.below(4))
+        {
+            case 0: lay.minWKey = k; break;
+            case 1: lay.maxWKey = k; break;
+            case 2: lay.minHKey = k; break;
+            case 3: lay.maxHKey = k; break;
+        }
+    }
     if (r.below(6) == 0)
     {
         lay.padPctMask = cast(ubyte) r.below(16);
@@ -113,6 +126,8 @@ private void rndBox(ref Rng r, ref Lay lay) @safe
     }
     if (r.below(5) == 0)
         lay.h = Sizing.fixed(5 + r.below(40));
+    if (r.below(6) == 0) // Round 2: `box-sizing: content-box`: percentage padding widens fixed sizes and limits
+        lay.contentBox = true;
 }
 
 private Fz rndTree(ref Rng r, int depth, int parentKind) @safe
@@ -176,6 +191,30 @@ private Fz rndTree(ref Rng r, int depth, int parentKind) @safe
         if (r.below(5) == 0)
             f.g.colGapPct = r.below(1000);
     }
+    if (pick == 9 && r.below(2) == 0) // Round 2: a line box: words, atoms (any subtree) and breaks
+    {
+        f.kind = 5;
+        Piece[] ps;
+        foreach (_; 0 .. 1 + r.below(8))
+        {
+            const k = r.below(6);
+            if (k < 3)
+                ps ~= Piece(Piece.Kind.word, r.below(2) == 0, false, 1 + r.below(4));
+            else if (k < 5)
+            {
+                ps ~= Piece(Piece.Kind.atom, r.below(2) == 0, r.below(2) == 0, cast(int) f.kids.length, r.below(4) - 1);
+                f.kids ~= rndTree(r, depth - 1, 5);
+            }
+            else
+            {
+                ps ~= Piece(Piece.Kind.br, r.below(2) == 0, false, cast(int) f.kids.length);
+                f.kids ~= new Fz;
+            }
+        }
+        static immutable int[5] lhs = [-1, 0, 2, 3, 5];
+        f.lines = Lines(ps.idup, 2, 2, 2, 1, lhs[r.below(5)], r.below(3));
+        return f;
+    }
     if (f.kind == 3)
         f.f = Flex(column: r.below(3) == 0, wrap: r.below(3) == 0, reverse: false, alignItems: cast(GA) r.below(6),
             justifyContent: cast(Content) r.below(8), alignContent: cast(Content) r.below(8), rowGap: r.below(4),
@@ -199,6 +238,8 @@ private Node buildFz(ref Ui ui, const(Fz) f) @safe pure nothrow @nogc
         case 3: return ui.box(layout: f.lay, data: f.data, item: item, env: env, custom: ui.layout(f.f), children:
             f.kids.toUi(ui).mapByIndex!(k => buildFz(ui, k)));
         case 4: return ui.box(layout: f.lay, data: f.data, item: item, env: env, custom: ui.layout(Block()), children:
+            f.kids.toUi(ui).mapByIndex!(k => buildFz(ui, k)));
+        case 5: return ui.box(layout: f.lay, data: f.data, item: item, env: env, custom: ui.layout(f.lines), children:
             f.kids.toUi(ui).mapByIndex!(k => buildFz(ui, k)));
     }
 }
@@ -406,6 +447,11 @@ void shrinkSeed(int seed, int w) @system
             tryReset(f.lay.aspect, Ratio.init);
             tryReset(f.lay.wKey, SizeKey.init);
             tryReset(f.lay.padPctMask, ubyte(0));
+            tryReset(f.lay.contentBox, false);
+            tryReset(f.lay.minWKey, SizeKey.init);
+            tryReset(f.lay.maxWKey, SizeKey.init);
+            tryReset(f.lay.minHKey, SizeKey.init);
+            tryReset(f.lay.maxHKey, SizeKey.init);
             tryReset(f.lay.pad, Pad.init);
             tryReset(f.lay.w, Sizing.init);
             tryReset(f.lay.h, Sizing.init);
@@ -602,6 +648,201 @@ unittest
         ~ `</div></div>`;
     double[4][] want = [[0.0, 0, 206, 31], [3.0, 3, 34, 31], [3.0, 9, 45, 35], [3.0, 23, 45, 35], [20, 13.5, 15, 10],
         [7.0, 11, 45, 35], [-10.0, 1, 45, 35]];
+    auto ui = new Ui;
+    const r = runFixture(html, (const(FxD) d) => want, true, ui);
+    assert(r.status == FxResult.Status.pass, r.why);
+}
+
+/**
+Round 2: a `calc(P% + L)` gap (`grid-positioned-items-gaps-002#2`): the grid adds the percentage of its
+content box and the length (css-values-4 §10.12; css-grid-2 §10.1 gutters). In a 400 px grid
+`calc(10% + 25px)` is 65 px between columns; against a 100 px height `calc(10% + 5px)` is 15 between rows.
+A `max-content` grid sizes itself with the percentage at 0 (25: 350 px wide), then lays its tracks out with
+it resolved against that box (css-align-3 §8.1): 35 + 25 = 60.
+*/
+@("review.round2.gap.calcPercentPlusLength") @system
+unittest
+{
+    import css_fixtures : runFixture, FxD, FxResult;
+    enum kids = `<div></div><div></div><div></div><div></div>`;
+    enum html = `<div style="display: grid; width: 400px; height: 100px; grid-template-columns: 100px 100px 100px; `
+        ~ `grid-template-rows: 20px 20px; column-gap: calc(10% + 25px); row-gap: calc(10% + 5px);">` ~ kids ~ `</div>`;
+    double[4][] want = [[0.0, 0, 400, 100], [0.0, 0, 100, 20], [165.0, 0, 100, 20], [330.0, 0, 100, 20], [0.0, 35, 100, 20]];
+    auto ui = new Ui;
+    auto r = runFixture(html, (const(FxD) d) => want, true, ui);
+    assert(r.status == FxResult.Status.pass, r.why);
+    enum fit = `<div style="display: grid; width: max-content; height: 20px; grid-template-columns: 100px 100px 100px; `
+        ~ `column-gap: calc(10% + 25px);"><div></div><div></div><div></div></div>`;
+    double[4][] wantFit = [[0.0, 0, 350, 20], [0.0, 0, 100, 20], [160.0, 0, 100, 20], [320.0, 0, 100, 20]];
+    r = runFixture(fit, (const(FxD) d) => wantFit, true, ui);
+    assert(r.status == FxResult.Status.pass, r.why);
+}
+
+/**
+Round 2: `ch` (`subgrid-own-column-gap-does-not-inflate-intrinsic-width`'s `max-width: 70ch`) is the
+advance of "0" in the element's font (css-values-4 §6.1.1): 1 em in Ahem, 0.6021 em in `monospace`
+(DejaVu Sans Mono) and 1303/2048 em in DejaVu Sans.
+*/
+@("review.round2.length.ch") @system
+unittest
+{
+    import css_fixtures : runFixture, FxD, FxResult;
+    enum html = `<div style="display: grid; width: 200px; justify-items: start; grid-template-rows: 10px 10px 10px;">`
+        ~ `<div style="font-family: Ahem; font-size: 20px; width: 3ch;"></div>`
+        ~ `<div style="font-family: monospace; font-size: 10px; width: 10ch;"></div>`
+        ~ `<div style="font-family: &quot;DejaVu Sans&quot;; font-size: 16px; width: 10ch;"></div></div>`;
+    double[4][] want = [[0.0, 0, 200, 30], [0.0, 0, 60, 10], [0.0, 10, 60.21, 10], [0.0, 20, 101.8, 10]];
+    auto ui = new Ui;
+    const r = runFixture(html, (const(FxD) d) => want, false, ui);
+    assert(r.status == FxResult.Status.pass, r.why);
+}
+
+/**
+Round 2: `float` and `clear` on a grid item do nothing (css-grid-2 §3.1; `grid-float-002`): the items are
+placed as if they were not set. On a block's child they would float, which the harness does not lay out:
+that fixture is still skipped, naming `float`.
+*/
+@("review.round2.float.gridItemIgnoresFloat") @system
+unittest
+{
+    import std.algorithm : canFind;
+    import css_fixtures : runFixture, FxD, FxResult;
+    enum html = `<div style="display: grid; width: 100px; grid-template-columns: 50px 50px;">`
+        ~ `<div style="float: right; width: 50px; height: 50px;"></div>`
+        ~ `<div style="float: left; clear: both; width: 50px; height: 50px;"></div></div>`;
+    double[4][] want = [[0.0, 0, 100, 50], [0.0, 0, 50, 50], [50.0, 0, 50, 50]];
+    auto ui = new Ui;
+    auto r = runFixture(html, (const(FxD) d) => want, true, ui);
+    assert(r.status == FxResult.Status.pass, r.why);
+    enum block = `<div style="display: block; width: 100px;"><div style="float: left; width: 10px; height: 10px;"></div></div>`;
+    r = runFixture(block, (const(FxD) d) => want, true, ui);
+    assert(r.status == FxResult.Status.skip && r.why.canFind("float"), r.why);
+}
+
+/**
+Round 2: a vertical viewport (`grid-row-axis-self-baseline-synthesized-005`): the block around the root is
+an orthogonal flow in the page, so its inline size, the height, is its fit-content size there
+(css-writing-modes-4 §7.3): the root's max-content inline size, 150 (its one column). The root inherits
+the writing mode, so its columns run down and its rows across: 20 + 50 = 70 wide, from the left in
+`vertical-lr` and from the right in `vertical-rl`. The viewport's own 100 px width is its block size.
+*/
+@("review.round2.vertical.viewport") @system
+unittest
+{
+    import std.json : parseJSON;
+    import css_fixtures : runOracleFixture, FxResult;
+    foreach (wm; ["vertical-lr", "vertical-rl"])
+    {
+        const edges = wm == "vertical-lr" ? `[[0,0,70,150],[0,0,20,120],[20,0,70,50]]` : `[[0,0,70,150],[50,0,70,120],[0,0,50,50]]`;
+        const fx = parseJSON(`{"name": "vertical-viewport", "status": "agreed", "exact": true, "base": "ua",
+            "viewport": {"style": [["display", "block"], ["position", "relative"], ["width", "100px"], ["writing-mode", "` ~ wm ~ `"]]},
+            "fixture": {"style": [["display", "grid"], ["grid-template-columns", "150px"]], "children": [
+                {"style": [["width", "20px"], ["height", "120px"]]},
+                {"style": [["width", "50px"], ["height", "50px"], ["grid-row-start", "2"]]}]},
+            "expected": {"edges": ` ~ edges ~ `}}`);
+        auto ui = new Ui;
+        const r = runOracleFixture(fx, ui);
+        assert(r.status == FxResult.Status.pass, wm ~ ":" ~ r.why);
+    }
+}
+
+/**
+Round 2: `box-sizing: content-box` with what resolves only at layout (css-box-4 §5.1, css-sizing-3 §3.1;
+`grid-items-percentage-paddings-margins-writing-modes-001`, `grid-item-min-width-margin-box-001#10`):
+a percentage padding (of the 200 px grid area's width) widens a fixed content box, `width: 0; padding: 10%`
+being 40 × 40 and `10px × 5px` with `padding: 5% 10px` 30 × 25; a percentage `min-width` adds the padding
+and border, `50%` with 10 px each side and a 5 px border being 125.
+*/
+@("review.round2.contentBox.percentages") @system
+unittest
+{
+    import css_fixtures : runFixture, FxD, FxResult;
+    enum html = `<div style="display: grid; width: 200px; grid-template-columns: 200px; justify-items: start; align-items: start;">`
+        ~ `<div style="box-sizing: content-box; width: 0px; height: 0px; padding: 10%;"></div>`
+        ~ `<div style="box-sizing: content-box; width: 10px; height: 5px; padding: 5% 10px;"></div>`
+        ~ `<div style="box-sizing: content-box; min-width: 50%; height: 10px; padding: 0 10px; border-left-width: 5px;"></div></div>`;
+    double[4][] want = [[0.0, 0, 200, 75], [0.0, 0, 40, 40], [0.0, 40, 30, 25], [0.0, 65, 125, 10]];
+    foreach (cache; [true, false])
+    {
+        auto ui = new Ui;
+        ui.intrinsicCache = cache;
+        const r = runFixture(html, (const(FxD) d) => want, true, ui);
+        assert(r.status == FxResult.Status.pass, r.why);
+        assert(ui.agreementViolations.length == 0);
+    }
+}
+
+/**
+Round 2: intrinsic keywords as min/max sizes (css-sizing-3 §3.2; `grid-item-min-width-margin-box-001`,
+`flex-sizing-*-min-max-*-001`, `standalone-axis-size-007`). Ahem "XX XXX" at 10 px is 30 wide at
+min-content and 60 at max-content; the grid area is 100 wide. `min-width: min-content` lifts a 10 px width
+to 30 (two lines), `max-content` to 60; `max-width: fit-content` brings 150 down to min(60, max(30, 100)),
+`min-content` to 30. In the block axis every keyword is the content height at the box's width:
+`min-height: max-content` lifts 5 px to the two lines' 20, `max-height: min-content` brings 50 down to 10.
+*/
+@("review.round2.limits.intrinsicKeywords") @system
+unittest
+{
+    import css_fixtures : runFixture, FxD, FxResult;
+    enum item = `<div style="display: block; `;
+    enum html = `<div style="display: grid; width: 200px; grid-template-columns: 100px; justify-items: start; `
+        ~ `align-items: start; font-size: 10px; line-height: 1;">`
+        ~ item ~ `width: 10px; min-width: min-content;">XX XXX</div>`
+        ~ item ~ `width: 10px; min-width: max-content;">XX XXX</div>`
+        ~ item ~ `width: 150px; max-width: fit-content;">XX XXX</div>`
+        ~ item ~ `width: 150px; max-width: min-content;">XX XXX</div>`
+        ~ item ~ `width: 30px; height: 5px; min-height: max-content;">XX XXX</div>`
+        ~ item ~ `width: 60px; height: 50px; max-height: min-content;">XX XXX</div></div>`;
+    double[4][] want = [[0.0, 0, 200, 90], [0.0, 0, 30, 20], [0.0, 20, 60, 10], [0.0, 30, 60, 10], [0.0, 40, 30, 20],
+        [0.0, 60, 30, 20], [0.0, 80, 60, 10]];
+    foreach (cache; [true, false])
+    {
+        auto ui = new Ui;
+        ui.intrinsicCache = cache;
+        const r = runFixture(html, (const(FxD) d) => want, true, ui);
+        assert(r.status == FxResult.Status.pass, r.why);
+        assert(ui.agreementViolations.length == 0, format("%s", ui.agreementViolations));
+    }
+}
+
+/// Round 2: a line box of atoms (`lines.Lines`): empty `inline-block`s, separated by collapsible spaces,
+/// wrap greedily; each sits on the baseline (its bottom margin edge, having no line of its own), so a
+/// line holds the strut's 2 px descent below the atoms (Ahem 10 px, `line-height: 1`: 12 px lines).
+@("review.round2.lines.atomsWrapOnTheBaseline") @system
+unittest
+{
+    import css_fixtures : runFixture, FxD, FxResult;
+    enum atom = `<div style="display: inline-block; width: 30px; height: 10px;"></div>`;
+    enum html = `<div id="test-root" style="display: block; width: 100px; line-height: 1;">` ~ atom ~ " " ~ atom
+        ~ " " ~ atom ~ " " ~ atom ~ `</div>`;
+    double[4][] want = [[0, 0, 100, 24], [0, 0, 30, 10], [40, 0, 30, 10], [0, 12, 30, 10], [40, 12, 30, 10]];
+    auto ui = new Ui;
+    const r = runFixture(html, (const(FxD) d) => want, true, ui);
+    assert(r.status == FxResult.Status.pass, r.why);
+}
+
+/// Round 2: `<br>` ends a line; it has no inline size and the strut's content area, at the end of the
+/// line's text (a space before it hangs).
+@("review.round2.lines.brIsAForcedBreak") @system
+unittest
+{
+    import css_fixtures : runFixture, FxD, FxResult;
+    enum html = `<div id="test-root" style="display: block; width: 100px; line-height: 1;">XX <br>X XXX<br></div>`;
+    double[4][] want = [[0, 0, 100, 20], [20, 0, 0, 10], [50, 10, 0, 10]];
+    auto ui = new Ui;
+    const r = runFixture(html, (const(FxD) d) => want, true, ui);
+    assert(r.status == FxResult.Status.pass, r.why);
+}
+
+/// Round 2: `-webkit-line-clamp` (css-overflow-4 §4.1, its legacy `-webkit-box` form): the box's height
+/// ends after its second line; the third is laid out below it (and clipped).
+@("review.round2.lines.lineClamp") @system
+unittest
+{
+    import css_fixtures : runFixture, FxD, FxResult;
+    enum html = `<div id="test-root" style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; `
+        ~ `width: 100px; line-height: 1; overflow: hidden;">X<br>X<br>X</div>`;
+    double[4][] want = [[0, 0, 100, 20], [10, 0, 0, 10], [10, 10, 0, 10]];
     auto ui = new Ui;
     const r = runFixture(html, (const(FxD) d) => want, true, ui);
     assert(r.status == FxResult.Status.pass, r.why);

@@ -21,7 +21,7 @@ ones (fractional px) edge by edge within one unit.
 */
 module css_fixtures;
 
-import std.algorithm : canFind, endsWith, startsWith, splitter, map, filter, any;
+import std.algorithm : canFind, endsWith, startsWith, splitter, map, filter, any, all;
 import std.array : array, split, replace;
 import std.conv : to, ConvException;
 import std.format : format;
@@ -33,6 +33,7 @@ import uicore;
 import fluid;
 import grid;
 import flexbox; // Round 2
+import lines : Lines, Piece; // Round 2: line boxes of atoms and Ahem text
 
 // ── HTML subset ─────────────────────────────────────────────────────────────
 
@@ -42,6 +43,11 @@ final class FxElem
     string[string] style;
     FxElem[] kids;
     string text; // concatenated text content of a leaf
+    /// Round 2: the text before each child and after the last, verbatim (`runs.length == kids.length + 1`)
+    string[] runs;
+    /// Round 2: an anonymous box the harness made (around inline content beside blocks, or a text run in a
+    /// grid or flex container): laid out, not compared
+    bool anon;
 }
 
 /// Thrown for anything outside the subset: the fixture is skipped, not failed.
@@ -96,15 +102,22 @@ private FxElem parseElem(string s, ref size_t i) @safe
         if (s[i .. $].startsWith("</"))
         {
             i = s.indexOf('>', i) + 1;
+            while (e.runs.length < e.kids.length + 1)
+                e.runs ~= "";
             return e;
         }
         if (s[i] == '<')
         {
+            while (e.runs.length < e.kids.length + 1)
+                e.runs ~= "";
             e.kids ~= parseElem(s, i);
             continue;
         }
         const n = s.indexOf('<', i);
         e.text ~= decode(s[i .. n]);
+        while (e.runs.length < e.kids.length + 1)
+            e.runs ~= "";
+        e.runs[e.kids.length] ~= decode(s[i .. n]);
         i = n;
     }
 }
@@ -140,6 +153,9 @@ private enum int lhNormal = 1_000_000;
 private bool parentIsGrid;
 /// Round 2: whether the element being lowered sits in block flow (its parent, or the viewport for the root, is a block)
 private bool parentIsBlock, rootInBlock;
+/// Round 2: the content width (px) of the nearest size container of a fixed width, which `cqi` lengths resolve
+/// against; NaN: none (a fluid font size then has no static value)
+private double cqiPx = double.nan;
 
 /// Round 2: whether the element being lowered is rtl (`left`/`right` alignment); any element tag in a grid or flex.
 private bool alignRtl;
@@ -149,12 +165,17 @@ private bool fixedCbHere;
 private bool uaBase;
 private enum anyTag = true; // (a grid or flex item is blockified, whatever its tag)
 
+/// Round 2: `n` `ch` in layout units: the advance of "0" in the element's font (css-values-4 §6.1.1):
+/// Ahem's square, DejaVu Sans Mono's 0.6021 em (`monospace`), or DejaVu Sans's (and Serif's) 1303/2048 em.
+private double chUnits(double n) @safe
+    => n * emUnits * (fontProp ? cast(double) dejaVuAdvance('0') / dejaVuUpm : fontAdvance / 10_000.0);
+
 private int px(string v) @safe
 {
     v = v.strip;
     if (v == "0")
         return 0;
-    // Round 2: border-width keywords, em, rem
+    // Round 2: border-width keywords, em, rem, ch
     switch (v)
     {
         case "thin": return 1 * S;
@@ -166,6 +187,8 @@ private int px(string v) @safe
         return cast(int) floor(v[0 .. $ - 3].to!double * 16 * S + 0.5);
     if (v.endsWith("em"))
         return cast(int) floor(v[0 .. $ - 2].to!double * emUnits + 0.5);
+    if (v.endsWith("ch"))
+        return cast(int) floor(chUnits(v[0 .. $ - 2].to!double) + 0.5);
     if (!v.endsWith("px"))
         throw new Unsupported("length " ~ v);
     const d = v[0 .. $ - 2].to!double * S;
@@ -182,6 +205,8 @@ private int px64(string v) @safe
         return toLu(v[0 .. $ - 3].to!double * 16 * S);
     if (v.endsWith("em"))
         return toLu(v[0 .. $ - 2].to!double * emUnits);
+    if (v.endsWith("ch"))
+        return toLu(chUnits(v[0 .. $ - 2].to!double));
     if (!v.endsWith("px"))
         throw new Unsupported("length " ~ v);
     return toLu(v[0 .. $ - 2].to!double * S); // ×64 of a layout unit
@@ -600,7 +625,14 @@ final class FxD
     bool blockThrough;    // Round 2: its children's edge margins collapse through it (`Block.collapseThrough`)
     Flex flex;
     bool none; // Round 2: `display: none`
-    bool hasKids() const @safe pure nothrow @nogc => isGrid || isFlex || isBlock || (none && kids.length);
+    bool hasKids() const @safe pure nothrow @nogc => isGrid || isFlex || isBlock || isLines || (none && kids.length);
+    /// Round 2: an inline formatting context (`Lines`): its children are its atoms and breaks
+    bool isLines;
+    Lines lines;
+    /// Round 2: a `<br>` (a child of a `Lines` box, placed by it)
+    bool isBr;
+    /// Round 2: an anonymous box (`FxElem.anon`): laid out, not one of the compared nodes
+    bool anon;
     bool hasText;
     AhemText text;
     FxD[] kids;
@@ -744,7 +776,7 @@ private Inset insets(string[string] st) @safe
 private Sizing limit(string v, bool isMax) @safe
 {
     v = v.strip;
-    if (v == (isMax ? "none" : "auto"))
+    if (v == (isMax ? "none" : "auto") || sizeKey(v)) // (Round 2: a keyword goes to `Lay.minWKey` …)
         return Sizing.fit;
     if (v.endsWith("%"))
     {
@@ -789,11 +821,17 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
     bool vertIn = false, bool vrlIn = false, Len fontL = Len.init, int lh100 = lhNormal) @safe
 {
     auto d = new FxD;
+    d.anon = e.anon; // Round 2
+    const cqiIn = cqiPx;
+    scope (exit)
+        cqiPx = cqiIn;
     // Round 2: layout or paint containment and size containers establish an independent formatting context
     // (read before `normalize` drops `contain`): no subgrid
     const cont = e.style.get("contain", "none"), ctype = e.style.get("container-type", "normal").strip;
     const independent = ["layout", "paint", "strict", "content"].any!(w => cont.split.canFind(w))
         || ctype == "size" || ctype == "inline-size";
+    // (and `scrollbar-gutter: stable`, which `normalize` drops)
+    const stableGutter = e.style.get("scrollbar-gutter", "auto").strip == "stable";
     // Round 2: on a `"ua"` page a border side's style is `none` unless set (Taffy's base sets `solid`):
     // its width computes to 0 (read before `normalize` drops the paint-only styles)
     // (and the font, before `normalize` drops a family that is not monospace)
@@ -848,11 +886,26 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
             fixedCbHere = false;
     }
     const fixedOk = fixedIn;
-    normalize(e, root, rtlIn, vertIn, vrlIn); // Round 2: the WPT corpora's cascaded styles
+    // Round 2: `display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: N` is a block container
+    // whose height ends after its Nth line (css-overflow-4 §4.1 `line-clamp`, its legacy form)
+    int clampN;
+    if (e.style.get("display", "").strip == "-webkit-box")
+    {
+        const cl = e.style.get("-webkit-line-clamp", "none").strip;
+        if (cl == "none" || e.style.get("-webkit-box-orient", "horizontal").strip != "vertical")
+            throw new Unsupported("display -webkit-box");
+        clampN = cl.to!int;
+        e.style["display"] = "block";
+        e.style.remove("-webkit-line-clamp");
+    }
+    // Round 2: a floated root is a formatting-context root (no margin collapses through it)
+    const floatRoot = root && e.style.get("float", "none").strip != "none";
+    // (a grid or flex item: `float` and `clear` have no effect on it, css-grid-2 §3.1 and css-flexbox-1 §3)
+    normalize(e, root, rtlIn, vertIn, vrlIn, (parentIsGrid && !root) || inFlex); // Round 2: the WPT corpora's cascaded styles
     emUnits = fontPx;
     const inGrid = parentIsGrid && !root;
     parentIsGrid = false;
-    const inBlock = root ? rootInBlock : parentIsBlock;
+    const inBlock = root ? rootInBlock && !floatRoot : parentIsBlock;
     parentIsBlock = false;
     const advIn = fontAdvance;
     scope (exit)
@@ -906,7 +959,11 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
     if (auto v = "font-size" in e.style)
     {
         if (isCalc(*v)) // Round 2: a fluid size, inherited
+        {
             fontL = calcLen(*v);
+            if (cqiPx == cqiPx) // Round 2: its value here, for `em` lengths and line boxes
+                fontPx = staticLu(fontL);
+        }
         else
         {
             fontPx = px(*v);
@@ -949,10 +1006,18 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
     d.lay.pad = padding(e.style, d.lay);
     d.lay.borderBox = true; // Round 2: every fixture box is `box-sizing: border-box`
     d.lay.margin = margins(e.style);
-    if (auto v = "min-width" in e.style) d.lay.minW = limit(*v, false);
-    if (auto v = "max-width" in e.style) d.lay.maxW = limit(*v, true);
-    if (auto v = "min-height" in e.style) d.lay.minH = limit(*v, false);
-    if (auto v = "max-height" in e.style) d.lay.maxH = limit(*v, true);
+    // Round 2: a min/max size may be an intrinsic keyword (css-sizing-3 §3.2): `Lay.minWKey` …, the size `fit`
+    SizeKey limitKey(string v, bool vertical)
+    {
+        const k = sizeKey(v);
+        if (k == SizeKey.stretch || (k && vertical))
+            throw new Unsupported("min/max size " ~ v.strip ~ (vertical ? " in a vertical writing mode" : ""));
+        return k;
+    }
+    if (auto v = "min-width" in e.style) { d.lay.minW = limit(*v, false); d.lay.minWKey = limitKey(*v, d.vertical); }
+    if (auto v = "max-width" in e.style) { d.lay.maxW = limit(*v, true); d.lay.maxWKey = limitKey(*v, d.vertical); }
+    if (auto v = "min-height" in e.style) { d.lay.minH = limit(*v, false); d.lay.minHKey = limitKey(*v, d.vertical); }
+    if (auto v = "max-height" in e.style) { d.lay.maxH = limit(*v, true); d.lay.maxHKey = limitKey(*v, d.vertical); }
     if (auto v = "aspect-ratio" in e.style) d.lay.aspect = ratio(*v);
     // Round 2: borders, per side, fold into the padding: with `box-sizing: border-box` the two are
     // the same inset to every layout here (no percentage is a border, and no scrollbar sits between)
@@ -1026,19 +1091,23 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
             d.scroll = Scroll(x: cx || cy, y: cx || cy);
         enum bar = 15 * S;
         // a vertical bar is on the left in rtl (horizontal) and in vertical-rl, as Chromium and WebKit place it
-        if (oy == "scroll" && ((rtlHere && !d.vertical) || d.vrl))
+        // `scrollbar-gutter: stable` reserves the block-axis scrollbar's gutter of any scroll container
+        // (css-overflow-4 §4.1): the vertical bar's, or in a vertical writing mode the horizontal one's
+        const vbar = oy == "scroll" || (stableGutter && !d.vertical && (cx || cy));
+        const hbar = ox == "scroll" || (stableGutter && d.vertical && (cx || cy));
+        if (vbar && ((rtlHere && !d.vertical) || d.vrl))
         {
             d.lay.pad.l = cast(ushort) (d.lay.pad.l + bar);
             d.lay.border.l = cast(ushort) (d.lay.border.l + bar);
             d.lay.gutter.l = bar;
         }
-        else if (oy == "scroll")
+        else if (vbar)
         {
             d.lay.pad.r = cast(ushort) (d.lay.pad.r + bar);
             d.lay.border.r = cast(ushort) (d.lay.border.r + bar);
             d.lay.gutter.r = bar;
         }
-        if (ox == "scroll")
+        if (hbar)
         {
             d.lay.pad.b = cast(ushort) (d.lay.pad.b + bar);
             d.lay.border.b = cast(ushort) (d.lay.border.b + bar);
@@ -1047,6 +1116,9 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
     }
     if (contentBox) // Round 2: sizes name the content box: add the padding and border (fixed ones)
         contentToBorderBox(d.lay);
+    // Round 2: a size container of a fixed width: `cqi` lengths inside it resolve against its content width
+    if (d.lay.container && d.lay.w.mode == SizeMode.fixed && !d.lay.w.len.isSet)
+        cqiPx = (d.lay.w.value - d.lay.pad.l - d.lay.pad.r) / cast(double) S;
     // placement in the parent grid
     // Round 2: placement as a `GridItem` record (names, spans of any size)
     GridItem gi;
@@ -1074,7 +1146,11 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
     if (auto v = "grid-row-end" in e.style) gi.rowEnd = gridLine(*v);
     bool jsafe, asafe;
     if (auto v = "justify-self" in e.style)
+    {
+        alignRtl = rtlIn; // Round 2: `left`/`right` are the containing block's, not the item's own direction
         js = selfAlign(*v, jsafe);
+        alignRtl = rtlHere;
+    }
     if (auto v = "align-self" in e.style)
         as = selfAlign(*v, asafe);
     gi.justify = js;
@@ -1188,6 +1264,13 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
                 pct = -1;
                 return;
             }
+            double cp, cl;
+            if (isCalc(v) && pctCalc(v, cp, cl)) // Round 2: `calc(P% ± Lpx)`: both parts, which the grid adds
+            {
+                pct = cast(int) floor(cp * 100 + 0.5);
+                l = Len.px64(toLu(cl * S));
+                return;
+            }
             if (isCalc(v)) // Round 2
             {
                 l = calcLen(v);
@@ -1232,23 +1315,31 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         }
         // Round 2: `direction` comes through the env (`Env.rtl`), inherited
         d.grid = g;
-        foreach (k; e.kids)
+        // Round 2: a run of text between the children is an anonymous grid item (css-grid-2 §6)
+        foreach (k; withAnonymousItems(e))
         {
-            if (k.tag != "div" && !anyTag)
-                throw new Unsupported("element " ~ k.tag);
             parentIsGrid = true;
             d.kids ~= lower(k, false, fontPx, false, false, rtlHere, d.vertical, d.vrl, fontL, lh100);
         }
-        if (e.text.strip.length)
-            throw new Unsupported("text directly in a grid");
         return d;
     }
     // (Round 2: `direction` is inherited through the env, set below for any element)
     // Round 2: a flex or block container with element children
+    // Round 2: a block container whose children are inline-level (text, atoms, `<br>`) holds lines
+    if (e.kids.length && display == "block" && e.kids.all!(k => inlineLevel(k) || outOfFlow(k))
+        && (e.kids.any!(k => inlineLevel(k)) || e.runs.any!(r => !isSpace(r))))
+    {
+        lineBox(d, e, fontPx, rtlHere, fontL, lh100);
+        d.lines.clamp = clampN;
+        return d;
+    }
     if (e.kids.length)
     {
-        if (e.text.strip.length)
-            throw new Unsupported("text beside elements in a flex/block container");
+        // Round 2: a block container's inline content beside its blocks goes in anonymous blocks (CSS 2
+        // §9.2.1.1); a flex container's runs of text are anonymous flex items (css-flexbox-1 §4)
+        auto ks = display == "block" ? withAnonymousBlocks(e) : withAnonymousItems(e);
+        if (clampN) // (Round 2: the count would run on into its blocks' lines)
+            throw new Unsupported("line-clamp through nested blocks");
         d.isFlex = display == "flex";
         d.isBlock = display == "block";
         // Round 2: a block in block flow that is no formatting-context root lets its children's margins
@@ -1262,11 +1353,13 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
                 const fd = (*v).strip;
                 f.column = fd == "column" || fd == "column-reverse";
                 f.reverse = fd == "row-reverse";
-                if (fd == "column-reverse")
-                    throw new Unsupported("flex-direction column-reverse");
+                f.columnReverse = fd == "column-reverse"; // Round 2
             }
             if (auto v = "flex-wrap" in e.style)
-                f.wrap = (*v).strip == "wrap";
+            {
+                f.wrap = (*v).strip == "wrap" || (*v).strip == "wrap-reverse";
+                f.wrapReverse = (*v).strip == "wrap-reverse"; // Round 2
+            }
             if (auto v = "align-items" in e.style)
                 f.alignItems = selfAlign(*v);
             bool safe;
@@ -1286,15 +1379,18 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
                 f.rowGap = px(*v);
             d.flex = f;
         }
-        foreach (k; e.kids)
+        foreach (k; ks)
         {
-            if (k.tag != "div" && !d.isFlex && ("display" !in k.style))
+            if (k.tag != "div" && !d.isFlex && ("display" !in k.style) && !k.anon)
                 throw new Unsupported("element " ~ k.tag);
             parentIsBlock = d.isBlock;
             d.kids ~= lower(k, false, fontPx, d.isFlex, false, rtlHere, d.vertical, d.vrl, fontL, lh100);
         }
         return d;
     }
+    // Round 2: monospace metrics are not the harness's beyond the advance (the owner's scope: only Ahem text)
+    if (e.anon && fontAdvance != 10_000)
+        throw new Unsupported("font-family monospace (not Ahem) with text in an anonymous box");
     auto words = appender!(int[]);
     auto units = appender!(int[]); // Round 2: each word's DejaVu Sans advances (proportional text)
     bool[] spaces;
@@ -1365,6 +1461,226 @@ private int dejaVuAdvance(dchar c) @safe pure nothrow @nogc
 
 import std.array : appender;
 
+// ── Round 2: inline content (line boxes of atoms and Ahem text) ─────────────
+
+/// Round 2: tags whose UA `display` is `inline` (a `"ua"` page's elements keep it unless set).
+private immutable string[] inlineTags = ["span", "i", "b", "em", "strong", "a", "code", "small", "big", "u", "s",
+    "sub", "sup", "label", "abbr", "cite", "q", "tt", "var", "font"];
+
+/// Round 2: white space only (collapsible spaces, U+200B).
+private bool isSpace(string r) @safe
+{
+    foreach (dchar c; r)
+        if (c != ' ' && c != '\n' && c != '\t' && c != '\r' && c != '\f' && c != '​')
+            return false;
+    return true;
+}
+
+/// Round 2: absolutely positioned (out of flow wherever it sits).
+private bool outOfFlow(FxElem k) @safe
+{
+    const p = k.style.get("position", "static").strip;
+    return p == "absolute" || p == "fixed";
+}
+
+/// Round 2: `k`'s outer display, before blockification.
+private string rawDisplay(FxElem k) @safe
+    => k.style.get("display", uaBase ? (inlineTags.canFind(k.tag) ? "inline" : "block") : "flex").strip;
+
+/// Round 2: `k` is inline-level in a block container: a `<br>`, an atom, or an inline box.
+private bool inlineLevel(FxElem k) @safe
+    => !k.anon && !outOfFlow(k) && (k.tag == "br" || rawDisplay(k).startsWith("inline"));
+
+private string runOf(FxElem e, size_t i) @safe => i < e.runs.length ? e.runs[i] : "";
+
+/// Round 2: an anonymous box around `kids` and their text runs (`runs.length == kids.length + 1`).
+private FxElem anonymous(FxElem[] kids, string[] runs) @safe
+{
+    auto a = new FxElem;
+    a.tag = "anon";
+    a.anon = true;
+    a.style["display"] = "block";
+    a.kids = kids;
+    a.runs = runs;
+    foreach (r; runs)
+        a.text ~= r;
+    return a;
+}
+
+/// Round 2: a grid or flex container's children, each run of text between them an anonymous item.
+private FxElem[] withAnonymousItems(FxElem e) @safe
+{
+    FxElem[] r;
+    foreach (i; 0 .. e.kids.length + 1)
+    {
+        if (!isSpace(runOf(e, i)))
+            r ~= anonymous(null, [runOf(e, i)]);
+        if (i < e.kids.length)
+            r ~= e.kids[i];
+    }
+    return r;
+}
+
+/// Round 2: a block container's children with its inline content (text, inline-level children, and
+/// the out-of-flow ones among them) in anonymous blocks between its block-level ones.
+private FxElem[] withAnonymousBlocks(FxElem e) @safe
+{
+    FxElem[] r, group;
+    string[] runs = [""];
+    bool content;
+    void flush()
+    {
+        if (content)
+            r ~= anonymous(group, runs);
+        else
+            r ~= group; // only out-of-flow children (and white space)
+        group = null;
+        runs = [""];
+        content = false;
+    }
+    foreach (i; 0 .. e.kids.length + 1)
+    {
+        runs[$ - 1] ~= runOf(e, i);
+        content = content || !isSpace(runOf(e, i));
+        if (i == e.kids.length)
+            break;
+        auto k = e.kids[i];
+        if (inlineLevel(k) || (outOfFlow(k) && content))
+        {
+            group ~= k;
+            runs ~= "";
+            content = content || inlineLevel(k);
+        }
+        else
+        {
+            flush();
+            r ~= k;
+        }
+    }
+    flush();
+    return r;
+}
+
+/// Round 2: the static value (layout units) of a `cqi` length where the size container's width is known, truncated
+/// to a layout unit (as Gecko truncates a font size to its 1/60 px app units: the tier's bias check prefers it).
+private int staticLu(Len l) @safe
+{
+    if (l.kind == LenKind.fixed)
+        return cast(int) floor(l.min64 / 64.0 + 0.5);
+    if (l.kind != LenKind.linear || cqiPx != cqiPx)
+        throw new Unsupported("a fluid length without a static container width");
+    const w = cqiPx * S;
+    const v = l.min64 + (cast(double) l.max64 - l.min64) * (w - l.fromW) / (cast(double) l.toW - l.fromW);
+    return cast(int) floor(v / 64.0);
+}
+
+/**
+Round 2: makes `d` (lowered from `e`) a line box (`Lines`): `e`'s text runs become words of Ahem glyphs
+and collapsible spaces, its `<br>`s forced breaks, its `inline-block`/`inline-grid`/`inline-flex` children
+atoms (lowered as blocks, grids, flex boxes), its out-of-flow children plain children. The strut is the
+element's font: Ahem's ascent and descent (0.8 and 0.2 em) or DejaVu Sans's (0.928 and 0.236 em, each
+rounded to a pixel, as Blink rounds a font's), its `line-height`. A non-atomic inline box, text in another
+font, or another `vertical-align` than `baseline` or a length is a skip.
+*/
+private void lineBox(FxD d, FxElem e, int fontPx, bool rtlHere, Len fontL, int lh100) @safe
+{
+    import std.utf : byDchar;
+    Piece[] ps;
+    bool pend;
+    int glyphs;
+    void word()
+    {
+        if (glyphs)
+            ps ~= Piece(Piece.Kind.word, pend, false, glyphs);
+        if (glyphs)
+            pend = false;
+        glyphs = 0;
+    }
+    const prop = fontProp, mono = fontAdvance != 10_000;
+    void text(string s)
+    {
+        foreach (dchar c; s.byDchar)
+        {
+            if (c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == '\f')
+            {
+                word();
+                pend = true;
+            }
+            else if (c == '​')
+                word();
+            else
+            {
+                if (prop || mono)
+                    throw new Unsupported("font-family " ~ (mono ? "monospace" : "DejaVu Sans") ~ " text in a line");
+                glyphs++;
+            }
+        }
+    }
+    foreach (i, k; e.kids)
+    {
+        text(runOf(e, i));
+        word();
+        if (outOfFlow(k))
+        {
+            parentIsBlock = false;
+            d.kids ~= lower(k, false, fontPx, false, false, rtlHere, d.vertical, d.vrl, fontL, lh100);
+            continue;
+        }
+        if (k.tag == "br")
+        {
+            auto b = new FxD;
+            b.isBr = true;
+            b.rtl = rtlHere;
+            b.vertical = d.vertical;
+            b.vrl = d.vrl;
+            b.sideways = d.sideways;
+            ps ~= Piece(Piece.Kind.br, pend, false, cast(int) d.kids.length);
+            pend = false;
+            d.kids ~= b;
+            continue;
+        }
+        const dv = rawDisplay(k);
+        if (dv != "inline-block" && dv != "inline-grid" && dv != "inline-flex")
+            throw new Unsupported("non-atomic inline box (display " ~ dv ~ ")");
+        int shift;
+        if (auto v = "vertical-align" in k.style)
+        {
+            const va = (*v).strip;
+            if (va != "baseline")
+            {
+                if (!(va.endsWith("px") || va.endsWith("em")) || (va.endsWith("em") && "font-size" in k.style))
+                    throw new Unsupported("vertical-align " ~ va);
+                emUnits = fontPx;
+                shift = px(va); // positive raises
+            }
+        }
+        ps ~= Piece(Piece.Kind.atom, pend, dv == "inline-block", cast(int) d.kids.length, shift);
+        pend = false;
+        parentIsBlock = false;
+        d.kids ~= lower(k, false, fontPx, false, false, rtlHere, d.vertical, d.vrl, fontL, lh100);
+    }
+    text(runOf(e, e.kids.length));
+    word();
+    const f = fontPx / cast(double) S;
+    int a, dd;
+    if (prop)
+    {
+        a = S * cast(int) floor(0.928 * f + 0.5);
+        dd = S * cast(int) floor(0.236 * f + 0.5);
+    }
+    else if (mono)
+        throw new Unsupported("font-family monospace strut");
+    else
+    {
+        a = S * cast(int) floor(0.8 * f + 0.5);
+        dd = S * cast(int) floor(0.2 * f + 0.5);
+    }
+    const lineH = lh100 == lhNormal ? -1 : lh100 < 0 ? -lh100 : cast(int) floor(f * S * lh100 / 100.0); // (floored to a layout unit)
+    const space = prop ? cast(int) ((cast(long) fontPx * dejaVuAdvance(' ') + dejaVuUpm / 2) / dejaVuUpm) : fontPx;
+    d.isLines = true;
+    d.lines = Lines(ps.idup, fontPx, space, a, dd, lineH);
+}
+
 private Node buildFx(ref Ui ui, const(FxD) d) @safe pure nothrow @nogc
 {
     const item = ui.itemData(d.item); // Round 2: read by a parent grid
@@ -1382,6 +1698,9 @@ private Node buildFx(ref Ui ui, const(FxD) d) @safe pure nothrow @nogc
     if (d.isBlock)
         return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, custom: ui.layout(Block(d.blockThrough)), children:
             d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
+    if (d.isLines) // Round 2
+        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, custom: ui.layout(d.lines), children:
+            d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
     if (d.hasText)
         return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, children:
             ui.box(custom: ui.layout(d.text)));
@@ -1393,7 +1712,8 @@ private Node buildFx(ref Ui ui, const(FxD) d) @safe pure nothrow @nogc
 private void collect(ref const Ui ui, Node n, const(FxD) d, Rect origin, ref Rect[] out_) @safe
 {
     const r = ui.rectOf(n);
-    out_ ~= Rect(r.x - origin.x, r.y - origin.y, r.w, r.h);
+    if (!d.anon) // Round 2: an anonymous box is not a node
+        out_ ~= Rect(r.x - origin.x, r.y - origin.y, r.w, r.h);
     if (!d.hasKids)
         return;
     foreach (i, k; ui.kidsOf(n))
@@ -1421,6 +1741,12 @@ private double[4][] absolute(const(FxD) d, const(JSONValue)[] nodes) @trusted
     double v(const JSONValue x) => x.type == JSONType.integer ? x.integer : x.type == JSONType.uinteger ? x.uinteger : x.floating;
     void walk(const(FxD) n, double px, double py)
     {
+        if (n.anon) // Round 2: not a node; its children are, relative to its parent
+        {
+            foreach (k; n.kids)
+                walk(k, px, py);
+            return;
+        }
         if (at >= nodes.length)
             return;
         const e = nodes[at++].array;
@@ -1548,13 +1874,20 @@ private FxElem fromTree(const JSONValue t) @trusted
     if ("style" in t.object)
         foreach (pair; t["style"].array)
             e.style[pair[0].str.toLower] = pair[1].str.strip;
+    e.runs = [""];
     if ("children" in t.object)
         foreach (c; t["children"].array)
         {
             if (c.type == JSONType.string)
+            {
                 e.text ~= (e.text.length ? " " : "") ~ c.str;
+                e.runs[e.kids.length] ~= c.str;
+            }
             else
+            {
                 e.kids ~= fromTree(c);
+                e.runs ~= "";
+            }
         }
     return e;
 }
@@ -1603,15 +1936,21 @@ FxResult runOracleFixture(const JSONValue fx, Ui* ui, bool cache, out int[4][] g
         auto rootEl = fromTree(fx["fixture"]);
         // Round 2: a root's percentage width or height in a block viewport of a fixed size is that many px
         // (so a content-box root adds its padding and border to it)
-        if (vpBlock)
-        {
-            auto vs = fromTree(fx["viewport"]).style;
-            foreach (k; ["width", "height"])
-                if (auto v = k in rootEl.style)
-                    if ((*v).strip.endsWith("%") && k in vs && vs[k].strip.endsWith("px"))
-                        rootEl.style[k] = format("%spx", vs[k].strip[0 .. $ - 2].to!double * (*v).strip[0 .. $ - 1].to!double / 100);
-        }
-        d = lower(rootEl, true, (uaBase ? 16 : 10) * S, ("viewport" in fx.object) && !vpBlock);
+        // Round 2: a vertical viewport (`writing-mode` on the block around the root) is an orthogonal flow in
+        // the page: its inline size, the height, is its fit-content size in the page's (css-writing-modes-4
+        // §7.3), and the root inherits its writing mode. The root's percentages would resolve against that
+        // height, which the harness does not resolve up front.
+        const vpWm = "viewport" in fx.object ? fromTree(fx["viewport"]).style.get("writing-mode", "horizontal-tb").strip
+            : "horizontal-tb";
+        if (vpWm != "horizontal-tb" && vpWm != "vertical-lr" && vpWm != "vertical-rl")
+            throw new Unsupported("viewport writing-mode " ~ vpWm);
+        const vpVertical = vpWm != "horizontal-tb";
+        if (vpVertical && rootEl.style.byValue.any!(v => v.canFind('%')))
+            throw new Unsupported("a percentage in a vertical viewport");
+        if (vpBlock && !vpVertical)
+            rootPercentages(rootEl, fromTree(fx["viewport"]).style);
+        d = lower(rootEl, true, (uaBase ? 16 : 10) * S, ("viewport" in fx.object) && !vpBlock, false, false, vpVertical,
+            vpWm == "vertical-rl");
         if ("viewport" in fx.object)
         {
             auto v = fromTree(fx["viewport"]);
@@ -1623,6 +1962,9 @@ FxResult runOracleFixture(const JSONValue fx, Ui* ui, bool cache, out int[4][] g
             if (v.style.get("position", "") == "relative")
                 v.style.remove("position");
             vp.lay.borderBox = true;
+            vp.vertical = vpVertical;
+            vp.vrl = vpWm == "vertical-rl";
+            v.style.remove("writing-mode");
             if (auto w = "width" in v.style)
                 if (*w != "max-content")
                     vp.lay.w = sizing(*w);
@@ -1669,6 +2011,12 @@ FxResult runOracleFixture(const JSONValue fx, Ui* ui, bool cache, out int[4][] g
         const got = ourEdges(*ui, root, d);
         gotEdges = got.dup;
         violations = ui.agreementViolations;
+        // Round 2: a tier fixture is held to its range per edge and its line counts, not the edge rule
+        if (auto t = "tier" in fx["expected"].object)
+        {
+            const why = tierGate(*ui, root, d, *t);
+            return why.length ? FxResult(FxResult.Status.fail, why) : FxResult(FxResult.Status.pass);
+        }
         if (got.length != want.length)
             return FxResult(FxResult.Status.fail, format("%s elements, the golden %s", got.length, want.length));
         string diffs;
@@ -1684,7 +2032,106 @@ FxResult runOracleFixture(const JSONValue fx, Ui* ui, bool cache, out int[4][] g
         return diffs.length ? FxResult(FxResult.Status.fail, diffs) : FxResult(FxResult.Status.pass);
     }
     catch (Throwable t)
+    {
+        if (debugThrow)
+            throw t;
         return FxResult(FxResult.Status.fail, "crash: " ~ t.msg);
+    }
+}
+
+/// Debugging aid: rethrow a crash (`zz_debug2`).
+bool debugThrow;
+
+// ── Round 2: the fractional-font tier (`fixtures/oracle/SCHEMA.md`, "The fractional-font tier") ──
+
+/// Round 2: the tier's signed errors from the median at every gated edge where the voters are not all
+/// integral, horizontal (`l`, `r`) and vertical (`t`, `b`): ours, and each voter's own (the bias check).
+struct TierBias
+{
+    double[] h, v;
+    double[][string] voterH, voterV;
+    size_t fixtures;
+}
+
+/// Round 2: where `runOracleFixture` adds a tier fixture's errors (null: nowhere).
+TierBias* tierSink;
+
+/// The unrounded rects of the built fixture (px), pre-order as `collect`, with each node and its `FxD`.
+private void collectNodes(ref const Ui ui, Node n, const(FxD) d, ref double[4][] rects, ref Node[] nodes,
+    ref const(FxD)[] ds) @safe
+{
+    if (!d.anon)
+    {
+        const r = ui.layoutRectOf(n);
+        const s = cast(double) ui.layoutScale;
+        rects ~= [r.x / s, r.y / s, (r.x + r.w) / s, (r.y + r.h) / s];
+        nodes ~= n;
+        ds ~= d;
+    }
+    if (!d.hasKids)
+        return;
+    foreach (i, k; ui.kidsOf(n))
+        collectNodes(ui, Node(k), d.kids[i], rects, nodes, ds);
+}
+
+/**
+Round 2: the tier gate for one fixture: every unrounded edge (relative to the root's unrounded top-left)
+within `expected.tier.lo` … `hi` (1e-6 slack), and every element's line count equal to
+`expected.tier.lines` (a line box's count, `Lines`; a text leaf's at its width). Adds the bias check's
+errors to `tierSink`. Empty: it passes.
+*/
+private string tierGate(ref const Ui ui, Node root, const(FxD) d, const JSONValue t) @trusted
+{
+    double[4][] rects;
+    Node[] nodes;
+    const(FxD)[] ds;
+    collectNodes(ui, root, d, rects, nodes, ds);
+    double v(const JSONValue x) => x.type == JSONType.integer ? x.integer : x.type == JSONType.uinteger ? x.uinteger : x.floating;
+    const lo = t["lo"].array, hi = t["hi"].array, med = t["median"].array;
+    if (rects.length != lo.length)
+        return format("%s elements, the tier %s", rects.length, lo.length);
+    const o = rects[0];
+    string diffs;
+    foreach (i, r; rects)
+        foreach (k; 0 .. 4)
+        {
+            const e = r[k] - o[k % 2];
+            if (e < v(lo[i][k]) - 1e-6 || e > v(hi[i][k]) + 1e-6)
+                diffs ~= format(" [%s.%s] %.3f not in [%.3f, %.3f]", i, "ltrb"[k], e, v(lo[i][k]), v(hi[i][k]));
+        }
+    foreach (pair; t["lines"].array)
+    {
+        const i = cast(size_t) pair[0].integer, want = pair[1].integer;
+        const got = i < ds.length && ds[i].isLines ? ui[nodes[i]].result : -1;
+        if (got != want)
+            diffs ~= format(" [%s] %s lines, want %s", i, got, want);
+    }
+    if (tierSink !is null)
+    {
+        tierSink.fixtures++;
+        const voters = t["voters"].array;
+        foreach (i, r; rects)
+            foreach (k; 0 .. 4)
+            {
+                bool integral = true;
+                foreach (vt; voters)
+                {
+                    const x = v(t["edges"][vt.str][i][k]);
+                    integral = integral && x == floor(x);
+                }
+                if (integral)
+                    continue;
+                const m = v(med[i][k]);
+                auto ours = k % 2 ? &tierSink.v : &tierSink.h;
+                *ours ~= r[k] - o[k % 2] - m;
+                foreach (vt; voters)
+                {
+                    auto byV = k % 2 ? &tierSink.voterV : &tierSink.voterH;
+                    (*byV)[vt.str] ~= v(t["edges"][vt.str][i][k]) - m;
+                }
+            }
+    }
+    return diffs;
 }
 
 /// Runs every shard of an oracle corpus (`fixtures/oracle/<corpus>/shard-*.jsonl`).
@@ -1813,7 +2260,7 @@ Maps a cascaded style onto the subset the harness lowers: logical properties to 
 types blockified (a grid item or the root is blockified anyway), border sides whose style is
 `none` given no width. Anything left that changes layout is rejected later as unsupported.
 */
-private void normalize(FxElem e, bool root, bool rtlIn, bool vertIn, bool vrlIn) @safe
+private void normalize(FxElem e, bool root, bool rtlIn, bool vertIn, bool vrlIn, bool item = false) @safe
 {
     auto st = e.style;
     foreach (k; paintOnly)
@@ -1838,10 +2285,34 @@ private void normalize(FxElem e, bool root, bool rtlIn, bool vertIn, bool vrlIn)
         return true;
     }
     // (the reason names the property: it decides the fixture's scope, `scopeOf`)
+    // size containment (`size`, `strict`, `inline-size`) sizes a box as if empty: no change when its sizes are fixed
+    if (auto c = "contain" in st)
+    {
+        bool fixedPx(string k) => k in st && st[k].strip.endsWith("px");
+        const ws = (*c).split;
+        const sizeC = ws.canFind("size") || ws.canFind("strict"), inl = ws.canFind("inline-size");
+        if ((sizeC && fixedPx("width") && fixedPx("height")) || (inl && !sizeC && fixedPx("width")))
+            st.remove("contain"); // (`independent` read it already)
+    }
     static immutable string[2][] limited = [["font-size-adjust", "none"], ["text-indent", "0 0px"], ["float", "none"],
         ["clear", "none"], ["column-count", "auto"], ["column-width", "auto"], ["-webkit-line-clamp", "none"],
-        ["column-wrap", "auto nowrap"], ["column-height", "auto"], ["scrollbar-gutter", "auto"],
+        ["column-wrap", "auto nowrap"], ["column-height", "auto"], ["scrollbar-gutter", "auto stable"],
         ["contain", "none style paint layout content"]];
+    // Round 2: a grid or flex item does not float, and takes no clearance (css-grid-2 §3.1, css-flexbox-1 §3):
+    // its `float` and `clear` compute as specified but do nothing
+    if (item)
+    {
+        st.remove("float");
+        st.remove("clear");
+    }
+    // Round 2: a floated root is alone in its block: a shrink-to-fit box at the line's start (CSS 2 §10.3.5)
+    if (root && st.get("float", "none").strip != "none")
+    {
+        st.remove("float");
+        st.remove("clear");
+        if (st.get("width", "auto").strip == "auto")
+            st["width"] = "fit-content";
+    }
     foreach (p; limited)
         if (!drop(p[0], p[1].split(" ")))
             throw new Unsupported("layout property beyond the subset: " ~ p[0]);
@@ -1925,71 +2396,100 @@ private void normalize(FxElem e, bool root, bool rtlIn, bool vertIn, bool vrlIn)
 /// border box adds the padding and border. Fluid or percentage insets cannot be added here.
 private void contentToBorderBox(ref Lay lay) @safe
 {
-    if (lay.padPctMask || lay.padTop.isSet || lay.padBottom.isSet || lay.padLeft.isSet || lay.padRight.isSet
-        || lay.padX.isSet || lay.padY.isSet)
+    if (lay.padTop.isSet || lay.padBottom.isSet || lay.padLeft.isSet || lay.padRight.isSet || lay.padX.isSet || lay.padY.isSet)
     {
         if (lay.w.mode == SizeMode.fixed || lay.h.mode == SizeMode.fixed)
-            throw new Unsupported("content-box with fluid or percentage padding");
+            throw new Unsupported("content-box with fluid padding");
         return;
     }
+    // Round 2: what resolves only at layout (a percentage padding; a percentage min/max size's padding and
+    // border) the core adds itself (`Lay.contentBox`)
+    const pctH = (lay.padPctMask & (Margin.L | Margin.R)) != 0, pctV = (lay.padPctMask & (Margin.T | Margin.B)) != 0;
     // (a scrollbar's gutter is taken from the content box, not added to it: css-overflow-3 §3)
     const ih = lay.pad.l + lay.pad.r - lay.gutter.l - lay.gutter.r, iv = lay.pad.t + lay.pad.b - lay.gutter.t - lay.gutter.b;
-    void add(ref Sizing s, int inset)
+    void add(ref Sizing s, int inset, bool pct, bool limit)
     {
         if (s.mode == SizeMode.fixed && !s.len.isSet)
             s.value += inset;
-        else if (s.mode == SizeMode.percent && inset)
-            throw new Unsupported("content-box percentage size with padding or border");
+        else if (s.mode == SizeMode.fixed && pct)
+            throw new Unsupported("content-box fluid size with percentage padding");
+        else if (s.mode == SizeMode.percent && (inset || pct))
+        {
+            if (!limit)
+                throw new Unsupported("content-box percentage size with padding or border");
+            lay.contentBox = true;
+        }
     }
-    add(lay.w, ih);
-    add(lay.h, iv);
-    add(lay.minW, ih);
-    add(lay.maxW, ih);
-    add(lay.minH, iv);
-    add(lay.maxH, iv);
+    add(lay.w, ih, pctH, false);
+    add(lay.h, iv, pctV, false);
+    add(lay.minW, ih, pctH, true);
+    add(lay.maxW, ih, pctH, true);
+    add(lay.minH, iv, pctV, true);
+    add(lay.maxH, iv, pctV, true);
+    if (lay.padPctMask)
+        lay.contentBox = true;
 }
 
 // ── Round 2: scope (the owner's decision, 2026-11-30) ───────────────────────
 
-/// Round 2: the fixtures whose failures are inline formatting (inline-block and inline-grid baselines, an
-/// empty inline-block on a line, `::first-letter`), until part A's labels say so per fixture.
-private immutable string[] inlineFailClusters = [
-    "css-grid/alignment/grid-align-baseline-flex-", "css-grid/alignment/grid-align-baseline-grid-",
-    "css-grid/alignment/grid-container-baseline-001", "css-grid/alignment/grid-align-baseline#",
-    "css-grid/grid-definition/flex-content-resolution-columns-002",
-    "css-grid/grid-model/grid-container-ignores-first-letter-001",
-];
-
 /**
-Round 2: the formatting context a failing or skipped fixture needs that is outside CSS Grid compliance
-(the owner's scope decision, 2026-11-30), or `null` when it is in scope. Part A's label on the record
-(`outOfScope`: the modes, sorted, joined here with `+`) decides; without one, the skip reason (the property the
-harness does not lower) or the inline failure clusters do.
+Round 2: the formatting modes outside CSS Grid compliance a failing or skipped fixture needs (the owner's
+scope decision, 2026-11-30), joined with `+`, or `null` when it is in scope. Part A's label decides
+(`outOfScope` on the record, `SCHEMA.md`: decided from the fixture tree, absent when in scope). Before the
+labels landed, a classifier by skip reason and round 2's inline failure clusters stood in; with them, a
+fixture part A leaves in scope is in scope whatever the harness skipped it for.
 */
 string scopeOf(const JSONValue fx, string why) @trusted
 {
-    // part A's label: the modes the fixture needs (`outOfScope`, sorted; empty: in scope)
+    string m;
     if (auto s = "outOfScope" in fx.object)
-    {
-        string m;
         foreach (x; s.array)
             m ~= (m.length ? "+" : "") ~ x.str;
-        return m.length ? m : null;
+    return m.length ? m : null;
+}
+
+/// Round 2: `P%` or `calc(P% + Lpx)` / `calc(P% - Lpx)` as (P, L px); false when it is neither.
+private bool pctCalc(string v, out double p, out double l) @safe
+{
+    v = v.strip;
+    l = 0;
+    if (v.endsWith("%") && !v.startsWith("calc("))
+    {
+        p = v[0 .. $ - 1].to!double;
+        return true;
     }
-    const name = fx["name"].str;
-    foreach (p; inlineFailClusters)
-        if (name.startsWith(p))
-            return "inline formatting";
-    static immutable string[2][] byReason = [
-        ["text beside elements", "inline formatting"], ["element br", "inline formatting"],
-        ["(not Ahem) with text", "inline formatting"], ["text directly in", "inline formatting"],
-        [": text-indent", "inline formatting"], [": font-size-adjust", "inline formatting"],
-        ["display table", "tables"], ["display inline-table", "tables"],
-        [": float", "floats"], [": clear", "floats"],
-        [": column-", "multi-column"], [": -webkit-line-clamp", "line-clamp"],
-    ];
-    foreach (p; byReason)
-        if (why.canFind(p[0]))
-            return p[1];
-    return null;
+    if (!v.startsWith("calc(") || !v.endsWith(")"))
+        return false;
+    auto t = v[5 .. $ - 1].split;
+    if (t.length != 3 || !t[0].endsWith("%") || (t[1] != "+" && t[1] != "-") || !t[2].endsWith("px"))
+        return false;
+    p = t[0][0 .. $ - 1].to!double;
+    l = t[2][0 .. $ - 2].to!double * (t[1] == "-" ? -1 : 1);
+    return true;
+}
+
+/**
+Round 2: the root's percentage lengths (`P%`, `calc(P% ± Lpx)`) in a block viewport resolve here, against
+the viewport's fixed width (sizes, padding) or height (heights); against an `auto` viewport height a
+percentage height is `auto` (min `auto`, max `none`), as CSS 2 §10.5 has it.
+*/
+private void rootPercentages(FxElem root, string[string] vs) @safe
+{
+    static double pxOf(string v) => v.strip.endsWith("px") ? v.strip[0 .. $ - 2].to!double : double.nan;
+    const vw = pxOf(vs.get("width", "auto")), vh = pxOf(vs.get("height", "auto"));
+    alias parse = pctCalc;
+    foreach (k; root.style.keys)
+    {
+        const vertical = k == "height" || k == "min-height" || k == "max-height";
+        const horizontal = k == "width" || k == "min-width" || k == "max-width" || k.startsWith("padding-");
+        double p, l;
+        if ((!vertical && !horizontal) || root.style[k].strip.split.length > 1 && !root.style[k].strip.startsWith("calc(")
+            || !parse(root.style[k], p, l))
+            continue;
+        const basis = vertical ? vh : vw;
+        if (basis != basis) // NaN: an indefinite height
+            root.style[k] = k == "max-height" ? "none" : "auto";
+        else
+            root.style[k] = format("%spx", basis * p / 100 + l);
+    }
 }
