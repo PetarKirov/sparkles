@@ -13,6 +13,32 @@
       inherit (config.legacyPackages) d-toolchain nixCApi textOracles;
       exclusions = import ../flake-exclusions.nix;
 
+      # What the CSS Grid oracle harvests beyond Taffy's fixtures
+      # (docs/research/ui-layout/experiments/css-grid-oracle/), at the revisions
+      # css-grid-oracle.md cites: WPT's css-grid tests with the resources they
+      # load, and Ladybird's grid layout inputs. Sparse, and read only by the
+      # `ui-research` shell.
+      wptCssGrid = pkgs.fetchgit {
+        url = "https://github.com/web-platform-tests/wpt";
+        rev = "5b995ec7ca0b229bebf7af721340a314fd28cf3b";
+        sparseCheckout = [
+          "css/css-grid"
+          "css/support"
+          "css/reference"
+          "resources"
+          "fonts"
+          "images"
+          "common"
+        ];
+        hash = "sha256-Quc4CWC6J22H49uJXGOd8MCGNGvt3qAVGjPWYAaIWXg=";
+      };
+      ladybirdGridTests = pkgs.fetchgit {
+        url = "https://github.com/LadybirdBrowser/ladybird";
+        rev = "4c574ef97e29fad513212721d02865e2ee0d8251";
+        sparseCheckout = [ "Tests/LibWeb/Layout/input/grid" ];
+        hash = "sha256-jOPRc7nO//k5/XKB+Q+P2P+sNnCy+jWqzukUvkwT9Cs=";
+      };
+
       # Every flake input as a `/nix/store` path. `self` is omitted — interpolating
       # it recurses / re-copies the tree into the shell closure. Opt-in benchmark
       # corpora from nix/flake-exclusions.nix are also omitted to keep the shell lean.
@@ -511,6 +537,8 @@
             export SPARKLES_FLAKE_INPUT_IMGUI_SRC=${inputs.imgui-src}
             export SPARKLES_FLAKE_INPUT_EGUI_SRC=${inputs.egui-src}
             export SPARKLES_FLAKE_INPUT_TAFFY_SRC=${inputs.taffy-src}
+            export SPARKLES_WPT_CSS_GRID=${wptCssGrid}
+            export SPARKLES_LADYBIRD_GRID_TESTS=${ladybirdGridTests}
             ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
               export MINIBROWSER=${pkgs.webkitgtk_4_1}/libexec/webkit2gtk-4.1/MiniBrowser
             ''}
