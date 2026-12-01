@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A subgrid's percentage padding during the host's column sizing
+  </title>
+</head>
+<body>
+
+<div id="test-root" style="display: grid; width: 300px; grid-template-columns: auto 1fr auto;">
+  <div style="display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 0 10%;">
+    <div>HHHH</div>
+    <div>H</div>
+    <div>HH</div>
+  </div>
+</div>
+
+</body>
+</html>

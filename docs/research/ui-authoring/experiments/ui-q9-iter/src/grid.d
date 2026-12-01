@@ -144,7 +144,7 @@ struct Grid
     {
         GridOut o;
         const w = c.boundedW ? c.maxW : -1;
-        solve(o, Inst(p, ctx.selfElem, ctx.fromHost), w, w < 0 ? Cons.maxContent : Cons.definite, -1, true, ctx);
+        solve(o, instOf(p, ctx.selfElem, ctx.fromHost), w, w < 0 ? Cons.maxContent : Cons.definite, -1, true, ctx);
         return Measured(c.boundedW ? c.maxW : o.width, o.height, o.baseline);
     }
 
@@ -152,15 +152,19 @@ struct Grid
         @safe pure nothrow @nogc
     {
         GridOut o;
-        solve(o, Inst(p, ctx.selfElem, ctx.fromHost), -1,
-            which == Intrinsic.minContent ? Cons.minContent : Cons.maxContent, -1, false, ctx);
+        // Round 2: a fixed height sizes the rows (they matter when an item's width follows its row)
+        const hs = ctx.heightOf(ctx.selfElem);
+        const ins = ctx.insetOf(ctx.selfElem);
+        const availH = hs.mode == SizeMode.fixed ? max(0, ctx.clampOf(ctx.selfElem, true, hs.value) - ins.t - ins.b) : -1;
+        solve(o, instOf(p, ctx.selfElem, ctx.fromHost), -1,
+            which == Intrinsic.minContent ? Cons.minContent : Cons.maxContent, availH, false, ctx);
         return o.width;
     }
 
     static void arrange(in Grid p, Size inner, scope Child[] kids, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
     {
         GridOut o;
-        const inst = Inst(p, ctx.selfElem, ctx.fromHost);
+        const inst = instOf(p, ctx.selfElem, ctx.fromHost);
         // Round 2: an auto height is indefinite for sizing, but the rows align (and an fr or auto row
         // stretches) in the height the core gave it after its min/max clamped the measured one
         solve(o, inst, inner.w, Cons.definite, ctx.heightDefinite ? inner.h : -1, true, ctx, inner.h);
@@ -198,7 +202,7 @@ struct Grid
             if (sub !is null)
                 publishTo(o, it, ctx);
         }
-        placeAbsolute(p, o, inner, kids, ctx, rtl);
+        placeAbsolute(p, o, inner, kids, ctx, rtl, inst.inhC, inst.inhR);
     }
 }
 
@@ -220,6 +224,40 @@ private struct Inst
     Grid p;
     Elem self;
     const(int)[] host; // [nc, gapC, (start, size)×nc, nr, gapR, (start, size)×nr], border-box relative
+    /// Round 2: the host's line names on the lines it hands us, per axis: for each line, a count then
+    /// that many name hashes (css-grid-2 §9: a subgrid's lines take its parent's names)
+    const(int)[] inhC, inhR;
+}
+
+/// Round 2: an `Inst` for a grid with what its host published (positions and inherited names).
+private Inst instOf(const Grid p, Elem self, const(int)[] host) @safe pure nothrow @nogc
+    => Inst(p, self, host, hostNames(host, true), hostNames(host, false));
+
+/// Round 2: the name blocks after a publication's positions.
+private const(int)[] hostNames(return scope const(int)[] h, bool cols) @safe pure nothrow @nogc
+{
+    if (h.length == 0)
+        return null;
+    const nc = h[0];
+    const nr = h[2 + 2 * nc];
+    size_t at = 4 + 2 * nc + 2 * nr;
+    if (h.length <= at)
+        return null;
+    const lc = h[at];
+    if (cols)
+        return h[at + 1 .. at + 1 + lc];
+    at += 1 + lc;
+    return h.length > at ? h[at + 1 .. at + 1 + h[at]] : null;
+}
+
+private int nameHash2(scope const(char)[] a, scope const(char)[] b) @safe pure nothrow @nogc
+{
+    uint h = 2166136261;
+    foreach (c; a)
+        h = (h ^ c) * 16777619;
+    foreach (c; b)
+        h = (h ^ c) * 16777619;
+    return cast(int) h;
 }
 
 private struct GTrack
@@ -242,6 +280,7 @@ private struct Placed
     long shim;   // baseline shim (×64)
     Margin m;    // Round 2: its margins (auto sides absorb free space before alignment)
     bool jSafe, aSafe; // Round 2: `safe` self-alignment
+    const(int)[] namesC, namesR; // Round 2: a subgrid item's spanned lines' names (`nameBlock`)
 }
 
 /// An item as one axis' sizing sees it.
@@ -328,6 +367,28 @@ private Decoded decode(LayoutData d) @safe pure nothrow @nogc
 private struct Areas
 {
     const(string)[] rows;
+
+    /// Round 2: the number of cells (a bound on the area names).
+    size_t cells() const scope @safe pure nothrow @nogc => rows.length * colCount;
+
+    /// Round 2: each cell's name (repeats included; `.` cells too).
+    void eachName(scope void delegate(scope const(char)[]) @safe pure nothrow @nogc f) const scope @safe pure nothrow @nogc
+    {
+        foreach (row; rows)
+        {
+            size_t i;
+            while (i < row.length)
+            {
+                while (i < row.length && row[i] == ' ')
+                    i++;
+                const st = i;
+                while (i < row.length && row[i] != ' ')
+                    i++;
+                if (i > st)
+                    f(row[st .. i]);
+            }
+        }
+    }
 
     int colCount() const scope @safe pure nothrow @nogc
     {
@@ -583,8 +644,8 @@ private Placed[] place(in Inst inst, int nCols, int nRows, out int outCols, out 
     auto mdef = ctx.alloc!bool(items), ndef = ctx.alloc!bool(items);
     // Round 2: one axis from its two placement properties (names, spans of any size): start index (may
     // be < 0), span, definite
-    const Lines LC = Lines(p.colNames, p.colRepeat, repAtC, repNC, nCols, p.areas, true, templateValid(p, true));
-    const Lines LR = Lines(p.rowNames, p.rowRepeat, repAtR, repNR, nRows, p.areas, false, templateValid(p, false));
+    const Lines LC = Lines(p.colNames, p.colRepeat, repAtC, repNC, nCols, p.areas, true, templateValid(p, true), inst.inhC);
+    const Lines LR = Lines(p.rowNames, p.rowRepeat, repAtR, repNR, nRows, p.areas, false, templateValid(p, false), inst.inhR);
     void lines(in GridLine a, in GridLine b, in Lines L, int count, bool fixed, out int s, out int sp, out bool def)
     {
         resolveLines(a, b, L, s, sp, def);
@@ -1543,6 +1604,13 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
         repAtR = -1;
     int cols, rows, offC, offR;
     o.items = place(inst, nC, nR, cols, rows, offC, offR, hc.length > 0, hr.length > 0, ctx, repAtC, repNC, repAtR, repNR);
+    // Round 2: the names of the lines each subgrid item spans, handed to it (css-grid-2 §9)
+    foreach (ref it; o.items)
+        if (it.part)
+        {
+            it.namesC = nameBlock(inst, true, it.c0 - offC, it.cs, repAtC, repNC, nC, ctx);
+            it.namesR = nameBlock(inst, false, it.r0 - offR, it.rs, repAtR, repNR, nR, ctx);
+        }
     o.offC = offC;
     o.offR = offR;
     o.nC = nC;
@@ -1593,11 +1661,23 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
             ax.cons = colCons;
             ax.avail = availW >= 0 ? cast(long) availW * lu : -1;
             ax.gap = colGap64;
-            ax.items = collectCols(o.items, inst, cols, o.colGap, ctx);
+            ax.items = collectCols(o, inst, cols, o.colGap, ctx);
             if (ov.length)
                 foreach (ref ai; ax.items)
                     if (ai.placed >= 0 && ov[ai.placed] >= 0)
                         ai.minC = ai.maxC = cast(long) ov[ai.placed] * lu;
+            // Round 2: an orthogonal (vertical) item contributes its block size, laid out in the inline
+            // room its rows give if their maxes are definite, else unbounded (§12.1 step 1)
+            foreach (ref ai; ax.items)
+                if (ai.placed >= 0 && ai.fixedV < 0 && ctx.orthogonalOf(ai.e))
+                {
+                    const it = o.items[ai.placed];
+                    long room = rowGap64 * (it.rs - 1);
+                    foreach (ref rt; o.rowT[it.r0 .. it.r0 + it.rs])
+                        room = room < 0 || (rt.maxK != TF.fixed && rt.maxK != TF.percent) ? -1 : room + rt.maxV;
+                    const inl = room < 0 ? int.max : cast(int) (room / lu) - marS(it.m, true) - marE(it.m, true);
+                    ai.minC = ai.maxC = cast(long) ctx.blockSizeOf(ai.e, inl) * lu;
+                }
             sizeAxis(ax, p.justifyContent, ctx);
             positions(o.colT, colGap64, colCons == Cons.definite ? availW : -1, p.justifyContent, p.justifySafe,
                 ctx.rounding, o.colSize, o.colPos, ctx);
@@ -1634,12 +1714,21 @@ private bool anyRowDependent(scope const(Placed)[] items, scope ref LayoutCtx ct
 }
 
 private bool rowDependent(ref const Placed it, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+    => ownRowDependent(it, ctx) || deepRowDependent(it, ctx);
+
+/// Round 2: its own aspect ratio turns its row's height into its width.
+private bool ownRowDependent(ref const Placed it, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
 {
     if (!ctx.hasCss(it.e) || !ctx.aspectOf(it.e).active || ctx.widthOf(it.e).mode != SizeMode.fit || ctx.wKeyOf(it.e) || it.part)
         return false;
     const h = ctx.heightOf(it.e).mode;
     return h == SizeMode.percent || (h == SizeMode.fit && !ctx.hKeyOf(it.e) && it.align_ == GA.stretch);
 }
+
+/// Round 2: a descendant's aspect ratio under a percentage-height chain does (`chrome_issue_325928327`).
+private bool deepRowDependent(ref const Placed it, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+    => ctx.heightDepOf(it.e) && !it.part && ctx.widthOf(it.e).mode == SizeMode.fit && !ctx.wKeyOf(it.e)
+        && !ownRowDependent(it, ctx);
 
 /// Round 2: a row-dependent item's width from its area's height through its aspect ratio (−1: not one).
 private int rowDependentWidth(ref const Placed it, ref GridOut o, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
@@ -1651,6 +1740,8 @@ private int rowDependentWidth(ref const Placed it, ref GridOut o, scope ref Layo
     Placed q = it;
     q.m = it.m.resolved(aw);
     const h = itemH(q, 0, ah, ctx);
+    if (deepRowDependent(it, ctx))
+        return ctx.clampOf(it.e, false, ctx.intrinsicAtHeight(it.e, false, h));
     const a = ctx.aspectOf(it.e);
     return ctx.clampOf(it.e, false, cast(int) (cast(long) h * a.w / a.h)); // its border box: contrib adds the margins
 }
@@ -1718,7 +1809,12 @@ private int itemW(ref const Placed it, int aw, scope ref LayoutCtx ctx, int ah =
     const s = ctx.widthOf(it.e);
     const room = aw - marS(it.m, false) - marE(it.m, false); // Round 2: the area less its margins
     int w;
-    if (ah >= 0 && it.justify != GA.stretch && rowDependent(it, ctx))
+    if (ah >= 0 && it.justify != GA.stretch && deepRowDependent(it, ctx))
+    {
+        const h = itemH(it, 0, ah, ctx);
+        w = min(ctx.intrinsicAtHeight(it.e, false, h), max(ctx.intrinsicAtHeight(it.e, true, h), room));
+    }
+    else if (ah >= 0 && it.justify != GA.stretch && rowDependent(it, ctx))
     {
         // Round 2: its width follows the height its row gives it (§12.1)
         const a = ctx.aspectOf(it.e);
@@ -1751,6 +1847,8 @@ private int itemH(ref const Placed it, int w, int ah, scope ref LayoutCtx ctx) @
         h = max(ah - marS(it.m, true) - marE(it.m, true), 0);
     else if (it.align_ == GA.stretch && !autoS(it.m, true) && !autoE(it.m, true) && !ctx.hKeyOf(it.e))
         h = max(ah - marS(it.m, true) - marE(it.m, true), 0);
+    else if (ctx.orthogonalOf(it.e) && !ctx.aspectOf(it.e).active) // Round 2: fit-content in the area, of its inline sizes
+        h = min(ctx.inlineSizeOf(it.e, false), max(ctx.inlineSizeOf(it.e, true), ah - marS(it.m, true) - marE(it.m, true)));
     else
         return ctx.clampOf(it.e, true, ctx.heightForOf(it.e, w), ah);
     return ctx.clampOf(it.e, true, h, ah);
@@ -1775,9 +1873,10 @@ carrying the subgrid's inset and inside it half its gap difference (§9).
 Round 1: an empty edge track gets the spec's hypothetical item — each item
 of the nearest occupied track, its span stretched to the edge.
 */
-private AxisItem[] collectCols(scope Placed[] items, in Inst inst, int span, int gap, scope ref LayoutCtx ctx)
+private AxisItem[] collectCols(ref GridOut o, in Inst inst, int span, int gap, scope ref LayoutCtx ctx)
     @safe pure nothrow @nogc
 {
+    auto items = o.items;
     const count = 2 * (items.length + deepCount(items, ctx)) + 1;
     auto out_ = ctx.alloc!AxisItem(count);
     size_t m;
@@ -1801,11 +1900,13 @@ private void collectColsInto(scope Placed[] items, int offset, long edgeL, long 
         if (sub !is null && sub.subCols)
         {
             int nc, nr, oc, or;
-            const si = Inst(*sub, it.e, null);
+            // Round 2: the names of the lines we hand it (first level only)
+            const si = Inst(*sub, it.e, null, it.namesC, sub.subRows ? it.namesR : null);
             int ra, rn;
             const ar = Areas(sub.areas);
             const er = explicitCount(*sub, false, -1, 0, cast(int) ar.rows.length, ra, rn, it.e, ctx);
             auto subItems = place(si, it.cs, er, nc, nr, oc, or, true, false, ctx);
+            ctx.cbOf(it.e, -1); // Round 2: its percentage padding is 0 while our columns are sized (cyclic)
             const ins = ctx.insetOf(it.e);
             const ownGap = sub.colGap.isSet ? max(0, ctx.resolveOf(it.e, sub.colGap)) : gap;
             const halfDiff = cast(long) (ownGap - gap) * lu / 2; // ±: the subgrid's gap against ours
@@ -1951,7 +2052,7 @@ private void collectRowsInto(scope Placed[] items, scope const(int)[] colSize, s
         const padS = it.r0 == 0 ? edgeT : 0, padE = it.r0 + it.rs == span ? edgeB : 0;
         const sub = subOf(it, ctx);
         if (sub !is null && sub.subCols && !sub.subRows)
-            publishCols(it, colSize, colPos, gap, ctx); // its rows are its own: it measures on our columns
+            publishCols(o, it, colSize, colPos, gap, ctx); // its rows are its own: it measures on our columns
         if (sub !is null && sub.subRows)
         {
             const w = sub.subCols ? aw : itemW(it, aw, ctx); // Round 1: its own width, not the area's
@@ -1962,7 +2063,7 @@ private void collectRowsInto(scope Placed[] items, scope const(int)[] colSize, s
             int[] cs, cp;
             if (sub.subCols)
             {
-                const si = Inst(*sub, it.e, null);
+                const si = Inst(*sub, it.e, null, it.namesC, it.namesR); // Round 2: our line names
                 int sc, sr, oc, or;
                 so.items = place(si, it.cs, it.rs, sc, sr, oc, or, true, true, ctx);
                 cs = ctx.alloc!int(it.cs);
@@ -2023,12 +2124,17 @@ private void collectRowsInto(scope Placed[] items, scope const(int)[] colSize, s
         const ins = ctx.insetOf(it.e);
         a.inset = cast(long) (ins.t + ins.b) * lu;
         setBox(a, it, true, ctx);
+        if (a.fixedV < 0 && ctx.orthogonalOf(it.e) && !ctx.aspectOf(it.e).active) // Round 2: an orthogonal item's inline sizes
+        {
+            a.minC = cast(long) ctx.inlineSizeOf(it.e, true) * lu;
+            a.maxC = cast(long) ctx.inlineSizeOf(it.e, false) * lu;
+        }
         add(a);
     }
 }
 
 /// Publishes our spanned columns to a subgrid (border-box relative).
-private void publishCols(ref const Placed it, scope const(int)[] colSize, scope const(int)[] colPos, int rowGap,
+private void publishCols(ref GridOut o, ref const Placed it, scope const(int)[] colSize, scope const(int)[] colPos, int rowGap,
     scope ref LayoutCtx ctx) @safe pure nothrow @nogc
 {
     auto d = ctx.alloc!int(4 + 2 * it.cs);
@@ -2041,7 +2147,7 @@ private void publishCols(ref const Placed it, scope const(int)[] colSize, scope 
     }
     d[2 + 2 * it.cs] = 0;
     d[3 + 2 * it.cs] = rowGap;
-    ctx.publish(it.e, d);
+    ctx.publish(it.e, withNames(d, it.namesC, null, ctx));
 }
 
 /// The gap between our columns (what a subgrid inherits): from the lines themselves.
@@ -2070,7 +2176,7 @@ private void publishTo(ref GridOut o, ref const Placed it, scope ref LayoutCtx c
         d[4 + 2 * nc + 2 * k] = o.rowPos[it.r0 + k] - o.rowPos[it.r0];
         d[5 + 2 * nc + 2 * k] = o.rowSize[it.r0 + k];
     }
-    ctx.publish(it.e, d);
+    ctx.publish(it.e, withNames(d, nc ? it.namesC : null, nr ? it.namesR : null, ctx));
 }
 
 /// Round 1: the items a subgrid chain below `items` could contribute —
@@ -2177,6 +2283,30 @@ private struct Lines
     int count;                // explicit tracks
     const(string)[] areas;
     bool cols, valid = true;
+    const(int)[] inh; // Round 2: inherited names (a subgrid's): per line a count, then name hashes
+
+    private bool inherited(int l, scope const(char)[] name, scope const(char)[] sfx) const scope @safe pure nothrow @nogc
+    {
+        if (inh.length == 0)
+            return false;
+        const h = nameHash2(name, sfx);
+        size_t at;
+        foreach (k; 0 .. l + 1)
+        {
+            if (at >= inh.length)
+                return false;
+            const n = inh[at];
+            if (k == l)
+            {
+                foreach (x; inh[at + 1 .. at + 1 + n])
+                    if (x == h)
+                        return true;
+                return false;
+            }
+            at += 1 + n;
+        }
+        return false;
+    }
 
     private static bool inList(scope const(string)[] l, scope const(char)[] name, scope const(char)[] sfx) @safe pure nothrow @nogc
     {
@@ -2194,7 +2324,7 @@ private struct Lines
     {
         if (l < 0 || l > count)
             return false;
-        if (areaLine(l, name, sfx))
+        if (areaLine(l, name, sfx) || inherited(l, name, sfx))
             return true;
         if (!valid)
             return false;
@@ -2379,7 +2509,7 @@ implicit grid, is the padding edge. A start line is the start of the track
 after it, an end line the end of the track before it (a gutter is outside).
 */
 private void placeAbsolute(in Grid p, ref GridOut o, Size inner, scope Child[] kids, scope ref LayoutCtx ctx,
-    bool rtl) @safe pure nothrow @nogc
+    bool rtl, scope const(int)[] inhC = null, scope const(int)[] inhR = null) @safe pure nothrow @nogc
 {
     const self = ctx.selfCss();
     const ins = ctx.insetOf(ctx.selfElem);
@@ -2387,15 +2517,13 @@ private void placeAbsolute(in Grid p, ref GridOut o, Size inner, scope Child[] k
     const padL = ins.l - self.border.l, padT = ins.t - self.border.t;
     const padR = ins.r - self.border.r, padB = ins.b - self.border.b;
     const cols = cast(int) o.colSize.length, rows = cast(int) o.rowSize.length;
-    const Lines LC = Lines(p.colNames, p.colRepeat, o.repAtC, o.repNC, o.nC, p.areas, true, templateValid(p, true));
-    const Lines LR = Lines(p.rowNames, p.rowRepeat, o.repAtR, o.repNR, o.nR, p.areas, false, templateValid(p, false));
-    foreach (i; 0 .. kids.length)
+    const Lines LC = Lines(p.colNames, p.colRepeat, o.repAtC, o.repNC, o.nC, p.areas, true, templateValid(p, true), inhC);
+    const Lines LR = Lines(p.rowNames, p.rowRepeat, o.repAtR, o.repNR, o.nR, p.areas, false, templateValid(p, false), inhR);
+    // the containing block of abspos `e` (a child, or a descendant hoisted through static boxes)
+    Rect areaFor(Elem e, out GridItem gi)
     {
-        const e = ctx.kid(i);
-        if (!ctx.absoluteOf(e))
-            continue;
         const d = decode(ctx.dataOf(e));
-        const gi = itemOf(e, d, ctx);
+        gi = itemOf(e, d, ctx);
         // one axis: the containing block's start and end, content-box relative
         void axis(in GridLine a, in GridLine b, in Lines L, int off, int n, scope const(int)[] pos,
             scope const(int)[] size, scope const(GTrack)[] tr, int padS, int innerLen, int padE, out int cs, out int ce)
@@ -2465,7 +2593,36 @@ private void placeAbsolute(in Grid p, ref GridOut o, Size inner, scope Child[] k
             x0 = a;
             x1 = b;
         }
-        const r = ctx.absoluteIn(i, Rect(x0, y0, x1 - x0, y1 - y0), cast(ubyte) selfAxis(gi.justify, ctx.rtlOf(e), rtl),
+        return Rect(x0, y0, x1 - x0, y1 - y0);
+    }
+    // Round 2: a static grid is no containing block: the core places its abspos children
+    if (ctx.staticOf(ctx.selfElem))
+        return;
+    // Round 2: abspos descendants of static items take our grid areas too (css-grid-2 §10.1)
+    void hoistFrom(Elem s)
+    {
+        foreach (j; 0 .. ctx.countOf(s))
+        {
+            const k = ctx.kidOf(s, j);
+            GridItem gi;
+            if (ctx.absoluteOf(k))
+                ctx.hoist(k, areaFor(k, gi));
+            else if (ctx.staticOf(k))
+                hoistFrom(k);
+        }
+    }
+    foreach (i; 0 .. kids.length)
+    {
+        const e = ctx.kid(i);
+        if (!ctx.absoluteOf(e))
+        {
+            if (ctx.staticOf(e))
+                hoistFrom(e);
+            continue;
+        }
+        GridItem gi;
+        const cb = areaFor(e, gi);
+        const r = ctx.absoluteIn(i, cb, cast(ubyte) selfAxis(gi.justify, ctx.rtlOf(e), rtl),
             cast(ubyte) selfAxis(gi.align_, false, false), gi.justifySafe, gi.alignSafe, rtl);
         kids[i].x = r.x;
         kids[i].y = r.y;
@@ -2501,4 +2658,87 @@ private GA selfAxis(GA a, bool itemRtl, bool gridRtl) @safe pure nothrow @nogc
         return a;
     const same = itemRtl == gridRtl;
     return (a == GA.selfStart) == same ? GA.start : GA.end;
+}
+
+/**
+Round 2: subgrid line names (css-grid-2 §9). The host hands a subgrid, per
+subgridded axis, the names of each line it spans: every name of the host's
+own (template, auto-repeat, the areas' `-start`/`-end`, what its own host
+handed it) carried as a hash, after the positions: `[len, (count, hash…)
+per line]` per axis.
+*/
+private const(int)[] withNames(scope const(int)[] d, const(int)[] bc, const(int)[] br, scope ref LayoutCtx ctx)
+    @safe pure nothrow @nogc
+{
+    auto out_ = ctx.alloc!int(d.length + 2 + bc.length + br.length);
+    out_[0 .. d.length] = d[];
+    out_[d.length] = cast(int) bc.length;
+    out_[d.length + 1 .. d.length + 1 + bc.length] = bc[];
+    out_[d.length + 1 + bc.length] = cast(int) br.length;
+    out_[d.length + 2 + bc.length .. $] = br[];
+    return out_;
+}
+
+/// The names of the `n + 1` lines from explicit line `s0` (0-based, may be < 0) of `inst`'s axis, as `[count, hash…]` each.
+private const(int)[] nameBlock(in Inst inst, bool cols, int s0, int n, int repAt, int repN, int count,
+    scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+{
+    const p = inst.p;
+    const Lines L = cols ? Lines(p.colNames, p.colRepeat, repAt, repN, count, p.areas, true, templateValid(p, true), inst.inhC)
+        : Lines(p.rowNames, p.rowRepeat, repAt, repN, count, p.areas, false, templateValid(p, false), inst.inhR);
+    const off = 0;
+    const names = cols ? p.colNames : p.rowNames;
+    const rep = cols ? p.colRepeat : p.rowRepeat;
+    const inh = cols ? inst.inhC : inst.inhR;
+    // a generous bound: every candidate on every line
+    size_t cand = 2 * Areas(p.areas).cells + rep.after.length;
+    foreach (l; names)
+        cand += l.length;
+    foreach (l; rep.names)
+        cand += l.length;
+    cand += inh.length;
+    auto out_ = ctx.alloc!int((n + 1) * (1 + cand));
+    size_t m;
+    foreach (j; 0 .. n + 1)
+    {
+        const line = s0 - off + j;
+        const at = m++;
+        int cnt;
+        void add(int h)
+        {
+            out_[m++] = h;
+            cnt++;
+        }
+        void tryName(scope const(char)[] s, scope const(char)[] sfx)
+        {
+            if (L.has(line, s, sfx))
+                add(nameHash2(s, sfx));
+        }
+        foreach (l; names)
+            foreach (s; l)
+                tryName(s, null);
+        foreach (l; rep.names)
+            foreach (s; l)
+                tryName(s, null);
+        foreach (s; rep.after)
+            tryName(s, null);
+        Areas(p.areas).eachName((scope const(char)[] a) { tryName(a, "-start"); tryName(a, "-end"); });
+        // what our own host handed us on this line
+        if (inh.length)
+        {
+            size_t q;
+            foreach (k; 0 .. line + 1)
+            {
+                if (q >= inh.length || line < 0)
+                    break;
+                const c = inh[q];
+                if (k == line)
+                    foreach (h; inh[q + 1 .. q + 1 + c])
+                        add(h);
+                q += 1 + c;
+            }
+        }
+        out_[at] = cnt;
+    }
+    return out_[0 .. m];
 }

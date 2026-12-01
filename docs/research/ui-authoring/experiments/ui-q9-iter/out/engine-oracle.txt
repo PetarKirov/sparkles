@@ -1,0 +1,15 @@
+pass subgrid_inherited_area_names
+pass subgrid_inherited_line_names
+pass subgrid_inherited_names_offset
+pass subgrid_inherited_row_names
+pass subgrid_own_and_inherited_names
+pass subgrid_percent_padding_inset
+pass subgrid_percent_padding_maxcontent
+pass wm_horizontal_item_in_vertical_grid
+pass wm_orthogonal_item_auto_rows
+pass wm_orthogonal_item_definite_row
+pass wm_orthogonal_item_start_aligned
+pass wm_vertical_grid_auto_size
+pass wm_vertical_grid_fixed
+pass wm_vertical_grid_margins_alignment
+pass wm_vertical_rl_grid

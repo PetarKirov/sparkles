@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    A horizontal item in a vertical grid is orthogonal
+  </title>
+</head>
+<body>
+
+<div id="test-root" style="display: grid; writing-mode: vertical-lr; width: 120px; height: 100px; grid-template-columns: 1fr 1fr;">
+  <div style="writing-mode: horizontal-tb;">HH&ZeroWidthSpace;HH</div>
+  <div style="writing-mode: horizontal-tb; width: 40px;"></div>
+</div>
+
+</body>
+</html>

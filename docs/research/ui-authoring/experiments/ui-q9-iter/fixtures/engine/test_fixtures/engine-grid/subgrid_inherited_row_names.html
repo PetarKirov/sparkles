@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    Row names inherited by a row subgrid
+  </title>
+</head>
+<body>
+
+<div id="test-root" style="display: grid; width: 100px; grid-template-rows: [top] 20px [mid] 40px [bot] 30px [end];">
+  <div style="display: grid; grid-row: 1 / -1; grid-template-rows: subgrid;">
+    <div style="grid-row: mid / end;">H</div>
+    <div style="grid-row: top;">H</div>
+  </div>
+</div>
+
+</body>
+</html>

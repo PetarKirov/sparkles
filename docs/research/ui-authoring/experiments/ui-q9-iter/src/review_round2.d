@@ -39,7 +39,7 @@ private final class Fz
     string text;
     Grid g;
     Flex f;
-    bool rtl, setDir;
+    bool rtl, setDir, vertical;
     Fz[] kids;
 }
 
@@ -135,6 +135,7 @@ private Fz rndTree(ref Rng r, int depth, int parentKind) @safe
     {
         f.setDir = true;
         f.rtl = r.below(2) == 0;
+        f.vertical = r.below(3) == 0; // a vertical writing mode (orthogonal to its parent, or not)
     }
     if (pick < 3)
     {
@@ -150,7 +151,13 @@ private Fz rndTree(ref Rng r, int depth, int parentKind) @safe
     const n = 1 + r.below(4);
     f.kind = pick < 5 ? 0 : pick < 8 ? 2 : pick < 9 ? 3 : 4;
     if (f.kind == 0)
+    {
         f.lay.dir = cast(Dir) r.below(3);
+        // the core's own flow boxes do not transpose: they stay horizontal (an orthogonal flow when
+        // inside a vertical layout), only custom layouts and text leaves take a vertical writing mode
+        f.setDir = true;
+        f.vertical = false;
+    }
     if (f.kind == 2)
     {
         Track[] cols, rows;
@@ -170,18 +177,20 @@ private Fz rndTree(ref Rng r, int depth, int parentKind) @safe
         if (r.below(5) == 0)
             f.g.colGapPct = r.below(1000);
     }
+    if (f.kind >= 2) // vertical containers: covered by the browser fixtures, not fuzzed yet (see NOTES)
+        f.vertical = false;
     if (f.kind == 3)
         f.f = Flex(column: r.below(3) == 0, wrap: r.below(3) == 0, reverse: false, alignItems: cast(GA) r.below(6),
             justifyContent: cast(Content) r.below(8), alignContent: cast(Content) r.below(8), rowGap: r.below(4),
             colGap: r.below(4));
     foreach (_; 0 .. n)
-        f.kids ~= rndTree(r, depth - 1, f.kind);
+        f.kids ~= rndTree(r, f.setDir && f.vertical ? 0 : depth - 1, f.kind); // a vertical layout holds leaves (see NOTES: core flows do not transpose)
     return f;
 }
 
 private Node buildFz(ref Ui ui, const(Fz) f) @safe pure nothrow @nogc
 {
-    const env = f.setDir ? EnvOverride(true, Env(rtl: f.rtl)) : EnvOverride.init;
+    const env = f.setDir ? EnvOverride(true, Env(rtl: f.rtl, vertical: f.vertical)) : EnvOverride.init;
     const item = ui.itemData(f.item);
     final switch (f.kind)
     {
@@ -265,7 +274,7 @@ void debugSeed(int seed, int w) @system
         import std.array : join;
         writeln("  ".repeat(d).join, f.kind, " w=", f.lay.w, " h=", f.lay.h, " m=", f.lay.margin, " min=", f.lay.minH,
             " max=", f.lay.maxH, " pad=", f.lay.pad, " pct=", f.lay.padPctMask, " asp=", f.lay.aspect, " key=", f.lay.wKey,
-            " abs=", f.lay.absolute, " dir=", f.lay.dir);
+            " abs=", f.lay.absolute, " dir=", f.lay.dir, " vert=", f.vertical, " kind=", f.kind);
         foreach (k; f.kids)
             show(k, d + 1);
     }
@@ -275,6 +284,20 @@ void debugSeed(int seed, int w) @system
     const s = run(ui, w, b, true);
     ui.dump((uint d, scope const(char)[] t) { import std.range : repeat; import std.array : join; writeln("  ".repeat(d).join, t); });
     writeln(s.violations);
+    foreach (i; 0 .. cast(uint) ui.nodeCount)
+        if (ui.rectOf(Node(i)).w < 0 || ui.rectOf(Node(i)).h < 0 || ui.rectOf(Node(i)).w >= 1_000_000 || ui.rectOf(Node(i)).h >= 1_000_000)
+            writeln("BAD node ", i, " ", ui.rectOf(Node(i)), " vert ", (*ui)[Node(i)].env.vertical, " kind ", (*ui)[Node(i)].kind, " pkind ", (*ui)[Node((*ui)[Node(i)].parent)].kind, " pvert ", (*ui)[Node((*ui)[Node(i)].parent)].env.vertical);
+    {
+        const r53 = ui.layoutRectOf(Node(1));
+        cast(void) r53;
+    }
+    foreach (i; [1u])
+    {
+        const q = (*ui)[Node(i)];
+        writeln("node ", i, " kind ", q.kind, " dir ", q.dir, " vert ", q.env.vertical, " parent ", q.parent, " pvert ", (*ui)[Node(q.parent)].env.vertical, " pkind ", (*ui)[Node(q.parent)].kind, " pdir ", (*ui)[Node(q.parent)].dir, " h ", q.h, " pad ", q.pad, " css ", q.css != uint.max, " clip ", q.clipY);
+        foreach (k; ui.kidsOf(Node(i)))
+            writeln("  kid ", k, " ", (*ui)[Node(k)].kind, " h ", (*ui)[Node(k)].h, " float ", (*ui)[Node(k)].floating, " vert ", (*ui)[Node(k)].env.vertical);
+    }
 }
 
 /// Round 2: last-baseline alignment over several lines: the one-line item's
