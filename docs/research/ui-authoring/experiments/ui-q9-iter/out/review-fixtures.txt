@@ -33,7 +33,7 @@ pass dev_flex_sum_below_one
 pass dev_flex_sum_below_one_content
 pass dev_implicit_before_by_span
 pass dev_indefinite_fr_rows
-skip dev_last_baseline: alignment last baseline
+pass dev_last_baseline
 pass dev_minmax_maxcontent_stretch
 pass dev_named_lines
 pass dev_non_stretch_fit_content
@@ -44,4 +44,4 @@ pass dev_space_between_remainder
 pass dev_spanning_baseline
 pass dev_subgrid_own_gap
 pass dev_unsafe_center
-pass 45 of 46
+pass 46 of 46
