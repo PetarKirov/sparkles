@@ -3,7 +3,9 @@ description "X11 F10 demo: XI2 raw motion (raw vs accelerated valuators), mousel
 targetType "executable"
 sourcePaths "."
 importPaths "."
-libs "x11" "xi" "xfixes"
+// XInput2.h includes Xge.h, from libXext, which pkg-config's xi does not put
+// on the C search path: the recipe names it (build-graph E7).
+libs "x11" "xi" "xfixes" "xext"
 targetPath "build"
 
 // BEGIN managed build types — apps/ci/tools/standardize-build-settings.d
