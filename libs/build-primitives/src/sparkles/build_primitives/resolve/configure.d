@@ -1546,3 +1546,34 @@ importPaths "$LIB_PACKAGE_DIR/extra"
     assert(!app.value.target("r:app").settings.sourceFiles.canFind("/r/util/source/extra.d"));
     assert(again.value.target("r:app").settings.sourceFiles.canFind("/r/util/source/extra.d"));
 }
+
+@("build_primitives.resolve.configure.resolve.configurationInheritsTheTargetType")
+@safe unittest
+{
+    // A configuration that names no target type takes its package's, as
+    // dub's does: `sparkles:editor`'s `application` is an executable though
+    // another configuration is a library (build-graph E7).
+    auto files = [
+        "/e/dub.sdl": "name \"e\"\ntargetType \"executable\"\n"
+            ~ "configuration \"application\" {\n}\n"
+            ~ "configuration \"unittest\" {\n    targetType \"library\"\n}\n",
+        "/e/source/app.d": "void main() {}\n",
+    ];
+    auto tree = memoryTree(files);
+    auto app = resolve(ResolveRequest(directory: "/e", configuration: "application", platform: linuxLdc), tree);
+    assert(app.hasValue, app.hasError ? app.error.message : null);
+    assert(app.value.targets[0].settings.targetType == TargetType.executable);
+    auto lib = resolve(ResolveRequest(directory: "/e", configuration: "unittest", platform: linuxLdc), tree);
+    assert(lib.hasValue, lib.hasError ? lib.error.message : null);
+    assert(lib.value.targets[0].settings.targetType == TargetType.staticLibrary);
+
+    // A single-file package's top level becomes an executable only after its
+    // configurations took the recipe's type, so one that names none stays a
+    // library, as dub reads it.
+    files["/s/one.d"] = "#!/usr/bin/env dub\n/+ dub.sdl:\n    name \"one\"\n    configuration \"plain\" {\n    }\n+/\n"
+        ~ "void main() {}\n";
+    tree = memoryTree(files);
+    auto one = resolve(ResolveRequest(singleFile: "/s/one.d", configuration: "plain", platform: linuxLdc), tree);
+    assert(one.hasValue, one.hasError ? one.error.message : null);
+    assert(one.value.targets[0].settings.targetType == TargetType.staticLibrary);
+}
