@@ -24,12 +24,13 @@ Round 1 measurement.
 */
 module round1_bench;
 
+import bench_compat : benchCaseOld;
 import std.format : format;
 import std.algorithm : sort, maxElement;
 import std.stdio : File, writeln;
 import core.time : MonoTime;
 
-import sparkles.test_runner.attributes : benchmark;
+import sparkles.test_runner.attributes : benchCases;
 import sparkles.test_runner.bench : benchCase, blackBox, Metric, Unit;
 
 import uicore;
@@ -172,7 +173,7 @@ private void frame(Host* c, int w, int h, scope Node delegate(ref Ui) @safe buil
     c.ui.commitStore();
 }
 
-@("round1.ablation") @benchmark @system
+@("round1.ablation") @benchCases @system
 unittest
 {
     string report = "| Q9 page (option A) | " ~ format("%-(%s | %)", ablations.length ? names() : null) ~ " |\n";
@@ -210,7 +211,7 @@ private void registerPage(Host* c, Page pg, string variant) @system
             throw new Exception("not steady");
     };
     keepAlive ~= [cast(const(void)*) c, timed.ptr, check.ptr];
-    benchCase(name: variant, labels: ["group": "round1", "case": pg.name, "nodes": format("%s", c.ui.nodeCount)],
+    benchCaseOld(name: variant, labels: ["group": "round1", "case": pg.name, "nodes": format("%s", c.ui.nodeCount)],
         timed: timed, after: check, metrics: [Metric(Unit("node"), c.ui.nodeCount, Metric.Mode.rate)]);
 }
 
@@ -414,7 +415,7 @@ private TraceResult replay(Flavour fl, in Variant v, string name) @trusted
     return r;
 }
 
-@("round1.trace") @benchmark @system
+@("round1.trace") @benchCases @system
 unittest
 {
     // each variant replayed 15 times; per step the fastest replay's time (the trace's noise floor)
@@ -464,7 +465,7 @@ unittest
         auto timed = () => blackBox(replay(Flavour.a, vv, vv.name).sigs.length);
         auto none = (ref size_t n) {};
         keepAlive ~= [timed.ptr];
-        benchCase(name: "A, " ~ v.name, labels: ["group": "round1", "case": "trace"], timed: timed, after: none);
+        benchCaseOld(name: "A, " ~ v.name, labels: ["group": "round1", "case": "trace"], timed: timed, after: none);
     }
     foreach (fl; [Flavour.b, Flavour.bFair])
     {
@@ -472,7 +473,7 @@ unittest
         auto timed = () => blackBox(replay(f, ablations[0], "").sigs.length);
         auto none = (ref size_t n) {};
         keepAlive ~= [timed.ptr];
-        benchCase(name: f == Flavour.b ? "B" : "B fair", labels: ["group": "round1", "case": "trace"], timed: timed, after: none);
+        benchCaseOld(name: f == Flavour.b ? "B" : "B fair", labels: ["group": "round1", "case": "trace"], timed: timed, after: none);
     }
 }
 

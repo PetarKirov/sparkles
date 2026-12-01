@@ -4,9 +4,10 @@ case under A and under B, at a realistic size, in steady state (B settled).
 */
 module q9_bench;
 
+import bench_compat : benchCaseOld;
 import std.format : format;
 
-import sparkles.test_runner.attributes : benchmark;
+import sparkles.test_runner.attributes : benchCases;
 import sparkles.test_runner.bench : benchCase, blackBox, Metric, Unit;
 
 import uicore;
@@ -54,7 +55,7 @@ private void register(string useCase, string option, Case* c) @system
             throw new Exception(format("%s/%s: not steady (%s vs %s nodes)", useCase, option, n, c.nodes));
     };
     keepAlive ~= [cast(const(void)*) c, timed.ptr, check.ptr];
-    benchCase(name: option, labels: ["group": "q9", "case": useCase, "nodes": format("%s", c.nodes)],
+    benchCaseOld(name: option, labels: ["group": "q9", "case": useCase, "nodes": format("%s", c.nodes)],
         timed: timed, after: check, metrics: [Metric(Unit("node"), c.nodes, Metric.Mode.rate)]);
 }
 
@@ -67,7 +68,7 @@ private Case* mk(int w, int h, Node delegate(ref Ui) b) @system
     return c;
 }
 
-@("ui.q9") @benchmark @system
+@("ui.q9") @benchCases @system
 unittest
 {
     auto items = new Item[30];

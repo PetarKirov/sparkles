@@ -6,9 +6,10 @@ and the cost of resolving one length.
 */
 module q2_bench;
 
+import bench_compat : benchCaseOld;
 import std.format : format;
 
-import sparkles.test_runner.attributes : benchmark;
+import sparkles.test_runner.attributes : benchCases;
 import sparkles.test_runner.bench : benchCase, blackBox, Metric, Unit;
 
 import uicore;
@@ -61,7 +62,7 @@ private void register(string useCase, string option, Case* c, bool layoutOnly = 
             throw new Exception(format("%s/%s: not steady", useCase, option));
     };
     keepAlive ~= [cast(const(void)*) c, timed.ptr, check.ptr];
-    benchCase(name: option ~ (layoutOnly ? " (layout)" : ""), labels: ["group": "q2", "case": useCase,
+    benchCaseOld(name: option ~ (layoutOnly ? " (layout)" : ""), labels: ["group": "q2", "case": useCase,
         "nodes": format("%s", c.nodes)], timed: timed, after: check,
         metrics: [Metric(Unit("node"), c.nodes, Metric.Mode.rate)]);
 }
@@ -86,7 +87,7 @@ private immutable Field[24] cards24 = () {
     return r;
 }();
 
-@("ui.q2") @benchmark @system
+@("ui.q2") @benchCases @system
 unittest
 {
     static immutable string[6] nav = ["Overview", "Incidents", "Deployments", "Settings", "Billing", "Team"];
@@ -161,7 +162,7 @@ unittest
                 throw new Exception("length checksum");
         };
         keepAlive ~= [timed.ptr];
-        benchCase(name: name, labels: ["group": "q2", "case": "1000 lengths", "nodes": "1000"], timed: timed, after: none,
+        benchCaseOld(name: name, labels: ["group": "q2", "case": "1000 lengths", "nodes": "1000"], timed: timed, after: none,
             metrics: [Metric(Unit("len"), 1000, Metric.Mode.rate)]);
     }
 }
