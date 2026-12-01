@@ -166,9 +166,13 @@ struct Grid
             kids[i].w = w;
             kids[i].h = h;
             const ja = sub !is null && sub.subCols ? GA.start : it.justify;
-            const x = ax + alignOffset(ja, aw, w, 0);
+            // Round 2: margins (auto ones absorb free space) before self-alignment; rtl mirrors the margins too
+            const mirrored = p.rtl ? Margin(it.m.r, it.m.t, it.m.l, it.m.b,
+                cast(ubyte) ((it.m.autos & ~(Margin.L | Margin.R)) | (it.m.autos & Margin.L ? Margin.R : 0)
+                    | (it.m.autos & Margin.R ? Margin.L : 0))) : it.m;
+            const x = ax + (sub !is null && sub.subCols ? 0 : placeIn(ja, aw, w, mirrored, false, 0));
             kids[i].x = p.rtl ? inner.w - x - w : x; // Round 1: direction: rtl mirrors the columns
-            kids[i].y = ay + (sub !is null && sub.subRows ? 0 : alignOffset(it.align_, ah, h, it.shim));
+            kids[i].y = ay + (sub !is null && sub.subRows ? 0 : placeIn(it.align_, ah, h, it.m, true, it.shim));
             if (sub !is null)
                 publishTo(o, it, ctx);
         }
@@ -211,6 +215,7 @@ private struct Placed
     GA justify, align_;
     bool part;   // a subgrid participant of this grid
     long shim;   // baseline shim (×64)
+    Margin m;    // Round 2: its margins (auto sides absorb free space before alignment)
 }
 
 /// An item as one axis' sizing sees it.
@@ -228,6 +233,9 @@ private struct AxisItem
     long limitMaxSum = inf; // limited contributions: Σ fixed and fit-content maxes when it spans only such
     int placed = -1;        // index into the grid's items (a direct child), −1 for a subgrid's child
     long inset;             // its padding and border in this axis, ×64 (a floor of its minimum)
+    long mar;               // Round 2: its margins in this axis (auto: 0), ×64
+    long mar0;              // Round 2: its start margin alone, ×64
+    int minSpec = -1;       // Round 2: a specified (non-auto) min-width/-height, px; −1: auto
 }
 
 private struct GridOut
@@ -594,9 +602,13 @@ private Placed[] place(in Inst inst, int nCols, int nRows, out int outCols, out 
             lines(d.col, d.colEnd, d.colSpan, nCols, fixedCols, cs, csp, cdef);
             lines(d.row, d.rowEnd, d.rowSpan, nRows, fixedRows, rs, rsp, rdef);
         }
-        pl[j] = Placed(e, 0, csp, 0, rsp, d.justify != GA.normal ? d.justify : p.justifyItems != GA.normal ? p.justifyItems : GA.stretch,
-            d.align_ != GA.normal ? d.align_ : p.alignItems != GA.normal ? p.alignItems : GA.stretch,
+        // Round 2: `normal` is `stretch`, or `start` for an item with a preferred aspect ratio (css-grid-2 §6.2)
+        const css = ctx.cssOf(e);
+        const normal = css.aspect.active ? GA.start : GA.stretch;
+        pl[j] = Placed(e, 0, csp, 0, rsp, d.justify != GA.normal ? d.justify : p.justifyItems != GA.normal ? p.justifyItems : normal,
+            d.align_ != GA.normal ? d.align_ : p.alignItems != GA.normal ? p.alignItems : normal,
             ctx.participantOf(e, inst.self));
+        pl[j].m = css.margin;
         if (pl[j].justify == GA.baseline) // Round 1: inline-axis baselines need orthogonal flows: start
             pl[j].justify = GA.start;
         if (colMajor)
@@ -823,7 +835,7 @@ private struct Axis
 /// An item's contribution of kind `k` (×64), pads and shim included.
 private long contrib(ref Axis ax, ref AxisItem it, CK k, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
 {
-    const extra = it.padS + it.padE + it.shim;
+    const extra = it.padS + it.padE + it.shim + it.mar;
     long minC, maxC;
     if (it.fixedV >= 0)
         minC = maxC = cast(long) it.fixedV * lu;
@@ -849,7 +861,9 @@ private long contrib(ref Axis ax, ref AxisItem it, CK k, scope ref LayoutCtx ctx
     // (A specified size counts whatever it spans: Firefox and Taffy's Chrome goldens.)
     // Round 1: never below the item's own padding and border.
     const autoMin = it.spansAutoMin && !it.scroll && !(it.span > 1 && it.crossesFlex);
-    long minimum = it.fixedV >= 0 ? minC + extra : autoMin ? minL(minC + extra, it.fixedMaxSum) : 0;
+    // Round 2: a specified min-width/-height is the minimum (css-grid-2 §6.6 applies to `auto` only)
+    long minimum = it.fixedV >= 0 ? minC + extra : it.minSpec >= 0 ? cast(long) it.minSpec * lu + extra
+        : autoMin ? minL(minC + extra, it.fixedMaxSum) : 0;
     if (minimum < it.inset + extra)
         minimum = maxL(0, it.inset + extra);
     final switch (k)
@@ -1525,7 +1539,7 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
         const w = itemW(*first, aw, ctx);
         const h = itemH(*first, w, ah, ctx);
         // Round 1: from the same aligned geometry arrange places it at
-        o.baseline = o.rowPos[0] + alignOffset(first.align_, ah, h, first.shim) + ctx.baselineOf(first.e, w);
+        o.baseline = o.rowPos[0] + placeIn(first.align_, ah, h, first.m, true, first.shim) + ctx.baselineOf(first.e, w);
     }
 }
 
@@ -1538,26 +1552,33 @@ private int alignOffset(GA a, int area, int size, long shim) @safe pure nothrow 
 private int itemW(ref const Placed it, int aw, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
 {
     const s = ctx.widthOf(it.e);
+    const room = aw - marS(it.m, false) - marE(it.m, false); // Round 2: the area less its margins
+    int w;
     if (s.mode == SizeMode.fixed)
-        return s.value;
-    if (s.mode == SizeMode.percent)
-        return cast(int) (cast(long) aw * s.value / 100);
-    if (it.justify == GA.stretch)
-        return aw;
-    return min(ctx.maxContentOf(it.e), max(ctx.minContentOf(it.e), aw));
+        w = s.value;
+    else if (s.mode == SizeMode.percent)
+        w = cast(int) (cast(long) aw * s.value / 100);
+    else if (it.justify == GA.stretch && !autoS(it.m, false) && !autoE(it.m, false))
+        w = room;
+    else
+        w = min(ctx.maxContentOf(it.e), max(ctx.minContentOf(it.e), room));
+    return ctx.clampOf(it.e, false, w, aw);
 }
 
 /// An item's height at width `w` in an area `ah` tall.
 private int itemH(ref const Placed it, int w, int ah, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
 {
     const s = ctx.heightOf(it.e);
+    int h;
     if (s.mode == SizeMode.fixed)
-        return s.value;
-    if (s.mode == SizeMode.percent)
-        return cast(int) (cast(long) ah * s.value / 100);
-    if (it.align_ == GA.stretch)
-        return max(ah, 0);
-    return ctx.heightForOf(it.e, w);
+        h = s.value;
+    else if (s.mode == SizeMode.percent)
+        h = cast(int) (cast(long) ah * s.value / 100);
+    else if (it.align_ == GA.stretch && !autoS(it.m, true) && !autoE(it.m, true))
+        h = max(ah - marS(it.m, true) - marE(it.m, true), 0);
+    else
+        return ctx.clampOf(it.e, true, ctx.heightForOf(it.e, w), ah);
+    return ctx.clampOf(it.e, true, h, ah);
 }
 
 /// The subgrid params of participant `it`, or null.
@@ -1569,7 +1590,7 @@ private const(Grid)* subOf(ref const Placed it, scope ref LayoutCtx ctx) @safe p
 private int fixedIn(Elem e, bool rows, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
 {
     const s = rows ? ctx.heightOf(e) : ctx.widthOf(e);
-    return s.mode == SizeMode.fixed ? s.value : -1;
+    return s.mode == SizeMode.fixed ? ctx.clampOf(e, rows, s.value) : -1; // Round 2: clamped by its min/max
 }
 
 /**
@@ -1669,6 +1690,7 @@ private void collectColsInto(scope Placed[] items, int offset, long edgeL, long 
         a.placed = direct ? cast(int) idx : -1;
         const ins = ctx.insetOf(it.e);
         a.inset = cast(long) (ins.l + ins.r) * lu;
+        setBox(a, it, false, ctx);
         add(a);
     }
 }
@@ -1701,7 +1723,7 @@ private AxisItem[] collectRows(ref GridOut o, in Inst inst, int availW, scope re
         foreach (i, ref a; items)
             if (isBase(a))
             {
-                bl[i] = cast(long) ctx.baselineOf(a.e, a.otherW) * lu + a.padS;
+                bl[i] = cast(long) ctx.baselineOf(a.e, a.otherW) * lu + a.padS + a.mar0;
                 maxB[a.s] = maxL(maxB[a.s], bl[i]);
             }
         foreach (i, ref a; items)
@@ -1793,6 +1815,7 @@ private void collectRowsInto(scope Placed[] items, scope const(int)[] colSize, s
         a.placed = direct ? cast(int) idx : -1;
         const ins = ctx.insetOf(it.e);
         a.inset = cast(long) (ins.t + ins.b) * lu;
+        setBox(a, it, true, ctx);
         add(a);
     }
 }
@@ -1865,4 +1888,37 @@ private size_t descendants(Elem e, scope ref LayoutCtx ctx) @safe pure nothrow @
             n += descendants(k, ctx);
     }
     return n;
+}
+
+/// Round 2: an axis item's margins (auto sides count as 0) and its specified minimum.
+private void setBox(ref AxisItem a, ref const Placed it, bool rows, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+{
+    a.mar = cast(long) (marS(it.m, rows) + marE(it.m, rows)) * lu;
+    a.mar0 = cast(long) marS(it.m, rows) * lu;
+    const css = ctx.cssOf(it.e);
+    const mn = rows ? css.minH : css.minW;
+    a.minSpec = mn.mode == SizeMode.fixed ? ctx.clampOf(it.e, rows, mn.value) : mn.mode == SizeMode.percent ? 0 : -1;
+}
+
+/// Round 2: the start/end margin of an axis (auto: 0).
+private int marS(in Margin m, bool rows) @safe pure nothrow @nogc
+    => rows ? (m.autos & Margin.T ? 0 : m.t) : (m.autos & Margin.L ? 0 : m.l);
+private int marE(in Margin m, bool rows) @safe pure nothrow @nogc
+    => rows ? (m.autos & Margin.B ? 0 : m.b) : (m.autos & Margin.R ? 0 : m.r);
+private bool autoS(in Margin m, bool rows) @safe pure nothrow @nogc => (m.autos & (rows ? Margin.T : Margin.L)) != 0;
+private bool autoE(in Margin m, bool rows) @safe pure nothrow @nogc => (m.autos & (rows ? Margin.B : Margin.R)) != 0;
+
+/**
+Round 2: the offset of an item's border box (`size`) in an area `area` long:
+its start margin, then auto margins absorb positive free space (both: centred),
+else the self-alignment `a` in the area less the margins (`shim`: a baseline's, ×64).
+*/
+private int placeIn(GA a, int area, int size, in Margin m, bool rows, long shim) @safe pure nothrow @nogc
+{
+    const ms = marS(m, rows), me = marE(m, rows);
+    const free = area - size - ms - me;
+    const as = autoS(m, rows), ae = autoE(m, rows);
+    if ((as || ae) && free > 0)
+        return ms + (as && ae ? free / 2 : as ? free : 0);
+    return ms + alignOffset(a, area - ms - me, size, shim);
 }
