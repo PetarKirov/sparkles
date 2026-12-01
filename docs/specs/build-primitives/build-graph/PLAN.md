@@ -764,6 +764,69 @@ unittest-portable`, `versions -b bench` and `terminal -c unittest-raylib`
   graph's hermetic ImportC step does not (the other 13 X11 demos agree); and the Nix backend's own builds,
   until E4.
 
+## E8: Interface cutoff
+
+An edit inside a function body that a dependent compile never reads stops at
+the compile of the module's own package (BGK10,
+[D35](./decisions.md#d35-interface-cutoff-through-unread-bodies-proposed)).
+Before this milestone, ci's M12 measured every edit to one module of
+`sparkles:base` rerunning 159 compiles, whether or not it reached anything a
+dependent reads.
+
+1. **The compiler's listing.** The LDC fork's `--makedeps-bodies` (UL25)
+   lists the bodies each compile parsed but never read, and names the
+   parser's generated identifiers by location.
+2. **Masked manifests.** A compile's manifest keys each imported module by its
+   masked text (`sparkles.d_source.bodies`), checked by planning's DMD parser
+   (`sparkles.unittest_layout.body_parse`); a lookup masks the file as it
+   now is. Store layout v7, manifest format 5.
+
+Gate:
+
+- Oracle 25: each kind of edit builds alike warm and cold, in every result
+  key, output, verdict and diagnostic, and reruns the test's compile exactly
+  when it reaches what that compile reads. Oracles 3, 9, 16 (1–5), 17 and
+  21 pass, and the `:build-graph` and `:ci` suites.
+- On pc2-local, median of 7: a body-only edit in `sparkles:base` and in a
+  package near the leaves, compiles run and wall time, against the build
+  before this milestone; a warm no-op `ci test --build-only` within 200 ms;
+  a cold build within 5 % of the one before.
+
+Progress: the listing, the masked manifests and the parse check are in, and
+`ci` asks for the listing when the compiler has it. Oracle 25's 20 steps
+pass, on pc2-local and on a development host, as do oracles 3, 9, 16 (1–5),
+17 and 21 (step 3), and the `:build-graph`, `:ci`, `:d-source` and
+`:unittest-layout` suites. The same toolchain with and without the cutoff
+(`SPARKLES_CI_INTERFACE_CUTOFF=0`), `ci test :ui --build-only` on an idle
+32-core development host:
+
+| Run, median of 7 (cold: of 3)                                                | Without            | With                                               |
+| ---------------------------------------------------------------------------- | ------------------ | -------------------------------------------------- |
+| cold                                                                         | 30.6 s             | 31.3 s (+2 %)                                      |
+| a line of a unittest's body in `base.text.writers`                           | 7 compiles, 25.6 s | 2 compiles, 8.7 s (5 reused through unread bodies) |
+| warm no-op, the whole repository (751 actions; without: the build before E8) | 269 ms             | 218 ms                                             |
+
+The two compiles left are `sparkles:base`'s own library variants.
+
+On pc2-local (32 cores, shared with other runs), the whole repository (751
+actions), against the build before E8 (its own toolchain and `ci`):
+
+| `ci test --build-only`                         | Before E8                       | E8                                                     |
+| ---------------------------------------------- | ------------------------------- | ------------------------------------------------------ |
+| a body of `sparkles:base`, median of 7         | 159 compiles, 211 s (202–233)   | 20 compiles (139 through unread bodies), 97 s (79–101) |
+| a body of `sparkles:dsv`, median of 7          | 6 compiles, 58.8 s (57.3–60.8)  | 6 compiles, 59.4 s (58.0–62.7)                         |
+| warm no-op, `ci`'s total, median of 7 in a row | 175 ms (154–182; the first 638) | 160 ms (144–174; the first 600)                        |
+| cold, wall, median of 5, in rotation           | 266 s (242–303)                 | 271 s (236–311), +2.0 %                                |
+| cold, processor time, median of 5              | 2181 s                          | 2145 s, −1.7 %                                         |
+
+With the cutoff off, E8's toolchain and `ci` built cold in 289 s (264–310),
+so the cold differences are within the host's noise. The `dsv` edit gains
+nothing: three of its compiles are its own package's, and the three test
+roots that import it (`doc-view`, `hue`, `terminal`) ran again. `doc-view`'s
+keys on every file under its import roots, because C sources lie on them
+(BGK2), before its manifest is looked at. The 20 compiles left after the
+`base` edit are seven of `base`'s own and 13 of packages that import C code.
+
 ## Progress
 
 | Milestone | State       |
@@ -777,3 +840,4 @@ unittest-portable`, `versions -b bench` and `terminal -c unittest-raylib`
 | E5        | done        |
 | E6        | done        |
 | E7        | in progress |
+| E8        | in progress |
