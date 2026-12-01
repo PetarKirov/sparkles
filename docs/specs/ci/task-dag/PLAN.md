@@ -464,11 +464,43 @@ Each route of the dub path above still runs, and nothing else starts dub.
 Forced cancellation leaves no child process or live-region control residue.
 Default non-TTY output is stable across a randomized completion stress run.
 
-Progress: `ci pipeline` runs the tests, the sanitized tests (LDC on Linux),
-the extracted modes, the checks and commit scopes as one build graph run,
-which `--dry-run` prints, then the examples, the slow tests and the
-determinism check as graphs of their own, and reports
-every `ci.yml` job, ran or skipped with its reason (`apps/ci/src/pipeline.d`).
+Progress: `ci pipeline` runs every job it runs as one build graph run, which
+`--dry-run` prints whole: the tests, the sanitized tests (LDC on Linux),
+the extracted modes and the slow tests as legs of the test binaries, the
+checks and commit scopes, the standalone and Markdown examples, and the
+determinism check. It reports every `ci.yml` job, ran or skipped with its
+reason (`apps/ci/src/pipeline.d`). A check's body and each part of a check
+over many files run on a blocking pool's worker (CIC32): on the
+scheduler's thread a body that blocks held a process's end until it
+returned (`one_node.runOffScheduler.theSchedulerRunsOn`). `ci check
+vcs-urls` and `ci check reference-links` are their parts and report in the
+graph (`one_node.FileCheck`), not a graph nested in a node. The slow tests
+run from the plain test binary, whose tests become the coverage attempt's
+fallback in place of its build (`pipeline.slowLegs.thePlainBinaryAlways`).
+An extracted-mode leg is cloned for each variant, so the fallback's runs
+when the attempt's build fails, its coverage listings kept out of the
+worktree (`pipeline.specialLegs.perVariant`). The determinism check waits
+for the actions it may sample, which leave out a fallback's chain and the
+cloned legs' (`pipeline.determinismCandidates.notTheFallback`), reads their
+keys as the run fills them (`build_graph.execute.watchStats.keysBeforeTheEnd`)
+and runs `ci cache verify --rerun` beside the tests. A job's verdict counts
+every leg it planned: a test a build blocked is no pass, and a coverage
+attempt's fallback passes its leg (`pipeline.legsPassed.blockedIsNoPass`,
+CIC33). On pc2, warm, seven interleaved pairs
+against the pipeline that ran the examples, the slow tests and the determinism
+check after its graph, the one graph took a median of 416 s against 593 s (395
+to 482 s against 531 to 747 s), five of them against an older main. Every one
+of those runs failed, on both sides: `check-pin-cache` needs credentials pc2
+lacks, and the comparison examples need clones it lacks. Standalone, on pc2,
+21 runs each: `ci check vcs-urls` takes 698 ms, against 716 ms before and
+1,773 ms as a single node, and `ci check reference-links` 187 ms, against
+193 ms and 781 ms. `ci test --build-only` takes 294 ms on both sides.
+
+Open: a sanitized test root's object holds the path of its generated root
+module, which names the run directory, so each run's differs and the
+determinism check fails whenever it samples one. AddressSanitizer stores that
+path, and `--ffile-prefix-map` does not reach it.
+
 The dub path keeps each route: the watch rounds plan `dub test` legs as
 tasks (`watch_round.d`), `ci commits build-each` builds a package planning
 refuses with dub (`each_commit.refusedUnit.byNameAndHost`), and the

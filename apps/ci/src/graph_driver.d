@@ -39,7 +39,7 @@ import sparkles.build_primitives.resolve.configure : processEnvironment, Resolut
 import sparkles.build_primitives.resolve.libraries : PkgConfigDriver, RecordingPkgConfig, SystemPkgConfig;
 import sparkles.build_primitives.resolve.platform : BuildPlatform;
 import sparkles.build_primitives.resolve.registry : nixRegistrySources, readDubLocks;
-import sparkles.build_primitives.resolve.tree : ResolveTree, memoryTree, rootedTree, systemTree;
+import sparkles.build_primitives.resolve.tree : ResolveTree, memoryTree, rootedTree, systemTree, withFiles;
 import sparkles.build_primitives.task.action : EnvEntry, InProcessAction, InertAction, ProcessAction, TaskAction;
 import sparkles.build_primitives.task.executor : TaskContext;
 import sparkles.build_primitives.task.process : InProcessHandler;
@@ -520,7 +520,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
     const string[] singleFiles = null, const string[] applications = null,
     const string[][string] hostApplications = null, const PackageRequest[] requests = null,
     string testConfiguration = null, string testBuildType = null, const RequestProfile base = RequestProfile.init,
-    const TestProfile[] profiles = null)
+    const TestProfile[] profiles = null, const string[string] unwritten = null)
 {
     // The platform the tools' compiler builds for (D19).
     auto platform = platformOf(tools.compiler).dup;
@@ -544,6 +544,8 @@ Planned planRepository(string root, bool markers = false, string only = null, To
     Planned p;
     p.roots = [root, d.sources];
     auto tree = rootedTree(p.roots);
+    if (unwritten.length)
+        tree = tree.withFiles(unwritten);
     tree.noteEnvironment("SPARKLES_DUB_SOURCES", d.sources, true);
     string fault()
     {
@@ -1309,6 +1311,11 @@ struct RunOptions
     /// The tasks to run, each an id or a prefix only one id has, with every
     /// action they need; empty runs the whole plan.
     string[] tasks;
+    /// With `check`, the result key each task is compared with, by task.
+    string[string] checkKeys;
+    /// BGS9: `RunLayout.suspects`: differing results to remove at the run's
+    /// end, or, with `check`, the file to name those it could not remove.
+    string suspects;
     string[] replaceTasks; /// BGS7: tasks whose published result a fresh execution replaces
     Confinement confine;    /// D39's spike
     bool traceCompiles;     /// oracle 3: every compile under `strace`
@@ -1369,6 +1376,9 @@ struct RunOptions
     string[] narrowed;
     /// Single-file packages to plan as applications (CIC8): examples.
     string[] singleFiles;
+    /// For a dry run: the text of each single file that is not written yet,
+    /// by its absolute path (CIC1: a dry run writes nothing).
+    string[string] unwritten;
     /// Packages to plan in their default configurations, as `dub build`
     /// builds them (`ci commits build-each`).
     string[] applications;
@@ -2038,7 +2048,9 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     // M12: every test request's profile: `--sanitize`'s flags and variables.
     const base = RequestProfile(o.extraFlags.dup, o.runtimeEnvironment.dup);
     // BGP2: the plan kept for this request, when nothing it read changed.
-    const reuse = o.reusePlan && o.cache.length && !o.traceCompiles;
+    // Not for files that are not written yet: what a kept plan read is compared
+    // with the files on disk.
+    const reuse = o.reusePlan && o.cache.length && !o.traceCompiles && !o.unwritten.length;
     string request, planDigest;
     bool reused;
     if (reuse)
@@ -2058,7 +2070,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         forgetPkgConfigAnswers();
         g.plan = planRepository(root, false, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages,
             o.coverage, o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration,
-            o.testBuildType, base, o.profiles);
+            o.testBuildType, base, o.profiles, o.unwritten);
         if (reuse && !dry && !g.plan.error.length)
             keepPlan(o.cache, request, g.plan, clock);
     }
@@ -2172,6 +2184,8 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     layout.requireCached = o.requireCached.dup;
     layout.explain = o.explain;
     layout.checkTasks = o.checkTasks.dup;
+    layout.checkKeys = o.checkKeys.dup;
+    layout.suspects = o.suspects;
     layout.replaceTasks = o.replaceTasks.dup;
     layout.keyedHandlers = o.keyedHandlers.dup;
     layout.hashSample = o.hashSample;
@@ -2277,6 +2291,57 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
             (() @trusted { n.action = action; })();
         }
     return PreparedRun(g, nodes, layout, handlers, trap, dry);
+}
+
+// What `compiler -v` says over an empty module, read from standard input: no
+// file is written, so a dry run writes none (CIC1).
+private string compilerReport(string compiler, out int status)
+{
+    import std.array : appender;
+    import std.process : pipe, spawnProcess, wait;
+
+    // Written before the compiler starts: one that ends without reading it
+    // leaves no closed pipe to write to, which would end this process.
+    auto input = pipe(), output = pipe();
+    input.writeEnd.write("module probe;\n");
+    input.writeEnd.close();
+    auto pid = spawnProcess([compiler, "-v", "-o-", "-"], input.readEnd, output.writeEnd, output.writeEnd);
+    auto said = appender!string;
+    foreach (chunk; output.readEnd.byChunk(4096))
+        said ~= cast(const(char)[]) chunk;
+    status = wait(pid);
+    return said[];
+}
+
+/// The compiler is asked through its standard input, with no file written.
+@("graph_driver.compilerReport.writesNoFile")
+@system unittest
+{
+    version (Posix)
+    {
+        import std.file : exists, mkdirRecurse, rmdirRecurse, setAttributes, tempDir, write;
+        import std.conv : octal;
+        import std.process : thisProcessID;
+
+        const dir = buildPath(tempDir, text("ci-compiler-report-", thisProcessID));
+        scope (exit)
+            if (exists(dir))
+                rmdirRecurse(dir);
+        mkdirRecurse(dir);
+        const fake = buildPath(dir, "compiler");
+        write(fake, "#!/bin/sh\nread -r line\necho \"$* <$line>\"\n");
+        setAttributes(fake, octal!755);
+        int status;
+        const said = compilerReport(fake, status);
+        assert(status == 0 && said == "-v -o- - <module probe;>\n", said);
+        // One that ends before it reads its input is only a failure.
+        write(fake, "#!/bin/sh\nexit 3\n");
+        foreach (_; 0 .. 50)
+        {
+            cast(void) compilerReport(fake, status);
+            assert(status == 3);
+        }
+    }
 }
 
 /**
@@ -2585,21 +2650,15 @@ digest of its files (BGT3).
 */
 Toolchain toolchainOf(const Tools tools)
 {
+
     import std.digest.sha : sha256Of;
-    import std.file : exists, remove, tempDir, write;
-    import std.process : execute, thisProcessID;
+    import std.process : execute;
     import std.string : indexOf, lineSplitter, strip;
     import sparkles.build_graph.store : hexOf;
 
     Toolchain t;
-    // This process's own: another run's may be rewritten under it.
-    const probe = buildPath(tempDir, text("plan-graph-toolchain-probe-", thisProcessID, ".d"));
-    write(probe, "module probe;\n");
-    scope (exit)
-        if (exists(probe))
-            remove(probe);
-    const reported = execute([tools.compiler, "-v", "-o-", probe]);
-    foreach (line; reported.output.lineSplitter)
+    int reported;
+    foreach (line; compilerReport(tools.compiler, reported).lineSplitter)
     {
         if (line.startsWith("config "))
         {
@@ -2664,7 +2723,7 @@ Toolchain toolchainOf(const Tools tools)
     }
     // BGT5: every component in the store, as it is named, the configuration
     // found and every path it names among them, and every probe answered.
-    t.inStore = reported.status == 0 && inNixStore(t.config) && (!t.root.length || inNixStore(t.root))
+    t.inStore = reported == 0 && inNixStore(t.config) && (!t.root.length || inNixStore(t.root))
         && mentioned.all!(p => inNixStore(p.startsWith("@") ? p[1 .. $] : p)) && ignored.all!(p => inNixStore(buildNormalizedPath(p)))
         && runtimeAnswered && includesAnswered && (!tools.cc.length || runtime.length && includes.length)
         && listing.length > 0 && listing.splitter('\n').all!(l => l.startsWith("/nix/store/"));
@@ -3892,7 +3951,14 @@ string lastRunPath(string cache)
 /// Writes `run` as the cache's last run.
 void recordLastRun(string cache, const LastRun run)
 {
+    writeRunRecord(lastRunPath(cache), run);
+}
+
+/// Writes `run` to `path`, in the last run's format.
+void writeRunRecord(string path, const LastRun run)
+{
     import std.file : mkdirRecurse, rename, write;
+    import std.path : dirName;
     import std.process : thisProcessID;
     import std.json : JSONValue;
 
@@ -3926,9 +3992,8 @@ void recordLastRun(string cache, const LastRun run)
             "runtimeEnvironment": JSONValue(env), "legs": JSONValue(plegs)]);
     }
     j["profiles"] = JSONValue(profiles);
-    mkdirRecurse(buildPath(cache, "runs"));
+    mkdirRecurse(path.dirName);
     // Renamed into place: a concurrent reader sees the old run or this one.
-    const path = lastRunPath(cache);
     const tmp = text(path, ".", thisProcessID);
     write(tmp, j.toString);
     rename(tmp, path);
@@ -3937,16 +4002,24 @@ void recordLastRun(string cache, const LastRun run)
 /// The cache's last run; null `why` when there is one.
 LastRun lastRun(string cache, out string why)
 {
-    import std.file : exists, readText;
+    import std.file : exists;
+
+    if (!exists(lastRunPath(cache)))
+    {
+        why = "no `ci test` run is recorded beneath " ~ cache;
+        return LastRun.init;
+    }
+    return readRunRecord(lastRunPath(cache), why);
+}
+
+/// The run recorded in `file` ($(LREF writeRunRecord)); null `why` when it
+/// could be read.
+LastRun readRunRecord(string file, out string why)
+{
+    import std.file : readText;
     import std.json : JSONException, JSONType, parseJSON;
 
     LastRun run;
-    const file = lastRunPath(cache);
-    if (!exists(file))
-    {
-        why = "no `ci test` run is recorded beneath " ~ cache;
-        return run;
-    }
     try
     {
         const j = parseJSON(readText(file));
@@ -4046,9 +4119,16 @@ LastRun lastRun(string cache, out string why)
 `ci cache verify --rerun` (BGS9, CIC13): re-plans the last `ci test` run's
 selection and re-executes `tasks`, or else CIC13's sample of `n` compiles
 and `n` other actions by `HEAD`, each with its lookup bypassed into a private
-store; a result whose outputs differ is removed, and fails the check.
+store; a result whose outputs differ is removed, and fails the check. `jobs`
+weighted units run at once, or one per processor (`ci pipeline` runs it
+beside its tests, CIC13). `record` names the run to re-plan in place of the
+cache's last one, which another run may replace meanwhile. `suspects` names
+a file that gets, a line each as they are found, the keys of the differing
+results that could not be removed: the caller removes them once its own
+leases end.
 */
-int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref W writer)
+int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref W writer, uint jobs = 0,
+    string record = null, string suspects = null)
 {
     import sparkles.build_graph.execute : determinismSample;
     import sparkles.build_primitives.git_env : runGitStdout;
@@ -4059,7 +4139,7 @@ int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref
     void say(string line) { writer.put(line); writer.put("\n"); }
 
     string why;
-    const run = lastRun(cache, why);
+    const run = record.length ? readRunRecord(record, why) : lastRun(cache, why);
     if (why.length)
     {
         say("verify --rerun: " ~ why);
@@ -4077,7 +4157,8 @@ int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref
         hostApplications[host] = run.packages.dup;
     auto g = runGraph(root, null, RunOptions(into: buildPath(cache, "runs",
         text("check-", Clock.currTime.toUnixTime, "-", thisProcessID)), cache: cache, check: true,
-        checkTasks: sample, packages: run.hosts.length ? null : run.packages.dup,
+        checkTasks: sample, checkKeys: run.resultKeys.dup, suspects: suspects, packages: run.hosts.length ? null : run.packages.dup,
+        jobs: jobs,
         hostApplications: hostApplications, legs: run.legs.dup, coverage: run.coverage, buildOnly: true,
         extraFlags: run.extraFlags.dup, runtimeEnvironment: run.runtimeEnvironment.dup,
         profiles: copyProfiles(run.profiles), testConfiguration: run.configuration, testBuildType: run.buildType));
@@ -4089,22 +4170,96 @@ int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref
     foreach (line; g.log.lineSplitter)
         if (line.canFind("nondeterministic"))
             say(line.idup);
-    // Every sampled action must have run again: one the re-plan lacks, or
-    // one it left unneeded (a coverage fallback), was never checked, which
-    // is no pass.
-    string[] absent;
-    foreach (id; sample)
-        if (!g.stats.executedTasks.canFind(id))
-        {
-            absent ~= id;
-            say(g.plan.graph.actions.canFind!(a => a.id.text == id)
-                ? "verify --rerun: " ~ id ~ " did not run again; it was not checked"
-                : "verify --rerun: the re-plan holds no " ~ id ~ "; it was not checked");
-        }
+    const unchecked = uncheckedSample(sample, run.resultKeys, g);
+    foreach (line; unchecked)
+        say("verify --rerun: " ~ line);
     const differing = g.stats.misses.get("nondeterministic", 0);
-    say(text("verify --rerun: ", sample.length, " action(s) re-executed, ", differing, " differed",
-        differing ? "; their results are removed" : ""));
-    return differing || absent.length || g.exitCode != 0 ? 1 : 0;
+    say(text("verify --rerun: ", sample.length - unchecked.length, " of ", sample.length, " sampled action(s) compared, ",
+        differing, " differed", differing ? text("; ", g.stats.suspects.length, " result(s) removed, ",
+            g.stats.suspectsKept.length, " kept by a live lease") : ""));
+    return differing || unchecked.length || g.exitCode != 0 ? 1 : 0;
+}
+
+/**
+Why each action of `sample` that run `g` did not check was not, a line each
+(CIC13): the re-plan lacks it or left it unneeded, or it ran again but was
+compared with no published result, or with another than the one the checked
+run used (`keys`, by task), as when its inputs changed meanwhile. A sampled
+action counts as checked only when it was compared with exactly that one.
+*/
+string[] uncheckedSample(const string[] sample, const string[string] keys, ref const GraphRun g) @safe
+{
+    string[] lines;
+    foreach (id; sample)
+    {
+        const key = keys.get(id, null), compared = g.stats.compared.get(id, null);
+        // A task named by hand that the record has no key for has nothing to
+        // be compared with either.
+        if (compared.length && compared == key)
+            continue;
+        lines ~= id ~ (!g.plan.graph.actions.canFind!(a => a.id.text == id)
+            ? ": the re-plan does not hold it" : !g.stats.executedTasks.canFind(id) ? ": it did not run again"
+            : !key.length ? ": the run's record has no result of it" : compared.length ? ": compared with " ~ compared ~ ", not the run's " ~ key
+            : ": it ran again, but no published result was there to compare it with") ~ "; it was not checked";
+    }
+    return lines;
+}
+
+/// An action that ran again without its run's own result to compare with,
+/// as one whose inputs changed does, was not checked.
+@("graph_driver.uncheckedSample.ranIsNotCompared")
+@safe unittest
+{
+    import sparkles.build_graph.actions : Action;
+    import sparkles.build_primitives.task.action : InertAction, TaskAction;
+    import sparkles.build_primitives.task.model : taskId;
+
+    GraphRun g;
+    foreach (name; ["a", "b", "c", "d"])
+    {
+        g.plan.graph.actions ~= Action(ActionKind.compile, taskId("compile", name).value, 0,
+            TaskAction(InertAction()), null, 1);
+        if (name != "d")
+            g.stats.executedTasks ~= "compile:" ~ name;
+    }
+    g.stats.compared = ["compile:a": "ka", "compile:c": "other", "compile:f": "kf"];
+    assert(uncheckedSample(["compile:f"], null, g).length == 1, "no recorded key to be compared with");
+    const lines = uncheckedSample(["compile:a", "compile:b", "compile:c", "compile:d", "compile:e"],
+        ["compile:a": "ka", "compile:b": "kb", "compile:c": "kc", "compile:d": "kd", "compile:e": "ke"], g);
+    assert(lines.length == 4, text(lines));
+    assert(lines[0].startsWith("compile:b: it ran again, but no published"), lines[0]);
+    assert(lines[1].startsWith("compile:c: compared with other, not the run's kc"), lines[1]);
+    assert(lines[2].startsWith("compile:d: it did not run again"), lines[2]);
+    assert(lines[3].startsWith("compile:e: the re-plan does not hold it"), lines[3]);
+}
+
+/// Another run's record replaces the cache's last one; a run's own stays.
+@("graph_driver.readRunRecord.notTheSharedOne")
+@system unittest
+{
+    import std.file : exists, rmdirRecurse, tempDir;
+    import std.process : thisProcessID;
+
+    const cache = buildPath(tempDir, text("ci-run-record-", thisProcessID));
+    scope (exit)
+        if (exists(cache))
+            rmdirRecurse(cache);
+    const own = buildPath(cache, "runs", "mine", "determinism.json");
+    writeRunRecord(own, LastRun(["base"], null, null, false, false, ["compile:a": "ka"]));
+    recordLastRun(cache, LastRun(["versions"]));
+    string why;
+    const mine = readRunRecord(own, why);
+    assert(!why.length && mine.packages == ["base"] && mine.resultKeys.length == 1
+        && mine.resultKeys["compile:a"] == "ka", why);
+    assert(lastRun(cache, why).packages == ["versions"], why);
+
+    // The check reads the record it is given: the shared one has nothing to
+    // check, and the one given names a file that is not there.
+    import std.array : appender;
+
+    auto said = appender!string;
+    assert(rerunCheck(cache, cache, 4, null, said) == 0, said[]);
+    assert(rerunCheck(cache, cache, 4, null, said, 0, buildPath(cache, "none.json")) == 2, said[]);
 }
 
 int replaceTask(W)(string root, string cache, string task, ref W writer)
