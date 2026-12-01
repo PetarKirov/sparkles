@@ -2086,11 +2086,21 @@ of the repository's `ci test` selection, with the store's summaries and
 second on a 32-core host (D37).
 
 **BGP5: A kept plan holds across an edit that changes no summary.** The read
-set **must** record each scanned D file by the digest of its planning summary,
-not of its bytes, unless planning reads its bytes otherwise (a single-file
-package's recipe). Checking such an entry reads the file, takes its summary
-from the store or scans it, and holds while the summary's digest is the one
-recorded. Line numbers are diagnostics and **must not** reach the kept plan.
+set **must** record each D file planning scans, read through no link, by what
+planning took from it, not by its bytes: its planning summary, with every line
+number zeroed, and the layout lint's verdict under each set of versions it was
+checked with (whether it parsed and its findings' messages, without lines),
+with the questions that verdict asked of other modules and their answers. A
+file read through a link, or read otherwise (a single-file package's recipe,
+a string import), is recorded by its bytes. Each such entry keeps the digest
+of the bytes it was taken from, whose identity vouches for it as a file
+entry's does. Checking it holds the entry unread by that identity, else by
+those bytes; bytes that changed are summarized again (from the store, else by
+a scan), and the lint run again answered by the recorded answers, and the
+entry holds while each digest is the one recorded and the lint asks nothing
+else. A plan that so held **must** be kept again on the new bytes, its reads
+alone rewritten. Line numbers are diagnostics and **must not** reach the kept
+plan.
 
 **BGP6: Incremental replanning.** Each part of a kept plan (a package's
 resolution, its variants, its actions with their edges and declared inputs)
@@ -2103,9 +2113,26 @@ fresh plan: the same digest, actions, edges and ids. With
 driver **must** also plan afresh, compare, and fail the run on any difference,
 writing both plans.
 
-**BGP7: The whole-run record degrades per action.** After an edit, a run
-**must** revalidate only the actions whose recorded facts changed and keep the
-rest of BGS12's record, under BGS12's fail-closed rules: a fact that cannot be
+**BGP7: The whole-run record degrades per action.** A record **must** be named
+by the plan's request and selection, not by the plan, and **must** hold, for
+each hit, the digest of its action as planned, the facts noted while its key
+was built and its result looked up, and the groups of facts beneath each path
+those consulted (a file, a tree's root), which a memo shared between actions
+may have answered. Facts of existence and of listings, which memos above
+them answer (probe blocks, candidates, an ancestor's listing), and every fact
+noted outside an action's key and lookup **must** be held for every hit, and
+carried into each later record. A run **must** check
+every fact; a fact held for every hit, which the record
+names, that no longer holds serves nothing. A directory whose identity moved
+holds while its entries' names and kinds are those recorded.
+Otherwise each hit **must** be served while its action is planned as it was,
+its facts and groups hold, and every keyed producer of its action is served;
+every other action is looked up. A run that served or looked up results
+**must** keep a record of them, the served ones with the facts they rested
+on, without any hit whose keyed producer it does not hold; a run that ran an
+action keeps the rest; one whose key or lookup read the output of an action
+that is not among its producers, nor theirs, is no hit of the record. BGS12's fail-closed rules
+hold: a fact that cannot be
 established reuses nothing that rests on it.
 
 ## 12. File-system access

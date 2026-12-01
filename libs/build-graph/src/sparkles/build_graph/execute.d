@@ -102,6 +102,9 @@ struct RunLayout
     /// derive, so a run with other actions has another. Empty keeps and
     /// reads none.
     string fastPath;
+    /// BGP7: the digest of the plan's contents. A record made under another
+    /// plan serves only the actions planned as they were; empty compares each.
+    string planContents;
     /**
     BGT1: the identity of the in-process generators' code, which an
     in-process action's declared key covers, as a generator tool's identity
@@ -1188,9 +1191,23 @@ struct ActionDriver
     private size_t reachedKeyed;         // the keyed actions this run reached
     private string[] runReads;            // the run directory's paths keys read
     private RunProbe[] runProbes;         // ditto, lookups asked for, and what they found
+    private string[] runReadTasks, runProbeTasks; // BGP7: the task whose key or lookup made each
     private string[string] hitKeyOf;      // by a hit's `$RUN/out/<id>/`: its result key
     private bool[string][string] hitOutputs; // by a hit's `$RUN/out/<id>/`: the outputs its record holds
     private string[] fastNotices;        // what the record's check found, for the first task to say
+    // BGP7: the record degrades per action. While a task's key is built or
+    // its result looked up, `currentTask` names it: each fact noted then is
+    // its own, and each path it consults (a file, a tree, a listing, an
+    // existence) names the facts a memo answered it from.
+    private string currentTask;
+    private size_t[][string] factsOfTask;
+    private bool[string][string] consultedOf;
+    private uint consultQuiet; // inside a tree walk, whose root was consulted
+    private FastHit[] carried;           // the record's hits served this run, kept in the next record
+    private Fact[] carriedFacts;         // the facts the record held, which `carried` indexes
+    private size_t[][] carriedGroups;    // and its groups
+    private size_t[] carriedGlobal;      // and the facts it held for every hit
+    private bool[size_t] taskless;       // facts noted outside any task's key or lookup, or shared by tasks
 
     /// What the run did, by action kind: reused from the store, or executed.
     RunStats stats;
@@ -1369,6 +1386,9 @@ struct ActionDriver
         fastBroken = true;
         stats.fastPath = "served, until " ~ why;
         store.dropFastRecord(layout.fastPath);
+        // BGP7: what was served carries its facts into the record kept now.
+        if (!recording)
+            startRecording();
     }
 
     // Removes the link `linkServed` made for `id`; false when it is there still.
@@ -1400,16 +1420,36 @@ struct ActionDriver
         if (!recording || spoiledBy.length)
             return;
         const k = f.key;
+        // BGP7: the running task's, but a probe block's, which a memo of the
+        // store's shares between tasks: no task's alone, so every task's.
+        // An existence and a listing are answered from memos above them
+        // (probe blocks, first-present candidates, ancestors' listings): no
+        // task's alone either (BGP7).
+        if (!currentTask.length || f.root == FactRoot.store && f.path.startsWith("probes/")
+            || f.kind == FactKind.present || f.kind == FactKind.dir || f.kind == FactKind.entries)
+            taskless[factSeen.get(k, facts.length)] = true;
+        else
+            factsOfTask[currentTask] ~= factSeen.get(k, facts.length);
         if (auto i = k in factSeen)
         {
             // A path asked twice (one a run does not memoize) and answered
             // otherwise the second time: no one fact says what the run saw.
-            if (facts[*i] != f)
+            // A directory of the same entries is one, whatever its times say.
+            const sameEntries = (f.kind == FactKind.dir || f.kind == FactKind.tree) && facts[*i].digest == f.digest;
+            if (facts[*i] != f && !sameEntries)
                 spoil(f.path ~ " was seen two ways in one run");
             return;
         }
         factSeen[k] = facts.length;
         facts ~= f;
+    }
+
+    // BGP7: the running task's key or lookup consulted `path` (worktree-
+    // relative, or absolute); one ending in `/` consulted all beneath it.
+    private void consult(string path) @safe pure nothrow
+    {
+        if (recording && currentTask.length && !consultQuiet)
+            consultedOf[currentTask][path] = true;
     }
 
     /*
@@ -1434,16 +1474,50 @@ struct ActionDriver
             return;
         const began = MonoTime.currTime;
         size_t factsChecked;
-        const why = serveFromRecord(factsChecked);
-        if (!why.length)
+        string partly;
+        const why = serveFromRecord(factsChecked, partly);
+        // BGP7: all it holds served; a reached action it does not hold starts
+        // the recording (`run`).
+        if (!why.length && !partly.length)
         {
             stats.fastPath = "served";
             stats.fastPathDetail = text(served.length, " results, ", factsChecked, " facts checked in ",
                 (MonoTime.currTime - began).total!"usecs" / 1000.0, " ms: ", stats.fastPathDetail);
             return;
         }
-        stats.fastPath = "fell back: " ~ why;
-        served = null;
+        if (why.length)
+        {
+            stats.fastPath = "fell back: " ~ why;
+            served = null;
+            carried = null;
+            carriedFacts = null;
+            carriedGroups = null;
+            carriedGlobal = null;
+        }
+        else
+        {
+            // BGP7: the rest are looked up, and the record kept again.
+            stats.fastPath = text("served ", served.length, " of ", keyedTasks.length, ", the rest looked up: ",
+                partly);
+            stats.fastPathDetail = text(factsChecked, " facts checked in ",
+                (MonoTime.currTime - began).total!"usecs" / 1000.0, " ms: ", stats.fastPathDetail);
+        }
+        startRecording();
+    }
+
+    // BGS12: gathers the facts this run's keys and lookups rest on, for the
+    // record it keeps; BGP7: from the first action the record does not
+    // serve, the served ones carrying theirs.
+    private void startRecording()
+    {
+        // What was answered before this noted no fact: asked again, it does.
+        digests = null;
+        treeDigests = null;
+        treesIncomplete = null;
+        presentNow = null;
+        blockHolds = null;
+        firstPresent = null;
+        stringPresent = null;
         recording = true;
         store.evidence = (string path, const(Stat)* st, scope const(ubyte)[] content) {
             import sparkles.base.hash.blake3 : blake3;
@@ -1462,6 +1536,18 @@ struct ActionDriver
         };
     }
 
+    // BGP7: the digest of `a` as planned: what its key rests on besides the
+    // facts its record holds, keyed. A hit for an action planned otherwise since
+    // (its arguments, environment, outputs or toolchain) serves nothing.
+    private string actionDigest(ref const Action a) @safe
+    {
+        import sparkles.base.hash.blake3 : blake3Keyed;
+
+        // Keyed by the store's secret (BGS8): an action's variables may be secret.
+        return hexOf(blake3Keyed(store.secret, text(a.kind, "\n", a.id.text, "\n", a.action, "\n", a.outputs, "\n",
+            a.weight, "\n", a.provisional, "\n", a.searchInputs, "\n", a.exclusiveKeys, "\n", a.toolchain))[]);
+    }
+
     // The record's secret field: the digest of the store's secret (BGS8),
     // so a record made under another secret, whose redacted values key
     // otherwise, is no record.
@@ -1472,9 +1558,9 @@ struct ActionDriver
         return hexOf(blake3(store.secret[])[]);
     }
 
-    // Serves every keyed action from the record when every fact holds;
-    // otherwise says why not.
-    private string serveFromRecord(out size_t checked)
+    // Serves each keyed action the record holds, whose facts hold (BGP7);
+    // says why none, or in `partly` why not all.
+    private string serveFromRecord(out size_t checked, out string partly)
     {
         import sparkles.base.vfs.handles : ambientAuthority, openRoot;
         import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
@@ -1504,41 +1590,109 @@ struct ActionDriver
             return "the record is another run's";
         if (!r.hits.length)
             return "the record serves no action";
+        // BGP7: a hit for an action this run does not run, or no longer runs
+        // as planned, serves nothing; the rest may.
+        FastHit[] candidates;
         foreach (ref h; r.hits)
-            if (h.task !in keyedTasks)
-                return "the record serves other actions";
+            if (h.task in keyedTasks)
+                if (r.plan.length && r.plan == layout.planContents
+                    || h.action.length && h.action == actionDigest(*planned[h.task]))
+                    candidates ~= h;
+        if (!candidates.length)
+            return "the record serves none of this run's actions as planned";
         // BGS4: every result leased, then no other process's mark on it,
         // before any of it is read.
         string[] keys;
-        foreach (ref h; r.hits)
+        foreach (ref h; candidates)
             keys ~= h.result;
         if (const k = store.holdAll(keys))
             return "result " ~ k ~ " is marked, or cannot be leased";
         lap("leased");
         // The facts, checked on threads of their own; each thread takes a run
         // of facts, which are sorted by directory, so each opens a directory
-        // once.
-        if (const why = checkFacts(r.facts, checked, null, &lap))
+        // once. BGP7: each that fails is found; one that is every hit's fails all.
+        auto failing = new bool[r.facts.length];
+        if (const why = checkFacts(r.facts, checked, null, &lap, failing))
             return why;
+        foreach (i; r.global)
+            if (failing[i])
+                return r.facts[i].path ~ " changed, which every action's result rests on";
+        auto groupFails = new bool[r.groups.length];
+        foreach (g, ref members; r.groups)
+            foreach (i; members)
+                groupFails[g] = groupFails[g] || failing[i];
+        size_t failed;
+        foreach (f; failing)
+            failed += f;
+        // A hit holds while its facts hold and every keyed producer of its
+        // action is served too: a producer looked up may change its key.
+        FastHit[string] holding;
+        foreach (ref h; candidates)
+            if (!h.facts.canFind!(i => failing[i]) && !h.groups.canFind!(g => groupFails[g]))
+                holding[h.task] = h;
+        bool[string] decided;
+        bool serves(string task)
+        {
+            if (auto d = task in decided)
+                return *d;
+            decided[task] = false; // a cycle serves nothing
+            bool ok = (task in holding) !is null;
+            if (ok)
+                if (auto a = task in planned)
+                    foreach (p; producersOf(**a))
+                        if (p in keyedTasks && !serves(p))
+                        {
+                            ok = false;
+                            break;
+                        }
+            return decided[task] = ok;
+        }
+        FastHit[] serving;
+        foreach (ref h; candidates)
+            if (serves(h.task))
+                serving ~= h;
+        if (!serving.length)
+        {
+            string[] some;
+            foreach (i, x; failing)
+                if (x && some.length < 3)
+                    some ~= r.facts[i].path;
+            return text(some.join(", "), failed > some.length ? ", …" : "", " changed, and no action the record names holds");
+        }
+        lap("decided");
         // BGS6: the sample of hits a lookup would rehash, drawn as it draws
         // it, and rehashed beside the run by a few threads; a sampled action
         // waits for its own when it is reached (`awaitSample`).
         {
             auto s = new Sampler(layout.cache ~ "/build/" ~ layoutDir);
-            foreach (ref h; r.hits)
+            foreach (ref h; serving)
                 if (store.sampledHit())
                     s.add(h.task, h.result, h.outputsDigest);
             s.start(4);
             sampler = s;
         }
-        foreach (ref h; r.hits)
+        foreach (ref h; serving)
         {
             served[h.task] = h;
             // What a consumer's key holds, should one be looked up after all.
             outputsDigestOf[h.task] = h.outputsDigest;
         }
-        linkServed(r.hits);
+        // BGP7: what the next record keeps of this one.
+        carried = serving;
+        carriedFacts = r.facts;
+        carriedGroups = r.groups;
+        carriedGlobal = r.global;
+        linkServed(serving);
         lap("linked");
+        if (serving.length < candidates.length)
+        {
+            string[] some;
+            foreach (i, x; failing)
+                if (x && some.length < 3)
+                    some ~= r.facts[i].path;
+            partly = text(failed ? text(some.join(", "), failed > some.length ? ", …" : "", " changed, ") : "",
+                keyedTasks.length - serving.length, " actions not served");
+        }
         return null;
     }
 
@@ -1645,7 +1799,7 @@ struct ActionDriver
     the first that fails stopping the rest. `checked` counts what was read.
     */
     private string checkFacts(const Fact[] facts, out size_t checked, scope string delegate() alongside,
-        scope void delegate(string) lap = null)
+        scope void delegate(string) lap = null, bool[] failing = null)
     {
         import core.atomic : atomicLoad, atomicStore;
         import core.thread : Thread;
@@ -1663,6 +1817,7 @@ struct ActionDriver
         const root = layout.root;
         // A function of its own, so each thread's delegate holds its own run.
         static Thread worker(const Fact[] part, string root, string storeDir, string* why, size_t* counted,
+            bool[] failing,
             shared(bool)* stop)
         {
             return new Thread({
@@ -1673,13 +1828,19 @@ struct ActionDriver
                     atomicStore(*stop, true);
                     return;
                 }
-                foreach (ref f; part)
+                foreach (k, ref f; part)
                 {
                     if (atomicLoad(*stop))
                         return;
                     ++*counted;
                     if (const w = c.fails(f))
                     {
+                        // BGP7: each that fails, when the caller asks.
+                        if (failing !is null)
+                        {
+                            failing[k] = true;
+                            continue;
+                        }
                         *why = w;
                         atomicStore(*stop, true);
                         return;
@@ -1699,7 +1860,9 @@ struct ActionDriver
         {
             try
                 running ~= worker(facts[facts.length * t / threads .. facts.length * (t + 1) / threads], root,
-                    storeDir, &why[t], &counted[t], &stop).start();
+                    storeDir, &why[t], &counted[t],
+                    failing is null ? null : failing[facts.length * t / threads .. facts.length * (t + 1) / threads],
+                    &stop).start();
             catch (Exception)
                 return "a thread to check the record's facts cannot start";
         }
@@ -1727,19 +1890,72 @@ struct ActionDriver
     {
         if (!recording)
             return;
-        if (!spoiledBy.length && hits.length != reachedKeyed)
-            spoil("not every keyed action reached was reused");
-        if (!hits.length)
+        const keepBegan = MonoTime.currTime;
+        scope (exit)
+            stats.fastPathDetail ~= text("; kept in ", (MonoTime.currTime - keepBegan).total!"usecs" / 1000.0, " ms");
+        if (!hits.length && !servedDone.length)
             spoil("no keyed action was reused");
         if (spoiledBy.length)
         {
             stats.fastPath ~= "; not recorded: " ~ spoiledBy;
             return;
         }
+        bool[string] unvouched; // the tasks no record serves (`vouchedRead`)
         // The run directory's paths a key read or a lookup asked for: each a
         // reused producer's, a read one an output its record holds; the
         // producer's recorded entry then settles it (its `out/` by identity).
         {
+            // BGP7: the action in whose output directory `p` lies.
+            string[string] ownerOf;
+            foreach (t, a; planned)
+                ownerOf["$RUN/out/" ~ RunLayout.idPath((*a).id) ~ "/"] = t;
+            string ownerIn(string p)
+            {
+                foreach (i; "$RUN/out/".length .. p.length)
+                    if (p[i] == '/')
+                        if (auto o = p[0 .. i + 1] in ownerOf)
+                            return *o;
+                auto o = (p ~ "/") in ownerOf;
+                return o is null ? null : *o;
+            }
+            // The producers of `task`, theirs, and so on: what serving it
+            // requires to be served too.
+            bool[string][string] reachOf;
+            bool[string] reach(string task)
+            {
+                if (auto known = task in reachOf)
+                    return *known;
+                bool[string] all;
+                void add(string t)
+                {
+                    if (auto a = t in planned)
+                        foreach (p; producersOf(**a))
+                            if (p !in all)
+                            {
+                                all[p] = true;
+                                add(p);
+                            }
+                }
+                add(task);
+                return reachOf[task] = all;
+            }
+            // Whether the producer rule vouches for `task`'s read of `p`: the
+            // owner is one of its producers. Otherwise the record would serve
+            // it against another's outputs, so it holds no hit for `task`; a
+            // read that is no task's spoils it whole.
+            bool vouchedRead(string p, string task)
+            {
+                const owner = ownerIn(p);
+                if (!task.length || !owner.length)
+                {
+                    spoil("a key reads " ~ p ~ ", which no reused result records");
+                    return false;
+                }
+                if (owner in reach(task))
+                    return true;
+                unvouched[task] = true;
+                return false;
+            }
             // The reused producer whose directory holds `p`, and the rest.
             bool split(string p, out bool[string]* outputs, out string rest)
             {
@@ -1763,18 +1979,17 @@ struct ActionDriver
             }
             bool[string]* outputs;
             string rest;
-            foreach (p; runReads)
-                if (!split(p, outputs, rest) || rest !in *outputs)
+            foreach (k, p; runReads)
+                if (vouchedRead(p, runReadTasks[k]) && split(p, outputs, rest) && rest !in *outputs)
                     spoil("a key reads " ~ p ~ ", which no reused result records");
-            foreach (ref q; runProbes)
+            foreach (k, ref q; runProbes)
             {
                 // As the store's entry for it answers now, which must be as the
                 // lookup found it: the result's own path, by identity or absence.
-                if (!split(q.path, outputs, rest))
-                {
-                    spoil("a lookup asks for " ~ q.path ~ ", in no reused result");
-                    break;
-                }
+                // One of an action not looked up and reused this run: served
+                // from the record, which settles it, or dropped with its readers.
+                if (!vouchedRead(q.path, runProbeTasks[k]) || !split(q.path, outputs, rest))
+                    continue;
                 const prefix = q.path[0 .. $ - rest.length];
                 const at = "results/" ~ hitKeyOf[prefix.length && prefix[$ - 1] == '/' ? prefix : prefix ~ "/"] ~ "/out"
                     ~ (rest.length ? "/" ~ rest : "");
@@ -1809,6 +2024,7 @@ struct ActionDriver
                 f.inode = inode;
                 f.mtime = mtime;
                 f.ctime = ctime;
+                f.digest = entriesDigest(kinds);
                 fact(f);
             }
             else
@@ -1823,10 +2039,160 @@ struct ActionDriver
             stats.fastPath ~= "; not recorded: " ~ spoiledBy;
             return;
         }
-        // By root and directory, so a check opens each directory once.
+        // BGP7: the record's hits served this run, done, with the facts they
+        // rest on (each held this run), beside the hits this run looked up.
+        // A hit's facts are its own (noted while its key and lookup ran) and
+        // its groups': each group a path its key or lookup consulted, which a
+        // memo may have answered, with every fact at or beneath it.
+        size_t[][] groups;
+        size_t[] global;             // the facts that are every hit's
+        size_t[string] groupOf;      // by consulted path
+        size_t[size_t] carriedGroupAt; // by a carried group's index in the record
+        FastHit[] all;
+        foreach (ref h; carried)
+            if (h.task in servedDone)
+            {
+                FastHit c = h;
+                c.facts = null;
+                c.groups = null;
+                size_t[] noted(const size_t[] xs)
+                {
+                    size_t[] out_;
+                    foreach (i; xs)
+                    {
+                        const f = carriedFacts[i];
+                        const k = f.key;
+                        fact(f);
+                        const seen = k in factSeen;
+                        if (seen is null)
+                            return out_; // spoiled
+                        out_ ~= *seen;
+                    }
+                    return out_;
+                }
+                // Its hit's, not every hit's, though no task notes it now.
+                currentTask = h.task;
+                scope (exit)
+                    currentTask = null;
+                c.facts = noted(h.facts);
+                foreach (g; h.groups)
+                {
+                    if (g !in carriedGroupAt)
+                    {
+                        carriedGroupAt[g] = groups.length;
+                        groups ~= noted(carriedGroups[g]);
+                    }
+                    c.groups ~= carriedGroupAt[g];
+                }
+                all ~= c;
+            }
+        // The facts the record held for every hit, which held: again so.
+        if (all.length)
+            foreach (i; carriedGlobal)
+                fact(carriedFacts[i]);
+        if (spoiledBy.length)
+        {
+            stats.fastPath ~= "; not recorded: " ~ spoiledBy;
+            return;
+        }
         {
             import std.algorithm.sorting : sort;
+            import std.range : assumeSorted;
 
+            static struct ByPath
+            {
+                string path;
+                size_t index;
+            }
+            ByPath[] byPath;
+            foreach (i, ref f; facts)
+                if (f.root != FactRoot.store && f.kind != FactKind.present && f.kind != FactKind.dir
+                    && f.kind != FactKind.entries)
+                    byPath ~= ByPath(f.path, i);
+            byPath.sort!((a, b) => a.path < b.path);
+            auto sorted = byPath.assumeSorted!((a, b) => a.path < b.path);
+            // The group of the consulted path `p`, made once.
+            size_t groupFor(string p)
+            {
+                if (auto g = p in groupOf)
+                    return *g;
+                size_t[] found;
+                foreach (ref e; sorted.equalRange(ByPath(p, 0)))
+                    found ~= e.index;
+                if (p.length && p[$ - 1] == '/')
+                    foreach (ref e; sorted.upperBound(ByPath(p, 0)).release)
+                    {
+                        if (!e.path.startsWith(p))
+                            break;
+                        found ~= e.index;
+                    }
+                groupOf[p] = groups.length;
+                groups ~= found;
+                return groups.length - 1;
+            }
+            foreach (task, paths; consultedOf)
+                foreach (p, _; paths)
+                    cast(void) groupFor(p);
+            foreach (ref h; hits)
+            {
+                FastHit c = h;
+                c.facts = factsOfTask.get(h.task, null);
+                bool[size_t] mine;
+                foreach (p, _; consultedOf.get(h.task, null))
+                {
+                    const g = groupFor(p);
+                    if (g !in mine && groups[g].length)
+                    {
+                        mine[g] = true;
+                        c.groups ~= g;
+                    }
+                }
+                all ~= c;
+            }
+            // A hit whose producer the record does not hold may be keyed
+            // otherwise next time: it goes, and every hit that rests on it.
+            bool[string] kept;
+            foreach (ref h; all)
+                if (h.task !in unvouched)
+                    kept[h.task] = true;
+            for (bool dropped = true; dropped;)
+            {
+                dropped = false;
+                foreach (ref h; all)
+                    if (h.task in kept)
+                        if (auto a = h.task in planned)
+                            foreach (p; producersOf(**a))
+                                if (p in keyedTasks && p !in kept)
+                                {
+                                    kept.remove(h.task);
+                                    dropped = true;
+                                    break;
+                                }
+            }
+            if (!kept.length)
+            {
+                stats.fastPath ~= "; not recorded: no action's result is held";
+                return;
+            }
+            // The facts and groups kept: each a kept hit rests on, and each
+            // fact that is every hit's.
+            bool[size_t] keep, keepGroup;
+            foreach (ref h; all)
+                if (h.task in kept)
+                {
+                    foreach (i; h.facts)
+                        keep[i] = true;
+                    foreach (g; h.groups)
+                        if (g !in keepGroup)
+                        {
+                            keepGroup[g] = true;
+                            foreach (i; groups[g])
+                                keep[i] = true;
+                        }
+                }
+            foreach (i, _; taskless)
+                keep[i] = true;
+            // By root and directory, so a check opens each directory once.
             static string dirOf(ref const Fact f) @safe pure nothrow @nogc
             {
                 const p = f.kind == FactKind.file ? f.target : f.path;
@@ -1835,8 +2201,57 @@ struct ActionDriver
                     --slash;
                 return slash ? p[0 .. slash - 1] : "";
             }
-            facts.sort!((ref a, ref b) => a.root < b.root || a.root == b.root && (dirOf(a) < dirOf(b)
-                || dirOf(a) == dirOf(b) && a.path < b.path));
+            size_t[] order = keep.keys;
+            order.sort!((x, y) {
+                const a = &facts[x], b = &facts[y];
+                return a.root < b.root || a.root == b.root && (dirOf(*a) < dirOf(*b)
+                    || dirOf(*a) == dirOf(*b) && a.path < b.path);
+            });
+            size_t[size_t] at;
+            Fact[] ordered;
+            foreach (i; order)
+            {
+                at[i] = ordered.length;
+                ordered ~= facts[i];
+            }
+            size_t[] remapped(const size_t[] xs)
+            {
+                bool[size_t] seen;
+                size_t[] ys;
+                foreach (i; xs)
+                    if (i !in seen)
+                    {
+                        seen[i] = true;
+                        ys ~= at[i];
+                    }
+                ys.sort();
+                return ys;
+            }
+            size_t[size_t] groupAt;
+            size_t[][] keptGroups;
+            foreach (g; keepGroup.keys.sort.release)
+            {
+                groupAt[g] = keptGroups.length;
+                keptGroups ~= remapped(groups[g]);
+            }
+            FastHit[] recorded;
+            foreach (ref h; all)
+                if (h.task in kept)
+                {
+                    FastHit c = h;
+                    c.facts = remapped(h.facts);
+                    c.groups = null;
+                    foreach (g; h.groups)
+                        c.groups ~= groupAt[g];
+                    c.groups.sort();
+                    recorded ~= c;
+                }
+            hits = recorded;
+            facts = ordered;
+            groups = keptGroups;
+            foreach (i, _; taskless)
+                global ~= at[i];
+            global.sort();
         }
         FastRecord r;
         r.key = layout.fastPath;
@@ -1844,8 +2259,11 @@ struct ActionDriver
         r.root = layout.root;
         r.cache = layout.cache;
         r.secret = secretDigest();
+        r.plan = layout.planContents;
         r.hits = hits;
         r.facts = facts;
+        r.groups = groups;
+        r.global = global;
         if (!writable(r))
         {
             stats.fastPath ~= "; not recorded: a path holds a tab or a line break";
@@ -1880,12 +2298,10 @@ struct ActionDriver
         const isKeyed = (id.text in keyedTasks) !is null;
         if (isKeyed)
             ++reachedKeyed;
-        // A keyed action the record does not serve, reached after all: it and
-        // every later one are looked up.
-        if (served.length && !fastBroken && isKeyed && id.text !in served)
-        {
-            breakFast(id.text ~ ", which the record does not name");
-        }
+        // BGP7: a keyed action the record does not serve is looked up; the
+        // record serves only actions whose producers it serves too.
+        if (isKeyed && served.length && !recording && id.text !in served)
+            startRecording();
         bool rehashHit; // BGS6: this lookup rehashes its hit, whatever the sample
         // A sampled hit looked up after the record stopped serving keeps its
         // sample's verdict: one that did not match is rehashed by its lookup.
@@ -1928,7 +2344,7 @@ struct ActionDriver
         }
         // What an ordinary hit on each served producer would have noted: the
         // library names its record holds (BGK9), for this action's key.
-        if (fastBroken && a !is null)
+        if ((fastBroken || recording) && a !is null)
             foreach (p; producersOf(**a))
                 if (auto h = p in served)
                     if (p in servedDone && p !in librariesNoted)
@@ -1940,8 +2356,14 @@ struct ActionDriver
                     }
         string declared, preimage;
         if (stored && a !is null && reusable(**a))
+        {
+            // BGP7: what building the key reads is this task's.
+            currentTask = id.text;
+            scope (exit)
+                currentTask = null;
             if (declaredPreimage(**a, preimage))
                 declared = declaredKeyOf(preimage);
+        }
         if (declared.length)
             stats.declaredKeys[id.text] = declared;
         else if (isKeyed)
@@ -1964,7 +2386,14 @@ struct ActionDriver
             if (rehashHit)
                 store.hashSample = 1;
             store.brokenSeen = false;
-            auto r = lookup(**a, declared, keyedConservatively, lookupCut, wantedKey, checking);
+            // BGP7: what the lookup reads is this task's; it parks no fiber.
+            const(ResultRecord)* r;
+            {
+                currentTask = id.text;
+                scope (exit)
+                    currentTask = null;
+                r = lookup(**a, declared, keyedConservatively, lookupCut, wantedKey, checking);
+            }
             store.hashSample = sample;
             lookupUnsettled = store.brokenSeen;
             // Taken before any notice: delivering one can park this fiber
@@ -2003,7 +2432,7 @@ struct ActionDriver
                     {
                         if (recording && !keyedConservatively)
                         {
-                            hits ~= FastHit(id.text, declared, hit.resultKey, hit.outputsDigest);
+                            hits ~= FastHit(id.text, declared, hit.resultKey, hit.outputsDigest, actionDigest(**a));
                             bool[string] outputs;
                             foreach (ref o; hit.outputs)
                                 outputs[o.path] = true;
@@ -2033,13 +2462,20 @@ struct ActionDriver
             // BGS5: a result only its digest record holds serves its
             // consumers' keys; its bytes are made when one that misses needs
             // them.
-            spoil(id.text ~ " missed");
+            // BGP7: it is no hit of the record's; those that rest on it go too.
             // A sampled result that did not match runs: its digest record
             // would serve no bytes (BGS6, BGS12).
             // Nor does one whose published entry the lookup found corrupt or
             // could not read (BGS6): the action runs and publishes in its place.
             // A digest record serves a success only.
-            auto r = rehashHit || lookupUnsettled ? null : recordedResult(**a, declared);
+            // BGP7: what this reads is this task's.
+            const(ResultRecord)* r;
+            {
+                currentTask = id.text;
+                scope (exit)
+                    currentTask = null;
+                r = rehashHit || lookupUnsettled ? null : recordedResult(**a, declared);
+            }
             if (r !is null && r.status == 0)
             {
                 ctx.reused();
@@ -2052,7 +2488,13 @@ struct ActionDriver
                 return TaskOutcome(Succeeded());
             }
             // BGS8: every miss is classified and explained.
-            const miss = explainMiss(**a, declared, preimage);
+            string[2] miss;
+            {
+                currentTask = id.text; // BGP7: what this reads is this task's
+                scope (exit)
+                    currentTask = null;
+                miss = explainMiss(**a, declared, preimage);
+            }
             stats.miss(miss[0]);
             stats.missExplained[id.text] = miss[0] ~ ": " ~ miss[1];
             ctx.output(OutputStream.stderr, "miss (" ~ miss[0] ~ "): " ~ miss[1]);
@@ -2312,8 +2754,23 @@ struct ActionDriver
     through its manifest. False only when BGK8 fails the compile.
     */
     private bool publishRun(TaskId id, ref const Action a, string declared, string preimage,
-        ref ResultRecord record, scope void delegate(string) notice, scope void delegate(string) explain)
+        ref ResultRecord record, scope void delegate(string) tell, scope void delegate(string) explainTo)
     {
+        // BGP7: what publishing reads is this task's, which is no hit. Telling
+        // may park the fiber while other tasks run, so it is no part of it.
+        const outer = currentTask;
+        currentTask = id.text;
+        scope (exit)
+            currentTask = outer;
+        void apart(scope void delegate(string) to, string what)
+        {
+            currentTask = null;
+            scope (exit)
+                currentTask = id.text;
+            to(what);
+        }
+        void notice(string what) { apart(tell, what); }
+        void explain(string what) { apart(explainTo, what); }
         Manifest manifest;
         bool hasManifest = withManifest(a);
         bool conservative = a.kind == ActionKind.compile && !hasManifest;
@@ -3414,6 +3871,9 @@ struct ActionDriver
     // leaves the digest short of what a tool searching the root may read.
     private string treeDigest(string dir, out bool complete)
     {
+        // BGP7: the root and all beneath it.
+        consult(dir);
+        consult(dir ~ "/");
         // Once per run, but a root the run's own actions may write beneath.
         const memo = !mutable(dir) && !holdsCache(dir) && normalized(dir);
         if (memo)
@@ -3422,7 +3882,12 @@ struct ActionDriver
                 complete = (dir in treesIncomplete) is null;
                 return *known;
             }
+        // What the walk reads lies beneath `dir`, which names it all.
+        ++consultQuiet;
+        scope (exit)
+            --consultQuiet;
         const digest = walkedTreeDigest(dir, complete);
+
         if (memo)
         {
             treeDigests[dir] = digest;
@@ -3492,24 +3957,28 @@ struct ActionDriver
             }
             // BGS12: the directory, by its identity, when that vouches for
             // its entries; else by their names and kinds as this walk saw them.
-            bool byEntries;
+            // BGP7: an identity keeps the entries too: a file replaced under
+            // its own name moves the directory's times and not what it holds.
+            bool noted;
+            Fact listed;
             EntryKind[string] kinds;
             if (recording && !spoiledBy.length)
             {
                 auto st = d.value.stat(identityMask);
                 if (st.hasError)
                     spoil("a key's tree walk cannot stat " ~ path);
-                else if (vouches(st.value))
-                    fact(Fact.identified(FactKind.tree, FactRoot.worktree, path, st.value));
                 else
-                    byEntries = true;
+                {
+                    listed = vouches(st.value) ? Fact.identified(FactKind.tree, FactRoot.worktree, path, st.value)
+                        : Fact(FactKind.treeEntries, FactRoot.worktree, path);
+                    noted = true;
+                }
             }
             scope (exit)
-                if (byEntries)
+                if (noted)
                 {
-                    auto f = Fact(FactKind.treeEntries, FactRoot.worktree, path);
-                    f.digest = entriesDigest(kinds);
-                    fact(f);
+                    listed.digest = entriesDigest(kinds);
+                    fact(listed);
                 }
             foreach (n; names)
             {
@@ -3531,6 +4000,9 @@ struct ActionDriver
                     // to a directory, is more than this walk can describe.
                     ubyte[32] digest;
                     // A file the run's own actions write is read afresh.
+                    // No fact says what it held, so no record rests on it.
+                    if (mutable(child))
+                        spoil("a key's tree walk reads " ~ child ~ ", which the run writes");
                     if (digestOf(child, digest, fresh: mutable(child)))
                         lines ~= child ~ " " ~ hexOf(digest);
                     else
@@ -4382,10 +4854,13 @@ struct ActionDriver
     {
         import sparkles.base.hash.blake3 : blake3;
 
+        consult(path); // BGP7
         if (!fresh)
             if (auto d = path in digests)
             {
                 digest = *d;
+                if (path.startsWith("$RUN/"))
+                    noteRunRead(path);
                 return true;
             }
         // BGK5: a worktree file's digest is cached by its identity, on the
@@ -4453,12 +4928,26 @@ struct ActionDriver
             return false;
         }
         digest = blake3(bytes);
-        digests[path] = digest;
+        // A fresh read is no fact, so it answers no later read (BGP7): one that
+        // asks again reads, and notes, for itself.
+        if (fresh)
+            digests.remove(path);
+        else
+            digests[path] = digest;
         if (sameClock && st.mtimeNs <= clockNs)
             store.cacheDigest(path, st, clockNs, digest);
         if (!fresh)
             noteDigest(path, resolved, true, st, sameClock, digest);
         return true;
+    }
+
+    // A key or lookup read `path` in the run directory, for the running task.
+    private void noteRunRead(string path)  pure nothrow
+    {
+        if (!recording)
+            return;
+        runReads ~= path;
+        runReadTasks ~= currentTask; // BGP7
     }
 
     // BGS12: the fact a file's digest, or its failed read, rests on.
@@ -4472,8 +4961,8 @@ struct ActionDriver
             // A producer's output, which its recorded result must hold.
             if (!path.startsWith("$RUN/out/"))
                 spoil("a key reads " ~ path);
-            else if (recording)
-                runReads ~= path;
+            else
+                noteRunRead(path);
             return;
         }
         const root = path.startsWith("/") ? FactRoot.system : FactRoot.worktree;
@@ -4518,7 +5007,10 @@ struct ActionDriver
                 ? !statPath(roCacheRoot, storeRel).hasError
                 : !statPath(cacheRoot, inCache(path[5 .. $])).hasError;
             if (path.startsWith("$RUN/out/") && recording)
+            {
                 runProbes ~= RunProbe(path, found);
+                runProbeTasks ~= currentTask; // BGP7
+            }
             return found;
         }
         // Once per run, as a file is hashed once (BGK5): but a path the run's
@@ -5173,7 +5665,11 @@ private struct FactChecker
             // A tree walk's directory as a listing's: by its entry, links refused.
             if (!identity(f.root, f.path, st))
                 return f.path ~ " is gone";
-            return st.kind == EntryKind.directory && f.sameIdentity(st, false) ? null : changed();
+            if (st.kind != EntryKind.directory)
+                return changed();
+            if (f.sameIdentity(st, false))
+                return null;
+            goto case FactKind.entries;
         case FactKind.store:
             if (!identity(FactRoot.store, f.path, st))
                 return f.path ~ " is gone";
@@ -6813,6 +7309,171 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     assert(store.entries.length == 0);
 }
 
+/// BGP7: the record of a run that ran some actions and reused others serves no
+/// action past what it rests on: not one whose input only a compiler's report
+/// hashed (no fact), nor one that reads another action's output outside its
+/// arguments. A run after a miss is served the rest, and a file replaced under
+/// its own name, which moves its directory's times, changes only what reads it.
+version (Posix)
+@("build_graph.execute.fastPath.partialRecords")
+@system unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import std.array : appender, split;
+    import std.file : exists, mkdirRecurse, readText, rename, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, TaskEdge, taskId;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").split(":"))
+        if (dir.length && exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("fast-partial-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            rmdirRecurse(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    foreach (d; ["tree/src", "ext"])
+        mkdirRecurse(buildPath(top, d));
+    // `common.d` lies beneath a root outside the worktree, which no key walks.
+    foreach (n; ["tree/src/x.d", "ext/common.d", "tree/src/own.d"])
+        write(buildPath(top, n), n);
+
+    // Compiles whose manifests name the files given, hashed as they run.
+    string digestLine(string n)
+        => hexOf(blake3(readText(buildPath(top, n)))[]) ~ "  " ~ top ~ "/" ~ n;
+    const m = taskId("compile", "r.m", "library", "ldc", "abc").value;
+    const h = taskId("compile", "r.h", "library", "ldc", "abc").value;
+    const o = taskId("compile", "r.o", "library", "ldc", "abc").value;
+    const l = taskId("link", "r.l", "test-root", "ldc", "abc").value;
+    ActionGraph g;
+    // The digests come from a file beside the worktree, rewritten with it.
+    void compile(TaskId id, string output)
+    {
+        g.actions ~= Action(ActionKind.compile, id, g.actions.length, TaskAction(ProcessAction(argv: [sh, "-c",
+            "IFS= read -r x < " ~ top ~ (output == "o" ? "/tree/src/own.d" : "/ext/common.d") ~ "; printf %s \"$x\" > $OUT/"
+            ~ output ~ ".o; while IFS= read -r d; do printf '%s\\n' \"$d\"; done < " ~ top ~ "/" ~ output
+            ~ ".digests > $MEASURE/digests; printf '" ~ output ~ ".o: " ~ root ~ "/src/none.d\\n' > $MEASURE/absent", "sh", "-I=src", "-I=" ~ top ~ "/ext",
+            "--makedeps-digests=$MEASURE/digests"])), [DeclaredOutput(output ~ ".o")],
+            defaultWeight(ActionKind.compile));
+    }
+    compile(m, "m");
+    compile(h, "h");
+    compile(o, "o");
+    // `h` runs after `m`, and takes nothing of it.
+    g.edges ~= TaskEdge(m, h, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    g.actions ~= Action(ActionKind.link, l, 3, TaskAction(ProcessAction(argv: [sh, "-c",
+        "IFS= read -r x < \"$1\"; printf %s \"$x\" > $OUT/l", "sh", "$IN(" ~ o.text ~ ")/o.o"])),
+        [DeclaredOutput("l")], defaultWeight(ActionKind.link));
+    g.edges ~= TaskEdge(o, l, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+
+    RunStats stats;
+    size_t runs;
+    string key = "k1";
+    bool alsoCommon; // whether `m`'s compiler reports `common.d`
+    void runOnce()
+    {
+        write(buildPath(top, "m.digests"), digestLine("tree/src/x.d") ~ "\n" ~ (alsoCommon ? digestLine("ext/common.d") ~ "\n" : ""));
+        write(buildPath(top, "h.digests"), digestLine("ext/common.d") ~ "\n");
+        write(buildPath(top, "o.digests"), digestLine("tree/src/own.d") ~ "\n");
+        const run = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(run);
+        // `q` reports `o`'s output in this run's directory.
+        write(buildPath(top, "q.digests"), hexOf(blake3(readText(buildPath(root, "src/own.d")))[]) ~ "  " ~ run
+            ~ "/out/" ~ RunLayout.idPath(o) ~ "/o.o\n");
+        auto layout = RunLayout(root, run, cache, "t1");
+        layout.fastPath = key;
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        assert(runActions(nodes, g, layout, log, 2, &stats).exitCode == 0, log[]);
+    }
+    bool ran(TaskId id) => stats.executedTasks.canFind(id.text);
+    string what() => text(stats.fastPath, " ", stats.executedTasks);
+
+    runOnce();
+    assert(ran(m) && ran(h) && ran(o), what);
+    Thread.sleep(2100.msecs);
+    // No record is kept under this name: each is looked up. `m` misses before
+    // anything names `common.d`, and its compiler's report alone hashes it.
+    key = "k2";
+    alsoCommon = true;
+    write(buildPath(root, "src/x.d"), "x2");
+    runOnce();
+    assert(ran(m) && !ran(h) && !ran(o), what);
+    assert(stats.fastPath.canFind("; recorded"), what);
+    // `h`'s record holds that file too.
+    write(buildPath(top, "ext/common.d"), "common2");
+    runOnce();
+    assert(ran(h), "served a result whose input changed: " ~ what);
+    // The run after a miss is served what it did not change, not looked up whole.
+    runOnce();
+    assert(!stats.fastPath.startsWith("fell back") && !stats.executedTasks.length, what);
+    runOnce();
+    assert(stats.fastPath == "served", what);
+    // Its directory's times vouch for it, and the record holds its identity.
+    Thread.sleep(2100.msecs);
+    key = "k4";
+    runOnce();
+    runOnce();
+    assert(stats.fastPath == "served", what);
+    // A file replaced under its own name: its directory's times move, and
+    // what it holds does not.
+    write(buildPath(root, "src/own.d.new"), "own2");
+    rename(buildPath(root, "src/own.d.new"), buildPath(root, "src/own.d"));
+    runOnce();
+    assert(ran(o) && ran(l) && !ran(m) && !ran(h), what);
+    assert(!stats.fastPath.startsWith("fell back"), what);
+    // A fact the record holds for every hit serves none once it changes,
+    // though one hit's own facts hold it too.
+    Thread.sleep(2100.msecs);
+    runOnce();
+    runOnce();
+    assert(stats.fastPath == "served", what);
+    {
+        import std.file : dirEntries, SpanMode;
+        import sparkles.build_graph.fast_path : parseFastRecord;
+        import sparkles.build_graph.store : layoutVersion;
+
+        foreach (e; dirEntries(buildPath(cache, "build", text("v", layoutVersion), "fast"), SpanMode.shallow))
+        {
+            FastRecord r;
+            assert(parseFastRecord(readText(e.name), r));
+            foreach (i, ref f; r.facts)
+                if (f.path == "src/own.d")
+                    r.global ~= i;
+            write(e.name, r.text);
+        }
+    }
+    write(buildPath(root, "src/own.d"), "own3");
+    runOnce();
+    assert(stats.fastPath.startsWith("fell back: ") && stats.fastPath.canFind("every action's"), what);
+    // A compile that reports another action's output, which its arguments do
+    // not name, is no hit of any record: a change to that action reaches it.
+    const q = taskId("compile", "r.q", "library", "ldc", "abc").value;
+    compile(q, "q");
+    g.edges ~= TaskEdge(o, q, EdgeCondition.onSuccess, EdgeReason.packageDependency);
+    key = "k3";
+    runOnce();
+    assert(ran(q), what);
+    runOnce();
+    assert(!stats.executedTasks.length && stats.fastPath.canFind("; recorded"), what);
+    runOnce();
+    assert(!stats.executedTasks.length, what);
+    write(buildPath(root, "src/own.d"), "own4");
+    runOnce();
+    assert(ran(o) && ran(q), "served a result whose input changed: " ~ what);
+}
+
 /// BGS12: a run that reused every keyed action records what its keys and
 /// lookups rested on, and the next run of the same plan is served from the
 /// record. Each class of input changed makes the next run look every action
@@ -6906,14 +7567,17 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
         }
         assert(0, stats.fastPath);
     }
-    // After a change: the next run falls back, for `why`; once the change is
+    // After a change: the next run falls back, for `why`, at least for the
+    // actions it changes (BGP7); once the change is
     // undone or taken in, a run records, and the one after it is served.
     // `whys`: what it may name, one of them (macOS lists no directory, so a
     // path appearing is a path there, not its directory).
     void fallsBack(string[] whys...)
     {
         runOnce();
-        assert(stats.fastPath.startsWith("fell back: ") && whys.canFind!(w => stats.fastPath.canFind(w)),
+        // BGP7: or serves the actions the change leaves as they were.
+        assert((stats.fastPath.startsWith("fell back: ") || stats.fastPath.startsWith("served ")
+            && stats.fastPath.canFind(" of 3, the rest looked up")) && whys.canFind!(w => stats.fastPath.canFind(w)),
             stats.fastPath ~ " | " ~ whys.join(" or "));
     }
     void servedAgain()
@@ -6951,7 +7615,7 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     servedAgain();
     // A file an argument names, absent, appears (BGK1): a fact of its absence.
     write(buildPath(root, "opt/extra.ld"), "");
-    fallsBack("opt/extra.ld appeared");
+    fallsBack("opt/extra.ld appeared", "opt/extra.ld changed");
     remove(buildPath(root, "opt/extra.ld"));
     servedAgain();
     // A library the link searches for appears earlier on its path.
@@ -6960,18 +7624,18 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     else
         enum shared_ = "lib/libfoo.so";
     write(buildPath(root, shared_), "");
-    fallsBack(shared_ ~ " appeared");
+    fallsBack(shared_ ~ " appeared", shared_ ~ " changed");
     remove(buildPath(root, shared_));
     servedAgain();
     // A result gone from the store, and one whose output changed.
     const cResult = buildPath(v, "results", keys[c.text]);
     rename(cResult, cResult ~ ".away");
-    fallsBack("results/" ~ keys[c.text] ~ " is gone");
+    fallsBack("results/" ~ keys[c.text] ~ " is gone", "results/" ~ keys[c.text] ~ ", ");
     rmdirRecurse(cResult);
     rename(cResult ~ ".away", cResult);
     servedAgain();
     write(buildPath(cResult, "out", "x.o"), "x");
-    fallsBack("results/" ~ keys[c.text] ~ "/out/x.o changed");
+    fallsBack("results/" ~ keys[c.text] ~ "/out/x.o");
     servedAgain();
     // BGS6: a sampled result whose bytes no longer match its record, its
     // identity as recorded (bit rot, which no stat sees): its action is looked
@@ -7071,7 +7735,8 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
         assert(stats.fastPath is null && stats.resultKeys == servedKeys, text(stats.resultKeys));
     }
     // A record that does not name a keyed action the run reaches: that action
-    // and every later one are looked up, and the record goes.
+    // is looked up, and so is every action resting on it (BGP7); the rest
+    // are served, and the record is kept again.
     {
         import std.algorithm.iteration : filter;
         import std.array : array;
@@ -7085,9 +7750,10 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
             write(e.name, r.text);
         }
         runOnce();
-        assert(stats.fastPath == "served, until " ~ c.text ~ ", which the record does not name", stats.fastPath);
+        assert(stats.fastPath.startsWith("served 1 of 3, the rest looked up: 2 actions not served"), stats.fastPath);
         assert(!executed && stats.resultKeys == keys, text(stats.resultKeys));
-        fallsBack("no record is kept");
+        runOnce();
+        assert(stats.fastPath == "served", stats.fastPath);
         servedAgain();
     }
     // Another toolchain, another plan, another store secret: other records.

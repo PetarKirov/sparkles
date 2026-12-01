@@ -52,7 +52,7 @@ import sparkles.build_primitives.workspace.discovery : EnvironmentSource, ReadEn
 
 /// The cache's own format: any change to what it holds, or to how a request
 /// or an entry is checked, moves it.
-enum uint planCacheFormat = 6;
+enum uint planCacheFormat = 7;
 
 /// BGK5: the clock a plan was made by, as the file system holding the cache
 /// keeps it (the mtime of a file written as planning began), and that file
@@ -82,6 +82,10 @@ struct ReusablePlan
     string[string] singleFileLinks;  ///
     string[string] singleFileErrors; ///
     RequestArtifact[] artifacts;     ///
+    /// The digest of its actions, edges and text, as hex: what names its
+    /// actions for the whole-run record (BGS12), which keeping it again with
+    /// other identities does not move; empty until it is first kept.
+    string contents;
 }
 
 /**
@@ -117,6 +121,9 @@ private struct StoredEntry
     // A listing's: the directories it rests on, with their identities
     // (BGP2); none when it is checked by listing it again.
     StoredDirectory[] directories;
+    // A summary's: the digest of the bytes it was extracted from (BGP5),
+    // which its identity vouches for, as a file's vouches for its digest.
+    string content; // hex
 }
 
 // A directory a listing rests on, and its identity when the plan was kept.
@@ -189,6 +196,10 @@ private struct StoredPlan
     Pair[] singleFileLinks;  // one value each
     Pair[] singleFileErrors; // ditto
     RequestArtifact[] artifacts;
+    string contents; // `ReusablePlan.contents`
+    // Made afresh each time a plan is kept, and held by its reads: reads kept
+    // for another keeping of a plan of the same contents are not its own.
+    string nonce;
 }
 
 
@@ -523,7 +534,7 @@ lies on the clock's device.
 immutable(ubyte)[] planBytes(const ref ReusablePlan p, string request, PlanClock clock,
     scope bool delegate(string path, const ubyte[32] digest, out Stat identity) @safe identities,
     scope bool delegate(string path, string names, const ubyte[32] digest, out WalkedDirectory[] walked) @safe walks
-        = null) @safe
+        = null, string* contents = null, immutable(ubyte)[]* reads = null) @safe
 {
     import std.array : appender;
 
@@ -536,9 +547,13 @@ immutable(ubyte)[] planBytes(const ref ReusablePlan p, string request, PlanClock
     foreach (ref e; p.reads.entries)
     {
         StoredEntry t = StoredEntry(e.path, e.found, hex(e.digest), e.kind, e.names);
+        if (e.kind == ReadKind.summary)
+            t.content = hex(e.content);
         Stat st;
-        if (e.kind == ReadKind.file && e.found && clock.known && identities !is null
-                && identities(e.path, e.digest, st) && st.device == clock.device && !st.ctimeSettable)
+        // A summary's identity vouches for the bytes it was taken from.
+        const bytes = e.kind == ReadKind.summary ? e.content : e.digest;
+        if ((e.kind == ReadKind.file || e.kind == ReadKind.summary) && e.found && clock.known && identities !is null
+                && identities(e.path, bytes, st) && st.device == clock.device && !st.ctimeSettable)
         {
             t.identified = true;
             t.device = st.device;
@@ -568,12 +583,65 @@ immutable(ubyte)[] planBytes(const ref ReusablePlan p, string request, PlanClock
     s.singleFileLinks = pairs(p.singleFileLinks);
     s.singleFileErrors = pairs(p.singleFileErrors);
     s.artifacts = p.artifacts.dup;
+    s.contents = p.contents.length ? p.contents : contentsDigest(s);
+    if (contents !is null)
+        *contents = s.contents;
+    // BGP5: the reads apart, so a plan kept again on the bytes it rests on
+    // writes them alone.
+    if (reads !is null)
+    {
+        import std.random : unpredictableSeed;
+        import core.time : MonoTime;
+        import sparkles.base.hash.blake3 : blake3;
+
+        s.nonce = hex(blake3(text(unpredictableSeed, " ", MonoTime.currTime.ticks)));
+        *reads = framed(readsPart(s));
+        s.reads = null;
+        s.clocked = false;
+        s.madeAtNs = 0;
+        s.clockDevice = 0;
+    }
+    return framed(s);
+}
+
+// `s`'s reads, clock and what names its plan, the rest empty.
+private StoredPlan readsPart(ref StoredPlan s) @safe
+{
+    StoredPlan r;
+    r.format = s.format;
+    r.request = s.request;
+    r.clocked = s.clocked;
+    r.madeAtNs = s.madeAtNs;
+    r.clockDevice = s.clockDevice;
+    r.reads = s.reads;
+    r.contents = s.contents;
+    r.nonce = s.nonce;
+    return r;
+}
+
+// `s`'s stored bytes: the magic, the BLAKE3 digest of the rest, the rest.
+private immutable(ubyte)[] framed(const StoredPlan s) @safe
+{
+    import std.array : appender;
     import sparkles.base.hash.blake3 : blake3;
 
     auto payload = appender!(ubyte[]);
     encode(payload, s);
     const ubyte[32] digest = blake3(payload[]);
     return (cast(const(ubyte)[]) planMagic ~ digest[] ~ payload[]).idup;
+}
+
+// The plan `source` frames, or false when it does not parse.
+private bool unframed(immutable(ubyte)[] source, out StoredPlan s) @safe
+{
+    import sparkles.base.hash.blake3 : blake3;
+
+    enum head = planMagic.length + 32;
+    if (source.length < head || source[0 .. planMagic.length] != cast(const(ubyte)[]) planMagic
+            || blake3(source[head .. $]) != source[planMagic.length .. head])
+        return false;
+    auto rest = source[head .. $];
+    return decode(rest, s) && !rest.length;
 }
 
 // Whether the directories `walked` can vouch for a listing: each it listed
@@ -680,6 +748,11 @@ struct Checked
     size_t rehashed;    /// files read because their identity did not settle it
     /// listings held by their directories' identities, not listed again
     size_t listingsHeld;
+    /// summary entries whose files' bytes changed and whose extracts held
+    /// (BGP5): the plan is kept again with the bytes it now rests on
+    size_t resummarized;
+    /// Its reads, kept again (`planBytes`'s `reads`), when `resummarized`.
+    immutable(ubyte)[] rekept;
     /// The kept plan's digest, as hex, when reused: what names its actions (BGS12).
     string digest;
     /// Where the check's time went, when reused, for the trace.
@@ -695,12 +768,21 @@ private Throwable joinQuietly(Thread th) @trusted nothrow
         return e;
 }
 
+// A summary entry whose file's bytes changed (BGP5): its index, the bytes,
+// and their digest.
+private struct Rescan
+{
+    size_t index;
+    string bytes;
+    ubyte[32] digest;
+}
+
 // Why one of the kept entries `reads[part]` (files, probes, listings, links)
 // no longer holds through `tree`, or a lookup it made is refused (BGF3); null
 // when every one holds. `rehashed` counts the files read because their
 // identity did not settle them.
 private string checkOnDisk(const StoredEntry[] reads, const size_t[] part, ResolveTree tree, bool clocked,
-    ulong clockDevice, long madeAtNs, ref size_t rehashed) @safe
+    ulong clockDevice, long madeAtNs, ref size_t rehashed, ref Rescan[] rescans) @safe
 {
     import std.algorithm.iteration : splitter;
     import std.array : array;
@@ -712,7 +794,7 @@ private string checkOnDisk(const StoredEntry[] reads, const size_t[] part, Resol
     string[] files;
     size_t[] fileAt;
     foreach (i; part)
-        if (reads[i].kind == ReadKind.file && reads[i].found)
+        if ((reads[i].kind == ReadKind.file || reads[i].kind == ReadKind.summary) && reads[i].found)
         {
             fileAt ~= files.length;
             files ~= reads[i].path;
@@ -782,6 +864,28 @@ private string checkOnDisk(const StoredEntry[] reads, const size_t[] part, Resol
             if (!tree.linkTarget(e.path, target) || target != e.names)
                 return "the link " ~ e.path ~ " changed";
             break;
+        case ReadKind.summary:
+            // BGP5: held by its identity, or by its bytes; bytes that changed
+            // are summarized again by the caller, on its own thread.
+            ubyte[32] content;
+            if (!unhex(e.content, content))
+                return "a kept entry's digest does not parse: " ~ e.path;
+            Stat st;
+            if (e.path.startsWith("/nix/store/") && identity(k, e.path, st))
+                break;
+            if (e.identified && clocked && identity(k, e.path, st) && st.device == clockDevice
+                && !st.ctimeSettable && st.device == e.device && st.inode == e.inode && st.size == e.size
+                && st.mtimeNs == e.mtime && st.ctimeNs == e.ctime && st.mtimeNs < madeAtNs - racyNs
+                && st.ctimeNs < madeAtNs - racyNs)
+                break;
+            string bytes;
+            ++rehashed;
+            if (!tree.readText(e.path, bytes))
+                return e.path ~ " is gone";
+            const now = blake3(cast(const(ubyte)[]) bytes);
+            if (now != content)
+                rescans ~= Rescan(i, bytes, now);
+            break;
         case ReadKind.query:
         case ReadKind.environment:
             break; // the caller's
@@ -803,7 +907,9 @@ same (see the module).
 Checked reusePlan(immutable(ubyte)[] source, string request,
     scope ResolveTree delegate(const(string)[] roots) @safe treeOver,
     scope bool delegate(string name, out string value) @safe environment,
-    scope bool delegate(string arguments, bool succeeded, const ubyte[32] answer) @safe queryHolds) @safe
+    scope bool delegate(string arguments, bool succeeded, const ubyte[32] answer) @safe queryHolds,
+    scope bool delegate(const ref ReadEntry e, const(char)[] content) @safe summaryHolds = null,
+    immutable(ubyte)[] readsSource = null) @safe
 {
     import sparkles.base.hash.blake3 : blake3;
 
@@ -820,19 +926,28 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
     }
     Checked c;
     StoredPlan s;
-    enum head = planMagic.length + 32;
-    if (source.length < head || source[0 .. planMagic.length] != cast(const(ubyte)[]) planMagic
-            || blake3(source[head .. $]) != source[planMagic.length .. head])
-        return Checked(why: "the kept plan does not parse");
-    lap("digest");
-    auto rest = source[head .. $];
-    if (!decode(rest, s) || rest.length)
+    if (!unframed(source, s))
         return Checked(why: "the kept plan does not parse");
     lap("decoded");
     if (s.format != planCacheFormat)
         return Checked(why: text("the kept plan is in format ", s.format));
     if (s.request != request)
         return Checked(why: "the kept plan is another request's");
+    // BGP5: its reads, kept apart, for this plan.
+    if (readsSource is null && s.nonce.length)
+        return Checked(why: "the kept plan's reads are kept apart, and not given");
+    if (readsSource !is null)
+    {
+        StoredPlan r;
+        if (!unframed(readsSource, r) || r.format != planCacheFormat || r.request != request
+            || r.contents != s.contents || r.nonce != s.nonce || s.reads.length)
+            return Checked(why: "the kept plan's reads are another plan's, or do not parse");
+        s.reads = r.reads;
+        s.clocked = r.clocked;
+        s.madeAtNs = r.madeAtNs;
+        s.clockDevice = r.clockDevice;
+        lap("reads decoded");
+    }
     // The listings their directories' identities vouch for, unlisted.
     const holding = listingsHolding(s.reads, treeOver(s.roots), s.clocked, s.clockDevice, s.madeAtNs);
     lap("directories");
@@ -879,12 +994,13 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
         t = treeOver(s.roots);
     auto whys = new string[threads];
     auto rehashed = new size_t[threads];
+    auto rescans = new Rescan[][threads];
     (() @trusted {
         static Thread worker(const StoredEntry[] reads, const size_t[] part, ResolveTree tree, bool clocked,
-            ulong clockDevice, long madeAtNs, string* why, size_t* rehashed)
+            ulong clockDevice, long madeAtNs, string* why, size_t* rehashed, Rescan[]* rescans)
         {
             return new Thread({
-                *why = checkOnDisk(reads, part, tree, clocked, clockDevice, madeAtNs, *rehashed);
+                *why = checkOnDisk(reads, part, tree, clocked, clockDevice, madeAtNs, *rehashed, *rescans);
             });
         }
         // In order of their paths, a share of neighbours each, so a thread
@@ -908,15 +1024,15 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
             if (threads == 1)
             {
                 whys[t] = checkOnDisk(s.reads, parts[t], trees[t], s.clocked, s.clockDevice, s.madeAtNs,
-                    rehashed[t]);
+                    rehashed[t], rescans[t]);
                 continue;
             }
             try
                 running ~= worker(s.reads, parts[t], trees[t], s.clocked, s.clockDevice, s.madeAtNs, &whys[t],
-                    &rehashed[t]).start();
+                    &rehashed[t], &rescans[t]).start();
             catch (Exception)
                 whys[t] = checkOnDisk(s.reads, parts[t], trees[t], s.clocked, s.clockDevice, s.madeAtNs,
-                    rehashed[t]);
+                    rehashed[t], rescans[t]);
         }
         foreach (k, th; running)
         {
@@ -931,14 +1047,47 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
     foreach (w; whys)
         if (w.length)
             return Checked(why: w);
+    // BGP5: a file whose bytes changed holds while what planning took from
+    // it is what it took before, summarized here, on one thread.
+    ubyte[32][size_t] contentNow;
+    foreach (ref part; rescans)
+        foreach (ref r; part)
+        {
+            const e = &s.reads[r.index];
+            ReadEntry entry = ReadEntry(e.path, e.found);
+            cast(void) unhex(e.digest, entry.digest);
+            entry.kind = e.kind;
+            entry.names = e.names;
+            if (summaryHolds is null || !summaryHolds(entry, r.bytes))
+                return Checked(why: text("what planning takes from ", e.path, " changed (", e.names.length > 6
+                    ? e.names[0 .. 6] ~ "…" : e.names, ")"));
+            contentNow[r.index] = r.digest;
+            ++c.resummarized;
+        }
+    lap("summaries");
+    // Kept again on the bytes it now rests on, each such file read again
+    // next time (its identity is not taken here): the reads alone.
+    if (contentNow.length)
+    {
+        foreach (i, d; contentNow)
+        {
+            s.reads[i].content = hex(d);
+            s.reads[i].identified = false;
+        }
+        c.rekept = framed(readsPart(s));
+    }
     // Every entry held: the plan.
     ReusablePlan p;
-    foreach (ref e; s.reads)
+    foreach (i, ref e; s.reads)
     {
         ReadEntry r = ReadEntry(e.path, e.found);
         cast(void) unhex(e.digest, r.digest);
         r.kind = e.kind;
         r.names = e.names;
+        if (auto now = i in contentNow)
+            r.content = *now;
+        else if (e.kind == ReadKind.summary)
+            cast(void) unhex(e.content, r.content);
         p.reads.entries ~= r; // kept in the order the set had them
     }
     foreach (ref a; s.actions)
@@ -964,10 +1113,36 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
         if (t.values.length)
             p.singleFileErrors[t.key] = t.values[0];
     p.artifacts = s.artifacts;
-    ubyte[32] kept = source[planMagic.length .. head];
+    p.contents = s.contents;
     lap("restored");
-    return Checked(reused: true, plan: p, rehashed: c.rehashed, listingsHeld: c.listingsHeld, digest: hex(kept),
-        detail: spent);
+    // The plan's contents name its actions (BGS12): another set of reads
+    // under the same contents is the same plan.
+    if (!p.contents.length)
+        return Checked(why: "the kept plan names no digest of its contents");
+    return Checked(reused: true, plan: p, rehashed: c.rehashed, listingsHeld: c.listingsHeld,
+        resummarized: c.resummarized, digest: p.contents, detail: spent, rekept: c.rekept);
+}
+
+// The digest of all `s` holds but its reads, its clock and its request, as
+// hex: its contents.
+private string contentsDigest(const ref StoredPlan s) @safe
+{
+    import std.array : appender;
+    import sparkles.base.hash.blake3 : blake3;
+
+    auto w = appender!(ubyte[]);
+    encode(w, s.actions);
+    encode(w, s.edges);
+    encode(w, s.text);
+    encode(w, s.artifacts);
+    encode(w, s.requests);
+    encode(w, s.targets);
+    encode(w, s.packageDirectories);
+    encode(w, s.roots);
+    encode(w, s.testTools);
+    encode(w, s.singleFileLinks);
+    encode(w, s.singleFileErrors);
+    return hex(blake3(w[]));
 }
 
 

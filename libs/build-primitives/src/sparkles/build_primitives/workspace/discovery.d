@@ -43,6 +43,14 @@ enum ReadKind : ubyte
     /// an environment variable: `path` is its name, the digest that of its
     /// value; not `found` when unset; `names` its source (`EnvironmentSource`)
     environment,
+    /**
+    What planning extracted from a D file it scanned (BGP5): the digest is
+    that of the extract, not of the bytes, which `content` holds; `names`
+    says which extract: `scan`, the file's planning summary, or `layout
+    <versions>` followed by the layout lint's questions and their answers,
+    one per tab-separated `<module>=<0|1>`, its verdict under those versions.
+    */
+    summary,
 }
 
 /// Where an environment read got its value: what a kept plan must ask again
@@ -67,6 +75,8 @@ struct ReadEntry
     ubyte[32] digest;  /// BLAKE3 (D48); zero when absent, and for a probe
     ReadKind kind;     ///
     string names;      /// a listing's name patterns, space-separated: `*.d *.di`; a link's target; a query's arguments; an environment variable's source
+    /// A summary's file's bytes' digest (BGP5): the bytes it was extracted from.
+    ubyte[32] content;
 }
 
 /// The files a value was derived from (BGP1), sorted by path, each once.

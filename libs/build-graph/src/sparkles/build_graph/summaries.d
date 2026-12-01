@@ -171,6 +171,80 @@ string encode(const ref ScanSummary m) @safe
     return w.s;
 }
 
+/**
+The digest of what a kept plan rests on in `m` (BGP5): the summary with every
+line number zeroed, as lines are diagnostics, which no kept plan holds. An
+edit that moves code without changing what planning extracts keeps it.
+*/
+ubyte[32] planningDigest(const ref ScanSummary m) @safe
+{
+    import std.traits : FieldNameTuple;
+
+    // Every field is taken below: one added must be taken there too.
+    static assert([FieldNameTuple!ScannedSource] == ["moduleName", "mentions", "stringConditions", "imports",
+        "declaresIsVersion", "tokens", "unittestBlocks", "mixinImports"]);
+    static assert([FieldNameTuple!ImportDecl] == ["module_", "renamed", "public_", "static_", "bindings", "line"]);
+    static assert([FieldNameTuple!IsVersionCandidate] == ["use", "name", "qualified", "qualifier"]);
+    static assert([FieldNameTuple!Mention] == ["identifier", "line", "debug_"]);
+    static assert([FieldNameTuple!StringCondition] == ["kind", "line", "insideUnittest"]);
+    static assert([FieldNameTuple!ImportBinding] == ["name", "alias_"]);
+    static assert([FieldNameTuple!IsVersionUse] == ["line", "literal", "literalArgument"]);
+    return planningDigestOf(m);
+}
+
+private ubyte[32] planningDigestOf(const ref ScanSummary m) @safe
+{
+    import sparkles.base.hash.blake3 : blake3;
+
+    ScanSummary s;
+    s.scan.moduleName = m.scan.moduleName;
+    s.scan.declaresIsVersion = m.scan.declaresIsVersion;
+    foreach (x; m.scan.mentions)
+    {
+        Mention y = x;
+        y.line = 0;
+        s.scan.mentions ~= y;
+    }
+    foreach (c; m.scan.stringConditions)
+    {
+        StringCondition d = c;
+        d.line = 0;
+        s.scan.stringConditions ~= d;
+    }
+    foreach (ref i; m.scan.imports)
+    {
+        ImportDecl j = ImportDecl(i.module_, i.renamed, i.public_, i.static_);
+        foreach (ref b; i.bindings)
+            j.bindings ~= ImportBinding(b.name, b.alias_);
+        s.scan.imports ~= j;
+    }
+    foreach (_; m.scan.mixinImports)
+        s.scan.mixinImports ~= 0;
+    foreach (ref c; m.candidates)
+    {
+        IsVersionCandidate d = IsVersionCandidate(c.use, c.name, c.qualified, c.qualifier);
+        d.use.line = 0;
+        s.candidates ~= d;
+    }
+    return blake3("planning 1\n" ~ encode(s));
+}
+
+/// The digest of what a kept plan rests on in a layout verdict (BGP5):
+/// whether it parsed and its findings' messages, without their lines.
+ubyte[32] verdictDigest(const ref LayoutVerdict v) @safe
+{
+    import sparkles.base.hash.blake3 : blake3;
+
+    LayoutVerdict w;
+    w.parsed = v.parsed;
+    foreach (what; v.whats)
+    {
+        w.lines ~= 0;
+        w.whats ~= what;
+    }
+    return blake3("verdict 1\n" ~ encode(w));
+}
+
 /// The summary `bytes` encode; false when they do not.
 bool decode(string bytes, out ScanSummary m) @safe
 {

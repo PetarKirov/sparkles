@@ -33,6 +33,7 @@ import sparkles.build_graph.execute : RunLayout, RunReporting, RunStats;
 import sparkles.build_graph.platforms : HostToolchain, ToolchainTable;
 import sparkles.base.expected : Expected;
 import sparkles.build_graph.summaries : PlanMemo;
+import sparkles.build_graph.variants : holdsSummary = summaryHolds;
 import sparkles.build_graph.variants : LayoutCheck, PlanError, PlanOptions, RequestProfile, Role, ToolchainIdentity,
     VariantPlan, planVariants;
 import sparkles.build_primitives.task.model : OutputPolicy, PlanExpected, TaskNode, planErr, planOk;
@@ -50,7 +51,7 @@ import sparkles.event_horizon.sched : Sched;
 import sparkles.event_horizon.sys : BlockingVfs;
 import plan_reuse : PlanClock, RequestArtifact;
 import run_report : DiskChange, Phases;
-import sparkles.build_primitives.workspace.discovery : EnvironmentSource, ReadKind, ReadSet, readWorkspaceAt;
+import sparkles.build_primitives.workspace.discovery : EnvironmentSource, ReadEntry, ReadKind, ReadSet, readWorkspaceAt;
 import sparkles.build_primitives.workspace.package_graph : RecipeRole, buildPackageGraph;
 import sparkles.unittest_layout.lint : checkLayout;
 import sparkles.unittest_layout.body_parse : bodyParses;
@@ -328,6 +329,8 @@ struct Planned
     string[string] singleFileErrors;
     /// What each of the run's package requests makes (E7), in their order.
     RequestArtifact[] artifacts;
+    /// A kept plan's contents digest (`ReusablePlan.contents`); empty for a fresh plan.
+    string contents;
 }
 
 LayoutCheck layoutLint() @safe
@@ -1755,7 +1758,8 @@ private PlanClock planClock(string cache) @safe
 
 // Takes the plan kept in `file` for `request` into `plan` when nothing it
 // read changed; says why not at trace level.
-private bool takeKeptPlan(string file, string request, out Planned plan, out string digest)
+private bool takeKeptPlan(string file, string request, out Planned plan, out string digest, string root = null,
+    PlanMemo memo = null, size_t* resummarized = null, immutable(ubyte)[]* rekept = null)
 {
     import std.exception : assumeUnique;
     import std.file : exists, read;
@@ -1770,7 +1774,7 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
     // Read whole, and bounded: its strings are read back as slices of these
     // bytes, and a plan is tens of MiB.
     const reading = MonoTime.currTime;
-    immutable(ubyte)[] source;
+    immutable(ubyte)[] source, readsSource;
     try
     {
         import std.file : getSize;
@@ -1781,6 +1785,11 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
             return false;
         }
         source = (() @trusted => assumeUnique(cast(ubyte[]) read(file)))();
+        // BGP5: its reads, kept beside it.
+        const readsFile = file[0 .. $ - ".plan".length] ~ ".reads";
+        if (getSize(readsFile) > (1UL << 30))
+            return false;
+        readsSource = (() @trusted => assumeUnique(cast(ubyte[]) read(readsFile)))();
     }
     catch (Exception e)
     {
@@ -1794,15 +1803,23 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
         return value !is null;
     }
     auto queries = new QueryCheck;
+    // BGP5: what planning takes from a D file whose bytes changed, taken again.
+    auto lint = layoutLint();
+    bool summaryHolds(const ref ReadEntry e, const(char)[] content) @safe
+        => holdsSummary(e, content, memo, lint, root);
     const c = reusePlan(source, request, delegate(const(string)[] roots) => rootedTree(roots), &variable,
-        &queries.holds);
+        &queries.holds, &summaryHolds, readsSource);
     if (!c.reused)
     {
         trace(i"plan: planning again: $(c.why)");
         return false;
     }
     const checked = c.plan.reads.entries.length;
-    trace(i"plan: reused, $(checked) reads checked, $(c.rehashed) files read, $(c.listingsHeld) listings held");
+    trace(i"plan: reused, $(checked) reads checked, $(c.rehashed) files read, $(c.listingsHeld) listings held, $(c.resummarized) summaries taken again");
+    if (resummarized !is null)
+        *resummarized = c.resummarized;
+    if (rekept !is null)
+        *rekept = c.rekept;
     trace(i"plan: read in $(readIn.total!"usecs" / 1000.0) ms, then $(c.detail)");
     digest = c.digest;
     plan.graph = cast(ActionGraph) c.plan.graph;
@@ -1819,6 +1836,7 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
     foreach (k, v; c.plan.singleFileErrors)
         plan.singleFileErrors[k] = v;
     plan.artifacts = c.plan.artifacts.dup;
+    plan.contents = c.plan.contents;
     return true;
 }
 
@@ -1877,7 +1895,7 @@ version (linux)
 // that reads it again, and kept only when it still holds the digest planning
 // recorded. Each listing's directories are taken as it is listed again, and kept
 // only when that listing finds the digest planning recorded.
-private void keepPlan(string cache, string request, const ref Planned plan, PlanClock clock)
+private string keepPlan(string cache, string request, const ref Planned plan, PlanClock clock)
 {
     import plan_reuse : ReusablePlan, planBytes;
     import sparkles.base.vfs.types : Stat;
@@ -1898,6 +1916,7 @@ private void keepPlan(string cache, string request, const ref Planned plan, Plan
     foreach (k, v; plan.singleFileErrors)
         r.singleFileErrors[k] = v;
     r.artifacts = plan.artifacts.dup;
+    r.contents = plan.contents;
     auto tree = rootedTree(r.roots);
     bool identity(string path, const ubyte[32] digest, out Stat st) @safe
     {
@@ -1913,26 +1932,31 @@ private void keepPlan(string cache, string request, const ref Planned plan, Plan
     }
     // A directory's times vouch for its entries only on a local file system
     // that moves them with every change and answers a stat afresh (BGP2).
+    string contents;
+    immutable(ubyte)[] reads;
     const bytes = planBytes(r, request, clock, &identity,
-        localTimestamps(buildPath(cache, "plans")) ? &walk : null);
+        localTimestamps(buildPath(cache, "plans")) ? &walk : null, &contents, &reads);
     Dir!(BlockingVfs, Rights.all) plans;
     if (bytes.length && openPlans(cache, plans))
-        cast(void) plans.writeFileAtomic(request ~ ".plan", bytes);
+        if (!plans.writeFileAtomic(request ~ ".plan", bytes).hasError
+            && !plans.writeFileAtomic(request ~ ".reads", reads).hasError)
+            return contents;
+    return null;
 }
 /**
-BGS12: what names a run's actions for its whole-run record: the plan's
-request and the kept plan's digest, which name every action planned, and the
-selection made from them: `--build-only`, and the ids a task selection kept
-(`selected`, null for the whole plan). Another plan, another selection, or
-another `ci` (in the request) is another record.
+BGS12: what names a run's whole-run record: the plan's request and the
+selection made from its actions: `--build-only`, and the ids a task selection
+kept (`selected`, null for the whole plan). Another selection, or another
+`ci` (in the request), is another record. The plan itself is not in it
+(BGP7): a record made under another plan serves the actions planned alike.
 */
-string fastPathKey(string request, string planDigest, bool buildOnly, scope const ActionGraph* selected) @safe
+string fastPathKey(string request, bool buildOnly, scope const ActionGraph* selected) @safe
 {
     import std.algorithm.sorting : sort;
     import sparkles.base.hash.blake3 : blake3;
     import sparkles.build_graph.store : hexOf;
 
-    string s = text("fast-path 1\nrequest ", request, "\nplan ", planDigest, "\nbuild-only ", buildOnly, "\n");
+    string s = text("fast-path 2\nrequest ", request, "\nbuild-only ", buildOnly, "\n");
     if (selected !is null)
     {
         s ~= "selection\n";
@@ -1949,12 +1973,11 @@ string fastPathKey(string request, string planDigest, bool buildOnly, scope cons
 @("graph_driver.fastPathKey")
 @safe unittest
 {
-    const whole = fastPathKey("r", "p", true, null);
-    assert(whole != fastPathKey("r", "q", true, null), "another plan");
-    assert(whole != fastPathKey("r", "p", false, null), "another selection");
-    assert(whole != fastPathKey("s", "p", true, null), "another request");
+    const whole = fastPathKey("r", true, null);
+    assert(whole != fastPathKey("r", false, null), "another selection");
+    assert(whole != fastPathKey("s", true, null), "another request");
     ActionGraph g;
-    assert(whole != fastPathKey("r", "p", true, &g), "a task selection");
+    assert(whole != fastPathKey("r", true, &g), "a task selection");
 }
 
 /// A run planned and lowered onto the executor's nodes, not yet run
@@ -2071,7 +2094,18 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         request = planRequestOf(root, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages, o.coverage,
             o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration, o.testBuildType,
             base, o.profiles);
-        reused = takeKeptPlan(buildPath(o.cache, "plans", request ~ ".plan"), request, g.plan, planDigest);
+        size_t resummarized;
+        immutable(ubyte)[] rekept;
+        reused = takeKeptPlan(buildPath(o.cache, "plans", request ~ ".plan"), request, g.plan, planDigest, root,
+            new StoredPlanMemo(o.cache, !dry), &resummarized, &rekept);
+        // BGP5: a file edited without changing what planning took from it:
+        // the plan is kept again on the bytes it now rests on.
+        if (reused && resummarized && !dry)
+        {
+            Dir!(BlockingVfs, Rights.all) plans;
+            if (rekept.length && openPlans(o.cache, plans))
+                cast(void) plans.writeFileAtomic(request ~ ".reads", rekept);
+        }
     }
     if (!reused)
     {
@@ -2091,7 +2125,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
             import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
             auto spanK = PlanSpan("keepPlan");
         if (reuse && !dry && !g.plan.error.length)
-            keepPlan(o.cache, request, g.plan, clock);
+            planDigest = keepPlan(o.cache, request, g.plan, clock);
         }
     }
     g.planReused = reused;
@@ -2222,10 +2256,13 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         layout.bodyParses = (const(char)[] text_, BodyKind kind) @safe => bodyParses(text_, kind);
     // BGS12: the whole-run record, for a run whose actions are the kept
     // plan's as selected, and nothing else changes them.
-    if (reused && !dry && planDigest.length && !o.check && !o.replaceTasks.length && o.confine == Confinement.none
+    if (reuse && !dry && planDigest.length && !o.check && !o.replaceTasks.length && o.confine == Confinement.none
         && o.adjustPlan is null && o.adjustExecution is null && o.adjustTools is null
         && environment.get("SPARKLES_CI_FAST_PATH", "1") != "0")
-        layout.fastPath = fastPathKey(request, planDigest, o.buildOnly, o.tasks.length ? &g.plan.graph : null);
+    {
+        layout.fastPath = fastPathKey(request, o.buildOnly, o.tasks.length ? &g.plan.graph : null);
+        layout.planContents = planDigest;
+    }
     // TDM10: the host's parallelism, its quotas and load folded in, read once:
     // what the run admits, and what each test leg's `$JOBS` is bound to (BGA8).
     layout.capacity = o.jobs ? o.jobs : defaultCapacity(o.cache.length > 0);
