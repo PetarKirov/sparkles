@@ -13,6 +13,7 @@ oracle/
   SCHEMA.md                 this page
   spec-overrides.jsonl      expectations chosen from the spec, each reviewed by the owner
   <corpus>/shard-NN.jsonl   the goldens of one corpus (taffy-grid, wpt-check-layout, …)
+  <corpus>/excluded.jsonl   {name, reason} per fixture of the source left out, and why
 ```
 
 Every shard is JSON Lines: a **header** record, then one **fixture** record
@@ -31,28 +32,32 @@ regeneration diffs only where something changed.
 | `counts`   | `{"agreed", "majority", "disputed", "exact", "total"}` over the corpus                    |
 | `dissent`  | `{engine: n}`: how often each engine was the odd one out                                  |
 | `unstable` | `{engine: n}`: how many of each engine's votes are `unstable` (below)                     |
-| `excluded` | `{name: reason}`: fixtures of the source corpus left out, and why                         |
+| `excluded` | how many fixtures of the source are left out (`excluded.jsonl` says which and why)        |
 | `note`     | a human-readable summary of the geometry below                                            |
 
 ## A fixture record
 
-| field          | always | meaning                                                                                                                            |
-| -------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `name`         | yes    | unique within the corpus                                                                                                           |
-| `corpus`       | yes    | as in the header                                                                                                                   |
-| `source`       | no     | where it came from: `taffy:test_fixtures/grid/<file>`, `wpt:css/css-grid/<path>`, `fuzz:<seed>`, …                                 |
-| `fixture`      | yes    | the input tree (below): what to build                                                                                              |
-| `viewport`     | no     | the available space around the root (below)                                                                                        |
-| `html`         | yes    | `fixture` (inside `viewport`) rendered as HTML, the exact markup every engine laid out                                             |
-| `features`     | yes    | sorted feature tags (below), to skip and count what an engine does not support yet                                                 |
-| `status`       | yes    | `agreed`, `majority` or `disputed` (below)                                                                                         |
-| `agree`        | no     | the engines in the winning class (all three, or two)                                                                               |
-| `dissent`      | no     | `majority` only: the engines outside it (one engine)                                                                               |
-| `dissentDelta` | no     | `{engine: px}`: the dissenter's worst edge difference from the golden (`null` if it failed)                                        |
-| `exact`        | yes    | every agreeing engine's unrounded boxes are integers, and identical                                                                |
-| `expected`     | no     | the golden; absent when `disputed` without an approved override                                                                    |
-| `votes`        | yes    | `{engine: {"nodes", "origin"?, "columns", "rows", "unstable"?, "first"?}}` or `{engine: {"error"}}`: each engine's raw measurement |
-| `override`     | no     | `{"review", "why", "spec"?}` when `spec-overrides.jsonl` has an entry; `review` is `proposed` or `approved`                        |
+| field          | always | meaning                                                                                                                                |
+| -------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`         | yes    | unique within the corpus                                                                                                               |
+| `corpus`       | yes    | as in the header                                                                                                                       |
+| `source`       | no     | where it came from: `taffy:test_fixtures/grid/<file>`, `wpt:css/css-grid/<path>`, `fuzz:<seed>`, …                                     |
+| `fixture`      | yes    | the input tree (below): what to build                                                                                                  |
+| `viewport`     | no     | the available space around the root (below)                                                                                            |
+| `base`         | no     | `"ua"`: the page has no base stylesheet, only the UA's and WPT's Ahem (WPT, Ladybird); absent: Taffy's (below)                         |
+| `wpt`          | no     | WPT's own check: `{"path", "kind", "checks", "failed": {engine: n}}`, its `data-expected-*` assertions and how many each engine failed |
+| `ladybird`     | no     | as `wpt`, for a Ladybird layout input                                                                                                  |
+| `fuzz`         | no     | `{"seed", "target", "signature", "original"}`: the generated fixture this one was shrunk from, and why it was kept                     |
+| `html`         | yes    | `fixture` (inside `viewport`) rendered as HTML, the exact markup every engine laid out                                                 |
+| `features`     | yes    | sorted feature tags (below), to skip and count what an engine does not support yet                                                     |
+| `status`       | yes    | `agreed`, `majority` or `disputed` (below)                                                                                             |
+| `agree`        | no     | the engines in the winning class (all three, or two)                                                                                   |
+| `dissent`      | no     | `majority` only: the engines outside it (one engine)                                                                                   |
+| `dissentDelta` | no     | `{engine: px}`: the dissenter's worst edge difference from the golden (`null` if it failed)                                            |
+| `exact`        | yes    | every agreeing engine's unrounded boxes are integers, and identical                                                                    |
+| `expected`     | no     | the golden; absent when `disputed` without an approved override                                                                        |
+| `votes`        | yes    | `{engine: {"nodes", "origin"?, "columns", "rows", "unstable"?, "first"?}}` or `{engine: {"error"}}`: each engine's raw measurement     |
+| `override`     | no     | `{"review", "why", "spec"?}` when `spec-overrides.jsonl` has an entry; `review` is `proposed` or `approved`                            |
 
 `expected` holds:
 
@@ -127,7 +132,7 @@ An element is an object:
 
 | field      | meaning                                                                                    |
 | ---------- | ------------------------------------------------------------------------------------------ |
-| `tag`      | absent for `div`, which every current fixture uses                                         |
+| `tag`      | absent for `div`; WPT and Ladybird fixtures use others (`span`, `p`, …)                    |
 | `attrs`    | `[name, value]` pairs other than `style`, in source order (`id`, `class`, `data-*`)        |
 | `style`    | the inline style as `[property, value]` pairs in source order; the last one of a name wins |
 | `children` | elements and text runs (strings), in order                                                 |
@@ -136,12 +141,24 @@ An element is an object:
   box, `U+200B` is a break opportunity, a space is a 10 px break. A text run
   never is whitespace only; its edges are trimmed and inner whitespace
   collapsed to one space, as `white-space: normal` lays it out.
+  In a `"ua"` fixture text runs are verbatim, whitespace included (it is
+  significant in inline content), and fonts are whatever its style says
+  (WPT's tests use `font: 10px/1 Ahem` or similar).
 - **The base stylesheet** is Taffy's gentest `test_base_style.css`, which the
   tool copies into every page: every `div` is `display: flex`,
   `position: relative`, `box-sizing: border-box`, with zero margin, padding
   and border (`border: 0 solid`); the root is `position: absolute` at the
   page's top-left. A fixture's inline style overrides it. The body has class
   `border-box ltr`.
+- **A `"ua"` fixture** has no base stylesheet: elements keep the UA's
+  defaults (`div` is `display: block`, `box-sizing: content-box`), and the
+  page carries only WPT's `Ahem.ttf` as `font-family: Ahem`. Its `style` is
+  the cascaded result of the original test's stylesheets (every matched
+  author declaration, as longhands; the root also carries what it inherited
+  from outside the fixture). Its `viewport` is a `display: block;
+position: relative` box of the original parent's content width (and
+  height, when that was definite), writing mode and direction. Its html is
+  rendered without indentation.
 - **`viewport`**, when present, is the `.viewport` element (attributes and
   style, no children) that wraps the root: `display: flex;
 align-items: start; justify-content: start; width: max-content;
@@ -165,7 +182,11 @@ height), `percent`, `percent-padding`, `percent-gap`, `calc`, `gap`,
 `self-alignment`, `content-alignment`, `baseline`, `last-baseline`,
 `areas`, `named-lines`, `named-line-placement`, `span`, `span-name`,
 `negative-line`, `dense`, `column-flow`, `auto-repeat`, `fr`, `minmax`,
-`fit-content`, `intrinsic-track`, `subgrid`, `masonry`.
+`fit-content`, `intrinsic-track`, `subgrid`, `masonry`, `non-ahem-font`
+(text in a font other than Ahem: its metrics are the platform's, not
+10 × 10 glyphs). `subpixel` is added by the vote, not the fixture: the golden is
+not `exact` (some agreeing engine put an edge off the pixel grid), so compare
+it with the 1 px tolerance.
 
 New tags may appear (an additive change); treat an unknown tag as
 unsupported.
@@ -187,13 +208,17 @@ One object per line:
 
 One JSON object per engine and corpus: `{"engine", "version", "ua",
 "corpus", "calibration", "timing", "fixtures": {name: {"nodes", "origin"?,
-"columns", "rows"} | {"error"}}}`, `nodes` as in `votes`. The vote reads
+"columns", "rows", "first"?} | {"error"}}}`, `nodes` as in `votes`. The vote reads
 three of them and writes the shards above.
 
 ## Versions
 
 - `sparkles.css-grid-oracle/1` (this page): three-engine votes, fixture
-  trees, edges.
+  trees, edges. Revised additively since its first commit: `unstable`
+  and `first` in votes; `base`, `wpt`, `ladybird`, `fuzz` in records. One
+  change was not additive: the header's `excluded`, briefly a
+  `{name: reason}` object, is now a count, and the reasons moved to
+  `excluded.jsonl`.
 - `sparkles.css-grid-golden/0` (round 1, `../taffy-grid/`,
   `../review-expected.jsonl`): Firefox only, HTML only, unrounded `nodes`.
   It differs from this schema's Taffy goldens in one fixture,

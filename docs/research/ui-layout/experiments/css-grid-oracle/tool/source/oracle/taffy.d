@@ -16,10 +16,13 @@ import oracle.golden : CorpusEntry;
 import oracle.vote : Box, Measured, Run;
 
 /// The active grid fixtures of a Taffy checkout (an `x` prefix disables one).
-CorpusEntry[] taffyCorpus(string taffy, out string[string] excluded, string dir = "grid")
+/// `path`, when given, is a directory of gentest-format fixtures to read instead (the review corpus),
+/// named `source` in each record.
+CorpusEntry[] taffyCorpus(string taffy, out string[string] excluded, string dir = "grid", string path = null,
+    string source = null)
 {
     CorpusEntry[] c;
-    auto files = dirEntries(buildPath(taffy, "test_fixtures", dir), "*.html", SpanMode.shallow)
+    auto files = dirEntries(path.length ? path : buildPath(taffy, "test_fixtures", dir), "*.html", SpanMode.shallow)
         .map_!(e => e.name).array;
     sort(files);
     foreach (f; files)
@@ -33,7 +36,8 @@ CorpusEntry[] taffyCorpus(string taffy, out string[string] excluded, string dir 
             continue;
         }
         auto t = parseTestRoot(readText(f));
-        c ~= CorpusEntry(name, "taffy:test_fixtures/" ~ dir ~ "/" ~ f.baseName, t.root, t.viewport);
+        c ~= CorpusEntry(name, path.length ? source ~ ":" ~ f.baseName : "taffy:test_fixtures/" ~ dir ~ "/" ~ f.baseName,
+            t.root, t.viewport);
     }
     return c;
 }

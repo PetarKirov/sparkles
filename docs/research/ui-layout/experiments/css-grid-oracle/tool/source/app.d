@@ -6,12 +6,12 @@
 module app;
 
 import std.algorithm : canFind, countUntil, map, sort, startsWith;
-import std.array : array;
+import std.array : array, join;
 import std.conv : to;
 import std.file : exists, mkdirRecurse;
 import std.format : format;
 import std.getopt : config, defaultGetoptPrinter, getopt, GetoptResult;
-import std.json : JSONType, JSONValue;
+import std.json : JSONType, JSONValue, parseJSON;
 import std.stdio : stderr, writefln, writeln;
 
 import oracle.golden;
@@ -34,6 +34,10 @@ int main(string[] args)
     case "run": return cmdRun(rest);
     case "regen": return cmdRegen(rest);
     case "compare-runs": return cmdCompareRuns(rest);
+    case "harvest": return cmdHarvest(rest);
+    case "inventory": return cmdInventory(rest);
+    case "fuzz": return cmdFuzz(rest);
+    case "propose-wpt": return cmdProposeWpt(rest);
     default:
         foreach (ref c; extraCommands)
             if (c.name == cmd)
@@ -62,6 +66,10 @@ private int usage()
     stderr.writefln("  %-16s %s", "run", "lay a corpus out in the engines -> raw runs");
     stderr.writefln("  %-16s %s", "regen", "run, then vote: regenerate a corpus's goldens");
     stderr.writefln("  %-16s %s", "compare-runs", "two runs of one engine, fixture by fixture");
+    stderr.writefln("  %-16s %s", "inventory", "a test suite's pages: what harvest would take, and why not");
+    stderr.writefln("  %-16s %s", "harvest", "a test suite -> checked fixtures -> goldens");
+    stderr.writefln("  %-16s %s", "propose-wpt", "overrides for disputed fixtures whose WPT checks pass in one engine only");
+    stderr.writefln("  %-16s %s", "fuzz", "generate, vote, shrink the interesting cases, write them to a corpus");
     foreach (ref c; extraCommands)
         stderr.writefln("  %-16s %s", c.name, c.help);
     return 2;
@@ -69,14 +77,15 @@ private int usage()
 
 private int cmdCorpusTaffy(string[] args)
 {
-    string taffy, out_, dir = "grid";
-    auto h = getopt(args, config.required, "taffy", "Taffy checkout", &taffy, config.required, "out",
-        "corpus file", &out_, "dir", "test_fixtures sub-directory (grid)", &dir);
+    string taffy, out_, dir = "grid", path, name;
+    auto h = getopt(args, "taffy", "Taffy checkout", &taffy, config.required, "out", "corpus file", &out_, "dir",
+        "test_fixtures sub-directory (grid)", &dir, "path", "a directory of gentest-format fixtures instead",
+        &path, "name", "the corpus name (with --path)", &name);
     if (h.helpWanted)
         return help("corpus-taffy", h);
     string[string] excluded;
-    auto c = taffyCorpus(taffy, excluded, dir);
-    writeCorpus(out_, "taffy-" ~ dir, c, excluded);
+    auto c = taffyCorpus(taffy, excluded, dir, path, name);
+    writeCorpus(out_, path.length ? name : "taffy-" ~ dir, c, excluded);
     writefln("%d fixtures (%d excluded) -> %s", c.length, excluded.length, out_);
     return 0;
 }
@@ -124,7 +133,7 @@ int voteCorpus(string corpus, string name, Run[] runs, string out_, string overr
     foreach (ref e; c)
     {
         auto o = e.name in ov;
-        auto rec = voteFixture(e.name, name, e.source, *e.fixture, e.viewport, runs, o);
+        auto rec = voteFixture(e.name, name, e.source, *e.fixture, e.viewport, runs, o, e.base, e.extra);
         counts[rec["status"].str]++;
         foreach (string eng, v; rec["votes"].object)
             if ("unstable" in v.object)
@@ -154,7 +163,8 @@ int voteCorpus(string corpus, string name, Run[] runs, string out_, string overr
         cs[k] = counts.get(k, 0);
     cs["total"] = records.length;
     header["counts"] = cs;
-    header["excluded"] = corpusExcluded(corpus);
+    const excluded = corpusExcluded(corpus);
+    header["excluded"] = excluded.object.length;
     JSONValue ds = JSONValue.emptyObject;
     foreach (k, v; dissent)
         ds[k] = v;
@@ -178,6 +188,7 @@ int voteCorpus(string corpus, string name, Run[] runs, string out_, string overr
             driftReport(oldHeader, old, header, fresh);
     }
     writeShards(out_, header, records);
+    writeExcluded(out_, excluded);
     writefln("%s: %d fixtures: %d agreed, %d majority, %d disputed (%d exact); dissent %s -> %s", name,
         records.length, counts.get("agreed", 0), counts.get("majority", 0), counts.get("disputed", 0),
         counts.get("exact", 0), dissent, out_);
@@ -221,26 +232,8 @@ private int cmdEdges(string[] args)
 
 // ---------------------------------------------------------------- harness
 
-import oracle.harness : EngineResult, runEngine;
 import oracle.page : batchPage;
-
-/// The base stylesheet: `--base-css`, else Taffy's from the pinned flake input.
-private string baseCss(string path)
-{
-    import std.file : readText;
-    import std.path : buildPath;
-    import std.process : environment;
-
-    if (path.length == 0)
-    {
-        const taffy = environment.get("SPARKLES_FLAKE_INPUT_TAFFY_SRC", null);
-        if (taffy.length == 0)
-            throw new Exception("pass --base-css, or run from `nix develop .#ui-research` "
-                ~ "($SPARKLES_FLAKE_INPUT_TAFFY_SRC is unset)");
-        path = buildPath(taffy, "scripts", "gentest", "test_base_style.css");
-    }
-    return readText(path);
-}
+import oracle.runner;
 
 private int cmdPage(string[] args)
 {
@@ -253,93 +246,11 @@ private int cmdPage(string[] args)
         "fixtures in flight", &k);
     if (h.helpWanted)
         return help("page", h);
-    write(out_, batchPage(readCorpus(corpus), baseCss(css), k));
+    auto c = readCorpus(corpus);
+    write(out_, batchPage(c, baseCss(css), uaCss(c), k));
     return 0;
 }
 
-/// Runs `corpus` in `engineNames`, all in parallel, writing `<outDir>/<engine>.json`.
-private Run[] runAll(CorpusEntry[] corpus, string corpusName, string[] engineNames, string css, int k,
-    int timeoutSeconds, string outDir)
-{
-    import core.thread : Thread;
-    import core.time : seconds;
-    import std.path : buildPath;
-
-    const page = batchPage(corpus, css, k);
-    auto results = new EngineResult[](engineNames.length);
-    Thread[] threads;
-    // A delegate made in the loop would share `i` and `e` (D closures capture the variable): bind them here.
-    Thread worker(size_t i, string e)
-    {
-        return new Thread({
-            try
-                results[i] = runEngine(e, page, timeoutSeconds.seconds);
-            catch (Exception ex)
-                results[i] = EngineResult(e, null, ex.msg);
-        });
-    }
-
-    foreach (i, e; engineNames)
-    {
-        auto t = worker(i, e);
-        t.start();
-        threads ~= t;
-    }
-    foreach (t; threads)
-        t.join();
-    mkdirRecurse(outDir);
-    Run[] runs;
-    foreach (ref r; results)
-    {
-        if (r.error !is null)
-            throw new Exception(r.error);
-        Run run;
-        run.engine = r.engine;
-        run.version_ = r.version_;
-        run.ua = r.result["ua"].str;
-        foreach (string name, f; r.result["fixtures"].object)
-        {
-            Measured m;
-            if (auto er = "error" in f.object)
-                m.error = er.str;
-            else
-            {
-                foreach (n; f["nodes"].array)
-                    m.nodes ~= Box(n[0].get!double, n[1].get!double, n[2].get!double, n[3].get!double);
-                m.ox = f["origin"][0].get!double;
-                m.oy = f["origin"][1].get!double;
-                m.columns = f["columns"].type == JSONType.string ? f["columns"].str : null;
-                m.rows = f["rows"].type == JSONType.string ? f["rows"].str : null;
-                if (auto fs = "first" in f.object)
-                    foreach (n; fs.array)
-                        m.first ~= Box(n[0].get!double, n[1].get!double, n[2].get!double, n[3].get!double);
-            }
-            run.fixtures[name] = m;
-        }
-        size_t unstable;
-        foreach (m; run.fixtures)
-            unstable += m.first.length > 0;
-        JSONValue extra = JSONValue.emptyObject;
-        extra["calibration"] = r.result["calibration"];
-        auto timing = r.result["timing"];
-        timing["wallSeconds"] = r.wallSeconds;
-        timing["k"] = k;
-        extra["timing"] = timing;
-        writeRun(buildPath(outDir, r.engine ~ ".json"), run, corpusName, extra);
-        writefln("%s %s: %d fixtures (%d unstable), calibration %s, in-page %.2f s, wall %.2f s", r.engine, r.version_,
-            run.fixtures.length, unstable, canonicalOf(r.result["calibration"]),
-            (timing["calibrationMs"].get!double + timing["measureMs"].get!double) / 1000, r.wallSeconds);
-        runs ~= run;
-    }
-    return runs;
-}
-
-private string canonicalOf(JSONValue v)
-{
-    import oracle.jsonout : canonical;
-
-    return canonical(v);
-}
 
 private int cmdRun(string[] args)
 {
@@ -421,5 +332,194 @@ private int cmdCompareRuns(string[] args)
     }
     writefln("%s vs %s: %d fixtures; unrounded equal %d; rounded edges equal %d", ra.version_, rb.version_, n,
         sameRaw, sameEdges);
+    return 0;
+}
+
+
+// ---------------------------------------------------------------- suites
+
+import oracle.wpt : ladybirdInventory, TestPage, wptInventory;
+
+private TestPage[] inventory(string suite, string root, string dir, string only, string skip, string kind)
+{
+    import std.algorithm : filter;
+    import std.process : environment;
+
+    auto pages = suite == "ladybird" ? ladybirdInventory(root, dir) : wptInventory(root, dir);
+    return pages.filter!(p => (only.length == 0 || p.path.canFind(only)) && (skip.length == 0 || !p.path.canFind(skip))
+        && (kind.length == 0 || p.kind == kind || p.excluded !is null && kind == "checkLayout" && p.selectors.length))
+        .array;
+}
+
+private string suiteRoot(string suite, string root)
+{
+    import std.path : buildPath;
+    import std.process : environment;
+
+    if (root.length)
+        return root;
+    const v = suite == "ladybird" ? "SPARKLES_LADYBIRD_GRID_TESTS" : "SPARKLES_WPT_CSS_GRID";
+    const r = environment.get(v, null);
+    if (r.length == 0)
+        throw new Exception("pass --root, or run from `nix develop .#ui-research` ($" ~ v ~ " is unset)");
+    return r;
+}
+
+private int cmdInventory(string[] args)
+{
+    string suite = "wpt", root, dir = "css/css-grid", only, skip, kind;
+    bool verbose;
+    auto h = getopt(args, "suite", "wpt|ladybird", &suite, "root", "the suite's checkout", &root, "dir",
+        "directory under it", &dir, "only", "keep paths containing this", &only, "skip",
+        "drop paths containing this", &skip, "kind", "checkLayout|reftest|testharness", &kind, "v",
+        "list every page", &verbose);
+    if (h.helpWanted)
+        return help("inventory", h);
+    if (suite == "ladybird" && dir == "css/css-grid")
+        dir = "Tests/LibWeb/Layout/input/grid";
+    auto pages = inventory(suite, suiteRoot(suite, root), dir, only, skip, kind);
+    size_t[string] kinds, reasons;
+    foreach (p; pages)
+    {
+        kinds[p.kind]++;
+        if (p.excluded !is null)
+            reasons[p.excluded.length > 40 ? p.excluded[0 .. 40] : p.excluded]++;
+        if (verbose)
+            writefln("%-12s %s %s", p.kind, p.path, p.excluded);
+    }
+    writefln("%d pages: %s; excluded: %s", pages.length, kinds, reasons);
+    return 0;
+}
+
+private int cmdHarvest(string[] args)
+{
+    import std.file : tempDir;
+    import std.path : buildPath;
+    import oracle.harvest : harvestCorpus;
+
+    string suite = "wpt", root, dir = "css/css-grid", only, skip, kind, name, out_, overrides, css, runsDir;
+    string[] probe;
+    int k = 8, timeout = 900;
+    auto h = getopt(args, "suite", "wpt|ladybird", &suite, "root", "the suite's checkout", &root, "dir",
+        "directory under it", &dir, "only", "keep paths containing this", &only, "skip",
+        "drop paths containing this", &skip, "kind", "checkLayout|reftest|testharness", &kind,
+        config.required, "name", "corpus name", &name, config.required, "out", "golden directory", &out_,
+        "overrides", "spec-overrides.jsonl", &overrides, "base-css", "Taffy's base stylesheet", &css, "k",
+        "pages in flight", &k, "timeout", "seconds per engine", &timeout, "runs", "keep the raw runs here",
+        &runsDir, "probe", "harvest in these engines only, and stop", &probe);
+    if (h.helpWanted)
+        return help("harvest", h);
+    if (suite == "ladybird" && dir == "css/css-grid")
+        dir = "Tests/LibWeb/Layout/input/grid";
+    const r = suiteRoot(suite, root);
+    auto pages = inventory(suite, r, dir, only, skip, kind);
+    if (runsDir.length == 0)
+        runsDir = buildPath(tempDir, "css-grid-oracle-runs-" ~ name);
+    return harvestCorpus(pages, r, suite, name, out_, css.length ? baseCss(css) : null, overrides, k, timeout,
+        runsDir, &voteCorpus, probe);
+}
+
+// ---------------------------------------------------------------- fuzzing
+
+private int cmdFuzz(string[] args)
+{
+    import std.file : exists, tempDir;
+    import std.path : buildPath;
+    import oracle.fuzz : fuzz, FuzzConfig;
+
+    FuzzConfig cfg;
+    uint seed = 1;
+    int count = 200;
+    string writeTo, name = "fuzz", overrides, css;
+    auto h = getopt(args, "seed", "first seed", &seed, "count", "fixtures to generate", &count, "target",
+        "disagree|engine", &cfg.target, "engine-cmd", "engine under test: CMD CORPUS RUN", &cfg.engineCmd,
+        "max-shrink", "interesting cases to shrink", &cfg.maxShrink, "max-rounds", "shrink rounds per case",
+        &cfg.maxRounds, "write", "golden directory to add the shrunk cases to", &writeTo, "name", "its corpus name",
+        &name, "overrides", "spec-overrides.jsonl", &overrides, "base-css", "Taffy's base stylesheet", &css, "k",
+        "fixtures in flight", &cfg.k, "timeout", "seconds per engine and batch", &cfg.timeout);
+    if (h.helpWanted)
+        return help("fuzz", h);
+    if (cfg.target == "engine" && cfg.engineCmd.length == 0)
+        throw new Exception("--target engine needs --engine-cmd");
+    cfg.css = baseCss(css);
+    cfg.workDir = buildPath(tempDir, format!"css-grid-oracle-fuzz-%d"(seed));
+    auto found = fuzz(seed, count, cfg);
+    if (writeTo.length == 0 || found.length == 0)
+        return 0;
+    // Add the shrunk cases to the corpus, and re-vote all of it.
+    CorpusEntry[] all = exists(writeTo) ? readCorpus(writeTo) : null;
+    foreach (f; found)
+        if (!all.canFind!(e => e.name == f.name))
+            all ~= f;
+    const cf = buildPath(cfg.workDir, name ~ ".corpus.jsonl");
+    writeCorpus(cf, name, all);
+    auto runs = runAll(all, name, engines.dup, cfg.css, cfg.k, cfg.timeout, buildPath(cfg.workDir, "final"));
+    return voteCorpus(cf, name, runs, writeTo, overrides, null);
+}
+
+/// Proposes an override for each disputed fixture of a harvested corpus whose own WPT (or Ladybird)
+/// assertions pass in exactly one engine: the spec-authored numbers then pick the layout.
+private int cmdProposeWpt(string[] args)
+{
+    import std.file : append, exists, readText;
+    import std.string : lineSplitter;
+    import oracle.fixture : flatten, fromJson;
+    import oracle.jsonout : canonical;
+
+    string golden, overrides;
+    auto h = getopt(args, config.required, "golden", "golden directory", &golden, config.required, "overrides",
+        "spec-overrides.jsonl to append to", &overrides);
+    if (h.helpWanted)
+        return help("propose-wpt", h);
+    string[] have;
+    if (exists(overrides))
+        foreach (l; readText(overrides).lineSplitter)
+            if (l.length)
+                have ~= parseJSON(l)["name"].str;
+    JSONValue header;
+    auto recs = readGoldens(golden, header);
+    size_t n;
+    foreach (name; recs.keys.sort)
+    {
+        auto rec = recs[name];
+        if (rec["status"].str != "disputed" || have.canFind(name))
+            continue;
+        auto w = "wpt" in rec.object;
+        if (w is null)
+            w = "ladybird" in rec.object;
+        if (w is null || (*w)["checks"].integer == 0)
+            continue;
+        string[] pass;
+        string[] fails;
+        foreach (string e, v; (*w)["failed"].object)
+            if (v.integer == 0)
+                pass ~= e;
+            else
+                fails ~= format!"%s %d"(e, v.integer);
+        if (pass.length != 1 || "nodes" !in rec["votes"][pass[0]].object)
+            continue;
+        auto fx = fromJson(rec["fixture"]);
+        const v = rec["votes"][pass[0]];
+        Measured m;
+        foreach (q; v["nodes"].array)
+            m.nodes ~= Box(q[0].get!double, q[1].get!double, q[2].get!double, q[3].get!double);
+        if (auto o = "origin" in v.object)
+        {
+            m.ox = o.array[0].get!double;
+            m.oy = o.array[1].get!double;
+        }
+        JSONValue p = JSONValue.emptyObject;
+        p["corpus"] = rec["corpus"];
+        p["name"] = name;
+        p["edges"] = JSONValue(roundedEdges(m, flatten(*fx).parents).map!(q => JSONValue(q[])).array);
+        p["follows"] = pass[0];
+        p["review"] = "proposed";
+        p["spec"] = "the test's own data-expected-* assertions (" ~ (*w)["path"].str ~ "), written from the spec";
+        p["why"] = format!"No two engines agree. The page's %d WPT assertions all pass only in %s; they fail in %s. Proposed mechanically from that; the spec section the test cites has not been re-read for this fixture."(
+            (*w)["checks"].integer, pass[0], fails.sort.release.join(", "));
+        append(overrides, canonical(p) ~ "\n");
+        n++;
+    }
+    writefln("%d overrides proposed -> %s", n, overrides);
     return 0;
 }
