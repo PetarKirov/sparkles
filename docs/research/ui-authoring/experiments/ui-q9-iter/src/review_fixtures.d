@@ -30,13 +30,12 @@ immutable string[string] knownGaps;
 shared static this()
 {
     knownGaps = [
-        "dev_named_lines": "named lines: placement by name needs a placement record wider than LayoutData's four ints",
         "dev_last_baseline": "last-baseline alignment: needs a last-baseline out-field beside the first",
     ];
 }
 
-/// Taffy corpus: passes may not drop below this (raise it as gaps close).
-enum taffyFloor = 411;
+/// Round 1's Firefox-only Taffy goldens: superseded by the three-engine oracle (round 2), so only reported.
+enum taffyFloor = 0;
 
 private JSONValue overrides() @trusted
 {
@@ -112,10 +111,49 @@ unittest
                 skipWhy[res.why]++;
                 log.writefln("SKIP %s: %s", name, res.why);
                 break;
+            case FxResult.Status.disputed: break;
         }
     }
     log.writefln("pass %s fail %s skip %s of %s", pass, fail, skip, r.length);
     import std.stdio : writefln;
     writefln("taffy grid fixtures in Firefox: pass %s, fail %s, skip %s (of %s)", pass, fail, skip, r.length);
     assert(pass >= taffyFloor, format("%s passing, floor %s", pass, taffyFloor));
+}
+
+/// Round 2: the three-engine Taffy corpus: passes may not drop below this (it only rises).
+enum taffyOracleFloor = 455;
+
+/**
+Round 2: Taffy's grid suite against part A's voted goldens
+(`fixtures/oracle/taffy-grid`, three engines). The gate: every `agreed` and
+`majority` fixture passes, every `disputed` one with an approved override
+passes it, the disputed ones without one are listed, nothing is skipped.
+Until it holds, the pass count is ratcheted (`taffyOracleFloor`) and the log
+(`out/taffy-oracle.txt`) lists every fail, skip and dispute.
+*/
+@("fixtures.taffy.oracle") @system
+unittest
+{
+    import std.file : exists;
+    import std.stdio : writefln;
+    if (!exists(fixtureDir ~ "oracle/taffy-grid"))
+        return;
+    auto r = runOracleCorpus("taffy-grid");
+    size_t pass, fail, skip, disputed;
+    auto log = File(fixtureDir ~ "../out/taffy-oracle.txt", "w");
+    foreach (name; r.keys.sort)
+    {
+        const res = r[name];
+        final switch (res.status)
+        {
+            case FxResult.Status.pass: pass++; break;
+            case FxResult.Status.fail: fail++; log.writefln("FAIL %s:%s", name, res.why); break;
+            case FxResult.Status.skip: skip++; log.writefln("SKIP %s: %s", name, res.why); break;
+            case FxResult.Status.disputed: disputed++; log.writefln("DISPUTED %s: %s", name, res.why); break;
+        }
+    }
+    log.writefln("pass %s fail %s skip %s disputed %s of %s", pass, fail, skip, disputed, r.length);
+    writefln("taffy grid fixtures, three-engine oracle: pass %s, fail %s, skip %s, disputed %s (of %s)",
+        pass, fail, skip, disputed, r.length);
+    assert(pass >= taffyOracleFloor, format("%s passing, floor %s", pass, taffyOracleFloor));
 }

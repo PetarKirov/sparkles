@@ -226,13 +226,13 @@ private Track track(string v) @safe
     return Track(b, b);
 }
 
-/// One axis' template: tracks, the auto-repeat, line names (unsupported yet).
+/// One axis' template: tracks, the auto-repeat, line names (Round 2: per template line).
 private struct AxisTemplate
 {
     immutable(Track)[] tracks;
     AutoRepeat rep;
     bool subgrid, none = true;
-    immutable(string)[][] names; // names[k]: the names of line k (0-based)
+    immutable(string)[][] names; // names[k]: the names of template line k (0-based)
     bool hasNames;
 }
 
@@ -244,15 +244,6 @@ private AxisTemplate parseTemplate(string v) @safe
         return t;
     t.none = false;
     auto toks = tokens(v);
-    if (toks.length && toks[0] == "subgrid")
-    {
-        t.subgrid = true;
-        foreach (tk; toks[1 .. $])
-            if (tk.startsWith("["))
-                t.hasNames = true;
-        return t;
-    }
-    Track[] list;
     immutable(string)[][] names;
     void nameAt(size_t line, string tk)
     {
@@ -261,29 +252,84 @@ private AxisTemplate parseTemplate(string v) @safe
         names[line] ~= tk[1 .. $ - 1].split.idup;
         t.hasNames = true;
     }
+    if (toks.length && toks[0] == "subgrid")
+    {
+        // Round 2: a subgrid's own line names, from its first line; `repeat(n, [a] [b])` expands
+        t.subgrid = true;
+        size_t line;
+        foreach (tk; toks[1 .. $])
+        {
+            if (tk.startsWith("["))
+                nameAt(line++, tk);
+            else if (tk.startsWith("repeat("))
+            {
+                const a = args(tk);
+                if (a[0] == "auto-fill")
+                    throw new Unsupported("subgrid repeat(auto-fill)");
+                foreach (_; 0 .. a[0].to!int)
+                    foreach (inner; tokens(a[1]))
+                        nameAt(line++, inner);
+            }
+        }
+        t.names = names;
+        return t;
+    }
+    Track[] list;
+    bool afterRep;
     foreach (tk; toks)
     {
         if (tk.startsWith("["))
         {
-            nameAt(list.length, tk);
+            if (afterRep && list.length == t.rep.at)
+            {
+                t.rep.after ~= tk[1 .. $ - 1].split.idup;
+                t.hasNames = true;
+            }
+            else
+                nameAt(list.length, tk);
             continue;
         }
         if (tk.startsWith("repeat("))
         {
             const a = args(tk);
-            auto inner = tokens(a[1]).filter!(x => !x.startsWith("[")).map!(x => track(x)).array;
-            if (tokens(a[1]).canFind!(x => x.startsWith("[")))
-                t.hasNames = true;
+            Track[] inner;
+            immutable(string)[][] innerNames;
+            foreach (x; tokens(a[1]))
+            {
+                if (x.startsWith("["))
+                {
+                    while (innerNames.length <= inner.length)
+                        innerNames ~= cast(immutable(string)[]) null;
+                    innerNames[inner.length] ~= x[1 .. $ - 1].split.idup;
+                    t.hasNames = true;
+                }
+                else
+                    inner ~= track(x);
+            }
             if (a[0] == "auto-fill" || a[0] == "auto-fit")
             {
                 if (t.rep.mode != RepeatMode.none)
                     throw new Unsupported("two auto-repeats");
+                while (innerNames.length < inner.length + 1)
+                    innerNames ~= cast(immutable(string)[]) null;
                 t.rep = AutoRepeat(a[0] == "auto-fill" ? RepeatMode.autoFill : RepeatMode.autoFit,
-                    cast(uint) list.length, inner.idup);
+                    cast(uint) list.length, inner.idup, cast(const(string[])[]) innerNames);
+                afterRep = true;
                 continue;
             }
             foreach (_; 0 .. a[0].to!int)
-                list ~= inner;
+            {
+                foreach (k, tr; inner)
+                {
+                    if (k < innerNames.length)
+                        foreach (nm; innerNames[k])
+                            nameAt(list.length, "[" ~ nm ~ "]");
+                    list ~= tr;
+                }
+                if (inner.length < innerNames.length)
+                    foreach (nm; innerNames[inner.length])
+                        nameAt(list.length, "[" ~ nm ~ "]");
+            }
             continue;
         }
         list ~= track(tk);
@@ -295,7 +341,25 @@ private AxisTemplate parseTemplate(string v) @safe
 
 private GA selfAlign(string v) @safe
 {
-    switch (v.strip)
+    bool safe;
+    const a = selfAlign(v, safe);
+    if (safe)
+        throw new Unsupported("alignment " ~ v);
+    return a;
+}
+
+/// Round 2: with `safe` / `unsafe`.
+private GA selfAlign(string v, out bool safe) @safe
+{
+    v = v.strip;
+    if (v.startsWith("safe "))
+    {
+        safe = true;
+        v = v[5 .. $].strip;
+    }
+    else if (v.startsWith("unsafe "))
+        v = v[7 .. $].strip;
+    switch (v)
     {
         case "normal", "auto": return GA.normal;
         case "start", "flex-start", "self-start": return GA.start;
@@ -331,34 +395,37 @@ private Content contentAlign(string v, out bool safe) @safe
     }
 }
 
-/// A placement property's value: `n`, `-n`, `span n`, `auto`, `n / m`, … ; names unsupported.
-private void placement(string v, out short start, out short end, out ubyte span) @safe
+/// Round 2: one placement value: `auto`, `n`, `name`, `n name`, `span n`, `span name`, `span n name`.
+private GridLine gridLine(string p) @safe
+{
+    p = p.strip;
+    GridLine g;
+    if (p == "auto")
+        return g;
+    foreach (tk; p.split)
+    {
+        if (tk == "span")
+            g.span = true;
+        else if (tk[0] == '-' || (tk[0] >= '0' && tk[0] <= '9'))
+            g.n = tk.to!int;
+        else
+            g.name = tk.idup;
+    }
+    if (g.span && g.n == 0 && g.name is null)
+        throw new Unsupported("placement " ~ p);
+    return g;
+}
+
+private bool isIdent(in GridLine g) @safe pure nothrow @nogc => g.name !is null && g.n == 0 && !g.span;
+
+/// `grid-column`/`grid-row`: `a` or `a / b` (a lone custom ident is also the end).
+private void placement(string v, out GridLine start, out GridLine end) @safe
 {
     auto parts = v.split("/");
     if (parts.length > 2)
         throw new Unsupported("placement " ~ v);
-    short line(string p, bool isEnd)
-    {
-        p = p.strip;
-        if (p == "auto")
-            return 0;
-        if (p.startsWith("span"))
-        {
-            const n = p[4 .. $].strip.to!int;
-            if (span && span != n)
-                throw new Unsupported("two spans " ~ v);
-            span = cast(ubyte) n;
-            if (isEnd && parts.length == 2)
-                return 0;
-            return 0;
-        }
-        try
-            return p.to!short;
-        catch (ConvException)
-            throw new Unsupported("named line " ~ p);
-    }
-    start = line(parts[0], false);
-    end = parts.length == 2 ? line(parts[1], true) : 0;
+    start = gridLine(parts[0]);
+    end = parts.length == 2 ? gridLine(parts[1]) : isIdent(start) ? start : GridLine.init;
 }
 
 // ── the core tree built from a fixture ─────────────────────────────────────
@@ -430,6 +497,7 @@ final class FxD
     Lay lay;
     Scroll scroll;
     LayoutData data;
+    GridItem item; // Round 2: its placement in a parent grid
     ubyte border;
     bool isGrid;
     Grid grid;
@@ -621,44 +689,40 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false) @safe
             throw new Unsupported("overflow " ~ *v ~ " (scrollbar gutters)");
     }
     // placement in the parent grid
-    short cs, ce, rs, re;
-    ubyte csp, rsp;
-    bool isArea;
-    int areaHash;
+    // Round 2: placement as a `GridItem` record (names, spans of any size)
+    GridItem gi;
     GA js, as;
     if (auto v = "grid-area" in e.style)
     {
-        auto parts = (*v).split("/");
-        if (parts.length == 1 && !parts[0].strip.to!string.canFind!(c => c >= '0' && c <= '9' || c == '-'))
-        {
-            isArea = true;
-            d.data = area(parts[0].strip);
-        }
-        else
-        {
-            while (parts.length < 4)
-                parts ~= parts.length == 1 ? parts[0] : parts.length == 2 ? parts[0] : parts[1];
-            // grid-area: row-start / column-start / row-end / column-end
-            placement(parts[0] ~ "/" ~ parts[2], rs, re, rsp);
-            placement(parts[1] ~ "/" ~ parts[3], cs, ce, csp);
-        }
+        // row-start / column-start / row-end / column-end; an omitted one copies an ident, else is auto
+        GridLine[] q;
+        foreach (part; (*v).split("/"))
+            q ~= gridLine(part);
+        if (q.length > 4)
+            throw new Unsupported("grid-area " ~ *v);
+        if (q.length < 2) q ~= isIdent(q[0]) ? q[0] : GridLine.init;
+        if (q.length < 3) q ~= isIdent(q[0]) ? q[0] : GridLine.init;
+        if (q.length < 4) q ~= isIdent(q[1]) ? q[1] : GridLine.init;
+        gi.rowStart = q[0]; gi.colStart = q[1]; gi.rowEnd = q[2]; gi.colEnd = q[3];
     }
     if (auto v = "grid-column" in e.style)
-        placement(*v, cs, ce, csp);
+        placement(*v, gi.colStart, gi.colEnd);
     if (auto v = "grid-row" in e.style)
-        placement(*v, rs, re, rsp);
-    if (auto v = "grid-column-start" in e.style) { short x; ubyte s; placement(*v, cs, x, s); if (s) csp = s; }
-    if (auto v = "grid-column-end" in e.style) { short x; ubyte s; placement(*v, ce, x, s); if (s) csp = s; }
-    if (auto v = "grid-row-start" in e.style) { short x; ubyte s; placement(*v, rs, x, s); if (s) rsp = s; }
-    if (auto v = "grid-row-end" in e.style) { short x; ubyte s; placement(*v, re, x, s); if (s) rsp = s; }
+        placement(*v, gi.rowStart, gi.rowEnd);
+    if (auto v = "grid-column-start" in e.style) gi.colStart = gridLine(*v);
+    if (auto v = "grid-column-end" in e.style) gi.colEnd = gridLine(*v);
+    if (auto v = "grid-row-start" in e.style) gi.rowStart = gridLine(*v);
+    if (auto v = "grid-row-end" in e.style) gi.rowEnd = gridLine(*v);
+    bool jsafe, asafe;
     if (auto v = "justify-self" in e.style)
-        js = selfAlign(*v);
+        js = selfAlign(*v, jsafe);
     if (auto v = "align-self" in e.style)
-        as = selfAlign(*v);
-    if (!isArea)
-        d.data = cell(col: cs, row: rs, colSpan: csp, rowSpan: rsp, colEnd: ce, rowEnd: re, justify: js, align_: as);
-    else
-        d.data = area(e.style["grid-area"].strip, js, as);
+        as = selfAlign(*v, asafe);
+    gi.justify = js;
+    gi.align_ = as;
+    gi.justifySafe = jsafe;
+    gi.alignSafe = asafe;
+    d.item = gi;
 
     if (inFlex) // Round 2: a flex item's own data
     {
@@ -687,8 +751,8 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false) @safe
             tc = parseTemplate(*v);
         if (auto v = "grid-template-rows" in e.style)
             tr = parseTemplate(*v);
-        if (tc.hasNames || tr.hasNames)
-            throw new Unsupported("named lines");
+        g.colNames = cast(const(string[])[]) tc.names; // Round 2
+        g.rowNames = cast(const(string[])[]) tr.names;
         g.cols = tc.tracks;
         g.rows = tr.tracks;
         g.colRepeat = tc.rep;
@@ -859,19 +923,20 @@ import std.array : appender;
 
 private Node buildFx(ref Ui ui, const(FxD) d) @safe pure nothrow @nogc
 {
+    const item = ui.itemData(d.item); // Round 2: read by a parent grid
     if (d.isGrid)
-        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, border: d.border, custom: ui.layout(d.grid), children:
+        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, border: d.border, custom: ui.layout(d.grid), children:
             d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
     if (d.isFlex)
-        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, border: d.border, custom: ui.layout(d.flex), children:
+        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, border: d.border, custom: ui.layout(d.flex), children:
             d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
     if (d.isBlock)
-        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, border: d.border, custom: ui.layout(Block()), children:
+        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, border: d.border, custom: ui.layout(Block()), children:
             d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
     if (d.hasText)
-        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, border: d.border, children:
+        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, border: d.border, children:
             ui.box(custom: ui.layout(d.text)));
-    return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, border: d.border);
+    return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, border: d.border);
 }
 
 /// The rects of the built fixture, pre-order over its elements (the text
@@ -888,7 +953,7 @@ private void collect(ref const Ui ui, Node n, const(FxD) d, Rect origin, ref Rec
 
 struct FxResult
 {
-    enum Status { pass, fail, skip }
+    enum Status { pass, fail, skip, disputed }
     Status status;
     string why;
 }
@@ -1016,6 +1081,142 @@ FxResult[string] runCorpus(string file, JSONValue overrides = JSONValue.init) @t
             exact = true;
         }
         r[name] = runFixture(fx["html"].str, expected, exact, ui);
+    }
+    return r;
+}
+
+// ── Round 2: the three-engine oracle (`fixtures/oracle/SCHEMA.md`, `sparkles.css-grid-oracle/1`) ──
+
+/// A fixture tree element (`{"tag"?, "attrs"?, "style"?, "children"?}`) as the HTML subset's element.
+private FxElem fromTree(const JSONValue t) @trusted
+{
+    auto e = new FxElem;
+    e.tag = "tag" in t.object ? t["tag"].str : "div";
+    if ("style" in t.object)
+        foreach (pair; t["style"].array)
+            e.style[pair[0].str.toLower] = pair[1].str.strip;
+    if ("children" in t.object)
+        foreach (c; t["children"].array)
+        {
+            if (c.type == JSONType.string)
+                e.text ~= (e.text.length ? " " : "") ~ c.str;
+            else
+                e.kids ~= fromTree(c);
+        }
+    return e;
+}
+
+/// The oracle's edges of every node, `[l, t, r, b]`, relative to the root's top-left.
+private int[4][] ourEdges(ref const Ui ui, Node root, const(FxD) d) @safe
+{
+    Rect[] rects;
+    collect(ui, root, d, ui.rectOf(root), rects);
+    int[4][] e;
+    foreach (r; rects)
+        e ~= [r.x, r.y, r.x + r.w, r.y + r.h];
+    return e;
+}
+
+/**
+Runs one oracle fixture: builds `fixture` inside its `viewport` (a flex row
+aligned at the start, the root a flex item of it; without one, the root is
+laid out alone in an unbounded space, as the page's absolutely positioned
+body child is) and compares edges with `expected.edges`: equal when `exact`,
+else each within 1 px. A `disputed` fixture without an approved override has
+no golden: it is reported, not run.
+*/
+FxResult runOracleFixture(const JSONValue fx, Ui* ui) @trusted
+{
+    const status = fx["status"].str;
+    if ("expected" !in fx.object)
+        return FxResult(FxResult.Status.disputed, status ~ " without an approved override");
+    FxD d;
+    FxD vp;
+    try
+    {
+        d = lower(fromTree(fx["fixture"]), true, 10, ("viewport" in fx.object) !is null);
+        if ("viewport" in fx.object)
+        {
+            auto v = fromTree(fx["viewport"]);
+            vp = new FxD;
+            vp.isFlex = true;
+            vp.flex.alignItems = GA.start;
+            vp.lay.borderBox = true;
+            if (auto w = "width" in v.style)
+                if (*w != "max-content")
+                    vp.lay.w = sizing(*w);
+            if (auto h = "height" in v.style)
+                if (*h != "max-content")
+                    vp.lay.h = sizing(*h);
+            foreach (k, _; v.style)
+                if (k != "width" && k != "height")
+                    throw new Unsupported("viewport property " ~ k);
+            vp.kids = [d];
+        }
+    }
+    catch (Unsupported u)
+        return FxResult(FxResult.Status.skip, u.msg);
+    catch (ConvException c)
+        return FxResult(FxResult.Status.skip, "value: " ~ c.msg);
+    int[4][] want;
+    foreach (n; fx["expected"]["edges"].array)
+        want ~= [cast(int) n[0].integer, cast(int) n[1].integer, cast(int) n[2].integer, cast(int) n[3].integer];
+    const exact = fx["exact"].type == JSONType.true_;
+    try
+    {
+        enum W = 100_000, H = 100_000;
+        ui.reset();
+        ui.surface = Surface(W, H, Backend.terminal);
+        ui.theme = null;
+        const top = vp !is null ? vp : d;
+        cast(void) ui.frame(Env(), (*ui).box(layout: Lay(dir: Dir.stack, w: Sizing.fixed(W), h: Sizing.fixed(H)),
+            children: buildFx(*ui, top)));
+        ui.layOut(W, H);
+        Node root = Node(ui.kidsOf(Node(0))[0]);
+        if (vp !is null)
+            root = Node(ui.kidsOf(root)[0]);
+        const got = ourEdges(*ui, root, d);
+        if (got.length != want.length)
+            return FxResult(FxResult.Status.fail, format("%s elements, the golden %s", got.length, want.length));
+        string diffs;
+        foreach (i, g; got)
+        {
+            const e = want[i];
+            bool ok = true;
+            foreach (k; 0 .. 4)
+                ok = ok && (exact ? g[k] == e[k] : g[k] - e[k] <= 1 && e[k] - g[k] <= 1);
+            if (!ok)
+                diffs ~= format(" [%s] got %s want %s", i, g, e);
+        }
+        return diffs.length ? FxResult(FxResult.Status.fail, diffs) : FxResult(FxResult.Status.pass);
+    }
+    catch (Throwable t)
+        return FxResult(FxResult.Status.fail, "crash: " ~ t.msg);
+}
+
+/// Runs every shard of an oracle corpus (`fixtures/oracle/<corpus>/shard-*.jsonl`).
+FxResult[string] runOracleCorpus(string corpus) @trusted
+{
+    import std.file : dirEntries, readText, SpanMode;
+    import std.string : lineSplitter;
+    auto ui = new Ui;
+    FxResult[string] r;
+    foreach (string f; dirEntries(fixtureDir ~ "oracle/" ~ corpus, "shard-*.jsonl", SpanMode.shallow))
+    {
+        bool header = true;
+        foreach (line; readText(f).lineSplitter)
+        {
+            if (line.strip.length == 0)
+                continue;
+            const fx = parseJSON(line);
+            if (header)
+            {
+                assert(fx["schema"].str == "sparkles.css-grid-oracle/1", "unknown oracle schema");
+                header = false;
+                continue;
+            }
+            r[fx["name"].str] = runOracleFixture(fx, ui);
+        }
     }
     return r;
 }

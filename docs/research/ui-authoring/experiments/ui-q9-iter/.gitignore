@@ -4,3 +4,4 @@ build/
 /demo
 *.o
 fixtures/taffy-record.log
+src/zz_*.d

@@ -1,0 +1,138 @@
+SKIP absolute_correct_cross_child_size_with_percentage: property left
+SKIP chrome_issue_325928327: property outline
+SKIP grid_absolute_align_self_self_end: position absolute
+SKIP grid_absolute_align_self_sized_all: position absolute
+SKIP grid_absolute_auto_fit_overlapping_gutters: property inset
+SKIP grid_absolute_collapsed_auto_fit_tracks_rtl: position absolute
+SKIP grid_absolute_column_end: property left
+SKIP grid_absolute_column_start: property left
+SKIP grid_absolute_container_bottom_left: property left
+SKIP grid_absolute_container_bottom_left_margin: property left
+SKIP grid_absolute_container_left_overrides_right: property right
+SKIP grid_absolute_container_left_right: property right
+SKIP grid_absolute_container_left_right_margin: property right
+SKIP grid_absolute_container_negative_position: property top
+SKIP grid_absolute_container_negative_position_margin: property top
+SKIP grid_absolute_container_top_bottom: property top
+SKIP grid_absolute_container_top_bottom_margin: property top
+SKIP grid_absolute_container_top_right: property top
+SKIP grid_absolute_container_top_right_margin: property top
+SKIP grid_absolute_content_alignment_center: position absolute
+SKIP grid_absolute_content_alignment_end_rtl: position absolute
+SKIP grid_absolute_content_alignment_space_between: position absolute
+SKIP grid_absolute_direction_rtl: position absolute
+SKIP grid_absolute_empty_grid_lines: property left
+SKIP grid_absolute_gaps_end_lines: position absolute
+SKIP grid_absolute_gaps_end_lines_rtl: position absolute
+SKIP grid_absolute_gaps_out_of_range_lines: position absolute
+SKIP grid_absolute_gaps_out_of_range_lines_rtl: position absolute
+SKIP grid_absolute_gaps_spans: position absolute
+SKIP grid_absolute_gaps_spans_rtl: position absolute
+SKIP grid_absolute_gaps_start_lines: position absolute
+SKIP grid_absolute_gaps_start_lines_rtl: position absolute
+SKIP grid_absolute_hoisted_descendant_auto_placement: position static
+SKIP grid_absolute_hoisted_descendant_grid_area: position static
+SKIP grid_absolute_justify_self_self_start_child_rtl: position absolute
+SKIP grid_absolute_justify_self_sized_all: position absolute
+SKIP grid_absolute_known_named_lines: property left
+SKIP grid_absolute_layout_within_border: property left
+SKIP grid_absolute_layout_within_border_static: position absolute
+SKIP grid_absolute_margin_auto_right_bottom_only_inset: property right
+SKIP grid_absolute_out_of_range_lines: property left
+SKIP grid_absolute_padding_edge_lines: property left
+SKIP grid_absolute_resolved_insets: property left
+SKIP grid_absolute_row_end: property left
+SKIP grid_absolute_row_start: property left
+DISPUTED grid_absolute_safe_static_outer_cb_tentative: disputed without an approved override
+SKIP grid_absolute_scrollable_overflow_grid_area: overflow scroll (scrollbar gutters)
+SKIP grid_absolute_static_container_static_position_content_box: position static
+SKIP grid_absolute_top_overrides_bottom: property top
+SKIP grid_absolute_unknown_named_lines: property left
+SKIP grid_absolute_with_padding: property top
+SKIP grid_absolute_with_padding_and_margin: property top
+FAIL grid_align_items_baseline_child_auto_margin: [0] got [0, 0, 120, 50] want [0, 0, 120, 30] [3] got [80, 25, 120, 50] want [80, 5, 120, 30] [4] got [80, 25, 120, 30] want [80, 5, 120, 10]
+SKIP grid_align_items_baseline_child_margin_percent: length 5%
+SKIP grid_align_items_baseline_child_top: property top
+SKIP grid_align_items_baseline_child_top2: property top
+SKIP grid_align_items_baseline_overflow_scroll: overflow scroll (scrollbar gutters)
+SKIP grid_align_items_baseline_text: property inset
+SKIP grid_align_self_self_start_self_end: direction on a non-grid
+SKIP grid_aspect_ratio_absolute_aspect_ratio_overrides_height_of_full_inset: property left
+SKIP grid_aspect_ratio_absolute_fill_height_from_inset: property left
+SKIP grid_aspect_ratio_absolute_fill_width_from_inset: property top
+SKIP grid_aspect_ratio_absolute_height_overrides_inset: property top
+SKIP grid_aspect_ratio_absolute_width_overrides_inset: property left
+SKIP grid_aspect_ratio_fill_child_max_height: property writing-mode
+SKIP grid_auto_columns: multi-track grid-auto-columns
+SKIP grid_auto_rows: multi-track grid-auto-rows
+FAIL grid_baseline_child_auto_margin_container_baseline: [1] got [0, 10, 50, 40] want [0, 0, 50, 30] [2] got [60, 0, 110, 40] want [60, 10, 110, 50] [3] got [60, 0, 85, 20] want [60, 10, 85, 30] [4] got [85, 30, 110, 40] want [85, 40, 110, 50]
+SKIP grid_container_baseline_ignores_relative_offset: property top
+SKIP grid_display_none_fixed_size: display none
+SKIP grid_fit_content_percent_definite_argument: length 50%
+SKIP grid_fit_content_percent_definite_max_content: length 50%
+SKIP grid_fit_content_percent_definite_min_content: length 50%
+SKIP grid_fit_content_percent_indefinite_argument: length 50%
+SKIP grid_fit_content_percent_indefinite_max_content: length 50%
+SKIP grid_fit_content_percent_indefinite_max_content_hidden: length 50%
+SKIP grid_fit_content_percent_indefinite_min_content: length 50%
+SKIP grid_fit_content_percent_indefinite_min_content_hidden: length 50%
+SKIP grid_hidden: display none
+SKIP grid_item_height_keywords: length stretch
+SKIP grid_item_width_keywords: length stretch
+SKIP grid_item_width_stretch_margin: length stretch
+SKIP grid_justify_items_self_end_child_rtl: direction on a non-grid
+SKIP grid_justify_self_self_start_child_rtl: direction on a non-grid
+SKIP grid_margins_percent_center: length 5%
+SKIP grid_margins_percent_end: length 5%
+SKIP grid_margins_percent_start: length 5%
+SKIP grid_margins_percent_stretch: length 5%
+SKIP grid_max_content_single_item_margin_percent: length 5%
+SKIP grid_max_content_single_item_span_2_gap_percent_definite: length 20%
+SKIP grid_max_content_single_item_span_2_gap_percent_indefinite: length 20%
+SKIP grid_min_content_flex_single_item_margin_percent: length 5%
+SKIP grid_minimum_contribution_baseline_shim_clamp: property inset
+SKIP grid_minimum_contribution_baseline_shim_clamp_floor: property inset
+SKIP grid_minimum_contribution_baseline_shim_clamp_margin: property inset
+SKIP grid_minimum_contribution_baseline_shim_text_clamp: property inset
+SKIP grid_minimum_contribution_baseline_shim_text_clamp_floor: property inset
+SKIP grid_minimum_contribution_baseline_shim_text_clamp_margin: property inset
+SKIP grid_minimum_contribution_cyclic_percent_min_and_preferred_size: property grid
+SKIP grid_minimum_contribution_cyclic_percent_min_size: property grid
+FAIL grid_minmax_auto_fixed_item_height_max_content: [1] got [0, 0, 200, 50] want [0, 0, 200, 100] [3] got [0, 50, 200, 200] want [0, 100, 200, 200]
+FAIL grid_minmax_auto_fixed_item_width_max_content: [1] got [0, 0, 50, 25] want [0, 0, 100, 25] [2] got [0, 0, 50, 25] want [0, 0, 100, 25] [3] got [0, 25, 50, 25] want [0, 25, 100, 25]
+SKIP grid_minmax_auto_fixed_item_width_min_content: length min-content
+SKIP grid_overflow_inline_axis_scroll: overflow scroll (scrollbar gutters)
+SKIP grid_overflow_scroll_container_padding: overflow scroll (scrollbar gutters)
+SKIP grid_overflow_scrollbars_overridden_by_available_space: overflow scroll (scrollbar gutters)
+SKIP grid_overflow_scrollbars_overridden_by_max_size: overflow scroll (scrollbar gutters)
+SKIP grid_overflow_scrollbars_overridden_by_size: overflow scroll (scrollbar gutters)
+SKIP grid_overflow_scrollbars_take_up_space_both_axis: overflow scroll (scrollbar gutters)
+SKIP grid_overflow_scrollbars_take_up_space_x_axis: property overflow-x
+SKIP grid_overflow_scrollbars_take_up_space_y_axis: property overflow-y
+SKIP grid_overflow_start_edge_absolute_child: property top
+FAIL grid_overlarge_auto_repeat_fixed_plus_large_track_list: [1] got [0, 0, 100, 100] want [0, 0, 0, 100]
+FAIL grid_overlarge_auto_repeat_track_list_over_u16: [1] got [89990, 0, 89991, 100] want [8999, 0, 9000, 100]
+FAIL grid_overlarge_fixed_tracks_plus_auto_fill_repetition_over_limit: [2] got [162, 0, 182, 20] want [0, 0, 20, 20]
+FAIL grid_overlarge_fixed_tracks_plus_auto_fit_repetition_over_limit: [0] got [0, 0, 200, 40] want [0, 0, 200, 20] [2] got [0, 20, 20, 40] want [0, 0, 20, 20]
+SKIP grid_overlarge_huge_repeat_count: length 100%
+SKIP grid_percent_items_nested_inside_stretch_alignment: length 20%
+SKIP grid_percent_items_nested_moderate: length 3%
+SKIP grid_percent_items_nested_with_margin: length 5%
+SKIP grid_percent_items_nested_with_padding_margin: length 3%
+SKIP grid_percent_items_width_and_margin: length 5%
+SKIP grid_percent_items_width_and_margin_2_col: length 5%
+SKIP grid_percent_items_width_and_padding: length 3%
+SKIP grid_relative_all_sides: property left
+SKIP grid_relayout_vertical_text: property writing-mode
+FAIL grid_rerun_column_sizing_multiple_items: [0] got [0, 0, 10, 100] want [0, 0, 260, 100] [2] got [10, 0, 10, 50] want [10, 0, 60, 50] [3] got [10, 0, 10, 100] want [60, 0, 260, 100]
+FAIL grid_rerun_column_sizing_multiple_items_reversed: [0] got [0, 0, 10, 100] want [0, 0, 260, 100] [1] got [10, 0, 10, 100] want [60, 0, 260, 100] [2] got [10, 0, 10, 50] want [10, 0, 60, 50]
+FAIL grid_rerun_row_sizing_item_in_flexible_column: [1] got [0, 0, 0, 100] want [0, 0, 100, 100] [2] got [0, 0, 10, 100] want [100, 0, 110, 100] [3] got [0, 100, 300, 110] want [100, 100, 300, 120]
+FAIL grid_rerun_row_sizing_multiple_items: [1] got [0, 0, 0, 100] want [0, 0, 100, 100] [2] got [0, 0, 10, 100] want [100, 0, 110, 100] [3] got [0, 100, 100, 110] want [100, 100, 150, 120] [4] got [0, 110, 100, 120] want [100, 120, 150, 140]
+SKIP grid_scrollbar_rtl: property overflow-y
+DISPUTED grid_span_13_most_non_flex_with_minmax_indefinite: disputed without an approved override
+DISPUTED grid_span_13_most_non_flex_with_minmax_indefinite_hidden: disputed without an approved override
+FAIL grid_span_2_min_content_fit_content_10px_indefinite: [0] got [0, 0, 80, 40] want [0, 0, 40, 40]
+FAIL grid_span_2_min_content_fit_content_10px_indefinite_hidden: [0] got [0, 0, 80, 40] want [0, 0, 50, 40]
+FAIL grid_span_2_min_content_fit_content_30px_indefinite: [0] got [0, 0, 80, 40] want [0, 0, 50, 40]
+FAIL grid_span_2_min_content_fit_content_30px_indefinite_hidden: [0] got [0, 0, 80, 40] want [0, 0, 70, 40]
+pass 455 fail 16 skip 118 disputed 3 of 592
