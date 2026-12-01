@@ -1,8 +1,9 @@
 | corpus | pass | fail | skip (in scope) | out of scope, by mode | disputed |
 | --- | --- | --- | --- | --- | --- |
+| `engine-utopia` | 19 | 0 | 0 | 0 | 0 |
 | `fuzz` | 3 | 0 | 0 | 0 | 2 |
 | `ladybird-subgrid` | 33 | 0 | 0 | 0 | 2 |
 | `review` | 46 | 0 | 0 | 0 | 0 |
-| `taffy-grid` | 587 | 0 | 0 | 0 | 3 |
-| `wpt-check-layout` | 2792 | 0 | 26 | 623: floats 149, inline formatting 442, line-clamp 9, multi-column 3, tables 20 | 58 |
-| `wpt-subgrid` | 318 | 0 | 8 | 10: inline formatting 10 | 4 |
+| `taffy-grid` | 590 | 0 | 0 | 0 | 0 |
+| `wpt-check-layout` | 3397 | 8 | 3 | 37: block-in-inline+inline-box 2, multicol 3, pseudo-element 8, sticky 4, table 20 | 58 |
+| `wpt-subgrid` | 330 | 0 | 5 | 1: text-indent 1 | 4 |

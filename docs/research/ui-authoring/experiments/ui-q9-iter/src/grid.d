@@ -135,7 +135,9 @@ struct Grid
     bool subCols, subRows;                // grid-template-columns/-rows: subgrid
     bool rtl;                             // Round 1: direction: rtl (line 1 on the right)
     bool justifySafe, alignSafe;          // Round 1: `safe` content alignment (overflow aligns to start)
-    int colGapPct = -1, rowGapPct = -1;   // Round 2: a percentage gap (×100) of the content box; indefinite: 0
+    /// Round 2: a percentage gap (×100) of the content box (indefinite: 0); with `colGap`/`rowGap` set
+    /// too, `calc(P% + L)`: their sum
+    int colGapPct = -1, rowGapPct = -1;
 
     /// Q2:participation: a subgrid joins its nearest `Grid` ancestor.
     alias Host = Grid;
@@ -158,7 +160,7 @@ struct Grid
         const availH = hs.mode == SizeMode.fixed && anyOrthogonal(kids.length, ctx)
             ? max(0, ctx.clampOf(ctx.selfElem, true, hs.value) - ins.t - ins.b) : -1;
         solve(o, instOf(p, ctx.selfElem, ctx.fromHost), w, w < 0 ? Cons.maxContent : Cons.definite, availH, true, ctx);
-        return Measured(c.boundedW ? c.maxW : o.width, o.height, o.baseline);
+        return Measured(c.boundedW ? c.maxW : o.width, o.height, o.baseline, o.last);
     }
 
     static int intrinsic(in Grid p, Intrinsic which, scope const(Child)[] kids, scope ref LayoutCtx ctx)
@@ -332,6 +334,7 @@ private struct GridOut
     int[] colSize, colPos, rowSize, rowPos;
     Placed[] items;
     int width, height, baseline = -1;
+    int last = -1; // Round 2: the last baseline
     int colGap, rowGap;
     int offC, offR;                 // Round 2: implicit tracks before the explicit grid
     int nC, nR, repAtC = -1, repNC, repAtR = -1, repNR; // Round 2: the explicit grid (for abspos lines)
@@ -594,10 +597,15 @@ private const(int)[] hostAxis(scope return const(int)[] host, bool colsAxis) @sa
     if (host.length == 0)
         return null;
     const nc = host[0];
+    // Round 2: data that is not a host's track record (see NOTES, subgrid-baseline-009) is none
+    if (nc < 0 || 2 + 2L * nc >= host.length)
+        return null;
     if (colsAxis)
         return nc ? host[0 .. 2 + 2 * nc] : null;
     const at = 2 + 2 * nc;
     const nr = host[at];
+    if (nr < 0 || at + 2 + 2L * nr > host.length)
+        return null;
     return nr ? host[at .. at + 2 + 2 * nr] : null;
 }
 
@@ -1618,14 +1626,17 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
     const hcS = hc.length && hc[3] < 0 ? null : hc;
     const inset = ctx.insetOf(self);
     // a subgrid's gap in a subgridded axis: its own when set, else the host's
-    o.colGap = hc.length && !p.colGap.isSet ? hc[1] : max(0, ctx.resolveOf(self, p.colGap));
-    o.rowGap = hr.length && !p.rowGap.isSet ? hr[1] : max(0, ctx.resolveOf(self, p.rowGap));
-    // Round 2: a percentage gap resolves against the content box (0 while it is indefinite)
-    long pctGap(int pct, int avail) => avail >= 0 ? cast(long) avail * lu * pct / 10_000 : 0;
-    const colGap64 = hc.length ? cast(long) o.colGap * lu : p.colGapPct >= 0 ? pctGap(p.colGapPct, availW)
+    // (a percentage gap, or `calc(P% + L)`, there: the host's until the host's lines are known)
+    o.colGap = hc.length && (!p.colGap.isSet || p.colGapPct >= 0) ? hc[1] : max(0, ctx.resolveOf(self, p.colGap));
+    o.rowGap = hr.length && (!p.rowGap.isSet || p.rowGapPct >= 0) ? hr[1] : max(0, ctx.resolveOf(self, p.rowGap));
+    // Round 2: a percentage gap resolves against the content box (0 while it is indefinite); with a length
+    // set beside it the gap is `calc(P% + L)`, their sum, clamped at 0 (css-values-4 §10.12)
+    long pctGap(int pct, int avail, in Len fixed) => maxL(0, (avail >= 0 ? cast(long) avail * lu * pct / 10_000 : 0)
+        + (fixed.isSet ? ctx.resolve64Of(self, fixed) : 0));
+    const colGap64 = hc.length ? cast(long) o.colGap * lu : p.colGapPct >= 0 ? pctGap(p.colGapPct, availW, p.colGap)
         : max(0, ctx.resolve64Of(self, p.colGap));
-    const rowGap64 = hr.length ? cast(long) o.rowGap * lu : p.rowGapPct >= 0 ? pctGap(p.rowGapPct, availH >= 0 ? availH : boundH)
-        : max(0, ctx.resolve64Of(self, p.rowGap));
+    const rowGap64 = hr.length ? cast(long) o.rowGap * lu : p.rowGapPct >= 0
+        ? pctGap(p.rowGapPct, availH >= 0 ? availH : boundH, p.rowGap) : max(0, ctx.resolve64Of(self, p.rowGap));
     if (!hc.length && p.colGapPct >= 0)
         o.colGap = cast(int) ((colGap64 + lu / 2) / lu);
     if (!hr.length && p.rowGapPct >= 0)
@@ -1641,13 +1652,15 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
         const s = cols ? (isMax ? css.maxW : css.minW) : (isMax ? css.maxH : css.minH);
         // (a percentage of a definite containing block too)
         const base = s.mode == SizeMode.percent ? ctx.pctBaseOf(self, !cols) : -1;
-        const v = s.mode == SizeMode.fixed ? s.value : base >= 0 ? cast(int) (cast(long) base * s.value / 100) : -1;
+        const v = ctx.limitOf(self, !cols, isMax, base, -1, false); // (an intrinsic keyword: not definite here)
         return v >= 0 ? max(0, v - (cols ? inset.l + inset.r : inset.t + inset.b)) : -1;
     }
+    // (a max size below the min size is the min size: css-sizing-3 §5.2)
+    int maxOf(bool cols) { const mx = limitOf(cols, true), mn = limitOf(cols, false); return mx >= 0 && mn > mx ? mn : mx; }
     const nC = hc.length ? hc[0] : explicitCount(p, true, availW, colGap64, ar.colCount, repAtC, repNC, self, ctx,
-        limitOf(true, true), limitOf(true, false));
+        maxOf(true), limitOf(true, false));
     const nR = hr.length ? hr[0] : explicitCount(p, false, availH, rowGap64, cast(int) ar.rows.length,
-        repAtR, repNR, self, ctx, limitOf(false, true), limitOf(false, false));
+        repAtR, repNR, self, ctx, maxOf(false), limitOf(false, false));
     if (hc.length)
         repAtC = -1;
     if (hr.length)
@@ -1704,15 +1717,18 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
     o.colPos = ctx.alloc!int(cols);
     o.rowSize = ctx.alloc!int(rows);
     o.rowPos = ctx.alloc!int(rows);
-    int ownColGap = p.colGap.isSet ? o.colGap : -1, ownRowGap = p.rowGap.isSet ? o.rowGap : -1;
+    int ownColGap = p.colGap.isSet && p.colGapPct < 0 ? o.colGap : -1;
+    int ownRowGap = p.rowGap.isSet && p.rowGapPct < 0 ? o.rowGap : -1;
     // Round 2: a percentage gap in a subgridded axis resolves against our content box there (the host's
-    // lines less our inset), once the host has sized them
+    // lines less our inset), once the host has sized them (plus a length beside it: `calc(P% + L)`)
     int hostExtent(scope const(int)[] h, int insS, int insE)
         => h[0] ? h[2 + 2 * (h[0] - 1)] + h[3 + 2 * (h[0] - 1)] - insS - insE : 0;
+    int pctOwn(int pct, int extent, in Len fixed)
+        => max(0, cast(int) ((cast(long) max(0, extent) * pct + 5_000) / 10_000) + (fixed.isSet ? ctx.resolveOf(self, fixed) : 0));
     if (hcS.length && p.colGapPct >= 0)
-        ownColGap = cast(int) ((cast(long) max(0, hostExtent(hcS, inset.l, inset.r)) * p.colGapPct + 5_000) / 10_000);
+        ownColGap = pctOwn(p.colGapPct, hostExtent(hcS, inset.l, inset.r), p.colGap);
     if (hrS.length && p.rowGapPct >= 0)
-        ownRowGap = cast(int) ((cast(long) max(0, hostExtent(hrS, inset.t, inset.b)) * p.rowGapPct + 5_000) / 10_000);
+        ownRowGap = pctOwn(p.rowGapPct, hostExtent(hrS, inset.t, inset.b), p.rowGap);
 
     // ── columns ──
     // Round 2: `ov[i]`: item i's column contribution once the rows are known (§12.1 step 3), −1: its own
@@ -2006,7 +2022,8 @@ private void rows_(ref GridOut o, in Inst inst, in Grid p, scope const(int)[] hr
     // the grid's first baseline: the first baseline-aligned item in row 0, else the first item there
     Placed* first;
     // Round 2: an item with an auto margin in the block axis takes no part in baseline alignment
-    bool shares(ref const Placed it) => it.align_ == GA.baseline && !(it.m.autos & (Margin.T | Margin.B));
+    bool shares(ref const Placed it) => (it.align_ == GA.baseline || it.align_ == GA.lastBaseline) // Round 2: last too
+        && !(it.m.autos & (Margin.T | Margin.B));
     foreach (ref it; o.items)
         if (it.r0 == 0 && !it.part && (first is null || (shares(it) && !shares(*first))
             || (shares(it) == shares(*first) && it.c0 < first.c0)))
@@ -2020,7 +2037,35 @@ private void rows_(ref GridOut o, in Inst inst, in Grid p, scope const(int)[] hr
         const w = itemW(f, aw, ctx);
         const h = itemH(f, w, ah, ctx);
         // Round 1: from the same aligned geometry arrange places it at
-        o.baseline = o.rowPos[0] + placeIn(first.align_, ah, h, f.m, true, first.shim) + ctx.baselineOf(first.e, w);
+        o.baseline = o.rowPos[0] + placeIn(first.align_, ah, h, f.m, true, first.shim)
+            + (first.align_ == GA.lastBaseline ? ctx.lastBaselineOf(first.e, w) : ctx.baselineOf(first.e, w));
+    }
+    // Round 2: the last baseline (css-grid-2 §11.8): the last row's baseline-aligned item, else its last item in
+    // grid order, by that item's own (last) baseline
+    if (rows)
+    {
+        int lastRow = -1;
+        foreach (ref it; o.items)
+            if (!it.part && it.r0 + it.rs - 1 > lastRow)
+                lastRow = it.r0 + it.rs - 1;
+        Placed* lst;
+        bool sharesL(ref const Placed it) => (it.align_ == GA.baseline || it.align_ == GA.lastBaseline)
+            && !(it.m.autos & (Margin.T | Margin.B));
+        foreach (ref it; o.items)
+            if (!it.part && it.r0 <= lastRow && lastRow < it.r0 + it.rs && (lst is null || (sharesL(it) && !sharesL(*lst))
+                || (sharesL(it) == sharesL(*lst) && it.c0 >= lst.c0)))
+                lst = &it;
+        if (lst !is null)
+        {
+            const aw = o.colPos[lst.c0 + lst.cs - 1] + o.colSize[lst.c0 + lst.cs - 1] - o.colPos[lst.c0];
+            const ah = o.rowPos[lst.r0 + lst.rs - 1] + o.rowSize[lst.r0 + lst.rs - 1] - o.rowPos[lst.r0];
+            Placed f = *lst;
+            f.m = lst.m.resolved(aw);
+            const w = itemW(f, aw, ctx);
+            const h = itemH(f, w, ah, ctx);
+            o.last = o.rowPos[lst.r0] + placeIn(lst.align_, ah, h, f.m, true, lst.shim)
+                + (lst.align_ == GA.baseline ? ctx.baselineOf(lst.e, w) : ctx.lastBaselineOf(lst.e, w));
+        }
     }
 }
 
@@ -2087,7 +2132,7 @@ private int itemH(ref const Placed it, int w, int ah, scope ref LayoutCtx ctx) @
         h = min(ctx.inlineSizeOf(it.e, false), max(ctx.inlineSizeOf(it.e, true), ah - marS(it.m, true) - marE(it.m, true)));
     else
         return ctx.clampOf(it.e, true, ctx.heightForOf(it.e, w), ah);
-    return ctx.clampOf(it.e, true, h, ah);
+    return ctx.clampOf(it.e, true, h, ah, w); // (`w`: an intrinsic keyword min/max height)
 }
 
 /// Round 2: whether participant `it` subgrids our rows and not our columns.
@@ -2105,11 +2150,11 @@ private const(Grid)* subOf(ref const Placed it, scope ref LayoutCtx ctx) @safe p
     => it.part ? ctx.paramsOf!Grid(it.e) : null;
 
 /// An explicit (fixed) size of `e` in an axis, or −1 (a percentage is
-/// cyclic in intrinsic sizing: `auto`).
-private int fixedIn(Elem e, bool rows, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+/// cyclic in intrinsic sizing: `auto`). Round 2: `w`, its width, resolves an intrinsic keyword min/max height.
+private int fixedIn(Elem e, bool rows, scope ref LayoutCtx ctx, int w = -1) @safe pure nothrow @nogc
 {
     const s = rows ? ctx.heightOf(e) : ctx.widthOf(e);
-    return s.mode == SizeMode.fixed ? ctx.clampOf(e, rows, s.value) : -1; // Round 2: clamped by its min/max
+    return s.mode == SizeMode.fixed ? ctx.clampOf(e, rows, s.value, -1, rows ? w : -1) : -1; // Round 2: clamped by its min/max
 }
 
 /**
@@ -2411,9 +2456,9 @@ private void collectRowsInto(scope Placed[] items, scope const(int)[] colSize, s
         a.span = it.rs;
         a.padS = padS;
         a.padE = padE;
-        a.fixedV = fixedIn(it.e, true, ctx);
         a.scroll = ctx.clipsOf(it.e);
         a.otherW = itemW(it, aw, ctx);
+        a.fixedV = fixedIn(it.e, true, ctx, a.otherW);
         a.placed = direct ? cast(int) idx : -1;
         const ins = ctx.insetOf(it.e);
         a.inset = cast(long) (ins.t + ins.b) * lu;
@@ -2483,6 +2528,10 @@ private void setBox(ref AxisItem a, ref const Placed it, bool rows, scope ref La
     const css = ctx.cssOf(it.e);
     const mn = rows ? css.minH : css.minW;
     a.minSpec = mn.mode == SizeMode.fixed ? ctx.clampOf(it.e, rows, mn.value) : mn.mode == SizeMode.percent ? 0 : -1;
+    // Round 2: `min-width: min-content` …, its intrinsic size (in the rows: auto, its content height unknown here)
+    const kMin = !rows && css.minWKey ? ctx.limitOf(it.e, false, false, -1, -1) : -1;
+    if (kMin >= 0)
+        a.minSpec = ctx.clampOf(it.e, false, kMin);
     const key = rows ? css.hKey : css.wKey;
     // (in either axis: the three engines; `fit-content` too, as Chromium and WebKit size it:
     // `grid-item-min-contribution-fit-content-001`)

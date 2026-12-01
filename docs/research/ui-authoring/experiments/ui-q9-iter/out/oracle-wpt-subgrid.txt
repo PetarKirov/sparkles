@@ -1,23 +1,11 @@
-OUT OF SCOPE (inline formatting) skip css-grid/subgrid/auto-track-sizing-001#1: text directly in a grid
-OUT OF SCOPE (inline formatting) skip css-grid/subgrid/auto-track-sizing-001#2: text directly in a grid
-OUT OF SCOPE (inline formatting) skip css-grid/subgrid/auto-track-sizing-001#3: text directly in a grid
-OUT OF SCOPE (inline formatting) skip css-grid/subgrid/auto-track-sizing-001#4: text directly in a grid
-OUT OF SCOPE (inline formatting) skip css-grid/subgrid/auto-track-sizing-001#5: text directly in a grid
-OUT OF SCOPE (inline formatting) skip css-grid/subgrid/auto-track-sizing-003: text directly in a grid
-SKIP css-grid/subgrid/independent-formatting-context#6: layout property beyond the subset: contain
-SKIP css-grid/subgrid/independent-formatting-context#9: layout property beyond the subset: contain
-OUT OF SCOPE (inline formatting) skip css-grid/subgrid/orthogonal-writing-mode-001#1: layout property beyond the subset: text-indent
+SKIP css-grid/subgrid/auto-track-sizing-001#1: font-family monospace (not Ahem) with text in an anonymous box
+SKIP css-grid/subgrid/auto-track-sizing-001#2: font-family monospace (not Ahem) with text in an anonymous box
+SKIP css-grid/subgrid/auto-track-sizing-001#3: font-family monospace (not Ahem) with text in an anonymous box
+SKIP css-grid/subgrid/auto-track-sizing-001#4: font-family monospace (not Ahem) with text in an anonymous box
+SKIP css-grid/subgrid/auto-track-sizing-001#5: font-family monospace (not Ahem) with text in an anonymous box
+OUT OF SCOPE (text-indent) skip css-grid/subgrid/orthogonal-writing-mode-001#1: layout property beyond the subset: text-indent
 DISPUTED css-grid/subgrid/row-subgrid-intrinsic-size-transfer-001: disputed without an approved override
 DISPUTED css-grid/subgrid/row-subgrid-intrinsic-size-transfer-002: disputed without an approved override
-SKIP css-grid/subgrid/scrollbar-gutter-001#3: layout property beyond the subset: scrollbar-gutter
-SKIP css-grid/subgrid/scrollbar-gutter-001#4: layout property beyond the subset: scrollbar-gutter
-SKIP css-grid/subgrid/scrollbar-gutter-001#5: layout property beyond the subset: scrollbar-gutter
-SKIP css-grid/subgrid/scrollbar-gutter-001#6: layout property beyond the subset: scrollbar-gutter
 DISPUTED css-grid/subgrid/sibling-nested-subgrids-overflow-hidden-contribution: disputed without an approved override
-SKIP css-grid/subgrid/standalone-axis-size-007: length min-content
 DISPUTED css-grid/subgrid/subgrid-baseline-009: disputed without an approved override
-OUT OF SCOPE (inline formatting) skip css-grid/subgrid/subgrid-baseline-013: text directly in a grid
-OUT OF SCOPE (inline formatting) skip css-grid/subgrid/subgrid-baseline-014: text directly in a grid
-OUT OF SCOPE (inline formatting) skip css-grid/subgrid/subgrid-baseline-015: text directly in a grid
-SKIP css-grid/subgrid/subgrid-own-column-gap-does-not-inflate-intrinsic-width: length 70ch
-pass 318 fail 0 skip 8 out-of-scope 10 (inline formatting 10) disputed 4 of 340
+pass 330 fail 0 skip 5 out-of-scope 1 (text-indent 1) disputed 4 of 340

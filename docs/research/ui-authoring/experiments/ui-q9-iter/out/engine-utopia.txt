@@ -1,38 +1,21 @@
-pass utopia_demo_210 chromium
-pass utopia_demo_210 firefox
-pass utopia_demo_230 chromium
-pass utopia_demo_230 firefox
-pass utopia_demo_270 chromium
-pass utopia_demo_270 firefox
-pass utopia_demo_310 chromium
-pass utopia_demo_310 firefox
-pass utopia_demo_350 chromium
-pass utopia_demo_350 firefox
-pass utopia_demo_360 chromium
-pass utopia_demo_360 firefox
-pass utopia_demo_390 chromium
-pass utopia_demo_390 firefox
-pass utopia_demo_430 chromium
-pass utopia_demo_430 firefox
-pass utopia_demo_470 chromium
-pass utopia_demo_470 firefox
-pass utopia_demo_500 chromium
-pass utopia_demo_500 firefox
-pass utopia_demo_510 chromium
-pass utopia_demo_510 firefox
-pass utopia_demo_550 chromium
-pass utopia_demo_550 firefox
-pass utopia_demo_590 chromium
-pass utopia_demo_590 firefox
-pass utopia_demo_630 chromium
-pass utopia_demo_630 firefox
-pass utopia_demo_670 chromium
-pass utopia_demo_670 firefox
-pass utopia_demo_686 chromium
-pass utopia_demo_686 firefox
-pass utopia_demo_710 chromium
-pass utopia_demo_710 firefox
-pass utopia_demo_750 chromium
-pass utopia_demo_750 firefox
-pass utopia_demo_767 chromium
-pass utopia_demo_767 firefox
+pass utopia_demo_210
+pass utopia_demo_230
+pass utopia_demo_270
+pass utopia_demo_310
+pass utopia_demo_350
+pass utopia_demo_360
+pass utopia_demo_390
+pass utopia_demo_430
+pass utopia_demo_470
+pass utopia_demo_500
+pass utopia_demo_510
+pass utopia_demo_550
+pass utopia_demo_590
+pass utopia_demo_630
+pass utopia_demo_670
+pass utopia_demo_686
+pass utopia_demo_710
+pass utopia_demo_750
+pass utopia_demo_767
+bias horizontal: ours -0.0250 px over 2414 edges; voters chromium -0.0000 firefox +0.0118 webkit -0.0000
+bias vertical: ours +0.0285 px over 3543 edges; voters chromium -0.2848 firefox +0.1764 webkit +0.0201
