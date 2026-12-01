@@ -25,6 +25,7 @@ import std.algorithm.searching : canFind, countUntil, endsWith, startsWith;
 import std.conv : text;
 import std.path : baseName, buildPath, relativePath;
 
+import graph_driver : RunOptions;
 import sparkles.test_runner.attributes : serial;
 
 /// One example to build and, unless `buildOnly`, run.
@@ -571,18 +572,9 @@ ExampleOutcome[] runExamplesOnGraph(string root, string cache, const ExampleJob[
     o.into = buildPath(cache, "runs", text("ci-examples-", Clock.currTime.toUnixTime, "-", thisProcessID, "-",
         atomicOp!"+="(made, 1)));
     o.cache = cache;
-    o.singleFiles = plan.files;
     o.failFast = failFast;
     o.jobs = capacity;
-    foreach (name, handler; plan.handlers)
-        o.handlers[name] = handler;
-    // M9, CIC31: an example's run is keyed on its program and the
-    // arguments, variables and machine its action names, so an unchanged
-    // one reuses its verdict. What the program reads as it runs (the
-    // worktree, the tools on `PATH`, the network, the clock) is not
-    // declared: an example that reads any of it is `run-always`. The
-    // report is a test, never looked up.
-    o.keyedHandlers = ["example:run"];
+    addExamples(o, plan);
     o.adjustPlan = (ref Planned p) { plan.contribute(p); };
     auto g = runGraph(root, null, o);
     if (log !is null)
@@ -595,6 +587,27 @@ ExampleOutcome[] runExamplesOnGraph(string root, string cache, const ExampleJob[
     // An example the build graph cannot plan fails, saying why (E7): no
     // example builds or runs through dub.
     return plan.outcomes(g);
+}
+
+/**
+Adds `plan`'s examples to the run `o` asks for, beside whatever else it
+plans (M9; `ci pipeline`'s one graph, M12): their single-file packages, the
+handlers of their runs and reports, and the runs' keys. The caller's
+`adjustPlan` adds their actions with `plan.contribute`, and reads what
+became of them with `plan.outcomes`.
+*/
+void addExamples(ref RunOptions o, ExamplePlan plan)
+{
+    o.singleFiles ~= plan.files;
+    foreach (name, handler; plan.handlers)
+        o.handlers[name] = handler;
+    // M9, CIC31: an example's run is keyed on its program and the
+    // arguments, variables and machine its action names, so an unchanged
+    // one reuses its verdict. What the program reads as it runs (the
+    // worktree, the tools on `PATH`, the network, the clock) is not
+    // declared: an example that reads any of it is `run-always`. The
+    // report is a test, never looked up.
+    o.keyedHandlers ~= "example:run";
 }
 
 import std.array : join, split;

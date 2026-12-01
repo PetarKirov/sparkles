@@ -28,6 +28,7 @@ import slow_tests :
     exactNamesPattern, matrixJson, SlowTestJob, slowTestsInListing, slowTestsInSource;
 import sparkles.base.logger : error, info, LogDelta, trace, warning;
 import sparkles.base.styled_template : styledText;
+import sparkles.base.expected : andThen;
 import sparkles.core_cli.args : failRun, ranOk, RunExpected;
 import sparkles.core_cli.process_utils :
     ChildStdin, executeMonitoredLines, MonitoredLineRange, MonitoredResult, ResourceUsage;
@@ -1125,52 +1126,78 @@ private RunExpected!void runSlowTestsMode(in string[] packageNames, in string[] 
 {
     const repoRoot = detectRepoRoot();
     if (repoRoot is null)
-    return failRun("Could not detect repository root");
+        return failRun("Could not detect repository root");
+    return slowTestSelection(repoRoot, packageNames, testNames).andThen!((SlowSelection s) {
+        if (!s.any)
+            return failRun("No @slow test found in the selected packages");
+        // M8: each package's slow tests are one leg of its test binary on the
+        // build graph, selecting exactly the chosen names.
+        import graph_driver : runGraph, RunOptions;
+        import sparkles.build_graph.actions : TestLeg;
+        import std.datetime.systime : Clock;
+        import std.process : thisProcessID;
+
+        info(i"the slow tests of $(s.packages.length) package(s): $(s.packages.join(", "))");
+        const cache = sparklesCache();
+        const threads = nominalTestThreads();
+        auto g = runGraph(repoRoot, null, RunOptions(into: buildPath(cache, "runs",
+            text("ci-test-slow-", Clock.currTime.toUnixTime, "-", thisProcessID)), cache: cache, runnerCore: true,
+            packages: s.packages, legs: [TestLeg(threads, false, "slow")], testArguments: s.arguments,
+            narrowed: s.narrowed, failFast: failFast, echo: true, buildOnly: buildOnly));
+        if (g.error.length)
+            return failRun(g.error);
+        return g.exitCode != 0 ? failRun(buildOnly ? "the slow tests' builds failed" : "the slow tests failed")
+            : ranOk();
+    });
+}
+
+/// The `@slow` tests of some packages, chosen to run (M8, M12).
+struct SlowSelection
+{
+    bool any;          /// whether the packages scanned have a `@slow` test at all
+    string[] packages; /// the packages with a chosen one, by short name
+    /// The runner options of each such package's leg, by its name
+    /// (`sparkles:<name>`): `--only-slow` and exactly the chosen names.
+    string[][string] arguments;
+    string[] narrowed; /// the packages whose chosen tests are some of their slow ones (CIC23)
+}
+
+/**
+The `@slow` tests of `packageNames` (every package's when empty) to run:
+all of them, or, with `testNames`, those named. Fails, saying each problem,
+when a slow test lacks a name or shares one, or when a name in `testNames`
+is no slow test's.
+*/
+RunExpected!SlowSelection slowTestSelection(string repoRoot, in string[] packageNames, in string[] testNames)
+{
+    import sparkles.base.expected : ok;
+    import sparkles.core_cli.args : RunError;
 
     string[] problems;
     auto all = collectSlowTests(repoRoot, packageNames, problems);
     foreach (problem; problems)
         error(i"$(problem)");
     if (problems.length)
-        return failRun(text(problems.length, " problem(s) collecting the slow tests"));
+        return failRun!SlowSelection(text(problems.length, " problem(s) collecting the slow tests"));
     foreach (name; testNames)
         if (!all.canFind!(job => job.test == name))
-        return failRun(text(i"--tests: no @slow test is named $(name)"));
-    if (all.length == 0)
-    return failRun("No @slow test found in the selected packages");
-
-    // M8: each package's slow tests are one leg of its test binary on the
-    // build graph, selecting exactly the chosen names.
-    import graph_driver : runGraph, RunOptions;
-    import sparkles.build_graph.actions : TestLeg;
-    import std.datetime.systime : Clock;
-    import std.process : thisProcessID;
-
-    string[] packages, narrowed;
-    string[][string] arguments;
+            return failRun!SlowSelection(text(i"--tests: no @slow test is named $(name)"));
+    SlowSelection s;
+    s.any = all.length > 0;
     foreach (job; all)
     {
-        if (packages.canFind(job.packageName))
+        if (s.packages.canFind(job.packageName))
             continue;
         auto marked = all.filter!(j => j.packageName == job.packageName).map!(j => j.test).array;
         const selected = testNames.length ? marked.filter!(name => testNames.canFind(name)).array : marked;
         if (!selected.length)
             continue;
-        packages ~= job.packageName;
-        arguments["sparkles:" ~ job.packageName] = ["--only-slow", "-i", exactNamesPattern(selected)];
+        s.packages ~= job.packageName;
+        s.arguments["sparkles:" ~ job.packageName] = ["--only-slow", "-i", exactNamesPattern(selected)];
         if (selected.length < marked.length)
-            narrowed ~= "sparkles:" ~ job.packageName; // CIC23: `--tests` chose some
+            s.narrowed ~= "sparkles:" ~ job.packageName; // CIC23: `--tests` chose some
     }
-    info(i"the slow tests of $(packages.length) package(s): $(packages.join(", "))");
-    const cache = sparklesCache();
-    const threads = nominalTestThreads();
-    auto g = runGraph(repoRoot, null, RunOptions(into: buildPath(cache, "runs",
-        text("ci-test-slow-", Clock.currTime.toUnixTime, "-", thisProcessID)), cache: cache, runnerCore: true,
-        packages: packages, legs: [TestLeg(threads, false, "slow")], testArguments: arguments, narrowed: narrowed,
-        failFast: failFast, echo: true, buildOnly: buildOnly));
-    if (g.error.length)
-        return failRun(g.error);
-    return g.exitCode != 0 ? failRun(buildOnly ? "the slow tests' builds failed" : "the slow tests failed") : ranOk();
+    return ok!RunError(s);
 }
 
 /**
