@@ -1132,13 +1132,13 @@ importPaths "include"
     assert(lib.settings.options & BuildOption.unittests);
     assert(!(r.target("r:leaf").settings.options & BuildOption.unittests));
 
-    // A configuration's target type replaces the top level's even when it
-    // states none, so `app`'s `unittest` is no executable: as dub does, the
-    // generated configuration copies it. No main file is stated, so none is left out.
+    // A configuration that states no target type takes the top level's (dub
+    // issue 711), so `app`'s `unittest` is an executable, which dub builds
+    // as it is, generating nothing.
     const app = resolved(ResolveRequest(directory: "/r", subPackage: ":app", buildType: "unittest",
         platform: linuxLdc, testRoot: true));
-    assert(app.configuration == "r-app-test-unittest" && app.testRoot.generated);
-    assert(app.testRoot.testedSources == ["source/app.d", "source/other.d"]);
+    assert(app.configuration == "unittest" && !app.testRoot.generated);
+    assert(app.target("r:app").settings.targetType == TargetType.executable);
     assert(app.target("r:app").settings.dflags.canFind("-checkaction=context"));
 }
 
@@ -1306,6 +1306,49 @@ lflags "-ldep"
     // the build type off it.
     assert(dyn.options & BuildOption.pic);
     assert(!(dyn.options & BuildOption.debugMode) && top.options & BuildOption.debugMode);
+}
+
+/// A configuration that names no target type takes the package's, as dub's
+/// `parsePackageRecipe` gives it (dub issue 711): an executable's
+/// configuration builds the program, with its main file, and not a library of
+/// everything else.
+@("build_primitives.resolve.configure.resolve.configurationTakesThePackagesTargetType")
+@safe unittest
+{
+    string[string] files = [
+        "/e/dub.sdl": `name "e"
+targetType "executable"
+mainSourceFile "src/app.d"
+sourcePaths "src"
+importPaths "src"
+configuration "one" {
+    sourceFiles "extra/one.d"
+}
+configuration "lib" {
+    targetType "library"
+}
+`,
+        "/e/src/app.d": "",
+        "/e/src/viewer.d": "",
+        "/e/extra/one.d": "",
+        "/l/dub.sdl": "name \"l\"\nconfiguration \"plain\" {\n}\n",
+        "/l/source/l.d": "",
+    ];
+    auto tree = memoryTree(files);
+    auto r = resolve(ResolveRequest(directory: "/e", configuration: "one", platform: linuxLdc), tree);
+    assert(r.hasValue, r.hasError ? r.error.message : null);
+    const e = r.value.targets[0].settings;
+    assert(e.targetType == TargetType.executable, text(e.targetType));
+    assert(e.sourceFiles.canFind("/e/src/app.d") && e.sourceFiles.canFind("/e/extra/one.d"), text(e.sourceFiles));
+
+    r = resolve(ResolveRequest(directory: "/e", configuration: "lib", platform: linuxLdc), tree);
+    assert(r.hasValue, r.hasError ? r.error.message : null);
+    assert(r.value.targets[0].settings.targetType == TargetType.staticLibrary);
+
+    // Neither naming one: a library.
+    r = resolve(ResolveRequest(directory: "/l", platform: linuxLdc), tree);
+    assert(r.hasValue, r.hasError ? r.error.message : null);
+    assert(r.value.targets[0].settings.targetType == TargetType.staticLibrary);
 }
 
 @("build_primitives.resolve.configure.resolve.registryAndToolchain")
