@@ -63,7 +63,8 @@ alias ChildFn = Node delegate() @safe pure nothrow @nogc;
 enum Slot : ubyte
 {
     none, body, heading, dim, code, accent, controlOn, sunken, knob, border,
-    surface, event, grid, caret, track, thumb
+    surface, event, grid, caret, track, thumb,
+    spaceMargin, spacePadding, // Round 2: the utopia demo's "show space" tints
 }
 
 enum Density : ubyte { comfortable, compact }
@@ -77,6 +78,10 @@ struct Env
     ubyte controlRows = 1;
     /// Round 2: `direction: rtl`, inherited (a grid's line 1 on the right, flex rows reversed).
     bool rtl;
+    /// Round 2: a vertical writing mode (`vertical-lr`/`-rl`), inherited: the inline axis is vertical.
+    bool vertical;
+    /// Round 2: `vertical-rl`: blocks advance right to left.
+    bool vrl;
 
     EnvOverride withDensity(Density d) const @safe pure nothrow @nogc
         => EnvOverride(active: true, env: Env(density: d, disabled: disabled, controlRows: controlRows));
@@ -230,13 +235,17 @@ struct CssBox
     Pad border;     // how much of the padding is border, per side (the padding box: an abspos containing block)
     SizeKey wKey, hKey; // `width: min-content` …
     Pad gutter;     // the part of `pad` (and `border`) that is a scrollbar gutter: no floor of the size
+    bool staticPos; // `position: static`: no containing block for absolutely positioned descendants
+    ubyte jSelf, aSelf; // `justify-self`/`align-self` (0 normal, 1 start, 2 end, 3 center, 4 stretch) where the core places it
+    Rect hoistCb;   // (layout) a hoisted abspos box's containing block, absolute, set by an ancestor grid
+    bool hoistSet;
     Pad padPct;     // percentage paddings (of the containing block's width), on the sides in `padPctMask`
     ubyte padPctMask;
     Pad padBase;    // the padding without them (border, gutters)
     bool absolute;  // `position: absolute`: out of flow, placed by its parent's layout in a containing block
     bool borderBox; // CSS sizing: a used size is never below the padding and border
     bool any() const @safe pure nothrow @nogc
-        => borderBox || border != Pad.init || gutter != Pad.init || padPctMask || wKey || hKey || margin.any || minW.mode != SizeMode.fit || maxW.mode != SizeMode.fit || minH.mode != SizeMode.fit
+        => borderBox || staticPos || jSelf || aSelf || border != Pad.init || gutter != Pad.init || padPctMask || wKey || hKey || margin.any || minW.mode != SizeMode.fit || maxW.mode != SizeMode.fit || minH.mode != SizeMode.fit
             || maxH.mode != SizeMode.fit || aspect.active || inset.set || absolute;
 }
 
@@ -250,6 +259,7 @@ struct Lay
     Align alignX, alignY;
     // Q2:len: lengths the layout evaluates (override `gap`/`pad` when set)
     Len gapL, padX, padY;
+    Len padTop, padBottom, padLeft, padRight; // Round 2: override `padY`/`padX` on one side
     /// Q2:container: a query container: `Basis.container` lengths inside resolve
     /// against its border-box width, and its own width does not depend on its
     /// content (CSS `container-type: inline-size`).
@@ -266,6 +276,8 @@ struct Lay
     Pad gutter; // Round 2: scrollbar gutters inside `pad` (a box smaller than them squeezes them)
     Pad padPct; // Round 2: percentage paddings (`padPctMask` sides; `pad` holds the rest there)
     ubyte padPctMask;
+    bool staticPos;     // Round 2: `position: static`
+    ubyte jSelf, aSelf; // Round 2: self-alignment where the core places the box (an abspos box)
 }
 
 /// Clip and scroll per axis; the offset comes from the element store.
@@ -508,7 +520,8 @@ struct LayoutCtx
     int basisW() scope @safe pure nothrow @nogc => ui.basisWidth(self);
     /// Whether this box's height is definite (not `fit`): CSS definiteness.
     bool heightDefinite() scope @safe pure nothrow @nogc
-        => ui.nodes[self].hMode != SizeMode.fit || ui.nodes[self].definiteH; // Round 2: or its parent made it so
+        => vm ? ui.nodes[self].wMode != SizeMode.fit // Round 2: logical (vm: the block size is the width)
+            : ui.nodes[self].hMode != SizeMode.fit || ui.nodes[self].definiteH; // Round 2: or its parent made it so
     /// The rounding rule of this backend's integer geometry.
     Rounding rounding() scope @safe pure nothrow @nogc => ui.rounding;
 
@@ -525,9 +538,17 @@ struct LayoutCtx
     Elem kidOf(Elem e, size_t j) scope @safe pure nothrow @nogc => Elem(ui.kids[ui.nodes[e.n].kidStart + j]);
     bool floatingOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].floating;
     LayoutData dataOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].data;
-    int minContentOf(Elem e) scope @safe pure nothrow @nogc => ui.intrinsicW(e.n, true);
-    int maxContentOf(Elem e) scope @safe pure nothrow @nogc => ui.intrinsicW(e.n, false);
-    int heightForOf(Elem e, int w) scope @safe pure nothrow @nogc => ui.heightFor(e.n, w);
+    // Round 2: in a vertical writing mode (`vm`) a layout runs logically: "width" is the inline size
+    // (physical height), "height" the block size (physical width); the core transposes its rectangles.
+    private bool vm() const scope @safe pure nothrow @nogc => self != none && ui.nodes[self].env.vertical;
+    int minContentOf(Elem e) scope @safe pure nothrow @nogc => !vm ? ui.intrinsicW(e.n, true) : logicalInline(e, true);
+    int maxContentOf(Elem e) scope @safe pure nothrow @nogc => !vm ? ui.intrinsicW(e.n, false) : logicalInline(e, false);
+    int heightForOf(Elem e, int w) scope @safe pure nothrow @nogc
+        => !vm ? ui.heightFor(e.n, w) : ui.nodes[e.n].env.vertical ? ui.blockSizeAt(e.n, w)
+            : ui.intrinsicW(e.n, false); // (an orthogonal horizontal child: its width, max-content in an indefinite room)
+    private int logicalInline(Elem e, bool min) scope @safe pure nothrow @nogc
+        => ui.nodes[e.n].env.vertical ? (ui.nodes[e.n].hMode == SizeMode.fixed ? ui.clampSize(e.n, true, ui.nodes[e.n].hValue)
+            : ui.clampSize(e.n, true, ui.inlineSize(e.n, min))) : ui.heightFor(e.n, ui.intrinsicW(e.n, min));
     int baselineOf(Elem e, int w) scope @safe pure nothrow @nogc => ui.baselineFor(e.n, w);
     /// Round 2: `e`'s last baseline at width `w`, from its top (none: its bottom edge).
     int lastBaselineOf(Elem e, int w) scope @safe pure nothrow @nogc => ui.lastBaselineFor(e.n, w);
@@ -540,6 +561,8 @@ struct LayoutCtx
     Pad insetOf(Elem e) scope @safe pure nothrow @nogc
     {
         const r = ui.nodes[e.n];
+        if (vm) // Round 2: logical (inline start = top, block start = left)
+            return Pad(sat16(r.pad.t + r.border), sat16(r.pad.l + r.border), sat16(r.pad.b + r.border), sat16(r.pad.r + r.border));
         return Pad(sat16(r.pad.l + r.border), sat16(r.pad.t + r.border), sat16(r.pad.r + r.border), sat16(r.pad.b + r.border));
     }
     /// Round 1: a length in `e`'s params resolved against `e`'s basis (a
@@ -547,37 +570,70 @@ struct LayoutCtx
     int resolveOf(Elem e, in Len l) scope @safe pure nothrow @nogc => ui.resolveLen(e.n, l);
     int resolve64Of(Elem e, in Len l) scope @safe pure nothrow @nogc => ui.resolveLen64(e.n, l);
     /// Round 1: `e`'s width and height sizing (a percent resolves against its grid area).
-    Sizing widthOf(Elem e) scope @safe pure nothrow @nogc => Sizing(ui.nodes[e.n].wMode, ui.nodes[e.n].wValue);
-    Sizing heightOf(Elem e) scope @safe pure nothrow @nogc => Sizing(ui.nodes[e.n].hMode, ui.nodes[e.n].hValue);
+    Sizing widthOf(Elem e) scope @safe pure nothrow @nogc => vm ? Sizing(ui.nodes[e.n].hMode, ui.nodes[e.n].hValue)
+        : Sizing(ui.nodes[e.n].wMode, ui.nodes[e.n].wValue);
+    Sizing heightOf(Elem e) scope @safe pure nothrow @nogc => vm ? Sizing(ui.nodes[e.n].wMode, ui.nodes[e.n].wValue)
+        : Sizing(ui.nodes[e.n].hMode, ui.nodes[e.n].hValue);
     /// Round 1: whether `e` clips (a scroll container: its automatic minimum is 0, CSS Grid §6.6).
     bool clipsOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].clipX || ui.nodes[e.n].clipY;
 
     // ── Round 2: CSS box properties ─────────────────────────────────────────
 
     /// `e`'s margins, min/max sizes, aspect ratio, insets (defaults when none).
-    CssBox cssOf(Elem e) scope @safe pure nothrow @nogc => ui.cssOf(e.n);
-    CssBox selfCss() scope @safe pure nothrow @nogc => ui.cssOf(self);
+    CssBox cssOf(Elem e) scope @safe pure nothrow @nogc => vm ? transposed(ui.cssOf(e.n)) : ui.cssOf(e.n);
+    CssBox selfCss() scope @safe pure nothrow @nogc => vm ? transposed(ui.cssOf(self)) : ui.cssOf(self);
     /// Round 2: single properties, without copying the record (the hot paths ask these).
     bool hasCss(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css != none;
-    SizeKey wKeyOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css == none ? SizeKey.none : ui.cssTab[ui.nodes[e.n].css].wKey;
-    SizeKey hKeyOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css == none ? SizeKey.none : ui.cssTab[ui.nodes[e.n].css].hKey;
-    Ratio aspectOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css == none ? Ratio.init : ui.cssTab[ui.nodes[e.n].css].aspect;
-    Margin marginOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css == none ? Margin.init : ui.cssTab[ui.nodes[e.n].css].margin;
+    SizeKey wKeyOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css == none ? SizeKey.none
+        : vm ? ui.cssTab[ui.nodes[e.n].css].hKey : ui.cssTab[ui.nodes[e.n].css].wKey;
+    SizeKey hKeyOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css == none ? SizeKey.none
+        : vm ? ui.cssTab[ui.nodes[e.n].css].wKey : ui.cssTab[ui.nodes[e.n].css].hKey;
+    Ratio aspectOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css == none ? Ratio.init
+        : vm ? Ratio(ui.cssTab[ui.nodes[e.n].css].aspect.h, ui.cssTab[ui.nodes[e.n].css].aspect.w) : ui.cssTab[ui.nodes[e.n].css].aspect;
+    Margin marginOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css == none ? Margin.init
+        : vm ? transposed(ui.cssTab[ui.nodes[e.n].css].margin) : ui.cssTab[ui.nodes[e.n].css].margin;
     /// `v` clamped by `e`'s min-/max-width (`height`: -height), percentages of `cb` (−1: indefinite).
     int clampOf(Elem e, bool height, int v, int cb = -1) scope @safe pure nothrow @nogc
-        => ui.clampSize(e.n, height, v, cb);
+        => ui.clampSize(e.n, height != vm, v, cb);
     /// `e`'s content min-/max-content width, whatever its own width (a flex item's content size suggestion).
     int contentWOf(Elem e, bool min) scope @safe pure nothrow @nogc => ui.contentWidth(e.n, min);
     /// Round 2: absolutely positioned child `i`'s border box in containing block `cb` (content-box
     /// coordinates), with self-alignments (`GA` order: 0 normal, 1 start, 2 end, 3 center, 4 stretch).
     Rect absoluteIn(size_t i, Rect cb, ubyte ja, ubyte aa, bool jSafe = false, bool aSafe = false, bool rtl = false)
-        scope @safe pure nothrow @nogc => ui.absoluteRect(kidNodes[i], cb, ja, aa, jSafe, aSafe, rtl);
+        scope @safe pure nothrow @nogc
+    {
+        if (!vm)
+            return ui.absoluteRect(kidNodes[i], cb, ja, aa, jSafe, aSafe, rtl);
+        const r = ui.absoluteRect(kidNodes[i], Rect(cb.y, cb.x, cb.h, cb.w), aa, ja, aSafe, jSafe, false);
+        return Rect(r.y, r.x, r.h, r.w); // (vm: logical in, logical out)
+    }
     /// Round 2: the inherited direction of this box (`Env.rtl`) and of `e`.
     bool rtl() scope @safe pure nothrow @nogc => ui.nodes[self].env.rtl;
     bool rtlOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].env.rtl;
     /// Round 2: `e`'s percentage padding resolves against containing-block width `cbW` (set it before
     /// querying or arranging `e`; −1: indefinite).
     void cbOf(Elem e, int cbW) scope @safe pure nothrow @nogc => ui.setCb(e.n, cbW);
+    /// Round 2: whether `e`'s width may follow its height (an aspect ratio under a percentage height chain).
+    bool heightDepOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].heightDep;
+    /// Round 2: `e`'s min-/max-content width when its border-box height is `h`.
+    int intrinsicAtHeight(Elem e, bool min, int h) scope @safe pure nothrow @nogc
+    {
+        const r = ui.nodes[e.n];
+        return ui.intrinsicWAtHeight(e.n, min, h - r.pad.t - r.pad.b - 2 * r.border);
+    }
+    /// Round 2: `e` is an orthogonal flow here (its writing mode's inline axis is not ours).
+    bool orthogonalOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].env.vertical != ui.nodes[self].env.vertical;
+    /// Round 2: a vertical `e`'s block size (width) given inline room `inl` (height; int.max: none).
+    int blockSizeOf(Elem e, int inl) scope @safe pure nothrow @nogc
+        => vm ? ui.heightFor(e.n, inl) : ui.blockSizeAt(e.n, inl); // (vm: e is horizontal, ours vertical)
+    /// Round 2: a vertical `e`'s min-/max-content inline size (height).
+    int inlineSizeOf(Elem e, bool min) scope @safe pure nothrow @nogc
+        => vm ? ui.intrinsicW(e.n, min) : ui.clampSize(e.n, true, ui.inlineSize(e.n, min));
+    /// Round 2: whether `e` is `position: static` (no containing block for abspos descendants).
+    bool staticOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css != none && ui.cssTab[ui.nodes[e.n].css].staticPos;
+    /// Round 2: hand abspos descendant `d`, hoisted through static boxes, its containing block `rel`
+    /// (this grid's content-box coordinates).
+    void hoist(Elem d, Rect rel) scope @safe pure nothrow @nogc => ui.setHoistCb(self, d.n, rel);
     /// Whether `e` is out of flow (absolutely positioned: its parent's layout places it).
     bool absoluteOf(Elem e) scope @safe pure nothrow @nogc => ui.cssOf(e.n).absolute;
 
@@ -1178,6 +1234,8 @@ struct NodeRec
     // Round 2
     uint css = none;     // index into `cssTab` (margins, min/max sizes, aspect ratio, insets)
     int cbW = -1;        // the containing-block width its percentage padding resolved against (`setCb`)
+    int knownH = -1;     // a content-box height known while its intrinsic width is asked (`pushKnownH`)
+    bool heightDep;      // it or a descendant has an aspect ratio and a percentage height (its width may follow a height)
     bool definiteH;      // its parent's layout made its height definite (`Child.definiteH`)
 }
 
@@ -1185,7 +1243,8 @@ struct NodeRec
 struct LenRec
 {
     Len w, gap, padX, padY, size;
-    ulong textHash; // a text's content hash: the shaping cache's key
+    ulong textHash;
+    Len h, padT, padB, padL, padR; // Round 2: a fluid height; a side's padding of its own // a text's content hash: the shaping cache's key
 }
 
 
@@ -1617,6 +1676,9 @@ struct Ui
     const(Theme)* theme;
     /// Rounding of fractional track sizes to whole units.
     Rounding rounding = Rounding.edges;
+    /// Round 2: layout units per unit (1: whole units; 64: 1/64 px, as a browser's LayoutUnit).
+    /// Lengths given to the core are then in layout units; `rectOf` rounds edges back.
+    int layoutScale = 1;
     /// Whether intrinsic queries are cached (off: to measure what the cache saves).
     bool intrinsicCache = true;
     // Round 1: same-build ablation switches (the bench attributes the Q2-on-Q9 cost with them)
@@ -1649,7 +1711,8 @@ struct Ui
     private RawBuffer!QEntry qmap;
     private size_t qused;
     private RawBuffer!ulong subPub; // XOR of the publication hashes in each subtree
-    private static struct BasisUndo { uint node; int w; bool cb; } // Round 2: `cb`: a containing-block width (percentage padding)
+    private static struct BasisUndo { uint node; int w; ubyte kind; } // Round 2: kind 1: a containing-block width (percentage padding); 2: a known height
+    private uint knownDepth; // Round 2: known heights pushed (intrinsic answers then depend on them: uncached)
     private RawBuffer!BasisUndo basisUndo;
     private static struct PubUndo { uint node; uint pub; }
     private RawBuffer!PubUndo pubUndo;
@@ -1753,7 +1816,22 @@ struct Ui
     const(char)[] textOf(Node n) const return @safe pure nothrow @nogc => texts[nodes[n.index].text];
     /// A text op's text (this frame's store, or a painter's literal).
     const(char)[] opText(return const DrawOp op) const return @safe pure nothrow @nogc => op.text.isSet ? texts[op.text] : op.lit;
+    /// A node's rectangle in whole units. Round 2: with `layoutScale` > 1 layout runs in finer units
+    /// (1/64 px: positions keep their fractions through nested layout) and this rounds each *edge*
+    /// (never a width) to the nearest unit, half up: what components and painters see stays integer.
     Rect rectOf(Node n) const @safe pure nothrow @nogc
+    {
+        const r = nodes[n.index];
+        if (layoutScale <= 1)
+            return Rect(r.x, r.y, r.w, r.h);
+        int e(int v) => cast(int) ((cast(long) v + layoutScale / 2 + (cast(long) layoutScale << 32)) / layoutScale
+            - (1L << 32));
+        const x0 = e(r.x), y0 = e(r.y);
+        return Rect(x0, y0, e(r.x + r.w) - x0, e(r.y + r.h) - y0);
+    }
+
+    /// Round 2: a node's rectangle in layout units (finer than `rectOf`'s when `layoutScale` > 1).
+    Rect layoutRectOf(Node n) const @safe pure nothrow @nogc
         => Rect(nodes[n.index].x, nodes[n.index].y, nodes[n.index].w, nodes[n.index].h);
 
     // ── building ───────────────────────────────────────────────────────────
@@ -1855,6 +1933,25 @@ struct Ui
             rec.pad.l = rec.pad.r = sat16(roundLu(at(L.padX)));
         if (L.padY.isSet)
             rec.pad.t = rec.pad.b = sat16(roundLu(at(L.padY)));
+        // Round 2: a side of its own; a border width (`Len.a == 1`) snaps down to whole units as
+        // browsers draw borders (one unit at least, when not zero)
+        int side(in Len l)
+        {
+            int v = roundLu(at(l));
+            if (l.a == 1 && layoutScale > 1 && v > 0)
+                v = v < layoutScale ? layoutScale : v - v % layoutScale;
+            return v;
+        }
+        if (L.padT.isSet)
+            rec.pad.t = sat16(side(L.padT));
+        if (L.padB.isSet)
+            rec.pad.b = sat16(side(L.padB));
+        if (L.padL.isSet)
+            rec.pad.l = sat16(side(L.padL));
+        if (L.padR.isSet)
+            rec.pad.r = sat16(side(L.padR));
+        if (L.h.isSet)
+            rec.hValue = roundLu(at(L.h));
         if (rec.kind == Kind.text && surface.backend == Backend.gui)
         {
             const q = theme !is null ? theme.fontQuantum : lu / 4;
@@ -1865,7 +1962,9 @@ struct Ui
     }
 
     private bool lensDependOnContainer(in LenRec l) const @safe pure nothrow @nogc
-        => l.w.dependsOnContainer || l.gap.dependsOnContainer || l.padX.dependsOnContainer
+        => l.h.dependsOnContainer || l.padT.dependsOnContainer || l.padB.dependsOnContainer
+            || l.padL.dependsOnContainer || l.padR.dependsOnContainer
+            || l.w.dependsOnContainer || l.gap.dependsOnContainer || l.padX.dependsOnContainer
             || l.padY.dependsOnContainer || (l.size.dependsOnContainer && surface.backend == Backend.gui);
 
     package uint addLens(LenRec l) @safe pure nothrow @nogc
@@ -2046,8 +2145,13 @@ struct Ui
         {
             const u = basisUndo[basisUndo.length - 1];
             basisUndo.length = basisUndo.length - 1;
-            if (u.cb)
+            if (u.kind == 1)
                 applyCb(u.node, u.w);
+            else if (u.kind == 2)
+            {
+                nodes[u.node].knownH = u.w;
+                knownDepth--;
+            }
             else
                 rebase(u.node, u.w);
         }
@@ -2322,7 +2426,7 @@ struct Ui
         else
             count(stats.maxQ);
         const r = nodes[n];
-        const cache = intrinsicCache && !r.groupBelow && r.wMode != SizeMode.group;
+        const cache = intrinsicCache && !r.groupBelow && r.wMode != SizeMode.group && knownDepth == 0;
         const key = cache ? ctxKey(n, false) : 0;
         int v, b;
         if (cache && qget(n, min ? 0 : 1, 0, key, v, b))
@@ -2335,6 +2439,10 @@ struct Ui
             v = r.wValue;
         else if (r.wMode == SizeMode.group)
             v = groupWidth(n);
+        else if (r.env.vertical && r.parent != none && !nodes[r.parent].env.vertical)
+            v = blockSizeAt(n, int.max); // Round 2: an orthogonal flow's width is its block size
+        else if (r.hMode == SizeMode.percent && r.parent != none && knownHeight(r.parent) >= 0)
+            v = percentHeightW(n, min);
         else if (r.css != none && cssTab[r.css].aspect.active && r.hMode == SizeMode.fixed)
         {
             // Round 2: a width transferred from a definite height through the aspect ratio; the
@@ -2556,15 +2664,18 @@ struct Ui
                 rec.provisional = true;
             if (k.groupBelow || k.wMode == SizeMode.group) // Round 1
                 rec.groupBelow = true;
+            if (k.heightDep) // Round 2
+                rec.heightDep = true;
             if (c.floating)
                 continue;
-            if (!k.fitStable && k.hMode != SizeMode.fixed)
+            if (!k.fitStable && (k.hMode != SizeMode.fixed || k.css != none)) // Round 2: a fixed height may clamp
                 kidsStable = false;
             flow++;
             // Round 2: a child's outer size (its margins; a percentage is 0 until layout)
             const mh = marginH(c.node, -1), mv = marginV(c.node, -1);
-            const a = horizontal ? c.w + mh : c.h + mv;
-            const b = horizontal ? c.h + mv : c.w + mh;
+            const cw = clampSize(c.node, false, c.w), chh = clampSize(c.node, true, c.h); // its min/max apply
+            const a = horizontal ? cw + mh : chh + mv;
+            const b = horizontal ? chh + mv : cw + mh;
             if (overlay)
             {
                 if (a > along) along = a;
@@ -2595,8 +2706,9 @@ struct Ui
             if (c.measure !is null && (rec.wMode == SizeMode.fit || rec.hMode == SizeMode.fit) && !rec.provisional)
             {
                 const s = measureNode(o.node, Constraints.init); // Q9:ctx
-                w = s.w;
-                h = s.h;
+                // Round 2: a vertical layout measures logically (inline = height)
+                w = rec.env.vertical ? s.h : s.w;
+                h = rec.env.vertical ? s.w : s.h;
             }
         }
         if (rec.kind == Kind.virtualList) // HYBRID: the list's extent is its rows'
@@ -2607,12 +2719,14 @@ struct Ui
         // Round 1: whether the close-time height holds at every width ≥ the fit width
         // (Round 2: not with percentage padding: it resolves only in layout)
         rec.fitStable = kidsStable && !rec.provisional && rec.kind == Kind.box && rec.hMode == SizeMode.fit
-            && !(rec.css != none && sizeDependent(cssTab[rec.css]))
+            && !(rec.css != none && sizeDependent(cssTab[rec.css])) && !rec.env.vertical
             && !(rec.ext != none && (exts[rec.ext].custom.active || exts[rec.ext].build !is null))
             && (rec.wMode == SizeMode.fit || rec.wMode == SizeMode.group
                 || (rec.wMode == SizeMode.fixed && contentFitW <= rec.wValue));
         if (rec.container) // Q2:container: its width does not depend on its content
             rec.fitW = sizeOf(rec.wMode, rec.wValue, rec.pad.l + rec.pad.r + 2 * rec.border);
+        if (rec.css != none && cssTab[rec.css].aspect.active && rec.hMode == SizeMode.percent) // Round 2
+            rec.heightDep = true;
         rec.end = cast(uint) nodes.length; // Q2
         noteGroup(rec); // the ablation's Q9 table
         currentContainer = o.savedContainer;
@@ -2714,9 +2828,10 @@ struct Ui
         // Round 1: a leaf's close-time height holds at its fit width and wider
         rec.fitStable = rec.kind == Kind.text ? rec.wMode == SizeMode.fit && rec.hMode == SizeMode.fit && !rec.provisional
             : rec.hMode == SizeMode.fit && rec.wMode == SizeMode.fit;
-        if (rec.css != none && sizeDependent(cssTab[rec.css])) // Round 2
+        if ((rec.css != none && sizeDependent(cssTab[rec.css])) || currentEnv.vertical) // Round 2
             rec.fitStable = false;
         rec.groupBelow = rec.wMode == SizeMode.group;
+        rec.heightDep = rec.css != none && cssTab[rec.css].aspect.active && rec.hMode == SizeMode.percent; // Round 2
         noteGroup(rec);
         ulong id;
         const self = append(rec, EnvOverride.init, false, id);
@@ -2894,6 +3009,8 @@ struct Ui
                 rebase(i, -1);
             if (nodes[i].css != none && cssTab[nodes[i].css].padPctMask) // Round 2
                 applyCb(i, -1);
+            if (nodes[i].css != none)
+                cssTab[nodes[i].css].hoistSet = false;
         }
         stats = keep;
         subPub.clear();
@@ -2980,6 +3097,8 @@ struct Ui
     package int heightFor(uint n, int w) @safe pure nothrow @nogc
     {
         const r = nodes[n];
+        if (r.env.vertical && r.parent != none && !nodes[r.parent].env.vertical)
+            return verticalHeight(n, w);
         if (r.css == none)
         {
             if (r.hMode == SizeMode.fixed)
@@ -3011,6 +3130,24 @@ struct Ui
         return clampSize(n, true, h);
     }
 
+    /// Round 2: node `n`'s padding box, absolute.
+    private Rect paddingBox(uint n) const @safe pure nothrow @nogc
+    {
+        const r = nodes[n];
+        const pb = r.css != none ? cssTab[r.css].border : Pad.init;
+        return Rect(r.x + r.border + pb.l, r.y + r.border + pb.t, r.w - 2 * r.border - pb.l - pb.r, r.h - 2 * r.border - pb.t - pb.b);
+    }
+
+    /// Round 2: an ancestor grid gives abspos descendant `d` (hoisted through static boxes) its
+    /// containing block, `rel` in content-box coordinates of the grid `g`.
+    package void setHoistCb(uint g, uint d, Rect rel) @safe pure nothrow @nogc
+    {
+        const r = nodes[g];
+        ref b = cssTab[nodes[d].css];
+        b.hoistCb = Rect(r.x + r.pad.l + r.border + rel.x, r.y + r.pad.t + r.border + rel.y, rel.w, rel.h);
+        b.hoistSet = true;
+    }
+
     /**
     Round 2: CSS 2 §10.3.7/§10.6.4 with css-position-3's alignment: the border
     box of absolutely positioned `c` in containing block `cb` (any coordinate
@@ -3020,8 +3157,12 @@ struct Ui
     absorb free space; `ja`/`aa` are self-alignments (`Self`: 0 normal, 1 start,
     2 end, 3 center, 4 stretch), `safe` keeps an overflow at the start.
     */
-    package Rect absoluteRect(uint c, Rect cb, ubyte ja, ubyte aa, bool jSafe, bool aSafe, bool rtl = false) @safe pure nothrow @nogc
+    package Rect absoluteRect(uint c, Rect cb, ubyte ja, ubyte aa, bool jSafe, bool aSafe, bool rtl = false,
+        Rect stat = Rect(0, 0, -1, -1)) @safe pure nothrow @nogc
     {
+        // Round 2: an axis with both insets auto aligns in the static-position rectangle `stat` (default: `cb`)
+        if (stat.w < 0)
+            stat = cb;
         const k = nodes[c];
         const b = k.css != none ? cssTab[k.css] : CssBox.init;
         const m = b.margin;
@@ -3036,7 +3177,9 @@ struct Ui
             const s = hasS ? ins(b.inset, bs, vert ? b.inset.t : b.inset.l, cbLen) : 0;
             const e = hasE ? ins(b.inset, be, vert ? b.inset.b : b.inset.r, cbLen) : 0;
             const ms = marg(m, bs, vert ? m.t : m.l, cb.w), me = marg(m, be, vert ? m.b : m.r, cb.w);
-            const imS = cbS + s, imLen = cbLen - s - e;
+            const statAxis = !hasS && !hasE;
+            const imS = statAxis ? (vert ? stat.y : stat.x) : cbS + s;
+            const imLen = statAxis ? (vert ? stat.h : stat.w) : cbLen - s - e;
             const avail = imLen - ms - me;
             int sz;
             if (!sizeAuto)
@@ -3115,6 +3258,152 @@ struct Ui
     pragma(inline, true)
     package int marginT(uint n, int cbW) const @safe pure nothrow @nogc
         => nodes[n].css == none ? 0 : (cssTab[nodes[n].css].margin.autos & Margin.T ? 0 : cssTab[nodes[n].css].margin.resolved(cbW).t);
+
+    // ── Round 2: vertical writing modes (an orthogonal flow inside a horizontal parent) ─────────
+    // A layout measures logically (`measure`: inline size in, block size out); for a vertical node
+    // the core reads its inline size as its height and its block size as its width.
+
+    /// The block size (physical width) of vertical node `n` given inline (vertical) room `inl`.
+    package int blockSizeAt(uint n, int inl) @safe pure nothrow @nogc
+    {
+        const r = nodes[n];
+        if (r.wMode == SizeMode.fixed)
+            return clampSize(n, false, r.wValue);
+        const insB = r.pad.l + r.pad.r + 2 * r.border, insI = r.pad.t + r.pad.b + 2 * r.border;
+        const room = r.hMode == SizeMode.fixed ? clampSize(n, true, r.hValue) - insI : inl >= int.max / 2 ? int.max : inl - insI;
+        int v;
+        if (r.kind == Kind.text)
+            v = (textLines(r, room) * lineH(r));
+        else if (r.ext != none && exts[r.ext].custom.measure !is null)
+            v = measureNode(n, room >= int.max / 2 ? Constraints.init : Constraints(maxW: room)).h;
+        else
+        {
+            int flow;
+            foreach (c; kids[r.kidStart .. r.kidStart + r.childCount])
+            {
+                if (nodes[c].floating)
+                    continue;
+                const b = blockSizeAt(c, room);
+                v = r.dir == Dir.column ? v + b + (flow ? r.gap : 0) : (b > v ? b : v);
+                flow++;
+            }
+        }
+        return clampSize(n, false, v + insB);
+    }
+
+    /// The min-/max-content inline size (physical height) of vertical node `n`.
+    package int inlineSize(uint n, bool min) @safe pure nothrow @nogc
+    {
+        // an intrinsic size: percentage padding against zero, as `intrinsicW`
+        if (nodes[n].css != none && cssTab[nodes[n].css].padPctMask && nodes[n].cbW != -1)
+        {
+            const bm = basisUndo.length;
+            setCb(n, -1, true);
+            const v = inlineSize(n, min);
+            unwind(bm, pubUndo.length);
+            return v;
+        }
+        const r = nodes[n];
+        const insI = r.pad.t + r.pad.b + 2 * r.border;
+        int v;
+        if (r.kind == Kind.text)
+            v = min ? textMinW(r) : textMaxW(r);
+        else if (r.ext != none && exts[r.ext].custom.intrinsic !is null)
+            v = runIntrinsic(n, min ? Intrinsic.minContent : Intrinsic.maxContent);
+        else
+            foreach (c; kids[r.kidStart .. r.kidStart + r.childCount])
+            {
+                if (nodes[c].floating)
+                    continue;
+                const s = nodes[c].hMode == SizeMode.fixed ? nodes[c].hValue : inlineSize(c, min);
+                v = r.dir == Dir.row ? v + s : (s > v ? s : v);
+            }
+        return v + insI;
+    }
+
+    /// A vertical node's height in a horizontal parent: its inline size (fit-content against an
+    /// indefinite room: max-content; an aspect ratio from the width, floored by its min-content).
+    private int verticalHeight(uint n, int w) @safe pure nothrow @nogc
+    {
+        const r = nodes[n];
+        int h;
+        if (r.hMode == SizeMode.fixed)
+            h = r.hValue;
+        else if (r.css != none && cssTab[r.css].aspect.active)
+        {
+            const a = cssTab[r.css].aspect;
+            h = cast(int) (cast(long) w * a.h / a.w);
+            if (!r.clipY && cssTab[r.css].minH.mode == SizeMode.fit)
+            {
+                const m = inlineSize(n, true);
+                if (m > h)
+                    h = m;
+            }
+        }
+        else
+            h = inlineSize(n, false);
+        return clampSize(n, true, h);
+    }
+
+    /// Round 2: node `p`'s content-box height while an intrinsic width below it is asked: pushed
+    /// (`pushKnownH`), or a fixed height; −1: unknown.
+    private int knownHeight(uint p) const @safe pure nothrow @nogc
+    {
+        const r = nodes[p];
+        // a grid's items resolve percentages against their grid areas (the grid pushes those itself)
+        if (r.ext != none && exts[r.ext].custom.placesAbsolute)
+            return -1;
+        if (r.knownH >= 0)
+            return r.knownH;
+        if (r.hMode == SizeMode.fixed)
+            return clampSize(p, true, r.hValue) - r.pad.t - r.pad.b - 2 * r.border;
+        return -1;
+    }
+
+    /// Round 2: `p`'s content height is `h` until the enclosing `unwind`.
+    package void pushKnownH(uint p, int h) @safe pure nothrow @nogc
+    {
+        basisUndo ~= BasisUndo(p, nodes[p].knownH, 2);
+        nodes[p].knownH = h;
+        knownDepth++;
+    }
+
+    /// Round 2: the min-/max-content width of `n` when its content-box height is `h` (a percentage
+    /// height chain below it to an aspect ratio resolves against it).
+    package int intrinsicWAtHeight(uint n, bool min, int h) @safe pure nothrow @nogc
+    {
+        const bm = basisUndo.length;
+        pushKnownH(n, h);
+        const v = intrinsicW(n, min);
+        unwind(bm, pubUndo.length);
+        return v;
+    }
+
+    /// Round 2: a percentage-height node's intrinsic width while its parent's height is known: an
+    /// aspect ratio transfers it; otherwise its content sees its resolved height.
+    private int percentHeightW(uint n, bool min) @safe pure nothrow @nogc
+    {
+        const r = nodes[n];
+        const ph = knownHeight(r.parent);
+        const h = clampSize(n, true, cast(int) (cast(long) ph * r.hValue / 100), ph);
+        if (r.css != none && cssTab[r.css].aspect.active)
+        {
+            const a = cssTab[r.css].aspect;
+            int v = cast(int) (cast(long) h * a.w / a.h);
+            if (!r.clipX)
+            {
+                const m = contentW(n, true);
+                if (m > v)
+                    v = m;
+            }
+            return v;
+        }
+        const bm = basisUndo.length;
+        pushKnownH(n, h - r.pad.t - r.pad.b - 2 * r.border);
+        const v = contentW(n, min);
+        unwind(bm, pubUndo.length);
+        return v;
+    }
 
     /// Round 2: `v` (a border-box size of node `n`) clamped by its min-/max-width
     /// (`height`: -height); percentages resolve against `cb` (−1: indefinite, then
@@ -3315,6 +3604,11 @@ struct Ui
             buildDeferred(n, Size(innerW, innerH)); // mechanism (b'): build during layout
         const ks2 = kids[nodes[n].kidStart .. nodes[n].kidStart + nodes[n].childCount];
 
+        // Round 2: a definite height below which a width follows a height (an aspect ratio under a
+        // percentage chain) is known to the intrinsic queries its layout asks
+        const knownMark = basisUndo.length;
+        if (r.heightDep && (r.hMode == SizeMode.fixed || r.definiteH))
+            pushKnownH(n, innerH);
         if (r.ext != none && exts[r.ext].custom.active)
             arrangeCustom(n, ox, oy, innerW, innerH);
         else if (r.kind == Kind.virtualList) // HYBRID
@@ -3323,6 +3617,7 @@ struct Ui
             arrangeFlow(n, ox, oy, innerW, innerH);
         else
             arrangeOverlay(n, ox, oy, innerW, innerH);
+        unwind(knownMark, pubUndo.length);
 
         // floating children: out of flow, from the parent's or root's origin
         foreach (c; ks2)
@@ -3338,14 +3633,26 @@ struct Ui
             }
             if (k.css != none && cssTab[k.css].absolute) // Round 2: CSS `position: absolute`
             {
-                if (r.ext != none && exts[r.ext].custom.placesAbsolute)
+                const pStatic = r.css != none && cssTab[r.css].staticPos;
+                if (!pStatic && r.ext != none && exts[r.ext].custom.placesAbsolute)
                     continue; // its parent's layout placed it in a containing block (a grid area)
-                // a flow box: the containing block is its padding box
-                const bd = cssTab[k.css].border;
-                const pb = r.css != none ? cssTab[r.css].border : Pad.init;
-                const cbx = r.x + r.border + pb.l, cby = r.y + r.border + pb.t;
-                const cb = Rect(cbx, cby, r.w - 2 * r.border - pb.l - pb.r, r.h - 2 * r.border - pb.t - pb.b);
-                const a = absoluteRect(c, cb, 0, 0, false, false);
+                // the containing block: the nearest positioned ancestor's padding box, or (hoisted through
+                // static boxes) the grid area an ancestor grid gave it; a static parent's content box is the
+                // static-position rectangle (css-grid-2 §10.2)
+                const kb = cssTab[k.css];
+                Rect cb;
+                if (pStatic && kb.hoistSet)
+                    cb = kb.hoistCb;
+                else
+                {
+                    uint an = n;
+                    while (an != none && nodes[an].css != none && cssTab[nodes[an].css].staticPos && nodes[an].parent != none)
+                        an = nodes[an].parent;
+                    cb = paddingBox(an);
+                }
+                const stat = pStatic ? Rect(r.x + r.pad.l + r.border, r.y + r.pad.t + r.border, innerW, innerH) : Rect(0, 0, -1, -1);
+                const a = absoluteRect(c, cb, kb.jSelf, kb.aSelf, false, false, r.env.rtl, stat);
+                const bd = kb.border;
                 k.x = a.x;
                 k.y = a.y;
                 k.w = a.w;
@@ -3545,7 +3852,19 @@ struct Ui
         intsTaken = false;
         const mark = scratchStack.mark(); // Q2:scratch
         const bm = basisUndo.length;
-        c.arrange(params(c.params, c.paramsLen), Size(innerW, innerH), childScratch[], ctx);
+        const vert = r.env.vertical; // Round 2: a vertical layout runs logically (inline = vertical)
+        c.arrange(params(c.params, c.paramsLen), vert ? Size(innerH, innerW) : Size(innerW, innerH), childScratch[], ctx);
+        if (vert)
+            foreach (ref ch; childScratch[])
+            {
+                const t = ch;
+                ch.x = t.y;
+                ch.y = t.x;
+                ch.w = t.h;
+                ch.h = t.w;
+                if (r.env.vrl) // vertical-rl: block start is the right
+                    ch.x = innerW - ch.x - ch.w;
+            }
         unwind(bm, pubUndo.length); // the contexts it entered; what it published while arranging commits
         scratchStack.release(mark);
         foreach (i, k; kids[r.kidStart .. r.kidStart + r.childCount])
@@ -4266,7 +4585,8 @@ struct Ui
             // (a custom parent may give it any height: a grid stretches items to their row; Round 2: a min-/max-
             // height or an aspect ratio may make it taller or shorter than its content)
             const clamped = r.css != none && (cssTab[r.css].minH.mode != SizeMode.fit || cssTab[r.css].maxH.mode != SizeMode.fit
-                || cssTab[r.css].aspect.active || cssTab[r.css].hKey);
+                || cssTab[r.css].aspect.active || cssTab[r.css].hKey)
+                || r.env.vertical || p.env.vertical; // (Round 2: a core flow box does not transpose: vertical content is measured logically)
             if (flow && flowParent && r.hMode == SizeMode.fit && !r.clipY && !clamped)
             {
                 int ext, flowN;
@@ -4377,18 +4697,22 @@ private NodeRec boxRec(ref Ui ui, Kind kind, in Lay layout, Slot bg, ubyte borde
     // Round 2: CSS box properties, out of line (checked field by field: most boxes have none)
     if (layout.borderBox || layout.margin.any || layout.minW.mode || layout.maxW.mode || layout.minH.mode || layout.maxH.mode
         || layout.aspect.active || layout.inset.set || layout.absolute || layout.border != Pad.init || layout.gutter != Pad.init
-        || layout.padPctMask || layout.wKey || layout.hKey)
+        || layout.padPctMask || layout.wKey || layout.hKey || layout.staticPos || layout.jSelf || layout.aSelf)
     {
-        const cb = CssBox(layout.margin, layout.minW, layout.maxW, layout.minH, layout.maxH, layout.aspect,
-            layout.inset, layout.border, layout.wKey, layout.hKey, layout.gutter, layout.padPct, layout.padPctMask, layout.pad,
-            layout.absolute, layout.borderBox);
+        const cb = CssBox(margin: layout.margin, minW: layout.minW, maxW: layout.maxW, minH: layout.minH, maxH: layout.maxH,
+            aspect: layout.aspect, inset: layout.inset, border: layout.border, wKey: layout.wKey, hKey: layout.hKey,
+            gutter: layout.gutter, staticPos: layout.staticPos, jSelf: layout.jSelf, aSelf: layout.aSelf,
+            padPct: layout.padPct, padPctMask: layout.padPctMask, padBase: layout.pad, absolute: layout.absolute,
+            borderBox: layout.borderBox);
         {
             r.css = ui.addCss(cb);
             r.floating = r.floating || cb.absolute;
         }
     }
-    if (layout.gapL.isSet || layout.padX.isSet || layout.padY.isSet || layout.w.len.isSet) // Q2:len
-        r.lens = ui.addLens(LenRec(w: layout.w.len, gap: layout.gapL, padX: layout.padX, padY: layout.padY));
+    if (layout.gapL.isSet || layout.padX.isSet || layout.padY.isSet || layout.w.len.isSet || layout.h.len.isSet
+        || layout.padTop.isSet || layout.padBottom.isSet || layout.padLeft.isSet || layout.padRight.isSet) // Q2:len (Round 2: height, sides)
+        r.lens = ui.addLens(LenRec(w: layout.w.len, gap: layout.gapL, padX: layout.padX, padY: layout.padY,
+            h: layout.h.len, padT: layout.padTop, padB: layout.padBottom, padL: layout.padLeft, padR: layout.padRight));
     if ((scroll.x || scroll.y) && !scroll.layoutOffset) // Q9:commit
     {
         const s = ui.peekState;
@@ -4725,4 +5049,33 @@ void dispatchPointer(Msg)(ref Ui ui, Node t, int px, int py, scope void delegate
     const parent = ui[t].parent;
     ui.dispatch!(Msg, PointerEvent)(t, deliver,
         PointerEvent(px, py, ui.rectOf(t), parent == none ? Rect.init : ui.rectOf(Node(parent))));
+}
+
+/// Round 2: a CSS record seen in a vertical writing mode's logical axes (inline = vertical).
+CssBox transposed(in CssBox b) @safe pure nothrow @nogc
+{
+    CssBox t = b;
+    t.margin = transposed(b.margin);
+    t.minW = b.minH;
+    t.maxW = b.maxH;
+    t.minH = b.minW;
+    t.maxH = b.maxW;
+    t.aspect = Ratio(b.aspect.h, b.aspect.w);
+    t.wKey = b.hKey;
+    t.hKey = b.wKey;
+    t.jSelf = b.aSelf;
+    t.aSelf = b.jSelf;
+    t.border = Pad(b.border.t, b.border.l, b.border.b, b.border.r);
+    t.gutter = Pad(b.gutter.t, b.gutter.l, b.gutter.b, b.gutter.r);
+    t.inset = Inset(b.inset.t, b.inset.l, b.inset.b, b.inset.r, cast(ubyte) transposed(Margin(0, 0, 0, 0, b.inset.set)).autos,
+        cast(ubyte) transposed(Margin(0, 0, 0, 0, b.inset.pcts)).autos);
+    return t;
+}
+
+/// ditto, margins: inline start/end = top/bottom, block start/end = left/right.
+Margin transposed(in Margin m) @safe pure nothrow @nogc
+{
+    static ubyte bits(ubyte v) => cast(ubyte) ((v & Margin.L ? Margin.T : 0) | (v & Margin.T ? Margin.L : 0)
+        | (v & Margin.R ? Margin.B : 0) | (v & Margin.B ? Margin.R : 0));
+    return Margin(m.t, m.l, m.b, m.r, bits(m.autos), bits(m.pcts));
 }

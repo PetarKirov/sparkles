@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    Own subgrid names add to the host's
+  </title>
+</head>
+<body>
+
+<div id="test-root" style="display: grid; width: 240px; grid-template-columns: [p] 40px [q] 80px [r] 120px [s];">
+  <div style="display: grid; grid-column: 1 / -1; grid-template-columns: subgrid [m] [n] [o] [t];">
+    <div style="grid-column: n / r;">H</div>
+    <div style="grid-column: p / m;">H</div>
+    <div style="grid-column: o;">H</div>
+  </div>
+</div>
+
+</body>
+</html>

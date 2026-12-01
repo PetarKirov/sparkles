@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    The utopia.fyi demo's layout (https://utopia.fyi/, its CSS values; our text) at 350px
+  </title>
+</head>
+<body>
+
+<div id="test-root" style="display: block; width: 350px; container-type: inline-size;">
+<div style="display: block; font-size: calc(12.5px + 2.5 * (100cqi - 210px) / 476); line-height: 1.3;">
+  <div style="display: block; max-width: 686px; margin: 0 auto; border-left-width: calc(12.5px + 17.5 * (100cqi - 210px) / 476); border-right-width: calc(12.5px + 17.5 * (100cqi - 210px) / 476); border-bottom-width: calc(12.5px + 17.5 * (100cqi - 210px) / 476);">
+    <div style="display: flex; align-items: center; justify-content: space-between; border-top-width: calc(18.75px + 11.25 * (100cqi - 210px) / 476); border-bottom-width: calc(12.5px + 17.5 * (100cqi - 210px) / 476); font-size: calc(9.75px + 2.75 * (100cqi - 210px) / 476);">
+      <div style="width: calc(25px + 5 * (100cqi - 210px) / 476); height: calc(25px + 5 * (100cqi - 210px) / 476); border-radius: 50%;"></div>
+      <div style="display: flex; align-items: center; justify-content: flex-end;">
+        <div>Menu</div>
+        <div style="border-left-width: calc(9.375px + 5.625 * (100cqi - 210px) / 476);">Menu</div>
+        <div style="border-left-width: calc(9.375px + 5.625 * (100cqi - 210px) / 476);">Menu</div>
+      </div>
+    </div>
+    <div style="display: block; border-top-width: calc(18.75px + 11.25 * (100cqi - 210px) / 476); font-size: calc(31px + 17 * (100cqi - 210px) / 476); line-height: 1.05;">Grow type and space smoothly without breakpoints</div>
+    <div style="display: block; border-top-width: calc(18.75px + 11.25 * (100cqi - 210px) / 476); font-size: calc(15px + 5 * (100cqi - 210px) / 476);">Rather than stacking up breakpoints to control every width, we can relax and let the layout flow, using a steady and systematic approach to our type and spacing</div>
+    <div style="display: grid; border-top-width: calc(18.75px + 11.25 * (100cqi - 210px) / 476); grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: calc(12.5px + 17.5 * (100cqi - 210px) / 476); overflow: hidden;">
+      <div style="display: block; border-top-width: calc(12.5px + 2.5 * (100cqi - 210px) / 476); border-right-width: calc(12.5px + 2.5 * (100cqi - 210px) / 476); border-bottom-width: calc(12.5px + 2.5 * (100cqi - 210px) / 476); border-left-width: calc(12.5px + 2.5 * (100cqi - 210px) / 476); line-height: 1.35;">
+        <div style="display: block; border-bottom-width: calc(6.25px + 1.25 * (100cqi - 210px) / 476);">1</div>
+        <div style="display: block;">Pick type and space scales for a small screen</div>
+      </div>
+      <div style="display: block; border-top-width: calc(12.5px + 2.5 * (100cqi - 210px) / 476); border-right-width: calc(12.5px + 2.5 * (100cqi - 210px) / 476); border-bottom-width: calc(12.5px + 2.5 * (100cqi - 210px) / 476); border-left-width: calc(12.5px + 2.5 * (100cqi - 210px) / 476); line-height: 1.35;">
+        <div style="display: block; border-bottom-width: calc(6.25px + 1.25 * (100cqi - 210px) / 476);">2</div>
+        <div style="display: block;">Pick type and space scales for a large screen</div>
+      </div>
+      <div style="display: block; border-top-width: calc(12.5px + 2.5 * (100cqi - 210px) / 476); border-right-width: calc(12.5px + 2.5 * (100cqi - 210px) / 476); border-bottom-width: calc(12.5px + 2.5 * (100cqi - 210px) / 476); border-left-width: calc(12.5px + 2.5 * (100cqi - 210px) / 476); line-height: 1.35;">
+        <div style="display: block; border-bottom-width: calc(6.25px + 1.25 * (100cqi - 210px) / 476);">3</div>
+        <div style="display: block;">Let the browser blend the two scales smoothly, based on the width of the current viewport</div>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+
+</body>
+</html>

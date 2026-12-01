@@ -1,11 +1,4 @@
-FAIL chrome_issue_325928327: [0] got [0, 0, 0, 40] want [0, 0, 40, 40] [1] got [0, 0, 0, 40] want [0, 0, 40, 40] [2] got [0, 0, 0, 40] want [0, 0, 40, 40]
-SKIP grid_absolute_hoisted_descendant_auto_placement: position static
-SKIP grid_absolute_hoisted_descendant_grid_area: position static
 DISPUTED grid_absolute_safe_static_outer_cb_tentative: disputed without an approved override
-SKIP grid_absolute_static_container_static_position_content_box: position static
-SKIP grid_aspect_ratio_fill_child_max_height: property writing-mode
-FAIL grid_percent_items_nested_moderate: [0] got [0, 0, 200, 40] want [0, 0, 200, 42] [1] got [8, 8, 105, 32] want [8, 8, 105, 34]
-SKIP grid_relayout_vertical_text: property writing-mode
 DISPUTED grid_span_13_most_non_flex_with_minmax_indefinite: disputed without an approved override
 DISPUTED grid_span_13_most_non_flex_with_minmax_indefinite_hidden: disputed without an approved override
-pass 580 fail 2 skip 5 disputed 3 of 590
+pass 587 fail 0 skip 0 disputed 3 of 590

@@ -108,3 +108,25 @@ unittest
         assert(bad.length == 0, format("forms:\n  %-(%s\n  %)", bad));
     }
 }
+
+/// Round 2: the utopia.fyi demo page: every width from 210 to 767 lays out inside the demo
+/// viewport (no overflow), with space shown and hidden alike (the tints only paint).
+@("review.viewer.utopia.fitsAndIsAFunctionOfWidth") @safe
+unittest
+{
+    import utopia_page : utopiaDemo;
+    foreach (w; [210, 360, 500, 686, 767])
+    {
+        ulong[2] h;
+        foreach (show; [false, true])
+        {
+            auto ui = new Ui;
+            step(ui, w, 2000, Backend.gui, (ref Ui u) => u.utopiaDemo(w, show));
+            const bad = overflowing(*ui, w);
+            assert(bad.length == 0, format("utopia at %s overflows:\n  %-(%s\n  %)", w, bad));
+            assert(ui.agreementViolations.length == 0, format("%s", ui.agreementViolations));
+            h[show] = ui.rectOf(Node(0)).h;
+        }
+        assert(h[0] == h[1], "show space only paints");
+    }
+}

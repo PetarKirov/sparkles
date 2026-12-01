@@ -23,7 +23,7 @@ enum Basis : ubyte
     container, /// the nearest `container: true` ancestor's border-box width (known at layout)
 }
 
-enum LenKind : ubyte { none, fixed, fluid, step, space }
+enum LenKind : ubyte { none, fixed, fluid, step, space, linear /* Round 2: unclamped */ }
 
 /// A length a layout resolves against the width it receives.
 struct Len
@@ -45,6 +45,10 @@ struct Len
     /// `clamp(minV, …, maxV)` going linearly from `minV` at basis `fromW` to `maxV` at `toW`.
     static Len fluid(double minV, double maxV, int fromW, int toW, Basis basis = Basis.surface)
         => Len(LenKind.fluid, basis, 0, 0, toLu(minV), toLu(maxV), fromW, toW);
+    /// Round 2: the same line, not clamped: it extrapolates beyond `fromW`…`toW` (CSS `calc()` of a
+    /// viewport or container unit, as Utopia writes its steps); `min64`/`max64` already ×64.
+    static Len linear64(int min64, int max64, int fromW, int toW, Basis basis = Basis.surface)
+        => Len(LenKind.linear, basis, 0, 0, min64, max64, fromW, toW);
 }
 
 /// Utopia type step `i` (−2 … 5) of the theme's scale: `ui.text(size: step(2))`.
@@ -116,7 +120,7 @@ struct Theme
     {
         final switch (t.kind)
         {
-            case LenKind.none, LenKind.fixed, LenKind.fluid:
+            case LenKind.none, LenKind.fixed, LenKind.fluid, LenKind.linear:
                 return t;
             case LenKind.step:
                 const i = t.a + 2 < 0 ? 0 : t.a + 2 > 7 ? 7 : t.a + 2; // Round 1: steps beyond the scale clamp to its ends
@@ -172,6 +176,9 @@ int resolve64(in Len l, int w, scope const(Theme)* theme)
         case LenKind.none: return 0;
         case LenKind.fixed: return l.min64;
         case LenKind.fluid: return lerp64(l.min64, l.max64, l.fromW, l.toW, w);
+        case LenKind.linear: // Round 2
+            return l.toW == l.fromW ? l.min64
+                : sat64(l.min64 + divRoundL((cast(long) l.max64 - l.min64) * (cast(long) w - l.fromW), cast(long) l.toW - l.fromW));
         case LenKind.step, LenKind.space:
             assert(theme !is null, "a theme token needs a theme");
             const f = theme.token(l);

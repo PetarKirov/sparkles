@@ -368,7 +368,8 @@ unittest
             actionsBottom = ab;
             // the subgrid's tracks are the parent's: what it was handed equals the row sizes it spans
             const pub = ui.publishedOf(card);
-            assert(pub.length == 4 + 6 && pub[0] == 0 && pub[2] == 3, format("%s", pub)); // Round 1: [nc, gap, …, nr, gap, …]
+            // Round 1: [nc, gap, …, nr, gap, …]; Round 2: then the spanned lines' names per axis
+            assert(pub.length >= 4 + 6 && pub[0] == 0 && pub[2] == 3, format("%s", pub));
             foreach (k; 0 .. 3)
                 rowH[k] = pub[5 + 2 * k];
             assert(rect(*ui, card).h == rowH[0] + rowH[1] + rowH[2], "the card is its three rows");

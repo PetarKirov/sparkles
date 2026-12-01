@@ -119,6 +119,11 @@ FxElem parseHtml(string html) @safe
 
 // ── CSS values ──────────────────────────────────────────────────────────────
 
+/// Round 2: the harness lays out in layout units of 1/`S` px (the core's `Ui.layoutScale`): fractional
+/// positions survive nested layout, and only the edges a test reads are rounded to px (the oracle's §5.5).
+enum int S = 64;
+
+/// A px length in layout units (1/`S` px), rounded to the nearest.
 private int px(string v) @safe
 {
     v = v.strip;
@@ -126,10 +131,8 @@ private int px(string v) @safe
         return 0;
     if (!v.endsWith("px"))
         throw new Unsupported("length " ~ v);
-    const d = v[0 .. $ - 2].to!double;
-    if (d != floor(d))
-        return toLu(d) / lu == d ? cast(int) d : throw new Unsupported("fractional length " ~ v);
-    return cast(int) d;
+    const d = v[0 .. $ - 2].to!double * S;
+    return cast(int) floor(d + 0.5);
 }
 
 private int px64(string v) @safe
@@ -139,7 +142,7 @@ private int px64(string v) @safe
         return 0;
     if (!v.endsWith("px"))
         throw new Unsupported("length " ~ v);
-    return toLu(v[0 .. $ - 2].to!double);
+    return toLu(v[0 .. $ - 2].to!double * S); // ×64 of a layout unit
 }
 
 /// Splits on top-level whitespace (not inside parentheses or brackets).
@@ -438,21 +441,27 @@ private void placement(string v, out GridLine start, out GridLine end) @safe
 
 // ── the core tree built from a fixture ─────────────────────────────────────
 
-/// Text in Ahem: each glyph `glyph` px square, words broken at spaces and
-/// zero-width spaces; line height 1 (one glyph); the first baseline 0.8 em.
+/// Text in Ahem: each glyph `glyph` units square (Round 2: or a fluid `size`), words broken at spaces
+/// and zero-width spaces; a line `lh100`% of the glyph (CSS `line-height`, half-leading above);
+/// the first baseline 0.8 em below the glyph's top.
 struct AhemText
 {
     immutable(int)[] words; // glyph counts
     immutable(bool)[] spaceBefore; // a collapsible space precedes word i (it takes a glyph's width)
     int glyph = 10;
+    Len size;          // Round 2: a fluid font size (resolved against the basis), when set
+    int lh100 = 100;   // Round 2: line-height ×100
 
-    private static int lines(in AhemText p, int w) @safe pure nothrow @nogc
+    private static int g(in AhemText p, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+        => p.size.isSet ? roundLu(ctx.resolve64(p.size)) : p.glyph;
+
+    private static int lines(in AhemText p, int w, int gl) @safe pure nothrow @nogc
     {
         int n = 1, at = -1;
-        foreach (i, g; p.words)
+        foreach (i, c; p.words)
         {
-            const ww = g * p.glyph;
-            const sp = p.spaceBefore[i] ? p.glyph : 0;
+            const ww = c * gl;
+            const sp = p.spaceBefore[i] ? gl : 0;
             if (at < 0)
                 at = ww;
             else if (at + sp + ww <= w)
@@ -466,33 +475,38 @@ struct AhemText
         return n;
     }
 
-    static Measured measure(in AhemText p, Constraints c, scope const(Child)[] kids) @safe pure nothrow @nogc
+    static Measured measure(in AhemText p, Constraints c, scope const(Child)[] kids, scope ref LayoutCtx ctx)
+        @safe pure nothrow @nogc
     {
         if (p.words.length == 0)
             return Measured(0, 0, -1);
-        const maxC = maxContent(p);
+        const gl = g(p, ctx);
+        const maxC = maxContent(p, gl);
         const w = c.boundedW && c.maxW < maxC ? c.maxW : maxC;
-        const n = lines(p, w);
-        return Measured(w, n * p.glyph, p.glyph * 8 / 10, (n - 1) * p.glyph + p.glyph * 8 / 10); // Round 2: the last line's
+        const line = cast(int) (cast(long) gl * p.lh100 / 100);
+        const n = lines(p, w, gl);
+        const base = (line - gl) / 2 + gl * 8 / 10;
+        return Measured(w, n * line, base, (n - 1) * line + base);
     }
 
-    private static int maxContent(in AhemText p) @safe pure nothrow @nogc
+    private static int maxContent(in AhemText p, int gl) @safe pure nothrow @nogc
     {
         int s;
-        foreach (i, g; p.words)
-            s += g * p.glyph + (i && p.spaceBefore[i] ? p.glyph : 0);
+        foreach (i, c; p.words)
+            s += c * gl + (i && p.spaceBefore[i] ? gl : 0);
         return s;
     }
 
     static int intrinsic(in AhemText p, Intrinsic which, scope const(Child)[] kids, scope ref LayoutCtx ctx)
         @safe pure nothrow @nogc
     {
+        const gl = g(p, ctx);
         if (which == Intrinsic.maxContent)
-            return maxContent(p);
+            return maxContent(p, gl);
         int m;
-        foreach (g; p.words)
-            if (g * p.glyph > m)
-                m = g * p.glyph;
+        foreach (c; p.words)
+            if (c * gl > m)
+                m = c * gl;
         return m;
     }
 
@@ -508,6 +522,7 @@ final class FxD
     LayoutData data;
     GridItem item; // Round 2: its placement in a parent grid
     bool dirSet, rtl; // Round 2: `direction` (inherited through `Env.rtl`)
+    bool vertical, vrl; // Round 2: a vertical writing mode (inherited, `Env.vertical`, `Env.vrl`)
     ubyte border;
     bool isGrid;
     Grid grid;
@@ -692,13 +707,15 @@ private immutable string[] supportedProps = [
     "margin", "margin-left", "margin-right", "margin-top", "margin-bottom", "min-width", "max-width", "min-height",
     "max-height", "aspect-ratio",
     "flex-grow", "flex-shrink", "flex-basis", "flex-direction", "flex-wrap",
-    "left", "right", "top", "bottom", "inset", "overflow-x", "overflow-y",
+    "left", "right", "top", "bottom", "inset", "overflow-x", "overflow-y", "writing-mode", "line-height", "container-type",
+    "list-style", "counter-reset", "counter-increment", "border-radius", "font-weight", "font-family",
     // paint only: no effect on geometry
     "background", "background-color", "border-color", "border-style", "color", "z-index", "visibility", "outline",
     "grid",
 ];
 
-FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false, bool inNone = false, bool rtlIn = false) @safe
+FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool inNone = false, bool rtlIn = false,
+    bool vertIn = false, bool vrlIn = false, Len fontL = Len.init, int lh100 = 100) @safe
 {
     auto d = new FxD;
     foreach (k, v; e.style)
@@ -708,6 +725,8 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false, bool inNone
     {
         if (*v == "absolute" && !root) // Round 2
             d.lay.absolute = true;
+        else if (*v == "static" && !root) // Round 2: no containing block for abspos descendants
+            d.lay.staticPos = true;
         else if (*v != "relative" && !root)
             throw new Unsupported("position " ~ *v);
     }
@@ -717,13 +736,36 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false, bool inNone
         d.rtl = (*v).strip == "rtl";
     }
     const rtlHere = d.dirSet ? d.rtl : rtlIn; // inherited
+    d.rtl = rtlHere;
+    d.vertical = vertIn;
+    d.vrl = vrlIn;
+    if (auto v = "writing-mode" in e.style) // Round 2
+    {
+        const wm = (*v).strip;
+        if (wm != "horizontal-tb" && wm != "vertical-lr" && wm != "vertical-rl")
+            throw new Unsupported("writing-mode " ~ wm);
+        d.vertical = wm != "horizontal-tb";
+        d.vrl = wm == "vertical-rl";
+    }
     d.lay.inset = insets(e.style); // Round 2 (on a relatively positioned box they move it: unsupported)
     // (on a relatively positioned box the insets are offsets: the core moves it after layout)
     if (auto v = "box-sizing" in e.style)
         if (*v != "border-box")
             throw new Unsupported("box-sizing " ~ *v);
     if (auto v = "font-size" in e.style)
-        fontPx = px(*v);
+    {
+        if (isCalc(*v)) // Round 2: a fluid size, inherited
+            fontL = calcLen(*v);
+        else
+        {
+            fontPx = px(*v);
+            fontL = Len.init;
+        }
+    }
+    if (auto v = "line-height" in e.style)
+        lh100 = cast(int) ((*v).strip.to!double * 100 + 0.5);
+    if (auto v = "container-type" in e.style)
+        d.lay.container = (*v).strip == "inline-size";
     const display = e.style.get("display", "flex");
     if (display == "none" || inNone) // Round 2: no box; it (and its subtree) measures 0 × 0 at the page origin
     {
@@ -737,12 +779,12 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false, bool inNone
         throw new Unsupported("display " ~ display);
     if (auto v = "width" in e.style)
     {
-        d.lay.w = sizing(*v);
+        d.lay.w = isCalc(*v) ? Sizing.fixed(calcLen(*v)) : sizing(*v);
         d.lay.wKey = sizeKey(*v);
     }
     if (auto v = "height" in e.style)
     {
-        d.lay.h = sizing(*v);
+        d.lay.h = isCalc(*v) ? Sizing.fixed(calcLen(*v)) : sizing(*v);
         d.lay.hKey = sizeKey(*v);
     }
     d.lay.pad = padding(e.style, d.lay);
@@ -774,7 +816,16 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false, bool inNone
         static immutable string[4] bside = ["top", "right", "bottom", "left"];
         foreach (i, sd; bside)
             if (auto v = ("border-" ~ sd ~ "-width") in e.style)
-                bw[i] = px(*v);
+            {
+                if (isCalc(*v)) // Round 2: a fluid border, its own side of the padding (snapped, `a = 1`)
+                {
+                    auto bl = calcLen(*v);
+                    bl.a = 1;
+                    fluidSide(d.lay, i, bl, e.style, sd);
+                }
+                else
+                    bw[i] = px(*v);
+            }
         foreach (v; bw)
             if (v < 0 || d.lay.pad.l + v > ushort.max)
                 throw new Unsupported("border width");
@@ -811,7 +862,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false, bool inNone
         // layout: it reserves no gutter (every corpus fixture's `auto` axis fits its content)
         if (cx || cy)
             d.scroll = Scroll(x: cx || cy, y: cx || cy);
-        enum bar = 15;
+        enum bar = 15 * S;
         if (oy == "scroll" && rtlHere) // a vertical bar is at the inline end: the left in rtl
         {
             d.lay.pad.l = cast(ushort) (d.lay.pad.l + bar);
@@ -863,6 +914,8 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false, bool inNone
         as = selfAlign(*v, asafe);
     gi.justify = js;
     gi.align_ = as;
+    if (js <= GA.stretch) d.lay.jSelf = cast(ubyte) js; // Round 2: where the core places an abspos box
+    if (as <= GA.stretch) d.lay.aSelf = cast(ubyte) as;
     gi.justifySafe = jsafe;
     gi.alignSafe = asafe;
     d.item = gi;
@@ -952,6 +1005,12 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false, bool inNone
         void gapOf(string v, ref Len l, ref int pct)
         {
             v = v.strip;
+            if (isCalc(v)) // Round 2
+            {
+                l = calcLen(v);
+                pct = -1;
+                return;
+            }
             if (v.endsWith("%"))
             {
                 pct = cast(int) (v[0 .. $ - 1].to!double * 100 + 0.5);
@@ -994,7 +1053,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false, bool inNone
         {
             if (k.tag != "div")
                 throw new Unsupported("element " ~ k.tag);
-            d.kids ~= lower(k, false, fontPx, false, false, rtlHere);
+            d.kids ~= lower(k, false, fontPx, false, false, rtlHere, d.vertical, d.vrl, fontL, lh100);
         }
         if (e.text.strip.length)
             throw new Unsupported("text directly in a grid");
@@ -1044,7 +1103,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false, bool inNone
         {
             if (k.tag != "div")
                 throw new Unsupported("element " ~ k.tag);
-            d.kids ~= lower(k, false, fontPx, d.isFlex, false, rtlHere);
+            d.kids ~= lower(k, false, fontPx, d.isFlex, false, rtlHere, d.vertical, d.vrl, fontL, lh100);
         }
         return d;
     }
@@ -1079,7 +1138,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false, bool inNone
     if (words.data.length)
     {
         d.hasText = true;
-        d.text = AhemText(words.data.idup, spaces.idup, fontPx);
+        d.text = AhemText(words.data.idup, spaces.idup, fontPx, fontL, lh100);
     }
     return d;
 }
@@ -1089,7 +1148,7 @@ import std.array : appender;
 private Node buildFx(ref Ui ui, const(FxD) d) @safe pure nothrow @nogc
 {
     const item = ui.itemData(d.item); // Round 2: read by a parent grid
-    const env = d.dirSet ? EnvOverride(true, Env(rtl: d.rtl)) : EnvOverride.init;
+    const env = EnvOverride(true, Env(rtl: d.rtl, vertical: d.vertical, vrl: d.vrl)); // Round 2: inherited, set on every box
     if (d.none)
         return ui.box(layout: Lay(w: Sizing.fixed(0), h: Sizing.fixed(0)), floating: Floating(active: true, to: FloatTo.root),
             children: d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
@@ -1174,8 +1233,9 @@ FxResult runFixture(string html, double[4][] delegate(const(FxD)) @safe expected
 
 private FxResult layOutAndCompare(FxD d, double[4][] want, bool exact, Ui* ui) @trusted
 {
-    enum W = 100_000, H = 100_000;
+    enum W = 4_000_000, H = 4_000_000; // layout units (62 500 px)
     ui.reset();
+    ui.layoutScale = S;
     ui.surface = Surface(W, H, Backend.terminal);
     ui.theme = null;
     const dd = d;
@@ -1311,7 +1371,7 @@ FxResult runOracleFixture(const JSONValue fx, Ui* ui, bool cache, out int[4][] g
     FxD vp;
     try
     {
-        d = lower(fromTree(fx["fixture"]), true, 10, ("viewport" in fx.object) !is null);
+        d = lower(fromTree(fx["fixture"]), true, 10 * S, ("viewport" in fx.object) !is null);
         if ("viewport" in fx.object)
         {
             auto v = fromTree(fx["viewport"]);
@@ -1341,8 +1401,9 @@ FxResult runOracleFixture(const JSONValue fx, Ui* ui, bool cache, out int[4][] g
     const exact = fx["exact"].type == JSONType.true_;
     try
     {
-        enum W = 100_000, H = 100_000;
+        enum W = 4_000_000, H = 4_000_000; // layout units (62 500 px)
         ui.reset();
+        ui.layoutScale = S; // Round 2: 1/64 px layout units, px edges out
         ui.surface = Surface(W, H, Backend.terminal);
         ui.theme = null;
         ui.intrinsicCache = cache;
@@ -1376,13 +1437,13 @@ FxResult runOracleFixture(const JSONValue fx, Ui* ui, bool cache, out int[4][] g
 }
 
 /// Runs every shard of an oracle corpus (`fixtures/oracle/<corpus>/shard-*.jsonl`).
-FxResult[string] runOracleCorpus(string corpus) @trusted
+FxResult[string] runOracleCorpus(string corpus, string base = "oracle/") @trusted
 {
     import std.file : dirEntries, readText, SpanMode;
     import std.string : lineSplitter;
     auto ui = new Ui;
     FxResult[string] r;
-    foreach (string f; dirEntries(fixtureDir ~ "oracle/" ~ corpus, "shard-*.jsonl", SpanMode.shallow))
+    foreach (string f; dirEntries(fixtureDir ~ base ~ corpus, "shard-*.jsonl", SpanMode.shallow))
     {
         bool header = true;
         foreach (line; readText(f).lineSplitter)
@@ -1400,4 +1461,77 @@ FxResult[string] runOracleCorpus(string corpus) @trusted
         }
     }
     return r;
+}
+
+// ── Round 2: fluid lengths (Utopia's form) ──────────────────────────────────
+
+private bool isCalc(string v) @safe => v.strip.startsWith("calc(");
+
+/**
+`calc(Apx + B * (100cqi - Fpx) / D)` (or `- B`): a length linear in the query
+container's inline size, A at F px and A + B at F + D px, unclamped — the
+form Utopia's `--step-*`/`--space-*` take with `--fluid-screen: 100cqi`.
+In layout units (1/`S` px).
+*/
+private Len calcLen(string v) @safe
+{
+    import std.string : replace;
+    auto s = v.strip[5 .. $ - 1].replace(" ", "");
+    // A px ± B * ( 100cqi - F px ) / D
+    const p = s.indexOf("px");
+    if (p < 0)
+        throw new Unsupported("calc " ~ v);
+    const a = s[0 .. p].to!double;
+    s = s[p + 2 .. $];
+    const sign = s[0] == '-' ? -1.0 : 1.0;
+    const star = s.indexOf("*");
+    const open = s.indexOf("(100cqi-"), close = s.indexOf("px)/");
+    if (star < 0 || open < 0 || close < 0)
+        throw new Unsupported("calc " ~ v);
+    const b = sign * s[1 .. star].to!double;
+    const f = s[open + 8 .. close].to!double;
+    const dd = s[close + 4 .. $].to!double;
+    return Len.linear64(toLu(a * S), toLu((a + b) * S), cast(int) (f * S), cast(int) ((f + dd) * S), Basis.container);
+}
+
+/// A fluid border on side `i` (top, right, bottom, left) becomes that side's padding (no other there).
+private void fluidSide(ref Lay lay, size_t i, Len l, string[string] st, string side) @safe
+{
+    if (("padding-" ~ side) in st || "padding" in st)
+        throw new Unsupported("fluid border beside padding");
+    final switch (i)
+    {
+        case 0: lay.padTop = l; break;
+        case 1: lay.padRight = l; break;
+        case 2: lay.padBottom = l; break;
+        case 3: lay.padLeft = l; break;
+    }
+}
+
+/**
+Round 2: one engine's vote as the expectation (`votes.<engine>.nodes`, parent-relative and
+unrounded): its edges, rounded, within 1 px (the inexact rule). For corpora whose
+engines agree only within rounding, so the vote calls them disputed (the Utopia demo).
+*/
+FxResult runAgainstVote(const JSONValue fx, string engine, Ui* ui) @trusted
+{
+    const nodes = fx["votes"][engine]["nodes"].array;
+    double v(const JSONValue x) => x.type == JSONType.integer ? x.integer : x.type == JSONType.uinteger ? x.uinteger : x.floating;
+    JSONValue[] edges;
+    size_t at;
+    void walk(const JSONValue t, double px, double py)
+    {
+        const e = nodes[at++].array;
+        const x = px + v(e[0]), y = py + v(e[1]);
+        edges ~= JSONValue([roundHalfUp(x), roundHalfUp(y), roundHalfUp(x + v(e[2])), roundHalfUp(y + v(e[3]))]);
+        if ("children" in t.object)
+            foreach (c; t["children"].array)
+                if (c.type == JSONType.object)
+                    walk(c, x, y);
+    }
+    walk(fx["fixture"], 0, 0);
+    JSONValue f = parseJSON(fx.toString);
+    f["expected"] = JSONValue(["edges": JSONValue(edges)]);
+    f["exact"] = JSONValue(false);
+    return runOracleFixture(f, ui);
 }

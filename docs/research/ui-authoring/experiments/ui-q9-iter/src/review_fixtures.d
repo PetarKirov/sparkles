@@ -120,7 +120,7 @@ unittest
 }
 
 /// Round 2: the three-engine Taffy corpus: passes may not drop below this (it only rises).
-enum taffyOracleFloor = 580;
+enum taffyOracleFloor = 587;
 
 /**
 Round 2: Taffy's grid suite against part A's voted goldens
@@ -206,4 +206,76 @@ unittest
     }
     assert(checked > 500, format("only %s fixtures checked", checked));
     assert(bad.length == 0, format("%s of %s fixtures break an invariant:\n  %-(%s\n  %)", bad.length, checked, bad));
+}
+
+/**
+Round 2: part B's own three-engine corpus (`fixtures/engine/test_fixtures/engine-grid/`,
+voted by part A's harness into `fixtures/engine-oracle/engine-grid/`): vertical writing
+modes (vertical grids, orthogonal items both ways, `vertical-rl`), subgrid line
+names inherited from the host (lines, areas, rows, with the subgrid's own), and
+a subgrid's percentage padding during the host's sizing. The gate in full:
+every agreed and majority fixture passes, nothing is skipped.
+*/
+@("fixtures.engine.oracle") @system
+unittest
+{
+    import std.file : exists;
+    if (!exists(fixtureDir ~ "engine-oracle/engine-grid"))
+        return;
+    auto r = runOracleCorpus("engine-grid", "engine-oracle/");
+    string[] bad;
+    auto log = File(fixtureDir ~ "../out/engine-oracle.txt", "w");
+    foreach (name; r.keys.sort)
+    {
+        log.writefln("%s %s%s", r[name].status, name, r[name].why.length ? ": " ~ r[name].why : "");
+        if (r[name].status == FxResult.Status.fail || r[name].status == FxResult.Status.skip)
+            bad ~= name ~ ": " ~ r[name].why;
+    }
+    assert(bad.length == 0, format("%s of %s:\n  %-(%s\n  %)", bad.length, r.length, bad));
+}
+
+/**
+Round 2: the utopia.fyi demo (https://utopia.fyi/: its `.demo` CSS values, our own
+text, Ahem) at 19 widths from 210 to 767 px (`fixtures/engine/test_fixtures/engine-utopia/`).
+Its fluid steps make every edge fractional; Chromium and Firefox agree within a pixel
+but not on every rounded edge, and WebKit snaps Ahem advances at fractional sizes to
+whole pixels, so the vote disputes most of them. The engine (1/64 px layout units, edges
+rounded) is held to Chromium's and Firefox's votes each, within a pixel per edge.
+*/
+@("fixtures.engine.utopia") @system
+unittest
+{
+    import std.file : dirEntries, exists, readText, SpanMode;
+    import std.string : lineSplitter, strip;
+    if (!exists(fixtureDir ~ "engine-oracle/engine-utopia"))
+        return;
+    auto ui = new Ui;
+    string[] bad;
+    size_t n;
+    auto log = File(fixtureDir ~ "../out/engine-utopia.txt", "w");
+    foreach (string f; dirEntries(fixtureDir ~ "engine-oracle/engine-utopia", "shard-*.jsonl", SpanMode.shallow))
+    {
+        bool header = true;
+        foreach (line; readText(f).lineSplitter)
+        {
+            if (line.strip.length == 0)
+                continue;
+            if (header)
+            {
+                header = false;
+                continue;
+            }
+            const fx = parseJSON(line);
+            foreach (eng; ["chromium", "firefox"])
+            {
+                const r = runAgainstVote(fx, eng, ui);
+                n++;
+                log.writefln("%s %s %s%s", r.status, fx["name"].str, eng, r.why.length ? ": " ~ r.why : "");
+                if (r.status != FxResult.Status.pass)
+                    bad ~= fx["name"].str ~ " vs " ~ eng ~ ": " ~ r.why;
+            }
+        }
+    }
+    assert(n == 38, format("%s runs", n));
+    assert(bad.length == 0, format("%s of %s:\n  %-(%s\n  %)", bad.length, n, bad));
 }
