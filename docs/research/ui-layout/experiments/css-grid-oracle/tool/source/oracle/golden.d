@@ -19,6 +19,9 @@ import oracle.fixture : Element, fromJson;
 import oracle.jsonout : canonical;
 import oracle.vote : Box, engines, Measured, Override, Run;
 
+/// Corpus-specific record fields a corpus file carries into its goldens.
+immutable string[] extraFields = ["wpt", "ladybird", "fuzz"];
+
 /// The golden schema this tool writes.
 enum goldenSchema = "sparkles.css-grid-oracle/1";
 
@@ -31,6 +34,8 @@ struct CorpusEntry
     string name, source;
     Element* fixture;
     Element* viewport; /// the `.viewport` wrapper (no children), or null
+    string base; /// the base stylesheet: null for Taffy's, "ua" for none (WPT and Ladybird fixtures)
+    JSONValue extra; /// corpus-specific fields copied into the golden record (`wpt`, `ladybird`)
 }
 
 /// Writes `records` (sorted by name) as shards `shard-NN.jsonl` under `dir`, each starting with `header`.
@@ -68,7 +73,7 @@ JSONValue[string] readGoldens(string path, out JSONValue header)
 {
     JSONValue[string] r;
     string[] files = path.isDir
-        ? dirEntries(path, "*.jsonl", SpanMode.shallow).map!(e => e.name).array : [path];
+        ? dirEntries(path, "shard-*.jsonl", SpanMode.shallow).map!(e => e.name).array : [path];
     sort(files);
     foreach (f; files)
     {
@@ -103,7 +108,13 @@ CorpusEntry[] readCorpus(string path)
         const j = recs[name];
         auto s = "source" in j.object;
         auto v = "viewport" in j.object;
-        c ~= CorpusEntry(name, s ? s.str : null, fromJson(j["fixture"]), v ? fromJson(*v) : null);
+        auto b = "base" in j.object;
+        JSONValue extra = JSONValue.emptyObject;
+        foreach (k; extraFields)
+            if (auto x = k in j.object)
+                extra[k] = *x;
+        c ~= CorpusEntry(name, s ? s.str : null, fromJson(j["fixture"]), v ? fromJson(*v) : null,
+            b ? b.str : null, extra);
     }
     return c;
 }
@@ -135,6 +146,11 @@ void writeCorpus(string path, string corpus, CorpusEntry[] entries, string[strin
         j["fixture"] = toJson(*e.fixture);
         if (e.viewport !is null)
             j["viewport"] = toJson(*e.viewport);
+        if (e.base.length)
+            j["base"] = e.base;
+        if (e.extra.type == JSONType.object)
+            foreach (string k, x; e.extra.object)
+                j[k] = x;
         b.put(canonical(j));
         b.put('\n');
     }
@@ -321,10 +337,45 @@ void writeRun(string path, in Run r, string corpus, JSONValue extra = JSONValue.
 /// The `excluded` map (`{name: reason}`) of a corpus file's or golden's header, or an empty object.
 JSONValue corpusExcluded(string path)
 {
+    if (path.isDir)
+    {
+        JSONValue x = JSONValue.emptyObject;
+        const f = buildPath(path, "excluded.jsonl");
+        if (exists(f))
+            foreach (line; readText(f).lineSplitter)
+                if (line.strip.length)
+                {
+                    auto j = parseJSON(line);
+                    x[j["name"].str] = j["reason"];
+                }
+        return x;
+    }
     JSONValue header;
     readGoldens(path, header);
     if (header.type == JSONType.object)
         if (auto x = "excluded" in header.object)
             return *x;
     return JSONValue.emptyObject;
+}
+
+/// Writes `<dir>/excluded.jsonl`: `{name, reason}` per excluded fixture, sorted (removed when empty).
+void writeExcluded(string dir, in JSONValue excluded)
+{
+    const f = buildPath(dir, "excluded.jsonl");
+    if (excluded.object.length == 0)
+    {
+        if (exists(f))
+            remove(f);
+        return;
+    }
+    auto b = appender!string;
+    foreach (k; excluded.object.keys.sort)
+    {
+        JSONValue j = JSONValue.emptyObject;
+        j["name"] = k;
+        j["reason"] = excluded[k];
+        b.put(canonical(j));
+        b.put('\n');
+    }
+    write(f, b[]);
 }

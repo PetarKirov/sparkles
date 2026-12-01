@@ -97,7 +97,8 @@ struct Override
 
 /// Votes one fixture. `fixture` is its tree; `runs` the engines that ran it.
 JSONValue voteFixture(string name, string corpus, string source, ref const Element fixture,
-    const(Element)* viewport, const(Run)[] runs, const(Override)* override_)
+    const(Element)* viewport, const(Run)[] runs, const(Override)* override_, string base = null,
+    JSONValue extra = JSONValue.init)
 {
     const flat = flatten(fixture);
     const parents = flat.parents;
@@ -110,12 +111,18 @@ JSONValue voteFixture(string name, string corpus, string source, ref const Eleme
     rec["fixture"] = toJson(fixture);
     if (viewport !is null)
         rec["viewport"] = toJson(*viewport);
-    rec["html"] = renderBody(fixture, viewport);
-    rec["features"] = JSONValue(featuresOf(fixture));
+    if (base.length)
+        rec["base"] = base;
+    if (extra.type == JSONType.object)
+        foreach (string k, x; extra.object)
+            rec[k] = x;
+    rec["html"] = renderBody(fixture, viewport, base != "ua");
+    rec["features"] = JSONValue(featuresOf(fixture, base));
 
     // Per-engine votes, and each valid one's rounded edges.
     JSONValue votes = JSONValue.emptyObject;
     long[4][][string] rounded;
+    double[4][][string] relative; // unrounded edges, relative to the root's top-left
     foreach (ref run; runs)
     {
         JSONValue v = JSONValue.emptyObject;
@@ -139,12 +146,34 @@ JSONValue voteFixture(string name, string corpus, string source, ref const Eleme
                 v["first"] = JSONValue(m.first.map!(b => JSONValue([b.x, b.y, b.w, b.h])).array);
             }
             rounded[run.engine] = roundedEdges(*m, parents);
+            auto a = absoluteEdges(*m, parents);
+            const ox = a[0][0], oy = a[0][1];
+            foreach (ref q; a)
+                q = [q[0] - ox, q[1] - oy, q[2] - ox, q[3] - oy];
+            relative[run.engine] = a;
         }
         votes[run.engine] = v;
     }
     rec["votes"] = votes;
 
-    // Classes of engines with identical rounded edges.
+    // Classes of engines with the same layout: identical rounded edges, or (the research's §5.5)
+    // off the pixel grid and within 1 px at every unrounded edge (Gecko's 1/60 px against
+    // Blink's and WebKit's 1/64 px can round an edge either way).
+    bool same(string x, string y)
+    {
+        if (rounded[x] == rounded[y])
+            return true;
+        bool fractional;
+        double worst = 0;
+        foreach (i, q; relative[x])
+            foreach (k; 0 .. 4)
+            {
+                fractional = fractional || !isIntegral(q[k]) || !isIntegral(relative[y][i][k]);
+                worst = max(worst, abs(q[k] - relative[y][i][k]));
+            }
+        return fractional && worst < 1;
+    }
+
     string[][] classes;
     foreach (e; engines)
     {
@@ -152,7 +181,7 @@ JSONValue voteFixture(string name, string corpus, string source, ref const Eleme
             continue;
         bool placed = false;
         foreach (ref c; classes)
-            if (rounded[c[0]] == rounded[e])
+            if (c.all!(x => same(x, e)))
             {
                 c ~= e;
                 placed = true;
@@ -201,10 +230,16 @@ JSONValue voteFixture(string name, string corpus, string source, ref const Eleme
                 med[i][k] = median(abses.map!(a => a[i][k]).array);
         exact = exact && abses.all!(a => a == abses[0]);
         rec["exact"] = exact;
+        if (!exact)
+            rec["features"] = JSONValue(rec["features"].array.map!(x => x.str).array ~ "subpixel");
 
         JSONValue expected = JSONValue.emptyObject;
         expected["nodes"] = JSONValue(boxesFromEdges(med, parents).map!(b => JSONValue([b.x, b.y, b.w, b.h])).array);
-        expected["edges"] = JSONValue(rounded[agree[0]].map!(q => JSONValue(q[])).array);
+        if (agree.all!(e => rounded[e] == rounded[agree[0]]))
+            expected["edges"] = JSONValue(rounded[agree[0]].map!(q => JSONValue(q[])).array);
+        else // agreeing within 1 px: the rounded medians
+            expected["edges"] = JSONValue(med.map!(q => JSONValue([jsRound(q[0]), jsRound(q[1]), jsRound(q[2]),
+                jsRound(q[3])])).array);
         foreach (e; trackPreference)
             if (agree.canFind(e))
             {

@@ -460,8 +460,10 @@ unittest
 
 // ---------------------------------------------------------------- HTML out
 
-/// Renders `e` as HTML: the form the browsers lay out and `html` in a golden.
-string renderHtml(ref const Element e)
+/// Renders `e` as HTML: the form the browsers lay out and `html` in a golden. `pretty`
+/// indents nested elements, which adds whitespace text: only for trees where it lays out
+/// as nothing (Taffy's, whose every container is flex or grid).
+string renderHtml(ref const Element e, bool pretty = true)
 {
     auto b = appender!string;
     void walk(ref const Element n, int depth)
@@ -492,10 +494,13 @@ string renderHtml(ref const Element e)
                 b.put(escapeText(c.text));
             else
             {
-                nested = true;
-                b.put('\n');
-                foreach (_; 0 .. depth + 1)
-                    b.put("  ");
+                nested = pretty;
+                if (pretty)
+                {
+                    b.put('\n');
+                    foreach (_; 0 .. depth + 1)
+                        b.put("  ");
+                }
                 walk(*c.element, depth + 1);
             }
         }
@@ -623,11 +628,11 @@ bool sameTree(ref const Element a, ref const Element b) @safe pure nothrow
 }
 
 /// The body of a fixture's page: the root, inside its viewport wrapper if it has one.
-string renderBody(ref const Element root, const(Element)* viewport)
+string renderBody(ref const Element root, const(Element)* viewport, bool pretty = true)
 {
     if (viewport is null)
-        return renderHtml(root);
+        return renderHtml(root, pretty);
     Element v = Element(viewport.tag, viewport.attrs.dup, viewport.style.dup,
         [Child(() @trusted { return cast(Element*) &root; }(), null)]);
-    return renderHtml(v);
+    return renderHtml(v, pretty);
 }

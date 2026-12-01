@@ -19,26 +19,36 @@ import oracle.jsonout : canonical;
 /// The calibration probe: a 10 px box and Ahem "HHHH" (40 px) in the fixtures' own setting.
 enum calibrationBody = `<div id="test-root" style="display: block;">`
     ~ `<div id="cal-box" style="width: 10px; height: 10px;"></div>`
-    ~ `<span id="cal-text">HHHH</span></div>`;
+    ~ `<span id="cal-text" style="font: 10px/1 Ahem;">HHHH</span></div>`;
 
 /// The page that lays out `corpus` with `baseCss`, `k` fixtures in flight.
-string batchPage(const(CorpusEntry)[] corpus, string baseCss, int k)
+string batchPage(const(CorpusEntry)[] corpus, string baseCss, string uaCss, int k)
 {
     JSONValue fx = JSONValue.emptyObject;
     foreach (ref e; corpus)
-        fx[e.name] = renderBody(*e.fixture, e.viewport);
+        fx[e.name] = JSONValue([JSONValue(e.base == "ua" ? 1 : 0),
+            JSONValue(renderBody(*e.fixture, e.viewport, e.base != "ua"))]);
+    // Head 0: Taffy's gentest setting. Head 1 ("ua"): the UA stylesheet and WPT's Ahem, nothing else.
     const head = `<!doctype html><html><head><meta charset="utf-8"><style>` ~ baseCss
         ~ `</style></head><body class="border-box ltr">`;
+    const uaHead = `<!doctype html><html><head><meta charset="utf-8"><style>` ~ uaCss ~ `</style></head><body>`;
     // `</` must not appear inside the script: it would close it.
     string js(string s) => canonical(JSONValue(s)).replace("</", `<\/`);
     auto p = appender!string;
     p.put(`<!doctype html><html><head><meta charset="utf-8"><title>css-grid-oracle</title></head><body><script>
 const FX = `);
     p.put(canonical(fx).replace("</", `<\/`));
-    p.put(";\nconst HEAD = ");
+    p.put(";\nconst HEADS = [");
     p.put(js(head));
+    p.put(", ");
+    p.put(js(uaHead));
+    p.put("]");
     p.put(";\nconst CAL = ");
     p.put(js(calibrationBody));
+    import std.algorithm : all;
+
+    p.put(";\nconst CAL_HEAD = ");
+    p.put(corpus.all!(e => e.base == "ua") ? "1" : "0");
     p.put(";\nconst K = ");
     import std.conv : to;
 
@@ -50,18 +60,22 @@ const FX = `);
 }
 
 private enum measureScript = `
-function frame(body) {
+const SKIP = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'TITLE', 'TEMPLATE', 'NOSCRIPT']);
+function elementsOf(root) {
+    return [root, ...[...root.querySelectorAll('*')].filter(e => !SKIP.has(e.tagName.toUpperCase()))];
+}
+function frame(head, body) {
     const f = document.createElement('iframe');
     f.style.cssText = 'width:800px;height:600px;border:0;position:absolute;left:0;top:0';
     const loaded = new Promise(r => f.onload = r);
-    f.srcdoc = HEAD + body + '</body></html>';
+    f.srcdoc = head + body + '</body></html>';
     document.body.appendChild(f);
     return loaded.then(() => f.contentDocument.fonts.ready).then(() => f);
 }
 function measure(doc) {
     const root = doc.getElementById('test-root');
     if (!root) return {error: 'no #test-root'};
-    const els = [root, ...root.querySelectorAll('*')];
+    const els = elementsOf(root);
     const rr = root.getBoundingClientRect();
     const nodes = els.map(e => {
         const r = e.getBoundingClientRect();
@@ -78,7 +92,7 @@ function measure(doc) {
 async function one(name) {
     let f;
     try {
-        f = await frame(FX[name]);
+        f = await frame(HEADS[FX[name][0]], FX[name][1]);
         const d = f.contentDocument;
         const first = measure(d);
         // Query what describeElement (Taffy's gentest) queries, then measure again: an engine
@@ -101,7 +115,7 @@ async function one(name) {
 }
 window.onload = async () => {
     const t0 = performance.now();
-    const c = await frame(CAL);
+    const c = await frame(HEADS[CAL_HEAD], CAL);
     const d = c.contentDocument;
     const cal = {
         box: d.getElementById('cal-box').getBoundingClientRect().width,

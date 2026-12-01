@@ -12,16 +12,23 @@ import std.string : indexOf;
 import oracle.fixture : Element, Flat, flatten;
 
 /// The sorted feature tags of the tree under `root`.
-string[] featuresOf(ref const Element root)
+string[] featuresOf(ref const Element root, string base = null)
 {
+    import std.string : toLower;
+
     string[] tags;
+    bool ahem = base != "ua"; // Taffy's base stylesheet sets Ahem on the root
+    bool text;
     const f = flatten(root);
     foreach (i, e; f.elements)
     {
         const isRoot = i == 0;
         foreach (c; e.children)
             if (c.element is null)
+            {
                 tags ~= "text";
+                text = true;
+            }
         foreach (d; e.style)
         {
             const n = d.name, v = d.value;
@@ -34,6 +41,13 @@ string[] featuresOf(ref const Element root)
                 tag(n.startsWith("padding") ? "percent-padding" : n.endsWith("gap") ? "percent-gap" : "percent");
             if (v.canFind("calc("))
                 tag("calc");
+            if (n == "font-family")
+            {
+                if (v.toLower.canFind("ahem"))
+                    ahem = true;
+                else
+                    tag("non-ahem-font");
+            }
             switch (n)
             {
             case "display":
@@ -160,6 +174,8 @@ string[] featuresOf(ref const Element root)
                     tag("intrinsic-size");
         }
     }
+    if (text && !ahem)
+        tags ~= "non-ahem-font";
     sort(tags);
     return tags.uniq.array;
 }
