@@ -453,9 +453,9 @@ as §5.7 asks.
   manifests each lookup reads, and the cutoff rate, split by whether an edit
   moved lines and by whether it changed a module's interface or only a body.
   The definitions belong to the build-primitives observability specification
-  (`docs/specs/build-primitives/observability/`). The results decide two open
-  build-graph questions: a planning memo past about one second of no-op
-  planning (D37), and interface cutoff (D35).
+  (`docs/specs/build-primitives/observability/`). The results led to
+  interface cutoff (D35, E8), and decide one open build-graph question: a
+  planning memo past about one second of no-op planning (D37).
 - Shards recompile common libraries until a binary cache shares results
   (build graph D41); the measurement records what that costs.
 
@@ -494,8 +494,9 @@ The measurements, on a 32-core host against a cache of its own, `ci test
 Every edit reran the compile of each package that imports the module (159),
 whether or not its interface changed: no compile is cut off, and only links
 are, when the objects they read come out the same (89 of 90 after the body
-edit). That is what interface cutoff (build graph D35) would save, about
-158 compiles of a body-only edit. No-op planning takes 0.12 s, under the
+edit). Interface cutoff (build graph D35, BGK10, E8) stops an edit between
+a body's first line and its last that keeps their number at the module's
+own compiles. No-op planning takes 0.12 s, under the
 second past which D37 asks for a planning memo, but any edit plans afresh
 (about 10 s). Of the 416 compiles and 176 links planned, 330 compiles and
 90 links are needed (the cold run ran 313 of the compiles and reused the

@@ -38,6 +38,7 @@ the code under test.
 | 22. shared verdicts                 | BGX4                                |
 | 23. recorded test inputs            | D42                                 |
 | 24. VFS confinement                 | BGF1–BGF6, invariant 6              |
+| 25. interface cutoff                | BGK10, invariant 5                  |
 | E7. package commands                | BGG7, BGV2; ci CIC24–CIC26          |
 
 ## Oracles
@@ -715,6 +716,59 @@ call trace of its own process, excluding the processes its actions start.
 6. **Identity:** replace a file by a hard link to another with the same size
    and modification time. The digest cache must rehash it (BGF6).
 
+### Oracle 25: interface cutoff
+
+**Source of truth:** a cold build of the edited tree on an empty store, as in
+oracle 21, and the kind of each edit: whether it reaches a body the test's
+compile reads, a declaration, a position, or neither.
+
+**Method:** a library module holds a body a test calls but never reads, one
+with untyped lambdas, a function the test evaluates at compile time, a
+template it instantiates, an `auto` function, a `pragma(inline, true)`
+function, a signature, an enum's value and a struct; the test also reads a
+string import, and a module it both imports and reads as a string. Build the
+test, then for each edit below build it on the same store and cold on an
+empty one, and undo the edit. Every result key, output (the test binary
+included), test verdict and diagnostic must agree; the test's compile must
+run again exactly for the edits marked so:
+
+| Edit                                                            | Test's compile                     |
+| --------------------------------------------------------------- | ---------------------------------- |
+| an unread body, inside its first and last lines, on as many     | reused                             |
+| an unread body gains untyped lambdas, as above                  | reused                             |
+| a unittest of the library, as above                             | reused                             |
+| an unread body gains a line                                     | runs                               |
+| an unread body no longer parses                                 | runs, or both refuse to plan alike |
+| an unread body gains a deprecated form, as above                | runs                               |
+| an unread body gains `in ref`, which only `-preview=in` rejects | runs                               |
+| an unread body gains a `#line` behind a comment                 | runs                               |
+| an unread body spells an anonymous bit field's name             | runs, or both fail alike           |
+| an unread body gains an `invariant`                             | runs                               |
+| the body of a function evaluated at compile time                | runs                               |
+| a template's body                                               | runs                               |
+| an `auto` function's body                                       | runs                               |
+| an inlined function's body                                      | runs                               |
+| a signature, an enum's value, a struct's layout                 | runs                               |
+| a string import                                                 | runs                               |
+| an unread body of a module the test also reads as a string      | runs                               |
+
+Then edit at random, with the compiler alone: a library whose eight bodies are
+a free function's, a template instance's, a virtual method's, a constructor's,
+a template's, a mixin template's (copied, and unread), an `extern (C)`
+function's and a unittest's; and a consumer whose object names symbols by the
+compiler's counters and by location, across two modules. Put each of 74 forms
+in every body, then one or two at random (a fixed seed), until 1500 edits have
+masked to the same text. Compile each of those afresh: its object, diagnostics
+and masks must be those of the unedited compile, which a hit would reuse.
+
+**Revert check:** without the rule on `__`, or the one on `invariant`, the
+random edits and their steps fail. Without the rule on `#`, only
+`d_source.bodies.maskableSpans.rejects` fails: each `#line` tried inside a
+body is refused by another condition as well. The parse check that ignores the compile's flags (the
+parser's defaults) must fail the `in ref` step, and the compiler that numbers
+the parser's generated identifiers fails the fork's `makedeps_bodies_ids.d`
+(its objects differ in a `synchronized` statement's mutex).
+
 ### Oracle E7: package commands
 
 **Source of truth:** dub, at the revision the flake pins, building the same
@@ -936,6 +990,7 @@ dub run --single apps/ci/tools/scan-recipe-vocabulary.d
 | BGK7 | partial: a worktree file whose bytes differ, after the compile, from the digest the compiler reported is not published; the stat proxies and the start probe are E3's | `readManifest` in `libs/build-graph/src/sparkles/build_graph/execute.d` |
 | BGK8 | partial: a compile whose manifest lists a file outside its import, string import and C include roots, its sources, its generators' outputs and the store fails, and publishes nothing; naming the package that holds the file, and the worktree's declared read set, are E3's | `outsideRoots` in `libs/build-graph/src/sparkles/build_graph/execute.d` |
 | BGK9 | partial: a link keys on where each library resolved along its `-L` order, its bytes outside the store, and the candidates absent before it, its `-l` libraries and those its inputs name through `pragma(lib)` alike, and a compile or link on the `pkg-config` search behind its flags: each `.pc` file used, its `Requires` included, and each candidate absent before it; oracle 9's search-input scenarios are E3's | `librarySearch` in `libs/build-graph/src/sparkles/build_graph/execute.d`; `build_graph.execute.keys.coverEveryInput` |
+| BGK10 | partial: the LDC fork's `--makedeps-bodies` lists the unread bodies, and a compile's manifest masks those that DMD's lexer and planning's parser take; a lookup masks the file as it now is, and a hit through the mask names the file afresh; oracle 25 passes on pc2-local and a development host | `maskUnread`, `masksAlike` and `holds` in `libs/build-graph/src/sparkles/build_graph/execute.d`, with `build_graph.execute.interfaceCutoff`; `maskBodies` and `maskableSpans` in `libs/d-source/src/sparkles/d_source/bodies.d`; `bodyParses` in `libs/unittest-layout/src/sparkles/unittest_layout/body_parse.d`; oracle 25 in `apps/ci/tools/graph-oracles.d`; the LDC fork's two `--makedeps-bodies` driver tests ([toolchain testing](../../toolchain/testing.md)) |
 | BGS1–BGS4 | partial: one store beneath `$XDG_CACHE_HOME/sparkles/build/v<N>`, staging and one publishing rename, the loser adopting the winner's entry and naming what differs, a lease journal per holder (layout 4); crash recovery, garbage collection and lease reclamation are E3's | `Store` in `libs/build-graph/src/sparkles/build_graph/store.d`, `ActionDriver` in `libs/build-graph/src/sparkles/build_graph/execute.d` |
 | BGS5 | partial: two bounds, least recently used first down to 90 %, recency from the lease journals and the folds of ended ones, leased overshoot reported, the key marked while its result moves so a lookup then misses, and the digest record kept, serving its consumers' keys until one that misses needs its bytes, when the producer runs from its concrete command and is checked against the record; manifest lists keyed, pruned only after a result or record left, and dropped least recently used last | `evict` and `collectGarbage` of `Store` in `libs/build-graph/src/sparkles/build_graph/store.d`; `build_graph.execute.storeLifecycle`; `build_graph.store.leaseRacesTheMove`; `build_graph.store.leaseJournalRacesTheMove`; `build_graph.store.evict.evictionDueMarker`; `build_graph.store.foldJournals.keepsTheirTimes`; `build_graph.store.evict.manifests`, `build_graph.store.evict.reviewCases` (an incomplete prune writes no marker, a hit restores a lost block, a failed block read is not remembered, the sweep keeps young and named blocks, a list a hit used outlives a later-written one, preimages go before digest records); after an eviction `plan-graph --run=versions` serves its 7 compiles from their records while the link hits, and with the link evicted too makes them for it |
 | BGS6 | delivered: every lookup checks each output's presence and size and that its record exists and parses as its key's (a missing, malformed or other key's record is corrupt; another format's or an unreadable one only a miss), a random sample of hits (one in 64, `RunLayout.hashSample`; one rehashes every hit) also has every digest rehashed, and verification rehashes every entry; a corrupt entry moves to `trash/` | `Store` (its `find`) in `libs/build-graph/src/sparkles/build_graph/store.d`; `build_graph.execute.storeEdgeCases` |

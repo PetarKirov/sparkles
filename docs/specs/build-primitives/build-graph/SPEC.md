@@ -919,6 +919,99 @@ what their searches did not find, as compiles do (BGK2):
 _Rationale:_ a `.pc` file or a library created earlier on a search path changes
 what an action uses without changing anything it read.
 
+**BGK10: Bodies a compile never read.** A compile reads a module it imports
+without compiling it in two ways: its parser reads every byte, and its
+semantic analysis reads the declarations and only the function bodies it
+needs. With a compiler that lists the others, a compile's manifest **must**
+key such a module by its **masked text**, the module with each of those
+bodies masked, rather than by its bytes
+([D35](./decisions.md#d35-interface-cutoff-through-unread-bodies-proposed)):
+
+- **The listing:** on LDC, `--makedeps-bodies` names, for each module the
+  compile imported without compiling it, the outermost bodies it parsed but
+  never read: never analysed in any copy of their declaration (a template
+  instance, a `static foreach` iteration, a mixin template), so never
+  evaluated at compile time, instantiated, inferred or compiled, and never
+  inspected to decide whether to inline them; nor nested in a body read. It
+  names each unittest of such a module too, which the parser skips by
+  counting braces, and never a function literal's body, nor one after a
+  `#line` directive. With it, the parser names the identifiers it generates
+  by their location (and after `#line`, their byte offset), never by a
+  process-wide count, so its objects' symbol names differ from those of a
+  compile without it, whose declared key is another.
+- **What is masked:** the lines strictly between a listed body's first line
+  and its last, which hold nothing but the body; its first and last lines
+  are kept whatever else they hold, as is every line outside it, so a
+  diagnostic that shows a line shows it alike. A body is masked only when
+  DMD's lexer finds it whole, a `{` and the `}` that closes it or a
+  shortened function's `=>` and the `;` that ends it, with no lexical error
+  or `__EOF__` inside; when none of its tokens, those of token and
+  interpolated strings included, is an `invariant` or an identifier that
+  starts with `__`; when no `:` follows the keyword of a type it
+  declares, as an anonymous bit field has; when it spans three lines at least,
+  and no token or comment crosses into or out of the masked lines, so its
+  last line starts as code, at a depth of brackets the mask keeps;
+  when its file starts with no byte order mark, is in UTF-8 and DMD's lexer
+  finds no special token sequence (`#line`, however spelled) in it, token and
+  interpolated strings included; and when
+  planning's DMD parser
+  ([D56](./decisions.md#d56-planning-reads-d-source-with-dmds-lexer-and-parser-accepted))
+  takes it without an error, a warning, a deprecation or a message, under
+  its strictest settings whatever the compile passes: `-preview=in`,
+  `-transition=in` and the latest edition. A compile that names another
+  identifier table (`-identifiers=`) asks for no listing. The masked lines
+  are replaced by the body's kind, their number and that depth; every other
+  byte is kept.
+- **The key:** a masked entry enters the result key (BGK3) by its path and
+  the BLAKE3 digest of the masked text, not by its bytes. The manifest list
+  also keeps the file's digest and each mask's byte range, which a lookup
+  starts from.
+- **A lookup:** a masked entry holds while the file's digest is the one it
+  records, or while the file as it now is masks to the same text, each body
+  found where the text before it ends. A hit through the mask **must**
+  record the file's digest and the bodies' ranges as they now are, as the
+  manifest of that result key, and the run reports the compile as reused
+  through unread bodies.
+- **What stays keyed by bytes:** a module in the Nix store, which BGK2 never
+  checks; a module that a string import also read; one with no body that
+  can be masked; the compile's own sources, which its declared key covers;
+  and every module of a compile whose compiler writes no listing or no
+  search probes (BGK2), which alone tell a module from a string import, or
+  that runs without a parse check.
+
+The cutoff holds only for an edit between a body's first line and its last
+that keeps their number: a body that gains or loses a line moves every later
+declaration, whose lines reach debug information, `__LINE__`, assertion
+messages and the names the compiler gives lambdas and unittests, and changes
+the key. A function literal's body is never listed: it is part of an
+expression, which `__traits(isSame)` compares without analysing it.
+
+_Rationale:_ a compile is a deterministic function of the bytes it reads
+(invariant 1). A masked body was parsed and nothing else, so the compile
+depends on it only through whether it parses and what the parser says of it,
+which the parse check covers; where the text after it lies, which the
+number of its masked lines fixes, the lines around them kept whole; the
+lines a diagnostic shows, all of which are kept; the state the parser leaves
+behind, which the conditions exclude: `#line` and `__EOF__`; the count of generated
+identifiers, which a copy of an `invariant` advances even where nothing
+analyses it; and the table of identifiers that every file shares, whose first
+entry of a name says whether it is anonymous, so a body that spells one of the
+compiler's own names (all start with `__`) could make an anonymous bit field
+a named one, and one that declares such a field enters its generated name. Everything else a body may hold (an import, a mixin, a `version`
+or `debug` assignment, a `static if`, a `pragma`, a linkage, an `asm` label, a
+nested type, unittest or module constructor, a `static` symbol) takes effect
+only when the body is analysed, and is then a read; names made from a location
+are the location's own, and locations are compared and hashed only for
+equality; and the lexer, which reads it as a whole
+body. A read is recorded by the function's declaration, which every copy of
+it keeps, since analysis may wrap a body in another statement first (a
+constructor's in a `try`). Everything a compile analyses (a template it instantiates, a function
+it evaluates, an inferred return type, a body it inlines or considers
+inlining) is a body it read, kept byte for byte, as is every declaration. Two
+files that mask alike therefore compile alike, and a cold compile of the
+edited file reads the same bodies, lists the same ones and keys the same
+masked text: its result key is the one a lookup reused (invariant 5).
+
 ## 6. The shared store
 
 The store's layout is:
