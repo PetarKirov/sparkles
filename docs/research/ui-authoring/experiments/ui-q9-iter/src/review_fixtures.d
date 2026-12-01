@@ -36,7 +36,7 @@ shared static this()
 }
 
 /// Taffy corpus: passes may not drop below this (raise it as gaps close).
-enum taffyFloor = 224;
+enum taffyFloor = 411;
 
 private JSONValue overrides() @trusted
 {
