@@ -109,6 +109,15 @@ struct RunLayout
     */
     string[] keyedHandlers;
 
+    /**
+    BGK10: whether a function body parses without a diagnostic. A compile's
+    manifest masks the bodies of an imported module that it never read only
+    while each parses, and a lookup takes a masked entry only while each
+    body found where it lay still does. Null keys every module by its
+    bytes: no interface cutoff.
+    */
+    BodyParses bodyParses;
+
     /// The output directory of action `id`: its `$OUT`.
     string outOf(TaskId id) const @safe pure nothrow => runDirectory ~ "/out/" ~ idPath(id);
 
@@ -429,13 +438,34 @@ import sparkles.build_primitives.task.live_view : LiveView, Transcript, Transcri
 import sparkles.build_primitives.task.model : OutcomeKind, TaskEvent, TaskOutcome, kindOf;
 import sparkles.build_primitives.task.process : EventChannel, InProcessHandler, ProcessDriver, ProcessDriverOptions;
 import sparkles.event_horizon.sched : Sched;
-import sparkles.build_graph.probes : eachAbsent, isImmutableRoot, parseProbes, Probes;
+import sparkles.build_graph.probes : eachAbsent, isImmutableRoot, parseProbes, Probes, under, unresolved;
+import sparkles.d_source.bodies : BodyKind, BodyParses, BodySpan, MaskedSpan, maskableSpans, maskBodies;
 import sparkles.build_graph.listings : DirectoryListings;
 import sparkles.build_graph.store : Manifest, ManifestEntry, OutputRecord, ResultRecord, Store,
-    preimageDifferences, differences,
+    preimageDifferences, differences, spansText,
     cacheDirTag, declaredKeyOf, formatVersion, hexOf, layoutDir, layoutVersion, parseHex, readAll, readBytes,
     identityMask, resultKey, statPath, resolvedPath;
 import sparkles.build_graph.fast_path : entriesDigest, Fact, FactKind, FactRoot, FastHit, FastRecord, writable;
+import sparkles.store.store : StoreSpan = MaskedSpan;
+
+// The store keeps a manifest's masked spans as its own type, so that it
+// depends on no D source tools (BGK10); the two are the same pair of offsets.
+private StoreSpan[] toStoreSpans(const(MaskedSpan)[] spans) @safe pure nothrow
+{
+    auto r = new StoreSpan[spans.length];
+    foreach (i, s; spans)
+        r[i] = StoreSpan(s.first, s.end);
+    return r;
+}
+
+/// ditto, back
+private MaskedSpan[] fromStoreSpans(const(StoreSpan)[] spans) @safe pure nothrow
+{
+    auto r = new MaskedSpan[spans.length];
+    foreach (i, s; spans)
+        r[i] = MaskedSpan(s.first, s.end);
+    return r;
+}
 import sparkles.base.vfs.types : EntryKind, Stat;
 import sparkles.test_runner.attributes : serial;
 
@@ -489,6 +519,9 @@ struct RunStats
     string[string] missExplained;
     /// The tasks published under a conservative key (BGK6).
     string[] conservativelyKeyed;
+    /// BGK10: the compiles a lookup reused although a module they import
+    /// changed, in bodies they never read: the interface cutoff.
+    string[] cutOff;
     /// The tasks whose replacement (BGS7) waits for a live lease another
     /// process holds: their published result stays.
     string[] replaceWaits;
@@ -564,6 +597,8 @@ struct RunStats
             s ~= "; " ~ text(misses[c]) ~ " " ~ c ~ " misses";
         if (conservativelyKeyed.length)
             s ~= "; " ~ text(conservativelyKeyed.length) ~ " conservatively keyed (BGK6)";
+        if (cutOff.length)
+            s ~= "; " ~ text(cutOff.length) ~ " reused through unread bodies (BGK10)";
         if (futureTimes.length)
             s ~= "; " ~ text(futureTimes.length) ~ " files dated in the future, rehashed: " ~ futureTimes.join(", ");
         return s;
@@ -1015,6 +1050,71 @@ string testedSourcePath(string dir, string source) @safe pure nothrow
     assert(makeRulePrerequisites("x.o: \\\n  a/m.d \\\n  b/with\\ space.d \\\n  c/$$d.d\n")
         == ["a/m.d", "b/with space.d", "c/$d.d"]);
     assert(makeRulePrerequisites("x.o:\n") is null);
+}
+
+/**
+BGK10: the bodies a compiler's `--makedeps-bodies` lists, by each module's
+path as `name` gives it: a `module <path>` line, then a `<first> <last>`
+line per body, in ascending order. A module whose list is malformed is
+left out, so it stays keyed by its bytes.
+*/
+BodySpan[][string] parseBodyListing(const(char)[] text, scope string delegate(string) @safe pure name) @safe pure
+{
+    import std.algorithm.iteration : splitter;
+    import std.conv : ConvException, to;
+    import std.string : indexOf;
+
+    BodySpan[][string] listed;
+    string current;
+    BodySpan[] spans;
+    bool good;
+    void close()
+    {
+        if (current.length && good && spans.length)
+            listed[current] = spans;
+        current = null;
+        spans = null;
+    }
+    // LF only: a path may hold a CR.
+    foreach (line; text.splitter('\n'))
+    {
+        if (line.startsWith("module "))
+        {
+            close();
+            current = name(line["module ".length .. $].idup);
+            good = true;
+            continue;
+        }
+        if (!line.length || !current.length)
+            continue;
+        const space = line.indexOf(' ');
+        BodySpan span;
+        try
+        {
+            if (space <= 0)
+                throw new ConvException("no space");
+            span.first = line[0 .. space].to!uint;
+            span.last = line[space + 1 .. $].to!uint;
+        }
+        catch (ConvException)
+        {
+            good = false;
+            continue;
+        }
+        if (span.last < span.first || spans.length && span.first <= spans[$ - 1].last)
+            good = false;
+        spans ~= span;
+    }
+    close();
+    return listed;
+}
+
+///
+@("build_graph.execute.parseBodyListing")
+@safe pure unittest
+{
+    const listed = parseBodyListing("module ./a/m.d\n3 9\n12 40\nmodule b.d\n9 3\nmodule c.d\n", (string p) => p[0 .. 2] == "./" ? p[2 .. $] : p);
+    assert(listed.length == 1 && listed["a/m.d"] == [BodySpan(3, 9), BodySpan(12, 40)]);
 }
 
 /**
@@ -1841,13 +1941,14 @@ struct ActionDriver
         // BGS6: a corrupt entry a lookup moved to `trash/` is a notice.
         bool keyedConservatively; // the hit, a failure under its BGK6 key
         bool lookupUnsettled; // the lookup met a corrupt or unreadable entry (not a mark)
+        bool lookupCut; // the hit came through unread bodies (BGK10)
         const(ResultRecord)* lookupReporting()
         {
             const sample = store.hashSample;
             if (rehashHit)
                 store.hashSample = 1;
             store.brokenSeen = false;
-            auto r = lookup(**a, declared, keyedConservatively);
+            auto r = lookup(**a, declared, keyedConservatively, lookupCut);
             store.hashSample = sample;
             lookupUnsettled = store.brokenSeen;
             // Taken before any notice: delivering one can park this fiber
@@ -1871,6 +1972,8 @@ struct ActionDriver
                 if (adopt(id, *hit))
                 {
                     ctx.reused();
+                    if (lookupCut)
+                        stats.cutOff ~= id.text;
                     stats.count(kind, true);
                     stats.resultKeys[id.text] = hit.resultKey;
                     if (hit.status == 0)
@@ -2963,8 +3066,12 @@ struct ActionDriver
             ubyte[32] d;
             if (!digestOf(f.path, d))
                 return ["manifest", f.path ~ " is gone"];
-            if (d != f.digest)
+            MaskedSpan[] located;
+            if (d != f.digest && !f.isMasked)
                 return ["manifest", f.path ~ " changed"];
+            // BGK10: outside the bodies the compile never read.
+            if (d != f.digest && !masksAlike(f, d, located))
+                return ["manifest", f.path ~ " changed outside the bodies its compile never read"];
         }
         foreach (path; list[0].absent)
             if (!path.startsWith("/nix/store/") && present(path))
@@ -3387,6 +3494,13 @@ struct ActionDriver
     // `conservative` says the hit is a failure under its BGK6 key.
     private const(ResultRecord)* lookup(ref const Action a, string declared, out bool conservative)
     {
+        bool cut;
+        return lookup(a, declared, conservative, cut);
+    }
+
+    // ditto; `cut` says the hit came through unread bodies (BGK10).
+    private const(ResultRecord)* lookup(ref const Action a, string declared, out bool conservative, out bool cut)
+    {
         // BGS6: a success must record each file the action declares.
         string[] required;
         foreach (ref o; a.outputs)
@@ -3395,16 +3509,25 @@ struct ActionDriver
         if (!withManifest(a))
             return withStore!((ref s) => s.find(declared, required))(this);
         auto list = withStore!((ref s) => s.manifests(declared))(this);
+        // BGK10: a module may have changed in bodies the compile never read.
+        // A manifest that names every file as it is wins first: another
+        // worktree's, under the same key, is masked only when none does,
+        // and the hit's manifest then names the file as it now is.
+        foreach (masking; [false, true])
         foreach (ref m; list)
-            if (holds(m))
+        {
+            Manifest now;
+            if (holds(m, now, masking))
             {
                 const key = resultKey(declared, m);
                 if (auto r = withStore!((ref s) => s.find(key, required))(this))
                 {
-                    withStore!((ref s) => s.useManifest(declared, m, key, list))(this);
+                    cut = now.files.length > 0;
+                    withStore!((ref s) => s.useManifest(declared, cut ? now : m, key, list, cut))(this);
                     return r;
                 }
             }
+        }
         // A failure published without a manifest (BGA9), under the
         // conservative key of the roots it searched.
         const conservativeKey = failureKey(a, declared);
@@ -3456,13 +3579,45 @@ struct ActionDriver
 
     private bool holds(const ref Manifest m)
     {
-        foreach (ref f; m.files)
+        Manifest now;
+        return holds(m, now, true);
+    }
+
+    /*
+    Whether `m` holds, its files read once per run. BGK10: a masked entry
+    whose file's bytes changed holds while the file masks to the text it
+    records; `now` is then `m` with each such entry naming the file's
+    current bytes and bodies, and has no files when none changed. Without
+    `masking`, every file must hold its recorded bytes.
+    */
+    private bool holds(const ref Manifest m, out Manifest now, bool masking)
+    {
+        ManifestEntry[] moved;
+        foreach (i, ref f; m.files)
         {
             if (f.path.startsWith("/nix/store/"))
                 continue; // a store path's content is its name's
             ubyte[32] d;
-            if (!digestOf(f.path, d) || d != f.digest)
+            if (!digestOf(f.path, d))
                 return false;
+            if (d == f.digest)
+                continue;
+            MaskedSpan[] located;
+            if (!masking || !f.isMasked || !masksAlike(f, d, located))
+                return false;
+            if (!moved.length)
+            {
+                moved = new ManifestEntry[](m.files.length);
+                foreach (j, ref g; m.files)
+                    moved[j] = ManifestEntry(g.path, g.digest, g.unread.dup, g.masked);
+            }
+            moved[i].digest = d;
+            moved[i].unread = toStoreSpans(located);
+        }
+        if (moved.length)
+        {
+            now = cast(Manifest) m;
+            now.files = moved;
         }
         // BGK2: a run validates each directory it lists once, so the
         // listings start their one check with the run.
@@ -3991,7 +4146,140 @@ struct ActionDriver
             m.block = block;
             m.probes = block.digest;
         }
+        maskUnread(id, m, reported);
         return true;
+    }
+
+    /*
+    BGK10: masks, in `m`, each module the compile imported that its compiler
+    lists with bodies it never read (`--makedeps-bodies`): a file in the
+    worktree that no string import read, whose bytes are those the compiler
+    read, keyed by its text with each of those bodies masked that can be
+    ($(REF maskableSpans, sparkles,d_source,bodies)). Any other entry stays
+    keyed by its bytes. Without a parse check, or the compiler's list,
+    nothing is masked.
+    */
+    private void maskUnread(TaskId id, ref Manifest m, const ref Probes reported)
+    {
+        import sparkles.base.hash.blake3 : blake3, Blake3;
+        import sparkles.build_graph.store : parseSpans;
+
+        if (layout.bodyParses is null)
+            return;
+        string listing;
+        if (!readAll(run_, relativeToRun(layout.measureOf(id)) ~ "/bodies", listing))
+            return;
+        const listed = parseBodyListing(listing, (string p) => named(p));
+        if (!listed.length)
+            return;
+        // A file a string import read is keyed by every byte of it.
+        bool[string] stringImported;
+        foreach (ref s; reported.strings)
+            if (s.root != unresolved)
+                stringImported[named(under(reported.stringRoots[s.root], s.name))] = true;
+        foreach (ref e; m.files)
+        {
+            auto spans = e.path in listed;
+            if (spans is null || e.path in stringImported || e.path.startsWith("/") || e.path.startsWith("$"))
+                continue;
+            string key = hexOf(e.digest);
+            foreach (span; *spans)
+                key ~= text(" ", span.first, "-", span.last);
+            auto known = key in maskedAt;
+            if (known is null)
+            {
+                MaskedFile found;
+                ubyte[] bytes;
+                if (worktreeBytes(e.path, bytes) && blake3(bytes) == e.digest)
+                {
+                    const source = cast(const(char)[]) bytes;
+                    found.unread = maskableSpans(source, *spans, &parsesOnce);
+                    Blake3 hasher;
+                    if (found.unread.length
+                            && maskBodies(source, found.unread, &parsesOnce, (const(char)[] p) { hasher.put(p); }))
+                        found.masked = hasher.finish();
+                    else
+                        found.unread = null;
+                }
+                maskedAt[key] = found;
+                known = key in maskedAt;
+            }
+            e.unread = toStoreSpans(known.unread);
+            e.masked = known.masked;
+        }
+    }
+
+    // BGK10: a file's masking, by its digest and the bodies listed: the
+    // bodies masked, none when none can be, and the masked text's digest.
+    private static struct MaskedFile
+    {
+        MaskedSpan[] unread;
+        ubyte[32] masked;
+    }
+    private MaskedFile[string] maskedAt;
+
+    // BGK10: the parse check, asked once per run for each body's text: the
+    // compiles that import a module mostly list the same bodies of it.
+    private bool parsesOnce(const(char)[] text_, BodyKind kind) @safe
+    {
+        const key = (kind == BodyKind.block ? "{" : "=") ~ text_;
+        if (auto known = key in bodiesParse)
+            return *known;
+        const parses = layout.bodyParses(text_, kind);
+        bodiesParse[key.idup] = parses;
+        return parses;
+    }
+
+    private bool[string] bodiesParse;
+
+    /*
+    BGK10: whether the file a masked entry names masks, as it now is, to the
+    text the entry records: its bodies found where the text before each
+    ends, each still a body that parses, and the text outside them the same.
+    `now` is the file's digest; `located` the bodies as they now lie. Decided
+    once per run for each content and list of bodies.
+    */
+    private bool masksAlike(const ref ManifestEntry f, const ref ubyte[32] now, out MaskedSpan[] located)
+    {
+        import sparkles.base.hash.blake3 : blake3, Blake3;
+
+        const key = hexOf(now) ~ " " ~ spansText(f.unread);
+        auto known = key in remasked;
+        if (known is null)
+        {
+            Remasked r;
+            ubyte[] bytes;
+            if (layout.bodyParses !is null && worktreeBytes(f.path, bytes) && blake3(bytes) == now)
+            {
+                const source = cast(const(char)[]) bytes;
+                Blake3 hasher;
+                r.masks = maskBodies(source, fromStoreSpans(f.unread), &parsesOnce, (const(char)[] p) { hasher.put(p); },
+                    r.located);
+                if (r.masks)
+                    r.masked = hasher.finish();
+            }
+            remasked[key] = r;
+            known = key in remasked;
+        }
+        located = known.located.dup;
+        return known.masks && known.masked == f.masked;
+    }
+
+    private static struct Remasked
+    {
+        bool masks;
+        ubyte[32] masked;
+        MaskedSpan[] located;
+    }
+    private Remasked[string] remasked;
+
+    // A worktree file's bytes, read where its links lead (BGF3).
+    private bool worktreeBytes(string path, out ubyte[] bytes)
+    {
+        string resolved = path;
+        if (const r = resolvedPath(worktree, path))
+            resolved = r;
+        return readBytes(worktree, resolved, bytes);
     }
 
     // A compiler's path as a manifest names it, normalized (a C file's
@@ -5603,6 +5891,119 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
         text(stats.reused, stats.executedTasks, "\n", second));
     assert(second.canFind("Error: no"), second);
     assert(second.count(explanation) == 1, second);
+}
+
+/// BGK10: a compile keys an imported module by its text with the bodies it
+/// never read masked. An edit inside one of them, which moves nothing
+/// outside it, reuses the compile's result; any other edit, a body's line
+/// count included, runs it again, and so does every edit when no parse check
+/// is given, or when a string import also reads the module.
+@("build_graph.execute.interfaceCutoff")
+@system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import std.string : indexOf;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : taskId;
+    import sparkles.d_source.bodies : BodyKind;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("interface-cutoff-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            rmdirRecurse(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), side = buildPath(top, "side");
+    mkdirRecurse(buildPath(root, "lib"));
+    mkdirRecurse(side);
+
+    // The module a compile imports, and what its compiler reports of it: the
+    // digest of what it read, its search, and the two bodies it never read.
+    enum original = "module m;\nint f()\n{\n    return 1;\n}\nint g() => 2;\nenum e = 3;\n";
+    void source(string text_, bool stringImported = false)
+    {
+        write(buildPath(root, "lib/m.d"), text_);
+        write(buildPath(side, "digests"), hexOf(blake3(text_)) ~ "  lib/m.d\n");
+        const f = text_.indexOf('{'), g = text_.indexOf("=>");
+        write(buildPath(side, "bodies"), text("module lib/m.d\n", f, " ", text_.indexOf('}'), "\n", g, " ",
+            g + text_[g .. $].indexOf(';'), "\n"));
+        write(buildPath(side, "probes"), "format 1\ncandidates .d\nroot lib\nprobe 0 0 m\n"
+            ~ (stringImported ? "string-root lib\nstring 0 m.d\n" : ""));
+    }
+    const id = taskId("compile", "r.user", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.compile, id, 0,
+        // A compile runs with an empty `PATH`: the shell's builtins copy.
+        TaskAction(ProcessAction(argv: [sh, "-c", "c() { while IFS= read -r l; do printf '%s\\n' \"$l\"; done < \"$1\" > \"$2\"; }; c "
+            ~ side ~ "/digests $MEASURE/digests && c " ~ side ~ "/bodies $MEASURE/bodies && c " ~ side
+            ~ "/probes $MEASURE/probes && printf o > $OUT/x.o", "sh",
+            "-I=lib", "--makedeps-digests=$MEASURE/digests"])),
+        [DeclaredOutput("x.o")], defaultWeight(ActionKind.compile));
+    RunStats stats;
+    size_t runs;
+    bool parses(const(char)[] t, BodyKind k) @safe => t.indexOf("syntax error") < 0;
+    // Whether the compile ran, rather than being reused.
+    bool ran(bool withParser = true)
+    {
+        const run = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache);
+        if (withParser)
+            layout.bodyParses = &parses;
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        auto log = appender!string;
+        stats = RunStats.init;
+        const r = runActions(nodes, g, layout, log, 1, &stats);
+        assert(r.exitCode == 0, log[]);
+        return stats.executedTasks.length == 1;
+    }
+
+    source(original);
+    assert(ran());
+    assert(!ran() && !stats.cutOff.length);
+    // An edit between a body's first line and its last, on as many lines.
+    source("module m;\nint f()\n{\n    return 1 + 41;\n}\nint g() => 2;\nenum e = 3;\n");
+    assert(!ran() && stats.cutOff == [id.text], text(stats.cutOff));
+    // The manifest now names the file as it is: no masking to decide.
+    assert(!ran() && !stats.cutOff.length);
+    source("module m;\nint f()\n{\n    return 1 + 41;\n}\nint g() => 1 + 1;\nenum e = 3;\n");
+    // A body on one line: no line between its first and its last to mask.
+    assert(ran());
+    // A line more, a declaration's change, and a body that no longer parses.
+    source("module m;\nint f()\n{\n    return 1;\n\n}\nint g() => 2;\nenum e = 3;\n");
+    assert(ran());
+    source(original);
+    assert(!ran());
+    source("module m;\nint f()\n{\n    return 1;\n}\nint g() => 2;\nenum e = 4;\n");
+    assert(ran());
+    source(original);
+    assert(!ran());
+    source("module m;\nint f()\n{\n    syntax error\n}\nint g() => 2;\nenum e = 3;\n");
+    assert(ran());
+    // Without a parse check, nothing is masked: a body edit runs it again.
+    source("module m;\nint f()\n{\n    return 5;\n}\nint g() => 2;\nenum e = 3;\n");
+    assert(ran(false));
+    source("module m;\nint f()\n{\n    return 6;\n}\nint g() => 2;\nenum e = 3;\n");
+    assert(ran(false));
+    // A module a string import reads too is keyed by its bytes: here, the
+    // compile of another declared key, whose compiler reports one, so its
+    // first run is a miss whatever it keys; the edit after it is the check.
+    g.actions[0].action.match!((ref ProcessAction p) { p.argv ~= "-J=lib"; }, (ref _) {});
+    source(original, true);
+    assert(ran());
+    source("module m;\nint f()\n{\n    return 3;\n}\nint g() => 2;\nenum e = 3;\n", true);
+    assert(ran());
 }
 
 @("build_graph.execute.expand.outRelative")

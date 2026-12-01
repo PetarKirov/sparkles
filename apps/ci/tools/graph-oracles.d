@@ -142,6 +142,7 @@ immutable Oracle[] oracles = [
     Oracle("21-replay", &oracle21Replay),
     Oracle("bgp2", &oracleBgp2),
     Oracle("24", &oracle24),
+    Oracle("25", &oracle25),
     Oracle("cic11", &oracleCic11),
     Oracle("m8", &oracleM8),
     Oracle("m9", &oracleM9),
@@ -4113,6 +4114,340 @@ Verdict[] oracle3()
     expect("the module a failed __traits(compiles) probe looked for is created", t, {
         t.put("b/opt.d", "module opt;\n");
     }, true);
+    return vs;
+}
+
+// === Oracle 25: interface cutoff ===
+
+/// The library module oracle 25 mutates, one part at a time: each a line
+/// of a body, a declaration or a value its dependant's test uses.
+struct O25Parts
+{
+    string plain = "    return x + 1;";        // a body the dependant calls, never reads
+    string lambdas = "    return x;";          // ditto, where untyped lambdas go
+    string ctfe = "    return x * 3;";         // evaluated at compile time
+    string template_ = "    return x * 2;";    // instantiated
+    string inferred = "    return 3;";         // an `auto` return
+    string inlined = "    return x + 4;";      // `pragma(inline, true)`
+    string signature = "int sig(int x)";
+    string constant = "5";
+    string fields = "int a; int b;";
+    string hiddenPad = "    // unchanged\n";
+    string hidden = "    return x;";           // ditto, where a directive or a generated name goes
+    string test = "    assert(plain(1) == 2);"; // a unittest the library's dependants skip
+
+    string source() const => text("module sparkles.zz_o25l.l;\n\n",
+        "int plain(int x)\n{\n", plain, "\n}\n\n",
+        "int lambdas(int x)\n{\n", lambdas, "\n}\n\n",
+        "int ctfe(int x)\n{\n", ctfe, "\n}\n\n",
+        "T twice(T)(T x)\n{\n", template_, "\n}\n\n",
+        "auto inferred()\n{\n", inferred, "\n}\n\n",
+        "pragma(inline, true) int inlined(int x)\n{\n", inlined, "\n}\n\n",
+        signature, "\n{\n    return x;\n}\n\n",
+        "enum k = ", constant, ";\n\n",
+        "struct S\n{\n    ", fields, "\n}\n\n",
+        // A body after the others: the line its assertion names moves with them.
+        "int after(int x)\n{\n    assert(x >= 0);\n    return x;\n}\n\n",
+        hiddenHead, hiddenPad, hidden, "\n}\n\n",
+        // Its unnamed member's name says where it is.
+        "struct Bits\n{\n    int : 0; int x;\n}\n\n",
+        "unittest\n{\n", test, "\n}\n");
+
+    private enum hiddenHead = "int hidden(int x)\n{\n";
+}
+
+/// How many of oracle 25's edits, every form in every body and then random
+/// ones, must mask.
+enum randomMasked = 1500;
+
+/**
+BGK10's soundness, at random: edits the bodies a compile never read, with
+lines from a pool of forms that reach, or might reach, the compiler's state
+outside a body, and compiles afresh each edit that masks alike. The object,
+the diagnostics and the listing's masks must be those of the compile a hit
+would reuse. `randomMasked` edits are compiled, or a verdict says why not.
+*/
+Verdict randomEdits()
+{
+    import std.random : Random, uniform;
+    import sparkles.build_graph.execute : parseBodyListing;
+    import sparkles.d_source.bodies : BodyKind, MaskedSpan, maskableSpans, maskBodies;
+    import sparkles.unittest_layout.body_parse : bodyParses;
+
+    const dir = freshCache("o25r");
+    mkdirRecurse(dir);
+    enum bodies = 8;
+    // Two lines to replace in each body, between its first and its last.
+    string library(const string[2][] lines)
+    {
+        string b(size_t i) => text("{\n", lines[i][0], "\n", lines[i][1], "\n}\n");
+        return text("module zlib_;\nimport std.conv : to;\nint sink;\n",
+            "void plain(int x)\n", b(0),
+            "struct Box(T)\n{\n    T v;\n    void method(int x)\n", b(1), "    T get() { return v; }\n}\n",
+            "class C\n{\n    void virt(int x)\n", b(2), "    this(int x)\n", b(3), "}\n",
+            "void generic(T)(T x)\n", b(4),
+            "mixin template M()\n{\n    void mixed(int x)\n", b(5), "}\nstruct Mixed { mixin M!(); }\n",
+            "extern (C) void cfun(int x)\n", b(6),
+            "unittest\n", b(7),
+            // Declarations after the bodies, whose names the parser makes.
+            "struct Bits\n{\n    int : 0; int x;\n    int : 3; int y;\n    invariant { assert(true); }\n}\n",
+            "alias lam = (a, b) => a + b;\nstruct Holder(T) { T t; invariant { assert(t == t); } }\n");
+    }
+    enum later = "module zlater;\nstruct LaterBits\n{\n    int : 0; int x;\n    invariant { assert(x == x); }\n}\n"
+        ~ "auto made() => (int a) => a + 1;\n";
+    enum consumer = "module zconsumer;\nimport zlib_;\nimport zlater;\n"
+        ~ "class Anon { }\nenum a = __traits(allMembers, Bits)[0];\nenum b = __traits(allMembers, LaterBits)[0];\n"
+        ~ "pragma(msg, a, \" \", b);\n"
+        ~ "unittest\n{\n    Box!int bx; bx.method(1); plain(bx.get); auto c = new C(1); c.virt(2); cfun(3);\n"
+        ~ "    Holder!int h; LaterBits l; Mixed mx; sink = cast(int) mx.sizeof; synchronized { sink = lam(1, 2) + made()(3) + l.x + h.t; }\n"
+        ~ "    auto o = new class Object { int q = 4; };\n    foreach (i; 0 .. 3) sink += i + o.q;\n"
+        ~ "    switch (sink) { case 1: .. case 3: break; default: }\n    string s = \"x\"; foreach (dchar ch; s) sink += ch;\n"
+        ~ "    static struct Local { int v; invariant { assert(v == v); } } Local lo; sink += lo.v;\n}\n";
+    write(buildPath(dir, "zlater.d"), later);
+    write(buildPath(dir, "zconsumer.d"), consumer);
+    static struct Built
+    {
+        int status;
+        string output;
+        immutable(ubyte)[] object;
+        string listing;
+    }
+    Built compile(string source)
+    {
+        write(buildPath(dir, "zlib_.d"), source);
+        foreach (f; ["o.o", "bodies"])
+            if (exists(buildPath(dir, f)))
+                std.file.remove(buildPath(dir, f));
+        auto r = std.process.execute(["ldc2", "-c", "-g", "-unittest", "-allinst", "-preview=in", "-preview=dip1000",
+            "-checkaction=context", "-I.", "-of=o.o", "--makedeps-bodies=bodies", "zconsumer.d"], null,
+            std.process.Config.none, size_t.max, dir);
+        Built b = {r.status, r.output};
+        if (r.status == 0)
+        {
+            b.object = cast(immutable(ubyte)[]) std.file.read(buildPath(dir, "o.o"));
+            b.listing = readText(buildPath(dir, "bodies"));
+        }
+        return b;
+    }
+    scope bool delegate(const(char)[], BodyKind) @safe parses = (t, k) => bodyParses(t, k);
+    string masked(string source, const(MaskedSpan)[] masks)
+    {
+        string s;
+        return maskBodies(source, masks, parses, (const(char)[] p) { s ~= p; }) ? s : null;
+    }
+    MaskedSpan[] masksOf(string source, string listing)
+    {
+        foreach (path, spans; parseBodyListing(listing, (string p) => p))
+            if (path.length >= 7 && path[$ - 7 .. $] == "zlib_.d")
+                return maskableSpans(source, spans, parses);
+        return null;
+    }
+    static immutable pool = [
+        "    // a comment", "    sink = 1;", "    auto s = \"a } b\";", "    foreach (i; 0 .. 3) { sink += i; }",
+        "    int __anonBitField_L$_C9;", "    struct __anonclass1 { }", "    alias t = q{ int __anonBitField_L$_C9; };",
+        "    auto i2 = i\"$(__anonBitField_L$_C9)\";", "    enum e = __traits(compiles, __anonBitField_L$_C9);",
+        "#line 9", "#/**/line 9", "#line ~~", "#/**/line ~~", "#/+ +/line ~~", "#\v line ~~", "#line ~~ \"./zlib_.d\"", "#/+ /+ +/ +/ line 9 \"zlib_.d\"", "# \t line 9", "#line __LINE__", "    alias q = q{\n#line 9\n};",
+        "    static struct N { invariant { assert(true); } }", "    struct N2 { int : 0; int y; }",
+        "    auto an = new class Object { int z; };", "    auto f = (a, b) => a + b;", "    auto g = delegate(int a) { return a; };",
+        "    mixin(\"int viaMixin;\");", "    mixin(q{ int viaToken; });", "    import std.algorithm : map;", "    static import std.array;",
+        "    static if (is(int == int)) { int k; }", "    version (linux) { int k; } else { int l; }",
+        "    debug { int k; } else { int l; }", "    struct V { version (X) { } debug (Y) { } static this() { } static ~this() { } unittest { } }",
+        "    asm { lab: nop; jmp lab; }", "    __gshared int gs;", "    static shared int ss = 4;", "    extern (C) static void cfun();",
+        "    pragma(mangle, \"cfun\") static void other();", "    pragma(inline, true) static int inl() { return 1; }",
+        "    pragma(msg, \"never\");", "    pragma(lib, \"never\");", "    static assert(0, \"never\");", "    synchronized { sink = 2; }",
+        "    template T(A) { A a; }", "    mixin template MT() { int m; }", "    enum { A, B }", "    union U { int a; float b; }",
+        "    goto done; done: sink = 3;", "    try { sink = 1; } catch (Exception) { } finally { }", "    scope (exit) sink = 1;",
+        "    with (Bits()) { }", "    switch (sink) { case 1: .. case 3: break; default: }", "    auto l = __LINE__; auto m = __FILE__;",
+        "    auto d = __DATE__;", "    __EOF__", "    int x = ;", "    \"unterminated", "    /* open", "    }", "    {", "    void h(in ref int y) { }",
+        "    auto bad = (int a) => { return a; };", "    @(1) int attributed;", "    export static int ex;", "    auto t2 = typeid(int);",
+        "    auto r = r\"#line 3\"; // #line", "    int identifier_$;", "    undefinedName(1, 2);", "    return cast(void) undefinedType.x;",
+        "    alias A2 = int; alias B2 = A2[4];", "    version = Z;", "    debug = Z;", "    deprecated int dep;", "    int[string] aa; aa[\"k\"]++;",
+    ];
+    string[2][] lines;
+    foreach (i; 0 .. bodies)
+        lines ~= ["    // one", "    // two"];
+    const base = library(lines);
+    const first = compile(base);
+    if (first.status != 0)
+        return Verdict("random edits of unread bodies", "the fixture does not compile: " ~ first.output);
+    const masks = masksOf(base, first.listing);
+    // The instance of `Box` that the consumer compiles reads its method.
+    if (masks.length < bodies - 1)
+        return Verdict("random edits of unread bodies", text("only ", masks.length, " of ", bodies - 1, " bodies mask"));
+    const kept = masked(base, masks);
+    const bitLines = [std.algorithm.countUntil(base.lineSplitter.array, "    int : 0; int x;") + 1, 4];
+    auto rng = Random(25);
+    size_t tried, rejected, compiled;
+    size_t[string] accepted;
+    // Every form in every body first, at each line a bit field lies on.
+    const sweep = pool.length * bodies * bitLines.length;
+    while (tried < sweep || compiled < randomMasked && tried < 20_000)
+    {
+        const nth = tried++;
+        auto edited = lines.dup;
+        string[] used;
+        if (nth < sweep)
+        {
+            const form = pool[nth % pool.length];
+            used ~= form;
+            edited[nth / pool.length % bodies][0] = form.split("$").join(bitLines[nth / (pool.length * bodies)].text);
+        }
+        else foreach (_; 0 .. uniform(1, 3, rng))
+        {
+            const form = pool[uniform(0, pool.length, rng)];
+            used ~= form;
+            edited[uniform(0, bodies, rng)][uniform(0, 2, rng)] = form.split("$").join(bitLines[uniform(0, 2, rng)].text);
+        }
+        // `~~` is the number of the next line: a `#line` that renumbers nothing.
+        auto sourceLines = library(edited).split('\n');
+        foreach (i, ref l; sourceLines)
+            l = l.split("~~").join(text(i + 2));
+        const source = sourceLines.join('\n');
+        if (source == base)
+            continue;
+        const now = masked(source, masks);
+        if (now is null || now != kept)
+        {
+            ++rejected;
+            continue;
+        }
+        ++compiled;
+        foreach (u; used)
+            ++accepted[u];
+        const cold = compile(source);
+        string why;
+        if (cold.status != first.status || cold.output != first.output)
+            why = "its diagnostics differ: " ~ cold.output;
+        else if (cold.object != first.object)
+            why = "its object differs";
+        else if (masked(source, masksOf(source, cold.listing)) != kept)
+            why = "a cold compile masks it to another text";
+        if (why.length)
+            return Verdict("random edits of unread bodies", text("edit ", tried, " (", used, "): ", why));
+    }
+    const note = text(compiled, " masked edits compiled to the same object, of ", tried, " tried (", rejected,
+        " not masked); ", accepted.length, " of ", pool.length, " forms masked");
+    return Verdict("random edits of unread bodies", compiled < randomMasked ? "too few masked: " ~ note : null, note);
+}
+
+/**
+BGK10's soundness: for each kind of edit to a module the test imports, the
+test is built and run on the store that built it before, and cold on an
+empty one. The two must agree in every result key, every output's bytes (the
+test binary included), every verdict and every diagnostic
+($(LREF differsFromCold)). The test's compile must run again exactly when
+the edit reaches what it read: an edit inside a body it never read, which
+moves nothing outside the body, reuses its result.
+*/
+Verdict[] oracle25()
+{
+    Verdict[] vs;
+    enum libModule = "src/sparkles/zz_o25l/l.d";
+    auto lib = Fixture.add("o25l", ["dub.sdl": recipeOf("o25l"), libModule: O25Parts.init.source]);
+    // The test: a string import, and a module `v` it both imports and reads
+    // as a string, beside the library's calls. The `synchronized` statement
+    // and the `foreach` name symbols by the compiler's counters.
+    auto t = Fixture.add("o25t", [
+        "dub.sdl": recipeOf("o25t", ["zz-oracle-o25l"], null, null, (ref DubManifest m) {
+            m.importPaths = [platformValues("src", "views")];
+            m.stringImportPaths = [platformValues("views")];
+        }),
+        "views/data.txt": "one\n",
+        "views/v.d": "module v;\n\nint fromV()\n{\n    return 1;\n}\n",
+        "src/sparkles/zz_o25t/t.d": "module sparkles.zz_o25t.t;\n\nimport sparkles.zz_o25l.l;\nimport v : fromV;\n\n"
+            ~ "enum c = ctfe(2);\nenum vText = import(\"v.d\");\nenum data = import(\"data.txt\");\n"
+            ~ "enum bitsName = __traits(allMembers, Bits)[0];\n\n"
+            ~ "unittest\n{\n    int sum;\n    foreach (i; 0 .. 3)\n        sum += twice(i);\n"
+            ~ "    synchronized\n    {\n        sum += plain(1) + lambdas(1) + c + inferred() + inlined(1);\n    }\n"
+            ~ "    sum += sig(1) + k + cast(int) S.sizeof + after(1) + cast(int) typeof(fromV()).sizeof\n"
+            ~ "        + cast(int) [__traits(allMembers, Bits)].length + hidden(1)\n"
+            ~ "        + cast(int) bitsName.length\n"
+            ~ "        + cast(int) (vText.length + data.length);\n"
+            ~ "    assert(sum > 0);\n}\n",
+    ]);
+    const cache = freshCache("o25");
+    const compile = t.task("compile");
+    {
+        auto first = run(t.name, cache, testOutput);
+        if (first.exitCode != 0)
+            return [Verdict("the fixture builds", "it failed:" ~ tailOf(first.log))];
+    }
+    // Applies `mutate`, then builds the test on the warm store and cold: the
+    // two must agree, and the test's compile must have run again exactly
+    // when `reruns`. Each edit is undone after.
+    void expect(string scenario, void delegate(ref O25Parts) mutate, bool reruns,
+        void delegate() edit = null, void delegate() undo = null)
+    {
+        O25Parts parts;
+        mutate(parts);
+        lib.put(libModule, parts.source);
+        if (edit !is null)
+            edit();
+        scope (exit)
+        {
+            lib.put(libModule, O25Parts.init.source);
+            if (undo !is null)
+                undo();
+        }
+        auto warm = run(t.name, cache, testOutput);
+        const coldCache = freshCache("o25");
+        scope (exit)
+            rmdirRecurse(coldCache);
+        auto cold = run(t.name, coldCache, testOutput);
+        const task = taskOf(cold, compile);
+        string why = differsFromCold(warm, cache, cold, coldCache);
+        // Planning's layout lint refuses a module that does not parse: both
+        // runs must refuse it alike.
+        if (!why.length && warm.error.length && warm.error == cold.error)
+        {
+            vs ~= Verdict(scenario, null, "both runs refuse to plan it alike: " ~ warm.error);
+            return;
+        }
+        if (!why.length && !task.length)
+            why = "the test has no one compile";
+        else if (!why.length && executed(warm, task) != reruns)
+            why = reruns ? "the test's compile was reused" : "the test's compile ran again";
+        vs ~= Verdict(scenario, why, text("agrees with a cold build; the test's compile ",
+            reruns ? "ran again" : "was reused", warm.stats.cutOff.canFind(task) ? " through unread bodies" : ""));
+    }
+
+    expect("a body the test never read, on its lines", (ref p) { p.plain = "    return x + 41;"; }, false);
+    expect("a body the test never read gains untyped lambdas, on its lines",
+        (ref p) { p.lambdas = "    alias f = (a, b) => a + b; alias g = y => y; return g(f(x, 0));"; }, false);
+    expect("a unittest of the library, on its lines", (ref p) { p.test = "    assert(plain(2) == 3);"; }, false);
+    expect("a body the test never read gains a line", (ref p) { p.plain = "    x += 40;\n    return x + 1;"; }, true);
+    expect("a body the test never read no longer parses", (ref p) { p.plain = "    return x +;"; }, true);
+    expect("a body the test never read gains a deprecated form, on its lines",
+        (ref p) { p.plain = "    auto f = (int a) => { return a; }; return x + 1;"; }, true);
+    // A parse error only under the compile's `-preview=in`, which planning's
+    // lint, parsing without it, lets through to the compiles.
+    expect("a body the test never read gains `in ref`, which -preview=in rejects",
+        (ref p) { p.plain = "    void h(in ref int y) { } return x + 1;"; }, true);
+    const lines = O25Parts.init.source.lineSplitter.array;
+    const hiddenLine = std.algorithm.countUntil(lines, "int hidden(int x)") + 3;
+    const bitsLine = std.algorithm.countUntil(lines, "    int : 0; int x;") + 1;
+    expect("a body the test never read gains a `#line` behind a comment, on its lines", (ref p) {
+        p.hidden = text("#/**/line ", hiddenLine + 1, "\n    return x;");
+        p.hiddenPad = null;
+    }, true);
+    expect("a body the test never read names an anonymous bit field, on its lines", (ref p) {
+        p.hidden = text("    int __anonBitField_L", bitsLine, "_C9; return x;");
+    }, true);
+    expect("a body the test never read gains an `invariant`, on its lines",
+        (ref p) { p.hidden = "    struct N { invariant { assert(true); } } return x;"; }, true);
+    expect("a function evaluated at compile time", (ref p) { p.ctfe = "    return x * 4;"; }, true);
+    expect("a template's body", (ref p) { p.template_ = "    return x * 3;"; }, true);
+    expect("an inferred return type's body", (ref p) { p.inferred = "    return 4;"; }, true);
+    expect("an inlined function's body", (ref p) { p.inlined = "    return x + 5;"; }, true);
+    expect("a signature", (ref p) { p.signature = "int sig(int x, int y = 0)"; }, true);
+    expect("an enum's value", (ref p) { p.constant = "6"; }, true);
+    expect("a struct's layout", (ref p) { p.fields = "int a; long b;"; }, true);
+    expect("a string import", (ref p) {}, true, { t.put("views/data.txt", "two\n"); },
+        { t.put("views/data.txt", "one\n"); });
+    expect("a body the test never read, in a module it also reads as a string", (ref p) {}, true,
+        { t.put("views/v.d", "module v;\n\nint fromV()\n{\n    return 2;\n}\n"); },
+        { t.put("views/v.d", "module v;\n\nint fromV()\n{\n    return 1;\n}\n"); });
+    vs ~= randomEdits();
     return vs;
 }
 

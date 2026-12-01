@@ -61,6 +61,18 @@ import sparkles.base.io.errors : ErrorKind;
 import sparkles.base.vfs.types : Access, Disposition, EntryKind, isReadOnly, OpenMode, Rights, Stat, StatMask;
 import sparkles.store.probes : parseProbes, Probes;
 
+/**
+A function body a compile never read, as byte offsets into the module's
+text (BGK10): `first` to `end`, both inclusive. The store keeps the spans a
+manifest lists; finding and masking them is the build graph's
+(`sparkles.d_source.bodies`), so the store depends on no D source tools.
+*/
+struct MaskedSpan
+{
+    uint first; ///
+    uint end;   /// inclusive
+}
+
 version (Posix)
 {
     // The system's random source (glibc 2.36 and later, the BSDs, macOS).
@@ -91,13 +103,16 @@ private void fillRandomBytes(scope ubyte[] buf) @trusted nothrow @nogc
     }
 }
 
-/// The store's layout version: the name of its directory, `v6` (BGS1, BGS10).
+/// The store's layout version: the name of its directory, `v7` (BGS1, BGS10).
 /// 3: a key is marked while its result moves (BGS5). 4: a lease is a line in
 /// its holder's journal, and recency comes from the journals (BGS4, BGS5).
 /// 5: a record ends with an `end` line (format 3), and a result whose record is
 /// broken is replaced; format 2's maintenance would drop format 3's lists.
 /// 6: canonicalized tool flags and single-file blobs (BGS1, BGS10).
-enum uint layoutVersion = 6;
+/// 7: a manifest keys a module the compile imported by its text with the
+/// bodies it never read masked (format 5, BGK10); format 4's parser would
+/// skip those entries, and match on the rest.
+enum uint layoutVersion = 7;
 
 /// Every field a file's identity is compared by (BGK5, BGS12): its device
 /// and inode, size, and modification and status-change times.
@@ -109,7 +124,8 @@ enum string layoutDir = text("v", layoutVersion);
 /// The format version of every record and manifest list (BGS10, BGK1): it
 /// changes with any change to how a key, a manifest or a record is made.
 /// 3: a record ends with an `end` line, so one cut short is corrupt (BGS6).
-enum uint formatVersion = 4;
+/// 5: a manifest's `masked` entries (BGK10).
+enum uint formatVersion = 5;
 
 /**
 BGS4: whether the store accepts `key` as a result key. A key names a
@@ -232,11 +248,61 @@ struct OutputRecord
     bool librariesKnown; /// whether `libraries` was read; false for a record that predates them
 }
 
-/// One file a compile read, with the digest of what it read (BGK2).
+/**
+One file a compile read, with the digest of what it read (BGK2).
+
+BGK10: a module the compile imported without compiling it, whose function
+bodies it parsed but some of which it never read, is keyed by `masked`, the
+digest of its text with those bodies masked
+(the build graph's `sparkles.d_source.bodies.maskBodies`), and not by its bytes:
+`unread` lists the masks, as they lay in the file the compile read, and
+`digest` that file's bytes, which a lookup compares first.
+*/
 struct ManifestEntry
 {
     string path;      /// root-relative, or absolute for a store path
     ubyte[32] digest; ///
+    MaskedSpan[] unread; /// the bodies the compile never read; none keys `digest`
+    ubyte[32] masked;  /// with `unread`: the digest of the masked text
+
+    /// Whether `masked` keys it, rather than `digest` (BGK10).
+    bool isMasked() const @safe pure nothrow @nogc => unread.length > 0;
+}
+
+/// A list of masks as a manifest writes it: `<first>-<end>`, joined by `,`.
+string spansText(const(MaskedSpan)[] spans) @safe pure
+{
+    string s;
+    foreach (i, span; spans)
+        s ~= (i ? "," : "") ~ text(span.first, "-", span.end);
+    return s;
+}
+
+/// ditto, back; false for malformed text, or spans out of order.
+bool parseSpans(const(char)[] source, out MaskedSpan[] spans) @safe pure
+{
+    import std.conv : ConvException, to;
+
+    uint after;
+    foreach (part; source.splitter(','))
+    {
+        const dash = part.indexOf('-');
+        if (dash <= 0)
+            return false;
+        MaskedSpan span;
+        try
+        {
+            span.first = part[0 .. dash].to!uint;
+            span.end = part[dash + 1 .. $].to!uint;
+        }
+        catch (ConvException)
+            return false;
+        if (span.end <= span.first || spans.length && span.first < after)
+            return false;
+        spans ~= span;
+        after = span.end + 1;
+    }
+    return spans.length > 0;
 }
 
 /// What a compile resolved (BGK2): the files it read, and the absent
@@ -258,12 +324,29 @@ struct Manifest
     /// a result computes the key it leases (BGK3).
     string resultKey;
 
-    /// The canonical text, one entry per line, files first.
+    /// The canonical text a result key covers, one entry per line, files
+    /// first: a masked entry by its masked digest alone (BGK10), so every
+    /// manifest of the same masked text leads to one result.
     string text() const @safe pure
     {
         string s = probes.length ? "probes " ~ probes ~ "\n" : null;
         foreach (ref f; files)
-            s ~= "file " ~ hexOf(f.digest) ~ " " ~ f.path ~ "\n";
+            s ~= f.isMasked ? "masked " ~ hexOf(f.masked) ~ " " ~ f.path ~ "\n"
+                : "file " ~ hexOf(f.digest) ~ " " ~ f.path ~ "\n";
+        foreach (a; absent)
+            s ~= "absent " ~ a ~ "\n";
+        return s;
+    }
+
+    /// The text a manifest list keeps: $(LREF Manifest.text), with each masked
+    /// entry's bytes and bodies, which a lookup locates the bodies by.
+    string listText() const @safe pure
+    {
+        string s = probes.length ? "probes " ~ probes ~ "\n" : null;
+        foreach (ref f; files)
+            s ~= f.isMasked ? "masked " ~ hexOf(f.masked) ~ " " ~ hexOf(f.digest) ~ " " ~ spansText(f.unread) ~ " "
+                    ~ f.path ~ "\n"
+                : "file " ~ hexOf(f.digest) ~ " " ~ f.path ~ "\n";
         foreach (a; absent)
             s ~= "absent " ~ a ~ "\n";
         return s;
@@ -448,6 +531,21 @@ Manifest[] parseManifestList(const(char)[] source) @safe pure
             current.files ~= e;
             any = true;
         }
+        else if (word(line, "masked", rest))
+        {
+            // <masked> <digest> <spans> <path>
+            ManifestEntry e;
+            if (rest.length < 64 + 1 + 64 + 1 + 4 || !parseHex(rest[0 .. 64], e.masked)
+                    || !parseHex(rest[65 .. 129], e.digest) || rest[64] != ' ' || rest[129] != ' ')
+                return null;
+            const spans = rest[130 .. $];
+            const space = spans.indexOf(' ');
+            if (space <= 0 || !parseSpans(spans[0 .. space], e.unread))
+                return null;
+            e.path = spans[space + 1 .. $];
+            current.files ~= e;
+            any = true;
+        }
         else if (word(line, "absent", rest))
         {
             current.absent ~= rest;
@@ -471,7 +569,7 @@ string manifestListText(const Manifest[] list) @safe pure
 {
     string s = "format " ~ formatVersion.text ~ "\n";
     foreach (ref m; list)
-        s ~= "--\n" ~ (m.resultKey.length ? "key " ~ m.resultKey ~ "\n" : "") ~ m.text;
+        s ~= "--\n" ~ (m.resultKey.length ? "key " ~ m.resultKey ~ "\n" : "") ~ m.listText;
     return s;
 }
 
@@ -479,9 +577,12 @@ string manifestListText(const Manifest[] list) @safe pure
 The version of the manifest extraction: how a compiler's dependency output
 becomes a manifest (BGK2). It enters every compile's result key, so a
 change to the extraction alone, which no declared key sees, still changes
-them (BGK1, oracle 9). Mutable only so the oracle can play another.
+them (BGK1, oracle 9). The masking of unread bodies is part of it (BGK10): its rules
+(`sparkles.d_source.bodies`) and the parse check's DMD parser (the `dmd`
+pin of `sparkles:unittest-layout`). Mutable only so the oracle can play
+another.
 */
-__gshared uint manifestExtraction = 2;
+__gshared uint manifestExtraction = 3;
 
 /// A compile's result key: the digest of its declared key and its
 /// manifest's entries (BGK3), under the manifest extraction's version.
@@ -908,13 +1009,19 @@ struct Store(D)
         => useManifest(declaredKey, m, key, manifests(declaredKey));
 
     /// ditto, with `current` the list a lookup just read for `declaredKey`.
-    void useManifest(string declaredKey, const ref Manifest m, string key, Manifest[] current)
+    /// With `refreshed`, `m` is another manifest of a key the list holds: its
+    /// masked entries name the bytes and bodies a lookup found (BGK10). It
+    /// goes first, and the most recent other one of that key stays, so two
+    /// worktrees whose files differ only in such bodies each keep a manifest
+    /// naming theirs, and repeated edits take no more of the list.
+    void useManifest(string declaredKey, const ref Manifest m, string key, Manifest[] current,
+        bool refreshed = false)
     {
         static if (!readOnly)
         {
             if (!isValidKey(declaredKey) || !isValidKey(key))
                 return;
-            if (current.length && current[0].resultKey == key)
+            if (current.length && current[0].resultKey == key && !refreshed)
             {
                 // The list stands; its block may not, and the hit's own copy of it
                 // restores it.
@@ -926,11 +1033,15 @@ struct Store(D)
                 return;
             Manifest[] list = [cast(Manifest) m];
             list[0].resultKey = key;
+            bool sameKeyKept; // with `refreshed`: one other manifest of `key`, the most recent
             foreach (ref other; current)
             {
                 if (!other.resultKey.length)
                     other.resultKey = resultKey(declaredKey, other);
-                if (other.resultKey != key && list.length < manifestBound)
+                bool keep = other.resultKey != key;
+                if (!keep && refreshed && !sameKeyKept && other.listText != m.listText)
+                    keep = sameKeyKept = true;
+                if (keep && list.length < manifestBound)
                     list ~= other;
             }
             auto dir = writeV().walk("manifests");
@@ -3399,6 +3510,21 @@ private bool word(scope const(char)[] line, string keyword, out string rest) @sa
     assert(listed.length == 1 && listed[0].probes == "ab12" && listed[0].files == m.files);
     assert(resultKey("d", withProbes) != resultKey("d", m), "the block's digest enters the key");
     assert(resultKey("d", m) != resultKey("e", m));
+
+    // BGK10: a masked entry keeps its bytes and bodies, and keys only its
+    // masked digest: one with other bytes or bodies leads to the same result.
+    Manifest masked;
+    masked.files = [ManifestEntry("libs/a.d", digestOf(9), [MaskedSpan(3, 9), MaskedSpan(12, 40)], digestOf(7))];
+    const keptList = parseManifestList(manifestListText([masked]));
+    assert(keptList.length == 1 && keptList[0] == masked, manifestListText([masked]));
+    Manifest moved = masked;
+    moved.files = [ManifestEntry("libs/a.d", digestOf(8), [MaskedSpan(3, 11), MaskedSpan(14, 42)], digestOf(7))];
+    assert(resultKey("d", moved) == resultKey("d", masked));
+    moved.files[0].masked = digestOf(6);
+    assert(resultKey("d", moved) != resultKey("d", masked));
+    assert(resultKey("d", masked) != resultKey("d", m), "a masked entry keys otherwise than its bytes");
+    assert(parseManifestList("format 5\n--\nmasked " ~ hexOf(digestOf(1)) ~ " " ~ hexOf(digestOf(2)) ~ " 9-3 a.d\n") is null,
+        "spans out of order");
 }
 
 /// BGS8: a declared miss names the components whose lines differ, an input
@@ -4098,6 +4224,21 @@ private bool word(scope const(char)[] line, string keyword, out string rest) @sa
     assert(!lists.value.writeFileAtomic("d", listOf("d") ~ "untouched\n").hasError);
     store.useManifest("d", m, a);
     assert(listOf("d").canFind("untouched"));
+
+    // BGK10: a refreshed manifest of a key the list holds goes first, and
+    // keeps only the most recent other one of that key: repeated edits take
+    // no more of the list.
+    foreach (i; 0 .. 5)
+    {
+        ubyte[32] now;
+        now[0] = cast(ubyte) (i + 1);
+        auto refreshed = Manifest([ManifestEntry("x.d", now, [MaskedSpan(1, 9)], zero)]);
+        store.useManifest("d", refreshed, a, store.manifests("d"), true);
+    }
+    const refreshedList = store.manifests("d");
+    assert(refreshedList.length == 2 && refreshedList[0].files[0].digest[0] == 5
+        && refreshedList[1].files[0].digest[0] == 4, listOf("d"));
+    store.useManifest("d", m, a);
 
     // A list without keys, as written before them, gets them on a prune;
     // one whose result is gone is dropped.

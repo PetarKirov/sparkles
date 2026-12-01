@@ -52,6 +52,8 @@ import run_report : DiskChange, Phases;
 import sparkles.build_primitives.workspace.discovery : ReadKind, ReadSet, readWorkspaceAt;
 import sparkles.build_primitives.workspace.package_graph : RecipeRole, buildPackageGraph;
 import sparkles.unittest_layout.lint : checkLayout;
+import sparkles.unittest_layout.body_parse : bodyParses;
+import sparkles.d_source.bodies : BodyKind;
 
 /// The dub platform tokens of the host this driver runs on: a recipe's
 /// `platform="linux-ldc"` settings must not reach a macOS build.
@@ -2019,6 +2021,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         const id = identified(tools, o.cache, !dry);
         tools.dependencyOutput = id.output.digests;
         tools.probesOutput = id.output.probes;
+        tools.bodiesOutput = id.output.bodies && interfaceCutoff;
         g.toolchain = id.toolchain;
         tools.config = g.toolchain.config;
         tools.prefixMaps = g.toolchain.root.length ? [g.toolchain.root ~ "=/ldc"] : null;
@@ -2167,6 +2170,10 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     layout.replaceTasks = o.replaceTasks.dup;
     layout.keyedHandlers = o.keyedHandlers.dup;
     layout.hashSample = o.hashSample;
+    // BGK10: the interface cutoff, which a compile's manifest masks bodies for
+    // only while DMD's parser takes them.
+    if (interfaceCutoff)
+        layout.bodyParses = (const(char)[] text_, BodyKind kind) @safe => bodyParses(text_, kind);
     // BGS12: the whole-run record, for a run whose actions are the kept
     // plan's as selected, and nothing else changes them.
     if (reused && !dry && planDigest.length && !o.check && !o.replaceTasks.length && o.confine == Confinement.none
@@ -3233,10 +3240,20 @@ string hostTools(ref Tools tools, const string[] configs, string cache = null, b
         tools.hosts[config] = HostTools(compiler: entry.ldc, archiver: entry.archiver, cc: entry.cc,
             linker: entry.linker, config: t.config, triple: entry.platform.triple,
             prefixMaps: t.root.length ? [t.root ~ "=/ldc"] : null,
-            dependencyOutput: output.digests, probesOutput: output.probes, identity: t.identity);
+            dependencyOutput: output.digests, probesOutput: output.probes,
+            bodiesOutput: output.bodies && interfaceCutoff,
+            identity: t.identity);
     }
     return null;
 }
+
+/**
+BGK10: whether the run cuts off between compiles: unless
+`SPARKLES_CI_INTERFACE_CUTOFF=0`, which asks the compiler for no listing of
+unread bodies and keys every module by its bytes, as the build did before the
+cutoff (a comparison runs so).
+*/
+bool interfaceCutoff() @safe => environment.get("SPARKLES_CI_INTERFACE_CUTOFF", "1") != "0";
 
 /// Which of the LDC fork's dependency outputs a compiler writes (BGK2):
 /// the digests, which a manifest needs, and the search probes, used only
@@ -3245,6 +3262,9 @@ struct DependencyOutput
 {
     bool digests; /// `--makedeps-digests` (and `--makedeps-absent`)
     bool probes;  /// `--makedeps-probes`
+    /// `--makedeps-bodies` (BGK10), used only with the probes, which tell a
+    /// module apart from a string import
+    bool bodies;
 }
 
 /// ditto: what `compiler --help-hidden` lists, when it exits zero.
@@ -3285,7 +3305,8 @@ DependencyOutput dependencyOptions(string help) @safe pure
     bool has(string name) => help.lineSplitter.any!(l => l.stripLeft.startsWith("--" ~ name ~ "=")
         || l.stripLeft.startsWith("-" ~ name ~ "="));
     const digests = has("makedeps-digests");
-    return DependencyOutput(digests, digests && has("makedeps-probes"));
+    const probes = digests && has("makedeps-probes");
+    return DependencyOutput(digests, probes, probes && has("makedeps-bodies"));
 }
 
 ///
@@ -3297,6 +3318,10 @@ DependencyOutput dependencyOptions(string help) @safe pure
     assert(dependencyOptions("  --makedeps-digests=<filename>   - …\n") == DependencyOutput(true, false));
     assert(dependencyOptions("USAGE: /nix/store/x-makedeps-probes/bin/ldc2 [options]\n  --makedeps-digests=<f> - …\n")
         == DependencyOutput(true, false), "a path naming the option is no option");
+    assert(dependencyOptions("  --makedeps-digests=<f> - …\n  --makedeps-probes=<f> - …\n  --makedeps-bodies=<f> - …\n")
+        == DependencyOutput(true, true, true));
+    assert(dependencyOptions("  --makedeps-digests=<f> - …\n  --makedeps-bodies=<f> - …\n")
+        == DependencyOutput(true, false, false), "the bodies need the probes");
     assert(dependencyOptions("  --makedeps-probes=<filename>   - …\n") == DependencyOutput(false, false),
         "probes only with digests");
 }
@@ -3457,7 +3482,7 @@ private string realPathOf(string path) @safe
     return (() @trusted => r.fromStringz.idup)();
 }
 
-private enum identifiedFormat = 3;
+private enum identifiedFormat = 4;
 private enum size_t identifiedMaximum = 4096;
 
 // A kept identity's text (BGT5): its fields, naming the key it is kept under,
@@ -3469,7 +3494,7 @@ private string identifiedText(const ref IdentifiedTools r, string key) @safe
 
     const fields = text("format ", identifiedFormat, "\nkey ", key, "\nidentity ", r.toolchain.identity,
         "\nconfig ", r.toolchain.config, "\nroot ", r.toolchain.root, "\ndigests ", r.output.digests,
-        "\nprobes ", r.output.probes, "\n");
+        "\nprobes ", r.output.probes, "\nbodies ", r.output.bodies, "\n");
     return fields ~ "sum " ~ hexOf(blake3(cast(const(ubyte)[]) fields)) ~ "\n";
 }
 
@@ -3482,7 +3507,7 @@ private bool parseIdentified(string source, string key, out IdentifiedTools r) @
     import sparkles.base.hash.blake3 : blake3;
     import sparkles.build_graph.store : hexOf;
 
-    static immutable names = ["format", "key", "identity", "config", "root", "digests", "probes", "sum"];
+    static immutable names = ["format", "key", "identity", "config", "root", "digests", "probes", "bodies", "sum"];
     string[names.length] values;
     size_t n, summed;
     foreach (line; source.lineSplitter)
@@ -3502,14 +3527,14 @@ private bool parseIdentified(string source, string key, out IdentifiedTools r) @
         return v == "true" || v == "false";
     }
     if (n != names.length || summed > source.length
-            || hexOf(blake3(cast(const(ubyte)[]) source[0 .. summed])) != values[7])
+            || hexOf(blake3(cast(const(ubyte)[]) source[0 .. summed])) != values[8])
         return false;
     if (values[0] != text(identifiedFormat) || values[1] != key || !key.length || !hex64(values[2]))
         return false;
     if (!inNixStore(values[3]) || values[4].length && !inNixStore(values[4]))
         return false;
-    if (!flag(values[5], r.output.digests) || !flag(values[6], r.output.probes)
-            || r.output.probes && !r.output.digests)
+    if (!flag(values[5], r.output.digests) || !flag(values[6], r.output.probes) || !flag(values[7], r.output.bodies)
+            || r.output.probes && !r.output.digests || r.output.bodies && !r.output.probes)
         return false;
     r.toolchain = Toolchain(values[2], values[3], values[4], true);
     return true;
@@ -3545,15 +3570,20 @@ private bool parseIdentified(string source, string key, out IdentifiedTools r) @
     import sparkles.build_graph.store : hexOf;
 
     string resummed(string fields) => fields ~ "sum " ~ hexOf(blake3(cast(const(ubyte)[]) fields)) ~ "\n";
-    string fieldsOf(string digests, string probes, string config, string identity = "a".replicate(64))
+    string fieldsOf(string digests, string probes, string config, string identity = "a".replicate(64),
+        string bodies = "false")
         => text("format ", identifiedFormat, "\nkey k\nidentity ", identity, "\nconfig ", config,
-            "\nroot /nix/store/x-ldc\ndigests ", digests, "\nprobes ", probes, "\n");
+            "\nroot /nix/store/x-ldc\ndigests ", digests, "\nprobes ", probes, "\nbodies ", bodies, "\n");
     IdentifiedTools back;
     assert(parseIdentified(resummed(fieldsOf("true", "true", "/nix/store/c")), "k", back));
     assert(!parseIdentified(resummed(fieldsOf("yes", "false", "/nix/store/c")), "k", back), "a flag spelled otherwise");
     assert(!parseIdentified(resummed(fieldsOf("false", "true", "/nix/store/c")), "k", back), "probes without digests");
     assert(!parseIdentified(resummed(fieldsOf("true", "false", "/etc/ldc2.conf")), "k", back), "a host configuration");
     assert(!parseIdentified(resummed(fieldsOf("true", "false", "/nix/store/c", "A".replicate(64))), "k", back));
+    assert(parseIdentified(resummed(fieldsOf("true", "true", "/nix/store/c", "a".replicate(64), "true")), "k", back)
+        && back.output.bodies);
+    assert(!parseIdentified(resummed(fieldsOf("true", "false", "/nix/store/c", "a".replicate(64), "true")), "k", back),
+        "bodies without probes");
 }
 
 /// A tool outside the store, or one that is not there, is never kept: its key
@@ -3605,6 +3635,7 @@ string pathTools(out Tools tools, out Toolchain toolchain, string cache = null, 
     const id = identified(tools, cache, keep);
     tools.dependencyOutput = id.output.digests;
     tools.probesOutput = id.output.probes;
+    tools.bodiesOutput = id.output.bodies && interfaceCutoff;
     toolchain = id.toolchain;
     tools.config = toolchain.config;
     if (testTimeout != Duration.max)
