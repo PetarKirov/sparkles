@@ -5251,6 +5251,12 @@ struct RunReporting
     /// ends before it, made once the graph is built: what a run's summary is
     /// gathered from. `null` observes nothing.
     Transcript delegate(const(TaskGraph)*) observer;
+    /// Given each part's statistics, by the part's index, before any action
+    /// runs: its driver fills them on the scheduler's thread as its actions
+    /// end, so a client's in-process action reads there what the run has done
+    /// so far (ci CIC13's check reads the result keys of the actions it
+    /// waited for). `null` watches nothing.
+    void delegate(size_t, const(RunStats)*) watchStats;
 }
 
 /**
@@ -5408,6 +5414,9 @@ in (stats.length == parts.length, "one stats slot per part")
         foreach (n; part.nodes)
             router.partOf[graph.indexOf(withSuffix(n.id, part.idSuffix)).value] = k;
     }
+    if (reporting.watchStats !is null)
+        foreach (k, driver; router.drivers)
+            reporting.watchStats(k, &driver.stats);
     const options = PlainOptions(interlaced: reporting.interlaced, timings: reporting.timings, ci: reporting.ci);
     auto sink = new EventChannel;
     MonotonicClock clock;
@@ -5751,6 +5760,61 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     }
     assert(readText(buildPath(top, "log")).strip == "start c1\nend\nstart c2\nend",
         "the edge across the parts orders them");
+}
+
+/// A client's in-process action reads the run's statistics as they stand
+/// when it starts (`RunReporting.watchStats`): the result key of a keyed
+/// action it waited for is there, before the run ends.
+@("build_graph.execute.watchStats.keysBeforeTheEnd")
+@system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, OutputPolicy, Succeeded, taskId;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("watch-stats-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            rmdirRecurse(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), run = buildPath(cache, "runs", "a");
+    mkdirRecurse(root);
+    mkdirRecurse(run);
+    const made = taskId("generate", "w.where", "library", "ldc", "abc").value;
+    const reader = taskId("test", "w.reader").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, made, 0, TaskAction(ProcessAction(argv: [sh, "-c", "echo x > $OUT/done"],
+        envDelta: [EnvEntry("PATH", environment.get("PATH", ""))])), [DeclaredOutput("done")],
+        defaultWeight(ActionKind.generate));
+    g.actions ~= Action(ActionKind.test, reader, size_t.max, TaskAction(InProcessAction("read-stats", null)), null, 1);
+    g.edges ~= TaskEdge(made, reader, EdgeCondition.onCompletion, EdgeReason.reduction);
+    const(RunStats)* watched;
+    string seen;
+    InProcessHandler[string] handlers;
+    handlers["read-stats"] = (ref TaskContext!Sched ctx, const ref InProcessAction a) {
+        seen = watched.resultKeys.get(made.text, null);
+        return TaskOutcome(Succeeded());
+    };
+    RunReporting reporting;
+    reporting.watchStats = (size_t part, const(RunStats)* stats) { watched = stats; };
+    auto layout = RunLayout(root, run, cache);
+    auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+    RunStats stats;
+    auto log = appender!string;
+    const r = runActions(nodes, g, layout, log, 1, &stats, false, handlers, reporting);
+    assert(r.exitCode == 0, log[]);
+    assert(seen.length && seen == stats.resultKeys[made.text], text(seen, " ", stats.resultKeys));
 }
 
 /// BGS7 and TDM21: a replacement that another live process's lease holds
