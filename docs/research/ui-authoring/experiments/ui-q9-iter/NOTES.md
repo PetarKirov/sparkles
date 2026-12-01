@@ -3,7 +3,1233 @@
 This is a throwaway prototype built on the UI-Q9 geometry prototype
 (`../ui-q9-geometry/`), by way of `../ui-q9-grid/` (the Q2 work, which round 1
 started from). Q9's notes are kept here as `NOTES-q9.md`. Round 1's brief is
-`BRIEF-round1.md`; its results are the next section.
+`BRIEF-round1.md`; round 2's is `BRIEF-round2.md`. Their results are the next two sections.
+
+## Round 2: full CSS Grid Level 2 and subgrid compliance (part B)
+
+Round 2's brief is `BRIEF-round2.md`. Part A (`proto/ui-q9-r2-oracle`)
+built the three-engine oracle (`fixtures/oracle/`, schema
+`sparkles.css-grid-oracle/1`: Chromium 156, Firefox 158, WebKitGTK 2.54
+vote); this part made the engine pass it. Nothing was cut and nothing was
+optimised beyond keeping round 1's costs in check; the costs added are
+below.
+
+```bash
+cd docs/research/ui-authoring/experiments/ui-q9-iter
+./run.sh 'dub test --compiler=ldc2 --skip-registry=all'   # 152 tests pass (plus any git-ignored src/zz_*.d debug hooks)
+./run.sh 'dub test --compiler=dmd  --skip-registry=all'   # 152 tests pass
+./run.sh 'dub test --compiler=ldc2 --skip-registry=all -- -i fixtures'   # the corpora; logs in out/, table in out/oracle-summary.txt
+```
+
+### Owner's decisions, 2026-11-30
+
+1. **Scope.** A fixture that needs another formatting context (inline
+   formatting, floats, multi-column, tables, line-clamp, …) is outside Grid
+   compliance for now. It counts as "out of scope: <mode>", by mode, not as
+   a fail or a skip.
+   - Part A's label decides (`outOfScope` on the record, worked out from
+     the fixture tree; `scopeOf` in `css_fixtures.d`). Until the labels
+     landed, a classifier by skip reason and round 2's inline failure
+     clusters stood in.
+   - A labelled fixture that passes counts as a pass.
+   - The gate (`fixtures.oracle.all`) covers everything else. In-scope
+     fails and skips stay under ceilings that only fall, to 0
+     (`inScopeFailCeilings`, `inScopeSkipCeilings`). Passes stay over a
+     floor that only rises (`oracleFloors`).
+   - Skip reasons now name the property the harness does not lower.
+   - **Where the labels differ from the owner's count:** part A's rule
+     keeps an atomic inline-level box (`inline-block`, `inline-grid`)
+     alone on its line in scope, as the atom form of Ahem text. So the
+     73 inline-block baseline failures (`grid-align-baseline-flex-*`,
+     `-grid-*`, `grid-container-baseline-001`,
+     `flex-content-resolution-columns-002`,
+     `grid-container-ignores-first-letter-001`) are in scope. So are 31
+     skips: text directly in a grid (15: anonymous grid items, where the
+     fixture tree loses the text's position among the elements), a
+     `column-reverse` flexbox (12) and DejaVu text (4). The owner
+     expected these to be out of scope. Either the rule changes or the
+     engine needs line boxes of atoms with baselines.
+2. **Subgrid edge padding follows the browsers (60 px).** The parked 90 px
+   test is gone, and so is the `subgridEdgeHypothetical` switch, with the
+   hypothetical-item code it guarded. Nothing else needed either.
+   `review.codex.32.subgridUnoccupiedEdgeFollowsBrowsers` asserts the
+   browsers' answer. `codex_subgrid_empty_edge_padding`'s override is
+   `rejected`, so its Chromium/Firefox majority golden gates.
+3. **Overrides.**
+   - `fixtures.oracle.overrides` gates them: an `approved` override must
+     pass, a `rejected` one is ignored (the vote stands), a `proposed` one
+     is run and listed. The log is `out/oracle-overrides.txt`.
+   - An approved override is the record's golden, compared by the
+     record's `exact`. The three Taffy ones are off the pixel grid, so they
+     compare within 1 px.
+   - `taffy-grid` passes **590 of 590**; its floor is 590.
+   - The fix for `grid_absolute_safe_static_outer_cb_tentative`: an
+     abspos box with both insets auto in a static parent gets css-position-3
+     §4.1's inset-modified containing block. It runs from the
+     static-position rectangle's edge on the alignment's side to the far
+     edge of the containing block. Centred, it is centred on the rectangle
+     and reaches out to the nearer edge.
+   - `safe` then aligns an overflowing box to that block's start (§5.2),
+     and `safe` now reaches the core (`Lay`/`CssBox` `jSafe`, `aSafe`).
+     Before, the box aligned in the rectangle itself and ignored `safe`,
+     so boxes 2, 3 and 5 were off.
+   - The focused test is `review.round2.abspos.safeStaticOuterCb`.
+4. **Fractional-font tier: done** (step 4 below). `fixtures.engine.utopia`
+   holds part A's 19 em-atom goldens to the tier gate and the bias check.
+5. **Sticky is deferred** to the scrolling design (UI-Q9, authoring slice
+   A3): `position: sticky` stays out of scope (part A's `sticky` label).
+6. **Lone non-Ahem text runs stay in scope**, laid out with the
+   prototype's advance tables (DejaVu Sans's per-glyph units, DejaVu Sans
+   Mono's 0.6021 em). They move to text-layout's TL-M3 measurements once
+   those exist (TLD-008). Text _in lines_ in such fonts stays out of scope
+   (`dejavu-text`, `dejavu-metrics`, `monospace-text`).
+7. **The tier's bias bound is relative** (part A, SCHEMA.md, `c30ce4d13`):
+   per axis, `|m| ≤ min(max(0.1, W), W + 0.05)`, where `m` is our mean
+   signed error from the median over the edges where the voters are not
+   all integral, and `W` the largest of the voters' own mean deviations.
+   No more biased than the most biased browser (or 0.1 px when every
+   browser is within that), and never 0.05 px past it. The absolute
+   ±0.1 px it replaces was stricter than Chromium (−0.285 px) and Firefox
+   (+0.176 px) vertically. `fixtures.engine.utopia` enforces it.
+
+### Closing round 2: the in-scope tail (current status)
+
+| corpus             | pass      | fail | skip (in scope) | out of scope, by label                                                             | disputed |
+| ------------------ | --------- | ---- | --------------- | ---------------------------------------------------------------------------------- | -------- |
+| `taffy-grid`       | **590**   | 0    | 0               | 0                                                                                  | 0        |
+| `review`           | **46**    | 0    | 0               | 0                                                                                  | 0        |
+| `wpt-check-layout` | **3,406** | 0    | 2               | 37: table 20, pseudo-element 8, sticky 4, multicol 3, block-in-inline+inline-box 2 | 58       |
+| `wpt-subgrid`      | **335**   | 0    | 0               | 1: text-indent 1                                                                   | 4        |
+| `ladybird-subgrid` | **33**    | 0    | 0               | 0                                                                                  | 2        |
+| `fuzz`             | **3**     | 0    | 0               | 0                                                                                  | 2        |
+| `engine-utopia`    | **19**    | 0    | 0               | 0 (all 19 in the font tier, gated by it)                                           | 0        |
+
+Bias (`out/engine-utopia.txt`): horizontal −0.025 px over 2,414 edges
+(bound 0.062: Firefox +0.012 is the worst voter); vertical +0.029 px over
+3,543 edges (bound 0.285: Chromium −0.285). From steps 2–4 (3,401 and 330
+passing; 4 fails, 3 + 5 skips) every in-scope fail and all but two skips
+are closed, and no fixture that passed before fails (`out/oracle-*.txt`
+compared after each commit). The ceilings are now fails 0 everywhere and
+skips 0 except `wpt-check-layout`'s 2; the floors rose to 3,406 and 335.
+
+| closed                                                      | fixtures                                                   | cause and fix                                                                                                                                                                                                                                                                                                                                                                                                                                                            | focused test                                           |
+| ----------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| `calc(P% ± L)` track sizes                                  | `grid-percentage-auto-rows-indefinite-height-003#4` (skip) | engine: `TF.percent` carries the length (`fnPctPlus`): the percentage of the content box plus the length (css-values-4 §10.12); against an indefinite size the whole sum is `auto` while the grid is sized, then resolves against the size found (css-grid-2 §7.2.1)                                                                                                                                                                                                     | `review.round2.track.calcPercentPlusLength`            |
+| lone monospace runs                                         | `subgrid/auto-track-sizing-001#1`…`#5` (5 skips)           | part A ruled them lone text runs (in scope, SCHEMA.md). Harness: a lone run in `monospace` with a set `line-height` uses DejaVu Sans Mono's advance; on a `"ua"` page `font-size` stays `medium` until set, and `medium` is 13 px in `monospace` (a Chromium probe on the oracle's shell: 13 px, 7.828 px a glyph; the harvest drops the test's `html { font: 16px/1 monospace }` as the default size, so the vote ran at 13 px). `#2` and `#3` then needed the next row | `review.round2.font.monospaceMedium`                   |
+| a row subgrid's own columns                                 | `auto-track-sizing-001#2`, `#3`                            | engine: an item of a subgrid of our rows contributes at the widths the subgrid's own columns give it. Those were clipped to the subgrid's content box (right for inherited columns, whose edge tracks lose its insets; wrong for its own, which may overflow it: an `auto` column is at least its item's min-content). The text was measured at 58 px, six lines, and laid out at 70.45, five                                                                            | `review.round2.subgrid.ownColumnsOverflowContentBox`   |
+| a central synthesised baseline in a vertical grid's columns | `grid-justify-baseline-003`, `-004` (2 fails)              | engine: `justify-self: baseline` in a vertical grid aligns along the vertical inline axis; an item in the grid's own vertical mode synthesises its baseline there (css-align-3 §9.1), and with `text-orientation: mixed` its dominant baseline is central: halfway, not at its edge (`colShims`)                                                                                                                                                                         | `review.round2.baseline.justifyCentralSynthesised`     |
+| `-webkit-text-orientation`                                  | `grid-self-baseline-two-dimensional#11`, `#12` (2 fails)   | harness: it is `text-orientation`'s legacy alias (css-writing-modes-4 §5.1); ignored, `sideways` left vertical items' dominant baseline central instead of alphabetic, 3–12 px off per column                                                                                                                                                                                                                                                                            | `review.round2.baseline.webkitTextOrientationSideways` |
+| malformed subgrid host data                                 | `subgrid-baseline-009` (disputed; its proposed override)   | engine: `LayoutCtx.fromHost` returned a slice into the publication store; a grid that publishes to its own participants appends to the store, which can move, and `Grid.arrange` then read its host's record through the dangling slice. `fromHost` copies the record into the call's scratch; `hostAxis`'s guard is an assertion now. The override still fails (by 20–90 px on 6 boxes: it is disputed, part A's proposal is Chromium's)                                | `review.round2.subgrid.hostDataSurvivesPublishing`     |
+| a vertical core box's inline size (fuzzer)                  | none (seed 147, once `calc()` tracks joined the fuzzer)    | engine: `inlineSize`'s core loop read a fixed child's height as its last arrange set it; a content-box height grows by its resolved percentage padding, so measuring after the arrange gave 41 where the box was sized 40. It now resolves its children's percentage padding against zero for the query (cyclic), as `runIntrinsic` does                                                                                                                                 | `review.round2.vertical.pctPaddingIntrinsicInline`     |
+
+**Still open in scope** (2 skips, not fixed by design):
+
+- `grid-align-baseline-line-clamp-001.tentative#7`, `#9`: a line clamp
+  whose lines are in a nested block (css-overflow-4 §4.1 counts the
+  clamp container's descendant lines in order; the block holding the
+  clamp line ends there, and so do its ancestors up to the container). The
+  core cannot express it: `Lines.clamp` is a build-time parameter, and a
+  box's height is a query cached per (node, width) with no budget in the
+  key, so a block cannot hand its remaining line budget down. It needs a
+  protocol addition: a line-budget input to the height query (in the cache
+  key) and a "lines consumed" answer, or a clamp-aware measure. That is a
+  layout-protocol decision for round 3/4, not a Grid gap.
+
+**Cost:** LDC `-b bench` on pc2-local, `91b4e5c1c` (before the closing
+commits) against `22ff000b8`, instructions per iteration over all 135
+cases (`results/round2-close-bench-{before,after}-ldc.txt`): mean +0.06 %,
+−2.2 % to +3.2 %. Two cases move by more than 1 %: rows/columns layout
+(+3.2 %, no grid: the core's vertical `inlineSize` change is not on its
+path, so code layout) and the trace without counters (+2.8 %; the same
+trace with no cache moved −2.2 %: the noisy `trace` cases again).
+Subgrid pages +0.6 % to +0.9 %: `fromHost` copies a subgrid's host
+record into scratch at each of its measures and arranges. Grid pages
+without subgrids and Q9 pages are within ±0.3 %.
+
+**Fuzz:** `review.round2.fuzz.cssInvariants` draws `calc(P% ± L)` tracks now
+(a third of its percentage tracks, the length −10…19); its 400 seeds at three
+widths, cache on and off, and round 1's fuzzer, stay green.
+
+### Round 2 status (after the owner's decisions, before steps 2–4; the current table is in "Closing round 2")
+
+| corpus             | pass      | fail | skip (in scope) | out of scope, by mode                                                                                                   | disputed |
+| ------------------ | --------- | ---- | --------------- | ----------------------------------------------------------------------------------------------------------------------- | -------- |
+| `taffy-grid`       | **590**   | 0    | 0               | 0                                                                                                                       | 0        |
+| `review`           | **46**    | 0    | 0               | 0                                                                                                                       | 0        |
+| `wpt-check-layout` | **2,817** | 73   | 22              | 529: inline 348, float 134, table 20, float+inline 11, inline+line-clamp 9, inline+multicol 3, float+sticky 3, sticky 1 | 58       |
+| `wpt-subgrid`      | **326**   | 0    | 9               | 1: inline 1                                                                                                             | 4        |
+| `ladybird-subgrid` | **33**    | 0    | 0               | 0                                                                                                                       | 2        |
+| `fuzz`             | **3**     | 0    | 0               | 0                                                                                                                       | 2        |
+| `engine-grid`      | **17**    | 0    | 0               | 0                                                                                                                       | 1        |
+
+The disputed fixtures are listed in each `out/oracle-<corpus>.txt`. Since
+the sixth pass, `wpt-check-layout` went from 2,761 to 2,799 passing,
+`wpt-subgrid` from 286 to 324 and `taffy-grid` from 587 to 590. No fixture
+that passed before fails. In-scope skips closed:
+
+- em and rem track sizes (`px64`): 40 fixtures;
+- the root's `P%` and `calc(P% ± Lpx)` sizes, min/max sizes and paddings,
+  resolved against a block viewport of fixed size (`rootPercentages`): 15;
+- `scrollbar-gutter: stable`, and size containment at fixed sizes: 6;
+- fractional percentage tracks (`TF.percent` in hundredths, `fnPctX100`);
+- `gap: normal`;
+- a `-start` line name;
+- `justify-items`/`align-items: safe`, inherited by items;
+- `position: fixed` under a transformed, positioned root.
+
+### Atomic inline lines, line-clamp and the font tier (scope extension, steps 2–4)
+
+The owner widened the scope to atomic inline lines, `<br>`, floated
+roots, `column-reverse` and `line-clamp`, and asked for the
+fractional-font tier gate. Part A relabelled scope to match
+(`outOfScope`: DejaVu or monospace text, block-in-inline, inline boxes,
+`text-indent`, multicol, tables, sticky, pseudo-elements); its last two
+commits are merged (`068f40bab`, `d4decfe35`).
+
+| corpus             | pass      | fail | skip (in scope) | out of scope, by label                                                             | disputed |
+| ------------------ | --------- | ---- | --------------- | ---------------------------------------------------------------------------------- | -------- |
+| `taffy-grid`       | **590**   | 0    | 0               | 0                                                                                  | 0        |
+| `review`           | **46**    | 0    | 0               | 0                                                                                  | 0        |
+| `wpt-check-layout` | **3,401** | 4    | 3               | 37: table 20, pseudo-element 8, sticky 4, multicol 3, block-in-inline+inline-box 2 | 58       |
+| `wpt-subgrid`      | **330**   | 0    | 5               | 1: text-indent 1                                                                   | 4        |
+| `ladybird-subgrid` | **33**    | 0    | 0               | 0                                                                                  | 2        |
+| `fuzz`             | **3**     | 0    | 0               | 0                                                                                  | 2        |
+| `engine-utopia`    | **19**    | 0    | 0               | 0 (all 19 in the font tier, gated by it)                                           | 0        |
+
+`wpt-check-layout` went from 2,817 to 3,401 passing, `wpt-subgrid` from
+326 to 330; no fixture that passed before fails (`out/oracle-*.txt`
+before and after each step). All 73 former in-scope failures pass. The
+in-scope fail ceiling of `wpt-check-layout` is 4, not 0: those were
+out of scope (`inline`) until part A's relabelling, and 4 of its 15 fail now; the
+skip ceilings fell to 3 and 5.
+
+**What the core gained** (the design cost):
+
+- `src/lines.d`, `Lines`: one custom layout, about 250 lines. Its
+  params are pieces (a word of N glyphs, an atom child, a `<br>` child,
+  each with a preceding collapsible space), the glyph and space
+  advances, the strut's ascent and descent, a used `line-height` and a
+  `clamp`. It measures, takes intrinsic sizes (max-content: the longest
+  forced line; min-content: the widest piece), and arranges: greedy
+  breaking, the strut with half-leading above (truncated to a layout
+  unit as Blink does), atoms on the baseline (an `inline-block`'s last
+  baseline, other atoms' first; none, or a scroll container: the
+  margin box's line-under edge; under a central dominant baseline the
+  centre), `vertical-align: <length>` shifts, `vertical-lr` lines
+  mirrored within themselves, rtl from the right. `<br>`s get the
+  strut's content area at the line's end. The line count is published
+  with `setResult` (the tier's `lines`).
+- `CustomLayout.blockContainer` (Block, Lines): a clipping block
+  container's first and last baselines stay its content's in grid and
+  flex alignment (a clamped box's last is its clamp line's); a flex or
+  grid scroll container's are synthesised. CSS 2's margin-edge baseline
+  of a clipping `inline-block` applies only in a line, where `Lines`
+  applies it.
+- `Measured.lastBaseline` from Block, Flex and Grid (it was the bottom
+  edge): a block's last in-flow child's, a flex container's from its
+  physically last line and item, a grid's from its last row (its
+  baseline-sharing items first, `last baseline` ones included).
+- Flex: `columnReverse`, `wrapReverse`, `last baseline` self-alignment
+  in a line (flush to the line's end), a column's fixed height as its
+  main size when measured (its lines wrap), and one rule for both
+  container baselines (`containerBaselines`): the physically first
+  (last) line, its shared baseline, else its physically first (last)
+  item.
+- `absoluteRect`: one inset set puts the box against it whatever its
+  self-alignment (every engine does); a vertical box shrinks to fit in
+  its inline axis (the height) and then takes its block size;
+  `mirrorX` swaps physical left and right in `vertical-rl`; `baseline`
+  (`last baseline`) self-alignment of an abspos box is `start` (`end`). Grid: an
+  auto-repeat count fits a min size above the max size.
+- `ctx.wantsLastBaseline` (`Ui.wantLast`): a layout computes
+  `Measured.lastBaseline` only when a last baseline was asked for, and
+  `lastBaselineFor` caches its answer like a height.
+- Nothing else in the core changed: no new node fields. Text in a line
+  is not a node, so the cache, the
+  measure/arrange agreement and `fragment` see atoms as ordinary
+  children.
+
+**Harness** (`css_fixtures.d`): text runs keep their position among
+the children (`FxElem.runs`); a block container whose in-flow
+children are all inline-level (text, `<br>`, `inline-*` atoms) is a
+`Lines` box; inline runs beside blocks go into anonymous blocks, text
+in a grid or flex container into anonymous items (`FxD.anon`: laid
+out, not compared); a floated root is shrink-to-fit and a
+formatting-context root; `cqi` font sizes of a fixed-width size
+container resolve statically (truncated to a layout unit); the strut
+is Ahem (0.8/0.2 em) or DejaVu Sans (0.928/0.236 em), each rounded to
+a pixel as Blink rounds a font's metrics, and a DejaVu space between
+atoms is 651/2048 em. `justify-self: left`/`right` follow the
+containing block's direction, not the item's. A non-atomic inline box,
+text in another font in a line, and other `vertical-align` values are
+skips; monospace text in an anonymous item too.
+
+**Tier gate** (step 4): a record with `expected.tier` is held to it in
+place of the edge rule: every unrounded edge, relative to the root's
+unrounded top-left, within `lo`…`hi` (1e-6 slack), and every line
+box's count equal to `expected.tier.lines`. `fixtures.engine.utopia`
+runs part A's 19 em-atom goldens (`fixtures/oracle/engine-utopia/`) and
+the bias check; the corpus is in the summary table too.
+
+| axis       | edges | ours          | Chromium | Firefox | WebKit |
+| ---------- | ----- | ------------- | -------- | ------- | ------ |
+| horizontal | 2,414 | **−0.025 px** | −0.000   | +0.012  | −0.000 |
+| vertical   | 3,543 | **+0.029 px** | −0.285   | +0.176  | +0.020 |
+
+All 19 fixtures pass the per-edge range and line counts. The vertical
+bias was +0.21 px with the line height rounded and +0.11 with it
+floored; truncating the fluid font size to a layout unit (as Gecko
+truncates to its app units) brought it to +0.03. Four fixtures are
+voted as a pair (Firefox dissents): there the median is the midpoint of
+Chromium, which floors the half-leading to a pixel, and WebKit, which
+does not; the engine sits on WebKit's side (+0.48 px at the nav atoms
+of `utopia_demo_510`), inside the range.
+
+**Cost**: LDC `-b bench` on pc2-local, `d3bf249cc` (before step 2)
+against `063e2153f`, instructions per iteration over all 135 cases
+(`results/round2-inline-bench-{before,after}-ldc.txt`): mean +0.07 %,
+−4.4 % to +1.4 % (the low end is the noisy `trace` cases; without them
+the mean is +0.25 %). Grid pages +0.0 to +0.7 %, Q9 pages −0.0 to
++0.6 %. No bench page has a line box, so this is what the rest costs:
+a `last baseline` query that no bench layout asks, Flex's and Block's
+baseline bookkeeping, `CustomLayout.blockContainer` and the abspos
+branches. The first run after step 4 showed nested grids at +70 %
+(depth 2) to +210 % (depth 6): a grid's measure asked its last item's
+last baseline, which re-measured that subtree uncached at every level.
+Last baselines are now computed only when asked (`Ui.wantLast`,
+`ctx.wantsLastBaseline`) and cached like heights (`063e2153f`).
+
+**Fuzz**: the fuzzer builds `Lines` boxes (about one internal node in
+twenty): random words, atoms (any random subtree), breaks, spaces,
+`line-height` from `normal` to 0 and taller, shifts and clamps. 400
+seeds at three widths, cache on and off, stay green.
+
+**Focused tests**: `review.round2.lines.atomsWrapOnTheBaseline`,
+`.brIsAForcedBreak`, `.lineClamp`; the corpora and the tier for the rest.
+
+**What still failed or skipped in scope** after steps 2–4 (4 + 3 + 5; all
+closed since but the two line-clamp skips, see "Closing round 2"):
+
+- `grid-justify-baseline-003`/`-004` (2): a vertical item without a
+  baseline in a vertical grid's inline axis, beside orthogonal items:
+  5 px off.
+- `grid-self-baseline-two-dimensional#11`/`#12` (2): 12–18 px in the
+  inline axis.
+- `grid-align-baseline-line-clamp-001.tentative#7`/`#9` (2 skips): the
+  clamp count runs into nested blocks (`Lines.clamp` counts its own
+  lines only; Block would need a line budget handed down).
+- `grid-percentage-auto-rows-indefinite-height-003#4` (1 skip):
+  `calc(50% + 10px)` as a length.
+- `subgrid/auto-track-sizing-001#1`…`#5` (5 skips): monospace text
+  (out of scope by the owner's rule, not yet labelled; request 4).
+
+`subgrid-baseline-009` (disputed, override proposed) crashed on a
+subgrid's host data whose track count was garbage; `hostAxis` now
+treats malformed data as none. Where that data comes from is not
+traced yet (round 3).
+
+### The in-scope tail outside inline layout (scope extension, step 1)
+
+The owner's scope extension closes every in-scope skip first that does not
+need inline layout: 20 skips, 18 in `wpt-check-layout` (2,799 → 2,817) and
+2 in `wpt-subgrid` (324 → 326). Every other fixture's result is unchanged
+(`out/oracle-*.txt` before and after differ only in those lines). The 22
+and 9 in-scope skips left are all the inline step's: text directly in a
+grid (15), `column-reverse` (12) and DejaVu text in a named family (4).
+
+| skips | what                                                                                                                                 | needed                                                                                                                                                                                                                                                            | focused test                               |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| 9     | `min-content`/`max-content` min/max sizes (`grid-item-min-width-margin-box-001`, `flex-sizing-*`, `standalone-axis-size-007`)        | engine: `minWKey` … `maxHKey`; `Ui.limitSize` resolves them (css-sizing-3 §3.2): inline axis the min-/max-content width, `fit-content` that clamped to the containing block's room; block axis the content height at the box's width, which `clampSize` now takes | `review.round2.limits.intrinsicKeywords`   |
+| 5     | content-box percentage padding (`grid-items-percentage-paddings-margins-writing-modes-001`, `grid-item-min-width-margin-box-001#10`) | engine: `Lay.contentBox`; `applyCb` widens a fixed `w`/`h` by the resolved percentage padding, `limitSize` a fixed min/max, and a percentage min/max adds the padding and border (css-box-4 §5.1)                                                                 | `review.round2.contentBox.percentages`     |
+| 2     | a vertical viewport (`grid-row-axis-self-baseline-synthesized-005`)                                                                  | harness: the viewport block lowers vertical, the root inherits it; the core already sizes the orthogonal flow by fit-content (css-writing-modes-4 §7.3)                                                                                                           | `review.round2.vertical.viewport`          |
+| 2     | `calc(10% + 25px)` gaps (`grid-positioned-items-gaps-002#2`, `-rtl#2`)                                                               | engine: `colGapPct` beside a set `colGap` is their sum, clamped at 0 (css-values-4 §10.12), in a subgridded axis too; harness lowers both parts                                                                                                                   | `review.round2.gap.calcPercentPlusLength`  |
+| 1     | `ch` (`subgrid-own-column-gap-does-not-inflate-intrinsic-width`)                                                                     | harness: the advance of "0" (css-values-4 §6.1.1): Ahem 1 em, `monospace` 0.6021 em, DejaVu 1303/2048 em                                                                                                                                                          | `review.round2.length.ch`                  |
+| 1     | `float` on grid items (`grid-float-002`)                                                                                             | harness: `float` and `clear` do nothing on a grid or flex item (css-grid-2 §3.1, css-flexbox-1 §3); a block's floating child is still a skip                                                                                                                      | `review.round2.float.gridItemIgnoresFloat` |
+
+- **Relabelled:** the list above had the last one as "a float inside a
+  flex item". It is `grid-float-002`: floats _on grid items_, which the
+  spec makes no-ops. So it needed no float layout and passes; nothing was
+  relabelled out of scope.
+- **What the keywords do not do yet,** each still a harness skip or an
+  `auto`: a keyword min/max on a box in a vertical writing mode (skipped);
+  a block-axis keyword where the box's width is not known when it is
+  clamped (it acts as `auto`/`none`: a subgrid's own rows, a flex column's
+  cross clamp); `stretch` as a min/max (skipped). A percentage basis
+  (`pctBaseOf`, `knownHeight`) and a grid's own auto-repeat limits ignore
+  keywords: they would ask the content they size (this was a recursion
+  the fuzzer found). No corpus fixture needs any of these.
+- **Content-box** percentage `width`/`height` beside padding remains a skip
+  (no fixture has one).
+- **Cost:** 0 to +0.7 % instructions per iteration over all 135 bench
+  cases (mean +0.3 %; LDC `-b bench` on pc2-local, `427de4687` against
+  this step's tip, `results/round2-tail-bench-{before,after}-ldc.txt`).
+  Grid pages +0.1–0.3 %, nested grids +0.5–0.6 %, Q9 pages up to +0.7 %:
+  the clamp now calls `limitSize` per limit instead of an inlined
+  static helper, and every `CssBox` is 13 bytes larger (four keyword
+  bytes, `contentBox`, `wBase`/`hBase`). A keyword limit itself costs an
+  uncached `contentW` (or `heightBase`) per clamp of that box; no bench
+  page has one.
+- **Fuzzer:** a sixth of its boxes are `contentBox` and a tenth carry a
+  keyword limit; 400 seeds at three widths, cache on and off, stay green.
+  It found one bug on the way (a core column's arrange clamped a fixed
+  child height without its keyword while the measure applied it: the
+  arrange now passes the child's width).
+
+### What remains
+
+- **In scope:** only `grid-align-baseline-line-clamp-001.tentative#7` and
+  `#9` (2 skips): a line clamp through nested blocks needs a line budget in
+  the layout protocol ("Closing round 2" says why). Every other in-scope
+  fail and skip is closed, and so is the malformed subgrid host data.
+- **Out of scope** (by part A's labels): tables, pseudo-elements, sticky
+  (deferred to the scrolling design, UI-Q9 / authoring slice A3),
+  multicol, inline boxes and block-in-inline, `text-indent`; text in lines
+  in DejaVu or monospace fonts.
+- **Disputed:** 58 + 4 + 2 + 2 fixtures have no golden; the proposed
+  `subgrid-baseline-009` override (Chromium's answer) still fails by
+  20–90 px on six boxes.
+- The tier gate, `<br>`, atoms, floated roots, `column-reverse` and
+  `line-clamp` are done (steps 2–4); the tail outside inline layout too
+  (step 1).
+
+### Round 2 status (the sixth pass, before the owner's decisions)
+
+Per voted corpus; the gate (every agreed and majority fixture passes, nothing
+skipped) is met for every corpus whose fixtures the harness can express.
+`wpt-check-layout`'s fails and its inline skips are the held inline
+formatting cluster; its other skips are formatting contexts and properties
+the harness does not lower (multicol, `float`, `display: table`, `position:
+fixed`, `calc()` with percentages, `column-reverse`, `safe` keywords on
+`center`/`end`, content-box percentage sizes with padding). Held means the
+owner is deciding their scope; none of them fails for a Grid reason.
+
+| corpus             | pass      | fail (all held inline) | skip: held inline | skip: other contexts / properties | disputed | floor |
+| ------------------ | --------- | ---------------------- | ----------------- | --------------------------------- | -------- | ----- |
+| `taffy-grid`       | **587**   | 0                      | 0                 | 0                                 | 3        | 587   |
+| `review`           | **46**    | 0                      | 0                 | 0                                 | 0        | 46    |
+| `wpt-check-layout` | **2,761** | 73                     | 357               | 250                               | 58       | 2,761 |
+| `wpt-subgrid`      | **286**   | 0                      | 6                 | 44                                | 4        | 286   |
+| `ladybird-subgrid` | **33**    | 0                      | 0                 | 0                                 | 2        | 33    |
+| `fuzz`             | **3**     | 0                      | 0                 | 0                                 | 2        | 3     |
+| `engine-grid`      | **17**    | 0                      | 0                 | 0                                 | 1        | all   |
+
+`wpt-check-layout`'s 73 fails: `grid-align-baseline-flex-001`…`-004` (43),
+`grid-container-baseline-001` (9), `grid-align-baseline-grid-001`…`-003`
+(12), `flex-content-resolution-columns-002` (5), `grid-container-ignores-first-letter-001`
+(3), `grid-align-baseline#1`: inline-block and inline-grid baselines, an
+empty inline-block on a line, `::first-letter`. Its held inline skips are
+text beside elements in a block or flex container (337), text directly in a
+non-grid element, `<br>`, and `::first-line` text in a named non-Ahem family.
+The disputed fixtures are listed in each `out/oracle-<corpus>.txt`.
+
+### Counts
+
+|                                                                  | round 1 (end)                         | round 2                                            |
+| ---------------------------------------------------------------- | ------------------------------------- | -------------------------------------------------- |
+| unit tests, LDC / DMD                                            | 120 / 120 passed                      | **134 / 134** passed                               |
+| review corpus (46, Firefox goldens + `spec-overrides.jsonl`)     | 44 pass, 0 fail, 2 skip (listed gaps) | **46 pass**, 0 fail, 0 skip; `knownGaps` is empty  |
+| Taffy corpus, round 1's Firefox goldens (592; now only reported) | 224 pass, 23 fail, 345 skip           | 549 pass, 42 fail (where Firefox dissents), 1 skip |
+| Taffy corpus, three-engine oracle (590: 536 agreed, 51 majority) | — (430 at its first run, mid-round)   | **587 pass**, 0 fail, 0 skip, 3 disputed (listed)  |
+| part B's corpus, three-engine oracle (15: 14 agreed, 1 majority) | —                                     | **15 pass**, 0 fail, 0 skip                        |
+
+The oracle's pass floor (`taffyOracleFloor`, `review_fixtures.d`) is 587
+and only rises; round 1's skip-based floor is gone; part B's corpus gates in
+full (`fixtures.engine.oracle`). The logs are `out/taffy-oracle.txt`,
+`out/engine-oracle.txt` and `out/review-fixtures.txt`.
+
+**The gate is met** for every corpus voted so far: every agreed and majority
+fixture passes, nothing is skipped. Only the three fixtures no two engines
+agree on remain, waiting for the owner's decision on part A's proposed
+overrides (`fixtures/oracle/spec-overrides.jsonl`, `review: proposed`):
+`grid_absolute_safe_static_outer_cb_tentative`,
+`grid_span_13_most_non_flex_with_minmax_indefinite{,_hidden}`. Part A's WPT
+`checkLayout` and subgrid seed corpora had not landed when this was written;
+they join the gate when they do.
+
+### The continuation (after the coordinator's second brief)
+
+- **Sub-pixel layout units** (`grid_percent_items_nested_moderate`).
+  `Ui.layoutScale`: layout runs in units of 1/`layoutScale` of the unit
+  components see (64: a browser's LayoutUnit). Every length handed to the
+  core is in layout units, so fractions survive nested layout (a chain of
+  percentage padding, margins and widths); `rectOf` rounds each _edge_,
+  never a width, half up (the oracle study's §5.5), and `layoutRectOf`
+  gives the raw units. The CSS harness runs at 64, which also makes
+  fractional px lengths exact. AUT40's wording this implies: "components
+  and painters see integer geometry: an element's rectangle is its layout
+  edges rounded to whole units (half up); layout itself may run in finer,
+  fixed-point layout units, and only its edges are rounded, at the boundary
+  where geometry leaves layout." Cost: at scale 1 one test in `rectOf`; at
+  64 the same integer work (the range shrinks 64×: ±524 288 px).
+- **Percentage height chains** (`chrome_issue_325928327`): an item's width
+  may follow a height through descendants (an aspect ratio under a chain of
+  percentage heights). Such subtrees are marked (`heightDep`); intrinsic
+  widths are answered under a known height (`pushKnownH`,
+  `intrinsicWAtHeight`, undone with the query, uncached while pushed); a
+  percentage height resolves against a parent's known or fixed height,
+  except a grid's items (the grid pushes their area's). Grid's §12.1 re-run
+  takes these items, its intrinsic size sizes rows against a fixed height,
+  and a box arranged with a definite height lets its layout's queries see it.
+- **Abspos hoisted through `position: static`** (the three
+  `grid_absolute_*static*` fixtures): a static box is no containing block;
+  its abspos descendants take the nearest positioned ancestor's padding box,
+  or the grid area an ancestor grid names for them (the grid walks its static
+  items, `ctx.hoist`); a static parent's content box is the static-position
+  rectangle (§10.2), aligned by the box's own `justify-self`/`align-self`.
+- **Vertical writing modes** (`grid_aspect_ratio_fill_child_max_height`,
+  `grid_relayout_vertical_text`, and part B's corpus): `Env.vertical`,
+  `Env.vrl`, inherited. A custom layout in a vertical mode runs logically
+  (its context gives inline sizes for widths, block sizes for heights, CSS
+  records transposed) and the core transposes what it places and measures
+  (mirrored for `vertical-rl`). An orthogonal flow has a block size for an
+  inline room (`blockSizeAt`) and min/max inline sizes (`inlineSize`); Grid
+  takes its column contribution in its rows' definite room (§12.1 step 1).
+  The core's own row and column boxes switch axes since the fourth pass
+  (below). The fuzzer's unbounded vertical containers were closed in the fifth
+  pass (an orthogonal item's width in an indefinite room is fit-content);
+  vertical core boxes hold mixed children in the fuzzer again.
+- **Subgrid line names inherited from the host** (§9): the host→subgrid
+  publication is widened by, per subgridded axis, each spanned line's names
+  as hashes (template, auto-repeat, areas' `-start`/`-end`, and what the
+  host's own host handed it); the subgrid's `Lines` look them up beside its
+  own. **The subgrid inset during the host's column sizing**: a subgrid's
+  percentage padding is 0 while the host sizes its columns and resolves
+  against its area afterwards (the browsers agree:
+  `subgrid_percent_padding_*`). A Q2 container-relative (fluid) padding on a
+  subgrid still resolves at its provisional basis during that sizing: CSS has
+  no such length, and resolving it at the final width is cyclic.
+- **Part B's corpus** (`fixtures/engine/test_fixtures/engine-grid/*.html`,
+  voted by part A's harness on pc2-local into
+  `fixtures/engine-oracle/engine-grid/`): 8 writing-mode and 7 subgrid
+  fixtures; WebKit dissents on one.
+
+Cost of the continuation, LDC `-b bench` against the first round-2 run:
++5 % on average (−0.5 % … +13 %), from the new per-node tests on the common
+path (`heightDep`, the vertical flag in `heightFor`/`intrinsicW`, the
+known-height push in `arrangeNode`) and, on subgrid pages, the name blocks
+(+8–10 %). Against round 1: Q9 pages +11–25 %, Q2 grid pages +22–42 %,
+lengths ±0 %. Round 3 has the profile to do.
+
+### The utopia.fyi demo
+
+The demo at the top of https://utopia.fyi/ (its `<div class="demo">`), at the
+owner's request, as a page (`src/utopia_page.d`) and as an oracle fixture.
+
+- **The values** (from its `.demo-root` rules; linear in `--fluid-screen`,
+  unclamped, `--fluid-min-width: 210`, `--fluid-max-width: 686`, 1rem = 16 px):
+  `--step--1` 9.75 → 12.5, `--step-0` 12.5 → 15, `--step-1` 15 → 20,
+  `--step-5` 31 → 48; space s 12.5 → 15 (2xs ×0.5, xs ×0.75, m ×1.5, l ×2),
+  pairs xs-s 9.375 → 15, s-m 12.5 → 22.5, m-l 18.75 → 30, s-l 12.5 → 30;
+  radii 25 → 0; `.demo-wrap` `max-width: 686px` with side and bottom borders
+  s-l, each later child a top border m-l; the header a space-between flex row
+  (top m-l, bottom s-l, `--step--1`), the logo `--space-l`, links `flex-end`
+  with `li+li` left borders xs-s; `h1` `--step-5` at line-height 1.05, the `p`
+  `--step-1`; the steps a `repeat(auto-fit, minmax(150px, 1fr))` grid with gap
+  s-l, each a border s with its `::before` counter a block bordered 2xs at
+  the bottom; show space tints margin borders rgba(228, 154, 44) and padding
+  borders rgba(169, 67, 154). Our text, same lengths roughly, same counts; a
+  plain circle for the logo.
+- **What the engine needed**: an unclamped fluid length (`LenKind.linear`:
+  Utopia's steps extrapolate past 686 px, to the slider's 767); fluid heights
+  and per-side fluid paddings (`Lay.padTop`/`Bottom`/`Left`/`Right`, `h.len`);
+  `Slot.spaceMargin`/`spacePadding`. The basis is the containment boundary (the
+  demo root is a query container), so nothing is per-width.
+- **The oracle**: `fixtures/engine/test_fixtures/engine-utopia/` at 19 widths
+  (210, 360, 500, 686, 767 and a sweep), the same values written as
+  `calc(Apx + B * (100cqi - 210px) / 476)` on a query container, Ahem text,
+  recorded locally one engine at a time (pc2-local was down). The vote
+  disputes 16 and majorities 3: Chromium and Firefox agree within a pixel but
+  not on every rounded edge of these fractional layouts, and WebKit snaps
+  Ahem's advances at fractional sizes to whole pixels (its text wraps
+  differently). So the test (`fixtures.engine.utopia`) holds the engine to
+  Chromium's and Firefox's votes each, within a pixel per edge: 38 of 38
+  pass. That needed the harness to read the `calc()` form, fluid font sizes
+  and line-heights for Ahem, and border widths snapped down to whole pixels
+  as browsers draw them (`Len.a = 1`), on top of the sub-pixel layout units.
+  The `::after` overlays are not in the fixture (pseudo-elements are not
+  measured and do not move anything); the `::before` counters and the step
+  text are `div`s (the anonymous block the text forms); `.demo-wrap`'s bottom
+  margin and the demo's letter-spacing are left out (no box moves with the
+  first; the second makes Ahem's advances engine-specific).
+
+### Part A's full corpora (status when this was written; the gate is not met)
+
+| corpus (voted)     | agreed + majority | pass      | fail | skip | disputed | floor |
+| ------------------ | ----------------- | --------- | ---- | ---- | -------- | ----- |
+| `taffy-grid`       | 587               | **587**   | 0    | 0    | 3        | 587   |
+| `review`           | 46                | **46**    | 0    | 0    | 0        | 46    |
+| `wpt-check-layout` | 3,441             | **2,756** | 78   | 607  | 58       | 2,756 |
+| `wpt-subgrid`      | 336               | **285**   | 1    | 50   | 4        | 285   |
+| `ladybird-subgrid` | 33                | **31**    | 2    | 0    | 2        | 31    |
+| `fuzz`             | 3                 | **3**     | 0    | 0    | 2        | 3     |
+
+`codex_subgrid_empty_edge_padding` follows the Chromium/Firefox majority now
+(the owner rejected the round-1 spec override on 2026-11-30; the switch and
+the parked test are gone). The 14 proposed overrides,
+reported by `fixtures.oracle.overrides` (`out/oracle-overrides.txt`): the
+engine meets 3 (`agy_many_fr_total`, both `grid_span_13_*`), misses 3
+(`codex_subgrid_empty_edge_padding`, which follows the majority;
+`grid_absolute_safe_static_outer_cb_tentative`;
+`grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#1`), and skips 8
+(multicol baselines, a `<br>`).
+
+The coordinator's order after the merge: subgrid (cluster 3), baselines (2),
+vertical writing modes (4), the smaller ones (6); inline layout (1) and the
+other formatting contexts (5) held, counted and listed. What each cluster's
+pass gave, and what remains:
+
+- **Subgrid** (189 + 19 fails, now 14 + 5). Closed: a subgrid's
+  `repeat(auto-fill, [names])` fitted to its span with the names after it
+  (`subgridLines`); orthogonal and reversed subgrids (vertical in horizontal,
+  vertical-rl or rtl against the host), placed in their own axes and mapped
+  into the host's (`SubMap`, `placeSub`, `mapItems`, `publishMapped`);
+  inherited names in intrinsic sizing (nested participants carry their name
+  blocks; a rows-only subgrid gets its row count and names, sizes unknown,
+  right after placement); a subgrid's own areas clamped to its span; each
+  placement line clamped to the span on its own (§8.4); `subgrid` on a
+  non-grid-item, an abspos box or an independent formatting context (layout, paint,
+  content or strict containment, size containers) behaving as `none`; an
+  item-less subgrid holding its own border and padding; orthogonal items in a
+  subgrid's known rows (`ownRowSizes`); a subgrid's margins in its edge layer,
+  in rtl from the right. Open: `orthogonal-writing-mode-001#3`/`-002#3` (a
+  three-level vertical-lr rtl chain whose border lands on empty edge tracks),
+  `subgrid-no-items-on-edges-001` (an edge track wholly inside the inset needs
+  a start past its end), `standalone-axis-size-011`, `abs-pos-002#2`,
+  `grid-gap-003`/`-008`/`-009`, `scrollbar-gutter-001` (2),
+  `subgrid-item-aspect-ratio-001` (2) and Ladybird's three aspect-ratio
+  transfers, `item-percentage-height-001`, `subgrid-scroller-auto-height-padding`,
+  `subgrid-auto-placement-of-row-spanning-items`,
+  `subgrid-row-contribution-uses-resolved-fr-column-width`.
+- **Baselines** (138 fails; the third pass below leaves the inline-held ones and 9 others). 70 need an inline-block's baseline
+  (inline layout, held with cluster 1); 64 need row-axis baselines
+  (`justify-self: baseline`) and baselines synthesized across writing modes,
+  which the engine does not do (`grid-self-baseline-not-applied-if-sizing-cyclic-dependency-*`,
+  `grid-*-axis-self-baseline-synthesized-*`, `grid-align-baseline-vertical*`,
+  `grid-self-baseline-two-dimensional`); 4 others
+  (`grid-baseline-004`, `grid-align-baseline-nested-intrinsic-sizing-001`).
+- **Vertical writing modes** (≈120 fails, now 3 after the third pass below). Closed: `self-start` /
+  `self-end` in the item's own writing mode per axis; vertical-rl's block start
+  is the physical right in the logical view (margins, borders, padding,
+  insets); an orthogonal block child as wide as its block size; percentage
+  padding in an item's fit-content width (horizontal and vertical). Open:
+  `grid-intrinsic-size-with-orthogonal-items` (6),
+  `grid-spanning-items-orthogonal-flows-001` (2),
+  `grid-item-sizing-`/`-positioning-orthogonal-flows-001` (4), and the core's
+  own `Dir` row/column boxes (they switch axes since the fourth pass).
+- **Smaller** (all closed but three): negative-line placement (an abspos root
+  shrinks to fit), abspos with a grid container parent (margins collapse
+  through a block that is no formatting-context root; the parent does not
+  move down yet), auto-repeat counts fitting a definite max or min size,
+  relative offsets' percentages of the grid area, `fuzz-1001` (an fr track
+  crossed by an item keeps its min-content minimum under a max-content
+  constraint, the Chromium/WebKit majority against the spec's step 3.3).
+  Open: `grid-auto-repeat-max-size-002` (3: percentage max sizes),
+  `grid-percentage-max-size-flex-rows-001` (3), and a tail of ≈30 one- and
+  two-fixture cases (`grid-content-alignment-second-pass-001`,
+  `flex-content-resolution-columns-002`, `grid-container-ignores-first-letter`
+  and `-line`, which are inline).
+- **Held**: inline formatting (≈350 skips: text beside elements, `<br>`,
+  `display: table`) and layout properties the harness rejects (≈170 skips:
+  multicol, `float`, `-webkit-line-clamp`, `contain: size`, `position: fixed`,
+  `calc()` with percentages).
+
+#### The third pass: baselines, orthogonal sizing, percentage limits
+
+Counts before → after: `wpt-check-layout` 2,655 / 179 / 607 / 58 →
+**2,737 / 97 / 607 / 58** (pass / fail / skip / disputed); `ladybird-subgrid`
+28 / 5 → **31 / 2**; `wpt-subgrid` unchanged at 272 / 14 / 50 / 4; Taffy 587,
+review 46, fuzz 3 unchanged. No fixture that passed before fails; the floors
+rose to match. 132 tests pass on LDC and DMD.
+
+- **Default font** (+3 Ladybird): a `base: "ua"` page's text is 16 px (the
+  UA's `medium`), not Taffy's 10 px.
+- **Row-axis baselines** (`justify-self: baseline`, `grid.d` `colShims`):
+  sharing groups per column (first baselines by start column, last by end
+  column), the shims in column sizing (`AxisItem.shim`) and in arrange
+  (`Placed.jshim`). An orthogonal item's baseline is its own, along its
+  block axis in the inline room its rows give (`Ui.blockBaselineAt`,
+  `LayoutCtx.blockBaselineOf`); a vertical-rl item's block flow runs against
+  ltr columns, so it joins the opposite group (`place`). A horizontal item
+  synthesises its x baseline at its left edge (line-under, as a vertical
+  mode has it). In a vertical grid the axis is the physical height: a
+  horizontal item's baseline is its own, from its top, and a parallel one
+  synthesises at its bottom. An rtl grid still falls back to start/end.
+- **Column-axis baselines across writing modes** (`LayoutCtx.crossBaseline`):
+  an item with no baseline in the layout's block axis synthesises it at the
+  line-under edge, the block end in horizontal-tb and vertical-rl, the block
+  start in vertical-lr; a vertical item in a vertical grid has its own. Ahem
+  text in vertical-lr has its ascent toward the block end (`AhemText`). A
+  synthesised baseline of a percentage height resolves against fixed rows.
+- **The cyclic rule, refined** (`cyclicArea`): an item does not take part
+  when its baseline is synthesised (no content of its own in a parallel
+  mode: `LayoutCtx.ownBaselineOf`), its size in the axis is a percentage
+  (size, min or max), and a spanned track is intrinsic (auto,
+  min-/max-content, fit-content) or a flexible row. Fixed tracks and flexible
+  columns break the cycle (the engines agree, `-cyclic-dependency-001/2/3`).
+  Such an item aligns by the fallback of the set it asked for. "Orthogonal
+  items whose block size follows their track" are covered by the same rule:
+  their baseline in the column axis is synthesised from the inline size.
+- **Orthogonal items sized in their rows**: an orthogonal item's width in
+  arrange is its block size in its area's inline size (it used the
+  max-content width); rows without a definite max give the grid's definite
+  height instead of §12.1 step 1's infinite room; an auto-width orthogonal
+  item spanning a row that is not fixed re-runs the columns once the rows are
+  sized (`orthoRowDependent`, reusing the §12.1 re-run), which is what all
+  three engines do; a fixed-height grid with orthogonal children sizes its
+  rows in that height in `measure` too. (`grid-intrinsic-size-with-orthogonal-items`,
+  `grid-item-sizing-`/`-positioning-orthogonal-flows-001`, three of
+  `grid-spanning-items-orthogonal-flows-001`.)
+- **Percentage limits** (the 6 percentage max sizes): a percentage
+  min/max-height resolves against the parent's known or fixed height in the
+  core's clamp (`clampSlow`); an auto-repeat count fits a percentage max/min
+  of a definite containing block (`LayoutCtx.pctBaseOf`).
+
+Cost: no profile taken. Grids without baseline-aligned or orthogonal items
+pay one flag scan per column solve (`colShims`) and nothing else; a grid with
+orthogonal items whose rows are not fixed now solves its columns and rows
+twice (the re-run), and a fixed-height grid's `measure` scans its children
+once for orthogonal ones.
+
+**Still open, with the cause:**
+
+- _Held (inline formatting)_: `grid-align-baseline-flex-001…004` (46) and
+  `grid-align-baseline-grid-001…003` (14) measure `inline-block` spans'
+  baselines; `grid-container-baseline-001` (9) is an `inline-grid` on a line
+  between inline-blocks; `grid-container-ignores-first-letter-001`/`-line-001`
+  (4) and `grid-align-baseline#1` are inline too.
+- `grid-spanning-items-orthogonal-flows-001#1/3/4`: a spanning orthogonal
+  item's rows come out a few px off; the distribution of its inline size over
+  spanned auto rows with a vertical sibling needs a look.
+- `grid-column-axis-self-baseline-synthesized-003#3`: in a vertical-rl grid a
+  horizontal item's x baseline is 20 + 40 (padding plus Ahem's ascent) from
+  its right in all three engines, not the synthesised edge: the rule behind it
+  is not found yet.
+- `grid-baseline-004` (3), `grid-self-baseline-two-dimensional#4/#7`,
+  `grid-align-baseline-vertical-mixed`, `grid-align-baseline-nested-intrinsic-sizing-001`:
+  not investigated.
+- The single-fixture tail (≈20: `flex-content-resolution-columns-002` (5),
+  `grid-placement-unknown-named-grid-line-001` (3),
+  `grid-item-children-percentage-resolution-001` (2), and one each of
+  `grid-intrinsic-width-minmax-tracks-001`, `grid-size-shrink-to-fit-001`,
+  `grid-content-distribution-must-account-for-track-sizing-002`,
+  `fixed-width-intrinsic-width-should-exclude-scrollbar-001`,
+  `grid-item-min-contribution-fit-content-001`) and the subgrid list above
+  (14 WPT, 2 Ladybird left: the aspect-ratio transfers closed with the font
+  fix) are not started in this pass (the fourth pass below took them up).
+
+A successor can run one fixture with `FXC=<corpus> FX='<name or prefix*>'
+FXDUMP=1 dub test … -- -i zz.debug -e zz.debug2` (`src/zz_debug.d`, git-ignored, kept in
+this worktree).
+
+**Holding a track that starts after it ends** (`subgrid-no-items-on-edges-001`; the fourth pass closed the fixture another way, so this is kept only as the cost of the record change).
+A subgrid clips its edge tracks to its content box (`hostLines`). When an edge
+track lies wholly inside the inset, Chromium keeps the track's start where the
+host put it (a zero-wide item there sits at the host's line:
+`subgrid_percent_padding_inset`) but ends an area that reaches that edge at
+the content edge, before the start. The pos/size record cannot say both. Doing
+so means either a signed size (every reader of `colSize`/`rowSize` must clamp:
+stretch, alignment, publication, the abspos areas, about 30 sites in
+`grid.d`) or a third array of clipped ends that area computations read instead
+of `pos + size` (one more `int` per track per axis, and the same sites switched
+to it). Neither changes the cost of sizing; the risk is in the readers. Only a clamp
+of the start was tried: it fixed this fixture and broke
+`subgrid_percent_padding_inset` and `grid-gap-012`, so the record stays as
+it is for now.
+
+The harness now models `monospace` text with DejaVu Sans Mono's 0.6021 em
+advance (the WPT subgrid tests use it) instead of Ahem's square.
+
+#### The fourth pass: subgrid edges and gaps, baselines, the tail
+
+Counts before → after (pass / fail / skip / disputed): `wpt-subgrid`
+272 / 14 / 50 / 4 → **285 / 1 / 50 / 4**; `wpt-check-layout` 2,737 / 97 → **2,756 / 78**; the others are unchanged so
+far. No fixture that passed before fails; the floors rose to match.
+
+- **A subgrid's edge layers** (`edgeLayers`, `grid.d`): when none of a
+  subgrid's items sits at one of its edges, that edge's layer (its margin,
+  border and padding, plus the layers outside it) still sizes the edge track
+  alone, as an empty item there would. An empty subgrid does the same at both
+  edges (both layers on one item when it spans one track); it used to put
+  the whole inset on one item spanning all its tracks. The spec's
+  hypothetical items, which span from the nearest occupied track, stay off
+  (`subgridEdgeHypothetical`, the `codex_subgrid_empty_edge_padding`
+  majority). This closed `grid-gap-003`, `orthogonal-writing-mode-001#3` and
+  `-002#3`, and `subgrid-no-items-on-edges-001`: its edge tracks now get the
+  insets (50, 0, 0, 0, 50 instead of 20 × 5), so no track lies wholly inside
+  the inset and the "track that starts after it ends" below never arises
+  there. The record change it described is not needed for any fixture now.
+- **Percentage gaps in a subgridded axis** (`solve`): resolve against the
+  subgrid's content box there (the host's lines less its inset) once the
+  host has sized them, and count as 0 while the host sizes them, as the
+  engines do (`grid-gap-003`, `-008`, `-009`).
+- **Implicit auto rows a subgrid never makes** (`ownRowSizes`): a subgrid
+  whose rows are all fixed has known rows while the host sizes its columns
+  even when its `grid-auto-rows` is `auto`, unless its items create implicit
+  rows (`standalone-axis-size-011`: an orthogonal item two subgrids down).
+- **Aspect ratios in a subgrid**: rows the host knows before it sizes its
+  columns (all fixed) are handed to its subgrids' items, so an item whose
+  width follows a percentage or stretched height through its ratio
+  contributes that width (`subgrid-item-aspect-ratio-001#2`); and an item
+  whose `justify-self` is `normal` is sized as a block with a ratio, its
+  width transferred from its height even past its column, which a subgrid's
+  column (no §12.1 re-run reaches it) can leave narrower (`#3`; `Placed.jNormal`).
+- **Scrollbar gutters in the harness**: a `content-box` size includes the
+  gutter (css-overflow-3: the bar is taken from the content box), and a
+  vertical bar sits on the left in vertical-rl too, as in rtl
+  (`scrollbar-gutter-001#1`/`#2`,
+  `fixed-width-intrinsic-width-should-exclude-scrollbar-001`).
+- **A subgrid's gap difference is a margin that cannot go negative**
+  (`AxisItem.gapS`/`gapE`, `contrib`): half the difference between a
+  subgrid's gap and its host's shrinks an item's box and margins down to 0,
+  never below; the subgrid's edge layers are added outside that
+  (`item-percentage-height-001`: an empty item beside a narrower gap keeps
+  the subgrid's padding in its row). Baseline shims see both, as before.
+- **An abspos box's area in a subgrid ends at the content edge** when it
+  names the subgrid's last line, even where the last track starts past that
+  edge (`placeAbsolute`; `abs-pos-002#2`, the same edge case as
+  `subgrid-no-items-on-edges-001`, met without changing the track record).
+- **Unstyled borders on a UA page** (harness): a border side whose style is
+  not set is `none` there, so its width computes to 0 (Taffy's base
+  stylesheet sets `solid`). This was the whole of `grid-baseline-004` (3).
+- **`line-height: normal` in DejaVu** (harness): on a UA page, or under a
+  family that is neither Ahem nor monospace, `normal` is the font's ascent
+  and descent rounded each (0.928 and 0.236 em: 19 px at 16 px), as the
+  engines lay it out (`grid-align-baseline-nested-intrinsic-sizing-001`).
+  The text's advances stay Ahem-like.
+- **The central baseline** (`Env.central`): in a vertical writing mode
+  whose `text-orientation` is `mixed` or `upright` (the default), the
+  dominant baseline is central, so a baseline synthesised from a parallel
+  item's box sits halfway across it (css-align-3 §9.1); `sideways` keeps
+  the line-under edge. This closed `grid-align-baseline-vertical-mixed`,
+  and 5 of the held `grid-align-baseline-flex-002`/`-004` cases whose
+  inline-blocks have no text of their own.
+- **An abspos box's height is definite** when it is not `auto` or both block
+  insets are set (`LayoutCtx.absDefiniteHOf`), so a percentage height inside
+  resolves (`grid-item-children-percentage-resolution-001#13`/`#14`).
+- **Implicit lines assumed to be named only on the search's side**
+  (`Lines.nth`, §8.3.1): searching toward the start, the implicit lines
+  after the explicit grid do not count as named, and the reverse
+  (`grid-placement-unknown-named-grid-line-001` (3)).
+- **`width: fit-content` is a content-sized preference** for an item's
+  minimum contribution, like `min-content` and `max-content` (Chromium and
+  WebKit; `grid-item-min-contribution-fit-content-001`, a majority).
+- **A `position: fixed` root shrinks to fit** like an absolute one (harness;
+  `grid-size-shrink-to-fit-001#3`).
+- **`align-content` distribution in an orthogonal item's room**
+  (`distributedGaps`): when every row is fixed and the height definite, the
+  space `space-between`/`-around`/`-evenly` adds between the rows an item
+  spans is known before the columns are sized, and its block size is laid
+  out in that room (`grid-content-distribution-must-account-for-track-sizing-002`).
+- **The core's row and column boxes switch axes in a vertical writing mode**
+  (`Ui.append`, `NodeRec.revMain`): a box's `Dir` is logical there, so a
+  column (the block flow) runs left to right in vertical-lr and right to
+  left in vertical-rl, and a row runs down the inline axis. Sizes and
+  alignments stay physical, as `Lay` gives them. No corpus fixture fails on
+  it alone; `review.round2.vertical.coreFlowAxes` tests it, and the fuzzer
+  now draws vertical core boxes (a quarter of them, holding leaves).
+
+Cost of the fourth pass: no profile taken. The common path gains one test at
+build (a vertical box), a per-row-placement flag in `arrangeFlow`, and, in
+column sizing, a fixed-rows scan per grid (`fixedRows`, allocated only when
+every row is fixed) and a `distributedGaps` call per orthogonal item. 133
+tests pass on LDC and DMD.
+
+**Still open after the fourth pass, with the cause:**
+
+- `grid-spanning-items-orthogonal-flows-001#1/#3/#4`: not resolved. The
+  engines size a spanning orthogonal item's rows and the horizontal item's
+  column through more than one §12.1 pass (`#4`'s spanning vertical item
+  ends up 110 px wide in a 100 px column); our single re-run lands a few px
+  off. Needs Chromium's iteration order traced.
+- `grid-intrinsic-width-minmax-tracks-001#23`: a max-content grid with an
+  item spanning two auto columns and another in the second gives 15 + 95
+  instead of 0 + 80: the spanning item's distribution under a max-content
+  constraint adds space the non-spanning item already covers. Not traced.
+- `flex-content-resolution-columns-002` (5): an empty `inline-block` on a
+  line sits on the baseline (y = 8 in a 10 px Ahem line): inline layout,
+  held.
+- `subgrid-scroller-auto-height-padding`, Ladybird's
+  `subgrid-rows-ignore-aspect-ratio-transfers-to-columns#2/#3`: above.
+- The held inline-formatting clusters (`grid-align-baseline-flex-*` and
+  `-grid-*` with text, `grid-container-baseline-001`, `first-letter`/
+  `first-line`, `grid-align-baseline#1`) are unchanged.
+
+Still open in the subgrid corpora: `subgrid-scroller-auto-height-padding`
+(the harness's text model: its proportional "wrapping" is 128 px in our
+Ahem-like metrics, about 75 in DejaVu Sans: proportional advances are not
+modelled), and Ladybird's
+`subgrid-rows-ignore-aspect-ratio-transfers-to-columns#2`/`#3`: a subgrid of
+rows ignores its own `height` (the row extent is its height), so its ratio
+should transfer from that extent to its width in arrange, and its column
+contribution should ignore the ratio. The core's intrinsic width transfers
+through the fixed `height` before the grid can say the axis is subgridded;
+fixing it needs the core to drop a participant's size in a subgridded axis
+(a per-layout hook beside `participates`), not done yet.
+
+Cost: one scan of a subgrid's items per subgridded axis while the host
+collects its axis items, and at most two extra axis items per subgrid.
+
+#### The fifth pass: the engine-side Grid tail
+
+Counts before → after (pass / fail): `wpt-check-layout` 2,756 / 78 →
+**2,761 / 73**; `wpt-subgrid` 285 / 1 → **286 / 0**; `ladybird-subgrid`
+31 / 2 → **33 / 0**; `engine-grid` 15 → **17** of 18 (three hand fixtures
+added, one disputed). No fixture that passed before fails; the
+floors rose to match.
+
+- **An orthogonal item's first column pass, traced in Blink**
+  (`grid_layout_algorithm.cc`, `ComputeGridGeometry` and
+  `ContributionSizeForGridItem`): Blink sizes the columns, then the rows,
+  and, when a block-size-dependent item's row room changed
+  (`MayChangeBlockSizeDependentGridItemContributions`), the columns and the
+  rows once more from their initial sizes, the rows keeping the previous
+  pass's sizes as the items' room. In the first column pass an orthogonal
+  item whose rows are not all definite measures with an indefinite inline
+  room, and then lays out at a _fixed_ inline size equal to its max-content
+  inline size (`BlockContributionSize`'s fallback). Our first pass used the
+  grid's definite height as that room; it now uses the max-content inline
+  size, which is also §12.1 step 1's "all other rows infinite". The re-run
+  was already Blink's order (§12.1 steps 3 and 4). This closed
+  `grid-spanning-items-orthogonal-flows-001#1`, `#3` and `#4` (Chromium and
+  WebKit; Firefox dissents). No departure from §12.1 remains here: the spec
+  re-runs the columns when a min-content contribution changed, Blink when
+  the row room did, and the two differ only where a re-run would change
+  nothing.
+- **Step 3.3 under a max-content constraint** (`steps`, `sizeAxis`): the
+  spec raises tracks with an `auto` minimum to the items' _limited
+  max-content_ contributions there; Blink (`IsContributionAppliedToSet`,
+  `kForMaxContentMinimums`, a standing TODO) raises only `max-content`
+  minimums, with full max-content contributions, and so do Firefox and
+  WebKit on the corpus. The step's auto-minimum branch is gone: an item
+  spanning an empty `auto` column and one its neighbour already sizes to
+  80 px gives the empty one nothing (`grid-intrinsic-width-minmax-tracks-001#23`,
+  0 + 80 instead of 15 + 95). A departure from the spec's wording that all
+  three engines make.
+- **A subgrid ignores its own size in the axes it subgrids, before any
+  aspect-ratio transfer** (the core hook `CustomLayout.hostSized`, beside
+  `participates`: a layout names the logical axes the host it joined sizes;
+  `Grid.hostSized` gives a subgrid's subgridded ones; `Ui.hostSizedH` maps
+  them to the physical height when the host is its parent). The core's
+  intrinsic width then transfers nothing from a rows-subgrid's declared
+  `height`; the grid treats such a participant as row-dependent (its height
+  is its area's, `subRowsOnly`, `itemH`), so the §12.1 re-run hands the
+  columns the width its row extent gives through the ratio
+  (Ladybird's `subgrid-rows-ignore-aspect-ratio-transfers-to-columns#2`/`#3`,
+  Chromium and WebKit: 100 × 100 from a 100 px row, not 200 from
+  `height: 200px`). `ladybird-subgrid` 31 / 2 → **33 / 0**.
+- **The fuzzer's unbounded vertical containers** (`LayoutCtx.blockSizeOf`,
+  `blockBaselineOf`, `fitInline`): in a vertical layout a horizontal item's
+  block size for an inline room was its height at the room taken as its
+  width. With the room indefinite (int.max: a vertical grid's rows without a
+  definite max) and an aspect ratio, that became an unbounded height. Its
+  width there is now fit-content in the room (css-writing-modes-4 §7.3: its
+  max-content width when the room is indefinite). Shrunk (`shrinkSeed`, a
+  greedy shrinker in `review_round2.d`, seed 57): a vertical box over a
+  vertical grid (`minmax(auto, 2.29fr)` column) holding an empty horizontal
+  item with `aspect-ratio: 1 / 3`, now
+  `review.round2.vertical.orthogonalRatioBounded`. The fuzzer gives
+  vertical core boxes mixed children again (they held leaves only), and
+  passes its 400 seeds at three widths. Checked against the oracle with three
+  hand fixtures in part B's corpus, recorded on pc2-local
+  (`wm_orthogonal_ratio_item_*`): the shrunk case and one with text are
+  agreed by all three engines and pass (0 × 0; 20 × 60); a third, two
+  items with ratios and an auto item in `1fr 2fr` columns, is disputed
+  (Chromium 280 × 360, Firefox and WebKit 50 × 180 with different rows) and
+  listed. Vertical _grid, flex and block_ containers stayed out of the
+  fuzzer here: let in, seed 358 found a 1-unit measure/arrange split two
+  vertical grids deep (percentage tracks, a percentage-padded horizontal
+  grid), traced and fixed in the sixth pass.
+- **Proportional text in the harness** (`dejaVuSans`, `AhemText.units`): a
+  `"ua"` page's text without a font family is laid out with DejaVu Sans's
+  advances, measured in the three engines (2048 px, `font-kerning: none`;
+  Chromium and WebKitGTK give the font units exactly, Firefox the same
+  scaled from its 2000 px cap), a word the sum of its glyphs. The engines
+  differ in that default face: WebKitGTK uses DejaVu Sans, Firefox DejaVu
+  Serif, Chromium a Times-metric serif (`wrapping` at 16 px: 74.5, 77.0 and
+  60.4 px); every engine's `sans-serif` is DejaVu Sans. This closed
+  `subgrid-scroller-auto-height-padding` (Firefox and WebKit: one
+  `wrapping` per line in a 100 px column; the Ahem-like 128 px word had
+  widened the column) and, in passing, `grid-container-ignores-first-line-001#2`.
+  Text in a named non-Ahem family still skips.
+
+Cost of the fifth pass: none measured. The common path is unchanged but for
+the hook's test in `intrinsicW` (a subgrid joined to its parent) and, for a
+horizontal item in a vertical grid, two intrinsic-width queries per
+block-size query (cached). Step 3.3's removal saves a distribution per span
+group under a max-content constraint.
+
+**Still open after the sixth pass:** no Grid fixture fails for an engine
+reason. Left: the held inline formatting cluster (73 fails, 363 skips), the
+harness's other unlowered contexts and properties (294 skips), the disputed
+fixtures (70 across the corpora, waiting for the owner's overrides). The fuzzer
+draws every container in every writing mode (the sixth pass, below).
+
+#### The sixth pass: vertical containers in the fuzzer
+
+The fuzzer now draws vertical grid, flex and block containers (a tenth of
+its nodes set a writing mode, a third of those vertical). Seed 358 then
+split measure from arrange by one unit two vertical grids deep, and seed 373
+did the same through a vertical column flexbox. Shrunk with `shrinkSeed`,
+which now also drops tracks, line names, flows, words and single
+percentage-padding sides.
+
+- **The cause: a vertical item's inline contribution read its percentage
+  padding at the containing block as it was last set.** In a vertical
+  layout, `minContentOf`/`maxContentOf` (`logicalInline`) add a vertical
+  item's inline-axis percentage padding at the node's `cbW`. `cbW` holds
+  whatever the last arrange set, and the arrange sets the item's area. So
+  a first measure saw −1 (padding 0), the arrange sized and placed the
+  item, and a later measure of the same parent saw the area and counted the
+  padding. A horizontal item never showed this, because `intrinsicW`
+  forces the basis to −1 for its own query.
+  - Seed 358, shrunk: a vertical `auto` grid holding a vertical grid with
+    `padding-bottom: 4%` (its inline end) and two text items: 26 measured,
+    25 arranged.
+  - Seed 373, shrunk: a vertical grid over a vertical column flexbox
+    holding one with `padding-bottom: 5%` around a fixed inline size of 39:
+    40 measured, 39 arranged.
+- **The fix: an intrinsic size resolves its children's percentage padding
+  against zero, whatever was set before.** This is CSS Sizing's cyclic
+  percentage rule, which the horizontal path already followed.
+  - Grid's column collection (`collectColsInto`) sets each item's basis to
+    −1, as it already did for a subgrid.
+  - The core's `runIntrinsic` sets every child's basis to −1 before a
+    custom layout's `intrinsic` hook, so Flex, Block and Grid are all
+    covered. The query undoes it, and a layout that knows a basis while it
+    measures (Grid's rows) sets it again.
+  - The arrange still resolves the padding against the area. The grid
+    item stretches to its column with the padding inside, and the flexbox
+    item overflows by it, aligned to the end. Browsers lay out percentage
+    padding in a shrink-to-fit box this way, and the horizontal path's
+    voted fixtures already pass with it, so no browser recording was
+    needed.
+- **Regression tests:** `review.round2.vertical.pctPaddingColumnSizing`
+  (seed 358) and `review.round2.vertical.pctPaddingIntrinsic` (seed 373).
+  Without the fix each fails with its 1-unit split, and with it each passes
+  at 40, 160 and 700.
+- **The fuzzer:** its 400 seeds pass at 40, 160 and 700 (1,200 layouts,
+  each with cache on and off and a repeat). As a one-off check, 3,000 seeds
+  at the same three widths also passed. LDC and DMD both pass 136 tests
+  (134 tests and the 2 debug hooks), with 1 skipped (the parked
+  `codex_subgrid_empty_edge_padding` test). Every corpus log in `out/` is
+  byte-identical to the fifth pass's, so no fixture changed and no floor
+  moved.
+
+Cost: in each custom layout's intrinsic query, one test per child (`setCb`
+checks for a CSS record; only a child with percentage padding goes further),
+plus one more per grid item in column sizing. Not measured.
+
+### Gaps closed, with the fixtures that show it
+
+Every row of round 1's open-gap table, and the 23 Taffy failures:
+
+- **Margins and min-/max-sizes in the core's `Lay`** (125 Taffy fixtures
+  skipped on them). `Lay` gains `margin` (any side `auto` or a percentage),
+  `minW`/`maxW`/`minH`/`maxH`, `aspect`, `inset`, `absolute`, size keywords
+  (`wKey`/`hKey`: `min-content`, `max-content`, `fit-content`, `stretch`),
+  percentage padding and the border/gutter shares of the padding, kept out of
+  line (`NodeRec.css`, an index into `cssTab`). `heightFor` and the intrinsic
+  widths clamp by them; the core's flow boxes lay out their children's
+  margins. Grid: contributions carry margins and clamp; a specified minimum
+  replaces §6.6's automatic one; a `min-content`/`max-content` size is a
+  definite preferred size; auto margins absorb free space before
+  self-alignment. (`grid_margins_*`, `grid_min_*`, `grid_max_*`,
+  `grid_minmax_auto_fixed_item_*`, …)
+- **Grid items' own contents.** 122 fixtures' items have element children:
+  `flexbox.d` adds CSS Flexbox (§9: lines, flexible lengths with min/max
+  violations, stretch, auto margins, `justify-content`/`align-content`,
+  gaps) and block flow (fill-available widths, sibling margin collapsing),
+  as custom layouts. They exist for the corpora; they are not general.
+- **§12.1's re-run, aspect ratios.** An item whose width follows its row's
+  height (an aspect ratio with a percentage or stretched height) gets its
+  column contribution once the rows are known; the columns are re-resolved,
+  then the rows (once). (`grid_rerun_*`, `grid_aspect_ratio_*`.) Aspect
+  ratios transfer definite min/max sizes; in the block axis `normal` is
+  `start` for such an item; an abspos box stretched in both axes keeps its
+  width.
+- **Named lines, `span name`, implicit area names.** A typed placement
+  record per item (`ui.itemData(GridItem(…))`, owned like params:
+  `LayoutData`'s four ints wrapped spans at 256) carries `n`, `name`,
+  `n name`, `span n`, `span name`; templates, auto-repeats and subgrids'
+  own lists carry line names; areas give `x-start`/`x-end`.
+  (`grid_*named*`, `dev_named_lines`, `grid_overlarge_*`.)
+- **Baselines over several rows; last baselines.** A synthesised baseline
+  is the border box's bottom (a fixed-height grid too); a scroll
+  container's is synthesised; an item with a block-axis auto margin takes
+  no part; `last baseline` aligns the items ending in a row at its end
+  (`Measured.lastBaseline`, `lastBaselineFor`). (`grid_align_items_baseline_*`,
+  `dev_last_baseline`, `review.round2.lastBaseline.multiline`.)
+- **Self-alignment `safe`/`unsafe`, `self-start`/`self-end`; multi-track
+  `grid-auto-*`** (they cycle from the first after the explicit grid, from
+  the last before it). (`grid_auto_columns`, `grid_auto_rows`, `*safe*`.)
+- **Absolutely positioned grid items** (§10.1): the grid area is the
+  containing block, `auto` or out-of-range lines the padding edge, a
+  collapsed auto-fit track's lines the next live track's start or the
+  previous one's end; CSS 2 §10.3.7/§10.6.4 with css-position-3's
+  alignment in it (`absoluteRect`). A flow box's abspos children use its
+  padding box. (`grid_absolute_*`.)
+- **Percentage padding and gaps.** A parent's layout sets a child's
+  containing-block width (`ctx.cbOf`) before querying or arranging it; a
+  query undoes it, an intrinsic contribution resolves it against zero, the
+  query cache keys on it. Gaps resolve against the content box (0 while
+  indefinite). (`grid_percent_items_*`, `grid_*_gap_percent_*`.)
+- **`overflow: scroll` gutters**: 15 px per scrollbar (Chromium's and
+  WebKit's width for the base stylesheet; Firefox uses 12 and dissents),
+  between border and padding, on the left in rtl; a box smaller than its
+  gutters squeezes them. `overflow: auto` reserves none (no corpus fixture
+  overflows an `auto` axis). (`grid_overflow_scrollbars_*`, `grid_scrollbar_rtl`.)
+- **`direction` inherited through the environment** (`Env.rtl`): grids,
+  flex rows and blocks mirror under it. Vertical writing modes remain open.
+
+(Round 1's table's remaining rows, subgrid line names and the subgrid inset, and
+vertical writing modes, are closed in the continuation above.)
+
+- **Container min/max sizes**: an auto-height grid sizes its rows
+  indefinitely, then redoes the fr (§12.7.1) and stretches auto rows
+  (§12.8) in the height its min/max gave it; percentage rows resolve
+  against that height. A stretched grid item or a flex item has a definite
+  height (`Child.definiteH`). (`grid_min_height_*`,
+  `grid_percent_tracks_indefinite_*`, `grid_fr_content_proportion_*`.)
+- **The 23 round-1 Taffy failures, by root cause**: sub-1 fr sums under an
+  indefinite height (the block axis is no min/max-content constraint:
+  minimum contributions), baselines over several rows (the synthesised
+  baseline), negative free space under `space-*` (their fallback is safe
+  centre), percentage rows of an indefinite grid, overlarge lines and
+  repeats (an auto-repeat repeats at least once and the explicit grid is
+  cut at 10 000 lines; spans resolve end-clamped), the `fit-content` scroll
+  container, and spanning minmax items (below).
+- **Also**: relative offsets (`position: relative` insets), `display: none`,
+  the `grid` shorthand's template form.
+
+Where the engines depart from the letter of the spec and all three agree,
+the engine follows them (`grid_span_2_min_content_fit_content_*`): §12.5's
+step 3.1 takes spanning items' minimum contributions (not limited
+min-content ones); step 3.3 limits their max-content contributions by the
+spanned tracks' growth limits (a `fit-content()` one by its argument); a
+`fit-content()` growth limit goes past its limit only up to its argument.
+
+### Disputes and overrides
+
+- Round 1's rule "under a max-content constraint `fit-content()` is
+  `max-content`" and §12.5.2's "limited max-content contribution for auto
+  minimums under a max-content constraint" were Firefox's: Chromium and
+  WebKit keep the spec (limited _min_-content; the `fit-content()` limit),
+  and the majority golden wins. The review corpus is still Firefox-only, so
+  its `agy_auto_min_under_max_content` gets a spec override
+  (`fixtures/spec-overrides.jsonl`): css-grid-2 §12.5.2, 50 px, as Taffy's
+  majority `grid_minmax_auto_min_content`.
+- `codex_subgrid_empty_edge_padding`: round 1's override (the spec's
+  hypothetical item for an empty edge track, 90 px) was rejected by the owner
+  (2026-11-30); the engine follows the browsers (60 px).
+- Firefox dissents in 35 of the Taffy majorities (mostly the two rules
+  above, the 12 px scrollbar, and abspos static positions), WebKit in 16
+  (the §12.1 re-run of `grid_rerun_column_*`, auto-fit edge cases). The
+  engine follows each majority.
+- The 3 disputed fixtures are listed above, unrun.
+- **Majority against literal spec:** `fuzz-1001` (Chromium and WebKit; Firefox
+  dissents). An item crossing a `0.25fr` track, under a max-content
+  constraint: §12.5 step 4 repeats step 3, whose 3.3 grows an auto-minimum
+  track to the item's limited max-content contribution (20 px); the majority
+  keeps the min-content one (10 px). The engine follows the majority (no step
+  3.3 for items crossing flexible tracks, `grid.d`); the owner may want it
+  listed among the overrides.
+- **Cyclic baselines:** an item whose size in the alignment axis is a
+  percentage (size, min or max) uses its fallback alignment instead of
+  baseline alignment (css-align-3 §9.3); orthogonal items whose block size
+  follows the track remain open.
+
+### Invariants
+
+Round 1's invariants hold and cover the new features:
+`fixtures.taffy.invariants` lays out every runnable oracle fixture with the
+query cache on and off and twice (same edges, deterministic, every flow
+box's measure equals its arrange); `review.round2.fuzz.cssInvariants`
+fuzzes 400 trees of the new properties and layouts at three widths. The
+fuzzer found three bugs, fixed: boxes with percentage padding, an aspect
+ratio, min/max sizes or a keyword reused their close-time height
+(`fitStable`); and a flow box resolved a child's percentage `max-height`
+against its own indefinite height. Edges abut and tracks plus gaps equal
+the content box (the round-1 grid tests), frame-owned params (`ui.itemData`
+is owned like params), and `fragment`'s order are unchanged.
+
+### The viewer
+
+`../proto-viewer/` hosts `ui-q9-iter` (`-c q9-iter`, `proto-viewer-iter`;
+`adapters/q9iter/sync.d` derives its hooked core; `q9-grid` is the frozen
+baseline and still builds). Its two layout bugs are fixed here, each with a
+test that failed before (`review_viewer.d`): the dashboard stacks below
+640 px (`dashGridFor`), the form's value track is `minmax(0, 1fr)`.
+Screenshots: `../proto-viewer/out/iter/`; the hand-made golden matches (4/4).
+
+### Cost
+
+LDC `-b bench`, instructions per iteration against round 1
+(`results/round1-bench-ldc.txt` → `results/round2-bench-ldc.txt`; this host
+is shared with part A, so times are noisy and instructions are the measure):
+
+| case                                                  | round 1 → round 2 |
+| ----------------------------------------------------- | ----------------- |
+| Q9 pages, option A (toolbar … form), per frame        | +7 % … +20 %      |
+| Q9 pages, option B                                    | +7 % … +17 %      |
+| Q2 grid pages (dashboard, cards, subgrid rows), frame | +16 % … +20 %     |
+| Q2 grid, layout only                                  | +18 % … +25 %     |
+| rows/columns (no grid), layout only / frame           | +15 % / +9 %      |
+| subgrid form, size group                              | +17 % … +30 %     |
+| nested grids/subgrids, depth 11–23, cached            | +24 % … +30 %     |
+| nested grids, depth 11–23, **no cache**               | +41 % … +217 %    |
+| length resolution (fixed, fluid, token)               | ±0 %              |
+
+Where it goes (by construction; a profile is round 3's): `Lay` grew by the
+CSS fields (passed by reference now; the first version copied it: +11–34 %
+on Q9 pages); `NodeRec` by 9 bytes (`css`, `cbW`, `definiteH`); every
+flow child pays a `css == none` test per helper (margins, clamps,
+containing block) and the query key one more mix; Grid pays per item a
+placement record lookup (`itemOf`), line resolution through `Lines`, the
+§12.1 row-dependency test, and per spanning group the step-3.3 limit sum.
+The no-cache nested-grid growth is extra _queries_: a limited contribution
+is now floored by the minimum, which asks min-content (round 1 skipped it
+for limited max-content: a bug), and the no-cache path answers every query
+afresh.
+
+### Requests to part A
+
+1. Vote the review corpus (`fixtures/review/`, 46 fixtures, still
+   Firefox 150 only) into `fixtures/oracle/review/`, so its two spec
+   overrides (`agy_auto_min_under_max_content`,
+   `codex_subgrid_empty_edge_padding`) are checked against Chromium and
+   WebKit, and its Firefox-only goldens stop deciding anything.
+2. The fixture tree omits script-applied styles: the two
+   `grid_overlarge_auto_repeat_*` fixtures (now excluded) set their template
+   from a `<script>`. Either record the post-script inline style or keep
+   them excluded.
+3. _Answered:_ label `css-grid/subgrid/auto-track-sizing-001#1`…`#5` out
+   of scope. Part A ruled them lone text runs, in scope (SCHEMA.md); they
+   pass.
+4. _Answered:_ the bias rule's absolute ±0.1 px. It is relative to the
+   voters' worst bias now, and names the pair case (owner's decision 7).
+5. (New, minor) `auto-track-sizing-001`'s fixture tree omits the test's
+   `html { font: 16px/1 monospace }` size (as the default 16 px), so the
+   vote page lays it out at `medium` monospace, 13 px, not the test's
+   16 px. The goldens are consistent (all three engines voted at 13 px)
+   and the engine matches them; recording `font-size` whenever the family
+   is monospace would make the fixture the test.
+
+### Open questions for round 3 (performance)
+
+1. Where does the +16–30 % on grid pages go? A profile per Grid phase
+   (placement, the record lookup, `Lines`, contributions, the re-run).
+2. Should the core keep a per-node "has CSS" bit in the hot record (or split
+   `NodeRec` hot/cold) instead of an index tested per helper?
+3. Is the no-cache nested-grid blow-up (×3 at depth 23) acceptable as the
+   ablation's cost, or should limited contributions reuse a cached minimum?
+4. Integer node geometry costs one corpus fixture (sub-pixel percentages):
+   fractional node rects (1/64) everywhere, or rounding at the edges as
+   Grid does?
+5. Round 4 inputs observed here: Grid in core would remove `itemOf`'s
+   record lookup and the participation walk; a narrow per-axis subgrid
+   record would have to carry line names (subgrid line-name inheritance is
+   still open: the publication is ints); bounded materialisation is
+   untouched by this round.
 
 ## Round 1: correctness, then sound measurement
 
