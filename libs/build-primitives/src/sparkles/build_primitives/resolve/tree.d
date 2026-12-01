@@ -55,6 +55,11 @@ interface ResolveTree
     */
     ReadSet recorded(scope void delegate() @safe work) @safe;
 
+    /// Notes `entries` again, as the reads that made them noted them: what a
+    /// memo of work done earlier through this tree read, in the read set and
+    /// in the one being recorded.
+    void replay(scope const(ReadEntry)[] entries) @safe;
+
     /// How many listings the tree has made, as opposed to served from its
     /// cache.
     size_t listingsMade() @safe;
@@ -177,7 +182,36 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
     private size_t listingsMade_;
     private TreeFault[] faults_;
     private bool strict; // a path beneath no mount is a fault
+    // Each path looked up and each file read once per tree (one plan): what a
+    // lookup found, with the links it crossed, which a repeat notes again;
+    // and each entry statted beneath a mount, by mount, directory and name.
+    private Looked[string] looked;
+    private FileRead[string] fileReads;
+    private Statted[string] statted;
     private Keep keep; // destroyed after the destructor's body, so after the mounts
+
+    private static struct Looked
+    {
+        bool found;
+        size_t at;
+        string dir, name;
+        Stat stat;
+        ReadEntry[] links;
+    }
+
+    private static struct FileRead
+    {
+        bool found;
+        const(ubyte)[] bytes;
+        string resolved;
+        ubyte[32] digest;
+    }
+
+    private static struct Statted
+    {
+        bool ok;
+        Stat stat;
+    }
 
     // A directory mounted at an absolute prefix.
     private static struct Mount
@@ -243,11 +277,32 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
 
         const(ubyte)[] bytes;
         string resolved;
-        const found = read(path, bytes, resolved);
+        bool found;
+        ubyte[32] digest;
+        if (auto known = path in fileReads)
+        {
+            found = known.found;
+            bytes = known.bytes;
+            resolved = known.resolved;
+            digest = known.digest;
+            // The links its lookup crossed, noted again.
+            if (auto l = path in looked)
+                foreach (link; l.links)
+                    note(link);
+        }
+        else
+        {
+            const faultsBefore = faults_.length;
+            found = read(path, bytes, resolved);
+            if (found)
+                digest = blake3(bytes);
+            if (faults_.length == faultsBefore)
+                fileReads[path] = FileRead(found, bytes, resolved, digest);
+        }
 
         auto e = ReadEntry(slashes(path), found);
         if (found)
-            e.digest = blake3(bytes);
+            e.digest = digest;
         note(e);
         // Read through a link: the target is read too (BGF3).
         if (found && resolved != e.path)
@@ -424,7 +479,8 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
         return made.dup;
     }
 
-    ReadSet reads() @safe => reads_;
+    // A copy: `put` inserts in place, which a shared array would show.
+    ReadSet reads() @safe => ReadSet(reads_.entries.dup);
 
     ReadSet recorded(scope void delegate() @safe work) @safe
     {
@@ -435,6 +491,12 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
             recording = outer;
         work();
         return *into;
+    }
+
+    void replay(scope const(ReadEntry)[] entries) @safe
+    {
+        foreach (e; entries)
+            note(e);
     }
 
     size_t listingsMade() @safe => listingsMade_;
@@ -711,6 +773,33 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
     */
     private bool lookup(string path, out size_t at, out string dir, out string name, out Stat stat) @safe
     {
+        if (auto l = path in looked)
+        {
+            foreach (link; l.links)
+                note(link);
+            at = l.at;
+            dir = l.dir;
+            name = l.name;
+            stat = l.stat;
+            return l.found;
+        }
+        const faultsBefore = faults_.length;
+        auto outer = linksCrossed;
+        linksCrossed = null;
+        const found = lookupUncached(path, at, dir, name, stat);
+        auto links = linksCrossed;
+        // A lookup made inside another (none is today) adds its links to it.
+        linksCrossed = outer.length ? outer ~ links : null;
+        // A lookup that faulted is made again, so each repeat reports it.
+        if (faults_.length == faultsBefore)
+            looked[path] = Looked(found, at, dir, name, stat, links);
+        return found;
+    }
+
+    private ReadEntry[] linksCrossed; // the links the lookups under way crossed
+
+    private bool lookupUncached(string path, out size_t at, out string dir, out string name, out Stat stat) @safe
+    {
         import sparkles.base.hash.blake3 : blake3;
 
         string relative;
@@ -739,17 +828,21 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
                 continue;
             }
             const parent = joinPath(done);
-            auto st = statIn(at, parent, c);
-            if (st.hasError)
+            Stat entry;
+            if (!statCached(at, parent, c, entry))
                 return false;
-            if (st.value.kind == EntryKind.symlink)
+            if (entry.kind == EntryKind.symlink)
             {
                 const link = mounts[at].prefix ~ (parent.length ? parent ~ "/" : "") ~ c;
                 char[4096] buffer;
                 string target;
                 if (!readlinkIn(at, parent, c, buffer, target))
                     return false;
-                note(ReadEntry(link, true, blake3(cast(const(ubyte)[]) target), ReadKind.link, target));
+                {
+                    const linkEntry = ReadEntry(link, true, blake3(cast(const(ubyte)[]) target), ReadKind.link, target);
+                    note(linkEntry);
+                    linksCrossed ~= linkEntry;
+                }
                 if (++hops > 40)
                 {
                     faults_ ~= TreeFault(link, target, "a link loop");
@@ -769,10 +862,10 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
             {
                 dir = parent;
                 name = c;
-                stat = st.value;
+                stat = entry;
                 return true;
             }
-            if (st.value.kind != EntryKind.directory)
+            if (entry.kind != EntryKind.directory)
                 return false;
             done ~= c;
         }
@@ -788,6 +881,25 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
 
     // The entry `name` in the directory `parent` beneath mount `at`, links
     // not followed.
+    // `statIn` with the basic mask, each entry statted once per tree.
+    private bool statCached(size_t at, string parent, string name, out Stat stat) @safe
+    {
+        import std.conv : to;
+
+        const key = to!string(at) ~ "\0" ~ parent ~ "\0" ~ name;
+        if (auto s = key in statted)
+        {
+            stat = s.stat;
+            return s.ok;
+        }
+        auto st = statIn(at, parent, name);
+        const ok = !st.hasError;
+        if (ok)
+            stat = st.value;
+        statted[key] = Statted(ok, stat);
+        return ok;
+    }
+
     private auto statIn(size_t at, string parent, string name, StatMask mask = StatMask.basic) @safe
     {
         if (parent.length == 0)
@@ -1024,6 +1136,10 @@ private final class OverlayTree : ResolveTree
 
     ReadSet reads() @safe => base.reads;
     ReadSet recorded(scope void delegate() @safe work) @safe => base.recorded(work);
+    void replay(scope const(ReadEntry)[] entries) @safe
+    {
+        base.replay(entries);
+    }
     size_t listingsMade() @safe => base.listingsMade;
     PlanExpected!(Workspace, DiscoveryError) workspace(string root) @safe => base.workspace(root);
     void noteQuery(scope const(string)[] arguments, int status, scope const(char)[] output) @safe

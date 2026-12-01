@@ -32,6 +32,7 @@ import sparkles.build_graph.actions : ActionGraph, ActionKind, CoverageAttempt, 
 import sparkles.build_graph.execute : RunLayout, RunReporting, RunStats;
 import sparkles.build_graph.platforms : HostToolchain, ToolchainTable;
 import sparkles.base.expected : Expected;
+import sparkles.build_graph.summaries : PlanMemo;
 import sparkles.build_graph.variants : LayoutCheck, PlanError, PlanOptions, RequestProfile, Role, ToolchainIdentity,
     VariantPlan, planVariants;
 import sparkles.build_primitives.task.model : OutputPolicy, PlanExpected, TaskNode, planErr, planOk;
@@ -553,7 +554,10 @@ Planned planRepository(string root, bool markers = false, string only = null, To
         return fs.length ? text(fs[0].reason, ": ", fs[0].path, fs[0].target.length ? " -> " ~ fs[0].target : "") : null;
     }
 
+    import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
+    const spanW = planSpanBegin("workspace");
     const read = tree.workspace(root);
+    planSpanEnd(spanW);
     if (read.hasError)
         return Planned(text(read.error));
     const locked = readDubLocks([root.buildPath("nix", "dub-lock.json"), root.buildPath("nix", "ci-dub-lock.json")], tree);
@@ -585,7 +589,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                 configuration: testConfiguration, buildType: buildType, platform: platform, testRoot: true);
             foreach (n, s; registry.value)
                 request.registry[n] = s;
-            auto r = resolve(request, tree);
+            auto r = timedResolve(request, tree);
             if (r.hasError)
                 return Planned(fault() ? fault() : text(pkg.shortName, ": ", r.error.message));
             mine ~= rs.length;
@@ -608,7 +612,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                 configuration: testConfiguration, buildType: plain, platform: platform, testRoot: true);
             foreach (n, s; registry.value)
                 request.registry[n] = s;
-            auto r = resolve(request, tree);
+            auto r = timedResolve(request, tree);
             if (r.hasError)
                 return Planned(fault() ? fault() : text(pkg.shortName, ": ", r.error.message));
             mine ~= rs.length;
@@ -625,7 +629,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
         auto request = ResolveRequest(directory: root, subPackage: name, buildType: "debug", platform: platform);
         foreach (n, s; registry.value)
             request.registry[n] = s;
-        auto r = resolve(request, tree);
+        auto r = timedResolve(request, tree);
         if (r.hasError)
             return Planned(fault() ? fault() : text(name, ": ", r.error.message));
         rs ~= r.value;
@@ -653,7 +657,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                         request.environment[variable] = value;
             foreach (n, s; registry.value)
                 request.registry[n] = s;
-            auto r = resolve(request, tree);
+            auto r = timedResolve(request, tree);
             if (r.hasError)
                 return Planned(fault() ? fault() : text(name, " for ", config, ": ", r.error.message));
             rs ~= r.value;
@@ -673,7 +677,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
             inTree: [read.value.rootName: root]);
         foreach (n, s; registry.value)
             request.registry[n] = s;
-        auto r = resolve(request, tree);
+        auto r = timedResolve(request, tree);
         if (r.hasError)
         {
             p.singleFileErrors[file] = fault() ? fault() : r.error.message;
@@ -705,7 +709,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
         request.environment = processEnvironment();
         foreach (n, s; registry.value)
             request.registry[n] = s;
-        auto r = resolve(request, tree);
+        auto r = timedResolve(request, tree);
         const name = pr.subPackage.length ? ":" ~ pr.subPackage : pr.singleFile.length ? pr.singleFile : pr.directory;
         if (r.hasError)
             return Planned(fault() ? fault() : text(name, ": ", r.error.message));
@@ -756,7 +760,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                         testRoot: "testRoot" in entry && entry["testRoot"].type == JSONType.true_);
                     foreach (n, s; registry.value)
                         request.registry[n] = s;
-                    auto r = resolve(request, tree);
+                    auto r = timedResolve(request, tree);
                     if (r.hasError)
                         return Planned(fault() ? fault() : text(file, ": ", r.error.message));
                     // A program is built as each test that runs it is (M12): once
@@ -818,7 +822,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                     configuration: configuration, platform: platform);
                 foreach (n, s; registry.value)
                     request.registry[n] = s;
-                auto r = resolve(request, tree);
+                auto r = timedResolve(request, tree);
                 if (r.hasError)
                     return planErr!Resolution(PlanError(text(pkg.shortName, ": ", r.error.message)));
                 return planOk!PlanError(r.value);
@@ -856,12 +860,15 @@ Planned planRepository(string root, bool markers = false, string only = null, To
         }
     }
     options.resolveTool = &resolveTool;
+    options.memo = planMemo;
     options.root = root;
     auto profileOf = new RequestProfile[](rs.length);
     foreach (ri, profile; profileAt)
         profileOf[ri] = profile;
     options.profiles = profileOf;
+    const spanV = planSpanBegin("planVariants");
     auto planned = planVariants(rs, options, tree);
+    planSpanEnd(spanV);
     if (planned.hasError)
         return Planned(text(planned.error));
     p.plan = planned.value;
@@ -874,7 +881,9 @@ Planned planRepository(string root, bool markers = false, string only = null, To
             if (!p.packageDirectories.canFind(t.directory))
                 p.packageDirectories ~= t.directory;
 
+    const spanA = planSpanBegin("planActions");
     auto g = planActions(p.plan, rs, root, tools, attempts, programs);
+    planSpanEnd(spanA);
     if (g.hasError)
         return Planned(text(g.error));
     p.graph = g.value;
@@ -885,7 +894,10 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                     p.singleFileLinks[file] = a.id.text;
     foreach (ri; requestIndex)
         p.artifacts ~= artifactOf(p, ri, rs[ri]);
+    {
+        auto spanR = PlanSpan("render");
     p.text = render(p.graph, root);
+    }
     p.testTools = testTools;
     return p;
 }
@@ -939,7 +951,8 @@ __gshared PkgConfigDriver pkgConfigMemo;
 PkgConfigDriver answers(string executable)
 {
     if (pkgConfigMemo is null)
-        pkgConfigMemo = new MemoPkgConfig(new SystemPkgConfig(executable));
+        pkgConfigMemo = new MemoPkgConfig(new StoredPkgConfig(new SystemPkgConfig(executable), executable,
+            pkgConfigAnswerDir, pkgConfigAnswersWritable));
     return pkgConfigMemo;
 }
 
@@ -2068,15 +2081,29 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         // A run plans with `pkg-config`'s answers of now: a `.pc` file edited
         // since an earlier plan in this process (a watch round) is read again.
         forgetPkgConfigAnswers();
+        pkgConfigAnswerDir = o.cache.length ? buildPath(o.cache, "pkg-config-answers") : null;
+        pkgConfigAnswersWritable = !dry;
+        planMemo = o.cache.length ? new StoredPlanMemo(o.cache, !dry) : null;
         g.plan = planRepository(root, false, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages,
             o.coverage, o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration,
             o.testBuildType, base, o.profiles, o.unwritten);
+        {
+            import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
+            auto spanK = PlanSpan("keepPlan");
         if (reuse && !dry && !g.plan.error.length)
             keepPlan(o.cache, request, g.plan, clock);
+        }
     }
     g.planReused = reused;
     g.phases.planReused = reused;
     g.phases.planning = MonoTime.currTime - toolsAt;
+    {
+        import sparkles.build_primitives.plan_profile : reportPlanProfile;
+        import std.stdio : stderr;
+        if (environment.get("SPARKLES_CI_PLAN_PROFILE", "").length)
+            stderr.writefln("plan-profile toolchain %s ms, planning %s ms", g.phases.toolchain.total!"msecs", g.phases.planning.total!"msecs");
+        reportPlanProfile();
+    }
     if (g.plan.error.length)
         return PreparedRun(GraphRun(g.plan.error));
     if (o.planOnly)
@@ -4431,3 +4458,302 @@ void renameRoot(ref Resolution r, string to) @safe pure
     assert(r.targets[1].package_ == "sparkles:base" && r.targets[0].dependencies == ["sparkles:base"]);
     assert(r.hiddenEdges[0].package_ == "demo~12345678");
 }
+
+// `resolve`, its time a planning span of its own.
+private auto timedResolve(ref ResolveRequest request, ResolveTree tree)
+{
+    import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
+
+    auto span = PlanSpan("resolve");
+    return resolve(request, tree);
+}
+
+/++
+Where the build platform's `pkg-config` answers are kept between runs
+(BGP3): a directory beneath the store, set by the run before it plans; null
+keeps none. A dry run reads them and writes none (CIC1).
++/
+__gshared string pkgConfigAnswerDir;
+__gshared bool pkgConfigAnswersWritable;
+
+/++
+`pkg-config`'s answers, kept in the store across runs (build-graph BGP3).
+An answer is a function of the program, the variables it and its wrapper
+read, and the directories it searches; when all of them lie in the Nix
+store, whose contents are fixed by their names, the same query is answered
+the same way, so it is kept under the digest of all of them and the query.
+Otherwise every query asks the program.
++/
+final class StoredPkgConfig : PkgConfigDriver
+{
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.store : hexOf;
+
+    private SystemPkgConfig inner;
+    private string dir;  // null: the program's answers are not fixed
+    private string salt; // the program and its variables
+    private bool writable;
+
+    this(SystemPkgConfig inner, string executable, string answerDir, bool writable)
+    {
+        import std.algorithm.sorting : sort;
+        import std.file : getSize, thisExePath, timeLastModified;
+
+        this.inner = inner;
+        this.writable = writable;
+        if (!answerDir.length || !inNixStore(executable))
+            return;
+        const vars = pkgConfigEnvironment();
+        foreach (name, value; vars)
+            if ((name.canFind("PATH") || name.canFind("LIBDIR") || name.canFind("DIR")) && !storeOnly(value))
+                return;
+        // `ci` parses the answers (`--path`, `--search-path`, `--requires`):
+        // another `ci` keeps its own.
+        string s = "pkg-config-answers 2\n" ~ executable ~ "\n";
+        try
+        {
+            const exe = thisExePath;
+            s ~= text(exe, " ", getSize(exe), " ", timeLastModified(exe).stdTime, "\n");
+        }
+        catch (Exception)
+            return;
+        foreach (name; vars.keys.sort)
+            s ~= name ~ "=" ~ vars[name] ~ "\n";
+        salt = s;
+        // The compiled-in default it also searches must lie in the store too.
+        dir = answerDir;
+        const defaults = ask("--variable pc_path", () {
+                import std.process : execute;
+                import std.string : strip;
+
+                try
+                {
+                    const r = (() @trusted => execute([executable, "--variable", "pc_path", "pkg-config"]))();
+                    return r.status == 0 ? "1" ~ r.output.strip : "0";
+                }
+                catch (Exception)
+                {
+                    inner.spawnFailed = true;
+                    return "0";
+                }
+            }, &flagged);
+        if (defaults[0] != '1' || !storeOnly(defaults[1 .. $]))
+            dir = null;
+    }
+
+    // `query`'s answer: kept when it is a function of the store alone, never
+    // for a query that names a file (read whatever the search path), and
+    // never one the program could not be started to give. `valid` says
+    // whether a kept answer has the shape its query's answer has; one that
+    // has not is asked again.
+    private string ask(string query, scope string delegate() @safe compute,
+        scope bool delegate(string) @safe valid) @safe
+    {
+        import std.algorithm.searching : canFind;
+
+        if (dir is null || query.canFind('/') || query.canFind(".pc"))
+            return compute();
+        const file = buildPath(dir, hexOf(blake3(cast(const(ubyte)[]) (salt ~ "\0" ~ query))));
+        string answer;
+        try
+        {
+            import std.file : exists, readText;
+
+            if (exists(file))
+            {
+                answer = readText(file);
+                if (valid(answer))
+                    return answer;
+            }
+        }
+        catch (Exception)
+        {
+        }
+        inner.spawnFailed = false;
+        answer = compute();
+        if (writable && !inner.spawnFailed)
+            keep(file, answer);
+        return answer;
+    }
+
+    private static void keep(string file, string answer) @safe
+    {
+        import std.file : exists, mkdirRecurse, remove, rename, write;
+        import std.path : dirName;
+        import std.process : thisProcessID;
+
+        const temporary = text(file, ".", thisProcessID, ".tmp");
+        try
+        {
+            mkdirRecurse(file.dirName);
+            write(temporary, answer);
+            rename(temporary, file);
+        }
+        catch (Exception)
+        {
+            try
+                if (exists(temporary))
+                    remove(temporary);
+            catch (Exception)
+            {
+            }
+        }
+    }
+
+    private bool flagged(string a) @safe => a.length && (a[0] == '0' || a[0] == '1');
+
+    bool exists(string name) @safe => ask("--exists\0" ~ name, () => inner.exists(name) ? "1" : "0",
+        (string a) => a == "0" || a == "1") == "1";
+
+    bool libs(const string[] names, out string output) @safe
+    {
+        const a = ask("--libs\0" ~ names.join("\0"), () { string o; return (inner.libs(names, o) ? "1" : "0") ~ o; },
+            &flagged);
+        output = a[1 .. $];
+        return a[0] == '1';
+    }
+
+    bool cflags(const string[] names, out string output) @safe
+    {
+        const a = ask("--cflags\0" ~ names.join("\0"), () { string o; return (inner.cflags(names, o) ? "1" : "0") ~ o; },
+            &flagged);
+        output = a[1 .. $];
+        return a[0] == '1';
+    }
+
+    string pcFile(string name) @safe
+    {
+        const a = ask("--path\0" ~ name, () { const f = inner.pcFile(name); return f is null ? "0" : "1" ~ f; },
+            &flagged);
+        return a[0] == '1' ? a[1 .. $] : null;
+    }
+
+    string[] searchPath() @safe
+    {
+        const a = ask("--search-path", () => "1" ~ inner.searchPath().join("\n"), &flagged)[1 .. $];
+        return a.length ? a.split("\n") : null;
+    }
+
+    string[] requires(string name) @safe
+    {
+        const a = ask("--requires\0" ~ name, () => "1" ~ inner.requires(name).join("\n"), &flagged)[1 .. $];
+        return a.length ? a.split("\n") : null;
+    }
+}
+
+/++
+Planning's summaries kept in the store (build-graph BGP3): one file per
+key beneath `<cache>/plan-summaries/<scanner>`, the scanner named by this
+program's path, size and modification time, so a `ci` built again keeps
+summaries of its own. A dry run reads them and writes none (CIC1).
++/
+final class StoredPlanMemo : PlanMemo
+{
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.store : hexOf;
+
+    private string dir;
+    private bool writable;
+
+    this(string cache, bool writable)
+    {
+        import std.file : getSize, thisExePath, timeLastModified;
+
+        string scanner = "plan-summaries 1\n";
+        try
+        {
+            const exe = thisExePath;
+            scanner ~= text(exe, "\n", getSize(exe), "\n", timeLastModified(exe).stdTime);
+        }
+        catch (Exception)
+            return;
+        dir = buildPath(cache, "plan-summaries", hexOf(blake3(cast(const(ubyte)[]) scanner))[0 .. 32]);
+        this.writable = writable;
+        if (writable)
+        {
+            // Marked as used, so another scanner's run does not prune it.
+            import std.datetime.systime : Clock;
+            import std.file : exists, mkdirRecurse, setTimes;
+
+            try
+            {
+                mkdirRecurse(dir);
+                setTimes(dir, Clock.currTime, Clock.currTime);
+            }
+            catch (Exception)
+            {
+            }
+            pruneOthers(buildPath(cache, "plan-summaries"));
+        }
+    }
+
+    // Another scanner's summaries, unused for a week, are another `ci`'s that
+    // is gone: removed, as the store removes what no run has touched.
+    private void pruneOthers(string parent)
+    {
+        import core.time : days;
+        import std.datetime.systime : Clock;
+        import std.file : DirEntry, dirEntries, rmdirRecurse, SpanMode, timeLastModified;
+
+        try
+            foreach (DirEntry e; dirEntries(parent, SpanMode.shallow))
+                if (e.isDir && e.name != dir && Clock.currTime - e.timeLastModified > 7.days)
+                    rmdirRecurse(e.name);
+        catch (Exception)
+        {
+        }
+    }
+
+    private string fileOf(string key) @safe
+    {
+        const h = hexOf(blake3(cast(const(ubyte)[]) key));
+        return buildPath(dir, h[0 .. 2], h);
+    }
+
+    string get(string key) @safe
+    {
+        import std.file : readText;
+
+        if (dir is null)
+            return null;
+        try
+            return readText(fileOf(key));
+        catch (Exception)
+            return null;
+    }
+
+    void put(string key, string value) @safe
+    {
+        import std.file : mkdirRecurse, rename, write;
+        import std.path : dirName;
+        import std.process : thisProcessID;
+
+        if (dir is null || !writable)
+            return;
+        const file = fileOf(key);
+        try
+        {
+            mkdirRecurse(file.dirName);
+            const temporary = text(file, ".", thisProcessID, ".tmp");
+            write(temporary, value);
+            rename(temporary, file);
+        }
+        catch (Exception)
+        {
+            try
+            {
+                import std.file : exists, remove;
+
+                const temporary = text(file, ".", thisProcessID, ".tmp");
+                if (exists(temporary))
+                    remove(temporary);
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+}
+
+/// Where `planRepository` keeps its summaries, set by the run before it plans.
+__gshared PlanMemo planMemo;

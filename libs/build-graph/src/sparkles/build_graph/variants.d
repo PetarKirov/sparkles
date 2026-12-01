@@ -38,8 +38,9 @@ import sparkles.build_primitives.task.action : EnvEntry;
 import sparkles.build_graph.actions : TestLeg;
 import sparkles.build_graph.canonicalize : canonicalizeDFlags;
 import sparkles.build_graph.generators : Generator, GeneratorError, GeneratorKind, recognizeGenerator;
-import sparkles.d_source.mentions : Mention, ScannedSource, StringConditionKind, isPredefinedVersion,
-    isVersionUses, scanSource, scanText;
+import sparkles.d_source.mentions : IsVersionCandidate, Mention, ScannedSource, StringConditionKind,
+    isPredefinedVersion, isVersionUses, scanSource, scanText;
+import sparkles.build_graph.summaries : PlanMemo;
 
 /// A variant's role (BGV2).
 enum Role : ubyte
@@ -271,6 +272,9 @@ struct PlanOptions
     /// `config` (BGH6); a host without one resolves none, and a target of it
     /// that names any is refused.
     PkgConfigDriver[string] hostPkgConfigs;
+    /// Where summaries of scanned files are kept across plans (BGP3); null
+    /// scans every file.
+    PlanMemo memo;
 
     /// Whether `platform` is another host than the build platform's.
     bool isOtherHost(const BuildPlatform platform) const @safe pure nothrow
@@ -296,6 +300,9 @@ PlanExpected!(VariantPlan, PlanError) planVariants(const Resolution[] resolution
     PlanOptions options, ResolveTree tree) @safe
 {
     auto scans = SourceScans(tree);
+    scans.memo = options.memo;
+    import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
+    const spanLoop = planSpanBegin("variants loop");
     // BGF3: a link the resolutions met that leaves its root.
     if (auto e = treeFault(tree))
         return planErr!VariantPlan(*e);
@@ -349,8 +356,11 @@ PlanExpected!(VariantPlan, PlanError) planVariants(const Resolution[] resolution
                 return planErr!VariantPlan(PlanError(e.message, e.file, e.line));
     }
 
+    planSpanEnd(spanLoop);
+    const spanGen = planSpanBegin("planGenerators");
     if (auto e = planGenerators(plan, options, tree, scans))
         return planErr!VariantPlan(*e);
+    planSpanEnd(spanGen);
 
     if (auto e = treeFault(tree))
         return planErr!VariantPlan(*e);
@@ -358,6 +368,7 @@ PlanExpected!(VariantPlan, PlanError) planVariants(const Resolution[] resolution
         return planErr!VariantPlan(*e);
     if (options.layoutCheck !is null)
     {
+        auto spanLay = PlanSpan("layoutFindings");
         plan.layout = layoutFindings(plan, options, scans);
         if (auto e = layoutError(plan.layout))
             return planErr!VariantPlan(PlanError(e.message, e.file, e.line));
@@ -410,8 +421,45 @@ LayoutFinding[] layoutFindings(ref const VariantPlan plan, const PlanOptions opt
                 => isToolchainModule(module_) || scans.moduleFile(module_.idup, importPaths).length > 0;
             bool versionSet(const(char)[] id) @safe => versions.canFind(id);
             const pkg = v.package_;
-            const parsed = options.layoutCheck(file, text_, &dependedOn, &versionSet,
-                (uint line, string what) @safe { found ~= LayoutFinding(pkg, file, line, what, registry); });
+            // BGP3: the verdict kept for these bytes and versions, while every
+            // module it asked about is still present or absent as it was.
+            import sparkles.build_graph.summaries : LayoutVerdict, decode, encode;
+
+            // Relative to the worktree, so worktrees share them.
+            const named = options.root.length && file.startsWith(options.root ~ "/") ? file[options.root.length + 1 .. $] : file;
+            const memoKey = "layout " ~ named ~ "\0" ~ hex(scans.contentDigest(file, text_)) ~ "\0" ~ versions.join(",");
+            LayoutVerdict verdict;
+            bool holds;
+            if (scans.memo !is null)
+                if (const kept = scans.memo.get(memoKey))
+                    if (decode(kept, verdict))
+                    {
+                        holds = true;
+                        foreach (i, m; verdict.asked)
+                            if (dependedOn(m) != verdict.answers[i])
+                            {
+                                holds = false;
+                                break;
+                            }
+                    }
+            if (!holds)
+            {
+                verdict = LayoutVerdict.init;
+                bool asking(const(char)[] module_) @safe
+                {
+                    const answer = dependedOn(module_);
+                    verdict.asked ~= module_.idup;
+                    verdict.answers ~= answer;
+                    return answer;
+                }
+                verdict.parsed = options.layoutCheck(file, text_, &asking, &versionSet,
+                    (uint line, string what) @safe { verdict.lines ~= line; verdict.whats ~= what; });
+                if (scans.memo !is null)
+                    scans.memo.put(memoKey, encode(verdict));
+            }
+            foreach (i, line; verdict.lines)
+                found ~= LayoutFinding(pkg, file, line, verdict.whats[i], registry);
+            const parsed = verdict.parsed;
             if (!parsed)
                 found ~= LayoutFinding(pkg, file, 0, "a module the layout lint could not parse", registry);
         }
@@ -667,7 +715,10 @@ PlanExpected!(Variant, PlanError) variantOf(ref const Resolution r, ref const Re
     v.configuration = t.configuration;
     v.directory = t.directory;
     v.packages = t.packages.dup;
+    import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
+    const spanDup = planSpanBegin("v.dup");
     v.settings = t.settings.dup;
+    planSpanEnd(spanDup);
     if (const why = unmodelled(t, isRoot))
         return planErr!Variant(PlanError(why));
     // BGH6: a host's libraries resolve through its own `pkg-config` (the
@@ -678,6 +729,8 @@ PlanExpected!(Variant, PlanError) variantOf(ref const Resolution r, ref const Re
             " for ", r.platform.config, ", whose toolchain names no pkg-config directory")));
     if (pkgConfig !is null)
     {
+        import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
+        auto spanPc = PlanSpan("v.resolveLibraries");
         const resolved = resolveLibraries(v.settings, r.platform, pkgConfig);
         v.pcFiles = resolved.pcFiles.dup;
         v.pcSearch = resolved.pcSearch.dup;
@@ -732,6 +785,7 @@ PlanExpected!(Variant, PlanError) variantOf(ref const Resolution r, ref const Re
         // Even with nothing to prune, the lints read every variant's files.
         cast(void) scans.factsOf(t.settings);
 
+    auto spanKey = PlanSpan("v.key");
     import std.digest.sha : sha256Of;
 
     v.key = sha256Of(v.keyText);
@@ -774,6 +828,11 @@ struct Facts
     string keepAll;                // why nothing may be pruned, or null
 }
 
+struct Reached
+{
+    string[] dFiles, textFiles;
+}
+
 struct LocatedMention
 {
     string file;
@@ -785,11 +844,29 @@ struct SourceScans
 {
     ResolveTree tree;
     ScannedSource*[string] sources; // D files, by path
+    IsVersionCandidate[][string] candidates; // their `isVersion` candidates, by path
+    ubyte[32][string] digests;      // their bytes' digests, by path
+    PlanMemo memo;                  // the summaries kept across plans (BGP3), or null
     Mention[][string] texts;        // string-import files, by path
     string[][string] listings;      // by root and patterns
     bool[string] reexporting;       // module name → re-exports isVersion
     string[string][string] moduleIndex; // root → module name → file
     bool[string] linted;            // D files whose isVersion uses were checked
+    Reached[string] reached;         // what `filesOf` found, by files and roots
+    Facts[string] factsMemo;         // what `factsOf` found, by the same and its generators
+
+    // A variant.s files and roots, as one key.
+    static string reachKey(const ref BuildSettings s) @safe pure
+    {
+        string key;
+        foreach (part; [s.sourceFiles, s.importPaths, s.stringImportPaths])
+        {
+            foreach (p; part)
+                key ~= p ~ "\0";
+            key ~= "\1";
+        }
+        return key;
+    }
     ConditionReport[] conditionReports;
     PlanError* firstLintError;
 
@@ -812,16 +889,46 @@ struct SourceScans
     {
         if (auto s = path in sources)
             return *s;
+        import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
         string content;
-        if (!tree.readText(path, content))
-            return null;
+        {
+            auto span = PlanSpan("source read");
+            if (!tree.readText(path, content))
+                return null;
+        }
         auto s = new ScannedSource;
-        *s = scanSource(content);
+        {
+            auto span = PlanSpan("scanSource");
+            import sparkles.build_graph.summaries : ScanSummary, decode, encode, summarize;
+
+            // BGP3: the summary kept for these bytes, else a scan of them, kept.
+            const key = "scan " ~ hex(contentDigest(path, content));
+            ScanSummary m;
+            const kept = memo is null ? null : memo.get(key);
+            if (kept is null || !decode(kept, m))
+            {
+                m = summarize(scanSource(content));
+                if (memo !is null)
+                    memo.put(key, encode(m));
+            }
+            *s = m.scan;
+            candidates[path] = m.candidates;
+        }
         foreach (c; s.stringConditions)
             if (!(s.moduleName == "sparkles.base.meta" && c.kind == StringConditionKind.mixin_))
                 conditionReports ~= ConditionReport(path, c.line, c.kind, c.insideUnittest);
         sources[path] = s;
         return s;
+    }
+
+    // The digest of the bytes of `path`, read as `content`.
+    ubyte[32] contentDigest(string path, const(char)[] content) @safe
+    {
+        import sparkles.base.hash.blake3 : blake3;
+
+        if (auto d = path in digests)
+            return *d;
+        return digests[path] = blake3(cast(const(ubyte)[]) content);
     }
 
     const(Mention)[] textOf(string path) @safe
@@ -841,6 +948,19 @@ struct SourceScans
     // under the import roots reachable.
     void filesOf(const ref BuildSettings s, out string[] dFiles, out string[] textFiles) @safe
     {
+        import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
+        auto span = PlanSpan("filesOf");
+        // Many variants share their files and roots (a package under each
+        // dependent, a coverage attempt beside its plain test): each set once.
+        const key = reachKey(s);
+        if (auto known = key in reached)
+        {
+            dFiles = known.dFiles;
+            textFiles = known.textFiles;
+            return;
+        }
+        scope (success)
+            reached[key] = Reached(dFiles, textFiles);
         bool[string] seen;
         void addD(string f)
         {
@@ -879,9 +999,16 @@ struct SourceScans
 
     Facts factsOf(const ref BuildSettings s) @safe
     {
+        import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
+        auto span = PlanSpan("factsOf");
         Facts facts;
         if (s.preGenerateCommands.length || s.preBuildCommands.length)
             facts.keepAll = "a generator fills one of its roots";
+        const key = (facts.keepAll.length ? "g" : "-") ~ reachKey(s);
+        if (auto known = key in factsMemo)
+            return *known;
+        scope (success)
+            factsMemo[key] = facts;
 
         string[] dFiles, textFiles;
         filesOf(s, dFiles, textFiles);
@@ -937,7 +1064,7 @@ struct SourceScans
             return;
         linted[path] = true;
         bool reexports(const(char)[] module_) @safe => reexportsIsVersion(module_.idup, s.importPaths, 0);
-        foreach (use; isVersionUses(src, &reexports))
+        foreach (use; isVersionUses(src.imports, src.moduleName, src.declaresIsVersion, candidates[path], &reexports))
             if (!use.literalArgument || !isPredefinedVersion(use.literal))
             {
                 firstLintError = new PlanError(use.literalArgument
