@@ -18,4 +18,6 @@ pass utopia_demo_710
 pass utopia_demo_750
 pass utopia_demo_767
 bias horizontal: ours -0.0250 px over 2414 edges; voters chromium -0.0000 firefox +0.0118 webkit -0.0000
+bias horizontal: bound 0.0618 px (voters' worst 0.0118)
 bias vertical: ours +0.0285 px over 3543 edges; voters chromium -0.2848 firefox +0.1764 webkit +0.0201
+bias vertical: bound 0.2848 px (voters' worst 0.2848)

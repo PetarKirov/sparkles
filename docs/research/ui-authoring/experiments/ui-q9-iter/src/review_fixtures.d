@@ -241,12 +241,14 @@ Round 2: the utopia.fyi demo (https://utopia.fyi/: its `.demo` CSS values, its t
 edge fractional, so each fixture is held to the tier gate: every unrounded edge within the voters'
 range (`expected.tier.lo` … `hi`) and every line box's line count exact. Then the bias check over all
 of them: the mean signed error from the median, per axis over the edges where the voters are not all
-integral, within ±0.1 px and at most 0.05 px beyond the voters' own largest mean deviation.
+integral, at most `min(max(0.1, W), W + 0.05)` px from 0, `W` being the largest of the voters' own mean
+deviations (SCHEMA.md: no more biased than the most biased browser, or than 0.1 px when every browser is
+within that, and never more than 0.05 px past the most biased one).
 */
 @("fixtures.engine.utopia") @system
 unittest
 {
-    import std.algorithm : sum;
+    import std.algorithm : max, min, sum;
     import std.math : abs;
     import std.file : exists;
     if (!exists(fixtureDir ~ "oracle/engine-utopia"))
@@ -280,7 +282,9 @@ unittest
         const m = mean(ours);
         log.writefln("bias %s: ours %+.4f px over %s edges; voters%s", axis ? "vertical" : "horizontal", m, ours.length, each);
         assert(ours.length >= 200, format("bias %s: %s edges (fewer than 200)", axis ? "vertical" : "horizontal", ours.length));
-        assert(abs(m) <= 0.1 && abs(m) <= worst + 0.05, format("bias %s: %+.4f px (voters' worst %.4f)", axis ? "v" : "h", m, worst));
+        const bound = min(max(0.1, worst), worst + 0.05);
+        log.writefln("bias %s: bound %.4f px (voters' worst %.4f)", axis ? "vertical" : "horizontal", bound, worst);
+        assert(abs(m) <= bound, format("bias %s: %+.4f px, bound %.4f (voters' worst %.4f)", axis ? "v" : "h", m, bound, worst));
     }
 }
 
@@ -295,11 +299,11 @@ immutable size_t[string] inScopeFailCeilings;
 
 shared static this()
 {
-    oracleFloors = ["taffy-grid": 590, "review": 46, "wpt-check-layout": 3397, "wpt-subgrid": 330, "ladybird-subgrid": 33, "fuzz": 3,
+    oracleFloors = ["taffy-grid": 590, "review": 46, "wpt-check-layout": 3406, "wpt-subgrid": 335, "ladybird-subgrid": 33, "fuzz": 3,
         "engine-utopia": 19];
-    inScopeSkipCeilings = ["taffy-grid": 0, "review": 0, "wpt-check-layout": 3, "wpt-subgrid": 5, "ladybird-subgrid": 0, "fuzz": 0,
+    inScopeSkipCeilings = ["taffy-grid": 0, "review": 0, "wpt-check-layout": 2, "wpt-subgrid": 0, "ladybird-subgrid": 0, "fuzz": 0,
         "engine-utopia": 0];
-    inScopeFailCeilings = ["taffy-grid": 0, "review": 0, "wpt-check-layout": 8, "wpt-subgrid": 0, "ladybird-subgrid": 0, "fuzz": 0,
+    inScopeFailCeilings = ["taffy-grid": 0, "review": 0, "wpt-check-layout": 0, "wpt-subgrid": 0, "ladybird-subgrid": 0, "fuzz": 0,
         "engine-utopia": 0];
 }
 

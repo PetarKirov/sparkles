@@ -2,8 +2,8 @@
 Round 2: fuzz coverage of the CSS box properties and layouts round 2 added —
 margins (some `auto`, some percentages), min-/max-sizes (some intrinsic keywords), aspect ratios, size
 keywords, percentage padding (some content-box), `direction`, absolutely positioned children,
-named-line placement, multi-track auto tracks, and the flex and block
-layouts — over random trees, with round 1's invariants:
+named-line placement, multi-track auto tracks, the flex and block layouts and line boxes of atoms
+— over random trees, with round 1's invariants:
 
 1. the query cache on and off give the same layout and draw list;
 2. every core flow box's measure agrees with its arrange;
@@ -68,7 +68,13 @@ private Track rndTrack(ref Rng r) @safe
         case 3: return minContent();
         case 4: return fitContent(Len.px(5 + r.below(30)));
         case 5: return minmax(fnPx(r.below(10)), fnFr());
-        default: return pct(10 + r.below(40));
+        default:
+            if (r.below(3) == 0) // `calc(P% ± L)`, the length negative at times
+            {
+                const f = fnPctPlus((10 + r.below(40)) * 100, Len.px(r.below(30) - 10));
+                return Track(f, f);
+            }
+            return pct(10 + r.below(40));
     }
 }
 
@@ -548,6 +554,34 @@ unittest
 }
 
 /**
+Round 2: the fuzzer's vertical-flow case, shrunk (seed 147): a vertical core box holding a box with a fixed
+content-box height (its inline size) and a percentage top padding. The vertical box's inline size is an
+intrinsic size, so the child's percentage padding counts as 0 there (cyclic); but the core loop read the
+child's height as its last arrange had set it, padding included, so measuring again after the arrange
+gave 41 where the arrange had sized the box at 40. The child itself still gets its padding and overflows.
+*/
+@("review.round2.vertical.pctPaddingIntrinsicInline") @safe
+unittest
+{
+    auto up = new Ui;
+    ref ui = *up;
+    Lay l3;
+    l3.h = Sizing.fixed(40);
+    l3.padPctMask = Margin.T;
+    l3.padPct = Pad(0, 6, 0, 0);
+    l3.contentBox = true;
+    Lay l2;
+    l2.minW = Sizing.fixed(23);
+    cast(void) ui.frame(Env(), ui.box(layout: Lay(w: Sizing.grow), children:
+        ui.box(children:
+            ui.box(layout: l2, env: EnvOverride(true, Env(vertical: true)), children:
+                ui.box(layout: l3, children: ui.text(text: "f", wrap: Wrap.words))))));
+    ui.layOut(40, 2000);
+    assert(ui.rectOf(Node(2)).h == 40 && ui.rectOf(Node(3)).h == 41, format("%s %s", ui.rectOf(Node(2)), ui.rectOf(Node(3))));
+    assert(ui.agreementViolations.length == 0, format("%s", ui.agreementViolations));
+}
+
+/**
 Round 2: the fuzzer's vertical-grid case, shrunk (seed 358): a vertical grid holding a vertical grid with a
 percentage inline-end padding. A vertical item's inline contribution read its percentage padding at the
 containing block as last set, so once an arrange had set it to the item's area, measuring the outer grid
@@ -675,6 +709,30 @@ unittest
         ~ `column-gap: calc(10% + 25px);"><div></div><div></div><div></div></div>`;
     double[4][] wantFit = [[0.0, 0, 350, 20], [0.0, 0, 100, 20], [160.0, 0, 100, 20], [320.0, 0, 100, 20]];
     r = runFixture(fit, (const(FxD) d) => wantFit, true, ui);
+    assert(r.status == FxResult.Status.pass, r.why);
+}
+
+/**
+Round 2: a `calc(P% ± L)` track is the percentage of the grid's content box plus the length
+(css-values-4 §10.12, css-grid-2 §7.2). Against a definite 200 px height `calc(25% + 10px)` is 60 and
+`calc(50% - 20px)` 80. Against an indefinite height the whole sum is `auto` while the grid is sized (an
+item 50 px tall makes it 50: css-grid-2 §7.2.1), and then resolves against that height: 50% of 50 + 10 =
+35, which a stretched item fills (`grid-percentage-auto-rows-indefinite-height-003#4`).
+*/
+@("review.round2.track.calcPercentPlusLength") @system
+unittest
+{
+    import css_fixtures : runFixture, FxD, FxResult;
+    enum definite = `<div style="display: grid; width: 100px; height: 200px; `
+        ~ `grid-template-rows: calc(25% + 10px) calc(50% - 20px);"><div></div><div></div></div>`;
+    double[4][] want = [[0.0, 0, 100, 200], [0.0, 0, 100, 60], [0.0, 60, 100, 80]];
+    auto ui = new Ui;
+    auto r = runFixture(definite, (const(FxD) d) => want, true, ui);
+    assert(r.status == FxResult.Status.pass, r.why);
+    enum indefinite = `<div style="display: grid; width: 200px; grid-template-columns: 100px 100px; `
+        ~ `grid-auto-rows: calc(50% + 10px);"><div style="height: 50px;"></div><div></div></div>`;
+    double[4][] wantAuto = [[0.0, 0, 200, 50], [0.0, 0, 100, 50], [100.0, 0, 100, 35]];
+    r = runFixture(indefinite, (const(FxD) d) => wantAuto, true, ui);
     assert(r.status == FxResult.Status.pass, r.why);
 }
 
@@ -846,4 +904,117 @@ unittest
     auto ui = new Ui;
     const r = runFixture(html, (const(FxD) d) => want, true, ui);
     assert(r.status == FxResult.Status.pass, r.why);
+}
+
+/**
+Round 2: on a `"ua"` page `font-size` is the `medium` keyword until an element sets it, and `medium` in
+the `monospace` family is 13 px (every engine's default fixed size): `auto-track-sizing-001` sets
+`font: 16px/1 monospace` on `html`, which the harvest leaves out as the default, so the browsers lay its
+text out at 13 px. A lone run of such text is laid out with DejaVu Sans Mono's advance at that size
+(0.6021 em, a layout unit per glyph: 7.828 px), and a set size is used as it is: five `0`s are 39.14 px
+at 13 px and 60.23 px at 20 px.
+*/
+@("review.round2.font.monospaceMedium") @system
+unittest
+{
+    import std.json : parseJSON;
+    import css_fixtures : runOracleFixture, FxResult;
+    enum fx = `{"name": "t", "status": "agreed", "base": "ua", "exact": true,
+        "fixture": {"attrs": [["id", "test-root"]], "style": [["display", "grid"], ["width", "200px"],
+            ["justify-items", "start"], ["font-family", "monospace"], ["line-height", "16px"]],
+            "children": [{"children": ["00000"]}, {"style": [["font-size", "20px"]], "children": ["00000"]}]},
+        "expected": {"edges": [[0, 0, 200, 32], [0, 0, 39, 16], [0, 16, 60, 32]]}}`;
+    auto ui = new Ui;
+    const r = runOracleFixture(parseJSON(fx), ui);
+    assert(r.status == FxResult.Status.pass, r.why);
+}
+
+/**
+Round 2: a subgrid of its parent's rows sizes its own columns, and its items contribute to the parent's
+rows at the widths those give them, even past the subgrid's content box (an `auto` column is at least its
+item's min-content). Measured at the content box's 50 px, "XXXX X X" in 20 px Ahem breaks into three
+lines; in its 80 px column it takes two, and the parent's row is 40 px, as the arrange lays it out
+(`auto-track-sizing-001#2`, `#3`; the edge tracks of subgridded columns still lose the subgrid's insets).
+*/
+@("review.round2.subgrid.ownColumnsOverflowContentBox") @system
+unittest
+{
+    import css_fixtures : runFixture, FxD, FxResult;
+    enum html = `<div style="display: grid; width: 200px; grid-template-columns: 50px; font-family: Ahem; font-size: 20px; line-height: 1;">`
+        ~ `<div style="display: grid; grid-template-rows: subgrid;"><div>XXXX X X</div></div></div>`;
+    double[4][] want = [[0.0, 0, 200, 40], [0.0, 0, 50, 40], [0.0, 0, 80, 40]];
+    auto ui = new Ui;
+    const r = runFixture(html, (const(FxD) d) => want, true, ui);
+    assert(r.status == FxResult.Status.pass, r.why);
+}
+
+/**
+Round 2: a vertical grid aligns its items' baselines along its columns (`justify-self: baseline`, the
+inline axis). An item in the grid's own vertical writing mode has no baseline across that axis, so it
+synthesises one (css-align-3 §9.1); its dominant baseline is central (`text-orientation: mixed`), so it
+is halfway across it, not at an edge. Beside a horizontal Ahem "X" (20 px, baseline 16 px down) a
+10 px vertical box is 11 px down (`grid-justify-baseline-003`, `-004`).
+*/
+@("review.round2.baseline.justifyCentralSynthesised") @system
+unittest
+{
+    import css_fixtures : runFixture, FxD, FxResult;
+    enum html = `<div style="display: grid; writing-mode: vertical-lr; width: 100px; grid-template-columns: 120px; `
+        ~ `justify-items: baseline; align-content: start; align-items: start; font-family: Ahem; font-size: 20px; line-height: 1;">`
+        ~ `<div style="writing-mode: horizontal-tb;">X</div><div style="width: 10px; height: 10px;"></div></div>`;
+    double[4][] want = [[0.0, 0, 100, 120], [0.0, 0, 20, 20], [20.0, 11, 10, 10]];
+    auto ui = new Ui;
+    const r = runFixture(html, (const(FxD) d) => want, true, ui);
+    assert(r.status == FxResult.Status.pass, r.why);
+}
+
+/**
+Round 2: `-webkit-text-orientation` is `text-orientation`'s legacy alias (css-writing-modes-4 §5.1), so
+`sideways` there keeps a vertical item's dominant baseline alphabetic: in vertical-lr its line-over side
+is the right, and a 20 px Ahem line's baseline is 4 px from its left, not 10 (central). A box with no
+baseline in that axis, below it in the same column, is shifted 4 px to match
+(`grid-self-baseline-two-dimensional#11`, `#12`).
+*/
+@("review.round2.baseline.webkitTextOrientationSideways") @system
+unittest
+{
+    import css_fixtures : runFixture, FxD, FxResult;
+    enum html = `<div style="display: grid; width: 100px; grid-template-columns: 100px; justify-items: baseline; `
+        ~ `-webkit-text-orientation: sideways; font-family: Ahem; font-size: 20px; line-height: 1;">`
+        ~ `<div style="display: block; writing-mode: vertical-lr;">X<br>X</div><div style="width: 10px; height: 10px;"></div></div>`;
+    double[4][] want = [[0.0, 0, 100, 30], [0.0, 0, 40, 20], [0.0, 20, 20, 0], [4.0, 20, 10, 10]];
+    auto ui = new Ui;
+    const r = runFixture(html, (const(FxD) d) => want, true, ui);
+    assert(r.status == FxResult.Status.pass, r.why);
+}
+
+/**
+Round 2: a layout reads what its host published (`LayoutCtx.fromHost`) after it has published to its own
+participants. Those publications grow the store, which can move, so a slice into it dangled: a nested
+subgrid (`subgrid-baseline-009`: subgrids of subgrids, both axes) read its host's tracks as garbage and
+crashed. `fromHost` now copies the record into the call's scratch; `hostAxis` asserts it is well formed.
+*/
+@("review.round2.subgrid.hostDataSurvivesPublishing") @system
+unittest
+{
+    import std.algorithm : canFind;
+    import std.file : dirEntries, exists, readText, SpanMode;
+    import std.json : JSONValue, parseJSON;
+    import std.string : lineSplitter;
+    import css_fixtures : fixtureDir, runOracleFixture;
+    const dir = fixtureDir ~ "oracle/wpt-subgrid";
+    assert(exists(dir), dir);
+    size_t found;
+    foreach (string f; dirEntries(dir, "shard-*.jsonl", SpanMode.shallow))
+        foreach (line; readText(f).lineSplitter)
+            if (line.canFind(`"name": "css-grid/subgrid/subgrid-baseline-009"`))
+            {
+                auto fx = parseJSON(line);
+                fx["expected"] = JSONValue(["edges": JSONValue(cast(JSONValue[]) [])]); // (disputed: any golden)
+                auto ui = new Ui;
+                const r = runOracleFixture(fx, ui);
+                assert(!r.why.canFind("crash"), r.why);
+                found++;
+            }
+    assert(found == 1);
 }

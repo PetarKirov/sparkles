@@ -5,5 +5,5 @@
 | `ladybird-subgrid` | 33 | 0 | 0 | 0 | 2 |
 | `review` | 46 | 0 | 0 | 0 | 0 |
 | `taffy-grid` | 590 | 0 | 0 | 0 | 0 |
-| `wpt-check-layout` | 3397 | 8 | 3 | 37: block-in-inline+inline-box 2, multicol 3, pseudo-element 8, sticky 4, table 20 | 58 |
-| `wpt-subgrid` | 330 | 0 | 5 | 1: text-indent 1 | 4 |
+| `wpt-check-layout` | 3406 | 0 | 2 | 37: block-in-inline+inline-box 2, multicol 3, pseudo-element 8, sticky 4, table 20 | 58 |
+| `wpt-subgrid` | 335 | 0 | 0 | 1: text-indent 1 | 4 |

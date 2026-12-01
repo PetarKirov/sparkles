@@ -145,6 +145,10 @@ private int fontAdvance = 10_000;
 /// Round 2: the text is in DejaVu Sans or Serif (a `"ua"` page's default, or named): `line-height: normal`
 /// is its ascent and descent, each rounded (0.928 and 0.236 em), as Chromium and Firefox lay it out.
 private bool fontProp;
+/// Round 2: on a `"ua"` page, no element down to the one being lowered sets `font-size`: it is still the
+/// `medium` keyword, which is 13 px in a `monospace` family and 16 px otherwise (every engine's default fixed
+/// and proportional sizes; HTML's rendering section leaves them to the UA)
+private bool fontMedium;
 /// Round 2: `text-orientation: sideways` on the element being lowered or an ancestor.
 private bool sidewaysHere;
 /// Round 2: `line-height: normal` (its value depends on the font).
@@ -271,6 +275,9 @@ private TrackFn breadth(string v) @safe
         return fnMaxContent();
     if (v.endsWith("fr"))
         return fnFr(cast(int) (v[0 .. $ - 2].to!double * 100 + 0.5));
+    double cp = void, cl = void;
+    if (isCalc(v) && pctCalc(v, cp, cl)) // Round 2: `calc(P% ± Lpx)`
+        return fnPctPlus(cast(int) floor(cp * 100 + 0.5), Len.px64(toLu(cl * S)));
     if (v.endsWith("%"))
     {
         return fnPctX100(cast(int) floor(v[0 .. $ - 1].to!double * 100 + 0.5)); // Round 2: fractions too
@@ -846,7 +853,10 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
     const sideIn = sidewaysHere;
     scope (exit)
         sidewaysHere = sideIn;
+    // (`-webkit-text-orientation` is its legacy alias, css-writing-modes-4 §5.1)
     if (auto v = "text-orientation" in e.style)
+        sidewaysHere = (*v).strip.startsWith("sideways");
+    else if (auto v = "-webkit-text-orientation" in e.style)
         sidewaysHere = (*v).strip.startsWith("sideways");
     else if (root)
         sidewaysHere = false;
@@ -956,6 +966,11 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         e.style["margin-top"] = "1em";
         e.style["margin-bottom"] = "1em";
     }
+    const mediumIn = fontMedium;
+    scope (exit)
+        fontMedium = mediumIn;
+    if (root)
+        fontMedium = uaBase;
     if (auto v = "font-size" in e.style)
     {
         if (isCalc(*v)) // Round 2: a fluid size, inherited
@@ -969,6 +984,13 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
             fontPx = px(*v);
             fontL = Len.init;
         }
+        emUnits = fontPx;
+    }
+    if (auto v = "font-size" in e.style)
+        fontMedium = fontMedium && (*v).strip == "medium";
+    if (fontMedium && ("font-family" in e.style || "font-size" in e.style)) // (`monospace`: `fontAdvance`)
+    {
+        fontPx = (fontAdvance == 6021 ? 13 : 16) * S;
         emUnits = fontPx;
     }
     if (auto v = "line-height" in e.style)
@@ -1388,9 +1410,10 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         }
         return d;
     }
-    // Round 2: monospace metrics are not the harness's beyond the advance (the owner's scope: only Ahem text)
-    if (e.anon && fontAdvance != 10_000)
-        throw new Unsupported("font-family monospace (not Ahem) with text in an anonymous box");
+    // Round 2: a lone monospace run is laid out with DejaVu Sans Mono's advance (`fontAdvance`); its ascent
+    // and descent are not the harness's, so `line-height: normal` (which they decide) is not
+    if (e.anon && fontAdvance != 10_000 && lh100 == lhNormal)
+        throw new Unsupported("font-family monospace with line-height normal in an anonymous box");
     auto words = appender!(int[]);
     auto units = appender!(int[]); // Round 2: each word's DejaVu Sans advances (proportional text)
     bool[] spaces;

@@ -432,11 +432,10 @@ struct CustomLayout
     /// Round 2: the axes of its own (logical: 1 its inline, 2 its block) that the host it joined sizes, so
     /// its own size there is ignored (a subgrid's subgridded axes: its extent is its area's, css-grid-2 §9)
     ubyte hostSized;
-    /// Round 2: a block container (block flow, line boxes): as a scroll container its first baseline is still its
-    /// content's (css-align-3 §9.2 synthesises only a block container's last one; a flex or grid container's both)
+    /// Round 2: a block container (block flow, line boxes): as a scroll container its baselines are still its
+    /// content's in grid and flex alignment (a flex or grid container's are synthesised; an `inline-block`'s
+    /// in a line is its margin edge, CSS 2 §10.8.1, which `Lines` applies)
     bool blockContainer;
-    /// Round 2: its last baseline stays its content's even as a scroll container (a `line-clamp` box's clamp line)
-    bool keepsLastBaseline;
     bool active() const @safe pure nothrow @nogc => arrange !is null;
 }
 
@@ -785,8 +784,21 @@ struct LayoutCtx
     /// Hands participant `e` data for its own layout (subgrid: the resolved
     /// track lines). Changed data invalidates `e`'s subtree caches.
     void publish(Elem e, scope const(int)[] data) scope @safe pure nothrow @nogc => ui.publish(e.n, data);
-    /// What this box's host published to it (empty when none).
-    const(int)[] fromHost() return scope @safe pure nothrow @nogc => ui.published(self);
+    /// Round 2: whether the measure running was asked for its last baseline (`Measured.lastBaseline`; else it
+    /// may leave it −1)
+    bool wantsLastBaseline() scope @safe pure nothrow @nogc => ui.wantLast;
+    /// What this box's host published to it (empty when none). Round 2: a copy in this call's scratch: the
+    /// publication store grows (and moves) when this layout publishes to its own participants, which left a
+    /// slice into it dangling (`subgrid-baseline-009`: a nested subgrid read its host's tracks as garbage).
+    const(int)[] fromHost() scope @safe pure nothrow @nogc
+    {
+        const src = ui.published(self);
+        if (src.length == 0)
+            return null;
+        auto copy = alloc!int(src.length);
+        copy[] = src[];
+        return copy;
+    }
 }
 
 /// Q9:paintctx: a painter runs after the whole frame is laid out, so it may
@@ -860,8 +872,6 @@ CustomLayout layout(L)(ref Ui ui, in L params)
         c.placesAbsolute = L.placesAbsolute;
     static if (__traits(hasMember, L, "blockContainer"))
         c.blockContainer = L.blockContainer;
-    static if (__traits(hasMember, L, "keepsLastBaseline"))
-        c.keepsLastBaseline = L.keepsLastBaseline(params);
     static if (__traits(hasMember, L, "hostSized"))
         if (L.participates(params))
             c.hostSized = L.hostSized(params);
@@ -1859,6 +1869,9 @@ struct Ui
     private static struct PubUndo { uint node; uint pub; }
     private RawBuffer!PubUndo pubUndo;
     private uint specDepth;  // > 0 while measuring (publications are speculative)
+    /// Round 2: a last baseline was asked for (`lastBaselineFor`): a layout computes `Measured.lastBaseline`
+    /// only then (a grid asks its last item's, which nested grids made exponential); heights never need it
+    package bool wantLast;
     private ulong epoch;     // bumped by every change of a basis, a publication or a visibility
     /// AUT25: a capacity was exceeded this frame (measure nesting); the frame degraded instead of crashing.
     bool capacityExceeded;
@@ -2730,7 +2743,7 @@ struct Ui
         const r = nodes[n];
         if (r.kind == Kind.text)
             return ascent(r);
-        // Round 2: a (CSS) scroll container's is synthesised (css-align-3 §9.2), a block container's only when last
+        // Round 2: a (CSS) flex or grid scroll container's is synthesised (css-align-3 §9.2); a block container's is its content's
         if (r.css != none && (r.clipX || r.clipY) && r.ext != none && exts[r.ext].custom.measure !is null
             && !exts[r.ext].custom.blockContainer)
             return heightFor(n, w);
@@ -2769,14 +2782,28 @@ struct Ui
         const r = nodes[n];
         if (r.kind == Kind.text)
             return heightFor(n, w) - lineH(r) + ascent(r);
-        if (r.css != none && (r.clipX || r.clipY) && !(r.ext != none && exts[r.ext].custom.keepsLastBaseline))
+        if (r.css != none && (r.clipX || r.clipY) && !(r.ext != none && exts[r.ext].custom.measure !is null
+            && exts[r.ext].custom.blockContainer))
             return heightFor(n, w);
         const top = r.pad.t + r.border;
         const innerW = w - r.pad.l - r.pad.r - 2 * r.border;
         if (r.ext != none && exts[r.ext].custom.measure !is null)
         {
+            // Round 2: cached as heights are (a grid asks its last item's on every measure: uncached, nested
+            // grids measured their subtrees again at every level)
+            const cache = intrinsicCache && !r.groupBelow;
+            const key = cache ? ctxKey(n, true) : 0;
+            int v, unused;
+            if (cache && qget(n, 3, w, key, v, unused))
+                return v;
+            const wl = wantLast;
+            wantLast = true;
             const m = measureNode(n, Constraints(maxW: innerW));
-            return m.lastBaseline >= 0 ? m.lastBaseline + top : heightFor(n, w);
+            wantLast = wl;
+            v = m.lastBaseline >= 0 ? m.lastBaseline + top : heightFor(n, w);
+            if (cache)
+                qput(n, 3, w, key, v, 0);
+            return v;
         }
         const bm = basisUndo.length, pm = pubUndo.length;
         if (r.container)
@@ -3410,6 +3437,12 @@ struct Ui
                 a = hasS ? 1 : 2;
             else
             {
+                // Round 2: an abspos box takes no part in baseline alignment: `baseline` is `start`, `last
+                // baseline` `end` (css-align-3 §4.2); `self-start`/`-end` are taken as `start`/`end`
+                if (a == 5 || a == 6)
+                    a = 1;
+                else if (a == 7 || a == 8)
+                    a = 2;
                 if (a == 0 || a == 4)
                     a = rtl && !vert ? 2 : 1;
                 else if (rtl && !vert && (a == 1 || a == 2)) // start and end are logical
@@ -3530,6 +3563,12 @@ struct Ui
         else if (r.ext != none && exts[r.ext].custom.intrinsic !is null)
             v = runIntrinsic(n, min ? Intrinsic.minContent : Intrinsic.maxContent);
         else
+        {
+            // an intrinsic size: the children's percentage padding against zero (cyclic), whatever an
+            // arrange set (a fixed content-box height grows by it: the fuzzer, seed 147), as `runIntrinsic`
+            const bm = basisUndo.length;
+            foreach (c; kids[r.kidStart .. r.kidStart + r.childCount])
+                setCb(c, -1, true);
             foreach (c; kids[r.kidStart .. r.kidStart + r.childCount])
             {
                 if (nodes[c].floating)
@@ -3537,6 +3576,8 @@ struct Ui
                 const s = nodes[c].hMode == SizeMode.fixed ? nodes[c].hValue : inlineSize(c, min);
                 v = r.dir == Dir.row ? v + s : (s > v ? s : v);
             }
+            unwind(bm, pubUndo.length);
+        }
         return v + insI;
     }
 
@@ -3546,7 +3587,7 @@ struct Ui
     package int blockBaselineAt(uint n, int inl, bool last) @safe pure nothrow @nogc
     {
         const r = nodes[n];
-        if (r.kind == Kind.text || (r.css != none && (r.clipX || r.clipY) && (last || r.ext == none
+        if (r.kind == Kind.text || (r.css != none && (r.clipX || r.clipY) && (r.ext == none
             || exts[r.ext].custom.measure is null || !exts[r.ext].custom.blockContainer)))
             return -1;
         const insI = r.pad.t + r.pad.b + 2 * r.border;
@@ -3554,7 +3595,10 @@ struct Ui
         const start = (r.env.vrl ? r.pad.r : r.pad.l) + r.border;
         if (r.ext != none && exts[r.ext].custom.measure !is null)
         {
+            const wl = wantLast;
+            wantLast = last;
             const m = measureNode(n, room >= int.max / 2 ? Constraints.init : Constraints(maxW: room));
+            wantLast = wl;
             const b = last ? m.lastBaseline : m.baseline;
             return b >= 0 ? start + b : -1;
         }
@@ -3768,7 +3812,10 @@ struct Ui
         const bm = basisUndo.length, pm = pubUndo.length;
         if (nodes[n].container)
             pushBasis(n, w);
+        const wl = wantLast; // Round 2: a height never needs a last baseline
+        wantLast = false;
         h = computeHeight(n, w, base);
+        wantLast = wl;
         unwind(bm, pm);
         if (cache)
             qput(n, 2, w, key, h, base);
