@@ -14,13 +14,14 @@ import sparkles.base.expected : andThen, ok;
 import sparkles.base.logger : error, info, warning;
 import sparkles.base.text.case_text : asciiLower, unicodeLower;
 import sparkles.core_cli.args : failRun, ranOk, RunExpected;
+import sparkles.test_runner.attributes : serial;
 import sparkles.docs.glossary :
     checkGlossary, frontMatterOwner, glossaryDataPath, glossaryReferences, GlossaryReference,
     loadGlossary;
 import sparkles.docs.sidebar : loadDocsConfig, loadSidebar, sidebarDataPath;
 import sparkles.ui.components.header : drawHeader, HeaderProps, HeaderStyle;
 import spec_evidence :
-    backlogPath, Citation, citationsIn, ratchet, renderBacklog, unresolvedCitations;
+    backlogPath, Citation, citationsIn, nixBindingNames, ratchet, renderBacklog, unresolvedCitations;
 import std.algorithm : any, canFind, filter, map, sort, startsWith;
 import std.array : array, join;
 import std.conv : text, to;
@@ -1013,31 +1014,46 @@ RunExpected!void runCheckOpaqueRecipes()
     return ranOk();
 }
 
+/// `git ls-files <args>` in `repoRoot`. A `root` a caller named (a
+/// fixture's) is that repository whatever git exported (`runGit`); without
+/// one, the check means the repository it runs in, the one a hook's git
+/// names, and inherits git's variables.
+private auto lsFiles(string root, string repoRoot, string[] args)
+{
+    import sparkles.build_primitives.git_env : runGit;
+
+    return root.length ? runGit(["ls-files"] ~ args, repoRoot) : execute(["git", "-C", repoRoot, "ls-files"] ~ args);
+}
+
 /++
 `ci check spec-evidence`: every symbol a spec's evidence column cites must exist.
 
 Whole-tree, like `ci check sidebar`: a requirement's traceability claim is
 not a property of the diff that touched it, and the rows that rot are precisely
-the ones nobody is editing.
+the ones nobody is editing. A citation that resolves nowhere and is not in
+the backlog fails the check, and so does a backlog line that resolves now.
+The tree is the repository at `root`, else the current directory's.
 +/
-RunExpected!void runCheckSpecEvidence(bool updateBacklog, bool dryRun = false)
+RunExpected!void runCheckSpecEvidence(bool updateBacklog, bool dryRun = false, string root = null)
 {
     import std.file : exists, readText, write;
     import std.path : buildPath, extension;
     import std.string : splitLines;
 
-    const repoRoot = detectRepoRoot();
+    const repoRoot = root.length ? root : detectRepoRoot();
 
-    const specs = execute(["git", "-C", repoRoot, "ls-files", "--", "docs/specs"]);
+    const specs = lsFiles(root, repoRoot, ["--", "docs/specs"]);
     if (specs.status != 0)
-    return failRun("Failed to enumerate spec files with git ls-files");
+        return failRun("Failed to enumerate spec files with git ls-files");
 
-    const srcList = execute(["git", "-C", repoRoot, "ls-files"]);
+    const srcList = lsFiles(root, repoRoot, null);
     if (srcList.status != 0)
-    return failRun("Failed to enumerate D sources with git ls-files");
+        return failRun("Failed to enumerate the tracked files with git ls-files");
 
     // Paths resolve against every tracked file; identifiers only against D
-    // sources, whose contents are the only ones worth reading for a symbol.
+    // sources and the names Nix files bind: a row may cite a Nix builder
+    // (`buildSparklesAppWith`) as well as a D symbol, but not a name a Nix
+    // comment happens to mention.
     string[] paths;
     string[string] sources;
     foreach (rel; splitLines(srcList.output))
@@ -1046,10 +1062,13 @@ RunExpected!void runCheckSpecEvidence(bool updateBacklog, bool dryRun = false)
         if (path.length == 0)
             continue;
         paths ~= path;
-        if (path.extension != ".d")
+        if (path.extension != ".d" && path.extension != ".nix")
             continue;
         try
-            sources[path] = readText(buildPath(repoRoot, path));
+        {
+            const contents = readText(buildPath(repoRoot, path));
+            sources[path] = path.extension == ".nix" ? nixBindingNames(contents) : contents;
+        }
         catch (Exception)
         {
         }
@@ -1091,13 +1110,14 @@ RunExpected!void runCheckSpecEvidence(bool updateBacklog, bool dryRun = false)
     foreach (key; r.stale)
         error(i"$(backlogPath): `$(key)` resolves now (or its row is gone) — delete the line");
 
+    // Either fails the check, alone or with the other.
+    if (r.fresh.length)
+        error(i"✗ $(r.fresh.length) new unresolved citation(s) of $(cites.length) in $(files) spec files — an evidence column that names nothing turns the delivery gate into decoration.");
+    if (r.stale.length)
+        error(i"✗ $(r.stale.length) line(s) in $(backlogPath) no longer apply — the backlog only shrinks.");
     if (r.fresh.length || r.stale.length)
-    {
-        if (r.fresh.length)
-            error(i"✗ $(r.fresh.length) new unresolved citation(s) of $(cites.length) in $(files) spec files — an evidence column that names nothing turns the delivery gate into decoration.");
-        if (r.stale.length)
-        return failRun(text(i"$(r.stale.length) line(s) in $(backlogPath) no longer apply — the backlog only shrinks."));
-    }
+        return failRun(text(r.fresh.length, " new unresolved citation(s), ", r.stale.length,
+            " stale backlog line(s)"));
 
     if (r.known)
         info(i"✓ Spec evidence: no new unresolved citations of $(cites.length) across $(files) spec files; $(r.known) known ones remain in $(backlogPath).");
@@ -1751,4 +1771,48 @@ void writeAtomically(string pathGiven, scope const(char)[] content)
     const graph = blobPathsOnNodes([good, bad], root, transcript);
     assert(single.hasError && graph.hasError && single.error.message == graph.error.message, graph.error.message);
     assert(transcript[].canFind("check-blob-paths: failed"), transcript[]);
+}
+
+/// `ci check spec-evidence` over a fixture repository: a tree whose every
+/// delivered citation resolves, a Nix builder's included, passes, and one
+/// stray citation that resolves nowhere and is not in the backlog fails it,
+/// printing the citation and exiting 1 (M10's parity fixture).
+@("ci.check.specEvidence.fixture")
+@serial @system unittest
+{
+    import command_fixture : captureCommand, fixtureRepository, oneNodeTranscript, updateFixture;
+    import std.file : rmdirRecurse;
+    import sparkles.build_primitives.task.model : TaskKind;
+
+    enum spec = "docs/specs/a/SPEC.md";
+    enum table = "| ID | Requirement | Status | Traces to |\n| -- | ----------- | ------ | --------- |\n"
+        ~ "| A1 | a thing | full | `realSymbol`, `a.nix` |\n"
+        ~ "| A2 | a Nix builder | full | `aNixBuilder` |\n"
+        ~ "| A3 | later | planned | `notYetWritten` |\n";
+    const root = fixtureRepository("spec-evidence", [
+        spec: table,
+        "src/a.d": "void realSymbol() {}\n",
+        "nix/a.nix": "{ aNixBuilder = x: x; }\n",
+    ]);
+    scope (exit)
+        rmdirRecurse(root);
+    auto check() => captureCommand("check-spec-evidence", TaskKind.scan,
+        () => runCheckSpecEvidence(updateBacklog: false, root: root));
+
+    const clean = check();
+    assert(clean.exitCode == 0, clean.result.error.message);
+    assert(clean.output == "        Info ✓ Spec evidence resolves: all 3 cited symbols across 1 spec files name "
+        ~ "something in the tree.\n", clean.output);
+    assert(clean.transcript == oneNodeTranscript("scan", "check-spec-evidence", 0), clean.transcript);
+
+    updateFixture(root, spec, table ~ "| A4 | stray | full | `strayCitation` |\n");
+    const stray = check();
+    assert(stray.exitCode == 1, "a stray citation fails the check");
+    assert(stray.result.error.message == "1 new unresolved citation(s), 0 stale backlog line(s)",
+        stray.result.error.message);
+    assert(stray.output
+        == "       Error docs/specs/a/SPEC.md:6: A4 cites `strayCitation` — no `strayCitation` anywhere in the tree\n"
+        ~ "       Error ✗ 1 new unresolved citation(s) of 4 in 1 spec files — an evidence column that names nothing "
+        ~ "turns the delivery gate into decoration.\n", stray.output);
+    assert(stray.transcript == oneNodeTranscript("scan", "check-spec-evidence", 1), stray.transcript);
 }

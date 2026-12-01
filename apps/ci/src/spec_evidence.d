@@ -625,6 +625,53 @@ unittest
 }
 
 /++
+The names a Nix file binds, one a line: what a row may cite of it
+(`buildSparklesAppWith`). Each `name = …` and `a.b.c = …` binding gives its
+names, `a`, `b` and `c`; a line comment (`#` to the line's end) gives none,
+so a D symbol such a comment mentions does not keep a citation resolved.
++/
+string nixBindingNames(const(char)[] text) @safe pure
+{
+    import std.string : lineSplitter;
+
+    static bool isNameByte(char c) @safe pure nothrow @nogc
+        => c.isAlphaNum || c == '_' || c == '-' || c == '\'' || c == '.';
+
+    string names;
+    foreach (line; text.lineSplitter)
+    {
+        const hash = line.indexOf('#');
+        const code = hash < 0 ? line : line[0 .. hash];
+        foreach (i, c; code)
+        {
+            if (c != '=' || (i + 1 < code.length && code[i + 1] == '='))
+                continue;
+            if (i > 0 && (code[i - 1] == '=' || code[i - 1] == '!' || code[i - 1] == '<' || code[i - 1] == '>'))
+                continue;
+            size_t end = i;
+            while (end > 0 && code[end - 1] == ' ')
+                --end;
+            size_t start = end;
+            while (start > 0 && isNameByte(code[start - 1]))
+                --start;
+            foreach (part; code[start .. end].split('.'))
+                if (part.length)
+                    names ~= part.idup ~ "\n";
+        }
+    }
+    return names;
+}
+
+///
+@("spec_evidence.nixBindingNames.bindingsNotComments")
+@safe pure unittest
+{
+    enum nix = "{\n  legacyPackages.buildSparklesAppWith =\n    { stdenv }: x;\n"
+        ~ "  # `parseStandaloneExampleSpec` reads this\n  a = b == c; d.e-f = 1; # g = 2\n}\n";
+    assert(nixBindingNames(nix) == "legacyPackages\nbuildSparklesAppWith\na\nd\ne-f\n", nixBindingNames(nix));
+}
+
+/++
 The backlog the check was switched on with: the citations that already
 resolved nowhere, one `file id token` line each, committed at
 $(LREF backlogPath).
