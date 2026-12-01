@@ -122,6 +122,9 @@ struct Grid
     /// Round 2: line names of the template, per template line (`colNames[k]`: line k + 1); a subgrid's
     /// own (`subgrid [a] [b]`) name its lines from the first
     const(string[])[] colNames, rowNames;
+    /// Round 2: a subgrid's names after its `repeat(auto-fill, [names]…)` (`colRepeat` with no tracks):
+    /// the repeat fills the span between these and `colNames`
+    const(string[])[] colNamesPost, rowNamesPost;
     Len colGap, rowGap;                   // gaps (px, fluid or tokens); unset on a subgrid: the parent's
     Flow flow;
     GA justifyItems, alignItems;
@@ -182,23 +185,28 @@ struct Grid
             it.m = it0.m.resolved(aw);
             ctx.cbOf(it.e, aw); // and percentage padding
             const ay = o.rowPos[it.r0], ah = o.rowPos[it.r0 + it.rs - 1] + o.rowSize[it.r0 + it.rs - 1] - ay;
+            ctx.relativeCbOf(it.e, aw, ah); // Round 2: relative offsets' percentages are of the area
             const sub = subOf(it, ctx);
             // Round 1: a subgrid fills its area only in the axes it subgrids; in the other it is an item
-            const w = sub !is null && sub.subCols ? aw : itemW(it, aw, ctx, ah);
-            const h = sub !is null && sub.subRows ? ah : itemH(it, w, ah, ctx);
+            // (Round 2: the axes as ours, for an orthogonal one)
+            const sm = sub !is null ? subMap(it.e, ctx) : SubMap.init;
+            const sC = sub !is null && subC(*sub, sm), sR = sub !is null && subR(*sub, sm);
+            // (Round 2: its margins inside the area)
+            const w = sC ? aw - marS(it.m, false) - marE(it.m, false) : itemW(it, aw, ctx, ah);
+            const h = sR ? ah - marS(it.m, true) - marE(it.m, true) : itemH(it, w, ah, ctx);
             kids[i].w = w;
             kids[i].h = h;
             // Round 2: a stretched item's height (or a subgridded one) is definite for its own layout
-            kids[i].definiteH = (sub !is null && sub.subRows) || (it.align_ == GA.stretch && !autoS(it.m, true)
+            kids[i].definiteH = sR || (it.align_ == GA.stretch && !autoS(it.m, true)
                 && !autoE(it.m, true) && ctx.heightOf(it.e).mode == SizeMode.fit) || ctx.heightOf(it.e).mode == SizeMode.percent;
-            const ja = sub !is null && sub.subCols ? GA.start : it.justify;
+            const ja = sC ? GA.start : it.justify;
             // Round 2: margins (auto ones absorb free space) before self-alignment; rtl mirrors the margins too
             const mirrored = rtl ? Margin(it.m.r, it.m.t, it.m.l, it.m.b,
                 cast(ubyte) ((it.m.autos & ~(Margin.L | Margin.R)) | (it.m.autos & Margin.L ? Margin.R : 0)
                     | (it.m.autos & Margin.R ? Margin.L : 0))) : it.m;
-            const x = ax + (sub !is null && sub.subCols ? 0 : placeIn(ja, aw, w, mirrored, false, 0, it.jSafe));
+            const x = ax + (sC ? marS(mirrored, false) : placeIn(ja, aw, w, mirrored, false, 0, it.jSafe));
             kids[i].x = rtl ? inner.w - x - w : x; // Round 1: direction: rtl mirrors the columns
-            kids[i].y = ay + (sub !is null && sub.subRows ? 0 : placeIn(it.align_, ah, h, it.m, true, it.shim, it.aSafe));
+            kids[i].y = ay + (sR ? marS(it.m, true) : placeIn(it.align_, ah, h, it.m, true, it.shim, it.aSafe));
             if (sub !is null)
                 publishTo(o, it, ctx);
         }
@@ -492,8 +500,12 @@ private bool templateValid(in Grid p, bool colsAxis) @safe pure nothrow @nogc
 
 /// The explicit track count of one axis (the auto-repeat count from `avail`).
 private int explicitCount(in Grid p, bool colsAxis, int avail, long gap64, int areaCount,
-    out int repAt, out int repN, Elem at, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+    out int repAt, out int repN, Elem at, scope ref LayoutCtx ctx, int maxAvail = -1, int minAvail = -1) @safe pure nothrow @nogc
 {
+    // Round 2: an indefinite size repeats to fit a definite max size, else to fill a definite min size (§7.2.3.2)
+    const fill = avail < 0 && maxAvail < 0 && minAvail >= 0;
+    if (avail < 0)
+        avail = maxAvail >= 0 ? maxAvail : minAvail;
     repAt = -1;
     repN = 0;
     if (!templateValid(p, colsAxis))
@@ -526,7 +538,8 @@ private int explicitCount(in Grid p, bool colsAxis, int avail, long gap64, int a
                 one = lu;
             // others + c·one + (tmpl + c·nr − 1)·gap ≤ avail
             const room = cast(long) avail * lu - others - (cast(long) tmpl.length - 1) * gap64;
-            count = room >= one + nr * gap64 ? room / (one + nr * gap64) : 1;
+            count = fill ? (room + one + nr * gap64 - 1) / (one + nr * gap64)
+                : room >= one + nr * gap64 ? room / (one + nr * gap64) : 1;
             if (count < 1)
                 count = 1;
             if (count * nr + tmpl.length > lineLimit) // Round 2: at least one repetition; the grid is cut below
@@ -648,8 +661,8 @@ private Placed[] place(in Inst inst, int nCols, int nRows, out int outCols, out 
     auto mdef = ctx.alloc!bool(items), ndef = ctx.alloc!bool(items);
     // Round 2: one axis from its two placement properties (names, spans of any size): start index (may
     // be < 0), span, definite
-    const Lines LC = Lines(p.colNames, p.colRepeat, repAtC, repNC, nCols, p.areas, true, templateValid(p, true), inst.inhC);
-    const Lines LR = Lines(p.rowNames, p.rowRepeat, repAtR, repNR, nRows, p.areas, false, templateValid(p, false), inst.inhR);
+    const Lines LC = linesOf(p, true, repAtC, repNC, nCols, inst.inhC);
+    const Lines LR = linesOf(p, false, repAtR, repNR, nRows, inst.inhR);
     void lines(in GridLine a, in GridLine b, in Lines L, int count, bool fixed, out int s, out int sp, out bool def)
     {
         resolveLines(a, b, L, s, sp, def);
@@ -660,10 +673,21 @@ private Placed[] place(in Inst inst, int nCols, int nRows, out int outCols, out 
         sp = clampI(sp, 1, 2 * lineLimit);
         if (fixed) // a subgrid's inherited axis: within its span
         {
-            if (sp > count)
+            if (!def && sp > count)
                 sp = count;
-            if (def)
-                s = clampI(s, 0, count - sp);
+            if (def) // Round 2: each line clamps to it (§8.4's procedure); an area wholly outside takes the edge track
+            {
+                const e = s + sp;
+                if (s >= count)
+                    s = count - 1, sp = 1;
+                else if (e <= 0)
+                    s = 0, sp = 1;
+                else
+                {
+                    s = max(s, 0);
+                    sp = min(e, count) - s;
+                }
+            }
         }
     }
     size_t j;
@@ -711,9 +735,9 @@ private Placed[] place(in Inst inst, int nCols, int nRows, out int outCols, out 
             pl[j].justify = GA.start;
         if (pl[j].justify == GA.lastBaseline) // Round 2: ... and a last baseline falls back to end
             pl[j].justify = GA.end;
-        // Round 2: `self-start`/`self-end` follow the item's own direction (the block axis: start/end)
-        pl[j].justify = selfAxis(pl[j].justify, ctx.rtlOf(e), p.rtl || ctx.rtlOf(inst.self));
-        pl[j].align_ = selfAxis(pl[j].align_, false, false);
+        // Round 2: `self-start`/`self-end` follow the item's own writing mode and direction in each axis
+        pl[j].justify = selfAxis(pl[j].justify, e, true, ctx);
+        pl[j].align_ = selfAxis(pl[j].align_, e, false, ctx);
         if (colMajor)
         {
             ms[j] = cs; mspan[j] = csp; mdef[j] = cdef; ns[j] = rs; nspan[j] = rsp; ndef[j] = rdef;
@@ -1285,7 +1309,9 @@ private void sizeAxis(ref Axis ax, Content content, scope ref LayoutCtx ctx) @sa
         // argument): Taffy's grid_span_2_min_content_fit_content_* (columns agreed by all three)
         distribute(ax, g, true, Sel.intrinsicMin, constrained && !spanning ? CK.limitedMin : CK.minimum, flexOnly, false, ctx);
         distribute(ax, g, true, Sel.contentMin, CK.minContent, flexOnly, false, ctx);
-        if (ax.cons == Cons.maxContent)
+        // Round 2: not for items crossing flexible tracks (step 4): Chromium and WebKit keep an auto-minimum fr
+        // track at their min-content there under a max-content constraint (`fuzz-1001`, the majority)
+        if (ax.cons == Cons.maxContent && !flexOnly)
         {
             foreach (gi; g)
             {
@@ -1583,6 +1609,9 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
     const p = inst.p;
     const self = inst.self;
     const hc = hostAxis(inst.host, true), hr = hostAxis(inst.host, false);
+    // Round 2: rows handed down before they are sized (their count and names: sizes −1) are sized here
+    const hrS = hr.length && hr[3] < 0 ? null : hr;
+    const hcS = hc.length && hc[3] < 0 ? null : hc;
     const inset = ctx.insetOf(self);
     // a subgrid's gap in a subgridded axis: its own when set, else the host's
     o.colGap = hc.length && !p.colGap.isSet ? hc[1] : max(0, ctx.resolveOf(self, p.colGap));
@@ -1599,9 +1628,19 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
         o.rowGap = cast(int) ((rowGap64 + lu / 2) / lu);
     const ar = Areas(p.areas);
     int repAtC, repNC, repAtR, repNR;
-    const nC = hc.length ? hc[0] : explicitCount(p, true, availW, colGap64, ar.colCount, repAtC, repNC, self, ctx);
+    // Round 2: our definite max and min content sizes (an auto-repeat count fits them when the size is indefinite)
+    int limitOf(bool cols, bool isMax)
+    {
+        if (!ctx.hasCss(self))
+            return -1;
+        const css = ctx.cssOf(self);
+        const s = cols ? (isMax ? css.maxW : css.minW) : (isMax ? css.maxH : css.minH);
+        return s.mode == SizeMode.fixed ? max(0, s.value - (cols ? inset.l + inset.r : inset.t + inset.b)) : -1;
+    }
+    const nC = hc.length ? hc[0] : explicitCount(p, true, availW, colGap64, ar.colCount, repAtC, repNC, self, ctx,
+        limitOf(true, true), limitOf(true, false));
     const nR = hr.length ? hr[0] : explicitCount(p, false, availH, rowGap64, cast(int) ar.rows.length,
-        repAtR, repNR, self, ctx);
+        repAtR, repNR, self, ctx, limitOf(false, true), limitOf(false, false));
     if (hc.length)
         repAtC = -1;
     if (hr.length)
@@ -1614,6 +1653,17 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
         {
             it.namesC = nameBlock(inst, true, it.c0 - offC, it.cs, repAtC, repNC, nC, ctx);
             it.namesR = nameBlock(inst, false, it.r0 - offR, it.rs, repAtR, repNR, nR, ctx);
+            // a subgrid of our rows alone sizes its own columns before we publish to it: hand it their count
+            // and names now (positions follow in arrange)
+            const sub = subOf(it, ctx);
+            const sm = subMap(it.e, ctx);
+            if (subR(*sub, sm) && !subC(*sub, sm))
+            {
+                auto pos = ctx.alloc!int(it.r0 + it.rs), size = ctx.alloc!int(it.r0 + it.rs);
+                pos[] = 0;
+                size[] = -1;
+                publishMapped(it, 0, o.colGap, null, null, it.rs, o.rowGap, size, pos, ctx);
+            }
         }
     o.offC = offC;
     o.offR = offR;
@@ -1623,10 +1673,10 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
     o.repNC = repNC;
     o.repAtR = repAtR;
     o.repNR = repNR;
-    o.colT = makeTracks(p, true, cols, offC, availW, repAtC, repNC, hc, self, ctx);
+    o.colT = makeTracks(p, true, cols, offC, availW, repAtC, repNC, hcS, self, ctx);
     // Round 2: an indefinite height's percentage rows are auto while it is measured, and resolve against
     // the height it then got (`boundH`, in arrange: the three engines agree)
-    o.rowT = makeTracks(p, false, rows, offR, availH >= 0 ? availH : boundH, repAtR, repNR, hr, self, ctx);
+    o.rowT = makeTracks(p, false, rows, offR, availH >= 0 ? availH : boundH, repAtR, repNR, hrS, self, ctx);
     // auto-fit: empty repeated tracks collapse (and their gutters); Round 1: marked in O(Σ spans)
     void collapse(GTrack[] t, bool colsAxis)
     {
@@ -1653,9 +1703,10 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
     // Round 2: `ov[i]`: item i's column contribution once the rows are known (§12.1 step 3), −1: its own
     void columns(scope const(int)[] ov)
     {
-        if (hc.length)
+        if (hcS.length)
         {
-            hostLines(hc, inset.l, inset.r, ownColGap, o.colSize, o.colPos);
+            const rtlS = p.rtl || ctx.envOf(self).rtl; // Round 2: our start inset is on the right in rtl
+            hostLines(hc, rtlS ? inset.r : inset.l, rtlS ? inset.l : inset.r, ownColGap, o.colSize, o.colPos);
             o.colGap = ownColGap >= 0 ? ownColGap : hc[1];
         }
         else
@@ -1687,16 +1738,16 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
                 ctx.rounding, o.colSize, o.colPos, ctx);
         }
         o.width = cols ? o.colPos[cols - 1] + o.colSize[cols - 1] : 0;
-        if (hc.length)
+        if (hcS.length)
             o.width = availW >= 0 ? availW : o.width;
     }
     columns(null);
     // Round 2: items whose width follows their row's height (an aspect ratio with a percentage or
     // stretched height) need the rows before their column contribution is known
-    const rowDep = !hc.length && !hr.length && anyRowDependent(o.items, ctx);
+    const rowDep = !hcS.length && !hrS.length && anyRowDependent(o.items, ctx);
     if (!doRows && !rowDep)
         return;
-    rows_(o, inst, p, hr, inset, ownRowGap, rowGap64, availW, availH, boundH, rows, ctx);
+    rows_(o, inst, p, hrS, inset, ownRowGap, rowGap64, availW, availH, boundH, rows, ctx);
     if (rowDep)
     {
         // §12.1 step 3: re-resolve the columns with the contributions the rows imply, then the rows (once)
@@ -1704,7 +1755,7 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
         foreach (i, ref it; o.items)
             ov[i] = rowDependentWidth(it, o, ctx);
         columns(ov);
-        rows_(o, inst, p, hr, inset, ownRowGap, rowGap64, availW, availH, boundH, rows, ctx);
+        rows_(o, inst, p, hrS, inset, ownRowGap, rowGap64, availW, availH, boundH, rows, ctx);
     }
 }
 
@@ -1833,8 +1884,11 @@ private int itemW(ref const Placed it, int aw, scope ref LayoutCtx ctx, int ah =
             : key == SizeKey.stretch ? room : min(ctx.maxContentOf(it.e), max(ctx.minContentOf(it.e), room));
     else if (it.justify == GA.stretch && !autoS(it.m, false) && !autoE(it.m, false))
         w = room;
-    else
-        w = min(ctx.maxContentOf(it.e), max(ctx.minContentOf(it.e), room));
+    else // Round 2: fit-content, with its percentage padding resolved against the area (0 in its intrinsic sizes)
+    {
+        const extra = ctx.pctPadWOf(it.e, aw);
+        w = min(ctx.maxContentOf(it.e) + extra, max(ctx.minContentOf(it.e) + extra, room));
+    }
     return ctx.clampOf(it.e, false, w, aw);
 }
 
@@ -1893,7 +1947,8 @@ private AxisItem[] collectCols(ref GridOut o, in Inst inst, int span, int gap, s
 }
 
 private void collectColsInto(scope Placed[] items, int offset, long edgeL, long edgeR, int span, int gap, bool direct,
-    scope void delegate(AxisItem) @safe pure nothrow @nogc add, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+    scope void delegate(AxisItem) @safe pure nothrow @nogc add, scope ref LayoutCtx ctx,
+    scope const(int)[] rowSz = null, int rowGap = 0) @safe pure nothrow @nogc
 {
     foreach (idx, ref it0; items)
     {
@@ -1901,20 +1956,21 @@ private void collectColsInto(scope Placed[] items, int offset, long edgeL, long 
         it.m = it0.m.resolved(-1);
         const sub = subOf(it, ctx);
         const padS = it.c0 == 0 ? edgeL : 0, padE = it.c0 + it.cs == span ? edgeR : 0;
-        if (sub !is null && sub.subCols)
+        const sm = sub !is null ? subMap(it.e, ctx) : SubMap.init;
+        if (sub !is null && subC(*sub, sm))
         {
-            int nc, nr, oc, or;
-            // Round 2: the names of the lines we hand it (first level only)
-            const si = Inst(*sub, it.e, null, it.namesC, sub.subRows ? it.namesR : null);
-            int ra, rn;
-            const ar = Areas(sub.areas);
-            const er = explicitCount(*sub, false, -1, 0, cast(int) ar.rows.length, ra, rn, it.e, ctx);
-            auto subItems = place(si, it.cs, er, nc, nr, oc, or, true, false, ctx);
+            // Round 2: placed in its own axes (an orthogonal or reversed one mapped into ours), with the
+            // names of the lines we hand it and each nested participant's
+            int nc, nr;
+            auto subItems = placeSub(*sub, it, true, subR(*sub, sm), nc, nr, ctx);
             ctx.cbOf(it.e, -1); // Round 2: its percentage padding is 0 while our columns are sized (cyclic)
             const ins = ctx.insetOf(it.e);
-            const ownGap = sub.colGap.isSet ? max(0, ctx.resolveOf(it.e, sub.colGap)) : gap;
+            const ownGap = gapC(*sub, sm).isSet ? max(0, ctx.resolveOf(it.e, gapC(*sub, sm))) : gap;
             const halfDiff = cast(long) (ownGap - gap) * lu / 2; // ±: the subgrid's gap against ours
-            const l = cast(long) ins.l * lu + padS, r = cast(long) ins.r * lu + padE;
+            // Round 2: its edge layer is its margin, border and padding, start and end as our columns run
+            const rtlF = ctx.selfEnv().rtl;
+            const l = cast(long) ((rtlF ? ins.r : ins.l) + startMar(it.m, false, rtlF)) * lu + padS;
+            const r = cast(long) ((rtlF ? ins.l : ins.r) + endMar(it.m, false, rtlF)) * lu + padE;
             // its children: inner sides beside a gap carry half the gap difference
             void addInner(AxisItem a)
             {
@@ -1924,7 +1980,15 @@ private void collectColsInto(scope Placed[] items, int offset, long edgeL, long 
                     a.padE += halfDiff;
                 add(a);
             }
-            collectColsInto(subItems, offset + it.c0, l, r, it.cs, ownGap, false, &addInner, ctx);
+            // Round 2: the rows its items sit in, when they are known (an orthogonal item lays out in them)
+            int subGap;
+            const subRows = subR(*sub, sm) ? (rowSz.length >= it.r0 + it.rs ? rowSz[it.r0 .. it.r0 + it.rs] : null)
+                : sm.swap ? null : ownRowSizes(*sub, it, rowSz, rowGap, subGap, ctx);
+            if (subR(*sub, sm))
+                subGap = gapR(*sub, sm).isSet ? max(0, ctx.resolveOf(it.e, gapR(*sub, sm))) : rowGap;
+            collectColsInto(subItems, offset + it.c0, l, r, it.cs, ownGap, false, &addInner, ctx, subRows, subGap);
+            if (subItems.length == 0) // Round 2: an empty subgrid still holds its own border and padding
+                add(emptySub(it, offset + it.c0, it.cs, padS, padE, ins.l + ins.r, false, ctx));
             // hypothetical items for empty edge tracks (css-grid-2 §9)
             // Round 2: off until the owner decides `codex_subgrid_empty_edge_padding`: Chromium and Firefox
             // (the majority) add no hypothetical item for an empty edge track; the spec's example does
@@ -1975,6 +2039,15 @@ private void collectColsInto(scope Placed[] items, int offset, long edgeL, long 
         const ins = ctx.insetOf(it.e);
         a.inset = cast(long) (ins.l + ins.r) * lu;
         setBox(a, it, false, ctx);
+        // Round 2: an orthogonal item in a subgrid whose rows are known: its block size in the room they give
+        if (rowSz.length >= it.r0 + it.rs && a.fixedV < 0 && ctx.orthogonalOf(it.e))
+        {
+            long room = cast(long) rowGap * (it.rs - 1);
+            foreach (k; it.r0 .. it.r0 + it.rs)
+                room += rowSz[k];
+            const inl = cast(int) room - marS(it.m, true) - marE(it.m, true);
+            a.minC = a.maxC = cast(long) ctx.blockSizeOf(it.e, inl) * lu;
+        }
         add(a);
     }
 }
@@ -2057,28 +2130,60 @@ private void collectRowsInto(scope Placed[] items, scope const(int)[] colSize, s
         ctx.cbOf(it.e, aw); // and percentage padding
         const padS = it.r0 == 0 ? edgeT : 0, padE = it.r0 + it.rs == span ? edgeB : 0;
         const sub = subOf(it, ctx);
-        if (sub !is null && sub.subCols && !sub.subRows)
+        const sm = sub !is null ? subMap(it.e, ctx) : SubMap.init;
+        if (sub !is null && subC(*sub, sm) && !subR(*sub, sm))
             publishCols(o, it, colSize, colPos, gap, ctx); // its rows are its own: it measures on our columns
-        if (sub !is null && sub.subRows)
+        if (sub !is null && subR(*sub, sm))
         {
-            const w = sub.subCols ? aw : itemW(it, aw, ctx); // Round 1: its own width, not the area's
+            const rtlF = ctx.selfEnv().rtl;
+            // Round 1: its own width, not the area's (Round 2: less its margins when it subgrids our columns)
+            const w = subC(*sub, sm) ? aw - marS(it.m, false) - marE(it.m, false) : itemW(it, aw, ctx);
             ctx.enter(it.e, w);
             const ins = ctx.insetOf(it.e);
             const innerW = w - ins.l - ins.r;
             GridOut so;
             int[] cs, cp;
-            if (sub.subCols)
+            if (subC(*sub, sm))
             {
-                const si = Inst(*sub, it.e, null, it.namesC, it.namesR); // Round 2: our line names
-                int sc, sr, oc, or;
-                so.items = place(si, it.cs, it.rs, sc, sr, oc, or, true, true, ctx);
+                int sc, sr; // Round 2: in its own axes, mapped into ours, with our line names
+                so.items = placeSub(*sub, it, true, true, sc, sr, ctx);
                 cs = ctx.alloc!int(it.cs);
                 cp = ctx.alloc!int(it.cs);
                 foreach (k; 0 .. it.cs)
                 {
-                    cp[k] = colPos[it.c0 + k] - ax - ins.l;
+                    cp[k] = colPos[it.c0 + k] - ax - (rtlF ? ins.r : ins.l) - startMar(it.m, false, rtlF);
                     cs[k] = colSize[it.c0 + k];
                 }
+            }
+            else if (sm.swap)
+            {
+                // Round 2: an orthogonal one: its columns are our rows (their count and names, sizes unknown)
+                // and its own rows run along our columns: solved as it solves them, then mapped into ours
+                auto fake = ctx.alloc!int(4 + 2 * it.rs);
+                fake[0] = it.rs;
+                fake[1] = gap;
+                foreach (k; 0 .. it.rs)
+                {
+                    fake[2 + 2 * k] = 0;
+                    fake[3 + 2 * k] = -1;
+                }
+                fake[2 + 2 * it.rs] = 0;
+                fake[3 + 2 * it.rs] = 0;
+                const(int)[] ic, ir;
+                namesFor(sm, null, it.namesR, ic, ir, ctx);
+                const si = Inst(*sub, it.e, withNames(fake, ic, null, ctx), ic, ir);
+                solve(so, si, -1, Cons.maxContent, -1, true, ctx);
+                const n = cast(int) so.rowSize.length;
+                cs = ctx.alloc!int(n);
+                cp = ctx.alloc!int(n);
+                const total = n ? so.rowPos[n - 1] + so.rowSize[n - 1] : 0;
+                foreach (k; 0 .. n)
+                {
+                    const j = sm.revC ? n - 1 - k : k;
+                    cs[k] = so.rowSize[j];
+                    cp[k] = sm.revC ? total - so.rowPos[j] - so.rowSize[j] : so.rowPos[j];
+                }
+                mapItems(so.items, sm, n, it.rs, ctx);
             }
             else
             {
@@ -2089,7 +2194,9 @@ private void collectRowsInto(scope Placed[] items, scope const(int)[] colSize, s
                 fake[1] = 0;
                 fake[2] = it.rs;
                 fake[3] = gap;
-                const si = Inst(*sub, it.e, fake);
+                const(int)[] ic, ir; // Round 2: with the names of the rows we hand it
+                namesFor(sm, null, it.namesR, ic, ir, ctx);
+                const si = Inst(*sub, it.e, fake, ic, ir);
                 solve(so, si, innerW, Cons.definite, -1, false, ctx);
                 cs = so.colSize;
                 cp = so.colPos;
@@ -2103,7 +2210,7 @@ private void collectRowsInto(scope Placed[] items, scope const(int)[] colSize, s
                 ccp[k] = s;
                 ccs[k] = e > s ? e - s : 0;
             }
-            const ownGap = sub.rowGap.isSet ? max(0, ctx.resolveOf(it.e, sub.rowGap)) : gap;
+            const ownGap = gapR(*sub, sm).isSet ? max(0, ctx.resolveOf(it.e, gapR(*sub, sm))) : gap;
             const halfDiff = cast(long) (ownGap - gap) * lu / 2;
             void addInner(AxisItem a)
             {
@@ -2113,8 +2220,11 @@ private void collectRowsInto(scope Placed[] items, scope const(int)[] colSize, s
                     a.padE += halfDiff;
                 add(a);
             }
-            collectRowsInto(so.items, ccs, ccp, offset + it.r0, cast(long) ins.t * lu + padS, cast(long) ins.b * lu + padE,
+            collectRowsInto(so.items, ccs, ccp, offset + it.r0, cast(long) (ins.t + marS(it.m, true)) * lu + padS,
+                cast(long) (ins.b + marE(it.m, true)) * lu + padE,
                 it.rs, ownGap, false, &addInner, o, ctx);
+            if (so.items.length == 0) // Round 2: an empty subgrid still holds its own border and padding
+                add(emptySub(it, offset + it.r0, it.rs, padS, padE, ins.t + ins.b, true, ctx));
             continue;
         }
         AxisItem a;
@@ -2142,19 +2252,7 @@ private void collectRowsInto(scope Placed[] items, scope const(int)[] colSize, s
 /// Publishes our spanned columns to a subgrid (border-box relative).
 private void publishCols(ref GridOut o, ref const Placed it, scope const(int)[] colSize, scope const(int)[] colPos, int rowGap,
     scope ref LayoutCtx ctx) @safe pure nothrow @nogc
-{
-    auto d = ctx.alloc!int(4 + 2 * it.cs);
-    d[0] = it.cs;
-    d[1] = colGapOf(it, colSize, colPos);
-    foreach (k; 0 .. it.cs)
-    {
-        d[2 + 2 * k] = colPos[it.c0 + k] - colPos[it.c0];
-        d[3 + 2 * k] = colSize[it.c0 + k];
-    }
-    d[2 + 2 * it.cs] = 0;
-    d[3 + 2 * it.cs] = rowGap;
-    ctx.publish(it.e, withNames(d, it.namesC, null, ctx));
-}
+    => publishMapped(it, it.cs, colGapOf(it, colSize, colPos), colSize, colPos, 0, rowGap, null, null, ctx);
 
 /// The gap between our columns (what a subgrid inherits): from the lines themselves.
 private int colGapOf(ref const Placed it, scope const(int)[] colSize, scope const(int)[] colPos) @safe pure nothrow @nogc
@@ -2166,23 +2264,11 @@ private void publishTo(ref GridOut o, ref const Placed it, scope ref LayoutCtx c
     const sub = subOf(it, ctx);
     if (sub is null)
         return;
-    const nc = sub.subCols ? it.cs : 0, nr = sub.subRows ? it.rs : 0;
-    auto d = ctx.alloc!int(4 + 2 * nc + 2 * nr);
-    d[0] = nc;
-    d[1] = nc ? colGapOf(it, o.colSize, o.colPos) : o.colGap;
-    foreach (k; 0 .. nc)
-    {
-        d[2 + 2 * k] = o.colPos[it.c0 + k] - o.colPos[it.c0];
-        d[3 + 2 * k] = o.colSize[it.c0 + k];
-    }
-    d[2 + 2 * nc] = nr;
-    d[3 + 2 * nc] = nr > 1 ? o.rowPos[it.r0 + 1] - o.rowPos[it.r0] - o.rowSize[it.r0] : o.rowGap;
-    foreach (k; 0 .. nr)
-    {
-        d[4 + 2 * nc + 2 * k] = o.rowPos[it.r0 + k] - o.rowPos[it.r0];
-        d[5 + 2 * nc + 2 * k] = o.rowSize[it.r0 + k];
-    }
-    ctx.publish(it.e, withNames(d, nc ? it.namesC : null, nr ? it.namesR : null, ctx));
+    const sm = subMap(it.e, ctx);
+    const nc = subC(*sub, sm) ? it.cs : 0, nr = subR(*sub, sm) ? it.rs : 0;
+    const rg = nr > 1 ? o.rowPos[it.r0 + 1] - o.rowPos[it.r0] - o.rowSize[it.r0] : o.rowGap;
+    publishMapped(it, nc, nc ? colGapOf(it, o.colSize, o.colPos) : o.colGap, o.colSize, o.colPos, nr, rg, o.rowSize,
+        o.rowPos, ctx);
 }
 
 /// Round 1: the items a subgrid chain below `items` could contribute —
@@ -2290,6 +2376,9 @@ private struct Lines
     const(string)[] areas;
     bool cols, valid = true;
     const(int)[] inh; // Round 2: inherited names (a subgrid's): per line a count, then name hashes
+    const(string[])[] post; // Round 2: a subgrid's names after its names-only auto-fill repeat
+    bool subRep;            // ditto: `rep` is that repeat (`repN` lines of it from `repAt`)
+    bool clampAreas;        // Round 2: a subgridded axis: area lines past its span clamp to its last line
 
     private bool inherited(int l, scope const(char)[] name, scope const(char)[] sfx) const scope @safe pure nothrow @nogc
     {
@@ -2334,6 +2423,15 @@ private struct Lines
             return true;
         if (!valid)
             return false;
+        if (subRep) // Round 2: a subgrid's names-only `repeat(auto-fill, …)`
+        {
+            if (l < repAt)
+                return tmpl(l, name, sfx);
+            if (l < repAt + repN)
+                return inList(rep.names[(l - repAt) % rep.names.length], name, sfx);
+            const q = l - repAt - repN;
+            return q < post.length && inList(post[q], name, sfx);
+        }
         if (repAt < 0)
             return tmpl(l, name, sfx);
         const rl = cast(int) rep.tracks.length;
@@ -2378,7 +2476,10 @@ private struct Lines
         int r0, r1, c0, c1;
         if (!Areas(areas).find(nameHash(base), r0, r1, c0, c1))
             return false;
-        return cols ? l == (start ? c0 : c1) : l == (start ? r0 : r1);
+        int v = cols ? (start ? c0 : c1) : (start ? r0 : r1);
+        if (clampAreas && v > count)
+            v = count;
+        return l == v;
     }
 
     /// Whether any explicit line carries `name`.
@@ -2523,8 +2624,8 @@ private void placeAbsolute(in Grid p, ref GridOut o, Size inner, scope Child[] k
     const padL = ins.l - self.border.l, padT = ins.t - self.border.t;
     const padR = ins.r - self.border.r, padB = ins.b - self.border.b;
     const cols = cast(int) o.colSize.length, rows = cast(int) o.rowSize.length;
-    const Lines LC = Lines(p.colNames, p.colRepeat, o.repAtC, o.repNC, o.nC, p.areas, true, templateValid(p, true), inhC);
-    const Lines LR = Lines(p.rowNames, p.rowRepeat, o.repAtR, o.repNR, o.nR, p.areas, false, templateValid(p, false), inhR);
+    const Lines LC = linesOf(p, true, o.repAtC, o.repNC, o.nC, inhC);
+    const Lines LR = linesOf(p, false, o.repAtR, o.repNR, o.nR, inhR);
     // the containing block of abspos `e` (a child, or a descendant hoisted through static boxes)
     Rect areaFor(Elem e, out GridItem gi)
     {
@@ -2628,8 +2729,8 @@ private void placeAbsolute(in Grid p, ref GridOut o, Size inner, scope Child[] k
         }
         GridItem gi;
         const cb = areaFor(e, gi);
-        const r = ctx.absoluteIn(i, cb, cast(ubyte) selfAxis(gi.justify, ctx.rtlOf(e), rtl),
-            cast(ubyte) selfAxis(gi.align_, false, false), gi.justifySafe, gi.alignSafe, rtl);
+        const r = ctx.absoluteIn(i, cb, cast(ubyte) selfAxis(gi.justify, e, true, ctx),
+            cast(ubyte) selfAxis(gi.align_, e, false, ctx), gi.justifySafe, gi.alignSafe, rtl);
         kids[i].x = r.x;
         kids[i].y = r.y;
         kids[i].w = r.w;
@@ -2657,12 +2758,16 @@ private bool lineOf(in GridLine g, bool isEnd, in Lines L, out int at) @safe pur
     return true;
 }
 
-/// Round 2: `self-start`/`self-end` as `start`/`end` of the grid, given the item's and the grid's direction.
-private GA selfAxis(GA a, bool itemRtl, bool gridRtl) @safe pure nothrow @nogc
+/// Round 2: `self-start`/`self-end` as `start`/`end` of the grid's axis (`cols`: its columns): the item's own
+/// start in that physical axis (its inline or its block direction, whichever runs along it) against ours.
+private GA selfAxis(GA a, Elem e, bool cols, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
 {
     if (a != GA.selfStart && a != GA.selfEnd)
         return a;
-    const same = itemRtl == gridRtl;
+    const us = ctx.selfEnv(), it = ctx.envOf(e);
+    const ours = cols ? inlineDir(us) : blockDir(us);
+    const theirs = (inlineDir(it) >> 1) == (ours >> 1) ? inlineDir(it) : blockDir(it);
+    const same = (theirs & 1) == (ours & 1);
     return (a == GA.selfStart) == same ? GA.start : GA.end;
 }
 
@@ -2690,8 +2795,7 @@ private const(int)[] nameBlock(in Inst inst, bool cols, int s0, int n, int repAt
     scope ref LayoutCtx ctx) @safe pure nothrow @nogc
 {
     const p = inst.p;
-    const Lines L = cols ? Lines(p.colNames, p.colRepeat, repAt, repN, count, p.areas, true, templateValid(p, true), inst.inhC)
-        : Lines(p.rowNames, p.rowRepeat, repAt, repN, count, p.areas, false, templateValid(p, false), inst.inhR);
+    const Lines L = linesOf(p, cols, repAt, repN, count, cols ? inst.inhC : inst.inhR);
     const off = 0;
     const names = cols ? p.colNames : p.rowNames;
     const rep = cols ? p.colRepeat : p.rowRepeat;
@@ -2701,6 +2805,8 @@ private const(int)[] nameBlock(in Inst inst, bool cols, int s0, int n, int repAt
     foreach (l; names)
         cand += l.length;
     foreach (l; rep.names)
+        cand += l.length;
+    foreach (l; cols ? p.colNamesPost : p.rowNamesPost)
         cand += l.length;
     cand += inh.length;
     auto out_ = ctx.alloc!int((n + 1) * (1 + cand));
@@ -2728,6 +2834,9 @@ private const(int)[] nameBlock(in Inst inst, bool cols, int s0, int n, int repAt
                 tryName(s, null);
         foreach (s; rep.after)
             tryName(s, null);
+        foreach (l; cols ? p.colNamesPost : p.rowNamesPost)
+            foreach (s; l)
+                tryName(s, null);
         Areas(p.areas).eachName((scope const(char)[] a) { tryName(a, "-start"); tryName(a, "-end"); });
         // what our own host handed us on this line
         if (inh.length)
@@ -2748,3 +2857,287 @@ private const(int)[] nameBlock(in Inst inst, bool cols, int s0, int n, int repAt
     }
     return out_[0 .. m];
 }
+
+/**
+Round 2: a subgrid's own line names over its `n` tracks: the list before a
+`repeat(auto-fill, [names]…)`, the repeat as many whole times as fit in the
+`n + 1` lines with the list after it, then that list (css-grid-2 §7.2.3).
+*/
+private Lines subgridLines(return scope const Grid p, bool cols, int n, return scope const(int)[] inh) @safe pure nothrow @nogc
+{
+    const pre = cols ? p.colNames : p.rowNames;
+    const rep = cols ? p.colRepeat : p.rowRepeat;
+    const post = cols ? p.colNamesPost : p.rowNamesPost;
+    Lines L = Lines(pre, AutoRepeat.init, -1, 0, n, p.areas, cols, true, inh);
+    if (rep.mode == RepeatMode.none || rep.tracks.length || rep.names.length == 0)
+        return L;
+    const fixed = cast(int) (pre.length + post.length), u = cast(int) rep.names.length;
+    const k = n + 1 - fixed > 0 ? (n + 1 - fixed) / u : 0;
+    L.rep = rep;
+    L.repAt = cast(int) pre.length;
+    L.repN = k * u;
+    L.post = post;
+    L.subRep = true;
+    return L;
+}
+
+/// Round 2: the line names of `p`'s axis: a subgrid's names-only auto-fill repeat is fitted to its span.
+private Lines linesOf(return scope const Grid p, bool cols, int repAt, int repN, int count,
+    return scope const(int)[] inh) @safe pure nothrow @nogc
+{
+    const rep = cols ? p.colRepeat : p.rowRepeat;
+    Lines L = rep.mode != RepeatMode.none && !rep.tracks.length && rep.names.length ? subgridLines(p, cols, count, inh)
+        : cols ? Lines(p.colNames, p.colRepeat, repAt, repN, count, p.areas, true, templateValid(p, true), inh)
+        : Lines(p.rowNames, p.rowRepeat, repAt, repN, count, p.areas, false, templateValid(p, false), inh);
+    L.clampAreas = cols ? p.subCols : p.subRows;
+    return L;
+}
+
+// ── Round 2: subgrids in another writing mode or direction (css-grid-2 §9) ──
+
+/**
+How a subgrid's own (logical) axes map to the frame of the grid `ctx` lays
+out: `swap` when it is orthogonal (its rows run along our columns), and, per
+our axis, whether its lines there run against ours.
+*/
+private struct SubMap
+{
+    bool swap, revC, revR;
+}
+
+/// A box's inline and block directions as `axis * 2 + negative` (axis 0: x, 1: y).
+private int inlineDir(in Env v) @safe pure nothrow @nogc => (v.vertical ? 2 : 0) | (v.rtl ? 1 : 0);
+private int blockDir(in Env v) @safe pure nothrow @nogc => v.vertical ? (v.vrl ? 1 : 0) : 2;
+
+private SubMap subMap(Elem e, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+{
+    const us = ctx.selfEnv(), it = ctx.envOf(e);
+    const oc = inlineDir(us), or = blockDir(us);
+    const swap = (inlineDir(it) >> 1) != (oc >> 1);
+    const alongC = swap ? blockDir(it) : inlineDir(it), alongR = swap ? inlineDir(it) : blockDir(it);
+    return SubMap(swap, (alongC & 1) != (oc & 1), (alongR & 1) != (or & 1));
+}
+
+/// Whether subgrid `sub` (mapped by `m`) subgrids our columns / our rows.
+private bool subC(in Grid sub, in SubMap m) @safe pure nothrow @nogc => m.swap ? sub.subRows : sub.subCols;
+private bool subR(in Grid sub, in SubMap m) @safe pure nothrow @nogc => m.swap ? sub.subCols : sub.subRows;
+/// Its own gap along our columns / rows.
+private ref const(Len) gapC(return ref const Grid sub, in SubMap m) @safe pure nothrow @nogc => m.swap ? sub.rowGap : sub.colGap;
+private ref const(Len) gapR(return ref const Grid sub, in SubMap m) @safe pure nothrow @nogc => m.swap ? sub.colGap : sub.rowGap;
+
+/// Name blocks (`[count, hash…]` per line) in reverse line order.
+private const(int)[] reversedNames(return scope const(int)[] b, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+{
+    if (b.length == 0)
+        return b;
+    size_t lines;
+    for (size_t q; q < b.length; q += 1 + b[q])
+        lines++;
+    auto starts = ctx.alloc!size_t(lines);
+    size_t k;
+    for (size_t q; q < b.length; q += 1 + b[q])
+        starts[k++] = q;
+    auto out_ = ctx.alloc!int(b.length);
+    size_t m;
+    foreach_reverse (q; starts)
+    {
+        out_[m .. m + 1 + b[q]] = b[q .. q + 1 + b[q]];
+        m += 1 + b[q];
+    }
+    return out_;
+}
+
+/// The names we hand a subgrid (ours per our axis), in its own axes.
+private void namesFor(in SubMap m, const(int)[] nc, const(int)[] nr, out const(int)[] ic, out const(int)[] ir,
+    scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+{
+    const c = m.revC ? reversedNames(nc, ctx) : nc, r = m.revR ? reversedNames(nr, ctx) : nr;
+    ic = m.swap ? r : c;
+    ir = m.swap ? c : r;
+}
+
+/**
+Round 2: subgrid `sub`'s (participant `it`'s) children placed in its own axes
+— fixed to our span in the axes it subgrids (`fixC`/`fixR`: ours), with the
+names of the lines each nested participant spans — then mapped into our
+frame. `nc`/`nr`: its track counts along our columns / rows.
+*/
+private Placed[] placeSub(ref const Grid sub, ref const Placed it, bool fixC, bool fixR, out int nc, out int nr,
+    scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+{
+    const m = subMap(it.e, ctx);
+    const(int)[] ic, ir;
+    namesFor(m, fixC ? it.namesC : null, fixR ? it.namesR : null, ic, ir, ctx);
+    const si = Inst(sub, it.e, null, ic, ir);
+    const fc = m.swap ? fixR : fixC, fr = m.swap ? fixC : fixR; // in its axes
+    const ar = Areas(sub.areas);
+    int raC = -1, rnC, raR = -1, rnR;
+    const cC = fc ? (m.swap ? it.rs : it.cs) : explicitCount(sub, true, -1, 0, ar.colCount, raC, rnC, it.e, ctx);
+    const cR = fr ? (m.swap ? it.cs : it.rs) : explicitCount(sub, false, -1, 0, cast(int) ar.rows.length, raR, rnR, it.e, ctx);
+    if (fc)
+        raC = -1;
+    if (fr)
+        raR = -1;
+    int oc, or, offC, offR;
+    auto items = place(si, cC, cR, oc, or, offC, offR, fc, fr, ctx, raC, rnC, raR, rnR);
+    foreach (ref q; items)
+        if (q.part)
+        {
+            q.namesC = nameBlock(si, true, q.c0 - offC, q.cs, raC, rnC, cC, ctx);
+            q.namesR = nameBlock(si, false, q.r0 - offR, q.rs, raR, rnR, cR, ctx);
+        }
+    nc = m.swap ? or : oc;
+    nr = m.swap ? oc : or;
+    mapItems(items, m, nc, nr, ctx);
+    return items;
+}
+
+/// Round 2: placements in a subgrid's own axes mapped into ours (`nc`/`nr`: its track counts along ours).
+private void mapItems(scope Placed[] items, in SubMap m, int nc, int nr, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+{
+    if (!m.swap && !m.revC && !m.revR)
+        return;
+    foreach (ref q; items)
+    {
+        if (m.swap)
+        {
+            const c0 = q.c0, cs = q.cs, ja = q.justify, js = q.jSafe, n = q.namesC;
+            q.c0 = q.r0;
+            q.cs = q.rs;
+            q.r0 = c0;
+            q.rs = cs;
+            q.justify = q.align_;
+            q.align_ = ja;
+            q.jSafe = q.aSafe;
+            q.aSafe = js;
+            q.namesC = q.namesR;
+            q.namesR = n;
+        }
+        if (m.revC)
+        {
+            q.c0 = nc - q.c0 - q.cs;
+            q.namesC = reversedNames(q.namesC, ctx);
+        }
+        if (m.revR)
+        {
+            q.r0 = nr - q.r0 - q.rs;
+            q.namesR = reversedNames(q.namesR, ctx);
+        }
+    }
+}
+
+/**
+Round 2: hands participant `it` our lines in the axes it subgrids (`n*`: their
+counts, 0 for an axis it does not; `*Gap`: ours there), in its own axes: an
+orthogonal subgrid's columns are our rows, and lines that run against ours are
+listed from our far end.
+*/
+private void publishMapped(ref const Placed it, int ncols, int colGap, scope const(int)[] colSize, scope const(int)[] colPos,
+    int nrows, int rowGap, scope const(int)[] rowSize, scope const(int)[] rowPos, scope ref LayoutCtx ctx)
+    @safe pure nothrow @nogc
+{
+    const m = subMap(it.e, ctx);
+    const nc = m.swap ? nrows : ncols, nr = m.swap ? ncols : nrows;
+    auto d = ctx.alloc!int(4 + 2 * nc + 2 * nr);
+    // Round 2: relative to its border box: inside its margins at the start and end of each of our axes
+    const rtl = ctx.selfEnv().rtl;
+    void axis(size_t at, int n, int gap, scope const(int)[] size, scope const(int)[] pos, int first, bool rev, bool rows)
+    {
+        d[at] = n;
+        d[at + 1] = gap;
+        if (n == 0)
+            return;
+        const p0 = pos[first] + startMar(it.m, rows, rtl);
+        const total = pos[first + n - 1] + size[first + n - 1] - endMar(it.m, rows, rtl) - p0;
+        foreach (k; 0 .. n)
+        {
+            const j = rev ? n - 1 - k : k;
+            const s = pos[first + j] - p0, z = size[first + j];
+            d[at + 2 + 2 * k] = rev ? total - s - z : s;
+            // the track that ends its axis stops at its border box (the first starts before it, clipped there)
+            d[at + 3 + 2 * k] = k + 1 < n || z < 0 ? z : max(0, z - (rev ? startMar(it.m, rows, rtl) : endMar(it.m, rows, rtl)));
+        }
+    }
+    if (m.swap)
+    {
+        axis(0, nrows, rowGap, rowSize, rowPos, it.r0, m.revR, true);
+        axis(2 + 2 * nc, ncols, colGap, colSize, colPos, it.c0, m.revC, false);
+    }
+    else
+    {
+        axis(0, ncols, colGap, colSize, colPos, it.c0, m.revC, false);
+        axis(2 + 2 * nc, nrows, rowGap, rowSize, rowPos, it.r0, m.revR, true);
+    }
+    const(int)[] ic, ir;
+    namesFor(m, ncols ? it.namesC : null, nrows ? it.namesR : null, ic, ir, ctx);
+    ctx.publish(it.e, withNames(d, ic, ir, ctx));
+}
+
+/// Round 2: an item-less subgrid as an axis item: its padding and border (`inset`), the edges it sits at.
+private AxisItem emptySub(ref const Placed it, int s, int span, long padS, long padE, int inset, bool rows,
+    scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+{
+    AxisItem a;
+    a.e = it.e;
+    a.s = s;
+    a.span = span;
+    a.padS = padS;
+    a.padE = padE;
+    a.fixedV = inset;
+    a.inset = cast(long) inset * lu;
+    setBox(a, it, rows, ctx);
+    a.minSpec = -1;
+    return a;
+}
+
+/**
+Round 2: the row sizes of subgrid `sub` (participant `it`, its rows its own)
+while our columns are sized, when its height is definite — fixed, or
+stretched in rows of ours that are known (`rowSz`, `rowGap`), or its rows
+all have fixed maxes — else null.
+*/
+private const(int)[] ownRowSizes(ref const Grid sub, ref const Placed it, scope const(int)[] rowSz, int rowGap,
+    out int gapOut, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+{
+    int h = fixedIn(it.e, true, ctx);
+    if (h < 0 && rowSz.length >= it.r0 + it.rs && ctx.heightOf(it.e).mode == SizeMode.fit
+        && (it.align_ == GA.stretch || it.align_ == GA.normal) && !autoS(it.m, true) && !autoE(it.m, true))
+    {
+        h = rowGap * (it.rs - 1) - marS(it.m, true) - marE(it.m, true);
+        foreach (k; it.r0 .. it.r0 + it.rs)
+            h += rowSz[k];
+    }
+    if (h < 0) // an indefinite height: only rows with fixed maxes are known
+    {
+        bool fixedMax(in Track t) => t.max.kind == TF.fixed;
+        if (sub.rows.length == 0 || sub.rowRepeat.mode != RepeatMode.none)
+            return null;
+        foreach (ref t; sub.rows)
+            if (!fixedMax(t))
+                return null;
+        if (!fixedMax(sub.autoRows) || sub.autoRowList.length)
+            return null;
+    }
+    const ins = ctx.insetOf(it.e);
+    auto fake = ctx.alloc!int(4 + 2 * it.cs); // our columns: their count, sizes unknown
+    fake[0] = it.cs;
+    fake[1] = 0;
+    foreach (k; 0 .. it.cs)
+    {
+        fake[2 + 2 * k] = 0;
+        fake[3 + 2 * k] = -1;
+    }
+    fake[2 + 2 * it.cs] = 0;
+    fake[3 + 2 * it.cs] = 0;
+    const si = Inst(sub, it.e, withNames(fake, it.namesC, null, ctx), it.namesC, null);
+    GridOut so;
+    solve(so, si, -1, Cons.maxContent, h < 0 ? -1 : max(0, h - ins.t - ins.b), true, ctx);
+    gapOut = so.rowGap;
+    return so.rowSize;
+}
+
+/// Round 2: the margin at the start / end of an axis as it runs (columns in rtl: right to left; auto: 0).
+private int startMar(in Margin m, bool rows, bool rtl) @safe pure nothrow @nogc
+    => !rows && rtl ? marE(m, false) : marS(m, rows);
+private int endMar(in Margin m, bool rows, bool rtl) @safe pure nothrow @nogc
+    => !rows && rtl ? marS(m, false) : marE(m, rows);

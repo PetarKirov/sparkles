@@ -541,14 +541,25 @@ struct LayoutCtx
     // Round 2: in a vertical writing mode (`vm`) a layout runs logically: "width" is the inline size
     // (physical height), "height" the block size (physical width); the core transposes its rectangles.
     private bool vm() const scope @safe pure nothrow @nogc => self != none && ui.nodes[self].env.vertical;
+    private bool vrl() const scope @safe pure nothrow @nogc => self != none && ui.nodes[self].env.vrl;
     int minContentOf(Elem e) scope @safe pure nothrow @nogc => !vm ? ui.intrinsicW(e.n, true) : logicalInline(e, true);
     int maxContentOf(Elem e) scope @safe pure nothrow @nogc => !vm ? ui.intrinsicW(e.n, false) : logicalInline(e, false);
     int heightForOf(Elem e, int w) scope @safe pure nothrow @nogc
         => !vm ? ui.heightFor(e.n, w) : ui.nodes[e.n].env.vertical ? ui.blockSizeAt(e.n, w)
             : ui.intrinsicW(e.n, false); // (an orthogonal horizontal child: its width, max-content in an indefinite room)
+    // (Round 2: a vertical box's percentage padding at its containing block as it is now set: 0 while it is
+    // indefinite, the area's once a grid places it)
     private int logicalInline(Elem e, bool min) scope @safe pure nothrow @nogc
         => ui.nodes[e.n].env.vertical ? (ui.nodes[e.n].hMode == SizeMode.fixed ? ui.clampSize(e.n, true, ui.nodes[e.n].hValue)
-            : ui.clampSize(e.n, true, ui.inlineSize(e.n, min))) : ui.heightFor(e.n, ui.intrinsicW(e.n, min));
+            : ui.clampSize(e.n, true, ui.inlineSize(e.n, min) + pctPadH(e, ui.nodes[e.n].cbW))) : ui.heightFor(e.n, ui.intrinsicW(e.n, min));
+    private int pctPadH(Elem e, int cb) scope @safe pure nothrow @nogc
+    {
+        if (cb < 0 || ui.nodes[e.n].css == none)
+            return 0;
+        const b = ui.cssTab[ui.nodes[e.n].css];
+        int side(ubyte bit, ushort pct) => b.padPctMask & bit ? cast(int) (cast(long) cb * pct / 100) : 0;
+        return side(Margin.T, b.padPct.t) + side(Margin.B, b.padPct.b);
+    }
     int baselineOf(Elem e, int w) scope @safe pure nothrow @nogc => ui.baselineFor(e.n, w);
     /// Round 2: `e`'s last baseline at width `w`, from its top (none: its bottom edge).
     int lastBaselineOf(Elem e, int w) scope @safe pure nothrow @nogc => ui.lastBaselineFor(e.n, w);
@@ -561,6 +572,8 @@ struct LayoutCtx
     Pad insetOf(Elem e) scope @safe pure nothrow @nogc
     {
         const r = ui.nodes[e.n];
+        if (vm && vrl) // Round 2: logical (inline start = top, block start = right in vertical-rl)
+            return Pad(sat16(r.pad.t + r.border), sat16(r.pad.r + r.border), sat16(r.pad.b + r.border), sat16(r.pad.l + r.border));
         if (vm) // Round 2: logical (inline start = top, block start = left)
             return Pad(sat16(r.pad.t + r.border), sat16(r.pad.l + r.border), sat16(r.pad.b + r.border), sat16(r.pad.r + r.border));
         return Pad(sat16(r.pad.l + r.border), sat16(r.pad.t + r.border), sat16(r.pad.r + r.border), sat16(r.pad.b + r.border));
@@ -580,8 +593,8 @@ struct LayoutCtx
     // ── Round 2: CSS box properties ─────────────────────────────────────────
 
     /// `e`'s margins, min/max sizes, aspect ratio, insets (defaults when none).
-    CssBox cssOf(Elem e) scope @safe pure nothrow @nogc => vm ? transposed(ui.cssOf(e.n)) : ui.cssOf(e.n);
-    CssBox selfCss() scope @safe pure nothrow @nogc => vm ? transposed(ui.cssOf(self)) : ui.cssOf(self);
+    CssBox cssOf(Elem e) scope @safe pure nothrow @nogc => vm ? transposed(ui.cssOf(e.n), vrl) : ui.cssOf(e.n);
+    CssBox selfCss() scope @safe pure nothrow @nogc => vm ? transposed(ui.cssOf(self), vrl) : ui.cssOf(self);
     /// Round 2: single properties, without copying the record (the hot paths ask these).
     bool hasCss(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css != none;
     SizeKey wKeyOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css == none ? SizeKey.none
@@ -591,7 +604,7 @@ struct LayoutCtx
     Ratio aspectOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css == none ? Ratio.init
         : vm ? Ratio(ui.cssTab[ui.nodes[e.n].css].aspect.h, ui.cssTab[ui.nodes[e.n].css].aspect.w) : ui.cssTab[ui.nodes[e.n].css].aspect;
     Margin marginOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css == none ? Margin.init
-        : vm ? transposed(ui.cssTab[ui.nodes[e.n].css].margin) : ui.cssTab[ui.nodes[e.n].css].margin;
+        : vm ? transposed(ui.cssTab[ui.nodes[e.n].css].margin, vrl) : ui.cssTab[ui.nodes[e.n].css].margin;
     /// `v` clamped by `e`'s min-/max-width (`height`: -height), percentages of `cb` (−1: indefinite).
     int clampOf(Elem e, bool height, int v, int cb = -1) scope @safe pure nothrow @nogc
         => ui.clampSize(e.n, height != vm, v, cb);
@@ -610,9 +623,28 @@ struct LayoutCtx
     /// Round 2: the inherited direction of this box (`Env.rtl`) and of `e`.
     bool rtl() scope @safe pure nothrow @nogc => ui.nodes[self].env.rtl;
     bool rtlOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].env.rtl;
+    /// Round 2: `e`'s environment (its writing mode and direction), and this box's.
+    Env envOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].env;
+    Env selfEnv() scope @safe pure nothrow @nogc => ui.nodes[self].env;
     /// Round 2: `e`'s percentage padding resolves against containing-block width `cbW` (set it before
     /// querying or arranging `e`; −1: indefinite).
     void cbOf(Elem e, int cbW) scope @safe pure nothrow @nogc => ui.setCb(e.n, cbW);
+    /// Round 2: `e`'s percentage padding along our inline axis at containing-block width `cb` (its intrinsic
+    /// sizes count it as 0, cyclic).
+    int pctPadWOf(Elem e, int cb) scope @safe pure nothrow @nogc
+    {
+        if (cb < 0 || ui.nodes[e.n].css == none)
+            return 0;
+        const b = ui.cssTab[ui.nodes[e.n].css];
+        int side(ubyte bit, ushort pct) => b.padPctMask & bit ? cast(int) (cast(long) cb * pct / 100) : 0;
+        return vm ? 0 : side(Margin.L, b.padPct.l) + side(Margin.R, b.padPct.r); // (vm: `logicalInline` adds it)
+    }
+    /// Round 2: `e`'s relative offsets resolve their percentages against a `w` × `h` box (its grid area).
+    void relativeCbOf(Elem e, int w, int h) scope @safe pure nothrow @nogc
+    {
+        ui.nodes[e.n].relCbW = vm ? h : w;
+        ui.nodes[e.n].relCbH = vm ? w : h;
+    }
     /// Round 2: whether `e`'s width may follow its height (an aspect ratio under a percentage height chain).
     bool heightDepOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].heightDep;
     /// Round 2: `e`'s min-/max-content width when its border-box height is `h`.
@@ -1236,6 +1268,7 @@ struct NodeRec
     int cbW = -1;        // the containing-block width its percentage padding resolved against (`setCb`)
     int knownH = -1;     // a content-box height known while its intrinsic width is asked (`pushKnownH`)
     bool heightDep;      // it or a descendant has an aspect ratio and a percentage height (its width may follow a height)
+    int relCbW = -1, relCbH = -1; // Round 2: the box its relative offsets' percentages resolve against (a grid area), −1: the parent's content box
     bool definiteH;      // its parent's layout made its height definite (`Child.definiteH`)
 }
 
@@ -3676,8 +3709,10 @@ struct Ui
                 continue;
             const ins = cssTab[k.css].inset;
             int pv(int v, ubyte bit, int len) => ins.pcts & bit ? cast(int) (cast(long) len * v / 100) : v;
-            k.x += ins.set & Margin.L ? pv(ins.l, Margin.L, innerW) : ins.set & Margin.R ? -pv(ins.r, Margin.R, innerW) : 0;
-            k.y += ins.set & Margin.T ? pv(ins.t, Margin.T, innerH) : ins.set & Margin.B ? -pv(ins.b, Margin.B, innerH) : 0;
+            const cw = k.relCbW >= 0 ? k.relCbW : innerW, ch = k.relCbH >= 0 ? k.relCbH : innerH;
+            k.relCbW = k.relCbH = -1;
+            k.x += ins.set & Margin.L ? pv(ins.l, Margin.L, cw) : ins.set & Margin.R ? -pv(ins.r, Margin.R, cw) : 0;
+            k.y += ins.set & Margin.T ? pv(ins.t, Margin.T, ch) : ins.set & Margin.B ? -pv(ins.b, Margin.B, ch) : 0;
         }
         // Q9:laidout: every in-flow child's rectangle is now final
         foreach (c; ks2)
@@ -5051,11 +5086,12 @@ void dispatchPointer(Msg)(ref Ui ui, Node t, int px, int py, scope void delegate
         PointerEvent(px, py, ui.rectOf(t), parent == none ? Rect.init : ui.rectOf(Node(parent))));
 }
 
-/// Round 2: a CSS record seen in a vertical writing mode's logical axes (inline = vertical).
-CssBox transposed(in CssBox b) @safe pure nothrow @nogc
+/// Round 2: a CSS record seen in a vertical writing mode's logical axes (inline = vertical; `vrl`: the block
+/// start is the right side).
+CssBox transposed(in CssBox b, bool vrl = false) @safe pure nothrow @nogc
 {
     CssBox t = b;
-    t.margin = transposed(b.margin);
+    t.margin = transposed(b.margin, vrl);
     t.minW = b.minH;
     t.maxW = b.maxH;
     t.minH = b.minW;
@@ -5065,17 +5101,22 @@ CssBox transposed(in CssBox b) @safe pure nothrow @nogc
     t.hKey = b.wKey;
     t.jSelf = b.aSelf;
     t.aSelf = b.jSelf;
-    t.border = Pad(b.border.t, b.border.l, b.border.b, b.border.r);
-    t.gutter = Pad(b.gutter.t, b.gutter.l, b.gutter.b, b.gutter.r);
-    t.inset = Inset(b.inset.t, b.inset.l, b.inset.b, b.inset.r, cast(ubyte) transposed(Margin(0, 0, 0, 0, b.inset.set)).autos,
+    t.border = vrl ? Pad(b.border.t, b.border.r, b.border.b, b.border.l) : Pad(b.border.t, b.border.l, b.border.b, b.border.r);
+    t.gutter = vrl ? Pad(b.gutter.t, b.gutter.r, b.gutter.b, b.gutter.l) : Pad(b.gutter.t, b.gutter.l, b.gutter.b, b.gutter.r);
+    t.inset = vrl ? Inset(b.inset.t, b.inset.r, b.inset.b, b.inset.l, cast(ubyte) transposed(Margin(0, 0, 0, 0, b.inset.set), true).autos,
+        cast(ubyte) transposed(Margin(0, 0, 0, 0, b.inset.pcts), true).autos)
+        : Inset(b.inset.t, b.inset.l, b.inset.b, b.inset.r, cast(ubyte) transposed(Margin(0, 0, 0, 0, b.inset.set)).autos,
         cast(ubyte) transposed(Margin(0, 0, 0, 0, b.inset.pcts)).autos);
     return t;
 }
 
 /// ditto, margins: inline start/end = top/bottom, block start/end = left/right.
-Margin transposed(in Margin m) @safe pure nothrow @nogc
+Margin transposed(in Margin m, bool vrl = false) @safe pure nothrow @nogc
 {
     static ubyte bits(ubyte v) => cast(ubyte) ((v & Margin.L ? Margin.T : 0) | (v & Margin.T ? Margin.L : 0)
         | (v & Margin.R ? Margin.B : 0) | (v & Margin.B ? Margin.R : 0));
-    return Margin(m.t, m.l, m.b, m.r, bits(m.autos), bits(m.pcts));
+    // vertical-rl: block start (logical top) is the right side
+    static ubyte bitsRl(ubyte v) => cast(ubyte) ((v & Margin.L ? Margin.B : 0) | (v & Margin.T ? Margin.L : 0)
+        | (v & Margin.R ? Margin.T : 0) | (v & Margin.B ? Margin.R : 0));
+    return vrl ? Margin(m.t, m.r, m.b, m.l, bitsRl(m.autos), bitsRl(m.pcts)) : Margin(m.t, m.l, m.b, m.r, bits(m.autos), bits(m.pcts));
 }
