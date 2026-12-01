@@ -1,1 +1,1 @@
-{"name": "ladybird/grid/subgrid-row-contribution-uses-resolved-inline-size", "reason": "uses what the fixture model has no form for: replaced, form or table element <img>"}
+{"name": "ladybird/grid/subgrid-row-contribution-uses-resolved-inline-size", "outOfScope": ["replaced"], "reason": "uses what the fixture model has no form for: replaced, form or table element <img>"}

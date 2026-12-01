@@ -11,7 +11,7 @@ import std.json : JSONType, JSONValue;
 import std.path : buildPath;
 import std.stdio : writefln;
 
-import oracle.golden : CorpusEntry, writeRun;
+import oracle.golden : CorpusEntry, linesOf, probesOf, writeRun;
 import oracle.harness : EngineResult, runEngine;
 import oracle.jsonout : canonical;
 import oracle.page : batchPage;
@@ -70,6 +70,7 @@ Measured measuredOf(in JSONValue f)
     if (auto fs = "first" in f.object)
         foreach (n; fs.array)
             m.first ~= Box(n[0].get!double, n[1].get!double, n[2].get!double, n[3].get!double);
+    m.lines = linesOf(f);
     return m;
 }
 
@@ -91,6 +92,7 @@ Run[] runAll(CorpusEntry[] corpus, string corpusName, string[] engineNames, stri
         run.ua = r.result["ua"].str;
         foreach (string name, f; r.result["fixtures"].object)
             run.fixtures[name] = measuredOf(f);
+        run.probe = probesOf(r.result["calibration"]);
         size_t unstable;
         foreach (m; run.fixtures)
             unstable += m.first.length > 0;

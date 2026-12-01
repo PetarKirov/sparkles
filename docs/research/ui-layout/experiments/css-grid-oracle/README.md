@@ -20,26 +20,30 @@ against. The goldens and their schema live with the engine, in
 | `source/oracle/harness.d`  | The localhost server (one per engine), the three launchers (`setsid`, killed as a process group), version stamping, the calibration check  |
 | `source/oracle/vote.d`     | Edge rounding and the vote: agreed, majority with the dissenter, disputed; medians, `exact`, approved overrides                            |
 | `source/oracle/golden.d`   | Shards, corpus files, raw runs, the drift report                                                                                           |
-| `source/oracle/features.d` | Feature tags                                                                                                                               |
+| `source/oracle/features.d` | Feature tags, and the `outOfScope` labels (`dejavu-text`, `inline-box`, `multicol`, `table`, …)                                            |
 | `source/oracle/taffy.d`    | Taffy's corpus and its exclusions; the Python run's `describeElement` output as raw runs                                                   |
 | `source/oracle/jsonout.d`  | Canonical JSON: sorted keys, ASCII, six decimals at most                                                                                   |
+| `source/oracle/tier.d`     | The fractional-font tier: font sizes and line-heights resolved statically from the tree, the per-size probe check                          |
+| `source/oracle/utopia.d`   | The utopia.fyi demo fixture, its text as em-sized `inline-block` atoms                                                                     |
 
 Commands (`css-grid-oracle <command> --help` lists the options):
 
-| command           | does                                                                                               |
-| ----------------- | -------------------------------------------------------------------------------------------------- |
-| `corpus-taffy`    | Taffy's `test_fixtures/grid/` → a corpus file                                                      |
-| `run`             | lays a corpus (a corpus file, or goldens) out in the engines, in parallel → one raw run per engine |
-| `vote`            | raw runs → goldens, printing the counts and the drift from the goldens it replaces                 |
-| `regen`           | `run`, then `vote`                                                                                 |
-| `compare-runs`    | two runs of one engine, fixture by fixture (unrounded boxes and rounded edges)                     |
-| `page`            | a corpus → its batch page, to open in a browser by hand                                            |
-| `edges`           | one engine's rounded edges of one golden fixture: the `edges` of a proposed override               |
-| `import-describe` | the Python run's `describeElement` JSON → a raw run                                                |
-| `inventory`       | a suite's pages, and why any is not harvested                                                      |
-| `harvest`         | a suite → checked fixtures → goldens (below)                                                       |
-| `propose-wpt`     | proposed overrides for disputed fixtures whose WPT assertions pass in one engine only              |
-| `fuzz`            | generate, vote, shrink, and add the shrunk cases to a corpus (below)                               |
+| command           | does                                                                                                  |
+| ----------------- | ----------------------------------------------------------------------------------------------------- |
+| `corpus-taffy`    | Taffy's `test_fixtures/grid/` → a corpus file                                                         |
+| `run`             | lays a corpus (a corpus file, or goldens) out in the engines, in parallel → one raw run per engine    |
+| `vote`            | raw runs → goldens, printing the counts and the drift from the goldens it replaces                    |
+| `regen`           | `run`, then `vote`                                                                                    |
+| `compare-runs`    | two runs of one engine, fixture by fixture (unrounded boxes and rounded edges)                        |
+| `page`            | a corpus → its batch page, to open in a browser by hand                                               |
+| `edges`           | one engine's rounded edges of one golden fixture: the `edges` of a proposed override                  |
+| `import-describe` | the Python run's `describeElement` JSON → a raw run                                                   |
+| `inventory`       | a suite's pages, and why any is not harvested                                                         |
+| `harvest`         | a suite → checked fixtures → goldens (below)                                                          |
+| `propose-wpt`     | proposed overrides for disputed fixtures whose WPT assertions pass in one engine only                 |
+| `fuzz`            | generate, vote, shrink, and add the shrunk cases to a corpus (below)                                  |
+| `revote`          | re-votes goldens from the votes they hold, without an engine: after an override, vote or label change |
+| `utopia`          | writes the utopia.fyi demo fixture (text as em-sized atoms) at 19 widths                              |
 
 ### Regenerating
 
@@ -123,14 +127,15 @@ identical.
 
 ### Corpora
 
-| corpus             | source                                              | fixtures | agreed | majority (dissent)                       | disputed | exact | shards |
-| ------------------ | --------------------------------------------------- | -------: | -----: | ---------------------------------------- | -------: | ----: | -----: |
-| `taffy-grid`       | Taffy `497de49c` `test_fixtures/grid/`              |      590 |    537 | 50 (Firefox 34, WebKit 16)               |        3 |   564 |      5 |
-| `review`           | round 1's reviewer fixtures (`../review/`)          |       46 |     43 | 3 (Firefox 2, WebKit 1)                  |        0 |    43 |      1 |
-| `wpt-check-layout` | WPT `5b995ec7` `css/css-grid/`, `checkLayout` pages |    3,499 |  3,341 | 100 (Firefox 41, Chromium 33, WebKit 26) |       58 | 3,222 |     48 |
-| `wpt-subgrid`      | WPT `css/css-grid/subgrid/`, every kind of test     |      340 |    311 | 25 (WebKit 11, Firefox 9, Chromium 5)    |        4 |   264 |      7 |
-| `ladybird-subgrid` | Ladybird `4c574ef9` grid inputs named `*subgrid*`   |       35 |     13 | 20 (Firefox 20)                          |        2 |    31 |      1 |
-| `fuzz`             | `fuzz --seed 1000`, shrunk                          |        5 |      0 | 3 (Firefox 2, Chromium 1)                |        2 |     3 |      1 |
+| corpus             | source                                                   | fixtures | agreed | majority (dissent)                       | disputed | exact | shards |
+| ------------------ | -------------------------------------------------------- | -------: | -----: | ---------------------------------------- | -------: | ----: | -----: |
+| `taffy-grid`       | Taffy `497de49c` `test_fixtures/grid/`                   |      590 |    537 | 50 (Firefox 34, WebKit 16)               |        3 |   564 |      5 |
+| `review`           | round 1's reviewer fixtures (`../review/`)               |       46 |     43 | 3 (Firefox 2, WebKit 1)                  |        0 |    43 |      1 |
+| `wpt-check-layout` | WPT `5b995ec7` `css/css-grid/`, `checkLayout` pages      |    3,503 |  3,345 | 100 (Firefox 41, Chromium 33, WebKit 26) |       58 | 3,224 |     48 |
+| `wpt-subgrid`      | WPT `css/css-grid/subgrid/`, every kind of test          |      340 |    311 | 25 (WebKit 11, Firefox 9, Chromium 5)    |        4 |   264 |      7 |
+| `ladybird-subgrid` | Ladybird `4c574ef9` grid inputs named `*subgrid*`        |       35 |     13 | 20 (Firefox 20)                          |        2 |    31 |      1 |
+| `fuzz`             | `fuzz --seed 1000`, shrunk                               |        5 |      0 | 3 (Firefox 2, Chromium 1)                |        2 |     3 |      1 |
+| `engine-utopia`    | `utopia` (the utopia.fyi demo, text as atoms), 19 widths |       19 |     15 | 4 (Firefox 4)                            |        0 |     0 |      4 |
 
 Engines: Chromium 156.0.8078.47, Firefox 158.0.1, WebKitGTK 2.54.1, the
 `ui-research` shell's. Across the corpora the goldens carry, by feature tag,
@@ -142,21 +147,28 @@ Engines: Chromium 156.0.8078.47, Firefox 158.0.1, WebKitGTK 2.54.1, the
 - **How the harvested corpora are made** (`harvest`, `wpt.d`): each engine
   loads every page from a localhost copy of the suite, in an 800 × 600
   iframe without scrollbars (their width differs by engine) and with
-  generated content turned off (a fixture tree has no pseudo-elements;
+  generated content turned off (a fixture tree has no generated content;
   WPT's line-name tests label items with counters). Each root (the elements
   a `checkLayout` call names, else the outermost grids; a grid or flex item
   is replaced by its container) becomes a fixture tree: the cascade resolved
   to longhands, the root's inherited properties, a viewport of its parent's
-  size and writing mode. The trees, laid out as fixtures in all three
+  size and writing mode. Rules for other pseudo-elements (`::first-letter`,
+  `::first-line`, `::marker`, …), which no element matches, are kept apart
+  as the element's `pseudo` and rendered as a `<style>`; until 2026-11-30
+  they were silently dropped (below). The trees, laid out as fixtures in all three
   engines, are kept only where the layout is the page's in every engine.
   WPT's own `data-expected-*` checks are recorded per engine (`wpt` field).
   Ladybird's inputs use the platform fonts, so the harvest forces Ahem on
   every element of those pages first.
-- **Disputed fixtures and overrides** (`oracle/spec-overrides.jsonl`, all
-  `proposed`, none approved): the 3 Taffy ones, worked from css-grid-2 §11.5
-  and css-position-3 and all following Chromium; the 2 review ones from round
-  1 (one of them, `codex_subgrid_empty_edge_padding`, follows the spec's own
-  example against a Chromium/Firefox majority); 9 WPT ones proposed
+- **Disputed fixtures and overrides** (`oracle/spec-overrides.jsonl`): the 3
+  Taffy ones, worked from css-grid-2 §11.5 and css-position-3 and all
+  following Chromium, were **approved** by the owner on 2026-11-30 (re-derived
+  first: every edge stands); they gate within 1 px, as the Chromium layouts
+  they follow are fractional. Of the 2 review ones from round 1,
+  `codex_subgrid_empty_edge_padding` (the spec example's 90 px against the
+  Chromium/Firefox 60 px) is **rejected**: the majority golden stands, and
+  `agy_many_fr_total` stays proposed (the majority already equals it); the
+  rest are `proposed`; 9 WPT ones proposed
   mechanically by `propose-wpt`, where the page's own assertions pass in one
   engine only. The other 55 disputed WPT and Ladybird fixtures (most of them
   baseline alignment: multicol, line-clamp, flex and overflow cases) have no
@@ -169,6 +181,86 @@ Engines: Chromium 156.0.8078.47, Firefox 158.0.1, WebKitGTK 2.54.1, the
   agreed. Agreeing within 1 px off the pixel grid turned one more Firefox
   dissent into agreement.
 
+### Scope labels and the fractional-font tier
+
+Both are decided from the fixture tree alone and documented in `SCHEMA.md`.
+
+- **`outOfScope`**: a fixture that needs what the engine does not lay out
+  yet carries a label per need, for the engine to report as "out of scope:
+  <label>" instead of a skip. Lines of atoms and Ahem text, `<br>`, a
+  floated root and `line-clamp` over such lines are in scope; non-Ahem text
+  in lines (`dejavu-text`, `dejavu-metrics`, `monospace-text`), inline boxes
+  (`inline-box`, `block-in-inline`), `text-indent`, `vertical-align` other
+  than baseline, real floats, multicol, tables, `-webkit-box`, sticky and
+  pseudo-element rules are not (`SCHEMA.md` defines each).
+  `wpt-check-layout`: 85 of 3,503 out of scope (`pseudo-element` 24, table
+  20, multicol 18, `dejavu-text` 13, `dejavu-metrics` 10, sticky 6,
+  `inline-box` 4, `block-in-inline` 4); `wpt-subgrid`: 1 of 340
+  (`text-indent`); the other corpora none. Excluded records name
+  `replaced`, `form-control` or `table` where their reason does.
+- **The fractional-font tier**: a fixture where some element resolves to a
+  fractional font size or line-height. Only engines whose calibration probe
+  is exact (within 1/64 px per advance) at every size the fixture uses vote;
+  the golden is the per-edge median of three voters, or of a pair within
+  1 px of each other (the engine must then be within 1 px of each), and the
+  voters' line counts must match. No fixture of the six harvested and Taffy
+  corpora enters it (every font size and line-height there is whole). The
+  utopia.fyi demo does, at every width:
+
+  | the demo at 19 widths                      | agreed | majority     | disputed |
+  | ------------------------------------------ | -----: | ------------ | -------: |
+  | glyph text (part B's), plain vote          |      0 | 3 (WebKit)   |       16 |
+  | glyph text, the tier                       |      0 | 7 (WebKit 7) |       12 |
+  | em-sized atoms (`engine-utopia`), the tier |     15 | 4 (Firefox)  |        0 |
+
+  Under the tier the glyph text loses WebKitGTK everywhere (it snaps Ahem's
+  advances to whole pixels: 13 px at 12.5 px) and Chromium at the sizes
+  where its advances drift by more than 1/64 px (10.766 at 10.790); where
+  Firefox votes alone the fixture is disputed. The atom form lays out no
+  glyph: every word is an empty `n`em × 1em `inline-block`, its baseline
+  0.2em up as Ahem's, a word space a 1em right margin, and the break the
+  wrap opportunity between adjacent atoms (U+200B there made Blink and
+  WebKit open a line holding only the U+200B after an overflowing word, and
+  Gecko not). All three engines pass the probe; Firefox, whose font sizes
+  and line-heights are kept in 1/60 px, is more than 1 px from the median
+  at 4 widths (1–2 px).
+
+The demo is generated, then voted like any corpus:
+
+```bash
+$B utopia --out ../fixtures/engine-utopia
+$B corpus-taffy --taffy x --path ../fixtures/engine-utopia --name engine-utopia --out /tmp/utopia.jsonl
+$B regen --corpus /tmp/utopia.jsonl --name engine-utopia --out $O/engine-utopia $S
+```
+
+`revote --golden $O/<corpus> $S` re-votes a corpus from the votes its
+goldens hold, without an engine (after an override or a labelling change).
+It reproduces every record byte for byte except the fractional-font tier's
+`expected.tier` (recomputed from votes kept to six decimals, its last digit
+can move), so `engine-utopia` is regenerated with `regen`, not re-voted.
+`revote --splice <goldens>` first replaces a corpus's fixtures of the pages
+another harvest holds (`harvest --only <path> --only …`, repeatable): a fix
+to the harvest re-records only the pages it touches.
+
+**The pseudo-element fix.** The harvest matched each rule's selector
+against the element, which a pseudo-element selector never matches, so
+`::first-letter` and `::first-line` rules vanished:
+`grid-container-ignores-first-letter-001#6` and `#10` were the same
+fixture of plain text. WPT's `css/css-grid/` at `5b995ec7` has such rules
+in 4 `checkLayout` pages (`grid-container-ignores-first-letter-001`,
+`-first-line-001`, `grid-item-accepts-first-letter-001`, `-first-line-001`)
+and none in a harvested subgrid or Ladybird page beyond `::before`
+counters, which stay off. Those 4 pages were re-harvested and spliced in:
+their 20 fixtures kept their votes and goldens, now with the rules in their
+`html` (`#6` and `#10` differ), and `grid-item-accepts-first-letter-001` and
+`-first-line-001` (#1, #2 each), excluded before because their fixture lacked
+the rules, now lay out as their page and joined the corpus (all agreed). A
+root's parent's rules are kept too, on the viewport (`.viewport::first-line`).
+`grid-container-ignores-first-line-001#6`, `#8`, `#10` and `#12` stay
+excluded: in Firefox the page's `inline-grid` lines are 200 px tall (the
+container's `::first-line` `line-height`) and the fixture's 20 px; the fixture writes the root's inherited `line-height: 20px` on the
+root, which is the likely difference.
+
 ### Excluded fixtures
 
 Every corpus's `excluded.jsonl` lists each excluded fixture with its reason.
@@ -176,7 +268,7 @@ Every corpus's `excluded.jsonl` lists each excluded fixture with its reason.
 | corpus             | excluded | why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------ | -------: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `taffy-grid`       |    3 + 2 | Taffy's 3 `x`-prefixed fixtures are disabled upstream. `grid_overlarge_auto_repeat_track_list_over_u16` and `grid_overlarge_auto_repeat_fixed_plus_large_track_list` build an 84 KB `repeat(auto-fill, 1px × 21000)` track list in a `<script>` to probe the UA's track limit, which css-grid-2 ("Limiting Large Grids") leaves UA-defined. Written as an inline style (the only form a fixture tree has for a style a script set), Firefox 158 does not finish laying it out in 280 s and Chromium 156 drops the declaration (89,990 px where the script gives 8,999), so it has no engine-independent fixture form |
-| `wpt-check-layout` |      149 | 55 whose fixture does not lay out as the page in some engine (the difference is the reason: mostly a container whose own parent's layout the viewport does not carry); 50 with replaced, form or table elements (`img`, `canvas`, `input`, `table`), outside the fixture model; 41 whose script changes the page after it loads; 2 stylesheets that were not readable when the page was harvested; `grid-item-auto-repeat-large-gap`, which Firefox never finishes (the same UA-defined limit as Taffy's two)                                                                                                        |
+| `wpt-check-layout` |      145 | 51 whose fixture does not lay out as the page in some engine (the difference is the reason: mostly a container whose own parent's layout the viewport does not carry); 50 with replaced, form or table elements (`img`, `canvas`, `input`, `table`), outside the fixture model; 41 whose script changes the page after it loads; 2 stylesheets that were not readable when the page was harvested; `grid-item-auto-repeat-large-gap`, which Firefox never finishes (the same UA-defined limit as Taffy's two)                                                                                                        |
 | `wpt-subgrid`      |      107 | 79 that do not lay out as their page (most: subgrids nested in blocks or tables the viewport does not reproduce); 16 dynamic pages; 9 with replaced elements; 3 pages with no grid container outside a reference                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `ladybird-subgrid` |        1 | a replaced element                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
@@ -200,7 +292,8 @@ Without the second measurement WebKit's in-page time is 12.4 s.
 The harvests, one engine at a time (`CSS_GRID_ORACLE_SERIAL=1`, which a
 shared host needs): `wpt-check-layout` 65 s for 433 pages and 3,554 laid-out
 fixtures (the harvest itself 7–18 s per engine; the fixture runs 11–13 s);
-`wpt-subgrid` 20 s; `ladybird-subgrid` 14 s.
+`wpt-subgrid` 20 s; `ladybird-subgrid` 14 s. `engine-utopia` (19 fixtures, 75 probed
+font sizes): 0.6–4.9 s of wall time per engine, WebKit's the longest.
 
 ### Fuzzing
 

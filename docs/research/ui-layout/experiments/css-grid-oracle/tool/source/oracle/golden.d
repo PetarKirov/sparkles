@@ -18,6 +18,8 @@ import std.string : lineSplitter, strip;
 import oracle.fixture : Element, fromJson;
 import oracle.jsonout : canonical;
 import oracle.vote : Box, engines, Measured, Override, Run;
+import oracle.features : outOfScopeOfReason;
+import oracle.tier : Probe;
 
 /// Corpus-specific record fields a corpus file carries into its goldens.
 immutable string[] extraFields = ["wpt", "ladybird", "fuzz"];
@@ -200,9 +202,12 @@ Run readRun(string path)
             if (auto fs = "first" in f.object)
                 foreach (n; fs.array)
                     m.first ~= Box(num(n[0]), num(n[1]), num(n[2]), num(n[3]));
+            m.lines = linesOf(f);
         }
         r.fixtures[name] = m;
     }
+    if (auto c = "calibration" in j.object)
+        r.probe = probesOf(*c);
     return r;
 }
 
@@ -228,6 +233,12 @@ Override[string] readOverrides(string path, string corpus)
         o.review = j["review"].str;
         if (auto e = "edges" in j.object)
             o.edges = *e;
+        if (auto d = "decided" in j.object)
+            o.decided = d.str;
+        if (auto d = "decision" in j.object)
+            o.decision = d.str;
+        if (auto f = "follows" in j.object)
+            o.follows = f.str;
         r[o.name] = o;
     }
     return r;
@@ -327,6 +338,8 @@ void writeRun(string path, in Run r, string corpus, JSONValue extra = JSONValue.
             f["rows"] = m.rows;
             if (m.first.length)
                 f["first"] = JSONValue(m.first.map!(b => JSONValue([b.x, b.y, b.w, b.h])).array);
+            if (m.lines.length)
+                f["lines"] = JSONValue(m.lines.map!(l => JSONValue(l[])).array);
         }
         fs[name] = f;
     }
@@ -374,8 +387,63 @@ void writeExcluded(string dir, in JSONValue excluded)
         JSONValue j = JSONValue.emptyObject;
         j["name"] = k;
         j["reason"] = excluded[k];
+        const modes = outOfScopeOfReason(excluded[k].str);
+        if (modes.length)
+            j["outOfScope"] = JSONValue(modes);
         b.put(canonical(j));
         b.put('\n');
     }
     write(f, b[]);
 }
+
+/// A measurement's `lines` (`[[node, count], ...]`), if any.
+int[2][] linesOf(in JSONValue f)
+{
+    int[2][] r;
+    if (auto l = "lines" in f.object)
+        foreach (q; l.array)
+            r ~= [cast(int) num(q[0]), cast(int) num(q[1])];
+    return r;
+}
+
+/// The per-size probe of a calibration (`{"sizes": [[key, glyph1, glyph4, atom1, atom4], ...]}`), by size key.
+Probe[string] probesOf(in JSONValue cal)
+{
+    Probe[string] r;
+    if (cal.type != JSONType.object)
+        return r;
+    if (auto s = "sizes" in cal.object)
+        foreach (q; s.array)
+            r[q[0].str] = Probe(num(q[1]), num(q[2]), num(q[3]), num(q[4]));
+    return r;
+}
+
+/// One measurement (a raw run's fixture entry, or a golden's vote).
+Measured measuredFromJson(in JSONValue f)
+{
+    Measured m;
+    if (auto e = "error" in f.object)
+    {
+        m.error = e.str;
+        return m;
+    }
+    foreach (n; f["nodes"].array)
+        m.nodes ~= Box(num(n[0]), num(n[1]), num(n[2]), num(n[3]));
+    if (auto o = "origin" in f.object)
+    {
+        m.ox = num(o.array[0]);
+        m.oy = num(o.array[1]);
+    }
+    if (auto c = "columns" in f.object)
+        m.columns = c.type == JSONType.string ? c.str : null;
+    if (auto c = "rows" in f.object)
+        m.rows = c.type == JSONType.string ? c.str : null;
+    if (auto fs = "first" in f.object)
+        foreach (n; fs.array)
+            m.first ~= Box(num(n[0]), num(n[1]), num(n[2]), num(n[3]));
+    m.lines = linesOf(f);
+    return m;
+}
+
+/// A probe as goldens record it: `[glyph1, glyph4, atom1, atom4]`, null where not measured.
+Probe probeFromJson(in JSONValue q) => Probe(num(q[0]), num(q[1]), num(q[2]), num(q[3]));

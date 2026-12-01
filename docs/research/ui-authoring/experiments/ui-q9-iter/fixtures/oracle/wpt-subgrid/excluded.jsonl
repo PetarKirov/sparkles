@@ -21,8 +21,8 @@
 {"name": "css-grid/subgrid/grid-template-computed-nogrid", "reason": "no root: no grid container"}
 {"name": "css-grid/subgrid/grid-template-invalid", "reason": "no root: no grid container"}
 {"name": "css-grid/subgrid/grid-template-valid", "reason": "no root: no grid container"}
-{"name": "css-grid/subgrid/independent-formatting-context-fieldset#1", "reason": "uses what the fixture model has no form for: replaced, form or table element <fieldset>"}
-{"name": "css-grid/subgrid/independent-formatting-context-fieldset#2", "reason": "uses what the fixture model has no form for: replaced, form or table element <button>"}
+{"name": "css-grid/subgrid/independent-formatting-context-fieldset#1", "outOfScope": ["form-control"], "reason": "uses what the fixture model has no form for: replaced, form or table element <fieldset>"}
+{"name": "css-grid/subgrid/independent-formatting-context-fieldset#2", "outOfScope": ["form-control"], "reason": "uses what the fixture model has no form for: replaced, form or table element <button>"}
 {"name": "css-grid/subgrid/line-names-001", "reason": "dynamic: its script changes the page after it loads (`appendChild`)"}
 {"name": "css-grid/subgrid/line-names-004", "reason": "dynamic: its script changes the page after it loads (`appendChild`)"}
 {"name": "css-grid/subgrid/line-names-005", "reason": "dynamic: its script changes the page after it loads (`appendChild`)"}
@@ -78,12 +78,12 @@
 {"name": "css-grid/subgrid/repeat-auto-fill-006", "reason": "dynamic: its script changes the page after it loads (`appendChild`)"}
 {"name": "css-grid/subgrid/repeat-auto-fill-008", "reason": "dynamic: its script changes the page after it loads (`appendChild`)"}
 {"name": "css-grid/subgrid/repeat-auto-fill-009", "reason": "dynamic: its script changes the page after it loads (`appendChild`)"}
-{"name": "css-grid/subgrid/scrollbar-gutter-002#1", "reason": "uses what the fixture model has no form for: replaced, form or table element <fieldset>"}
-{"name": "css-grid/subgrid/scrollbar-gutter-002#2", "reason": "uses what the fixture model has no form for: replaced, form or table element <fieldset>"}
-{"name": "css-grid/subgrid/scrollbar-gutter-002#3", "reason": "uses what the fixture model has no form for: replaced, form or table element <fieldset>"}
-{"name": "css-grid/subgrid/scrollbar-gutter-002#4", "reason": "uses what the fixture model has no form for: replaced, form or table element <fieldset>"}
-{"name": "css-grid/subgrid/scrollbar-gutter-002#5", "reason": "uses what the fixture model has no form for: replaced, form or table element <fieldset>"}
-{"name": "css-grid/subgrid/scrollbar-gutter-002#6", "reason": "uses what the fixture model has no form for: replaced, form or table element <fieldset>"}
+{"name": "css-grid/subgrid/scrollbar-gutter-002#1", "outOfScope": ["form-control"], "reason": "uses what the fixture model has no form for: replaced, form or table element <fieldset>"}
+{"name": "css-grid/subgrid/scrollbar-gutter-002#2", "outOfScope": ["form-control"], "reason": "uses what the fixture model has no form for: replaced, form or table element <fieldset>"}
+{"name": "css-grid/subgrid/scrollbar-gutter-002#3", "outOfScope": ["form-control"], "reason": "uses what the fixture model has no form for: replaced, form or table element <fieldset>"}
+{"name": "css-grid/subgrid/scrollbar-gutter-002#4", "outOfScope": ["form-control"], "reason": "uses what the fixture model has no form for: replaced, form or table element <fieldset>"}
+{"name": "css-grid/subgrid/scrollbar-gutter-002#5", "outOfScope": ["form-control"], "reason": "uses what the fixture model has no form for: replaced, form or table element <fieldset>"}
+{"name": "css-grid/subgrid/scrollbar-gutter-002#6", "outOfScope": ["form-control"], "reason": "uses what the fixture model has no form for: replaced, form or table element <fieldset>"}
 {"name": "css-grid/subgrid/sticky-subgrid-item", "reason": "the fixture does not lay out as the page does: chromium (node 2: [10, 10, 790, 210], the page [10, 210, 790, 410]); firefox (node 2: [10, 10, 790, 210], the page [10, 210, 790, 410]); webkit (node 2: [10, 10, 790, 210], the page [10, 210, 790, 410])"}
 {"name": "css-grid/subgrid/subgrid-baseline-001", "reason": "the fixture does not lay out as the page does: chromium (node 0: [0, 0, 800, 131], the page [0, 0, 800, 210]); firefox (node 0: [0, 0, 800, 132], the page [0, 0, 800, 210]); webkit (node 0: [0, 0, 800, 131], the page [0, 0, 800, 210])"}
 {"name": "css-grid/subgrid/subgrid-baseline-002", "reason": "the fixture does not lay out as the page does: chromium (node 0: [0, 0, 800, 111], the page [0, 0, 800, 190]); firefox (node 0: [0, 0, 800, 112], the page [0, 0, 800, 190]); webkit (node 0: [0, 0, 800, 111], the page [0, 0, 800, 190])"}
@@ -98,7 +98,7 @@
 {"name": "css-grid/subgrid/subgrid-baseline-016", "reason": "the fixture does not lay out as the page does: chromium (node 5: [0, 0, 30, 15], the page [0, 0, 30, 30]); firefox (node 5: [0, 0, 30, 15], the page [0, 0, 30, 30]); webkit (node 5: [0, 0, 30, 15], the page [0, 0, 30, 30])"}
 {"name": "css-grid/subgrid/subgrid-baseline-017", "reason": "the fixture does not lay out as the page does: chromium (node 0: [0, 0, 125, 53], the page [0, 0, 125, 62]); firefox (node 0: [0, 0, 125, 47], the page [0, 0, 125, 62]); webkit (node 0: [0, 0, 125, 47], the page [0, 0, 91, 64])"}
 {"name": "css-grid/subgrid/subgrid-baseline-018", "reason": "the fixture does not lay out as the page does: chromium (node 6: [0, 0, 30, 15], the page [0, 0, 30, 30]); firefox (node 6: [0, 0, 30, 15], the page [0, 0, 30, 30]); webkit (node 6: [0, 0, 30, 15], the page [0, 0, 30, 30])"}
-{"name": "css-grid/subgrid/subgrid-button", "reason": "uses what the fixture model has no form for: replaced, form or table element <button>"}
+{"name": "css-grid/subgrid/subgrid-button", "outOfScope": ["form-control"], "reason": "uses what the fixture model has no form for: replaced, form or table element <button>"}
 {"name": "css-grid/subgrid/subgrid-item-aspect-ratio-001#1", "reason": "the fixture does not lay out as the page does: webkit (node 1: [0, 0, 0, 100], the page [0, 0, 100, 100])"}
 {"name": "css-grid/subgrid/subgrid-item-block-size-001", "reason": "the fixture does not lay out as the page does: chromium (node 0: [0, 0, 600, 262], the page [0, 0, 600, 276]); firefox (node 0: [0, 0, 600, 244], the page [0, 0, 600, 276]); webkit (node 0: [0, 0, 600, 262], the page [0, 0, 600, 276])"}
 {"name": "css-grid/subgrid/writing-directions-001#2", "reason": "the fixture does not lay out as the page does: chromium (node 1: [1, 1, 31, 3], the page [1, 1, 31, 4]); firefox (node 1: [1, 1, 31, 3], the page [1, 1, 31, 4]); webkit (node 1: [1, 1, 31, 3], the page [1, 1, 31, 4])"}
