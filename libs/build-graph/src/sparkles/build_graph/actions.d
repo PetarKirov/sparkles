@@ -169,6 +169,10 @@ struct Tools
     /// BGK2): the roots and where each lookup resolved, the compact form of
     /// the absent candidates, written instead of their expanded list.
     bool probesOutput;
+    /// Whether it also lists the function bodies a compile parsed but never
+    /// read in each module it imported (`--makedeps-bodies`, BGK10), which
+    /// its manifest keys those modules without.
+    bool bodiesOutput;
     /// The compiler's configuration file, passed explicitly (`-conf=`, BGT1);
     /// empty leaves the compiler to find its own.
     string config;
@@ -205,7 +209,7 @@ struct Tools
     Tools of(string config) const @safe pure nothrow
     {
         auto t = Tools(compiler, archiver, cc, linker, fail, deviceCompiler, shaderTools.dup, dependencyOutput,
-            probesOutput, this.config, prefixMaps.dup, testLimit, actionLimit, testLegs.dup, libraryPath.dup);
+            probesOutput, bodiesOutput, this.config, prefixMaps.dup, testLimit, actionLimit, testLegs.dup, libraryPath.dup);
         foreach (pkg, more; testArguments)
             t.testArguments[pkg] = more.dup;
         if (auto h = config in hosts)
@@ -218,6 +222,7 @@ struct Tools
             t.prefixMaps = h.prefixMaps.dup;
             t.dependencyOutput = h.dependencyOutput;
             t.probesOutput = h.probesOutput;
+            t.bodiesOutput = h.bodiesOutput;
             t.triple = h.triple;
             t.libraryPath = null;
         }
@@ -245,6 +250,7 @@ struct HostTools
     string[] prefixMaps; /// as `Tools.prefixMaps`, for this compiler's paths
     bool dependencyOutput; /// as `Tools.dependencyOutput`
     bool probesOutput;     /// as `Tools.probesOutput`
+    bool bodiesOutput;     /// as `Tools.bodiesOutput`
     string identity; /// its toolchain identity (BGT1), which its actions' keys cover (BGH7)
 }
 
@@ -908,6 +914,12 @@ string[] compileArgv(ref const Variant v, string root, const Tools build, TaskId
         argv ~= ["--makedeps=$MEASURE/deps",
             tools.probesOutput ? "--makedeps-probes=$MEASURE/probes" : "--makedeps-absent=$MEASURE/absent",
             "--makedeps-digests=$MEASURE/digests"];
+    // BGK10: the bodies of its imported modules it never read; not under
+    // another identifier table than the one the masking's lexer and parse
+    // check read with.
+    if (ldc && tools.dependencyOutput && tools.bodiesOutput
+            && !s.dflags.canFind!(f => f.startsWith("-identifiers") || f.startsWith("--identifiers")))
+        argv ~= "--makedeps-bodies=$MEASURE/bodies";
     if (tools.config.length)
         argv ~= "-conf=" ~ tools.config;
     // BGA5: the root maps to `.` in what the outputs record. DMD spells the
@@ -1516,6 +1528,32 @@ version (unittest)
     build.hosts["wasm32-unknown-wasip1"] = HostTools(compiler: "/w/ldc2", dependencyOutput: true, probesOutput: false);
     assert(build.of("wasm32-unknown-wasip1").probesOutput == false && build.of("wasm32-unknown-wasip1").dependencyOutput);
     assert(build.of("x86_64-unknown-linux-gnu").probesOutput, "the build platform keeps its own");
+}
+
+/// BGK10: a compile asks for the bodies it never read exactly when its compiler
+/// lists them, beside its dependency output.
+@("build_graph.actions.compileArgv.bodiesWhenTheCompilerListsThem")
+@safe unittest
+{
+    foreach (bodies; [false, true])
+    {
+        Tools tools;
+        tools.dependencyOutput = tools.probesOutput = true;
+        tools.bodiesOutput = bodies;
+        const g = graphWith([[":t1", "unittest"]], null, tools, null, ["linux", "posix"], "ldc");
+        size_t compiles;
+        foreach (ref a; g.actions)
+            if (a.kind == ActionKind.compile)
+                a.action.match!((ref const ProcessAction p) {
+                    ++compiles;
+                    assert(p.argv.canFind("--makedeps-bodies=$MEASURE/bodies") == bodies, text(p.argv));
+                }, (_) {});
+        assert(compiles);
+    }
+    Tools build;
+    build.dependencyOutput = build.bodiesOutput = true;
+    build.hosts["wasm32-unknown-wasip1"] = HostTools(compiler: "/w/ldc2", dependencyOutput: true);
+    assert(!build.of("wasm32-unknown-wasip1").bodiesOutput && build.of("x86_64-unknown-linux-gnu").bodiesOutput);
 }
 
 @("build_graph.actions.linkArgv.darwinNamesObjectsFromTheRun")

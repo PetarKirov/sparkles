@@ -92,6 +92,9 @@ struct KindTally
     /// behind a failure, cancelled, skipped, failed before starting), each
     /// counted once by its identity.
     size_t notRun;
+    /// Of those reused, the compiles reused although a module they import
+    /// changed, in bodies they never read (build-graph BGK10).
+    size_t cutOff;
 }
 
 /// A task and how long it took, by the name the status lines give it and
@@ -210,6 +213,7 @@ void reconcile(ref RunSummary s, const ref RunStats stats) @safe pure nothrow
         s.kinds[classOfKind(kind)].executed += n;
     foreach (kind, n; stats.reused)
         s.kinds[classOfKind(kind)].reused += n;
+    s.kinds[ActionClass.compile].cutOff = stats.cutOff.length;
 }
 
 // The class of a `RunStats` kind name (`compile`, …; `action` for others).
@@ -904,6 +908,12 @@ void writeActions(W)(ref W w, const ref RunSummary s)
             put(w, ')');
         }
         count(k.reused, " reused");
+        if (k.cutOff)
+        {
+            put(w, " (");
+            writeInteger(w, k.cutOff);
+            put(w, " through unread bodies)");
+        }
         if (k.unneeded)
             count(k.unneeded, " unneeded");
         if (k.notRun)
@@ -927,6 +937,10 @@ void writeActions(W)(ref W w, const ref RunSummary s)
     s.kinds[ActionClass.link] = KindTally(planned: 1, reused: 1, executed: 1);
     checkWriter!((ref b) => writeActions(b, s))("compile 188 ran (1 failed, 2 fell back), 100 reused, 1 unneeded, "
         ~ "1 not run · link 1 ran, 1 reused · test 85 ran, 0 reused, 85 unneeded");
+    s.kinds[ActionClass.compile] = KindTally(planned: 3, reused: 2, executed: 1, cutOff: 2);
+    s.kinds[ActionClass.test] = KindTally.init;
+    s.kinds[ActionClass.link] = KindTally.init;
+    checkWriter!((ref b) => writeActions(b, s))("compile 1 ran, 2 reused (2 through unread bodies)");
 }
 
 /// How long any task of each kind ran, and the time they ran for together.
