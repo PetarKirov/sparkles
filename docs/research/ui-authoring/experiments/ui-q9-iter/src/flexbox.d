@@ -456,7 +456,7 @@ private void run(in Flex p, ref FlexOut o, int innerW, int innerH, scope ref Lay
     }
     else
         o.height = innerH >= 0 ? innerH : crossTotal;
-    containerBaselines(p, list, lineStart, lines, o.height, firstBaseline, lastBaseline, ctx);
+    containerBaselines(p, list, lineStart, lines, o.height, firstBaseline, lastBaseline, ctx, ctx.wantsLastBaseline);
     o.baseline = firstBaseline;
     o.last = lastBaseline;
     if (kids is null)
@@ -492,7 +492,7 @@ and first in order). Positions are `run`'s, mirrored where `wrap-reverse` or `co
 the children.
 */
 private void containerBaselines(in Flex p, scope const(FItem)[] list, scope const(size_t)[] lineStart, size_t lines,
-    int H, ref int first, ref int last, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+    int H, ref int first, ref int last, scope ref LayoutCtx ctx, bool wantLast) @safe pure nothrow @nogc
 {
     if (lines == 0)
         return;
@@ -504,7 +504,7 @@ private void containerBaselines(in Flex p, scope const(FItem)[] list, scope cons
         => col ? mainAt(it) + (lst ? ctx.lastBaselineOf(it.e, it.cross) : ctx.baselineOf(it.e, it.cross))
             : top(it) + (lst ? ctx.lastBaselineOf(it.e, it.target) : ctx.baselineOf(it.e, it.target));
     bool sharer(ref const FItem it, GA g) => !col && it.align_ == g && !it.aCS && !it.aCE;
-    foreach (pass; 0 .. 2)
+    foreach (pass; 0 .. wantLast ? 2 : 1)
     {
         const lst = pass == 1;
         // the physically first (last) line
@@ -666,7 +666,7 @@ struct Block
     {
         const w = c.boundedW ? c.maxW : intrinsic(p, Intrinsic.maxContent, kids, ctx);
         int base, last = -1;
-        const h = flow(w, -1, ctx, null, base, p.collapseThrough, &last);
+        const h = flow(w, -1, ctx, null, base, p.collapseThrough, ctx.wantsLastBaseline ? &last : null);
         return Measured(w, h, base, last);
     }
 
@@ -702,6 +702,8 @@ private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] 
     int prevMB;
     bool first = true;
     baseline = -1;
+    Elem lastE;
+    int lastY, lastW;
     foreach (i; 0 .. n)
     {
         const e = ctx.kid(i);
@@ -757,8 +759,12 @@ private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] 
             y += mt;
         if (baseline < 0)
             baseline = y + ctx.baselineOf(e, w);
-        if (lastBaseline !is null) // Round 2: the last in-flow child's last baseline (css-align-3 §9.1)
-            *lastBaseline = y + ctx.lastBaselineOf(e, w);
+        if (lastBaseline !is null) // Round 2: the last in-flow child's last baseline (css-align-3 §9.1), asked once below
+        {
+            lastE = e;
+            lastY = y;
+            lastW = w;
+        }
         if (kids !is null)
         {
             kids[i].x = ctx.rtl ? innerW - x - w : x; // Round 2: rtl mirrors a block's children
@@ -770,6 +776,8 @@ private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] 
         prevMB = marB(mg);
         first = false;
     }
+    if (lastBaseline !is null && lastE.n != uint.max)
+        *lastBaseline = lastY + ctx.lastBaselineOf(lastE, lastW);
     return throughB && !first ? y - prevMB : y;
 }
 

@@ -53,8 +53,6 @@ struct Lines
 
     enum rawKids = true;
     enum blockContainer = true;
-    /// A clamped box's last baseline is its clamp line's, though it clips (css-overflow-4 §4.1)
-    static bool keepsLastBaseline(in Lines p) @safe pure nothrow @nogc => p.clamp > 0;
 
     static Measured measure(in Lines p, Constraints c, scope const(Child)[] kids, scope ref LayoutCtx ctx)
         @safe pure nothrow @nogc

@@ -46,6 +46,9 @@ struct Track
     TrackFn fnPct(int p) => TrackFn(TF.percent, Len.init, p * 100);
     /// Round 2: a percentage in hundredths (`6.5%`: 650)
     TrackFn fnPctX100(int p100) => TrackFn(TF.percent, Len.init, p100);
+    /// Round 2: `calc(P% ± L)`, the percentage in hundredths plus a length (css-values-4 §10.12); a
+    /// percentage of an indefinite size makes the whole sum `auto` (css-grid-2 §7.2.1)
+    TrackFn fnPctPlus(int p100, Len l) => TrackFn(TF.percent, l, p100);
     TrackFn fnFr(int x100 = 100) => TrackFn(TF.flex, Len.init, x100);
     TrackFn fnAuto() => TrackFn(TF.auto_);
     TrackFn fnMinContent() => TrackFn(TF.minContent);
@@ -477,8 +480,8 @@ private void initTrack(ref GTrack t, in Track tr, int avail, Elem at, scope ref 
             return maxL(0, cast(long) avail * lu * f.value / 100);
         if (f.kind == TF.fixed || f.kind == TF.fitContent)
             return maxL(0, ctx.resolve64Of(at, f.len)); // Round 1: a negative size is 0
-        if (f.kind == TF.percent) // (hundredths of a percent)
-            return maxL(0, cast(long) avail * lu * f.value / 10_000);
+        if (f.kind == TF.percent) // (hundredths of a percent; Round 2: plus `len` of a `calc(P% ± L)`)
+            return maxL(0, cast(long) avail * lu * f.value / 10_000 + (f.len.isSet ? ctx.resolve64Of(at, f.len) : 0));
         return 0;
     }
     t.minV = val(mn);
@@ -597,15 +600,14 @@ private const(int)[] hostAxis(scope return const(int)[] host, bool colsAxis) @sa
     if (host.length == 0)
         return null;
     const nc = host[0];
-    // Round 2: data that is not a host's track record (see NOTES, subgrid-baseline-009) is none
-    if (nc < 0 || 2 + 2L * nc >= host.length)
-        return null;
+    // Round 2: a host's record is well formed: `LayoutCtx.fromHost` copies it out of the publication store,
+    // which moved under a slice of it when a layout published to its own participants (subgrid-baseline-009)
+    assert(nc >= 0 && 2 + 2L * nc < host.length, "malformed host data");
     if (colsAxis)
         return nc ? host[0 .. 2 + 2 * nc] : null;
     const at = 2 + 2 * nc;
     const nr = host[at];
-    if (nr < 0 || at + 2 + 2L * nr > host.length)
-        return null;
+    assert(nr >= 0 && at + 2 + 2L * nr <= host.length, "malformed host data");
     return nr ? host[at .. at + 2 + 2 * nr] : null;
 }
 
@@ -1845,7 +1847,7 @@ Round 2: row-axis baseline shims (`justify-self: baseline`, css-align-3 §9) per
 first-baseline items starting in a column, the last-baseline ones ending in it. An orthogonal item's
 baseline is its own (in the inline room its rows give, as its contribution); one with none, and a
 horizontal item (no baseline in this axis), synthesises it at its left edge (line-under, as a vertical
-writing mode has it). A vertical-rl item's block flow runs against the columns (`place` put it in the
+writing mode has it); a parallel vertical item whose dominant baseline is central, halfway across. A vertical-rl item's block flow runs against the columns (`place` put it in the
 opposite group): its first baseline is measured from its right edge.
 */
 private void colShims(scope AxisItem[] items, ref GridOut o, long rowGap64, int availH, scope ref LayoutCtx ctx)
@@ -1897,7 +1899,9 @@ private void colShims(scope AxisItem[] items, ref GridOut o, long rowGap64, int 
         else // synthesised at the line-under edge: the left (a horizontal grid), the bottom (a vertical one)
         {
             const size = a.fixedV >= 0 ? a.fixedV : ctx.maxContentOf(a.e);
-            v = first != ctx.selfEnv().vertical ? 0 : size;
+            // (a vertical item whose dominant baseline is central: halfway, css-align-3 §9.1)
+            v = ctx.envOf(a.e).central && ctx.envOf(a.e).vertical ? (first ? size / 2 : size - size / 2)
+                : first != ctx.selfEnv().vertical ? 0 : size;
         }
         d[i] = cast(long) v * lu + (first ? a.padS + a.gapS + a.mar0 : a.padE + a.gapE + a.mar - a.mar0);
         if (first)
@@ -2041,8 +2045,8 @@ private void rows_(ref GridOut o, in Inst inst, in Grid p, scope const(int)[] hr
             + (first.align_ == GA.lastBaseline ? ctx.lastBaselineOf(first.e, w) : ctx.baselineOf(first.e, w));
     }
     // Round 2: the last baseline (css-grid-2 §11.8): the last row's baseline-aligned item, else its last item in
-    // grid order, by that item's own (last) baseline
-    if (rows)
+    // grid order, by that item's own (last) baseline; only when asked (it measures that item again)
+    if (rows && ctx.wantsLastBaseline)
     {
         int lastRow = -1;
         foreach (ref it; o.items)
@@ -2424,15 +2428,20 @@ private void collectRowsInto(scope Placed[] items, scope const(int)[] colSize, s
                 cs = so.colSize;
                 cp = so.colPos;
             }
-            // clip to the subgrid's content box
+            // clip our columns to the subgrid's content box (its edge tracks lose its margin, border and padding);
+            // Round 2: its own columns are its areas as they are, overflowing it or not (`auto-track-sizing-001#2`:
+            // an auto column as wide as its item's min-content, wider than the subgrid)
             int[] ccs = ctx.alloc!int(cs.length), ccp = ctx.alloc!int(cp.length);
-            foreach (k; 0 .. cs.length)
-            {
-                int s = cp[k] < 0 ? 0 : cp[k];
-                int e = cp[k] + cs[k] > innerW ? innerW : cp[k] + cs[k];
-                ccp[k] = s;
-                ccs[k] = e > s ? e - s : 0;
-            }
+            ccs[] = cs[];
+            ccp[] = cp[];
+            if (subC(*sub, sm))
+                foreach (k; 0 .. cs.length)
+                {
+                    int s = cp[k] < 0 ? 0 : cp[k];
+                    int e = cp[k] + cs[k] > innerW ? innerW : cp[k] + cs[k];
+                    ccp[k] = s;
+                    ccs[k] = e > s ? e - s : 0;
+                }
             const ownGap = gapR(*sub, sm).isSet ? max(0, ctx.resolveOf(it.e, gapR(*sub, sm))) : gap;
             const halfDiff = cast(long) (ownGap - gap) * lu / 2;
             void addInner(AxisItem a)
