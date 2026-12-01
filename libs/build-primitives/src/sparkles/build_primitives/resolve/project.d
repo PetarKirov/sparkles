@@ -415,6 +415,12 @@ private Package makePackage(R)(Project project, const ref R recipe, string name,
         configuration.platforms = c.platforms.dup;
         if (!toTemplate(c, name, configuration.settings, error))
             fail(text(recipeFile, ": configuration `", c.name, "`: ", error));
+        // As dub's `parsePackageRecipe` (dub issue 711): a configuration that
+        // names no target type takes the package's, or `library` when that is
+        // unnamed too.
+        if (configuration.settings.targetType == TargetType.autodetect)
+            configuration.settings.targetType = p.settings.targetType == TargetType.autodetect
+                ? TargetType.library : p.settings.targetType;
         p.configurations ~= configuration;
     }
     foreach (ref b; recipe.buildTypes)
