@@ -285,7 +285,7 @@ immutable size_t[string] oracleFloors;
 
 shared static this()
 {
-    oracleFloors = ["taffy-grid": 587, "review": 46, "wpt-check-layout": 2373, "wpt-subgrid": 97, "ladybird-subgrid": 14, "fuzz": 2];
+    oracleFloors = ["taffy-grid": 587, "review": 46, "wpt-check-layout": 2649, "wpt-subgrid": 272, "ladybird-subgrid": 28, "fuzz": 3];
 }
 
 /**

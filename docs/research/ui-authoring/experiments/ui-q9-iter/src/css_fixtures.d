@@ -21,7 +21,7 @@ ones (fractional px) edge by edge within one unit.
 */
 module css_fixtures;
 
-import std.algorithm : canFind, endsWith, startsWith, splitter, map, filter;
+import std.algorithm : canFind, endsWith, startsWith, splitter, map, filter, any;
 import std.array : array, split, replace;
 import std.conv : to, ConvException;
 import std.format : format;
@@ -126,6 +126,13 @@ enum int S = 64;
 /// A px length in layout units (1/`S` px), rounded to the nearest.
 /// Round 2: the current element's font size (layout units), for `em`; `rem` is 16 px.
 private int emUnits = 10 * S;
+/// Round 2: the inherited font's glyph advance, ×10 000 of its size: Ahem's square, or `monospace`'s 0.6021 em
+/// (DejaVu Sans Mono, the browsers' monospace here)
+private int fontAdvance = 10_000;
+/// Round 2: whether the element being lowered is a grid's child (only a grid item can be a subgrid)
+private bool parentIsGrid;
+/// Round 2: whether the element being lowered sits in block flow (its parent, or the viewport for the root, is a block)
+private bool parentIsBlock, rootInBlock;
 
 /// Round 2: whether the element being lowered is rtl (`left`/`right` alignment); any element tag in a grid or flex.
 private bool alignRtl;
@@ -262,6 +269,7 @@ private struct AxisTemplate
     AutoRepeat rep;
     bool subgrid, none = true;
     immutable(string)[][] names; // names[k]: the names of template line k (0-based)
+    immutable(string)[][] post;  // Round 2: a subgrid's names after its `repeat(auto-fill, …)`
     bool hasNames;
 }
 
@@ -288,15 +296,23 @@ private AxisTemplate parseTemplate(string v) @safe
         size_t line;
         foreach (tk; toks[1 .. $])
         {
-            if (tk.startsWith("["))
+            if (tk.startsWith("[") && t.rep.mode == RepeatMode.autoFill)
+                t.post ~= tk[1 .. $ - 1].split.idup;
+            else if (tk.startsWith("["))
                 nameAt(line++, tk);
             else if (tk.startsWith("repeat("))
             {
                 const a = args(tk);
-                // Round 2: `auto-fill` repeats them over every line the subgrid could span (names past its
-                // span are never looked up)
-                const times = a[0] == "auto-fill" ? 200 : a[0].to!int;
-                foreach (_; 0 .. times)
+                if (a[0] == "auto-fill") // Round 2: fitted to the span by the grid (`Grid.colRepeat`)
+                {
+                    immutable(string)[][] unit;
+                    foreach (inner; tokens(a[1]))
+                        unit ~= inner[1 .. $ - 1].split.idup;
+                    t.rep = AutoRepeat(RepeatMode.autoFill, cast(uint) line, null, cast(const(string[])[]) unit);
+                    t.hasNames = true;
+                    continue;
+                }
+                foreach (_; 0 .. a[0].to!int)
                     foreach (inner; tokens(a[1]))
                         nameAt(line++, inner);
             }
@@ -477,17 +493,20 @@ struct AhemText
     int glyph = 10;
     Len size;          // Round 2: a fluid font size (resolved against the basis), when set
     int lh100 = 100;   // Round 2: line-height ×100
+    int adv = 10_000;  // Round 2: a glyph's advance, ×10 000 of its size (Ahem: square)
 
     private static int g(in AhemText p, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
         => p.size.isSet ? roundLu(ctx.resolve64(p.size)) : p.glyph;
+    private static int advOf(in AhemText p, int gl) @safe pure nothrow @nogc => cast(int) ((cast(long) gl * p.adv + 5_000) / 10_000);
 
     private static int lines(in AhemText p, int w, int gl) @safe pure nothrow @nogc
     {
+        const aw = advOf(p, gl);
         int n = 1, at = -1;
         foreach (i, c; p.words)
         {
-            const ww = c * gl;
-            const sp = p.spaceBefore[i] ? gl : 0;
+            const ww = c * aw;
+            const sp = p.spaceBefore[i] ? aw : 0;
             if (at < 0)
                 at = ww;
             else if (at + sp + ww <= w)
@@ -519,7 +538,7 @@ struct AhemText
     {
         int s;
         foreach (i, c; p.words)
-            s += c * gl + (i && p.spaceBefore[i] ? gl : 0);
+            s += c * advOf(p, gl) + (i && p.spaceBefore[i] ? advOf(p, gl) : 0);
         return s;
     }
 
@@ -531,8 +550,8 @@ struct AhemText
             return maxContent(p, gl);
         int m;
         foreach (c; p.words)
-            if (c * gl > m)
-                m = c * gl;
+            if (c * advOf(p, gl) > m)
+                m = c * advOf(p, gl);
         return m;
     }
 
@@ -553,6 +572,7 @@ final class FxD
     bool isGrid;
     Grid grid;
     bool isFlex, isBlock; // Round 2: a flex or block container with element children
+    bool blockThrough;    // Round 2: its children's edge margins collapse through it (`Block.collapseThrough`)
     Flex flex;
     bool none; // Round 2: `display: none`
     bool hasKids() const @safe pure nothrow @nogc => isGrid || isFlex || isBlock || (none && kids.length);
@@ -744,8 +764,22 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
     bool vertIn = false, bool vrlIn = false, Len fontL = Len.init, int lh100 = 100) @safe
 {
     auto d = new FxD;
+    // Round 2: layout or paint containment and size containers establish an independent formatting context
+    // (read before `normalize` drops `contain`): no subgrid
+    const cont = e.style.get("contain", "none"), ctype = e.style.get("container-type", "normal").strip;
+    const independent = ["layout", "paint", "strict", "content"].any!(w => cont.split.canFind(w))
+        || ctype == "size" || ctype == "inline-size";
     normalize(e, root, rtlIn, vertIn, vrlIn); // Round 2: the WPT corpora's cascaded styles
     emUnits = fontPx;
+    const inGrid = parentIsGrid && !root;
+    parentIsGrid = false;
+    const inBlock = root ? rootInBlock : parentIsBlock;
+    parentIsBlock = false;
+    const advIn = fontAdvance;
+    scope (exit)
+        fontAdvance = advIn;
+    if (auto v = "font-family" in e.style)
+        fontAdvance = (*v).strip.toLower == "monospace" ? 6021 : 10_000;
     foreach (k, v; e.style)
         if (!supportedProps.canFind(k))
             throw new Unsupported("property " ~ k);
@@ -1000,7 +1034,17 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
             tc = parseTemplate(*v);
         if (auto v = "grid-template-rows" in e.style)
             tr = parseTemplate(*v);
+        // Round 2: `subgrid` on a box that is not a grid item (or is out of flow) behaves as `none`
+        if (!inGrid || d.lay.absolute || independent)
+        {
+            if (tc.subgrid)
+                tc = AxisTemplate.init;
+            if (tr.subgrid)
+                tr = AxisTemplate.init;
+        }
         g.colNames = cast(const(string[])[]) tc.names; // Round 2
+        g.colNamesPost = cast(const(string[])[]) tc.post;
+        g.rowNamesPost = cast(const(string[])[]) tr.post;
         g.rowNames = cast(const(string[])[]) tr.names;
         g.cols = tc.tracks;
         g.rows = tr.tracks;
@@ -1098,6 +1142,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         {
             if (k.tag != "div" && !anyTag)
                 throw new Unsupported("element " ~ k.tag);
+            parentIsGrid = true;
             d.kids ~= lower(k, false, fontPx, false, false, rtlHere, d.vertical, d.vrl, fontL, lh100);
         }
         if (e.text.strip.length)
@@ -1112,6 +1157,9 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
             throw new Unsupported("text beside elements in a flex/block container");
         d.isFlex = display == "flex";
         d.isBlock = display == "block";
+        // Round 2: a block in block flow that is no formatting-context root lets its children's margins
+        // collapse through its own top and bottom
+        d.blockThrough = d.isBlock && inBlock && !d.lay.absolute && d.scroll == Scroll.init && !independent;
         if (d.isFlex)
         {
             Flex f;
@@ -1148,6 +1196,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         {
             if (k.tag != "div" && !d.isFlex && ("display" !in k.style))
                 throw new Unsupported("element " ~ k.tag);
+            parentIsBlock = d.isBlock;
             d.kids ~= lower(k, false, fontPx, d.isFlex, false, rtlHere, d.vertical, d.vrl, fontL, lh100);
         }
         return d;
@@ -1183,7 +1232,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
     if (words.data.length)
     {
         d.hasText = true;
-        d.text = AhemText(words.data.idup, spaces.idup, fontPx, fontL, lh100);
+        d.text = AhemText(words.data.idup, spaces.idup, fontPx, fontL, lh100, fontAdvance);
     }
     return d;
 }
@@ -1204,7 +1253,7 @@ private Node buildFx(ref Ui ui, const(FxD) d) @safe pure nothrow @nogc
         return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, custom: ui.layout(d.flex), children:
             d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
     if (d.isBlock)
-        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, custom: ui.layout(Block()), children:
+        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, custom: ui.layout(Block(d.blockThrough)), children:
             d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
     if (d.hasText)
         return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, children:
@@ -1419,6 +1468,7 @@ FxResult runOracleFixture(const JSONValue fx, Ui* ui, bool cache, out int[4][] g
         // Round 2: the viewport is a flex row (Taffy's) or a block (the WPT corpora's, positioned)
         uaBase = ("base" in fx.object) !is null && fx["base"].str == "ua";
         const vpBlock = ("viewport" in fx.object) !is null && fromTree(fx["viewport"]).style.get("display", "flex") == "block";
+        rootInBlock = vpBlock;
         d = lower(fromTree(fx["fixture"]), true, 10 * S, ("viewport" in fx.object) !is null && !vpBlock);
         if ("viewport" in fx.object)
         {
@@ -1441,6 +1491,13 @@ FxResult runOracleFixture(const JSONValue fx, Ui* ui, bool cache, out int[4][] g
                 if (k != "width" && k != "height")
                     throw new Unsupported("viewport property " ~ k);
             vp.kids = [d];
+            // Round 2: an absolutely positioned root with both vertical insets fills the viewport's height
+            auto rs = fromTree(fx["fixture"]).style;
+            bool set(string k) => rs.get(k, "auto").strip != "auto";
+            if (rs.get("position", "") == "absolute" && !set("height") && set("top") && set("bottom")
+                && vp.lay.h.mode == SizeMode.fixed)
+                d.lay.h = Sizing.fixed(vp.lay.h.value - px(rs["top"]) - px(rs["bottom"])
+                    - px(rs.get("margin-top", "0px")) - px(rs.get("margin-bottom", "0px")));
         }
     }
     catch (Unsupported u)
@@ -1644,15 +1701,20 @@ private void normalize(FxElem e, bool root, bool rtlIn, bool vertIn, bool vrlIn)
     if (auto v = "font-family" in st)
     {
         const f = (*v).strip.toLower;
-        if (f != "ahem" && e.text.strip.length)
+        if (f != "ahem" && f != "monospace" && e.text.strip.length)
             throw new Unsupported("font-family " ~ f ~ " (not Ahem) with text");
-        st.remove("font-family");
+        if (f != "monospace") // Round 2: kept: its glyphs are narrower (`fontAdvance`)
+            st.remove("font-family");
     }
     if (auto v = "display" in st)
     {
         const dv = (*v).strip;
         // an inline-level root shrinks to fit (it sits on a line of the viewport's block)
         if (root && dv.startsWith("inline") && "width" !in st)
+            st["width"] = "fit-content";
+        // Round 2: so does an absolutely positioned root without both horizontal insets (shrink-to-fit)
+        if (root && st.get("position", "") == "absolute" && st.get("width", "auto") == "auto"
+            && !(st.get("left", "auto") != "auto" && st.get("right", "auto") != "auto"))
             st["width"] = "fit-content";
         if (dv == "inline-grid")
             st["display"] = "grid";

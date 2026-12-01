@@ -585,6 +585,9 @@ private void resolveFlexible(scope FItem[] line, int avail, int gap) @safe pure 
 /// children, adjacent sibling margins collapsing).
 struct Block
 {
+    /// Round 2: not a formatting-context root: its first child's top margin (with no top padding or border
+    /// between) and its last child's bottom one (with an auto height) collapse through it, out of its box
+    bool collapseThrough;
     enum rawKids = true;
 
     static Measured measure(in Block p, Constraints c, scope const(Child)[] kids, scope ref LayoutCtx ctx)
@@ -592,7 +595,7 @@ struct Block
     {
         const w = c.boundedW ? c.maxW : intrinsic(p, Intrinsic.maxContent, kids, ctx);
         int base;
-        const h = flow(w, -1, ctx, null, base);
+        const h = flow(w, -1, ctx, null, base, p.collapseThrough);
         return Measured(w, h, base);
     }
 
@@ -614,12 +617,15 @@ struct Block
     static void arrange(in Block p, Size inner, scope Child[] kids, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
     {
         int base;
-        cast(void) flow(inner.w, ctx.heightDefinite ? inner.h : -1, ctx, kids, base);
+        cast(void) flow(inner.w, ctx.heightDefinite ? inner.h : -1, ctx, kids, base, p.collapseThrough);
     }
 }
 
-private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] kids, out int baseline) @safe pure nothrow @nogc
+private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] kids, out int baseline,
+    bool through = false) @safe pure nothrow @nogc
 {
+    const ins = ctx.insetOf(ctx.selfElem);
+    const throughT = through && ins.t == 0, throughB = through && ins.b == 0 && ctx.heightOf(ctx.selfElem).mode == SizeMode.fit;
     const n = ctx.countOf(ctx.selfElem);
     int y;
     int prevMB;
@@ -646,6 +652,14 @@ private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] 
             w = ctx.maxContentOf(e);
         else if (css.wKey == SizeKey.fitContent)
             w = min(ctx.maxContentOf(e), max(ctx.minContentOf(e), room));
+        else if (ctx.orthogonalOf(e)) // Round 2: an orthogonal child's width is its block size, laid out in
+        {                            // the inline room its height (or ours) gives
+            const hs0 = ctx.heightOf(e);
+            const inl = hs0.mode == SizeMode.fixed ? ctx.clampOf(e, true, hs0.value, innerH)
+                : hs0.mode == SizeMode.percent && innerH >= 0 ? cast(int) (cast(long) innerH * hs0.value / 100)
+                : innerH >= 0 ? innerH - marT(mg) - marB(mg) : int.max;
+            w = ctx.blockSizeOf(e, inl);
+        }
         else
             w = room;
         w = ctx.clampOf(e, false, w, innerW);
@@ -668,7 +682,7 @@ private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] 
             const collapsed = collapse(prevMB, mt);
             y += collapsed - prevMB;
         }
-        else
+        else if (!throughT)
             y += mt;
         if (baseline < 0)
             baseline = y + ctx.baselineOf(e, w);
@@ -683,7 +697,7 @@ private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] 
         prevMB = marB(mg);
         first = false;
     }
-    return y;
+    return throughB && !first ? y - prevMB : y;
 }
 
 /// Two adjoining margins collapse (CSS 2 §8.3.1): the largest positive plus the most negative.
