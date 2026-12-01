@@ -1686,11 +1686,34 @@ string irohCollection(string tool, string dir) @system
     return r.output.strip;
 }
 
+/// The regular files beneath `dir` as a tree literal, `path = contents` a
+/// line each in path order: what a scratch directory holds of a tree made
+/// of plain files (contents without a newline or a backslash).
+string regularFilesLiteral(string dir) @system
+{
+    import std.algorithm.sorting : sort;
+    import std.file : dirEntries, readText, SpanMode;
+    import std.path : relativePath;
+
+    string[] lines;
+    foreach (e; dirEntries(dir, SpanMode.depth, false))
+        if (e.isFile)
+            lines ~= text(relativePath(e.name, dir), " = ", readText(e.name), "\n");
+    string literal;
+    foreach (line; lines.sort)
+        literal ~= line;
+    return literal;
+}
+
 /**
 CAI1, CAI2: the collection's name equals the one iroh-blobs' own
 `Collection` gives `sendme`'s import of the members, laid out under a
 directory named as the label. `$SPARKLES_IROH_COLLECTION` names the oracle;
 without it the test is skipped.
+
+On a file system that folds case (APFS's default, `scratchFoldsCase`), the
+case collision's `A` and `a` are one file and `B` and `b` one directory, so
+that tree is compared as the disk holds it: two files, not four.
 */
 @("content_addressing.collection.irohBlobs")
 @system unittest
@@ -1707,22 +1730,36 @@ without it the test is skipped.
     assert(tool.exists, tool);
 
     enum label = "fileset";
+    const folds = scratchFoldsCase();
     size_t withLinks;
+    bool collided;
     foreach (t; oracleTrees())
     {
-        const id = idOf!IrohCollectionScheme(t.literal);
-        const ours = collectionOf(id, label);
-        assert(ours.hasValue, ours.error);
-        withLinks += ours.value.links != 0;
+        const collision = t.label == "case collision";
+        collided |= collision;
+        // The tree the disk holds: the literal's, but for the case collision
+        // where the file system folds case.
+        string held = t.literal;
         const theirs = onDisk(t.literal, "collection", (dir) {
             const top = buildPath(dir, label);
             mkdirRecurse(top);
             materialize(membersOf(t.literal), top);
+            if (collision && folds)
+                held = regularFilesLiteral(top);
             return irohCollection(tool, top);
         });
+        if (collision)
+            // Folded, the names keep the case they were made with and the
+            // contents written last.
+            assert(held == (folds ? "A = lower\nB/x = 2\n" : t.literal), text(folds, "\n", held));
+        const id = idOf!IrohCollectionScheme(held);
+        const ours = collectionOf(id, label);
+        assert(ours.hasValue, ours.error);
+        withLinks += ours.value.links != 0;
         assert(toHex(ours.value.root)[] == theirs, text(t.label, ": ", toHex(ours.value.root)[], " != ",
-            theirs, "\n", t.literal));
+            theirs, "\n", held));
     }
+    assert(collided, "the oracle trees hold the case collision");
     assert(withLinks > 0, "some trees hold links, which the collection leaves out");
     const kinds = collectionOf(idOf!IrohCollectionScheme(oracleTrees(0)[1].literal), label);
     assert(kinds.value.links == 2, text(kinds.value.links));
