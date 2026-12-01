@@ -1207,7 +1207,11 @@ RunExpected!void runCheckCredits()
     string readOrNull(string rel) @safe
     {
         const path = buildPath(repoRoot, rel);
-        return path.exists ? readText(path) : null;
+        if (!path.exists)
+            return null;
+        // An empty file is read, not missing: `readText` gives it as null.
+        const text_ = readText(path);
+        return text_ is null ? "" : text_;
     }
 
     string[string] parts;
