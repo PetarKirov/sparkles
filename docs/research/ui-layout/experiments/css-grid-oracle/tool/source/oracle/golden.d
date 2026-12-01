@@ -109,7 +109,7 @@ CorpusEntry[] readCorpus(string path)
 }
 
 /// Writes a corpus file.
-void writeCorpus(string path, string corpus, CorpusEntry[] entries)
+void writeCorpus(string path, string corpus, CorpusEntry[] entries, string[string] excluded = null)
 {
     import oracle.fixture : toJson;
 
@@ -117,6 +117,13 @@ void writeCorpus(string path, string corpus, CorpusEntry[] entries)
     JSONValue h = JSONValue.emptyObject;
     h["schema"] = "sparkles.css-grid-corpus/1";
     h["corpus"] = corpus;
+    if (excluded.length)
+    {
+        JSONValue x = JSONValue.emptyObject;
+        foreach (k, v; excluded)
+            x[k] = v;
+        h["excluded"] = x;
+    }
     b.put(canonical(h));
     b.put('\n');
     foreach (e; entries)
@@ -174,6 +181,9 @@ Run readRun(string path)
                 m.columns = c.type == JSONType.string ? c.str : null;
             if (auto c = "rows" in f.object)
                 m.rows = c.type == JSONType.string ? c.str : null;
+            if (auto fs = "first" in f.object)
+                foreach (n; fs.array)
+                    m.first ~= Box(num(n[0]), num(n[1]), num(n[2]), num(n[3]));
         }
         r.fixtures[name] = m;
     }
@@ -299,9 +309,22 @@ void writeRun(string path, in Run r, string corpus, JSONValue extra = JSONValue.
                 f["origin"] = JSONValue([m.ox, m.oy]);
             f["columns"] = m.columns;
             f["rows"] = m.rows;
+            if (m.first.length)
+                f["first"] = JSONValue(m.first.map!(b => JSONValue([b.x, b.y, b.w, b.h])).array);
         }
         fs[name] = f;
     }
     j["fixtures"] = fs;
     write(path, canonical(j) ~ "\n");
+}
+
+/// The `excluded` map (`{name: reason}`) of a corpus file's or golden's header, or an empty object.
+JSONValue corpusExcluded(string path)
+{
+    JSONValue header;
+    readGoldens(path, header);
+    if (header.type == JSONType.object)
+        if (auto x = "excluded" in header.object)
+            return *x;
+    return JSONValue.emptyObject;
 }
