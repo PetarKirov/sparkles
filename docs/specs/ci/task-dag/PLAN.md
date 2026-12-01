@@ -228,8 +228,13 @@ compile archive link`.
   `ci cache verify --rerun` passes, and a second worktree builds all 405
   tasks under `--require-cached compile archive link`, compiling nothing.
 
-Open: a CI run with the determinism check, which this branch's pull request
-gives.
+- **The determinism check in CI:** #792's last CI run
+  ([46488271591](https://github.com/PetarKirov/sparkles/actions/runs/46488271591)) ran `ci cache verify --rerun` after each of its six `ci test` jobs
+  (x86_64-linux with LDC in two shards and with DMD, aarch64-linux in two
+  shards, aarch64-darwin); each re-executed 8 actions and found none that
+  differed.
+- **The runner core:** the test runner's P1 slices 1–6, which M7b waits on,
+  are implemented ([its plan](../../test-runner/PLAN.md#p1--the-out-of-process-runner)).
 
 ## M8: Coverage, sanitizers, slow tests and special modes
 
@@ -536,7 +541,7 @@ passes `--since`.
 | M3        | Prerequisite gate                 | done        |
 | M3a       | Placements before the build graph | done        |
 | M7a       | Canonical command line            | done        |
-| M7b       | `ci test` on the build graph      | in progress |
+| M7b       | `ci test` on the build graph      | done        |
 | M8        | Coverage and special modes        | done        |
 | M9        | Examples                          | done        |
 | M10       | Docs commands                     | in progress |

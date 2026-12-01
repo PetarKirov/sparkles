@@ -616,6 +616,11 @@ Gate:
 - A warm `ci test --build-only` of every package on pc2-local within 200 ms,
   its phases recorded here at each stage.
 
+The gate is met at `a1488d9f1`, where #792 landed: on pc2-local, oracle
+`bgp2`'s 9 steps pass, and a fully warm `ci test --build-only` of every
+package, `.#ci` over one cache, takes 148 ms, median of 7 (139–174 ms); #792
+measured 161 ms, alternating with the `main` it was based on.
+
 ## E7: dub retired
 
 Every build, test and run the repository asks for goes through `ci` and the
@@ -648,9 +653,8 @@ replacement:
    unchanged.
 
 Order: the package commands first, then single-file packages, then the
-forwarding `dub`, which waits for E6's warm path: every forwarded invocation
-pays `ci`'s warm cost, so it must be within E6's bound before habits move onto
-it.
+forwarding `dub`, after E6's warm path: every forwarded invocation pays `ci`'s
+warm cost, which E6 bounds.
 
 Gate:
 
@@ -712,7 +716,7 @@ unittest-portable`, `versions -b bench` and `terminal -c unittest-raylib`
   `prepare-event-horizon-comparisons.d` through `ci run`. Oracle 5 step 5
   runs: an example built twice from empty stores gives every compile the
   same result key.
-- **The forwarding `dub`: delivered; E6's bound still open.** The
+- **The forwarding `dub`: delivered.** The
   `mkSparklesShell` shells' `dub` (default, full, ci, ui-research; the
   Android and Win32 cross shells keep the pinned dub) is `apps/dub-forward`
   (ci CIC30): `dub build|test|run` of a package of a sparkles checkout,
@@ -733,8 +737,9 @@ unittest-portable`, `versions -b bench` and `terminal -c unittest-raylib`
   and the shebang example start no pinned dub, and a second run of each
   starts no compile or link (their summaries: compile 0 ran, link 0 ran). A warm `dub test :versions`
   takes 0.24 to 0.27 s, a warm `ci test :versions --no-coverage` 0.23 to
-  0.26 s, five runs each: the forwarding costs one exec. Forwarding waits on E6's bound: the warm run
-  it pays is above the 200 ms E6 sets.
+  0.26 s, five runs each: the forwarding costs one exec. With E6's warm path the forwarded run is
+  within its bound: on pc2-local a warm `dub test :versions` takes 144 ms,
+  median of 7 (#792).
   A Markdown fence with a `/+ dub.json:` recipe is an example as an SDL one
   is (none is tracked yet). The workflow steps in the `ci` shell run `ci`:
   the terminal's raylib arm (oracle 2) and base.sync's portable parker,
@@ -770,5 +775,5 @@ unittest-portable`, `versions -b bench` and `terminal -c unittest-raylib`
 | E3        | done        |
 | E4        | not started |
 | E5        | done        |
-| E6        | in progress |
+| E6        | done        |
 | E7        | in progress |
