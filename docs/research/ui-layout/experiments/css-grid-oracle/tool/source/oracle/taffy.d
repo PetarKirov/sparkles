@@ -11,12 +11,12 @@ import std.file : dirEntries, readText, SpanMode;
 import std.json : JSONType, JSONValue, parseJSON;
 import std.path : baseName, buildPath, stripExtension;
 
-import oracle.fixture : Element, Flat, flatten, parseTestRoot;
+import oracle.fixture : Decl, Element, Flat, flatten, parseTestRoot;
 import oracle.golden : CorpusEntry;
 import oracle.vote : Box, Measured, Run;
 
 /// The active grid fixtures of a Taffy checkout (an `x` prefix disables one).
-CorpusEntry[] taffyCorpus(string taffy, string dir = "grid")
+CorpusEntry[] taffyCorpus(string taffy, out string[string] excluded, string dir = "grid")
 {
     CorpusEntry[] c;
     auto files = dirEntries(buildPath(taffy, "test_fixtures", dir), "*.html", SpanMode.shallow)
@@ -27,6 +27,11 @@ CorpusEntry[] taffyCorpus(string taffy, string dir = "grid")
         const name = f.baseName.stripExtension;
         if (name.startsWith("x"))
             continue;
+        if (auto why = name in taffyExclusions)
+        {
+            excluded[name] = *why;
+            continue;
+        }
         auto t = parseTestRoot(readText(f));
         c ~= CorpusEntry(name, "taffy:test_fixtures/" ~ dir ~ "/" ~ f.baseName, t.root, t.viewport);
     }
@@ -129,4 +134,19 @@ private string stringOr(JSONValue n, string k)
 {
     auto v = k in n.object;
     return v && v.type == JSONType.string ? v.str : null;
+}
+
+/// Taffy fixtures the corpus leaves out, and why.
+immutable string[string] taffyExclusions;
+
+shared static this()
+{
+    enum overlarge = "builds an 84 KB `repeat(auto-fill, 1px x 21000)` track list in a <script> to probe the "
+        ~ "UA's track limit, which css-grid-2 #overlarge-grids leaves UA-defined; written as an inline style, Firefox 158 "
+        ~ "does not finish laying it out in 280 s and Chromium 156 drops the declaration (89990 px instead of "
+        ~ "the scripted 8999 px), so the fixture has no engine-independent inline form";
+    taffyExclusions = [
+        "grid_overlarge_auto_repeat_track_list_over_u16": overlarge,
+        "grid_overlarge_auto_repeat_fixed_plus_large_track_list": overlarge,
+    ];
 }

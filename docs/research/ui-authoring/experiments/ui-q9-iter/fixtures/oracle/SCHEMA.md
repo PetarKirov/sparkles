@@ -23,34 +23,36 @@ regeneration diffs only where something changed.
 
 ## The header
 
-| field     | meaning                                                                                   |
-| --------- | ----------------------------------------------------------------------------------------- |
-| `schema`  | `"sparkles.css-grid-oracle/1"`; refuse anything else                                      |
-| `corpus`  | the corpus name, the directory's name                                                     |
-| `engines` | `{engine: {"version", "ua"}}` for each engine that voted: `chromium`, `firefox`, `webkit` |
-| `counts`  | `{"agreed", "majority", "disputed", "exact", "total"}` over the corpus                    |
-| `dissent` | `{engine: n}`: how often each engine was the odd one out                                  |
-| `note`    | a human-readable summary of the geometry below                                            |
+| field      | meaning                                                                                   |
+| ---------- | ----------------------------------------------------------------------------------------- |
+| `schema`   | `"sparkles.css-grid-oracle/1"`; refuse anything else                                      |
+| `corpus`   | the corpus name, the directory's name                                                     |
+| `engines`  | `{engine: {"version", "ua"}}` for each engine that voted: `chromium`, `firefox`, `webkit` |
+| `counts`   | `{"agreed", "majority", "disputed", "exact", "total"}` over the corpus                    |
+| `dissent`  | `{engine: n}`: how often each engine was the odd one out                                  |
+| `unstable` | `{engine: n}`: how many of each engine's votes are `unstable` (below)                     |
+| `excluded` | `{name: reason}`: fixtures of the source corpus left out, and why                         |
+| `note`     | a human-readable summary of the geometry below                                            |
 
 ## A fixture record
 
-| field          | always | meaning                                                                                                     |
-| -------------- | ------ | ----------------------------------------------------------------------------------------------------------- |
-| `name`         | yes    | unique within the corpus                                                                                    |
-| `corpus`       | yes    | as in the header                                                                                            |
-| `source`       | no     | where it came from: `taffy:test_fixtures/grid/<file>`, `wpt:css/css-grid/<path>`, `fuzz:<seed>`, …          |
-| `fixture`      | yes    | the input tree (below): what to build                                                                       |
-| `viewport`     | no     | the available space around the root (below)                                                                 |
-| `html`         | yes    | `fixture` (inside `viewport`) rendered as HTML, the exact markup every engine laid out                      |
-| `features`     | yes    | sorted feature tags (below), to skip and count what an engine does not support yet                          |
-| `status`       | yes    | `agreed`, `majority` or `disputed` (below)                                                                  |
-| `agree`        | no     | the engines in the winning class (all three, or two)                                                        |
-| `dissent`      | no     | `majority` only: the engines outside it (one engine)                                                        |
-| `dissentDelta` | no     | `{engine: px}`: the dissenter's worst edge difference from the golden (`null` if it failed)                 |
-| `exact`        | yes    | every agreeing engine's unrounded boxes are integers, and identical                                         |
-| `expected`     | no     | the golden; absent when `disputed` without an approved override                                             |
-| `votes`        | yes    | `{engine: {"nodes", "origin"?, "columns", "rows"}}` or `{engine: {"error"}}`: each engine's raw measurement |
-| `override`     | no     | `{"review", "why", "spec"?}` when `spec-overrides.jsonl` has an entry; `review` is `proposed` or `approved` |
+| field          | always | meaning                                                                                                                            |
+| -------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `name`         | yes    | unique within the corpus                                                                                                           |
+| `corpus`       | yes    | as in the header                                                                                                                   |
+| `source`       | no     | where it came from: `taffy:test_fixtures/grid/<file>`, `wpt:css/css-grid/<path>`, `fuzz:<seed>`, …                                 |
+| `fixture`      | yes    | the input tree (below): what to build                                                                                              |
+| `viewport`     | no     | the available space around the root (below)                                                                                        |
+| `html`         | yes    | `fixture` (inside `viewport`) rendered as HTML, the exact markup every engine laid out                                             |
+| `features`     | yes    | sorted feature tags (below), to skip and count what an engine does not support yet                                                 |
+| `status`       | yes    | `agreed`, `majority` or `disputed` (below)                                                                                         |
+| `agree`        | no     | the engines in the winning class (all three, or two)                                                                               |
+| `dissent`      | no     | `majority` only: the engines outside it (one engine)                                                                               |
+| `dissentDelta` | no     | `{engine: px}`: the dissenter's worst edge difference from the golden (`null` if it failed)                                        |
+| `exact`        | yes    | every agreeing engine's unrounded boxes are integers, and identical                                                                |
+| `expected`     | no     | the golden; absent when `disputed` without an approved override                                                                    |
+| `votes`        | yes    | `{engine: {"nodes", "origin"?, "columns", "rows", "unstable"?, "first"?}}` or `{engine: {"error"}}`: each engine's raw measurement |
+| `override`     | no     | `{"review", "why", "spec"?}` when `spec-overrides.jsonl` has an entry; `review` is `proposed` or `approved`                        |
 
 `expected` holds:
 
@@ -61,6 +63,14 @@ regeneration diffs only where something changed.
 | `columns`     | the root's resolved `grid-template-columns`, from the first agreeing engine in the order chromium, webkit, firefox                                             |
 | `rows`        | likewise for `grid-template-rows`                                                                                                                              |
 | `tracksAgree` | whether every agreeing engine resolved the same track lists (Firefox serialises some clamped lines differently)                                                |
+
+**Unstable votes.** The harness measures every fixture twice: as loaded, and
+again after laying the root out from scratch. The second measurement is the
+vote. When the two differ, the vote has `unstable: true` and the first
+measurement as `first`: the engine's layout depended on what came before,
+so treat its vote with suspicion (WebKitGTK 2.54 on two Taffy fixtures).
+`columns` and `rows` are `null` when the fixture opts out of them
+(`data-test-resolved-track-lists="false"`).
 
 **Node order.** Nodes are the root and then every descendant element of the
 fixture tree, in pre-order (text runs are not nodes). The root is always at

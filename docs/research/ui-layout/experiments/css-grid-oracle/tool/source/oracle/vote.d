@@ -32,6 +32,7 @@ struct Measured
     Box[] nodes; /// pre-order; the root at (0, 0)
     double ox = 0, oy = 0; /// the root's offset in the page
     string columns, rows; /// the root's resolved `grid-template-*`
+    Box[] first; /// non-empty: the boxes before a second round of layout queries changed them (unstable)
 }
 
 /// One engine's run over a corpus.
@@ -132,6 +133,11 @@ JSONValue voteFixture(string name, string corpus, string source, ref const Eleme
                 v["origin"] = JSONValue([m.ox, m.oy]);
             v["columns"] = m.columns;
             v["rows"] = m.rows;
+            if (m.first.length)
+            {
+                v["unstable"] = true;
+                v["first"] = JSONValue(m.first.map!(b => JSONValue([b.x, b.y, b.w, b.h])).array);
+            }
             rounded[run.engine] = roundedEdges(*m, parents);
         }
         votes[run.engine] = v;
