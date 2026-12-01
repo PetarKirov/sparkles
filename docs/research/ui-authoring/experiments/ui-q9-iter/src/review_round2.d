@@ -153,10 +153,9 @@ private Fz rndTree(ref Rng r, int depth, int parentKind) @safe
     if (f.kind == 0)
     {
         f.lay.dir = cast(Dir) r.below(3);
-        // the core's own flow boxes do not transpose: they stay horizontal (an orthogonal flow when
-        // inside a vertical layout), only custom layouts and text leaves take a vertical writing mode
+        // Round 2: the core's own flow boxes switch axes in a vertical writing mode (a quarter of them)
         f.setDir = true;
-        f.vertical = false;
+        f.vertical = r.below(4) == 0;
     }
     if (f.kind == 2)
     {
@@ -177,14 +176,12 @@ private Fz rndTree(ref Rng r, int depth, int parentKind) @safe
         if (r.below(5) == 0)
             f.g.colGapPct = r.below(1000);
     }
-    if (f.kind >= 2) // vertical containers: covered by the browser fixtures, not fuzzed yet (see NOTES)
-        f.vertical = false;
     if (f.kind == 3)
         f.f = Flex(column: r.below(3) == 0, wrap: r.below(3) == 0, reverse: false, alignItems: cast(GA) r.below(6),
             justifyContent: cast(Content) r.below(8), alignContent: cast(Content) r.below(8), rowGap: r.below(4),
             colGap: r.below(4));
     foreach (_; 0 .. n)
-        f.kids ~= rndTree(r, f.setDir && f.vertical ? 0 : depth - 1, f.kind); // a vertical layout holds leaves (see NOTES: core flows do not transpose)
+        f.kids ~= rndTree(r, depth - 1, f.kind);
     return f;
 }
 
@@ -309,6 +306,302 @@ unittest
     enum html = `<div id="test-root" style="display: grid; width: 200px; grid-template-columns: 100px 100px; `
         ~ `align-items: last baseline;"><div style="width: 10px;">H H</div><div>H</div></div>`;
     double[4][] want = [[0, 0, 200, 20], [0, 0, 10, 20], [100, 10, 100, 10]];
+    auto ui = new Ui;
+    const r = runFixture(html, (const(FxD) d) => want, true, ui);
+    assert(r.status == FxResult.Status.pass, r.why);
+}
+
+/// Round 2: the core's own flow boxes switch axes in a vertical writing mode: a column (the block flow)
+/// runs left to right in vertical-lr and right to left in vertical-rl; a row runs down the inline axis.
+@("review.round2.vertical.coreFlowAxes") @safe
+unittest
+{
+    Rect[3] lay(Dir d, bool vrl)
+    {
+        auto up = new Ui;
+        ref ui = *up;
+        cast(void) ui.frame(Env(), ui.box(layout: Lay(dir: d, gap: 1, w: Sizing.fixed(40), h: Sizing.fixed(30)),
+            env: EnvOverride(true, Env(vertical: true, vrl: vrl)), children:
+            ui.box(layout: Lay(w: Sizing.fixed(10), h: Sizing.fixed(5))),
+            ui.box(layout: Lay(w: Sizing.fixed(7), h: Sizing.fixed(4)))));
+        ui.layOut(100, 100);
+        return [ui.rectOf(Node(0)), ui.rectOf(Node(1)), ui.rectOf(Node(2))];
+    }
+    // vertical-lr: the block flow runs left to right, a gap apart
+    auto r = lay(Dir.column, false);
+    assert(r[1] == Rect(0, 0, 10, 5) && r[2] == Rect(11, 0, 7, 4), format("%s", r));
+    // vertical-rl: right to left, from the box's right edge
+    r = lay(Dir.column, true);
+    assert(r[1] == Rect(30, 0, 10, 5) && r[2] == Rect(22, 0, 7, 4), format("%s", r));
+    // a row runs along the inline axis: down
+    r = lay(Dir.row, false);
+    assert(r[1] == Rect(0, 0, 10, 5) && r[2] == Rect(0, 6, 7, 4), format("%s", r));
+}
+
+/// Debugging aid: greedily shrinks seed `seed`'s tree at width `w` while it still fails, and prints it.
+void shrinkSeed(int seed, int w) @system
+{
+    import std.stdio : writeln;
+    auto r = Rng(seed * 104_729 + 7);
+    auto tree = rndTree(r, 4, -1);
+    bool fails()
+    {
+        Node delegate(ref Ui) @safe b = (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children: buildFz(u, tree));
+        auto ui = new Ui;
+        const on = run(ui, w, b, true);
+        auto ui2 = new Ui;
+        const off = run(ui2, w, b, false);
+        return !on.finite || on.violations.length || on.layout != off.layout || on.draw != off.draw;
+    }
+    assert(fails());
+    Fz[] all()
+    {
+        Fz[] o;
+        void go(Fz f) { o ~= f; foreach (k; f.kids) go(k); }
+        go(tree);
+        return o;
+    }
+    bool changed = true;
+    while (changed)
+    {
+        changed = false;
+        foreach (f; all())
+        {
+            foreach (i; 0 .. f.kids.length)
+            {
+                auto save = f.kids;
+                f.kids = f.kids[0 .. i] ~ f.kids[i + 1 .. $];
+                if (fails()) { changed = true; break; }
+                f.kids = save;
+                // hoist a grandchild
+                auto k = save[i];
+                foreach (j; 0 .. k.kids.length)
+                {
+                    f.kids = save.dup;
+                    f.kids[i] = k.kids[j];
+                    if (k.kids[j].kind != 1 || true)
+                    {
+                        auto ki = k.kids[j].item;
+                        k.kids[j].item = k.item;
+                        if (fails()) { changed = true; break; }
+                        k.kids[j].item = ki;
+                    }
+                    f.kids = save;
+                }
+                if (changed) break;
+            }
+            if (changed) break;
+            void tryReset(T)(ref T field, T v)
+            {
+                if (changed || field == v) return;
+                auto s = field;
+                field = v;
+                if (fails()) changed = true; else field = s;
+            }
+            tryReset(f.lay.margin, Margin.init);
+            tryReset(f.lay.minW, Sizing.init);
+            tryReset(f.lay.maxW, Sizing.init);
+            tryReset(f.lay.minH, Sizing.init);
+            tryReset(f.lay.maxH, Sizing.init);
+            tryReset(f.lay.aspect, Ratio.init);
+            tryReset(f.lay.wKey, SizeKey.init);
+            tryReset(f.lay.padPctMask, ubyte(0));
+            tryReset(f.lay.pad, Pad.init);
+            tryReset(f.lay.w, Sizing.init);
+            tryReset(f.lay.h, Sizing.init);
+            tryReset(f.lay.dir, Dir.init);
+            tryReset(f.lay.absolute, false);
+            tryReset(f.item, GridItem.init);
+            tryReset(f.rtl, false);
+            tryReset(f.g.colGap, Len.init);
+            tryReset(f.g.rowGap, Len.init);
+            tryReset(f.g.justifyContent, Content.init);
+            tryReset(f.g.alignItems, GA.normal);
+            tryReset(f.g.colGapPct, -1);
+            tryReset(f.g.flow, Flow.row);
+            tryReset(f.g.colNames, null);
+            tryReset(f.g.autoColList, null);
+            tryReset(f.g.alignItems, GA.normal);
+            tryReset(f.data, LayoutData.init);
+            if (!f.vertical)
+                tryReset(f.setDir, false);
+            foreach (side; [Margin.L, Margin.T, Margin.R, Margin.B])
+                tryReset(f.lay.padPctMask, cast(ubyte) (f.lay.padPctMask & ~side));
+            foreach (i; 0 .. f.g.cols.length)
+                if (!changed && f.g.cols.length > 1)
+                    tryReset(f.g.cols, f.g.cols[0 .. i] ~ f.g.cols[i + 1 .. $]);
+            foreach (i; 0 .. f.g.rows.length)
+                if (!changed)
+                    tryReset(f.g.rows, f.g.rows[0 .. i] ~ f.g.rows[i + 1 .. $]);
+            foreach (i; 0 .. f.g.cols.length)
+                if (!changed)
+                    tryReset(f.g.cols, f.g.cols[0 .. i] ~ autoTrack() ~ f.g.cols[i + 1 .. $]);
+            if (f.kind == 1)
+            {
+                import std.string : lastIndexOf;
+                const sp = f.text.lastIndexOf(' ');
+                if (sp > 0)
+                    tryReset(f.text, f.text[0 .. sp]);
+                if (f.text.length > 1)
+                    tryReset(f.text, f.text[0 .. 1]);
+            }
+            if (changed) break;
+        }
+    }
+    void show(const(Fz) f, int d)
+    {
+        import std.range : repeat;
+        import std.array : join;
+        writeln("  ".repeat(d).join, "kind=", f.kind, " vert=", f.vertical, " setDir=", f.setDir, " rtl=", f.rtl,
+            " w=", f.lay.w.mode, ":", f.lay.w.value, " h=", f.lay.h.mode, ":", f.lay.h.value, " pad=", f.lay.pad,
+            " pct=", f.lay.padPctMask, ":", f.lay.padPct, " m=", f.lay.margin, " minW=", f.lay.minW.mode, ":", f.lay.minW.value,
+            " maxW=", f.lay.maxW.mode, ":", f.lay.maxW.value, " minH=", f.lay.minH.mode, ":", f.lay.minH.value,
+            " maxH=", f.lay.maxH.mode, ":", f.lay.maxH.value, " asp=", f.lay.aspect, " key=", f.lay.wKey, " abs=", f.lay.absolute,
+            " dir=", f.lay.dir, " item=", f.item, " data=", f.data,
+            f.kind == 1 ? " text=" ~ f.text : "",
+            f.kind == 2 ? format(" cols=%s rows=%s flow=%s gaps=%s/%s/%s jc=%s ai=%s names=%s autoCols=%s",
+                f.g.cols, f.g.rows, f.g.flow, f.g.colGap, f.g.rowGap, f.g.colGapPct, f.g.justifyContent, f.g.alignItems,
+                f.g.colNames, f.g.autoColList) : "",
+            f.kind == 3 ? format(" flex=%s", f.f) : "");
+        foreach (k; f.kids)
+            show(k, d + 1);
+    }
+    show(tree, 0);
+    Node delegate(ref Ui) @safe b = (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children: buildFz(u, tree));
+    auto ui = new Ui;
+    const s = run(ui, w, b, true);
+    ui.dump((uint d, scope const(char)[] t) { import std.range : repeat; import std.array : join; writeln("  ".repeat(d).join, t); });
+    writeln(s.violations);
+}
+
+/**
+Round 2: the fuzzer's unbounded case, shrunk (seed 57): a vertical box over a vertical grid whose fr
+column holds an empty horizontal item with an aspect ratio. The grid's inline size is indefinite, so
+the item's width in its rows' indefinite room is fit-content (its max-content width, 0), not the room
+itself; taken as its width, the room became an unbounded height through the ratio.
+*/
+@("review.round2.vertical.orthogonalRatioBounded") @safe
+unittest
+{
+    foreach (rows; [[fitContent(Len.px(27))], cast(Track[]) []])
+        foreach (w; [40, 160])
+        {
+            auto up = new Ui;
+            ref ui = *up;
+            Lay il;
+            il.aspect = Ratio(1, 3);
+            cast(void) ui.frame(Env(), ui.box(layout: Lay(w: Sizing.grow), children:
+                ui.box(env: EnvOverride(true, Env(vertical: true)), children:
+                    ui.box(custom: ui.layout(Grid(cols: [fr(229)].idup, rows: rows.idup)), children:
+                        ui.box(layout: il, env: EnvOverride(true, Env()))))));
+            ui.layOut(w, 2000);
+            foreach (n; 1 .. 4)
+                assert(ui.rectOf(Node(n)) == Rect(0, 0, 0, 0), format("%s: %s", n, ui.rectOf(Node(n))));
+            assert(ui.agreementViolations.length == 0);
+        }
+}
+
+/**
+Round 2: the fuzzer's vertical-grid case, shrunk (seed 358): a vertical grid holding a vertical grid with a
+percentage inline-end padding. A vertical item's inline contribution read its percentage padding at the
+containing block as last set, so once an arrange had set it to the item's area, measuring the outer grid
+again counted the padding (26) where the arrange had sized the column with it at 0 (25). Its columns are
+now sized with the padding at 0 whatever was set before (cyclic, as a horizontal item's are); the
+arrange still resolves it against the area, inside the item stretched to its column.
+*/
+@("review.round2.vertical.pctPaddingColumnSizing") @safe
+unittest
+{
+    foreach (w; [40, 160, 700])
+    {
+        auto up = new Ui;
+        ref ui = *up;
+        ui.surface = Surface(w, 2000, Backend.terminal);
+        ui.theme = null;
+        Lay bb;
+        bb.borderBox = true;
+        Lay inner = bb;
+        inner.padPctMask = Margin.B;
+        inner.padPct = Pad(0, 0, 0, 4);
+        Lay marg = bb;
+        marg.margin = Margin(1, 5, 1, 2);
+        cast(void) ui.frame(Env(), ui.box(layout: Lay(w: Sizing.grow), children:
+            ui.box(layout: bb, children:
+                ui.box(layout: bb, env: EnvOverride(true, Env(vertical: true)), custom: ui.layout(Grid(cols: [autoTrack()].idup)), children:
+                    ui.box(layout: inner, custom: ui.layout(Grid(cols: [autoTrack(), autoTrack()].idup)), children:
+                        ui.box(layout: bb, children: ui.text(text: "a bb dddd", wrap: Wrap.words)),
+                        ui.box(layout: marg, children: ui.text(text: "fox quick", wrap: Wrap.words)))))));
+        ui.layOut(w, 2000);
+        assert(ui.agreementViolations.length == 0, format("%s: %s", w, ui.agreementViolations));
+        // the outer grid's column (its height) is the inner grid's content, 25; the item stretches to it, padding inside
+        assert(ui.rectOf(Node(2)).h == 25 && ui.rectOf(Node(3)).h == 25, format("%s: %s %s", w, ui.rectOf(Node(2)), ui.rectOf(Node(3))));
+    }
+}
+
+/**
+Round 2: the same stale basis through a custom layout's intrinsic size (seed 373, shrunk): a vertical grid
+over a vertical column flexbox holding one with a percentage inline-end padding, around a fixed inline
+size of 39. The outer flexbox's intrinsic inline size read that padding at the width its arrange had set
+(40, not 39); an intrinsic size now resolves its children's percentage padding against zero (cyclic).
+The arrange resolves it against the flexbox's inline size, so the inner one is 40 and overflows, aligned
+to the end.
+*/
+@("review.round2.vertical.pctPaddingIntrinsic") @safe
+unittest
+{
+    foreach (w; [40, 160, 700])
+    {
+        auto up = new Ui;
+        ref ui = *up;
+        ui.surface = Surface(w, 2000, Backend.terminal);
+        ui.theme = null;
+        Lay bb;
+        bb.borderBox = true;
+        Lay inner = bb;
+        inner.padPctMask = Margin.B;
+        inner.padPct = Pad(0, 0, 0, 5);
+        Lay leaf = bb;
+        leaf.h = Sizing.fixed(39);
+        cast(void) ui.frame(Env(), ui.box(layout: Lay(w: Sizing.grow), children:
+            ui.box(layout: bb, env: EnvOverride(true, Env(vertical: true)), custom: ui.layout(Grid(cols: [autoTrack()].idup)), children:
+                ui.box(layout: bb, custom: ui.layout(Flex(column: true, alignItems: GA.end, justifyContent: Content.center,
+                    alignContent: Content.end, rowGap: 2)), children:
+                    ui.box(layout: inner, custom: ui.layout(Flex(column: true, justifyContent: Content.center,
+                        alignContent: Content.stretch, rowGap: 3, colGap: 2)), children:
+                        ui.box(layout: leaf, children: ui.text(text: "a", wrap: Wrap.words)))))));
+        ui.layOut(w, 2000);
+        assert(ui.agreementViolations.length == 0, format("%s: %s", w, ui.agreementViolations));
+        assert(ui.rectOf(Node(1)).h == 39 && ui.rectOf(Node(3)) == Rect(0, -1, 1, 40),
+            format("%s: %s %s", w, ui.rectOf(Node(1)), ui.rectOf(Node(3))));
+    }
+}
+
+/**
+Round 2: `safe` self-alignment of an abspos box whose parent grid is `position: static`
+(`grid_absolute_safe_static_outer_cb_tentative`, the approved override; css-position-3 §4.1, §4.3, §5.2).
+The containing block is the root's padding box (x 3..203, y 3..28) and the static-position rectangle the
+grid's content box (x 5..35, y 6..31), the grid area ignored. With both insets auto, end alignment makes
+the inset-modified containing block x 3..35, and centring y 9..28 (centred on the rectangle, out to the
+nearer edge). `safe` aligns an overflowing box to that block's start: (3, 9); with `top: 20px`, y 23; a
+15 × 10 box fits: (20, 13.5); margins 2px 4px put the margin box there: (7, 11); `unsafe`: (−10, 1).
+*/
+@("review.round2.abspos.safeStaticOuterCb") @system
+unittest
+{
+    import css_fixtures : runFixture, FxD, FxResult;
+    enum item = `<div style="position: absolute; grid-area: 2 / 2 / 3 / 3; width: 45px; height: 35px; `;
+    enum html = `<div id="test-root" style="display: block; position: relative; width: 200px; height: 25px; `
+        ~ `border: 3px solid blue; box-sizing: content-box;">`
+        ~ `<div style="display: grid; position: static; width: 30px; height: 25px; padding: 2px 1px; `
+        ~ `border: 1px solid black; grid-template-rows: 3px 14px 3px; grid-template-columns: 2px 20px 2px; box-sizing: content-box;">`
+        ~ item ~ `justify-self: safe end; align-self: safe center;"></div>`
+        ~ item ~ `top: 20px; justify-self: safe end; align-self: safe center;"></div>`
+        ~ `<div style="position: absolute; grid-area: 2 / 2 / 3 / 3; width: 15px; height: 10px; justify-self: safe end; align-self: safe center;"></div>`
+        ~ item ~ `margin: 2px 4px; justify-self: safe end; align-self: safe center;"></div>`
+        ~ item ~ `justify-self: unsafe end; align-self: unsafe center;"></div>`
+        ~ `</div></div>`;
+    double[4][] want = [[0.0, 0, 206, 31], [3.0, 3, 34, 31], [3.0, 9, 45, 35], [3.0, 23, 45, 35], [20, 13.5, 15, 10],
+        [7.0, 11, 45, 35], [-10.0, 1, 45, 35]];
     auto ui = new Ui;
     const r = runFixture(html, (const(FxD) d) => want, true, ui);
     assert(r.status == FxResult.Status.pass, r.why);

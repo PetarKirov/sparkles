@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="../../scripts/gentest/test_helper.js"></script>
+  <link rel="stylesheet" type="text/css" href="../../scripts/gentest/test_base_style.css">
+  <title>
+    Horizontal items with aspect ratios in a vertical grid of indefinite inline size, two fr columns
+  </title>
+</head>
+<body>
+
+<div id="test-root" style="display: grid; writing-mode: vertical-lr; grid-template-columns: 1fr 2fr; grid-template-rows: auto auto;">
+  <div style="writing-mode: horizontal-tb; aspect-ratio: 1 / 3;">HH</div>
+  <div style="writing-mode: horizontal-tb; aspect-ratio: 2 / 1; grid-row: 2;">H</div>
+  <div style="writing-mode: horizontal-tb;">HHH&ZeroWidthSpace;H</div>
+</div>
+
+</body>
+</html>

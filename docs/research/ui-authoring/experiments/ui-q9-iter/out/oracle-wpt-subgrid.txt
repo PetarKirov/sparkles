@@ -1,69 +1,23 @@
-FAIL css-grid/subgrid/abs-pos-002#2: [12] got [93, 5, 243, 22] want [93, 5, 237, 22]
-SKIP css-grid/subgrid/auto-track-sizing-001#1: text directly in a grid
-SKIP css-grid/subgrid/auto-track-sizing-001#2: text directly in a grid
-SKIP css-grid/subgrid/auto-track-sizing-001#3: text directly in a grid
-SKIP css-grid/subgrid/auto-track-sizing-001#4: text directly in a grid
-SKIP css-grid/subgrid/auto-track-sizing-001#5: text directly in a grid
-SKIP css-grid/subgrid/auto-track-sizing-003: text directly in a grid
-FAIL css-grid/subgrid/grid-gap-003: [0] got [0, 0, 800, 32] want [0, 0, 800, 72] [6] got [1, 31, 11, 31] want [1, 31, 11, 71] [7] got [11, 1, 51, 31] want [11, 1, 51, 71] [8] got [11, 1, 31, 16] want [11, 1, 31, 13] [10] got [39, 1, 59, 16] want [39, 1, 59, 13] [12] got [11, 16, 31, 31] want [11, 19, 31, 28] [13] got [11, 16, 31, 31] want [11, 19, 31, 34] [14] got [39, 16, 59, 31] want [39, 19, 59, 28] [15] got [39, 16, 59, 31] want [39, 19, 59, 34]
-FAIL css-grid/subgrid/grid-gap-008: [2] got [3, 103, 53, 503] want [3, 128, 53, 503]
-FAIL css-grid/subgrid/grid-gap-009: [2] got [3, 353, 203, 403] want [3, 353, 188, 403]
-SKIP css-grid/subgrid/independent-formatting-context#6: layout property beyond the subset
-SKIP css-grid/subgrid/independent-formatting-context#9: layout property beyond the subset
-FAIL css-grid/subgrid/item-percentage-height-001: [2] got [13, 11, 113, 86] want [13, 11, 113, 89] [3] got [13, 126, 113, 226] want [13, 129, 113, 229]
-SKIP css-grid/subgrid/line-names-007#1: length 0.2em
-SKIP css-grid/subgrid/line-names-007#10: length 0.2em
-SKIP css-grid/subgrid/line-names-007#11: length 0.2em
-SKIP css-grid/subgrid/line-names-007#3: length 0.2em
-SKIP css-grid/subgrid/line-names-007#5: length 0.2em
-SKIP css-grid/subgrid/line-names-007#6: length 0.2em
-SKIP css-grid/subgrid/line-names-007#8: length 0.2em
-SKIP css-grid/subgrid/line-names-008#1: length 0.2em
-SKIP css-grid/subgrid/line-names-008#10: length 0.2em
-SKIP css-grid/subgrid/line-names-008#11: length 0.2em
-SKIP css-grid/subgrid/line-names-008#15: length 0.2em
-SKIP css-grid/subgrid/line-names-008#16: length 0.2em
-SKIP css-grid/subgrid/line-names-008#4: length 0.2em
-SKIP css-grid/subgrid/line-names-008#5: length 0.2em
-SKIP css-grid/subgrid/line-names-008#6: length 0.2em
-SKIP css-grid/subgrid/line-names-008#9: length 0.2em
-SKIP css-grid/subgrid/line-names-012#1: length 0.2em
-SKIP css-grid/subgrid/line-names-012#10: length 0.2em
-SKIP css-grid/subgrid/line-names-012#11: length 0.2em
-SKIP css-grid/subgrid/line-names-012#15: length 0.2em
-SKIP css-grid/subgrid/line-names-012#4: length 0.2em
-SKIP css-grid/subgrid/line-names-012#5: length 0.2em
-SKIP css-grid/subgrid/line-names-012#6: length 0.2em
-SKIP css-grid/subgrid/line-names-012#9: length 0.2em
-SKIP css-grid/subgrid/orthogonal-writing-mode-001#1: layout property beyond the subset
-FAIL css-grid/subgrid/orthogonal-writing-mode-001#3: [0] got [0, 0, 784, 102] want [0, 0, 784, 182] [6] got [1, 101, 11, 101] want [1, 101, 11, 141] [7] got [11, 1, 90, 101] want [11, 1, 90, 181] [8] got [11, 1, 90, 101] want [11, 1, 90, 141]
-FAIL css-grid/subgrid/orthogonal-writing-mode-002#3: [3] got [1, 1, 11, 1] want [1, 1, 11, 5] [4] got [1, 1, 11, 1] want [1, 5, 11, 5] [5] got [1, 1, 11, 1] want [1, 5, 11, 5] [6] got [1, 1, 11, 1] want [1, 5, 11, 5]
+OUT OF SCOPE (inline formatting) skip css-grid/subgrid/auto-track-sizing-001#1: text directly in a grid
+OUT OF SCOPE (inline formatting) skip css-grid/subgrid/auto-track-sizing-001#2: text directly in a grid
+OUT OF SCOPE (inline formatting) skip css-grid/subgrid/auto-track-sizing-001#3: text directly in a grid
+OUT OF SCOPE (inline formatting) skip css-grid/subgrid/auto-track-sizing-001#4: text directly in a grid
+OUT OF SCOPE (inline formatting) skip css-grid/subgrid/auto-track-sizing-001#5: text directly in a grid
+OUT OF SCOPE (inline formatting) skip css-grid/subgrid/auto-track-sizing-003: text directly in a grid
+SKIP css-grid/subgrid/independent-formatting-context#6: layout property beyond the subset: contain
+SKIP css-grid/subgrid/independent-formatting-context#9: layout property beyond the subset: contain
+OUT OF SCOPE (inline formatting) skip css-grid/subgrid/orthogonal-writing-mode-001#1: layout property beyond the subset: text-indent
 DISPUTED css-grid/subgrid/row-subgrid-intrinsic-size-transfer-001: disputed without an approved override
 DISPUTED css-grid/subgrid/row-subgrid-intrinsic-size-transfer-002: disputed without an approved override
-FAIL css-grid/subgrid/scrollbar-gutter-001#1: [0] got [0, 0, 85, 100] want [0, 0, 85, 85] [1] got [5, 5, 80, 95] want [5, 5, 80, 80]
-FAIL css-grid/subgrid/scrollbar-gutter-001#2: [0] got [0, 0, 100, 85] want [0, 0, 85, 85] [1] got [5, 5, 95, 80] want [5, 5, 80, 80]
-SKIP css-grid/subgrid/scrollbar-gutter-001#3: layout property beyond the subset
-SKIP css-grid/subgrid/scrollbar-gutter-001#4: layout property beyond the subset
-SKIP css-grid/subgrid/scrollbar-gutter-001#5: layout property beyond the subset
-SKIP css-grid/subgrid/scrollbar-gutter-001#6: layout property beyond the subset
+SKIP css-grid/subgrid/scrollbar-gutter-001#3: layout property beyond the subset: scrollbar-gutter
+SKIP css-grid/subgrid/scrollbar-gutter-001#4: layout property beyond the subset: scrollbar-gutter
+SKIP css-grid/subgrid/scrollbar-gutter-001#5: layout property beyond the subset: scrollbar-gutter
+SKIP css-grid/subgrid/scrollbar-gutter-001#6: layout property beyond the subset: scrollbar-gutter
 DISPUTED css-grid/subgrid/sibling-nested-subgrids-overflow-hidden-contribution: disputed without an approved override
 SKIP css-grid/subgrid/standalone-axis-size-007: length min-content
-FAIL css-grid/subgrid/standalone-axis-size-011: [0] got [0, 0, 25, 100] want [0, 0, 100, 100] [1] got [0, 0, 25, 100] want [0, 0, 100, 100] [2] got [0, 0, 25, 100] want [0, 0, 100, 100] [3] got [0, 0, 25, 25] want [0, 0, 100, 25]
 DISPUTED css-grid/subgrid/subgrid-baseline-009: disputed without an approved override
-SKIP css-grid/subgrid/subgrid-baseline-013: length 2rem
-SKIP css-grid/subgrid/subgrid-baseline-014: length 2rem
-SKIP css-grid/subgrid/subgrid-baseline-015: length 2rem
-FAIL css-grid/subgrid/subgrid-item-aspect-ratio-001#2: [1] got [0, 0, 0, 100] want [0, 0, 100, 100] [2] got [0, 0, 0, 100] want [0, 0, 100, 100]
-FAIL css-grid/subgrid/subgrid-item-aspect-ratio-001#3: [2] got [0, 0, 0, 100] want [0, 0, 100, 100]
-FAIL css-grid/subgrid/subgrid-no-items-on-edges-001: [2] got [25, 25, 80, 75] want [25, 25, 75, 75]
+OUT OF SCOPE (inline formatting) skip css-grid/subgrid/subgrid-baseline-013: text directly in a grid
+OUT OF SCOPE (inline formatting) skip css-grid/subgrid/subgrid-baseline-014: text directly in a grid
+OUT OF SCOPE (inline formatting) skip css-grid/subgrid/subgrid-baseline-015: text directly in a grid
 SKIP css-grid/subgrid/subgrid-own-column-gap-does-not-inflate-intrinsic-width: length 70ch
-FAIL css-grid/subgrid/subgrid-scroller-auto-height-padding: [0] got [0, 0, 784, 178] want [0, 0, 784, 187] [1] got [0, 0, 220, 178] want [0, 0, 220, 187] [4] got [60, 168, 160, 178] want [60, 168, 160, 187]
-SKIP css-grid/subgrid/writing-directions-001#1: length 0.2em
-SKIP css-grid/subgrid/writing-directions-001#4: length 0.2em
-SKIP css-grid/subgrid/writing-directions-001#5: length 0.2em
-SKIP css-grid/subgrid/writing-directions-001#6: length 0.2em
-SKIP css-grid/subgrid/writing-directions-002#1: length 0.2em
-SKIP css-grid/subgrid/writing-directions-002#4: length 0.2em
-SKIP css-grid/subgrid/writing-directions-002#5: length 0.2em
-SKIP css-grid/subgrid/writing-directions-002#6: length 0.2em
-pass 272 fail 14 skip 50 disputed 4 of 340
+pass 318 fail 0 skip 8 out-of-scope 10 (inline formatting 10) disputed 4 of 340

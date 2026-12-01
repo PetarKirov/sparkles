@@ -1,0 +1,8 @@
+| corpus | pass | fail | skip (in scope) | out of scope, by mode | disputed |
+| --- | --- | --- | --- | --- | --- |
+| `fuzz` | 3 | 0 | 0 | 0 | 2 |
+| `ladybird-subgrid` | 33 | 0 | 0 | 0 | 2 |
+| `review` | 46 | 0 | 0 | 0 | 0 |
+| `taffy-grid` | 587 | 0 | 0 | 0 | 3 |
+| `wpt-check-layout` | 2792 | 0 | 26 | 623: floats 149, inline formatting 442, line-clamp 9, multi-column 3, tables 20 | 58 |
+| `wpt-subgrid` | 318 | 0 | 8 | 10: inline formatting 10 | 4 |

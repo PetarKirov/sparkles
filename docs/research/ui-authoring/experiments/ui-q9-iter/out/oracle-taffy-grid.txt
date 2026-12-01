@@ -1,4 +1,4 @@
 DISPUTED grid_absolute_safe_static_outer_cb_tentative: disputed without an approved override
 DISPUTED grid_span_13_most_non_flex_with_minmax_indefinite: disputed without an approved override
 DISPUTED grid_span_13_most_non_flex_with_minmax_indefinite_hidden: disputed without an approved override
-pass 587 fail 0 skip 0 disputed 3 of 590
+pass 587 fail 0 skip 0 out-of-scope 0 () disputed 3 of 590

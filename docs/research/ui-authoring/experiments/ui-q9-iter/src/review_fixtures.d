@@ -282,33 +282,53 @@ unittest
 
 /// Round 2: every voted corpus's pass floor (they only rise).
 immutable size_t[string] oracleFloors;
+/// Round 2: every voted corpus's ceiling on in-scope skips (fixtures the harness cannot express that need
+/// no out-of-scope formatting context; they only fall, to 0 for the gate).
+immutable size_t[string] inScopeSkipCeilings;
 
 shared static this()
 {
-    oracleFloors = ["taffy-grid": 587, "review": 46, "wpt-check-layout": 2649, "wpt-subgrid": 272, "ladybird-subgrid": 28, "fuzz": 3];
+    oracleFloors = ["taffy-grid": 587, "review": 46, "wpt-check-layout": 2792, "wpt-subgrid": 318, "ladybird-subgrid": 33, "fuzz": 3];
+    inScopeSkipCeilings = ["taffy-grid": 0, "review": 0, "wpt-check-layout": 26, "wpt-subgrid": 8, "ladybird-subgrid": 0, "fuzz": 0];
 }
 
 /**
-Round 2: the gate over every corpus part A voted (`fixtures/oracle/<corpus>/`): each
-corpus's agreed and majority fixtures, ratcheted by `oracleFloors`; the log
-(`out/oracle-<corpus>.txt`) lists every fail, skip and dispute.
+Round 2: the gate over every corpus part A voted (`fixtures/oracle/<corpus>/`). A fail or skip
+that needs a formatting context outside Grid compliance (inline formatting, floats, multi-column,
+tables, line-clamp: the owner's scope, 2026-11-30; `scopeOf`) counts as out of scope, by mode.
+Everything else gates: no in-scope fixture fails, in-scope skips stay under their ceiling
+(`inScopeSkipCeilings`, falling to 0), passes stay over their floor (`oracleFloors`, rising). The
+log (`out/oracle-<corpus>.txt`) lists every fail, skip, out-of-scope fixture and dispute; the
+summary table is `out/oracle-summary.txt`.
 */
 @("fixtures.oracle.all") @system
 unittest
 {
     import std.file : exists;
     import std.stdio : writefln;
-    string[] low;
+    string[] bad;
+    auto sum = File(fixtureDir ~ "../out/oracle-summary.txt", "w");
+    sum.writeln("| corpus | pass | fail | skip (in scope) | out of scope, by mode | disputed |");
+    sum.writeln("| --- | --- | --- | --- | --- | --- |");
     foreach (corpus; oracleFloors.keys.sort)
     {
         if (!exists(fixtureDir ~ "oracle/" ~ corpus))
             continue;
         auto r = runOracleCorpus(corpus);
-        size_t pass, fail, skip, disputed;
+        size_t pass, fail, skip, disputed, oos;
+        size_t[string] byMode;
         auto log = File(fixtureDir ~ "../out/oracle-" ~ corpus ~ ".txt", "w");
         foreach (name; r.keys.sort)
         {
             const res = r[name];
+            if (res.outOfScope.length)
+            {
+                oos++;
+                byMode[res.outOfScope]++;
+                log.writefln("OUT OF SCOPE (%s) %s %s: %s", res.outOfScope,
+                    res.status == FxResult.Status.fail ? "fail" : "skip", name, res.why);
+                continue;
+            }
             final switch (res.status)
             {
                 case FxResult.Status.pass: pass++; break;
@@ -317,17 +337,30 @@ unittest
                 case FxResult.Status.disputed: disputed++; log.writefln("DISPUTED %s: %s", name, res.why); break;
             }
         }
-        log.writefln("pass %s fail %s skip %s disputed %s of %s", pass, fail, skip, disputed, r.length);
-        writefln("oracle %s: pass %s, fail %s, skip %s, disputed %s (of %s)", corpus, pass, fail, skip, disputed, r.length);
+        string modes;
+        foreach (m; byMode.keys.sort)
+            modes ~= format("%s%s %s", modes.length ? ", " : "", m, byMode[m]);
+        log.writefln("pass %s fail %s skip %s out-of-scope %s (%s) disputed %s of %s", pass, fail, skip, oos, modes,
+            disputed, r.length);
+        writefln("oracle %s: pass %s, fail %s, skip %s, out of scope %s (%s), disputed %s (of %s)", corpus, pass,
+            fail, skip, oos, modes, disputed, r.length);
+        sum.writefln("| `%s` | %s | %s | %s | %s | %s |", corpus, pass, fail, skip, oos ? format("%s: %s", oos, modes) : "0",
+            disputed);
         if (pass < oracleFloors[corpus])
-            low ~= format("%s: %s passing, floor %s", corpus, pass, oracleFloors[corpus]);
+            bad ~= format("%s: %s passing, floor %s", corpus, pass, oracleFloors[corpus]);
+        if (fail)
+            bad ~= format("%s: %s in-scope fixtures fail", corpus, fail);
+        if (skip > inScopeSkipCeilings[corpus])
+            bad ~= format("%s: %s in-scope skips, ceiling %s", corpus, skip, inScopeSkipCeilings[corpus]);
     }
-    assert(low.length == 0, format("%-(%s\n%)", low));
+    assert(bad.length == 0, format("%-(%s\n%)", bad));
 }
 
 /**
-Round 2: the proposed spec overrides (`fixtures/oracle/spec-overrides.jsonl`, none approved):
-how the engine does against each, reported (`out/oracle-overrides.txt`), not gated.
+Round 2: the spec overrides (`fixtures/oracle/spec-overrides.jsonl`), the owner's review gating them:
+every `approved` override must pass (its edges exactly; it gates whether the vote is disputed or a
+majority it overrules); a `rejected` one is ignored (the vote stands); a `proposed` one is run and
+listed, not gated. The log is `out/oracle-overrides.txt`.
 */
 @("fixtures.oracle.overrides") @system
 unittest
@@ -346,6 +379,8 @@ unittest
         }
     auto ui = new Ui;
     auto log = File(fixtureDir ~ "../out/oracle-overrides.txt", "w");
+    string[] bad;
+    size_t approved, found;
     foreach (corpus; oracleFloors.keys.sort)
         foreach (string f; dirEntries(fixtureDir ~ "oracle/" ~ corpus, "shard-*.jsonl", SpanMode.shallow))
         {
@@ -363,11 +398,27 @@ unittest
                 const key = corpus ~ "/" ~ fx["name"].str;
                 if (key !in byName)
                     continue;
+                found++;
+                const review = byName[key]["review"].str;
+                if (review == "rejected")
+                {
+                    log.writefln("rejected %s (vote %s: the vote stands)", key, fx["status"].str);
+                    continue;
+                }
                 fx["expected"] = JSONValue(["edges": byName[key]["edges"]]);
                 fx["exact"] = JSONValue(true);
                 const r = runOracleFixture(fx, ui);
                 log.writefln("%s %s (vote %s, override %s)%s", r.status, key, fx["status"].str,
-                    byName[key]["review"].str, r.why.length ? ": " ~ r.why : "");
+                    review, r.why.length ? ": " ~ r.why : "");
+                if (review == "approved")
+                {
+                    approved++;
+                    if (r.status != FxResult.Status.pass)
+                        bad ~= format("%s: %s %s", key, r.status, r.why);
+                }
             }
         }
+    log.writefln("overrides %s (in the corpora %s), approved %s, approved failing %s", byName.length, found, approved, bad.length);
+    assert(found == byName.length, format("%s of %s overrides name no fixture", byName.length - found, byName.length));
+    assert(bad.length == 0, format("approved overrides failing:\n  %-(%s\n  %)", bad));
 }
