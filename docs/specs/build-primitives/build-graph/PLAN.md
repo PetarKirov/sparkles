@@ -605,6 +605,23 @@ Stages, each measured as it lands:
     facts (15 ms) and links (11 ms); and the executor's own cost for 678
     tasks, about 15 ms, with the process's exit after the summary about 15 ms.
 
+12. **A fresh plan that reads, resolves and scans each thing once** (D37,
+    BGP3, BGP4). Any edit planned afresh: `ci test --dry-run` with no kept
+    plan took 8.6–8.7 s on a 32-core host under other work (6–10 s by its
+    load). Its time went to `ReadSet.put` (a linear walk and a whole copy per
+    entry), 141 `pkg-config` executions forked from a 1 GiB process, a tree
+    that walked every path component by component on every lookup, each
+    request loading every declared package and every dependency's settings
+    again, and lexing and parsing every scanned file. Each is now done once
+    per plan, and what depends only on a file's bytes (its scan summary, its
+    layout verdict) or on the Nix store (`pkg-config`'s answers) is kept in
+    the store across runs: 1.42–1.50 s (median 1.44 s, seven runs), the
+    same plan. A warm no-op `--build-only` stays at 0.16 s (0.17 s before).
+    Left: resolution, 0.8 s of the 1.3 s of planning (a project loaded per
+    request), and BGP5–BGP7: a kept plan that holds across an edit to a
+    function body, incremental replanning, and a whole-run record that
+    degrades per action.
+
 Gate:
 
 - Oracle `bgp2`: a second request with nothing changed takes the kept plan,

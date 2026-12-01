@@ -60,10 +60,18 @@ no tree location this check can know.
 */
 HiddenEdge[] hiddenEdges(const Package p, const PackageLocation[] all, ResolveTree tree) @safe
 {
-    const lines = DirectiveLines(p.recipe, tree);
+    // The recipe is parsed again for its lines only once a reach is found:
+    // most packages have none, and planning resolves each many times.
+    DirectiveLines* parsed;
+    size_t lines(string directive, string value, string configuration, string inline) @safe
+    {
+        if (parsed is null)
+            parsed = new DirectiveLines(p.recipe, tree);
+        return parsed.of(directive, value, configuration, inline);
+    }
     const top = p.settings.dependencies.keys;
     if (p.configurations.length == 0)
-        return hiddenIn(p, p.settings, null, top, all, lines);
+        return hiddenIn(p, p.settings, null, top, all, &lines);
 
     HiddenEdge[] edges;
     foreach (ref c; p.configurations)
@@ -74,17 +82,17 @@ HiddenEdge[] hiddenEdges(const Package p, const PackageLocation[] all, ResolveTr
             continue;
         const dependencies = top ~ c.settings.dependencies.keys;
         // The top level's reaches count in each configuration, once.
-        foreach (edge; hiddenIn(p, p.settings, null, dependencies, all, lines))
+        foreach (edge; hiddenIn(p, p.settings, null, dependencies, all, &lines))
             if (!edges.canFind(edge))
                 edges ~= edge;
-        edges ~= hiddenIn(p, c.settings, c.name, dependencies, all, lines);
+        edges ~= hiddenIn(p, c.settings, c.name, dependencies, all, &lines);
     }
     return edges;
 }
 
 private HiddenEdge[] hiddenIn(const Package p, const ref SettingsTemplate declaration,
     string configuration, const string[] dependencies, const PackageLocation[] all,
-    ref const DirectiveLines lines) @safe
+    scope size_t delegate(string, string, string, string) @safe lines) @safe
 {
     HiddenEdge[] edges;
     static foreach (directive; reachingDirectives)
@@ -104,7 +112,7 @@ private HiddenEdge[] hiddenIn(const Package p, const ref SettingsTemplate declar
                     || dependencies.canFind(owner.name))
                     continue;
                 edges ~= HiddenEdge(p.name, p.recipe,
-                    lines.of(directive, value, configuration, inlineName(p)),
+                    lines(directive, value, configuration, inlineName(p)),
                     configuration, directive, value, owner.name);
             }
     return edges;

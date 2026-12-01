@@ -1068,6 +1068,20 @@ second. A memo is not persistent scheduler state, which the task DAG excludes.
 
 **Revisit when** a measurement of no-op planning exceeds one second.
 
+**Revisited.** The trigger fired in its spirit: a no-op plan is reused in
+0.12 s (BGP2), but any edit plans afresh, and a fresh plan of the test
+selection took 6–10 s (ci task-DAG M12's measurements: 10.7 s after a
+unittest's body changed). The choice now: content-keyed summaries of what
+planning extracts from each file, kept in the store and shared by worktrees
+(BGP3); a fresh plan that reads, stats and resolves each thing once (BGP4);
+a kept plan that holds while no summary changes (BGP5); incremental
+replanning with a shadow check (BGP6); and a whole-run record that
+degrades per action (BGP7). The summaries are memos of pure functions of
+bytes, keyed by their digest, so they are caches of planning, not
+persistent scheduler state. The bars: a fresh plan under one second, and
+after any single edit the whole `ci test --build-only` run, less the
+compiles and links the edit needs, under 200 ms.
+
 ## D38: Plain LRU, touched at lease creation (accepted)
 
 **Question.** BGS5 evicts least recently used results, but does not say what

@@ -165,6 +165,15 @@ final class Project
     /// Whether the root is a single-file package.
     bool single;
 
+    /// The directories of the recipes the project has loaded, sorted: what
+    /// $(LREF allDeclared) lists the packages of.
+    string[] recipePaths() const @safe pure nothrow
+    {
+        import std.algorithm.sorting : sort;
+
+        return byRecipe.keys.sort.release;
+    }
+
     /**
     Every package the recipes read so far declare: each root recipe and all
     its subpackages, reached or not, sorted by name. These own the

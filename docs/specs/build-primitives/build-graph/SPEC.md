@@ -2053,6 +2053,61 @@ kept plan **must** be published whole, under a name no other writer uses
 before it is renamed into place. A driver that keeps plans **must** keep the one a
 run makes while creating the cache, so the run after it does not plan again.
 
+**BGP3: Planning's summaries, kept in the store.** What planning extracts
+from a D file it scans, its **planning summary**, **must** be a function of
+the file's bytes and the scanner alone: the module name, the imports, the
+version and debug mentions, the string-built conditions, the imports a
+`mixin` may make, and the places `isVersion` may be instantiated (which stand
+for the tokens the `isVersion` lint reads). The layout lint's verdict on a file
+(BGV5) is a function of its worktree-relative path, its bytes, the versions it
+is checked under, and the presence of each module it asks about. A driver
+**may** keep summaries and verdicts in the store, keyed by the digest of the
+bytes and named by the scanner's identity (`ci`'s program: its path, size and
+modification time), so that worktrees share them. It **must** take a kept
+verdict only while every module it asked about is present or absent as it was,
+and **must** treat a summary or verdict that does not decode as absent. Summaries of another scanner that no run has used for a week are removed by a run that writes its own. A plan
+made with kept summaries **must** be the plan made without them. A dry run
+**must not** write any (CIC1). The build platform's `pkg-config` answers
+**may** be kept the same way, keyed by the program, the `PKG_CONFIG*` and
+`NIX_PKG_CONFIG*` variables and the query, only while the program, every
+directory those variables name, and its compiled-in default lie in the Nix
+store (BGP2's condition for holding a query unasked).
+
+**BGP4: A fresh plan reads each thing once.** Within one plan, a tree
+**must** look each path up, read each file and stat each entry at most once,
+answering repeats from what it found and noting each repeat in the read set as
+the first; a lookup that faulted is made again, so each repeat reports it.
+Work that depends only on a package's recipe, its platform and configuration
+(its settings before variables are substituted, the packages a project
+declares, its hidden edges), or only on a set of files and roots (the files a
+compile reaches and their facts), **must** be done once per plan. A fresh plan
+of the repository's `ci test` selection, with the store's summaries and
+`pkg-config` answers present and no kept plan, **should** take under one
+second on a 32-core host (D37).
+
+**BGP5: A kept plan holds across an edit that changes no summary.** The read
+set **must** record each scanned D file by the digest of its planning summary,
+not of its bytes, unless planning reads its bytes otherwise (a single-file
+package's recipe). Checking such an entry reads the file, takes its summary
+from the store or scans it, and holds while the summary's digest is the one
+recorded. Line numbers are diagnostics and **must not** reach the kept plan.
+
+**BGP6: Incremental replanning.** Each part of a kept plan (a package's
+resolution, its variants, its actions with their edges and declared inputs)
+**must** record the read-set entries and summaries it read. When entries
+change, a driver **may** rebuild only the parts that read them and splice
+them into the kept plan; an entry no part claims (a root recipe, the
+toolchain, the request) plans afresh. The plan spliced **must** equal the
+fresh plan: the same digest, actions, edges and ids. With
+`SPARKLES_CI_PLAN_SHADOW=1`, and in a sample of one local run in fifty, the
+driver **must** also plan afresh, compare, and fail the run on any difference,
+writing both plans.
+
+**BGP7: The whole-run record degrades per action.** After an edit, a run
+**must** revalidate only the actions whose recorded facts changed and keep the
+rest of BGS12's record, under BGS12's fail-closed rules: a fact that cannot be
+established reuses nothing that rests on it.
+
 ## 12. File-system access
 
 The build graph reaches the file system only through the

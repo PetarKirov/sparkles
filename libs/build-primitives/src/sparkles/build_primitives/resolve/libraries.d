@@ -278,6 +278,9 @@ final class SystemPkgConfig : PkgConfigDriver
 {
     private string executable;
     private string[string] overrides; // variables each run sets over the process's
+    /// Set when a query could not start the program: its answer says nothing
+    /// about the program, and must not be kept.
+    bool spawnFailed;
 
     /// `executable`, or `$PKG_CONFIG`, in the process's environment; with
     /// `overrides`, in an environment of them alone: another host's search
@@ -386,7 +389,10 @@ final class SystemPkgConfig : PkgConfigDriver
             return execute([executable] ~ arguments, all, overrides is null ? Config.none : Config.newEnv);
         }
         catch (Exception e)
+        {
+            spawnFailed = true;
             return Tuple!(int, "status", string, "output")(-1, e.msg);
+        }
     }
 }
 
