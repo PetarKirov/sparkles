@@ -35,6 +35,18 @@ configuration "q9-grid" {
     stringImportPaths "../ui-q9-grid/src"
 }
 
+// The iterated q9 prototype (../ui-q9-iter, rounds 1 and 2): its core and grid with the viewer's hooks
+// (adapters/q9iter/core/, made by adapters/q9iter/sync.d), the rest as is. `q9-grid` stays the frozen baseline.
+configuration "q9-iter" {
+    targetName "proto-viewer-iter"
+    importPaths "adapters/q9iter" "adapters/q9iter/core"
+    sourceFiles "adapters/q9iter/adapter.d" "adapters/q9iter/core/uicore.d" "adapters/q9iter/core/grid.d" \
+        "../ui-q9-iter/src/fluid.d" "../ui-q9-iter/src/rawbuf.d" "../ui-q9-iter/src/widgets_common.d" \
+        "../ui-q9-iter/src/widgets_pure.d" "../ui-q9-iter/src/views_pure.d" "../ui-q9-iter/src/model.d" \
+        "../ui-q9-iter/src/q9_model.d" "../ui-q9-iter/src/q9_a.d" "../ui-q9-iter/src/q2_pages.d" "../ui-q9-iter/src/utopia_page.d"
+    stringImportPaths "../ui-q9-iter/src"
+}
+
 // The ui-primitives prototype (../ui-primitives): a cell-only core, as is.
 configuration "primitives" {
     targetName "proto-viewer-primitives"

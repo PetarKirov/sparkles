@@ -3,3 +3,4 @@ q9grid_sync
 build/
 *.json.tmp
 proto_viewer_shots
+q9iter_sync

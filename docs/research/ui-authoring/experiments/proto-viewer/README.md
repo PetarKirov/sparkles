@@ -12,11 +12,12 @@ prototype meet at a small, versioned interface, [the waist](#the-waist). Each
 prototype implements the waist in one adapter module, and its core is not
 rewritten.
 
-Two prototypes are hosted:
+Three prototypes are hosted (`q9-grid` is kept as the frozen baseline of `q9-iter`):
 
 | prototype                                     | binary                          | pages                                                                                                                                                                                                                                                                                                                                                         |
 | --------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`ui-q9-grid`](../ui-q9-grid/README.md)       | `build/proto-viewer`            | Q2: `dashboard`, `cards` (auto-fit, fluid type and space), `subgrid-cards`, `forms` (the subgrid form above the `Sizing.group` form), `toolbar-grid`, `nested`, and `stats` (the primitives Stats pane on the Q2 core). Q9: `toolbar`, `popups` (menu, tooltip only when truncated, show-more), `virtual`, `scroll`, `flip` (FLIP and exit fades), `splitter` |
+| [`ui-q9-iter`](../ui-q9-iter/NOTES.md)        | `build/proto-viewer-iter`       | the same pages as `ui-q9-grid`, on the iterated core (rounds 1 and 2: CSS box properties, the three-engine oracle's fixes); the dashboard stacks below 640 px and the form's values wrap (see [the screenshots](#what-the-screenshots-show))                                                                                                                  |
 | [`ui-primitives`](../ui-primitives/README.md) | `build/proto-viewer-primitives` | `stats`, `stats-hybrid`, `settings`, `clock`, `timeline`, `calendar`                                                                                                                                                                                                                                                                                          |
 
 ## What it does
@@ -70,6 +71,7 @@ From this directory. `run.sh` enters the repository's own dev shell.
 # build (one at a time; the first build compiles the UI stack, ~2 min, ~2 GiB)
 ./run.sh 'dub build -c q9-grid    --compiler=ldc2 --skip-registry=all'
 ./run.sh 'dub build -c primitives --compiler=ldc2 --skip-registry=all'
+./run.sh 'dub build -c q9-iter    --compiler=ldc2 --skip-registry=all'
 
 # interactive
 ./run.sh './build/proto-viewer --page dashboard'          # a window; drag its edge
@@ -99,6 +101,10 @@ export VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/lvp_icd.x86_64.jso
 
 # re-derive the hooked q9-grid core after the prototype changes
 ./run.sh 'dub run --single adapters/q9grid/sync.d'
+# … and the hooked q9-iter core (`adapters/q9iter/sync.d`, the same hooks on ../ui-q9-iter/src)
+./run.sh 'dub run --single adapters/q9iter/sync.d'
+# only the q9-iter shots (out/iter/)
+./run.sh 'SHOTS_ONLY=proto-viewer-iter dub run --single shots.d'
 ```
 
 The terminal arm was checked under a pseudo-terminal:
@@ -326,14 +332,28 @@ at free sizes`):
 
 `golden-*.png` shows the overlay: a match, and a deliberately broken golden.
 
+[`out/iter/`](out/iter/) holds the same pages on `q9-iter` (round 2), and
+`golden-toolbar-grid-700.png`: the hand-made golden matches it too (4 of 4).
+
+The `utopia` page (`q9-iter` only) rebuilds the demo at the top of
+https://utopia.fyi/ on the engine's fluid lengths (`../ui-q9-iter/src/utopia_page.d`, which
+lists the CSS values it takes; the text and logo are ours). Resizing the window drives its
+`--fluid-screen`; in a fixed window `[` and `]` set the demo viewport from 210 to 767 px, `0`
+returns it to the window's, `s` shows space (`utopia-space` starts with it shown).
+Shots: `out/iter/utopia-px-{210,360,500,686,767}.png` and `out/iter/utopia-space-px-*.png`.
+
 Things to look at:
 
 - **`dashboard-px-360`** overflows: the grid has no breakpoint, and its fixed
   minimums (a 160 px nav, 200 px KPI tracks) exceed 360. At 768 and 1280 it
-  reflows as intended.
+  reflows as intended. **Fixed in `q9-iter`** (round 2): below 640 px the
+  dashboard stacks its areas in one column (`out/iter/dashboard-px-360.png`;
+  test `review.viewer.dashboard.fitsAt360`).
 - **`forms-px-360`**: the subgrid form's value column runs past its fieldsets.
   The label track is `max-content` against `1fr`, and the fr track cannot go
   below its content. The `Sizing.group` form below it wraps the value instead.
+  **Fixed in `q9-iter`**: the value track is `minmax(0, 1fr)`, so the values
+  wrap (`out/iter/forms-px-360.png`; test `review.viewer.forms.valuesInsideFieldsets`).
 - **`subgrid-cards`**: title, body and action rows line up across each row of
   cards at every width.
 - **Q9 widgets drawn in px** (F4) get 1 px padding. Their numbers were written
