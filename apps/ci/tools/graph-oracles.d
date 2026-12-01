@@ -40,7 +40,7 @@ module graph_oracles;
 import core.time : msecs, seconds;
 import std.algorithm : all, any, canFind, count, filter, map, sort, startsWith;
 import std.array : array, join, replace, split;
-import std.conv : text, to;
+import std.conv : octal, text, to;
 import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir, write;
 import std.path : absolutePath, buildNormalizedPath, buildPath, dirName;
 import std.process : thisProcessID;
@@ -88,6 +88,7 @@ int main(string[] args)
 
     bool ok = true;
     size_t ran;
+    size_t[string] kinds;
     foreach (ref o; oracles)
     {
         // An `-all` or `-replay` oracle runs for hours: only when named.
@@ -95,13 +96,17 @@ int main(string[] args)
             continue;
         foreach (v; o.check())
         {
-            writeln(v.failure.length ? "FAIL " : "pass ", "oracle ", o.id, " ", v.step, ": ",
+            ++kinds[v.failure.length ? "FAIL" : v.kind.length ? v.kind : "pass"];
+            writeln(v.failure.length ? "FAIL" : v.kind.length ? v.kind : "pass", " oracle ", o.id, " ", v.step, ": ",
                 v.failure.length ? v.failure : v.detail);
             ok &= v.failure.length == 0;
             ++ran;
         }
     }
-    writeln(ran, " steps; ", ok ? "all pass" : "some fail");
+    string counted;
+    foreach (k; kinds.keys.sort)
+        counted ~= text("; ", k, " ", kinds[k]);
+    writeln(ran, " steps; ", ok ? "none fails" : "some fail", counted);
     return ok ? 0 : 1;
 }
 
@@ -111,6 +116,7 @@ struct Verdict
     string step;    ///
     string failure; /// empty when it holds
     string detail;  /// what held
+    string kind;    /// how it held, where an oracle counts kinds apart; `pass` when empty
 }
 
 /// An oracle: its id (`16`), and its check.
@@ -125,6 +131,8 @@ immutable Oracle[] oracles = [
     Oracle("2-all", &oracle2All),
     Oracle("2-configured-all", &oracle2ConfiguredAll),
     Oracle("e7", &oracleE7),
+    Oracle("e7-all", &oracleE7All),
+    Oracle("e7-timing-all", &oracleE7Timing),
     Oracle("3", &oracle3),
     Oracle("4", &oracle4),
     Oracle("5", &oracle5),
@@ -327,13 +335,19 @@ string freshCache(string label)
     return dir;
 }
 
+/// The run directory of the last $(LREF run).
+__gshared string lastRunDirectory;
+
 /// Runs the test root of `pkg` against the store beneath `cache`, in a run
 /// directory of its own.
 GraphRun run(string pkg, string cache, RunOptions o = RunOptions.init, string at = null)
 {
     static size_t runs;
     o.cache = cache;
-    o.into = buildPath(cache, "runs", text("oracle-", ++runs));
+    // This process's own, so oracles sharing a store (`ORACLE2_CACHE`) never
+    // share a run directory.
+    o.into = buildPath(cache, "runs", text("oracle-", thisProcessID, "-", ++runs));
+    lastRunDirectory = o.into;
     return runGraph(at.length ? at : root, pkg, o);
 }
 
@@ -412,6 +426,10 @@ string tool(string name)
 
 /// A shell by absolute path.
 string sh() => tool("sh");
+
+/// The pinned dub, never the development shell's forwarding one (ci
+/// CIC30): `$SPARKLES_REAL_DUB` when the shell names it.
+string realDub() => std.process.environment.get("SPARKLES_REAL_DUB", "dub");
 
 // === Oracle 11: test actions ===
 
@@ -3288,14 +3306,23 @@ string equivalence(string pkg, out size_t tests, out bool passed, string configu
     o.jobs = std.process.environment.get("ORACLE2_JOBS", "0").to!uint;
     // Every test's verdict, not only a passing leg's summary line (BGA8).
     o.replayOutput = true;
-    const cache = freshCache("o2");
+    // ORACLE2_CACHE: one store for every request, as a user's runs share
+    // one; a fresh store per request otherwise.
+    const shared_ = std.process.environment.get("ORACLE2_CACHE", null);
+    const cache = shared_.length ? shared_ : freshCache("o2");
     auto g = run(pkg, cache, o);
     scope (exit)
-        if (exists(cache))
-            rmdirRecurse(cache);
+    {
+        // A shared store outlives the request; its run directory does not.
+        const gone = shared_.length ? lastRunDirectory : cache;
+        if (exists(gone))
+            rmdirRecurse(gone);
+    }
     if (g.error.length)
         return "the graph could not plan it: " ~ g.error;
-    string[] dubTest = ["dub", "test", "-q", "--skip-registry=all", ":" ~ pkg];
+    string[] dubTest = [realDub, "test", "-q", "--skip-registry=all", ":" ~ pkg,
+        // The compiler the graph builds with: $DC, else ldc2; dub would take dmd.
+        "--compiler=" ~ std.process.environment.get("DC", "ldc2")];
     if (configuration.length)
         dubTest ~= "--config=" ~ configuration;
     if (buildType.length)
@@ -3311,9 +3338,13 @@ string equivalence(string pkg, out size_t tests, out bool passed, string configu
         write(buildPath(logs, label ~ ".dub.log"), d.output);
     }
     const graphLines = verdictLines(g.log), dubLines = verdictLines(d.output);
-    tests = dubLines.length;
-    if (!dubLines.length)
+    // Each test's line, not the summary's.
+    tests = dubLines.count!(l => l[0] >= 0x80);
+    // dub failed before any test ran: it could not build.
+    if (!dubLines.length && d.status != 0)
         return "dub test reported no verdict:" ~ tailOf(d.output);
+    if (!dubLines.length && !graphLines.length && g.exitCode == 0)
+        return "neither run reported a verdict, so nothing was compared:" ~ tailOf(d.output);
     if ((g.exitCode == 0) != (d.status == 0))
         return text("the graph exited ", g.exitCode, " and dub test ", d.status, ":", tailOf(g.log), tailOf(d.output));
     if (graphLines != dubLines)
@@ -3752,6 +3783,627 @@ Verdict[] oracle2All()
         vs ~= Verdict(name, why, text(n, " verdict lines and the exit status agree"));
     }
     return vs;
+}
+
+// === E7: the matrix ===
+
+/// One request of E7's matrix: `ci test` or `ci build` of `pkg` with `-c`
+/// and `-b` as named (none for dub's default).
+struct MatrixRequest
+{
+    string pkg;           /// the sub-package's short name
+    string configuration; /// `-c`; null for the default
+    string buildType;     /// `-b`; null for the default
+    bool test;            /// `ci test`, else `ci build`
+    string compiler = "ldc2"; /// `--compiler`: the toolchain table's `ldc2` or `dmd`
+
+    /// `test base -c unittest-portable -b unittest`, as the oracle names it.
+    string toString() const
+        => text(test ? "test " : "build ", pkg, configuration.length ? " -c " ~ configuration : "",
+            buildType.length ? " -b " ~ buildType : "", " --compiler=", compiler);
+}
+
+/// Whether `c` of `m` is a test configuration: `unittest`, `unittest-*`, or
+/// one that names the test runner, itself (`allocation-audit`,
+/// `engine-unittest`) or through a recipe that does at its top level (a
+/// benchmark suite's `oracle`): what `dub test -c` builds, not `dub build -c`.
+bool isTestConfiguration(M, T)(ref const M m, ref const T c)
+{
+    static bool runner(D)(const D[] ds) => ds.any!(d => d.rootName == "sparkles" && d.subPackageName == "test-runner");
+    return c.name == "unittest" || c.name.startsWith("unittest-") || runner(c.dependencies) || runner(m.dependencies);
+}
+
+/// Whether the build type `b` compiles the unittests: one `-b` gives `ci test`.
+bool compilesTests(T)(ref const T b)
+    => b.buildOptions.canFind!(o => o.values.canFind("unittests"));
+
+/**
+E7's matrix (build-graph PLAN E7's gate): every request the repository's
+packages make, read from their recipes. For each sub-package of the root
+recipe:
+$(LIST
+    * `ci test` of its test root, and with `-c` of each other test
+        configuration (`isTestConfiguration`), under dub test's `unittest`;
+    * `ci test -b` of its test root under each other build type it declares
+        that compiles the unittests (`unittest-cov`, `unittest-debug`, a
+        package's own such as `unittest-checked`), the `bench*` ones only
+        where its sources hold benchmarks (`@benchmark`, `@workload`), and
+        not `unittest-cov-ctfe`, which no command, workflow or guide names;
+    * `ci build -c` of each other configuration under `checked`, what every
+        Nix artifact ships, and under dub build's default `debug`; and under
+        each other declared build type that compiles no unittests
+        (`wasm-lto`); a recipe that declares no configuration, its default.
+)
+Each with every compiler of `compilers`: with `dmd`, only the test roots
+under `unittest` and `unittest-cov`, what the CI's DMD legs run. And
+`terminal`'s `application` under dub's `release`, which its benchmarking guide
+builds. And every other tracked recipe, by its directory: each
+configuration that is no test one, under `debug`.
+*/
+MatrixRequest[] e7Matrix(const string[] compilers)
+{
+    import std.process : execute;
+
+    MatrixRequest[] requests;
+    foreach (ref s; decodeRecipe(readText(buildPath(root, "dub.sdl"))).subPackages)
+    {
+        const recipe = buildPath(root, s.path, "dub.sdl");
+        if (s.isInline || !exists(recipe))
+            continue;
+        const m = decodeRecipe(readText(recipe));
+        if (!m.name.length || m.name.startsWith(fixturePrefix))
+            continue;
+        // Whether its sources hold benchmarks: what the `bench*` build types
+        // are for (`ci test -b bench -- --bench`).
+        const benchmarks = execute(["git", "-C", root, "grep", "-q", "-E", `@(benchmark|workload|benchCases)\b`, "--",
+            s.path ~ "/*.d"]).status == 0;
+        foreach (dc; compilers)
+        {
+            void add(string configuration, string buildType, bool test)
+            {
+                // DMD: what the CI's DMD legs run, every test root with and
+                // without coverage.
+                if (dc == "dmd" && (!test || (buildType.length && buildType != "unittest-cov")))
+                    return;
+                requests ~= MatrixRequest(m.name, configuration, buildType, test, dc);
+            }
+            add(null, null, true);
+            foreach (ref c; m.configurations)
+                if (c.name != "unittest" && isTestConfiguration(m, c))
+                    add(c.name, null, true);
+            foreach (ref b; m.buildTypes)
+                if (b.name != "unittest" && compilesTests(b) && b.name != "unittest-cov-ctfe"
+                    && (benchmarks || !b.name.startsWith("bench")))
+                    add(null, b.name, true);
+            string[] built;
+            foreach (ref c; m.configurations)
+                if (!isTestConfiguration(m, c))
+                    built ~= c.name;
+            if (!m.configurations.length)
+                built = [null];
+            foreach (c; built)
+            {
+                add(c, "checked", false);
+                add(c, "debug", false);
+                foreach (ref b; m.buildTypes)
+                    if (b.name != "checked" && !compilesTests(b))
+                        add(c, b.name, false);
+            }
+        }
+    }
+    // What the guides build that no recipe declares: dub's `release`, which the
+    // terminal's benchmarking guide and `terminal-benchmark`'s README compare.
+    if (compilers.canFind("ldc2"))
+        requests ~= MatrixRequest("terminal", "application", "release", false, "ldc2");
+    // Every other tracked recipe, a package of its own that `ci build` takes
+    // by its directory (the OS-API demos, the benchmark suites, the
+    // experiments): each configuration that is no test one, under dub
+    // build's default `debug`, as their documents and workflows build them.
+    if (compilers.canFind("ldc2"))
+    {
+        const listed = execute(["git", "-C", root, "ls-files", "--", "*dub.sdl"]);
+        string[] subPackages;
+        foreach (ref s; decodeRecipe(readText(buildPath(root, "dub.sdl"))).subPackages)
+            subPackages ~= s.path;
+        foreach (path; listed.output.lineSplitter)
+        {
+            const dir = dirName(path).idup;
+            if (dir == "." || subPackages.canFind(dir))
+                continue;
+            const m = decodeRecipe(readText(buildPath(root, path)));
+            string[] built;
+            foreach (ref c; m.configurations)
+                if (!isTestConfiguration(m, c))
+                    built ~= c.name;
+            if (!m.configurations.length)
+                built = [null];
+            foreach (c; built)
+                requests ~= MatrixRequest(dir, c, "debug", false, "ldc2");
+        }
+    }
+    return requests;
+}
+
+/**
+E7's gate over its whole matrix (`--only=e7-all`, hours): each request of
+$(LREF e7Matrix) through the build graph and through the pinned dub. A test
+request compares every test's verdict and the exit status (oracle 2's
+`equivalence`); a build request runs `ci build` (the `ci` the worktree
+builds) and `dub build`, and compares their artifacts at the recipe's target
+path: the global symbols each defines, and for an executable the standard
+output and exit status of `--help`, run without a display.
+
+Each verdict is of one kind, counted apart: `MATCH`, the verdicts, symbols or
+behaviour agree; `BUILD-ONLY`, an executable whose symbols agree and whose
+behaviour was not compared, since it prints no usage; `NO-TESTS`, both ran a
+test binary that reports nothing; `NEITHER`, no tool builds it; or `FAIL`.
+A build both fail passes only for a reason $(LREF expectedFailure) lists.
+`ORACLE_E7_PACKAGES` narrows the packages, `ORACLE_E7_KINDS` to `test`
+or `build`, and `ORACLE_E7_SHARD=K/N` takes every N-th package from the K-th
+(from 1), so N copies in N worktrees cover the matrix together;
+`ORACLE_E7_LIST=1` prints the matrix and compares nothing.
+`ORACLE_E7_RESULTS` names a file each verdict is appended to as it lands,
+`ORACLE2_CACHE` one store for every request, and `ORACLE_E7_PRUNE=1` removes
+dub's builds of each build type, in `$DUB_HOME/cache`, once its requests are
+done. A test request that disagrees is run again once, and agreement then is
+noted.
+*/
+Verdict[] oracleE7All()
+{
+    import std.algorithm : endsWith, uniq;
+    import std.process : execute;
+    import std.string : strip;
+
+    auto requests = e7Matrix(std.process.environment.get("ORACLE_E7_COMPILERS", "ldc2").split);
+    const env = std.process.environment.get("ORACLE_E7_PACKAGES", "").split;
+    const kinds = std.process.environment.get("ORACLE_E7_KINDS", "");
+    const shard = std.process.environment.get("ORACLE_E7_SHARD", "1/1").split("/");
+    const k = shard[0].to!size_t, n = shard[1].to!size_t;
+    string[] packages;
+    foreach (r; requests)
+        if (!packages.canFind(r.pkg))
+            packages ~= r.pkg;
+    bool chosen(const MatrixRequest r)
+    {
+        const i = packages.countUntilOf(r.pkg);
+        return (!env.length || env.canFind(r.pkg)) && (!kinds.length || (kinds == "test") == r.test)
+            && i % n == k - 1;
+    }
+    requests = requests.filter!chosen.array;
+    if (!requests.length)
+        return [Verdict("matrix", "the selection names no request", null)];
+    // Never the development shell's forwarding dub, which would hand the
+    // request back to `ci`; and each prune needs a dub home of its own.
+    if (std.process.environment.get("SPARKLES_REAL_DUB", null) is null)
+        return [Verdict("setup", "SPARKLES_REAL_DUB names no dub: run in the development shell", null)];
+    if (std.process.environment.get("ORACLE_E7_PRUNE", null).length && !scratchDubHome)
+        return [Verdict("setup", "ORACLE_E7_PRUNE needs " ~ scratchDubHomeRule, null)];
+    if (std.process.environment.get("ORACLE_E7_LIST", null).length)
+    {
+        foreach (r; requests)
+            writeln(r);
+        return [Verdict("matrix", null, text(requests.length, " requests"))];
+    }
+    const results = std.process.environment.get("ORACLE_E7_RESULTS", null);
+    void record(string line)
+    {
+        writeln(line);
+        std.stdio.stdout.flush();
+        if (results.length)
+            std.file.append(results, line ~ "\n");
+    }
+
+    // The `ci` the worktree builds, against a cache home of its own.
+    string ci, xdg;
+    if (requests.any!(r => !r.test))
+    {
+        // Built each time, so a stale one never stands in for the worktree's.
+        ci = std.process.environment.get("ORACLE_E7_CI", null);
+        if (!ci.length)
+        {
+            const built = execute([realDub, "build", "-q", "--skip-registry=all", "--root=" ~ root, ":ci", "-b",
+                "checked"]);
+            if (built.status != 0)
+                return [Verdict("setup", "cannot build `ci`:\n" ~ built.output, null)];
+        }
+        if (!ci.length)
+            ci = buildPath(root, "apps", "ci", "build", "ci");
+        // A copy: the matrix's own `build ci` requests replace the original.
+        const copy = buildPath(scratch, "ci");
+        std.file.copy(ci, copy);
+        std.file.setAttributes(copy, octal!755);
+        ci = copy;
+        xdg = std.process.environment.get("ORACLE_E7_XDG", freshCache("e7-xdg"));
+    }
+
+    // The whole environment of the child (`Config.newEnv`): one merged with
+    // this process's would keep the display, and a demo would open windows.
+    string[string] noDisplay;
+    foreach (key, value; std.process.environment.toAA)
+        if (key != "DISPLAY" && key != "WAYLAND_DISPLAY")
+            noDisplay[key] = value;
+    // glibc's `extern inline` functions, all an ImportC compile was seen to define.
+    const cLibrary = ["atof": true, "atoi": true, "atol": true, "atoll": true, "bsearch": true, "getchar": true,
+        "putchar": true, "vprintf": true];
+    string symbols(string file, bool dynamic)
+    {
+        const nm = execute(["nm", "-g", "--defined-only", "-j"] ~ (dynamic ? ["-D"] : null) ~ [file]);
+        return nm.status == 0 ? nm.output.lineSplitter.filter!(l => l.length && !l.endsWith(":"))
+            .map!(l => l.idup).array.sort.uniq.join("\n") : null;
+    }
+    string behaviour(string binary)
+    {
+        auto r = execute(["timeout", "-k", "5", "30", binary, "--help"], noDisplay,
+            std.process.Config.stderrPassThrough | std.process.Config.newEnv, size_t.max, dirName(binary));
+        return text("exit ", r.status, "\n", r.output);
+    }
+    string difference(string what, string ours, string theirs)
+    {
+        if (ours == theirs)
+            return null;
+        string why = what ~ " differ:";
+        const a = ours.lineSplitter.array, b = theirs.lineSplitter.array;
+        size_t shown;
+        foreach (l; a)
+            if (!b.canFind(l) && ++shown <= 20)
+                why ~= "\n    graph only: " ~ l;
+        foreach (l; b)
+            if (!a.canFind(l) && ++shown <= 40)
+                why ~= "\n    dub only:   " ~ l;
+        return why;
+    }
+
+    // The requests by compiler and build type, so that with ORACLE_E7_PRUNE
+    // dub's builds of one build type go once its requests are done, and a
+    // disk holds the whole matrix: dub keeps a package's build per build type.
+    static string group(const MatrixRequest r) => r.compiler ~ "/" ~ (r.buildType.length ? r.buildType : "unittest");
+    import std.algorithm : SwapStrategy;
+
+    requests.sort!((a, b) => group(a) < group(b), SwapStrategy.stable);
+    const prune = std.process.environment.get("ORACLE_E7_PRUNE", null).length != 0;
+    void pruneBuildType(string buildType)
+    {
+        import std.path : baseName, expandTilde;
+        import std.regex : matchFirst, regex;
+
+        const home = std.process.environment.get("DUB_HOME", null);
+        const cache = buildPath(home, "cache");
+        if (!prune || !exists(cache))
+            return;
+        // `<configuration>-<build type>-<22-character hash>`, and a test
+        // root's `<name>-test-<configuration>-<build type>-<hash>`: the
+        // longest build type the name ends with is its own, so pruning `debug`
+        // leaves `unittest-debug`'s.
+        static immutable buildTypes = ["debug", "release", "plain", "checked", "unittest", "unittest-debug",
+            "unittest-cov", "unittest-cov-ctfe", "unittest-checked", "bench", "bench-unchecked", "bench-static",
+            "bench-plain", "wasm-lto"];
+        bool ownedBy(string dir)
+        {
+            const hashed = matchFirst(dir, regex("-([A-Za-z0-9_-]{22})$"));
+            if (hashed.empty)
+                return false;
+            const stem = dir[0 .. $ - 23];
+            string longest;
+            foreach (b; buildTypes)
+                if ((stem == b || std.algorithm.endsWith(stem, "-" ~ b)) && b.length > longest.length)
+                    longest = b;
+            return longest == buildType;
+        }
+        void sweep(string builds)
+        {
+            if (exists(builds))
+                foreach (b; std.file.dirEntries(builds, std.file.SpanMode.shallow))
+                    if (b.isDir && !b.isSymlink && ownedBy(baseName(b.name)))
+                        rmdirRecurse(b.name);
+        }
+        foreach (name; std.file.dirEntries(cache, std.file.SpanMode.shallow))
+            foreach (version_; std.file.dirEntries(name.name, std.file.SpanMode.shallow))
+            {
+                sweep(buildPath(version_.name, "build"));
+                foreach (sub; std.file.dirEntries(version_.name, "+*", std.file.SpanMode.shallow))
+                    sweep(buildPath(sub.name, "build"));
+            }
+    }
+
+    Verdict[] vs;
+    foreach (i, r; requests)
+    {
+        scope (exit)
+            if (i + 1 == requests.length || group(requests[i + 1]) != group(r))
+                pruneBuildType(r.buildType.length ? r.buildType : "unittest");
+        const label = r.toString;
+        string failure, detail;
+        bool dubFails;
+        string retried;
+        string kind = "MATCH";
+        if (r.test)
+        {
+            size_t tests;
+            bool passed;
+            std.process.environment["DC"] = r.compiler;
+            failure = equivalence(r.pkg, tests, passed, r.configuration, r.buildType);
+            // A disagreement is run again once: a test that times out under
+            // load, or skips by the threads its process holds, agrees then.
+            if (failure.length && !failure.startsWith("the graph could not plan it"))
+            {
+                const first = failure;
+                failure = equivalence(r.pkg, tests, passed, r.configuration, r.buildType);
+                if (!failure.length)
+                {
+                    retried = "agreed only when run again: ";
+                    record(text("note ", label, ": agreed when run again; first:", tailOf(first, 6)));
+                }
+            }
+            // dub cannot build what the graph builds and passes: listed apart.
+            if (passed && failure.startsWith("dub test reported no verdict"))
+            {
+                dubFails = true;
+                failure = "only dub's run fails: " ~ failure;
+            }
+            else if (!failure.length && passed && tests == 0)
+                kind = "NO-TESTS";
+            else if (failure.startsWith("neither run reported a verdict"))
+            {
+                // A package without tests: both built and ran one, and said nothing.
+                kind = "NO-TESTS";
+                failure = null;
+            }
+            // Both sides failing the same tests is agreement where the build
+            // type removes the assertions or the timing the tests rely on.
+            else if (!failure.length && !passed && !r.buildType.startsWith("bench"))
+                failure = "both runs fail the same tests";
+            detail = text(retried, tests, " verdict lines and the exit status agree", passed ? ", passing" : "; both fail");
+        }
+        else
+        {
+            const configured = r.configuration.length ? ["-c", r.configuration] : null;
+            // A sub-package by its name, any other package by its directory.
+            const directory = r.pkg.canFind("/");
+            string[] args = [ci, "build", directory ? r.pkg : ":" ~ r.pkg] ~ configured ~ ["-b", r.buildType, "--compiler", r.compiler,
+                "--output", "lines"];
+            const ours = execute(args, ["XDG_CACHE_HOME": xdg], std.process.Config.none, size_t.max, root);
+            string artifact;
+            foreach (line; ours.output.lineSplitter)
+                if (line.canFind("built /"))
+                    artifact = line[line.indexOf("built /") + "built ".length .. $].strip.idup;
+            string oursSymbols, oursRun;
+            const dynamic = artifact.endsWith(".so");
+            const executable = artifact.length && !artifact.endsWith(".a") && !dynamic;
+            if (ours.status == 0 && artifact.length)
+            {
+                oursSymbols = symbols(artifact, dynamic);
+                if (executable)
+                    oursRun = behaviour(artifact);
+                std.file.remove(artifact);
+            }
+            const theirs = execute([realDub, "build", "-q", "--skip-registry=all"]
+                ~ (directory ? ["--root=" ~ buildPath(root, r.pkg)] : ["--root=" ~ root, ":" ~ r.pkg]) ~ [
+                "--build=" ~ r.buildType, "--compiler=" ~ r.compiler] ~ configured);
+            if (ours.status != 0 || theirs.status != 0)
+            {
+                if (ours.status == 0 && artifact.length)
+                {
+                    dubFails = true;
+                    failure = "only dub's build fails:" ~ tailOf(theirs.output);
+                }
+                else if ((ours.status == 0) != (theirs.status == 0))
+                    failure = text("ci build exited ", ours.status, " and dub build ", theirs.status, ":",
+                        tailOf(ours.output), tailOf(theirs.output));
+                else if (const reason = expectedFailure(r, ours.output, theirs.output))
+                {
+                    kind = "NEITHER";
+                    detail = text("neither tool builds it: ", reason);
+                }
+                else
+                    failure = "both fail, for no listed reason:" ~ tailOf(ours.output, 4) ~ tailOf(theirs.output, 4);
+            }
+            else if (!artifact.length)
+                failure = "ci build named no artifact:" ~ tailOf(ours.output);
+            else if (!exists(artifact))
+                failure = "dub build left no " ~ artifact;
+            else
+            {
+                // An archive defines what its members do; an executable holds the
+                // archive members its references pull in, which differ when the
+                // graph compiles a library into other objects than dub does
+                // (oracle 2: no binary identity). The graph may hold more (a library
+                // compiled as one object pulls in every module of it), but every
+                // symbol dub's defines must be in it, and `--help` must agree.
+                const theirSymbols = symbols(artifact, dynamic);
+                if (oursSymbols is null || theirSymbols is null)
+                    failure = "nm cannot read an artifact";
+                else if (executable && (oursRun.startsWith("exit 124\n") || oursRun.startsWith("exit 137\n")))
+                    failure = "`--help` did not end within 30 s: nothing was compared";
+                else if (executable)
+                {
+                    const ours_ = oursSymbols.lineSplitter.array, theirs_ = theirSymbols.lineSplitter.array;
+                    // Both sorted (`symbols`), so a set difference is linear.
+                    // Less what the C library defines too: glibc's `extern inline`
+                    // functions (`atoi`, `vprintf`), which an ImportC compile under
+                    // the shell's compiler wrapper (its `-O2`) defines for dub, and
+                    // the graph's hermetic one (BGA4) leaves to the library.
+                    const missing = std.algorithm.setDifference(theirs_, ours_)
+                        .filter!(s => !(s in cLibrary)).array;
+                    failure = missing.length
+                        ? text("the graph's executable lacks ", missing.length, " symbols dub's defines:\n    ",
+                            missing[0 .. missing.length < 20 ? $ : 20].join("\n    "))
+                        : difference("`--help`'s exit status and output", oursRun, behaviour(artifact));
+                    // A program that prints no usage did not act on `--help`: a
+                    // demo that ends for want of a display shows how it fails,
+                    // not what it does, so only its build is compared.
+                    const usage = oursRun.startsWith("exit 0\n") && oursRun.lineSplitter.any!(l => l.strip.startsWith("Usage")
+                        || l.strip.startsWith("usage:") || l.canFind("SYNOPSIS"));
+                    if (!usage)
+                        kind = "BUILD-ONLY";
+                    detail = text(artifact, usage ? ": the same `--help`" : ": no usage text to compare",
+                        "; global symbols ", ours_.length, " and ",
+                        theirs_.length, ", ", std.algorithm.setDifference(ours_, theirs_).count, " the graph's alone");
+                }
+                else
+                {
+                    // Less the C library's, as for an executable.
+                    string own(string s) => s.lineSplitter.filter!(l => !(l in cLibrary)).join("\n");
+                    failure = difference("the defined global symbols", own(oursSymbols), own(theirSymbols));
+                    detail = text(artifact, ": the same global symbols");
+                }
+            }
+        }
+        record(text(dubFails ? "DUB-FAILS" : failure.length ? "FAIL" : kind, " ", label, ": ", failure.length ? failure : detail));
+        vs ~= Verdict(label, failure, detail, kind);
+    }
+    return vs;
+}
+
+/**
+E7's speed bar over a sample of the matrix (`--only=e7-timing-all`): each
+request through `ci` (the worktree's) and through the pinned dub, cold and
+warm, `ORACLE_E7_RUNS` times each (7 by default); `ci` must be no slower by
+the median of either. Cold is an empty store for `ci` (a fresh
+`XDG_CACHE_HOME`) and an empty `$DUB_HOME/cache` for dub, every build gone
+and the sources kept; warm is the same command again. `ORACLE_E7_TIMING`
+names the requests as `<test|build>,<package>,<configuration>,<build type>`,
+separated by spaces. Deletes `$DUB_HOME/cache`, so it runs only with
+`DUB_HOME` set, to a home of its own.
+*/
+Verdict[] oracleE7Timing()
+{
+    import std.algorithm : sum;
+    import std.datetime.stopwatch : AutoStart, StopWatch;
+    import std.process : execute;
+
+    const dubHome = std.process.environment.get("DUB_HOME", null);
+    if (std.process.environment.get("SPARKLES_REAL_DUB", null) is null)
+        return [Verdict("setup", "SPARKLES_REAL_DUB names no dub: run in the development shell", null)];
+    if (!scratchDubHome)
+        return [Verdict("setup", "the cold runs need " ~ scratchDubHomeRule, null)];
+    const runs = std.process.environment.get("ORACLE_E7_RUNS", "7").to!size_t;
+    const sample = std.process.environment.get("ORACLE_E7_TIMING",
+        "test,base,allocation-audit test,font,engine-unittest test,versions,,unittest-debug "
+        ~ "test,versions,,bench-static build,fsx,full,debug build,ui-app,tui,checked "
+        ~ "build,terminal,application,release").split;
+    // Built each time, so a stale one is never measured.
+    const made = execute([realDub, "build", "-q", "--skip-registry=all", "--root=" ~ root, ":ci", "-b", "checked",
+        "--compiler=ldc2"]);
+    if (made.status != 0)
+        return [Verdict("setup", "cannot build `ci`:\n" ~ made.output, null)];
+    const ciBuilt = buildPath(root, "apps", "ci", "build", "ci");
+    const ci = buildPath(scratch, "ci");
+    std.file.copy(ciBuilt, ci);
+    std.file.setAttributes(ci, octal!755);
+
+    double median(double[] xs)
+    {
+        xs.sort;
+        return xs.length % 2 ? xs[$ / 2] : (xs[$ / 2 - 1] + xs[$ / 2]) / 2;
+    }
+    Verdict[] vs;
+    foreach (s; sample)
+    {
+        const p = s.split(",") ~ ["", "", ""];
+        const test = p[0] == "test";
+        const configured = p[2].length ? ["-c", p[2]] : null;
+        const typed = p[3].length ? ["-b", p[3]] : null;
+        const ciArgs = [ci, test ? "test" : "build", ":" ~ p[1]] ~ configured ~ typed ~ ["--compiler", "ldc2",
+            "--output", "lines"] ~ (test ? ["--no-coverage"] : null);
+        const dubArgs = [realDub, test ? "test" : "build", "-q", "--skip-registry=all", ":" ~ p[1],
+            "--compiler=ldc2"] ~ configured ~ typed;
+        const xdg = buildPath(scratch, "timing-xdg");
+        double timed(const string[] args, string[string] env, out int status)
+        {
+            auto sw = StopWatch(AutoStart.yes);
+            status = execute(args, env, std.process.Config.none, size_t.max, root).status;
+            return sw.peek.total!"usecs" / 1e6;
+        }
+        double[] ciCold, ciWarm, dubCold, dubWarm;
+        int status, failed;
+        foreach (_; 0 .. runs)
+        {
+            if (exists(xdg))
+                rmdirRecurse(xdg);
+            ciCold ~= timed(ciArgs, ["XDG_CACHE_HOME": xdg], status);
+            failed |= status;
+        }
+        foreach (_; 0 .. runs)
+        {
+            ciWarm ~= timed(ciArgs, ["XDG_CACHE_HOME": xdg], status);
+            failed |= status;
+        }
+        foreach (_; 0 .. runs)
+        {
+            if (exists(buildPath(dubHome, "cache")))
+                rmdirRecurse(buildPath(dubHome, "cache"));
+            dubCold ~= timed(dubArgs, null, status);
+            failed |= status;
+        }
+        foreach (_; 0 .. runs)
+        {
+            dubWarm ~= timed(dubArgs, null, status);
+            failed |= status;
+        }
+        const cc = median(ciCold), cw = median(ciWarm), dc = median(dubCold), dw = median(dubWarm);
+        const line = text(s, ": cold ci ", cc, " s, dub ", dc, " s; warm ci ", cw, " s, dub ", dw, " s (median of ",
+            runs, ")");
+        writeln(line);
+        std.stdio.stdout.flush();
+        vs ~= Verdict(s, failed ? "a run failed: " ~ line : cc > dc || cw > dw ? "ci is slower: " ~ line : null, line);
+    }
+    return vs;
+}
+
+/// Whether `$DUB_HOME` is one the oracle may empty of builds: it says so itself.
+bool scratchDubHome()
+{
+    const home = std.process.environment.get("DUB_HOME", null);
+    const marker = buildPath(home, "e7-scratch"), cache = buildPath(home, "cache");
+    // A cache that is a link leads out of the scratch home.
+    return home.length && exists(marker) && std.file.isFile(marker)
+        && !(exists(cache) && std.file.isSymlink(cache));
+}
+
+/// ditto
+enum scratchDubHomeRule = "a DUB_HOME of its own, one per shard, holding a file named `e7-scratch`: its builds are deleted";
+
+/**
+Why both tools fail `r` on Linux x86_64, when that is expected; null when it
+is not, and the failure must be looked at.
+*/
+string expectedFailure(const MatrixRequest r, string ours, string theirs)
+{
+    enum refusal = "target type sourceLibrary";
+    if (ours.canFind(refusal) && theirs.canFind(`must not have target type "sourceLibrary"`))
+        return "a source library has no build of its own";
+    if (r.configuration == "android" && ours.canFind("is not for x86_64")
+            && theirs.canFind("Could not resolve configuration"))
+        return "Android's configuration; E5 builds it for its host";
+    if (r.configuration == "wasm" && ours.canFind("ld returned 1") && theirs.canFind("ld returned 1"))
+        return "WebAssembly's configuration; E5 builds it for its host";
+    // Both compile device code for the host: the layout lint refuses the
+    // graph's first where the sources hold test helpers.
+    if (r.configuration == "shaders" && theirs.canFind("ldc2 failed")
+            && (ours.canFind("(BGV4)") || ours.canFind("compile: ")))
+        return "a GPU device build, which shader-compile makes";
+    foreach (platform; ["appkit", "uikit", "win32", "android"])
+        if (r.pkg.canFind("/os-apis/" ~ platform ~ "/") && !ours.canFind("Assert")
+                && (ours.canFind("Error") && theirs.canFind("Error")))
+            return "another platform's demo";
+    if (r.pkg.canFind("/ui-api-demo") && r.configuration.startsWith("bad") && ours.canFind("compile: exit status 1")
+            && theirs.canFind("ldc2 failed"))
+        return "a deliberate compile error";
+    if (r.pkg.canFind("libdecor-variant") || std.algorithm.endsWith(r.pkg, "bench/clay"))
+    {
+        const library = r.pkg.canFind("libdecor") ? "libdecor" : "clay.h";
+        if (theirs.canFind(library))
+            return "the dev shell lacks " ~ library;
+    }
+    return null;
+}
+
+private size_t countUntilOf(const string[] list, string item)
+{
+    foreach (i, l; list)
+        if (l == item)
+            return i;
+    return list.length;
 }
 
 // === Oracle 4: digest audit ===
