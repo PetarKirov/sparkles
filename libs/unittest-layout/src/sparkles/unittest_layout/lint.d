@@ -132,21 +132,28 @@ private:
 
 __gshared bool frontendReady;
 
+// Initializes DMD's frontend once per process, swallowing its diagnostics: a
+// module that does not parse is reported as such, and its compile reports why.
+// Holds DMD's lock (sparkles.d_source.dmd_globals) when called.
+package void ensureFrontend() @system
+{
+    import dmd.frontend : initDMD;
+
+    if (frontendReady)
+        return;
+    initDMD((const ref loc, headerColor, header, messageFormat, args, p1, p2) nothrow => true);
+    frontendReady = true;
+}
+
 LayoutReport checkLayoutImpl(string fileName, const(char)[] source,
     scope bool delegate(const(char)[] module_) @safe dependedOn,
     scope bool delegate(const(char)[] identifier) @safe versionSet) @system
 {
-    import dmd.frontend : initDMD, parseModule;
+    import dmd.frontend : parseModule;
     import dmd.globals : global;
     import dmd.location : Loc;
 
-    if (!frontendReady)
-    {
-        // Diagnostics are swallowed: a module that does not parse is reported
-        // as such, and its compile reports why.
-        initDMD((const ref loc, headerColor, header, messageFormat, args, p1, p2) nothrow => true);
-        frontendReady = true;
-    }
+    ensureFrontend();
 
     // Every parse appends its source to DMD's location table and advances a
     // 32-bit offset past it, and nothing here holds a location past the call:
