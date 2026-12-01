@@ -1,0 +1,4 @@
+DISPUTED fuzz-1000: disputed without an approved override
+FAIL fuzz-1001: [0] got [0, 0, 20, 20] want [0, 0, 10, 20] [1] got [0, 0, 20, 20] want [0, 0, 10, 20]
+DISPUTED fuzz-1003: disputed without an approved override
+pass 2 fail 1 skip 0 disputed 2 of 5
