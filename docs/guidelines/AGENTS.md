@@ -633,7 +633,8 @@ Hooks run on commit and may modify or block it; each bypasses with
 - **check-docs-sidebar** — whole-tree sidebar ↔ pages check whenever `docs/`
   is staged.
 - **check-spec-evidence** — resolves every symbol, file and sub-package a spec's
-  evidence column cites, whenever a spec, a D source or a `dub.sdl` is staged.
+  evidence column cites (a D symbol, or a name a Nix file binds), whenever a
+  spec, a D source, a Nix file or a `dub.sdl` is staged.
   Citations stale when it became a gate are listed in
   `docs/specs/evidence-backlog.txt`, which may only shrink: a new unresolved
   citation fails, and so does a listed one that now resolves (delete its line).

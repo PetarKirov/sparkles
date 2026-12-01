@@ -426,12 +426,13 @@ in
               # Every symbol a spec's evidence column cites must exist in the
               # tree (apps/ci check spec-evidence), against the committed
               # backlog of ones that did not when the gate went on. Whole-tree,
-              # and triggered by D sources as well as specs: a citation goes
+              # and triggered by D sources as well as specs (and the Nix files
+              # whose bindings a row may cite): a citation goes
               # stale when the code it names is renamed, not when the spec is
               # edited. Runs in CI through the lint job's `prek run --all-files`.
               check-spec-evidence = mkCiHook {
                 name = "check-spec-evidence";
-                files = "(^docs/specs/|\\.d$|dub\\.sdl$)";
+                files = "(^docs/specs/|\\.d$|\\.nix$|dub\\.sdl$)";
                 args = [
                   "check"
                   "spec-evidence"
