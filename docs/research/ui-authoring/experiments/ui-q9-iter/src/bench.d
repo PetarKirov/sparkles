@@ -4,10 +4,11 @@ page; the (a) timeline and calendar next to a plain column of the same events.
 */
 module bench;
 
+import bench_compat : benchCaseOld;
 import std.format : format;
 import std.algorithm : sort;
 
-import sparkles.test_runner.attributes : benchmark;
+import sparkles.test_runner.attributes : benchCases;
 import sparkles.test_runner.bench : benchCase, blackBox, Metric, Unit;
 
 import uicore;
@@ -96,12 +97,12 @@ private void register(string name, string view, string[string] labels, Case* c)
         l["view"] = view;
         l["pass"] = pass;
         l["nodes"] = format("%s", c.nodes);
-        benchCase(name: name, labels: l, timed: timed, after: pass == "build" ? checkBuilt : checkLaid,
+        benchCaseOld(name: name, labels: l, timed: timed, after: pass == "build" ? checkBuilt : checkLaid,
             metrics: [Metric(Unit("node"), c.nodes, Metric.Mode.rate)]);
     }
 }
 
-@("ui.primitives") @benchmark @system
+@("ui.primitives") @benchCases @system
 unittest
 {
     const rows = makeRows(1000);
@@ -131,7 +132,7 @@ unittest
     }
 }
 
-@("ui.customLayout") @benchmark @system
+@("ui.customLayout") @benchCases @system
 unittest
 {
     const timeline = makeTimeline(10_000);
