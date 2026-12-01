@@ -23,15 +23,14 @@ import std.json;
 import std.stdio : File;
 
 import css_fixtures;
+import uicore : Ui;
 
 /// Open compliance gaps: fixture → what closing it needs.
 immutable string[string] knownGaps;
 
 shared static this()
 {
-    knownGaps = [
-        "dev_last_baseline": "last-baseline alignment: needs a last-baseline out-field beside the first",
-    ];
+    knownGaps = null; // Round 2: the last two (named lines, last baselines) are closed
 }
 
 /// Round 1's Firefox-only Taffy goldens: superseded by the three-engine oracle (round 2), so only reported.
@@ -121,7 +120,7 @@ unittest
 }
 
 /// Round 2: the three-engine Taffy corpus: passes may not drop below this (it only rises).
-enum taffyOracleFloor = 455;
+enum taffyOracleFloor = 580;
 
 /**
 Round 2: Taffy's grid suite against part A's voted goldens
@@ -156,4 +155,55 @@ unittest
     writefln("taffy grid fixtures, three-engine oracle: pass %s, fail %s, skip %s, disputed %s (of %s)",
         pass, fail, skip, disputed, r.length);
     assert(pass >= taffyOracleFloor, format("%s passing, floor %s", pass, taffyOracleFloor));
+}
+
+/**
+Round 2: the round-1 invariants over every oracle fixture the engine runs
+(margins, min/max sizes, aspect ratios, abspos, named lines, percentages,
+flex and block contents, rtl): the query cache on and off give the same
+edges, every flow box's measure agrees with its arrange, and a second
+layout is identical.
+*/
+@("fixtures.taffy.invariants") @system
+unittest
+{
+    import std.file : dirEntries, exists, readText, SpanMode;
+    import std.string : lineSplitter, strip;
+    if (!exists(fixtureDir ~ "oracle/taffy-grid"))
+        return;
+    auto ui = new Ui;
+    string[] bad;
+    size_t checked;
+    foreach (string f; dirEntries(fixtureDir ~ "oracle/taffy-grid", "shard-*.jsonl", SpanMode.shallow))
+    {
+        bool header = true;
+        foreach (line; readText(f).lineSplitter)
+        {
+            if (line.strip.length == 0)
+                continue;
+            if (header)
+            {
+                header = false;
+                continue;
+            }
+            const fx = parseJSON(line);
+            int[4][] on, off, again;
+            string[] v1, v2, v3;
+            const r = runOracleFixture(fx, ui, true, on, v1);
+            if (r.status == FxResult.Status.skip || r.status == FxResult.Status.disputed)
+                continue;
+            cast(void) runOracleFixture(fx, ui, false, off, v2);
+            cast(void) runOracleFixture(fx, ui, true, again, v3);
+            checked++;
+            const name = fx["name"].str;
+            if (on != off)
+                bad ~= name ~ ": cache on/off differ";
+            if (on != again)
+                bad ~= name ~ ": not deterministic";
+            if (v1.length)
+                bad ~= format("%s: measure/arrange: %-(%s; %)", name, v1);
+        }
+    }
+    assert(checked > 500, format("only %s fixtures checked", checked));
+    assert(bad.length == 0, format("%s of %s fixtures break an invariant:\n  %-(%s\n  %)", bad.length, checked, bad));
 }

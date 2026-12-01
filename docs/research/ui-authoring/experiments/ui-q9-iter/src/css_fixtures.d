@@ -219,7 +219,12 @@ private Track track(string v) @safe
         return minmax(breadth(a[0]), breadth(a[1]));
     }
     if (v.startsWith("fit-content("))
-        return Track(fnAuto(), TrackFn(TF.fitContent, Len.px64(px64(args(v)[0]))));
+    {
+        const a = args(v)[0];
+        if (a.endsWith("%")) // Round 2
+            return Track(fnAuto(), TrackFn(TF.fitContent, Len.init, cast(int) a[0 .. $ - 1].to!double, true));
+        return Track(fnAuto(), TrackFn(TF.fitContent, Len.px64(px64(a))));
+    }
     const b = breadth(v);
     if (b.kind == TF.flex)
         return Track(fnAuto(), b);
@@ -362,11 +367,14 @@ private GA selfAlign(string v, out bool safe) @safe
     switch (v)
     {
         case "normal", "auto": return GA.normal;
-        case "start", "flex-start", "self-start": return GA.start;
-        case "end", "flex-end", "self-end": return GA.end;
+        case "start", "flex-start": return GA.start;
+        case "end", "flex-end": return GA.end;
+        case "self-start": return GA.selfStart; // Round 2
+        case "self-end": return GA.selfEnd;
         case "center": return GA.center;
         case "stretch": return GA.stretch;
         case "baseline", "first baseline": return GA.baseline;
+        case "last baseline": return GA.lastBaseline; // Round 2
         default: throw new Unsupported("alignment " ~ v);
     }
 }
@@ -464,7 +472,8 @@ struct AhemText
             return Measured(0, 0, -1);
         const maxC = maxContent(p);
         const w = c.boundedW && c.maxW < maxC ? c.maxW : maxC;
-        return Measured(w, lines(p, w) * p.glyph, p.glyph * 8 / 10);
+        const n = lines(p, w);
+        return Measured(w, n * p.glyph, p.glyph * 8 / 10, (n - 1) * p.glyph + p.glyph * 8 / 10); // Round 2: the last line's
     }
 
     private static int maxContent(in AhemText p) @safe pure nothrow @nogc
@@ -498,15 +507,30 @@ final class FxD
     Scroll scroll;
     LayoutData data;
     GridItem item; // Round 2: its placement in a parent grid
+    bool dirSet, rtl; // Round 2: `direction` (inherited through `Env.rtl`)
     ubyte border;
     bool isGrid;
     Grid grid;
     bool isFlex, isBlock; // Round 2: a flex or block container with element children
     Flex flex;
-    bool hasKids() const @safe pure nothrow @nogc => isGrid || isFlex || isBlock;
+    bool none; // Round 2: `display: none`
+    bool hasKids() const @safe pure nothrow @nogc => isGrid || isFlex || isBlock || (none && kids.length);
     bool hasText;
     AhemText text;
     FxD[] kids;
+}
+
+/// Round 2: an intrinsic size keyword.
+private SizeKey sizeKey(string v) @safe
+{
+    switch (v.strip)
+    {
+        case "min-content": return SizeKey.minContent;
+        case "max-content": return SizeKey.maxContent;
+        case "fit-content": return SizeKey.fitContent;
+        case "stretch": return SizeKey.stretch;
+        default: return SizeKey.none;
+    }
 }
 
 private Sizing sizing(string v) @safe
@@ -514,28 +538,44 @@ private Sizing sizing(string v) @safe
     v = v.strip;
     if (v == "auto")
         return Sizing.fit;
-    if (v == "max-content" || v == "fit-content")
-        return Sizing.fit;
+    if (v == "max-content" || v == "fit-content" || v == "min-content" || v == "stretch")
+        return Sizing.fit; // Round 2: the keyword itself goes to `Lay.wKey`/`hKey`
     if (v.endsWith("%"))
         return Sizing.percent(v[0 .. $ - 1].to!int);
     return Sizing.fixed(px(v));
 }
 
-private Pad padding(string[string] st) @safe
+private Pad padding(string[string] st, ref Lay lay) @safe
 {
     int[4] p; // t r b l
+    static immutable ubyte[4] bit = [Margin.T, Margin.R, Margin.B, Margin.L];
+    int[4] pc;
+    // Round 2: a percentage (of the containing block's width) goes to `padPct`
+    int one(size_t i, string v)
+    {
+        v = v.strip;
+        if (v.endsWith("%"))
+        {
+            lay.padPctMask |= bit[i];
+            pc[i] = cast(int) v[0 .. $ - 1].to!double;
+            return 0;
+        }
+        lay.padPctMask &= ~bit[i];
+        return px(v);
+    }
     if (auto v = "padding" in st)
     {
         auto t = tokens(*v);
         const n = t.length;
-        int at(size_t i) => px(t[i]);
-        p = n == 1 ? [at(0), at(0), at(0), at(0)] : n == 2 ? [at(0), at(1), at(0), at(1)]
-            : n == 3 ? [at(0), at(1), at(2), at(1)] : [at(0), at(1), at(2), at(3)];
+        const idx = n == 1 ? [0, 0, 0, 0] : n == 2 ? [0, 1, 0, 1] : n == 3 ? [0, 1, 2, 1] : [0, 1, 2, 3];
+        foreach (i; 0 .. 4)
+            p[i] = one(i, t[idx[i]]);
     }
     static immutable string[4] side = ["top", "right", "bottom", "left"];
     foreach (i, s; side)
         if (auto v = ("padding-" ~ s) in st)
-            p[i] = px(*v);
+            p[i] = one(i, *v);
+    lay.padPct = Pad(cast(ushort) pc[3], cast(ushort) pc[0], cast(ushort) pc[1], cast(ushort) pc[2]);
     foreach (v; p)
         if (v < 0 || v > ushort.max)
             throw new Unsupported("padding beyond 65535");
@@ -547,17 +587,16 @@ private Margin margins(string[string] st) @safe
 {
     Margin m;
     int[4] p; // t r b l
-    bool[4] au;
+    bool[4] au, pc;
     void one(size_t i, string v)
     {
         v = v.strip;
-        if (v == "auto")
-            au[i] = true;
-        else
-        {
-            au[i] = false;
+        au[i] = v == "auto";
+        pc[i] = v.endsWith("%");
+        if (pc[i])
+            p[i] = cast(int) v[0 .. $ - 1].to!double;
+        else if (!au[i])
             p[i] = px(v);
-        }
     }
     if (auto v = "margin" in st)
     {
@@ -573,7 +612,46 @@ private Margin margins(string[string] st) @safe
             one(i, *v);
     m.t = p[0]; m.r = p[1]; m.b = p[2]; m.l = p[3];
     m.autos = cast(ubyte) ((au[0] ? Margin.T : 0) | (au[1] ? Margin.R : 0) | (au[2] ? Margin.B : 0) | (au[3] ? Margin.L : 0));
+    m.pcts = cast(ubyte) ((pc[0] ? Margin.T : 0) | (pc[1] ? Margin.R : 0) | (pc[2] ? Margin.B : 0) | (pc[3] ? Margin.L : 0));
     return m;
+}
+
+/// Round 2: `left`/`top`/`right`/`bottom`/`inset` (px, %, `auto`).
+private Inset insets(string[string] st) @safe
+{
+    Inset r;
+    void one(ubyte bit, ref int at, string v)
+    {
+        v = v.strip;
+        if (v == "auto")
+        {
+            r.set &= ~bit;
+            return;
+        }
+        r.set |= bit;
+        if (v.endsWith("%"))
+        {
+            r.pcts |= bit;
+            at = cast(int) v[0 .. $ - 1].to!double;
+        }
+        else
+            at = px(v);
+    }
+    if (auto v = "inset" in st)
+    {
+        auto t = tokens(*v);
+        const n = t.length;
+        const idx = n == 1 ? [0, 0, 0, 0] : n == 2 ? [0, 1, 0, 1] : n == 3 ? [0, 1, 2, 1] : [0, 1, 2, 3];
+        one(Margin.T, r.t, t[idx[0]]);
+        one(Margin.R, r.r, t[idx[1]]);
+        one(Margin.B, r.b, t[idx[2]]);
+        one(Margin.L, r.l, t[idx[3]]);
+    }
+    if (auto v = "top" in st) one(Margin.T, r.t, *v);
+    if (auto v = "right" in st) one(Margin.R, r.r, *v);
+    if (auto v = "bottom" in st) one(Margin.B, r.b, *v);
+    if (auto v = "left" in st) one(Margin.L, r.l, *v);
+    return r;
 }
 
 /// Round 2: a `min-*` (`auto`) or `max-*` (`none`) size.
@@ -614,33 +692,60 @@ private immutable string[] supportedProps = [
     "margin", "margin-left", "margin-right", "margin-top", "margin-bottom", "min-width", "max-width", "min-height",
     "max-height", "aspect-ratio",
     "flex-grow", "flex-shrink", "flex-basis", "flex-direction", "flex-wrap",
+    "left", "right", "top", "bottom", "inset", "overflow-x", "overflow-y",
     // paint only: no effect on geometry
-    "background", "background-color", "border-color", "border-style", "color", "z-index", "visibility",
+    "background", "background-color", "border-color", "border-style", "color", "z-index", "visibility", "outline",
+    "grid",
 ];
 
-FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false) @safe
+FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false, bool inNone = false, bool rtlIn = false) @safe
 {
     auto d = new FxD;
     foreach (k, v; e.style)
         if (!supportedProps.canFind(k))
             throw new Unsupported("property " ~ k);
     if (auto v = "position" in e.style)
-        if (*v != "relative" && !root)
+    {
+        if (*v == "absolute" && !root) // Round 2
+            d.lay.absolute = true;
+        else if (*v != "relative" && !root)
             throw new Unsupported("position " ~ *v);
+    }
+    if (auto v = "direction" in e.style) // Round 2
+    {
+        d.dirSet = true;
+        d.rtl = (*v).strip == "rtl";
+    }
+    const rtlHere = d.dirSet ? d.rtl : rtlIn; // inherited
+    d.lay.inset = insets(e.style); // Round 2 (on a relatively positioned box they move it: unsupported)
+    // (on a relatively positioned box the insets are offsets: the core moves it after layout)
     if (auto v = "box-sizing" in e.style)
         if (*v != "border-box")
             throw new Unsupported("box-sizing " ~ *v);
     if (auto v = "font-size" in e.style)
         fontPx = px(*v);
     const display = e.style.get("display", "flex");
+    if (display == "none" || inNone) // Round 2: no box; it (and its subtree) measures 0 × 0 at the page origin
+    {
+        d.none = true;
+        foreach (k; e.kids)
+            d.kids ~= lower(k, false, fontPx, false, true);
+        return d;
+    }
     d.isGrid = display == "grid";
     if (!d.isGrid && display != "flex" && display != "block")
         throw new Unsupported("display " ~ display);
     if (auto v = "width" in e.style)
+    {
         d.lay.w = sizing(*v);
+        d.lay.wKey = sizeKey(*v);
+    }
     if (auto v = "height" in e.style)
+    {
         d.lay.h = sizing(*v);
-    d.lay.pad = padding(e.style);
+        d.lay.hKey = sizeKey(*v);
+    }
+    d.lay.pad = padding(e.style, d.lay);
     d.lay.borderBox = true; // Round 2: every fixture box is `box-sizing: border-box`
     d.lay.margin = margins(e.style);
     if (auto v = "min-width" in e.style) d.lay.minW = limit(*v, false);
@@ -673,20 +778,58 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false) @safe
         foreach (v; bw)
             if (v < 0 || d.lay.pad.l + v > ushort.max)
                 throw new Unsupported("border width");
+        d.lay.border = Pad(cast(ushort) bw[3], cast(ushort) bw[0], cast(ushort) bw[1], cast(ushort) bw[2]);
         d.lay.pad.t = cast(ushort) (d.lay.pad.t + bw[0]);
         d.lay.pad.r = cast(ushort) (d.lay.pad.r + bw[1]);
         d.lay.pad.b = cast(ushort) (d.lay.pad.b + bw[2]);
         d.lay.pad.l = cast(ushort) (d.lay.pad.l + bw[3]);
     }
-    if (auto v = "overflow" in e.style)
+    // Round 2: `overflow` per axis; `scroll` reserves a 15 px scrollbar gutter (the base stylesheet's
+    // width; Chromium and WebKit use it, Firefox 12 px) between the border and the padding: a vertical
+    // bar at the right, a horizontal one at the bottom.
     {
-        if (*v == "visible")
+        string ox = e.style.get("overflow", "visible"), oy = ox;
+        if (auto v = "overflow" in e.style)
         {
+            auto t = tokens(*v);
+            ox = t[0];
+            oy = t.length > 1 ? t[1] : t[0];
         }
-        else if (*v == "hidden" || *v == "clip")
-            d.scroll = Scroll(x: true, y: true);
-        else
-            throw new Unsupported("overflow " ~ *v ~ " (scrollbar gutters)");
+        if (auto v = "overflow-x" in e.style) ox = (*v).strip;
+        if (auto v = "overflow-y" in e.style) oy = (*v).strip;
+        bool clipOf(string s)
+        {
+            if (s == "visible")
+                return false;
+            if (s == "hidden" || s == "clip" || s == "scroll" || s == "auto")
+                return true;
+            throw new Unsupported("overflow " ~ s);
+        }
+        const cx = clipOf(ox), cy = clipOf(oy);
+        // a box clipping one axis is a scroll container in both (`visible` computes to `auto`). `auto`
+        // shows a scrollbar only when the content overflows, which this harness does not know before
+        // layout: it reserves no gutter (every corpus fixture's `auto` axis fits its content)
+        if (cx || cy)
+            d.scroll = Scroll(x: cx || cy, y: cx || cy);
+        enum bar = 15;
+        if (oy == "scroll" && rtlHere) // a vertical bar is at the inline end: the left in rtl
+        {
+            d.lay.pad.l = cast(ushort) (d.lay.pad.l + bar);
+            d.lay.border.l = cast(ushort) (d.lay.border.l + bar);
+            d.lay.gutter.l = bar;
+        }
+        else if (oy == "scroll")
+        {
+            d.lay.pad.r = cast(ushort) (d.lay.pad.r + bar);
+            d.lay.border.r = cast(ushort) (d.lay.border.r + bar);
+            d.lay.gutter.r = bar;
+        }
+        if (ox == "scroll")
+        {
+            d.lay.pad.b = cast(ushort) (d.lay.pad.b + bar);
+            d.lay.border.b = cast(ushort) (d.lay.border.b + bar);
+            d.lay.gutter.b = bar;
+        }
     }
     // placement in the parent grid
     // Round 2: placement as a `GridItem` record (names, spans of any size)
@@ -739,6 +882,14 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false) @safe
     {
         Grid g;
         AxisTemplate tc, tr;
+        if (auto v = "grid" in e.style) // Round 2: the `grid` shorthand's template form (`rows / columns`)
+        {
+            if ((*v).canFind("auto-flow") || (*v).canFind('"') || !(*v).canFind("/"))
+                throw new Unsupported("grid " ~ *v);
+            auto parts = (*v).split("/");
+            tr = parseTemplate(parts[0]);
+            tc = parseTemplate(parts[1]);
+        }
         if (auto v = "grid-template" in e.style)
         {
             auto parts = (*v).split("/");
@@ -778,16 +929,18 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false) @safe
         if (auto v = "grid-auto-columns" in e.style)
         {
             const t = tokens(*v);
-            if (t.length != 1)
-                throw new Unsupported("multi-track grid-auto-columns");
-            g.autoCols = track(t[0]);
+            if (t.length == 1)
+                g.autoCols = track(t[0]);
+            else // Round 2
+                g.autoColList = t.map!(x => track(x)).array.idup;
         }
         if (auto v = "grid-auto-rows" in e.style)
         {
             const t = tokens(*v);
-            if (t.length != 1)
-                throw new Unsupported("multi-track grid-auto-rows");
-            g.autoRows = track(t[0]);
+            if (t.length == 1)
+                g.autoRows = track(t[0]);
+            else
+                g.autoRowList = t.map!(x => track(x)).array.idup;
         }
         if (auto v = "grid-auto-flow" in e.style)
         {
@@ -795,16 +948,31 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false) @safe
             g.flow = f == "row" ? Flow.row : f == "column" ? Flow.column : f == "row dense" || f == "dense"
                 ? Flow.rowDense : f == "column dense" ? Flow.columnDense : throw new Unsupported("flow " ~ f);
         }
+        // Round 2: a gap may be a percentage
+        void gapOf(string v, ref Len l, ref int pct)
+        {
+            v = v.strip;
+            if (v.endsWith("%"))
+            {
+                pct = cast(int) (v[0 .. $ - 1].to!double * 100 + 0.5);
+                l = Len.init;
+            }
+            else
+            {
+                l = Len.px64(px64(v));
+                pct = -1;
+            }
+        }
         if (auto v = "gap" in e.style)
         {
             const t = tokens(*v);
-            g.rowGap = Len.px64(px64(t[0]));
-            g.colGap = Len.px64(px64(t.length > 1 ? t[1] : t[0]));
+            gapOf(t[0], g.rowGap, g.rowGapPct);
+            gapOf(t.length > 1 ? t[1] : t[0], g.colGap, g.colGapPct);
         }
         if (auto v = "column-gap" in e.style)
-            g.colGap = Len.px64(px64(*v));
+            gapOf(*v, g.colGap, g.colGapPct);
         if (auto v = "row-gap" in e.style)
-            g.rowGap = Len.px64(px64(*v));
+            gapOf(*v, g.rowGap, g.rowGapPct);
         if (auto v = "justify-items" in e.style)
             g.justifyItems = selfAlign(*v);
         if (auto v = "align-items" in e.style)
@@ -820,22 +988,19 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false) @safe
             g.alignContent = contentAlign(*v, safe);
             g.alignSafe = safe;
         }
-        if (auto v = "direction" in e.style)
-            g.rtl = *v == "rtl";
+        // Round 2: `direction` comes through the env (`Env.rtl`), inherited
         d.grid = g;
         foreach (k; e.kids)
         {
             if (k.tag != "div")
                 throw new Unsupported("element " ~ k.tag);
-            d.kids ~= lower(k, false, fontPx, false);
+            d.kids ~= lower(k, false, fontPx, false, false, rtlHere);
         }
         if (e.text.strip.length)
             throw new Unsupported("text directly in a grid");
         return d;
     }
-    if (auto v = "direction" in e.style)
-        if (*v != "ltr")
-            throw new Unsupported("direction on a non-grid");
+    // (Round 2: `direction` is inherited through the env, set below for any element)
     // Round 2: a flex or block container with element children
     if (e.kids.length)
     {
@@ -879,7 +1044,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10, bool inFlex = false) @safe
         {
             if (k.tag != "div")
                 throw new Unsupported("element " ~ k.tag);
-            d.kids ~= lower(k, false, fontPx, d.isFlex);
+            d.kids ~= lower(k, false, fontPx, d.isFlex, false, rtlHere);
         }
         return d;
     }
@@ -924,19 +1089,23 @@ import std.array : appender;
 private Node buildFx(ref Ui ui, const(FxD) d) @safe pure nothrow @nogc
 {
     const item = ui.itemData(d.item); // Round 2: read by a parent grid
+    const env = d.dirSet ? EnvOverride(true, Env(rtl: d.rtl)) : EnvOverride.init;
+    if (d.none)
+        return ui.box(layout: Lay(w: Sizing.fixed(0), h: Sizing.fixed(0)), floating: Floating(active: true, to: FloatTo.root),
+            children: d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
     if (d.isGrid)
-        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, border: d.border, custom: ui.layout(d.grid), children:
+        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, custom: ui.layout(d.grid), children:
             d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
     if (d.isFlex)
-        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, border: d.border, custom: ui.layout(d.flex), children:
+        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, custom: ui.layout(d.flex), children:
             d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
     if (d.isBlock)
-        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, border: d.border, custom: ui.layout(Block()), children:
+        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, custom: ui.layout(Block()), children:
             d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
     if (d.hasText)
-        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, border: d.border, children:
+        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, children:
             ui.box(custom: ui.layout(d.text)));
-    return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, border: d.border);
+    return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border);
 }
 
 /// The rects of the built fixture, pre-order over its elements (the text
@@ -1127,6 +1296,14 @@ no golden: it is reported, not run.
 */
 FxResult runOracleFixture(const JSONValue fx, Ui* ui) @trusted
 {
+    int[4][] got;
+    string[] viol;
+    return runOracleFixture(fx, ui, true, got, viol);
+}
+
+/// ditto, with the query cache on or off, giving back our edges and measure/arrange disagreements.
+FxResult runOracleFixture(const JSONValue fx, Ui* ui, bool cache, out int[4][] gotEdges, out string[] violations) @trusted
+{
     const status = fx["status"].str;
     if ("expected" !in fx.object)
         return FxResult(FxResult.Status.disputed, status ~ " without an approved override");
@@ -1168,6 +1345,8 @@ FxResult runOracleFixture(const JSONValue fx, Ui* ui) @trusted
         ui.reset();
         ui.surface = Surface(W, H, Backend.terminal);
         ui.theme = null;
+        ui.intrinsicCache = cache;
+        scope (exit) ui.intrinsicCache = true;
         const top = vp !is null ? vp : d;
         cast(void) ui.frame(Env(), (*ui).box(layout: Lay(dir: Dir.stack, w: Sizing.fixed(W), h: Sizing.fixed(H)),
             children: buildFx(*ui, top)));
@@ -1176,6 +1355,8 @@ FxResult runOracleFixture(const JSONValue fx, Ui* ui) @trusted
         if (vp !is null)
             root = Node(ui.kidsOf(root)[0]);
         const got = ourEdges(*ui, root, d);
+        gotEdges = got.dup;
+        violations = ui.agreementViolations;
         if (got.length != want.length)
             return FxResult(FxResult.Status.fail, format("%s elements, the golden %s", got.length, want.length));
         string diffs;

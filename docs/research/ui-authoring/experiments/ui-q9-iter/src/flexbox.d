@@ -60,7 +60,7 @@ struct Flex
             if (ctx.floatingOf(e))
                 continue;
             const css = ctx.cssOf(e);
-            const m = marL(css.margin) + marR(css.margin);
+            const m = marL(css.margin.resolved(-1)) + marR(css.margin.resolved(-1));
             int v;
             if (p.column)
                 v = crossContribution(e, which, ctx) + m;
@@ -170,8 +170,9 @@ private void run(in Flex p, ref FlexOut o, int innerW, int innerH, scope ref Lay
         ref it = items[m++];
         it.e = e;
         it.kid = i;
+        ctx.cbOf(e, innerW); // Round 2: percentage padding against the container's width
         const css = ctx.cssOf(e);
-        const mg = css.margin;
+        const mg = css.margin.resolved(innerW); // Round 2: percentages of the container's width
         it.mS = col ? marT(mg) : marL(mg);
         it.mE = col ? marB(mg) : marR(mg);
         it.cS = col ? marL(mg) : marT(mg);
@@ -446,14 +447,14 @@ private void run(in Flex p, ref FlexOut o, int innerW, int innerH, scope ref Lay
         ref k = kids[it.kid];
         if (col)
         {
-            k.x = it.y;
+            k.x = ctx.rtl ? innerW - it.y - it.cross : it.y; // Round 2: a column's cross start is the right in rtl
             k.y = it.x;
             k.w = it.cross;
             k.h = it.target;
         }
         else
         {
-            k.x = p.reverse ? innerW - it.x - it.target : it.x;
+            k.x = p.reverse != ctx.rtl ? innerW - it.x - it.target : it.x; // Round 2: rtl reverses a row
             k.y = it.y;
             k.w = it.target;
             k.h = it.cross;
@@ -605,7 +606,7 @@ struct Block
             if (ctx.floatingOf(e))
                 continue;
             const css = ctx.cssOf(e);
-            mx = max(mx, crossContribution(e, which, ctx) + marL(css.margin) + marR(css.margin));
+            mx = max(mx, crossContribution(e, which, ctx) + marL(css.margin.resolved(-1)) + marR(css.margin.resolved(-1)));
         }
         return mx;
     }
@@ -629,8 +630,9 @@ private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] 
         const e = ctx.kid(i);
         if (ctx.floatingOf(e))
             continue;
+        ctx.cbOf(e, innerW); // Round 2: percentage padding
         const css = ctx.cssOf(e);
-        const mg = css.margin;
+        const mg = css.margin.resolved(innerW); // Round 2: percentages of the container's width
         const s = ctx.widthOf(e);
         const room = innerW - marL(mg) - marR(mg);
         int w;
@@ -638,6 +640,12 @@ private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] 
             w = s.value;
         else if (s.mode == SizeMode.percent)
             w = cast(int) (cast(long) innerW * s.value / 100);
+        else if (css.wKey == SizeKey.minContent)
+            w = ctx.minContentOf(e);
+        else if (css.wKey == SizeKey.maxContent)
+            w = ctx.maxContentOf(e);
+        else if (css.wKey == SizeKey.fitContent)
+            w = min(ctx.maxContentOf(e), max(ctx.minContentOf(e), room));
         else
             w = room;
         w = ctx.clampOf(e, false, w, innerW);
@@ -666,8 +674,8 @@ private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] 
             baseline = y + ctx.baselineOf(e, w);
         if (kids !is null)
         {
-            kids[i].x = x;
-            kids[i].y = first ? y : y;
+            kids[i].x = ctx.rtl ? innerW - x - w : x; // Round 2: rtl mirrors a block's children
+            kids[i].y = y;
             kids[i].w = w;
             kids[i].h = h;
         }

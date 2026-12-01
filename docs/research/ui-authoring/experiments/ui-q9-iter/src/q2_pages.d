@@ -82,13 +82,26 @@ static immutable Track[1] kpiRepeat = [minmax(fnPx(200), fnFr)];
 Grid dashGrid() => Grid(cols: dashCols, rows: dashRows, areas: dashAreas,
     colGap: space(Space.s, Space.l), rowGap: space(Space.s, Space.m));
 
+// Round 2: below `dashNarrow` the three columns' fixed minimums (a 160 px nav, 200 px tiles) overflow:
+// one column, the areas stacked (a breakpoint at build, as `shell` does; the viewer showed it at 360 px).
+static immutable Track[1] dashColsNarrow = [minmax(fnPx(0), fnFr())];
+static immutable Track[5] dashRowsNarrow = [autoTrack, autoTrack, fr(), autoTrack, autoTrack];
+static immutable string[5] dashAreasNarrow = ["head", "nav", "main", "side", "foot"];
+/// Round 2: the width below which the dashboard stacks (px; cells on a terminal).
+enum int dashNarrow = 640, dashNarrowCells = 64;
+
+/// Round 2: the dashboard's grid for a surface `w` wide.
+Grid dashGridFor(int w, Backend b) => w < (b == Backend.gui ? dashNarrow : dashNarrowCells)
+    ? Grid(cols: dashColsNarrow, rows: dashRowsNarrow, areas: dashAreasNarrow, rowGap: space(Space.s, Space.m))
+    : dashGrid();
+
 /// KPI tiles: as many 200-px-or-wider columns as fit.
 Grid kpiGrid() => Grid(colRepeat: AutoRepeat(RepeatMode.autoFit, 0, kpiRepeat), colGap: space(Space.xs, Space.s),
     rowGap: space(Space.xs, Space.s));
 
 Node dashboard(ref Ui ui, NamedOnly _ = NamedOnly.init, scope const(Item)[] tools = null,
     scope const(string)[] nav = null, scope const(Field)[] kpis = null, scope const(string)[] events = null)
-    => ui.box(layout: Lay(w: Sizing.grow, h: Sizing.grow), custom: ui.layout(dashGrid()), children:
+    => ui.box(layout: Lay(w: Sizing.grow, h: Sizing.grow), custom: ui.layout(dashGridFor(ui.surface.w, ui.surface.backend)), children:
         ui.box(layout: Lay(dir: Dir.row, gap: 8, w: Sizing.grow), data: area("head"), sem: Sem(role: Role.toolbar),
             children:
             ui.text(text: "Operations", slot: Slot.heading, wrap: Wrap.none, size: step(3)),
@@ -130,7 +143,9 @@ private Node kpiRows(ref Ui ui, scope const(Field)[] kpis, int perRow)
 
 // ── 2b/3b. a form on Grid, fieldsets as subgrids ────────────────────────────
 
-static immutable Track[2] formCols = [maxContent, fr()];
+// Round 2: the value track is `minmax(0, 1fr)`: a `1fr` (`minmax(auto, 1fr)`) cannot go below its longest
+// value, so at 360 px the values ran past their fieldsets; now they wrap in what the labels leave
+static immutable Track[2] formCols = [maxContent, minmax(fnPx(0), fnFr())];
 
 Grid formGrid() => Grid(cols: formCols, colGap: space(Space.s), rowGap: space(Space.s));
 /// A fieldset adopts the form's two columns; its rows are its own.
