@@ -430,11 +430,11 @@
     "ldc-sparkles": {
       "flake": false,
       "locked": {
-        "lastModified": 1795738249,
-        "narHash": "sha256-ahAsZDd00YodelUQSQuXL7RAG13ds3hjWCsSkoqZuGQ=",
+        "lastModified": 1796116632,
+        "narHash": "sha256-HDIJl+dI/hJGXCEsxnaUlCl/+DVz/IugI5fYblsyAn0=",
         "ref": "sparkles/main",
-        "rev": "d04661844b331fed5c1e6a6a2c2ab3a0c1a49e51",
-        "revCount": 49406,
+        "rev": "f3093152b63e67b26f3a4fd618da862c13022684",
+        "revCount": 49407,
         "submodules": true,
         "type": "git",
         "url": "https://github.com/PetarKirov/ldc"
