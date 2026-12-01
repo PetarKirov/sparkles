@@ -280,8 +280,8 @@ lexer's output depends on hidden `Id` state (`__EOF__`, `#line`);
 
 ## 4. LDC: `sparkles/main`
 
-[PetarKirov/ldc `sparkles/main`](https://github.com/PetarKirov/ldc/compare/df98a635a7ba665d8907c7cfd7cbd0f2f1aa7810...d04661844b331fed5c1e6a6a2c2ab3a0c1a49e51)
-is LDC master with 100 commits. The fork review lists each with its
+[PetarKirov/ldc `sparkles/main`](https://github.com/PetarKirov/ldc/compare/df98a635a7ba665d8907c7cfd7cbd0f2f1aa7810...f3093152b63e67b26f3a4fd618da862c13022684)
+is LDC master with 101 commits. The fork review lists each with its
 regression test and an "Upstreamable" verdict. Here they are grouped by the
 pull request each group would become. Commits are named by short hash within
 that pinned range. Two entries have a branch of their own: UL23's
@@ -318,6 +318,7 @@ its `fix/*` branch on LDC master.
 | UL22 | ImportC: a member of an all-default compound literal of a zero-initialized struct (`f((W){ { } }.wrapped)`)                                          | none: to fix in `gen/llvmhelpers.cpp` `DtoSymbolAddress`                                                                                                                                                                                                                                                 | Clay's `CLAY(id, { })` through ImportC (worked around in the UI bench)                                                                                                            | none; DMD compiles it                                                                                                                                                                       | `needs-work` |
 | UL23 | Copy an sret function's `__result` into the return value when a GC closure holds it (a `return` in an associative-array or `opApply` `foreach` body) | [`341bb78fb7`](https://github.com/PetarKirov/ldc/commit/341bb78fb7d0dee906f5533f0752476d11c1431f), the tip of `fix/aa-foreach-sret-return` (off `sparkles/main`, not pushed)                                                                                                                             | Any function that returns a struct from such a body and captures a local in a closure; sparkles' `planRepository` (`apps/ci/src/graph_driver.d`) iterates sorted keys to avoid it | none; a regression in LDC 1.43, so an issue first; issue and PR text in §8. The DMD side is UD15                                                                                            | `needs-work` |
 | UL24 | `-makedeps-probes`: the import and string-import searches as their factors (roots, candidates, where each lookup resolved), not their expansion      | [`b4d4cc7c65`](https://github.com/PetarKirov/ldc/commit/b4d4cc7c65df4954e8300e10cf010e35df97ca6b), the tip of `feat/makedeps-probes` (off `sparkles/main`, pushed); test-only [`d04661844b`](https://github.com/PetarKirov/ldc/commit/d04661844b331fed5c1e6a6a2c2ab3a0c1a49e51), on `sparkles/main` only | The build graph's manifests (BGK2): a compile's expanded list is megabytes                                                                                                        | none; the frontend part to dlang/dmd, after UL11's `-makedeps-absent`; PR text in §8                                                                                                        | `needs-work` |
+| UL25 | `-makedeps-bodies`: the function bodies of each imported, uncompiled module that the compilation parsed but never read; with it, the parser names its generated identifiers by location | [`f3093152b6`](https://github.com/PetarKirov/ldc/commit/f3093152b63e67b26f3a4fd618da862c13022684)                                                                                              | The build graph's interface cutoff (BGK10, D35)                                       | after UL24                                                                                                                                                                                  | `needs-work` |
 
 UL2 and UL3 are blocked on UL1 and on the LLVM entries UV1–UV2. UL14 is
 blocked on LDC adopting LLVM 24, and UL15 on UL14. UL6, UL9 and UL20 change
@@ -433,9 +434,10 @@ Seven chains decide the order:
    WebAssembly series can be proposed.
 5. **Drops.** UD4, UL7, UL8, UL16, UL19, UL21 and UP1 leave the forks at their
    next rebase (TCU4).
-6. **Dependency output.** UL11 → UL24: the probes option summarizes UL11's
-   `-makedeps-absent` searches, so it is proposed after it or together with
-   it. UL24's frontend part goes to dlang/dmd (§4).
+6. **Dependency output.** UL11 → UL24 → UL25: the probes option summarizes
+   UL11's `-makedeps-absent` searches, so it is proposed after it or together
+   with it; UL24's frontend part goes to dlang/dmd (§4). The bodies option
+   extends the same family and goes last.
 7. **Stale constant bytes.** UD12, UD13 → UD14. With UD14 merged the push
    no longer reads the bytes UD12 and UD13 clear, so their tests pass without
    their fixes; proposed first, each is red on revert upstream. UD14's
