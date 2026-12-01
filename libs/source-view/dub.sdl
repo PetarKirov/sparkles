@@ -20,6 +20,9 @@ configuration "library" {
     // signatures), so source-view must compile inside each dependent too — see
     // docs/guidelines/importc-c-libraries.md.
     targetType "sourceLibrary"
+    // Test support, `version (unittest)` throughout: the test root alone
+    // compiles it (build-graph BGV4).
+    excludedSourceFiles "src/sparkles/source_view/goldens.d"
 }
 
 configuration "unittest" {

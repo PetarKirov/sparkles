@@ -90,29 +90,28 @@ unittest
         assert(result.error.code == TsErrorCode.unsupportedPlatform);
 }
 
-version (unittest)
+/**
+Test helper: loads `lang` from the `$SPARKLES_TS_GRAMMAR_PATH` bundle, or
+skips the calling test when the bundle (or the grammar) is unavailable. A
+template outside `version (unittest)`, so the library compiles none of it and
+every build sees the same declaration (build-graph BGV4).
+*/
+package Grammar loadGrammarForTest()(string lang)
 {
-    /**
-    Test helper: loads `lang` from the `$SPARKLES_TS_GRAMMAR_PATH` bundle, or
-    skips the calling test when the bundle (or the grammar) is unavailable.
-    */
-    package Grammar loadGrammarForTest(string lang) @system
-    {
-        import std.file : exists;
-        import std.path : buildPath;
-        import std.process : environment;
-        import sparkles.test_runner.skip : skipTest;
+    import std.file : exists;
+    import std.path : buildPath;
+    import std.process : environment;
+    import sparkles.test_runner.skip : skipTest;
 
-        const root = environment.get("SPARKLES_TS_GRAMMAR_PATH");
-        if (root is null || root.length == 0)
-            skipTest("SPARKLES_TS_GRAMMAR_PATH not set (enter `nix develop`)");
-        const so = buildPath(root, lang, "parser");
-        if (!so.exists)
-            skipTest("grammar not in the bundle: " ~ lang);
-        auto loaded = loadGrammar(so, lang);
-        assert(!loaded.hasError);
-        return loaded.value;
-    }
+    const root = environment.get("SPARKLES_TS_GRAMMAR_PATH");
+    if (root is null || root.length == 0)
+        skipTest("SPARKLES_TS_GRAMMAR_PATH not set (enter `nix develop`)");
+    const so = buildPath(root, lang, "parser");
+    if (!so.exists)
+        skipTest("grammar not in the bundle: " ~ lang);
+    auto loaded = loadGrammar(so, lang);
+    assert(!loaded.hasError);
+    return loaded.value;
 }
 
 @("tree_sitter.loader.jsonGrammar")

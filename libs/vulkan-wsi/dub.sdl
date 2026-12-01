@@ -27,6 +27,9 @@ configuration "library" {
     // ImportC needs `vulkan.pc`'s `-I`; dub skips pkg-config for static
     // libraries, so follow `sparkles:vulkan` and distribute source here.
     targetType "sourceLibrary"
+    // The tests' own modules, `version (unittest)` throughout: the test root
+    // alone compiles them (build-graph BGV4).
+    excludedSourceFiles "src/sparkles/vulkan_wsi/appkit_test.d" "src/sparkles/vulkan_wsi/triangle_readback.d"
 }
 
 // The library plus the triangle renderer (`SparklesVulkanWsiTriangle`), whose
@@ -40,6 +43,7 @@ configuration "library" {
 // (`SHB7`).
 configuration "gpu-shaders" {
     targetType "sourceLibrary"
+    excludedSourceFiles "src/sparkles/vulkan_wsi/appkit_test.d" "src/sparkles/vulkan_wsi/triangle_readback.d"
     versions "SparklesVulkanWsiTriangle"
     stringImportPaths "generated/shaders"
     preGenerateCommands "$DUB run -q --root=$PACKAGE_DIR/../../apps/shader-compile -- --package=$PACKAGE_DIR --out=$PACKAGE_DIR/generated/shaders --if-stale"
