@@ -185,13 +185,41 @@ function splitList(text) {
     return out;
 }
 
+// A selector's pseudo-element, if it ends in one: .a::first-line is {sel: '.a', pseudo: '::first-line'}
+// (the legacy :first-line is written ::first-line; .a ::marker is .a * and ::marker). An element
+// never matches a pseudo-element selector, so a rule for one has to be kept apart, not matched.
+function splitPseudo(sel) {
+    let depth = 0, q = null, at = -1;
+    for (let i = 0; i < sel.length; i++) {
+        const ch = sel[i];
+        if (q) { if (ch === q) q = null; continue; }
+        if (ch === '"' || ch === "'") q = ch;
+        else if (ch === '(' || ch === '[') depth++;
+        else if (ch === ')' || ch === ']') depth--;
+        else if (depth === 0 && ch === ':' && sel[i + 1] === ':') { at = i; break; }
+    }
+    let pseudo = null, base = sel;
+    if (at >= 0) { pseudo = sel.slice(at).toLowerCase(); base = sel.slice(0, at); }
+    else {
+        const m = sel.match(/:(first-line|first-letter|before|after)$/i);
+        if (m) { pseudo = '::' + m[1].toLowerCase(); base = sel.slice(0, m.index); }
+    }
+    if (pseudo === null) return {sel, pseudo: null};
+    if (base === '' || /[\s>+~]$/.test(base)) base += '*';
+    return {sel: base.trim(), pseudo};
+}
+
+// Generated content is off in the page and has no element in a fixture (below): rules for these
+// pseudo-elements do nothing there, and are not kept.
+const NO_CONTENT = new Set(['::before', '::after']);
+
 function styleRules(doc) {
     const out = []; let order = 0;
     const win = doc.defaultView;
     function walk(list) {
         for (const r of list) {
             if (r.type === CSSRule.STYLE_RULE) {
-                out.push({parts: splitList(r.selectorText).map(s => ({sel: s, spec: specificity(s)})),
+                out.push({parts: splitList(r.selectorText).map(s => ({...splitPseudo(s), spec: specificity(s)})),
                     style: r.style, order: order++});
                 if (r.cssRules && r.cssRules.length) return 'nested';
             } else if (r.type === CSSRule.IMPORT_RULE) {
@@ -217,11 +245,12 @@ function styleRules(doc) {
 }
 
 // The element's cascaded author declarations, longhand by longhand.
-function cascade(el, rules, problems) {
+function cascade(el, rules, problems, pseudo = null) {
     const matched = [];
     for (const r of rules) {
         let best = -1;
         for (const p of r.parts) {
+            if (p.pseudo !== pseudo) continue;
             let m = false;
             try { m = el.matches(p.sel); } catch (e) { m = false; }
             if (m && p.spec > best) best = p.spec;
@@ -237,13 +266,13 @@ function cascade(el, rules, problems) {
             if (p.startsWith('--')) continue;
             if (v === '' || v.includes('var(')) {
                 problems.add('custom properties (var())');
-                v = el.ownerDocument.defaultView.getComputedStyle(el).getPropertyValue(p);
+                v = el.ownerDocument.defaultView.getComputedStyle(el, pseudo).getPropertyValue(p);
             }
             (st.getPropertyPriority(p) === 'important' ? important : normal).set(p, v);
         }
     };
     for (const m of matched) take(m.style);
-    take(el.style);
+    if (pseudo === null) take(el.style);
     for (const [p, v] of important) normal.set(p, v);
     return normal;
 }
@@ -251,6 +280,8 @@ function cascade(el, rules, problems) {
 function harvestRoot(root, rules, win) {
     const problems = new Set();
     const doc = root.ownerDocument;
+    const pseudos = [...new Set(rules.flatMap(r => r.parts.map(p => p.pseudo)))]
+        .filter(p => p !== null && !NO_CONTENT.has(p)).sort();
     function tree(el, isRoot) {
         const tag = el.tagName.toLowerCase();
         if (REPLACED.has(el.tagName.toUpperCase())) problems.add('replaced, form or table element <' + tag + '>');
@@ -278,6 +309,12 @@ function harvestRoot(root, rules, win) {
                 style.push([p, v === 'inherit' ? pcs.getPropertyValue(p) : v]);
         } else for (const [p, v] of decls) style.push([p, v]);
         if (style.length) node.style = style;
+        const pseudo = [];
+        for (const pe of pseudos) {
+            const pd = cascade(el, rules, problems, pe);
+            if (pd.size) pseudo.push([pe, [...pd]]);
+        }
+        if (pseudo.length) node.pseudo = pseudo;
         const display = win.getComputedStyle(el).display;
         const dropWhite = /grid|flex/.test(display);
         const children = [];
@@ -313,6 +350,13 @@ function harvestRoot(root, rules, win) {
     for (const p of ['writing-mode', 'direction'])
         if (pcs.getPropertyValue(p) !== DEFAULTS[p]) vstyle.push([p, pcs.getPropertyValue(p)]);
     const viewport = {attrs: [['class', 'viewport']], style: vstyle};
+    // The parent's own pseudo-element rules (a container's ::first-line) reach the root's line too.
+    const vpseudo = [];
+    for (const pe of pseudos) {
+        const pd = cascade(parent, rules, new Set(), pe);
+        if (pd.size) vpseudo.push([pe, [...pd]]);
+    }
+    if (vpseudo.length) viewport.pseudo = vpseudo;
     // WPT's own expectations, checked the way check-layout-th.js does.
     let checks = 0, failed = 0;
     for (const e of [root, ...root.querySelectorAll('*')]) {

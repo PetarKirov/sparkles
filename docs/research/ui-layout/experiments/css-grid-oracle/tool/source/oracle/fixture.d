@@ -23,6 +23,13 @@ struct Decl
     string value;
 }
 
+/// The author declarations of one of an element's pseudo-elements (`::first-letter`, `::first-line`, …).
+struct Pseudo
+{
+    string selector; /// the pseudo-element, `::name` (a legacy `:first-line` is written `::first-line`)
+    Decl[] style; /// its cascaded declarations, in the element's `style` form
+}
+
 /// One element of a fixture tree.
 struct Element
 {
@@ -30,6 +37,7 @@ struct Element
     Decl[] attrs; /// every attribute but `style`, in source order
     Decl[] style; /// the inline style, one declaration per entry, in source order
     Child[] children;
+    Pseudo[] pseudo; /// pseudo-element rules (harvested pages only); rendered as a `<style>` before the body
 
     /// The value of style property `name` (the last declaration wins), or null.
     string styleOf(string name) const @safe pure nothrow
@@ -487,6 +495,11 @@ string renderHtml(ref const Element e, bool pretty = true)
         b.put('>');
         if (isVoid(n.tag))
             return;
+        // Inline-level children lay out the whitespace around them: no indentation there.
+        bool inlineKids = false;
+        foreach (ref c; n.children)
+            inlineKids = inlineKids || c.element !is null && c.element.styleOf("display").startsWith("inline");
+        const indent = pretty && !inlineKids;
         bool nested = false;
         foreach (ref c; n.children)
         {
@@ -494,8 +507,8 @@ string renderHtml(ref const Element e, bool pretty = true)
                 b.put(escapeText(c.text));
             else
             {
-                nested = pretty;
-                if (pretty)
+                nested = indent;
+                if (indent)
                 {
                     b.put('\n');
                     foreach (_; 0 .. depth + 1)
@@ -568,6 +581,9 @@ JSONValue toJson(ref const Element e)
         j["attrs"] = JSONValue(e.attrs.map!(d => JSONValue([d.name, d.value])).array_);
     if (e.style.length)
         j["style"] = JSONValue(e.style.map!(d => JSONValue([d.name, d.value])).array_);
+    if (e.pseudo.length)
+        j["pseudo"] = JSONValue(e.pseudo.map!(p => JSONValue([JSONValue(p.selector),
+            JSONValue(p.style.map!(d => JSONValue([d.name, d.value])).array_)])).array_);
     if (e.children.length)
     {
         JSONValue[] cs;
@@ -590,6 +606,14 @@ Element* fromJson(in JSONValue j)
     if (auto s = "style" in j.object)
         foreach (p; s.array)
             e.style ~= Decl(p[0].str, p[1].str);
+    if (auto ps = "pseudo" in j.object)
+        foreach (p; ps.array)
+        {
+            Pseudo q = Pseudo(p[0].str);
+            foreach (d; p[1].array)
+                q.style ~= Decl(d[0].str, d[1].str);
+            e.pseudo ~= q;
+        }
     if (auto cs = "children" in j.object)
         foreach (c; cs.array)
             e.children ~= c.type == JSONType.string ? Child(null, c.str) : Child(fromJson(c), null);
@@ -614,7 +638,8 @@ unittest
 /// Deep equality of two trees (`==` on `Element` compares child pointers).
 bool sameTree(ref const Element a, ref const Element b) @safe pure nothrow
 {
-    if (a.tag != b.tag || a.attrs != b.attrs || a.style != b.style || a.children.length != b.children.length)
+    if (a.tag != b.tag || a.attrs != b.attrs || a.style != b.style || a.children.length != b.children.length
+        || a.pseudo != b.pseudo)
         return false;
     foreach (i, ref ca; a.children)
     {
@@ -628,11 +653,53 @@ bool sameTree(ref const Element a, ref const Element b) @safe pure nothrow
 }
 
 /// The body of a fixture's page: the root, inside its viewport wrapper if it has one.
+/// A tree with pseudo-element rules gets them as a `<style>` first, each element named by its path from
+/// `#test-root` (`:nth-child` counts element children, which are the tree's).
 string renderBody(ref const Element root, const(Element)* viewport, bool pretty = true)
 {
+    const rules = pseudoStyle(root, viewport);
     if (viewport is null)
-        return renderHtml(root, pretty);
+        return rules ~ renderHtml(root, pretty);
     Element v = Element(viewport.tag, viewport.attrs.dup, viewport.style.dup,
         [Child(() @trusted { return cast(Element*) &root; }(), null)]);
-    return renderHtml(v, pretty);
+    return rules ~ renderHtml(v, pretty);
+}
+
+/// The `<style>` holding the pseudo-element rules of the tree and its viewport (`.viewport`), or "".
+private string pseudoStyle(ref const Element root, const(Element)* viewport)
+{
+    import std.format : format;
+
+    auto b = appender!string;
+    void walk(ref const Element e, string path)
+    {
+        foreach (p; e.pseudo)
+            b.put(format!"%s%s { %s }"(path, p.selector, p.style.map!(d => d.name ~ ": " ~ d.value ~ ";").join(" ")));
+        size_t n;
+        foreach (ref c; e.children)
+            if (c.element !is null)
+                walk(*c.element, format!"%s > :nth-child(%d)"(path, ++n));
+    }
+
+    if (viewport !is null)
+        foreach (p; viewport.pseudo)
+            b.put(format!".viewport%s { %s }"(p.selector, p.style.map!(d => d.name ~ ": " ~ d.value ~ ";").join(" ")));
+    walk(root, "#test-root");
+    if (b[].length == 0)
+        return "";
+    assert(root.attr("id") == "test-root", "pseudo-element rules need the root's id");
+    return "<style>" ~ b[] ~ "</style>";
+}
+
+@("fixture.renderBody.pseudo")
+unittest
+{
+    auto r = parseHtml(`<div id="test-root" style="display: grid"><div>a</div><div>b</div></div>`)[0];
+    r.children[1].element.pseudo = [Pseudo("::first-letter", [Decl("line-height", "100px")])];
+    assert(renderBody(*r, null, false) == `<style>#test-root > :nth-child(2)::first-letter { line-height: 100px; }</style>`
+        ~ `<div id="test-root" style="display: grid;"><div>a</div><div>b</div></div>`);
+    assert(sameTree(*fromJson(toJson(*r)), *r));
+    auto v = parseHtml(`<div class="viewport" style="display: block"></div>`)[0];
+    v.pseudo = [Pseudo("::first-line", [Decl("line-height", "200px")])];
+    assert(renderBody(*r, v, false).startsWith(`<style>.viewport::first-line { line-height: 200px; }#test-root > `));
 }

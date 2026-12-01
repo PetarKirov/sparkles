@@ -5,7 +5,7 @@
  */
 module app;
 
-import std.algorithm : canFind, countUntil, map, sort, startsWith;
+import std.algorithm : any, canFind, countUntil, map, sort, startsWith;
 import std.array : array, join;
 import std.conv : to;
 import std.file : exists, mkdirRecurse;
@@ -38,6 +38,8 @@ int main(string[] args)
     case "inventory": return cmdInventory(rest);
     case "fuzz": return cmdFuzz(rest);
     case "propose-wpt": return cmdProposeWpt(rest);
+    case "revote": return cmdRevote(rest);
+    case "utopia": return cmdUtopia(rest);
     default:
         foreach (ref c; extraCommands)
             if (c.name == cmd)
@@ -70,6 +72,8 @@ private int usage()
     stderr.writefln("  %-16s %s", "harvest", "a test suite -> checked fixtures -> goldens");
     stderr.writefln("  %-16s %s", "propose-wpt", "overrides for disputed fixtures whose WPT checks pass in one engine only");
     stderr.writefln("  %-16s %s", "fuzz", "generate, vote, shrink the interesting cases, write them to a corpus");
+    stderr.writefln("  %-16s %s", "revote", "re-vote goldens from the votes they hold (overrides, tier, scope labels)");
+    stderr.writefln("  %-16s %s", "utopia", "the utopia.fyi demo fixture, text as em-sized atoms, at 19 widths");
     foreach (ref c; extraCommands)
         stderr.writefln("  %-16s %s", c.name, c.help);
     return 2;
@@ -130,6 +134,8 @@ int voteCorpus(string corpus, string name, Run[] runs, string out_, string overr
     size_t[string] counts;
     size_t[string] dissent;
     size_t[string] unstable;
+    size_t[string] reviews, scopes;
+    size_t tier;
     foreach (ref e; c)
     {
         auto o = e.name in ov;
@@ -143,6 +149,12 @@ int voteCorpus(string corpus, string name, Run[] runs, string out_, string overr
                 dissent[x.str]++;
         if (rec["exact"].boolean)
             counts["exact"]++;
+        if (auto ov_ = "override" in rec.object)
+            reviews[(*ov_)["review"].str]++;
+        if (auto s = "outOfScope" in rec.object)
+            foreach (x; s.array)
+                scopes[x.str]++;
+        tier += ("tier" in rec.object) !is null;
         records ~= rec;
     }
     JSONValue header = JSONValue.emptyObject;
@@ -161,8 +173,17 @@ int voteCorpus(string corpus, string name, Run[] runs, string out_, string overr
     JSONValue cs = JSONValue.emptyObject;
     foreach (k; ["agreed", "majority", "disputed", "exact"])
         cs[k] = counts.get(k, 0);
+    cs["tier"] = tier;
     cs["total"] = records.length;
     header["counts"] = cs;
+    JSONValue rs = JSONValue.emptyObject;
+    foreach (k, v; reviews)
+        rs[k] = v;
+    header["overrides"] = rs;
+    JSONValue ss = JSONValue.emptyObject;
+    foreach (k, v; scopes)
+        ss[k] = v;
+    header["outOfScope"] = ss;
     const excluded = corpusExcluded(corpus);
     header["excluded"] = excluded.object.length;
     JSONValue ds = JSONValue.emptyObject;
@@ -340,13 +361,13 @@ private int cmdCompareRuns(string[] args)
 
 import oracle.wpt : ladybirdInventory, TestPage, wptInventory;
 
-private TestPage[] inventory(string suite, string root, string dir, string only, string skip, string kind)
+private TestPage[] inventory(string suite, string root, string dir, string[] only, string skip, string kind)
 {
     import std.algorithm : filter;
     import std.process : environment;
 
     auto pages = suite == "ladybird" ? ladybirdInventory(root, dir) : wptInventory(root, dir);
-    return pages.filter!(p => (only.length == 0 || p.path.canFind(only)) && (skip.length == 0 || !p.path.canFind(skip))
+    return pages.filter!(p => (only.length == 0 || only.any!(o => p.path.canFind(o))) && (skip.length == 0 || !p.path.canFind(skip))
         && (kind.length == 0 || p.kind == kind || p.excluded !is null && kind == "checkLayout" && p.selectors.length))
         .array;
 }
@@ -367,10 +388,11 @@ private string suiteRoot(string suite, string root)
 
 private int cmdInventory(string[] args)
 {
-    string suite = "wpt", root, dir = "css/css-grid", only, skip, kind;
+    string suite = "wpt", root, dir = "css/css-grid", skip, kind;
+    string[] only;
     bool verbose;
     auto h = getopt(args, "suite", "wpt|ladybird", &suite, "root", "the suite's checkout", &root, "dir",
-        "directory under it", &dir, "only", "keep paths containing this", &only, "skip",
+        "directory under it", &dir, "only", "keep paths containing this (repeatable: any of them)", &only, "skip",
         "drop paths containing this", &skip, "kind", "checkLayout|reftest|testharness", &kind, "v",
         "list every page", &verbose);
     if (h.helpWanted)
@@ -397,11 +419,11 @@ private int cmdHarvest(string[] args)
     import std.path : buildPath;
     import oracle.harvest : harvestCorpus;
 
-    string suite = "wpt", root, dir = "css/css-grid", only, skip, kind, name, out_, overrides, css, runsDir;
-    string[] probe;
+    string suite = "wpt", root, dir = "css/css-grid", skip, kind, name, out_, overrides, css, runsDir;
+    string[] probe, only;
     int k = 8, timeout = 900;
     auto h = getopt(args, "suite", "wpt|ladybird", &suite, "root", "the suite's checkout", &root, "dir",
-        "directory under it", &dir, "only", "keep paths containing this", &only, "skip",
+        "directory under it", &dir, "only", "keep paths containing this (repeatable: any of them)", &only, "skip",
         "drop paths containing this", &skip, "kind", "checkLayout|reftest|testharness", &kind,
         config.required, "name", "corpus name", &name, config.required, "out", "golden directory", &out_,
         "overrides", "spec-overrides.jsonl", &overrides, "base-css", "Taffy's base stylesheet", &css, "k",
@@ -522,4 +544,125 @@ private int cmdProposeWpt(string[] args)
     }
     writefln("%d overrides proposed -> %s", n, overrides);
     return 0;
+}
+
+/// Re-votes goldens from the votes they hold, without running an engine: after a change to the overrides,
+/// the vote, the tier or the scope labels. `--splice` first replaces the fixtures of some pages with those
+/// of a partial harvest of them (`harvest --only`), so a fix to the harvest re-records only what it touches.
+private int cmdRevote(string[] args)
+{
+    string golden, name, out_, overrides, splice;
+    auto h = getopt(args, config.required, "golden", "golden directory", &golden, "name", "corpus name (the header's)",
+        &name, "out", "golden directory to write (the same)", &out_, "overrides", "spec-overrides.jsonl", &overrides,
+        "splice", "goldens of a harvest of some pages: they replace this corpus's fixtures of those pages", &splice);
+    if (h.helpWanted)
+        return help("revote", h);
+    if (out_.length == 0)
+        out_ = golden;
+    if (splice.length)
+    {
+        spliceGoldens(golden, splice, out_);
+        golden = out_;
+    }
+    JSONValue header;
+    auto recs = readGoldens(golden, header);
+    if (name.length == 0)
+        name = header["corpus"].str;
+    Run[] runs;
+    foreach (e; engines)
+    {
+        auto he = e in header["engines"].object;
+        if (he is null)
+            continue;
+        Run r;
+        r.engine = e;
+        r.version_ = (*he)["version"].str;
+        if (auto u = "ua" in he.object)
+            r.ua = u.str;
+        foreach (n, rec; recs)
+        {
+            auto v = e in rec["votes"].object;
+            r.fixtures[n] = v is null ? Measured("not run") : measuredFromJson(*v);
+            if (auto t = "tier" in rec.object)
+                if (auto p = e in (*t)["probe"].object)
+                    foreach (string k, q; p.object)
+                        r.probe[k] = probeFromJson(q);
+        }
+        runs ~= r;
+    }
+    const note = "note" in header.object ? header["note"].str : null;
+    return voteCorpus(golden, name, runs, out_, overrides, note);
+}
+
+/// Writes the utopia.fyi demo fixture, its text as em-sized atoms, at 19 widths, as gentest HTML files.
+private int cmdUtopia(string[] args)
+{
+    import std.file : write;
+    import std.path : buildPath;
+    import oracle.utopia : utopiaHtml, utopiaWidths;
+
+    string out_;
+    auto h = getopt(args, config.required, "out", "directory for utopia_demo_<width>.html", &out_);
+    if (h.helpWanted)
+        return help("utopia", h);
+    mkdirRecurse(out_);
+    foreach (w; utopiaWidths)
+        write(buildPath(out_, format!"utopia_demo_%d.html"(w)), utopiaHtml(w));
+    writefln("%d fixtures -> %s", utopiaWidths.length, out_);
+    return 0;
+}
+
+/// The page a harvested fixture's name comes from (the name without its `#n`).
+private string pageOf(string name)
+{
+    const i = name.countUntil('#');
+    return i < 0 ? name : name[0 .. i];
+}
+
+/// Writes to `out_` the goldens at `golden` with every fixture of the pages `from` holds (records and
+/// exclusions) replaced by `from`'s. The engines must be the same versions.
+private void spliceGoldens(string golden, string from, string out_)
+{
+    JSONValue gh, fh;
+    auto g = readGoldens(golden, gh);
+    auto f = readGoldens(from, fh);
+    foreach (string e, v; fh["engines"].object)
+        if (auto ge = e in gh["engines"].object)
+        {
+            if ((*ge)["version"].str != v["version"].str)
+                throw new Exception(format!"splice: %s is %s in %s, %s in %s"(e, v["version"].str, from,
+                    (*ge)["version"].str, golden));
+        }
+        else
+            throw new Exception("splice: " ~ e ~ " did not vote in " ~ golden);
+    auto gx = corpusExcluded(golden), fx = corpusExcluded(from);
+    bool[string] pages;
+    foreach (n; f.byKey)
+        pages[pageOf(n)] = true;
+    foreach (string n, _; fx.object)
+        pages[pageOf(n)] = true;
+    JSONValue[] records;
+    size_t replaced, added, dropped;
+    foreach (n, r; g)
+        if (pageOf(n) !in pages)
+            records ~= r;
+        else if (n in f)
+            replaced++;
+        else
+            dropped++;
+    foreach (n, r; f)
+    {
+        added += (n in g) is null;
+        records ~= r;
+    }
+    JSONValue x = JSONValue.emptyObject;
+    foreach (string n, v; gx.object)
+        if (pageOf(n) !in pages)
+            x[n] = v;
+    foreach (string n, v; fx.object)
+        x[n] = v;
+    writeShards(out_, gh, records);
+    writeExcluded(out_, x);
+    writefln("splice: %d pages from %s: %d fixtures replaced, %d added, %d now excluded (%d excluded there)",
+        pages.length, from, replaced, added, dropped, fx.object.length);
 }
