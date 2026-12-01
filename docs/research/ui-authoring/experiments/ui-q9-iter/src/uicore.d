@@ -330,6 +330,9 @@ struct Child
     int x, y, w, h;
     bool hidden; // Q9:hide: out, not shown this frame (no paint, hit, semantics, focus)
     short z;     // Q9:z: out, > 0 paints (and hits) above its siblings
+    /// Round 2: out, its height is definite for its own layout (CSS: a stretched grid item, a flex
+    /// item once its line is sized): percentages inside resolve against it, its rows are sized in it.
+    bool definiteH;
 }
 
 /// Q2:baseline: what `measure` returns — a size and, optionally, the first
@@ -373,6 +376,15 @@ struct CustomLayout
 struct Elem
 {
     uint n = uint.max;
+}
+
+/// Round 2: a typed, owned record a child carries for its parent's layout
+/// (`ui.itemData(GridItem(…))`): `LayoutData`'s four ints, unbounded.
+struct ItemRef
+{
+    uint params = none, len;
+    ulong kind;
+    bool isSet() const @safe pure nothrow @nogc => params != none;
 }
 
 /// A paint-only leaf's painter.
@@ -463,7 +475,8 @@ struct LayoutCtx
     /// The basis width `Basis.container` lengths of this box resolve against.
     int basisW() scope @safe pure nothrow @nogc => ui.basisWidth(self);
     /// Whether this box's height is definite (not `fit`): CSS definiteness.
-    bool heightDefinite() scope @safe pure nothrow @nogc => ui.nodes[self].hMode != SizeMode.fit;
+    bool heightDefinite() scope @safe pure nothrow @nogc
+        => ui.nodes[self].hMode != SizeMode.fit || ui.nodes[self].definiteH; // Round 2: or its parent made it so
     /// The rounding rule of this backend's integer geometry.
     Rounding rounding() scope @safe pure nothrow @nogc => ui.rounding;
 
@@ -523,6 +536,9 @@ struct LayoutCtx
     /// The layout params of `e` if its layout is a `P`, else null.
     const(P)* paramsOf(P)(Elem e) scope @trusted pure nothrow @nogc // the frame arena: valid all frame
         => cast(const(P)*) ui.paramsPtr(e.n, typeKey!P);
+    /// Round 2: `e`'s item record (`ui.itemData`) if it is a `P`, else null.
+    const(P)* itemOf(P)(Elem e) scope @trusted pure nothrow @nogc // the frame arena: valid all frame
+        => cast(const(P)*) ui.itemPtr(e.n, typeKey!P);
     /// Establishes `e`'s layout context at border-box width `outerW` before
     /// its children are queried: a container re-resolves its lengths.
     /// Round 1: until this `measure`/`arrange`/`intrinsic` call returns.
@@ -602,6 +618,13 @@ CustomLayout layout(L)(ref Ui ui, in L params)
     static if (__traits(hasMember, L, "rawKids"))
         c.rawKids = L.rawKids;
     return c;
+}
+
+/// Round 2: a child's item record for its parent's layout (`ctx.itemOf!P`): owned like params.
+ItemRef itemData(P)(ref Ui ui, in P record)
+{
+    static assert(__traits(isPOD, P) && ownable!P, "an item record is plain data the frame owns");
+    return ItemRef(ui.keep(record), P.sizeof, typeKey!P);
 }
 
 /// A painter is a POD struct with `static void paint(in P, Rect, ref DrawList)`.
@@ -1102,6 +1125,7 @@ struct NodeRec
     int presX, presY, presW, presH;
     // Round 2
     uint css = none;     // index into `cssTab` (margins, min/max sizes, aspect ratio, insets)
+    bool definiteH;      // its parent's layout made its height definite (`Child.definiteH`)
 }
 
 /// Q2:len: an element's lengths, kept until layout resolves them.
@@ -1454,6 +1478,7 @@ private alias ApplyThunk = void function(scope const(void)* from, scope void* to
 private struct ExtRec
 {
     CustomLayout custom;
+    ItemRef item; // Round 2: a typed record its parent's layout reads (a grid item's placement)
     Painter painter;
     MapRec map;
     ulong memoKey;
@@ -2058,6 +2083,15 @@ struct Ui
         return depth ? stack[0].node : none;
     }
 
+    /// Round 2: node `n`'s item record if its kind is `kind`.
+    package const(void)* itemPtr(uint n, ulong kind) const @trusted pure nothrow @nogc
+    {
+        const r = nodes[n];
+        if (r.ext == none || !exts[r.ext].item.isSet || exts[r.ext].item.kind != kind)
+            return null;
+        return &arena[exts[r.ext].item.params];
+    }
+
     /// The layout params of node `n` if its layout's kind is `kind`.
     package const(void)* paramsPtr(uint n, ulong kind) const @trusted pure nothrow @nogc
     {
@@ -2308,7 +2342,8 @@ struct Ui
         {
             int b;
             cast(void) heightBase(n, w, b);
-            return b;
+            // Round 2: none is synthesised from the border box's bottom edge (its used height: a fixed one too)
+            return b >= 0 ? b : heightFor(n, w);
         }
         const bm = basisUndo.length, pm = pubUndo.length;
         if (r.container)
@@ -2684,6 +2719,7 @@ struct Ui
             r.hidden = false;
             r.placed = false;
             r.arranged = false;
+            r.definiteH = false;
         }
         const keep = stats; // undoing the last layOut is not this one's work
         foreach (i; 0 .. cast(uint) nodes.length)
@@ -2819,7 +2855,17 @@ struct Ui
             static int lim(in Sizing s, int cb, int dflt)
                 => s.mode == SizeMode.fixed ? s.value : s.mode == SizeMode.percent && cb >= 0
                     ? cast(int) (cast(long) cb * s.value / 100) : dflt;
-            const hi = lim(height ? b.maxH : b.maxW, cb, int.max), lo = lim(height ? b.minH : b.minW, cb, 0);
+            int hi = lim(height ? b.maxH : b.maxW, cb, int.max), lo = lim(height ? b.minH : b.minW, cb, 0);
+            // Round 2: an aspect ratio transfers the other axis' definite min/max (css-sizing-4 §5.1)
+            if (b.aspect.active && (height ? r.hMode : r.wMode) != SizeMode.fixed)
+            {
+                const oHi = lim(height ? b.maxW : b.maxH, -1, -1), oLo = lim(height ? b.minW : b.minH, -1, 0);
+                long tr(int v) => height ? cast(long) v * b.aspect.h / b.aspect.w : cast(long) v * b.aspect.w / b.aspect.h;
+                if (oHi >= 0 && tr(oHi) < hi)
+                    hi = cast(int) tr(oHi);
+                if (oLo > 0 && tr(oLo) > lo)
+                    lo = cast(int) tr(oLo);
+            }
             if (v > hi)
                 v = hi;
             if (v < lo)
@@ -2869,7 +2915,8 @@ struct Ui
     /// Round 1: whether child `c` of box `p` takes its content height (a
     /// percent height against an indefinite, `fit`, height is `auto`).
     private bool contentHeight(uint p, uint c) const @safe pure nothrow @nogc
-        => nodes[c].hMode == SizeMode.fit || (nodes[c].hMode == SizeMode.percent && nodes[p].hMode == SizeMode.fit);
+        => nodes[c].hMode == SizeMode.fit || (nodes[c].hMode == SizeMode.percent && nodes[p].hMode == SizeMode.fit
+            && !nodes[p].definiteH);
 
     private int computeHeight(uint n, int w, out int base) @safe pure nothrow @nogc
     {
@@ -2886,7 +2933,7 @@ struct Ui
         if (custom)
         {
             const m = measureNode(n, Constraints(maxW: innerW)); // Q9:ctx
-            base = m.baseline >= 0 ? m.baseline + r.pad.t + r.border : m.h + extra;
+            base = m.baseline >= 0 ? m.baseline + r.pad.t + r.border : -1; // Round 2: none (synthesised by the caller)
             return m.h + extra;
         }
         if (r.fitStable && w >= cast(int) r.fitW) // Round 1: every width below is its fit: the close-time height holds
@@ -3198,6 +3245,7 @@ struct Ui
                 epoch++; // Round 1: a size group no longer counts it
             nodes[k].hidden = ch.hidden; // Q9:hide
             nodes[k].zOrder = ch.z;      // Q9:z
+            nodes[k].definiteH = ch.definiteH; // Round 2
         }
     }
 
@@ -4040,7 +4088,7 @@ sub-configs as named attributes (Clay's `CLAY({ .layout, .backgroundColor,
 Node box(ref Ui ui, NamedOnly _ = NamedOnly.init, Lay layout = Lay.init, Slot bg = Slot.none,
     ubyte border = 0, Scroll scroll = Scroll.init, Floating floating = Floating.init,
     Sem sem = Sem.init, scope const(char)[] label = null, MsgRef onPress = MsgRef.init,
-    CustomLayout custom = CustomLayout.init, LayoutData data = LayoutData.init,
+    CustomLayout custom = CustomLayout.init, LayoutData data = LayoutData.init, ItemRef item = ItemRef.init,
     EnvOverride env = EnvOverride.init, bool disabled = false,
     bool track = false, ulong animKey = 0, bool animExit = false, // Q9:B, Q9:anim
     bool sizeScope = false, // Q2:participation: hosts the size groups below it
@@ -4051,10 +4099,11 @@ Node box(ref Ui ui, NamedOnly _ = NamedOnly.init, Lay layout = Lay.init, Slot bg
     r.animKey = animKey;
     r.animExit = animExit;
     r.sizeScope = sizeScope;
-    if (custom.active)
+    if (custom.active || item.isSet)
     {
         ExtRec e;
         e.custom = custom;
+        e.item = item; // Round 2
         r.ext = ui.addExt(e);
     }
     return ui.container(r, env, disabled, children);

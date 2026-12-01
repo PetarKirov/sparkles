@@ -35,7 +35,7 @@ pass dev_implicit_before_by_span
 pass dev_indefinite_fr_rows
 skip dev_last_baseline: alignment last baseline
 pass dev_minmax_maxcontent_stretch
-skip dev_named_lines: named lines
+pass dev_named_lines
 pass dev_non_stretch_fit_content
 pass dev_percent_indefinite
 pass dev_repeat_integer
@@ -44,4 +44,4 @@ pass dev_space_between_remainder
 pass dev_spanning_baseline
 pass dev_subgrid_own_gap
 pass dev_unsafe_center
-pass 44 of 46
+pass 45 of 46

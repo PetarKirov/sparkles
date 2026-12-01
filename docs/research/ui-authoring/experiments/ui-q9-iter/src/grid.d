@@ -69,6 +69,9 @@ struct AutoRepeat
     RepeatMode mode;
     uint at;
     const(Track)[] tracks;
+    /// Round 2: line names inside the repeat (`[a] 10px [b]`: length tracks + 1), and right after it.
+    const(string[])[] names;
+    const(string)[] after;
 }
 
 /// `grid-auto-flow`.
@@ -112,6 +115,9 @@ struct Grid
     AutoRepeat colRepeat, rowRepeat;      // the one auto-repeat per axis
     Track autoCols, autoRows;             // grid-auto-columns / -rows (auto)
     const(string)[] areas;                // grid-template-areas: "a a b", "c c b"
+    /// Round 2: line names of the template, per template line (`colNames[k]`: line k + 1); a subgrid's
+    /// own (`subgrid [a] [b]`) name its lines from the first
+    const(string[])[] colNames, rowNames;
     Len colGap, rowGap;                   // gaps (px, fluid or tokens); unset on a subgrid: the parent's
     Flow flow;
     GA justifyItems, alignItems;
@@ -148,7 +154,9 @@ struct Grid
     {
         GridOut o;
         const inst = Inst(p, ctx.selfElem, ctx.fromHost);
-        solve(o, inst, inner.w, Cons.definite, ctx.heightDefinite ? inner.h : -1, true, ctx);
+        // Round 2: an auto height is indefinite for sizing, but the rows align (and an fr or auto row
+        // stretches) in the height the core gave it after its min/max clamped the measured one
+        solve(o, inst, inner.w, Cons.definite, ctx.heightDefinite ? inner.h : -1, true, ctx, inner.h);
         size_t k;
         foreach (ref it; o.items)
         {
@@ -165,14 +173,17 @@ struct Grid
             const h = sub !is null && sub.subRows ? ah : itemH(it, w, ah, ctx);
             kids[i].w = w;
             kids[i].h = h;
+            // Round 2: a stretched item's height (or a subgridded one) is definite for its own layout
+            kids[i].definiteH = (sub !is null && sub.subRows) || (it.align_ == GA.stretch && !autoS(it.m, true)
+                && !autoE(it.m, true) && ctx.heightOf(it.e).mode == SizeMode.fit) || ctx.heightOf(it.e).mode == SizeMode.percent;
             const ja = sub !is null && sub.subCols ? GA.start : it.justify;
             // Round 2: margins (auto ones absorb free space) before self-alignment; rtl mirrors the margins too
             const mirrored = p.rtl ? Margin(it.m.r, it.m.t, it.m.l, it.m.b,
                 cast(ubyte) ((it.m.autos & ~(Margin.L | Margin.R)) | (it.m.autos & Margin.L ? Margin.R : 0)
                     | (it.m.autos & Margin.R ? Margin.L : 0))) : it.m;
-            const x = ax + (sub !is null && sub.subCols ? 0 : placeIn(ja, aw, w, mirrored, false, 0));
+            const x = ax + (sub !is null && sub.subCols ? 0 : placeIn(ja, aw, w, mirrored, false, 0, it.jSafe));
             kids[i].x = p.rtl ? inner.w - x - w : x; // Round 1: direction: rtl mirrors the columns
-            kids[i].y = ay + (sub !is null && sub.subRows ? 0 : placeIn(it.align_, ah, h, it.m, true, it.shim));
+            kids[i].y = ay + (sub !is null && sub.subRows ? 0 : placeIn(it.align_, ah, h, it.m, true, it.shim, it.aSafe));
             if (sub !is null)
                 publishTo(o, it, ctx);
         }
@@ -187,7 +198,9 @@ private enum long inf = long.max / 8;
 /// suggests [−10000, 10000]); lines beyond are clamped (AUT25's hard cap).
 private enum int lineLimit = 10_000;
 
-private enum Cons : ubyte { definite, minContent, maxContent }
+/// Round 2: `indefinite` is an auto block size (rows): its free space is indefinite (maximise to the
+/// limits, the indefinite fr), but it is no min-/max-content constraint (minimum contributions).
+private enum Cons : ubyte { definite, minContent, maxContent, indefinite }
 
 /// One grid being solved: its params, its element, what its host gave it.
 private struct Inst
@@ -216,6 +229,7 @@ private struct Placed
     bool part;   // a subgrid participant of this grid
     long shim;   // baseline shim (×64)
     Margin m;    // Round 2: its margins (auto sides absorb free space before alignment)
+    bool jSafe, aSafe; // Round 2: `safe` self-alignment
 }
 
 /// An item as one axis' sizing sees it.
@@ -522,7 +536,8 @@ coordinate is shifted so the implicit grid starts at 0: `offCols`/`offRows`
 are the implicit tracks before the explicit grid.
 */
 private Placed[] place(in Inst inst, int nCols, int nRows, out int outCols, out int outRows, out int offCols,
-    out int offRows, bool fixedCols, bool fixedRows, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+    out int offRows, bool fixedCols, bool fixedRows, scope ref LayoutCtx ctx, int repAtC = -1, int repNC = 0,
+    int repAtR = -1, int repNR = 0) @safe pure nothrow @nogc
 {
     const p = inst.p;
     const n = ctx.countOf(inst.self);
@@ -536,32 +551,17 @@ private Placed[] place(in Inst inst, int nCols, int nRows, out int outCols, out 
     const ar = Areas(p.areas);
     auto ms = ctx.alloc!int(items), mspan = ctx.alloc!int(items), ns = ctx.alloc!int(items), nspan = ctx.alloc!int(items);
     auto mdef = ctx.alloc!bool(items), ndef = ctx.alloc!bool(items);
-    // one axis: start index (may be < 0), span, definite
-    void lines(short a, short b, int span, int count, bool fixed, out int s, out int sp, out bool def)
+    // Round 2: one axis from its two placement properties (names, spans of any size): start index (may
+    // be < 0), span, definite
+    const Lines LC = Lines(p.colNames, p.colRepeat, repAtC, repNC, nCols, p.areas, true, templateValid(p, true));
+    const Lines LR = Lines(p.rowNames, p.rowRepeat, repAtR, repNR, nRows, p.areas, false, templateValid(p, false));
+    void lines(in GridLine a, in GridLine b, in Lines L, int count, bool fixed, out int s, out int sp, out bool def)
     {
-        const nl = count + 1;
-        int la = a > 0 ? a - 1 : nl + a;
-        int lb = b > 0 ? b - 1 : nl + b;
-        sp = span > 0 ? span : 1;
-        def = a != 0 || b != 0;
-        if (a != 0 && b != 0)
-        {
-            if (lb < la)
-            {
-                const t = la;
-                la = lb;
-                lb = t;
-            }
-            s = la;
-            sp = lb == la ? 1 : lb - la;
-        }
-        else if (a != 0)
-            s = la;
-        else if (b != 0)
-            s = lb - sp;
-        else
-            s = 0;
+        resolveLines(a, b, L, s, sp, def);
+        // the implicit grid is clamped to lines ±10 000 (css-grid-2 §8.4): an end beyond is pulled in
         s = clampI(s, -lineLimit, lineLimit - 1);
+        if (s + sp > lineLimit)
+            sp = lineLimit - s;
         sp = clampI(sp, 1, 2 * lineLimit);
         if (fixed) // a subgrid's inherited axis: within its span
         {
@@ -579,6 +579,7 @@ private Placed[] place(in Inst inst, int nCols, int nRows, out int outCols, out 
         if (ctx.floatingOf(e))
             continue;
         const d = decode(ctx.dataOf(e));
+        const gi = itemOf(e, d, ctx); // Round 2
         int cs, csp, rs, rsp;
         bool cdef, rdef;
         if (d.isArea)
@@ -599,16 +600,19 @@ private Placed[] place(in Inst inst, int nCols, int nRows, out int outCols, out 
         }
         else
         {
-            lines(d.col, d.colEnd, d.colSpan, nCols, fixedCols, cs, csp, cdef);
-            lines(d.row, d.rowEnd, d.rowSpan, nRows, fixedRows, rs, rsp, rdef);
+            lines(gi.colStart, gi.colEnd, LC, nCols, fixedCols, cs, csp, cdef);
+            lines(gi.rowStart, gi.rowEnd, LR, nRows, fixedRows, rs, rsp, rdef);
         }
-        // Round 2: `normal` is `stretch`, or `start` for an item with a preferred aspect ratio (css-grid-2 §6.2)
+        // Round 2: `normal` is `stretch`; in the block axis `start` for an item with a preferred aspect
+        // ratio (its height follows its width: css-grid-2 §6.2, the three engines agree)
         const css = ctx.cssOf(e);
         const normal = css.aspect.active ? GA.start : GA.stretch;
-        pl[j] = Placed(e, 0, csp, 0, rsp, d.justify != GA.normal ? d.justify : p.justifyItems != GA.normal ? p.justifyItems : normal,
-            d.align_ != GA.normal ? d.align_ : p.alignItems != GA.normal ? p.alignItems : normal,
+        pl[j] = Placed(e, 0, csp, 0, rsp, gi.justify != GA.normal ? gi.justify : p.justifyItems != GA.normal ? p.justifyItems : GA.stretch,
+            gi.align_ != GA.normal ? gi.align_ : p.alignItems != GA.normal ? p.alignItems : normal,
             ctx.participantOf(e, inst.self));
         pl[j].m = css.margin;
+        pl[j].jSafe = gi.justifySafe;
+        pl[j].aSafe = gi.alignSafe;
         if (pl[j].justify == GA.baseline) // Round 1: inline-axis baselines need orthogonal flows: start
             pl[j].justify = GA.start;
         if (colMajor)
@@ -656,7 +660,7 @@ private Placed[] place(in Inst inst, int nCols, int nRows, out int outCols, out 
         if (mdef[k] && ndef[k])
             mark(k, ms[k], ns[k]);
     // 2. locked to a major line
-    int minorEnd = max(nMinor, 1); // exclusive, relative to line 0
+    int minorEnd = nMinor; // exclusive, relative to line 0 (Round 2: an auto item's span adds tracks, below)
     foreach (k; 0 .. items)
         if (ndef[k] && ns[k] + nspan[k] > minorEnd)
             minorEnd = ns[k] + nspan[k];
@@ -829,6 +833,7 @@ private struct Axis
     bool rows;
     Cons cons;
     long avail = -1; // ×64, definite only
+    long bound = -1; // Round 2: an indefinite axis' size once the container's min/max clamped it (×64), −1: none
     long gap;        // ×64
 }
 
@@ -848,7 +853,7 @@ private long contrib(ref Axis ax, ref AxisItem it, CK k, scope ref LayoutCtx ctx
     }
     else
     {
-        if (k != CK.maxContent && k != CK.limitedMax && it.minC < 0)
+        if (k != CK.maxContent && it.minC < 0) // Round 2: a limited max-content contribution is floored by the minimum
             it.minC = cast(long) ctx.minContentOf(it.e) * lu;
         if ((k == CK.maxContent || k == CK.limitedMax) && it.maxC < 0)
             it.maxC = cast(long) ctx.maxContentOf(it.e) * lu;
@@ -1082,11 +1087,8 @@ private void sizeAxis(ref Axis ax, Content content, scope ref LayoutCtx ctx) @sa
 {
     auto t = ax.t;
     const n = cast(int) t.length;
-    // Round 1 (Firefox, Taffy's Chrome goldens): under a max-content constraint fit-content() is max-content
-    if (ax.cons == Cons.maxContent)
-        foreach (ref tr; t)
-            if (tr.maxK == TF.fitContent)
-                tr.maxK = TF.maxContent;
+    // Round 2: round 1 made fit-content() max-content under a max-content constraint (Firefox); Chromium
+    // and WebKit keep its limit, as the spec does (the three-engine vote: Firefox dissents)
     // 12.4 initialise: fixed bases, infinite limits
     foreach (ref tr; t)
     {
@@ -1129,7 +1131,7 @@ private void sizeAxis(ref Axis ax, Content content, scope ref LayoutCtx ctx) @sa
         if (it.span > maxSpan)
             maxSpan = it.span;
     }
-    const constrained = ax.cons != Cons.definite;
+    const constrained = ax.cons == Cons.minContent || ax.cons == Cons.maxContent;
     // 12.5.2 non-spanning items (Round 1: bucketed by track: O(tracks + items))
     {
         auto first = ctx.alloc!int(n), next = ctx.alloc!int(ax.items.length);
@@ -1154,8 +1156,9 @@ private void sizeAxis(ref Axis ax, Content content, scope ref LayoutCtx ctx) @sa
                 if (tr.minK == TF.maxContent || sel(Sel.maxContentMax, tr))
                     mMax = maxL(mMax, contrib(ax, it, CK.maxContent, ctx));
                 if (tr.minK == TF.auto_) // Round 1: limited max-content under a max-content constraint
-                    mAuto = maxL(mAuto, contrib(ax, it, !constrained ? CK.minimum
-                        : ax.cons == Cons.maxContent ? CK.limitedMax : CK.limitedMin, ctx));
+                    // Round 2: §12.5.2 under either constraint: limited *min*-content contributions (round 1's
+                    // limited max-content was Firefox's; Chromium and WebKit follow the spec)
+                    mAuto = maxL(mAuto, contrib(ax, it, !constrained ? CK.minimum : CK.limitedMin, ctx));
             }
             if (tr.minK == TF.minContent && mMin >= 0) tr.base = mMin;
             if (tr.minK == TF.maxContent && mMax >= 0) tr.base = mMax;
@@ -1226,7 +1229,7 @@ private void sizeAxis(ref Axis ax, Content content, scope ref LayoutCtx ctx) @sa
         return s;
     }
     // 12.6 maximise
-    if (ax.cons == Cons.maxContent)
+    if (ax.cons == Cons.maxContent || ax.cons == Cons.indefinite)
     {
         foreach (ref tr; t)
             tr.base = tr.limit;
@@ -1277,6 +1280,28 @@ private void sizeAxis(ref Axis ax, Content content, scope ref LayoutCtx ctx) @sa
                         fr = c;
                 }
         }
+        // Round 2 (§12.7.1): if this fr makes the grid smaller than its min size or larger than its max
+        // size, redo with the free space definite: the container's inner size at that min/max (`bound`)
+        if (ax.cons != Cons.definite && ax.bound >= 0)
+        {
+            long total = gaps;
+            long acc0, prev0;
+            foreach (ref tr; t)
+            {
+                long s = tr.base;
+                if (tr.maxK == TF.flex && !tr.collapsed)
+                {
+                    acc0 += fr.num * tr.flex;
+                    const share = acc0 / fr.den - prev0;
+                    prev0 = acc0 / fr.den;
+                    if (share > s)
+                        s = share;
+                }
+                total += s;
+            }
+            if (total != ax.bound)
+                fr = ax.bound - sumBase() - gaps > 0 ? findFr(t, ax.bound - gaps) : Fr(0, 100);
+        }
         // exact shares: cumulative over the flexible tracks, so they sum to the fr's whole
         long acc, prev;
         foreach (ref tr; t)
@@ -1290,9 +1315,10 @@ private void sizeAxis(ref Axis ax, Content content, scope ref LayoutCtx ctx) @sa
             }
     }
     // 12.8 stretch auto tracks (Round 1: the remainder spread exactly)
-    if ((content == Content.normal || content == Content.stretch) && ax.cons == Cons.definite)
+    // Round 2: an indefinite axis stretches to the size its container's min size gave it
+    if ((content == Content.normal || content == Content.stretch) && (ax.cons == Cons.definite || ax.bound >= 0))
     {
-        const free = ax.avail - sumBase() - gaps;
+        const free = (ax.cons == Cons.definite ? ax.avail : ax.bound) - sumBase() - gaps;
         int autos;
         foreach (ref tr; t)
             autos += tr.maxK == TF.auto_ && !tr.collapsed;
@@ -1338,7 +1364,7 @@ private void positions(scope const(GTrack)[] t, long gap64, int avail, Content c
         else if (c == Content.spaceBetween)
             c = Content.start;
         else if (c == Content.spaceAround || c == Content.spaceEvenly)
-            c = Content.center;
+            c = Content.start; // Round 2: css-align-3 §4.3: their fallback is `safe center`, which overflowing is start
     }
     // the offset before live track j (0-based), cumulative and exact
     long before(int j)
@@ -1430,7 +1456,7 @@ every length resolves against `inst.self`'s basis, so a host can solve a
 participant's own tracks (`collectRowsInto`).
 */
 private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int availH, bool doRows,
-    scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+    scope ref LayoutCtx ctx, int boundH = -1) @safe pure nothrow @nogc
 {
     const p = inst.p;
     const self = inst.self;
@@ -1451,9 +1477,11 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
     if (hr.length)
         repAtR = -1;
     int cols, rows, offC, offR;
-    o.items = place(inst, nC, nR, cols, rows, offC, offR, hc.length > 0, hr.length > 0, ctx);
+    o.items = place(inst, nC, nR, cols, rows, offC, offR, hc.length > 0, hr.length > 0, ctx, repAtC, repNC, repAtR, repNR);
     o.colT = makeTracks(p, true, cols, offC, availW, repAtC, repNC, hc, self, ctx);
-    o.rowT = makeTracks(p, false, rows, offR, availH, repAtR, repNR, hr, self, ctx);
+    // Round 2: an indefinite height's percentage rows are auto while it is measured, and resolve against
+    // the height it then got (`boundH`, in arrange: the three engines agree)
+    o.rowT = makeTracks(p, false, rows, offR, availH >= 0 ? availH : boundH, repAtR, repNR, hr, self, ctx);
     // auto-fit: empty repeated tracks collapse (and their gutters); Round 1: marked in O(Σ spans)
     void collapse(GTrack[] t, bool colsAxis)
     {
@@ -1512,12 +1540,13 @@ private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int av
         Axis ax;
         ax.t = o.rowT;
         ax.rows = true;
-        ax.cons = availH >= 0 ? Cons.definite : Cons.maxContent; // an indefinite height: rows at max-content
+        ax.cons = availH >= 0 ? Cons.definite : Cons.indefinite; // an indefinite height: rows at their limits
         ax.avail = availH >= 0 ? cast(long) availH * lu : -1;
+        ax.bound = availH < 0 && boundH >= 0 ? cast(long) boundH * lu : -1;
         ax.gap = rowGap64;
         ax.items = collectRows(o, inst, availW, ctx);
         sizeAxis(ax, p.alignContent, ctx);
-        positions(o.rowT, rowGap64, availH, p.alignContent, p.alignSafe, ctx.rounding, o.rowSize, o.rowPos, ctx);
+        positions(o.rowT, rowGap64, availH >= 0 ? availH : boundH, p.alignContent, p.alignSafe, ctx.rounding, o.rowSize, o.rowPos, ctx);
         // the shims the rows were sized with place the items
         foreach (ref ai; ax.items)
             if (ai.placed >= 0)
@@ -1913,12 +1942,249 @@ Round 2: the offset of an item's border box (`size`) in an area `area` long:
 its start margin, then auto margins absorb positive free space (both: centred),
 else the self-alignment `a` in the area less the margins (`shim`: a baseline's, ×64).
 */
-private int placeIn(GA a, int area, int size, in Margin m, bool rows, long shim) @safe pure nothrow @nogc
+private int placeIn(GA a, int area, int size, in Margin m, bool rows, long shim, bool safe = false) @safe pure nothrow @nogc
 {
     const ms = marS(m, rows), me = marE(m, rows);
     const free = area - size - ms - me;
     const as = autoS(m, rows), ae = autoE(m, rows);
     if ((as || ae) && free > 0)
         return ms + (as && ae ? free / 2 : as ? free : 0);
+    if (safe && free < 0) // `safe`: an overflowing item aligns to the start
+        return ms;
     return ms + alignOffset(a, area - ms - me, size, shim);
+}
+
+// ── Round 2: placement by line names (css-grid-2 §8.3) ──────────────────────
+
+/// One placement property (`grid-column-start`, …): `auto`; a line `n`,
+/// `name` or `n name`; a span `span n`, `span name` or `span n name`.
+struct GridLine
+{
+    int n;        // the integer (0: none)
+    string name;  // a custom ident (null: none)
+    bool span;
+    bool isAuto() const scope @safe pure nothrow @nogc => n == 0 && name is null && !span;
+}
+
+/// Round 2: a grid item's placement record (`ui.itemData(GridItem(…))`):
+/// named lines, `span name`, spans and lines of any size; `cell()`/`area()`'s
+/// four ints remain for the common case.
+struct GridItem
+{
+    GridLine colStart, colEnd, rowStart, rowEnd;
+    GA justify, align_;
+    bool justifySafe, alignSafe; // `safe` self-alignment (overflow aligns to start)
+}
+
+/// `grid-area: name` as a record: every line is `name` (its `-start`/`-end` lines, or a line so named).
+GridItem areaItem(string name, GA justify = GA.normal, GA align_ = GA.normal) @safe pure nothrow @nogc
+    => GridItem(GridLine(0, name), GridLine(0, name), GridLine(0, name), GridLine(0, name), justify, align_);
+
+/// Whether `s` is `name ~ suffix`.
+private bool eq(scope const(char)[] s, scope const(char)[] name, scope const(char)[] suffix) @safe pure nothrow @nogc
+    => s.length == name.length + suffix.length && s[0 .. name.length] == name && s[name.length .. $] == suffix;
+
+/// One axis' lines as placement sees them: the explicit grid's names
+/// (template, auto-repeat, the areas' implicit `-start`/`-end` names).
+private struct Lines
+{
+    const(string[])[] names;  // per template line
+    AutoRepeat rep;
+    int repAt = -1, repN;     // the repeat's place and expanded track count
+    int count;                // explicit tracks
+    const(string)[] areas;
+    bool cols, valid = true;
+
+    private static bool inList(scope const(string)[] l, scope const(char)[] name, scope const(char)[] sfx) @safe pure nothrow @nogc
+    {
+        foreach (s; l)
+            if (eq(s, name, sfx))
+                return true;
+        return false;
+    }
+
+    private bool tmpl(int k, scope const(char)[] name, scope const(char)[] sfx) const scope @safe pure nothrow @nogc
+        => k >= 0 && k < names.length && inList(names[k], name, sfx);
+
+    /// Whether explicit line `l` (0-based, 0 … count) carries `name`.
+    bool has(int l, scope const(char)[] name, scope const(char)[] sfx = null) const scope @safe pure nothrow @nogc
+    {
+        if (l < 0 || l > count)
+            return false;
+        if (areaLine(l, name, sfx))
+            return true;
+        if (!valid)
+            return false;
+        if (repAt < 0)
+            return tmpl(l, name, sfx);
+        const rl = cast(int) rep.tracks.length;
+        if (l < repAt)
+            return tmpl(l, name, sfx);
+        if (l == repAt)
+            return tmpl(repAt, name, sfx) || (rep.names.length > 0 && inList(rep.names[0], name, sfx));
+        if (l < repAt + repN)
+        {
+            const j = (l - repAt) % rl;
+            if (j == 0)
+                return (rep.names.length > rl && inList(rep.names[rl], name, sfx)) || (rep.names.length && inList(rep.names[0], name, sfx));
+            return j < rep.names.length && inList(rep.names[j], name, sfx);
+        }
+        if (l == repAt + repN)
+            return (rep.names.length > rl && inList(rep.names[rl], name, sfx)) || inList(rep.after, name, sfx);
+        return tmpl(l - repN, name, sfx);
+    }
+
+    /// The implicit names of `grid-template-areas`: `x-start` and `x-end` around area `x`.
+    private bool areaLine(int l, scope const(char)[] name0, scope const(char)[] sfx) const scope @safe pure nothrow @nogc
+    {
+        if (areas.length == 0)
+            return false;
+        // the logical name is `name0 ~ sfx`
+        bool start, end;
+        const(char)[] base;
+        if (sfx.length)
+        {
+            start = sfx == "-start";
+            end = sfx == "-end";
+            base = name0;
+        }
+        else
+        {
+            start = name0.length > 6 && name0[$ - 6 .. $] == "-start";
+            end = name0.length > 4 && name0[$ - 4 .. $] == "-end";
+            base = start ? name0[0 .. $ - 6] : end ? name0[0 .. $ - 4] : null;
+        }
+        if (!start && !end)
+            return false;
+        int r0, r1, c0, c1;
+        if (!Areas(areas).find(nameHash(base), r0, r1, c0, c1))
+            return false;
+        return cols ? l == (start ? c0 : c1) : l == (start ? r0 : r1);
+    }
+
+    /// Whether any explicit line carries `name`.
+    bool any(scope const(char)[] name, scope const(char)[] sfx = null) const scope @safe pure nothrow @nogc
+    {
+        foreach (l; 0 .. count + 1)
+            if (has(l, name, sfx))
+                return true;
+        return false;
+    }
+
+    /// The `n`th line named `name` from line `from` in direction `dir` (±1),
+    /// `from` itself included when `inclusive`; past the explicit grid every
+    /// implicit line counts as named (§8.3).
+    int nth(scope const(char)[] name, int n, int from, int dir, bool inclusive, scope const(char)[] sfx = null) const scope @safe pure nothrow @nogc
+    {
+        int l = inclusive ? from : from + dir;
+        for (;;)
+        {
+            const implicit = l < 0 || l > count;
+            if (implicit || has(l, name, sfx))
+            {
+                if (--n == 0)
+                    return l;
+                if (implicit && (dir > 0 ? l > count : l < 0)) // the rest are all implicit: jump
+                    return l + dir * n;
+            }
+            l += dir;
+        }
+    }
+}
+
+/**
+§8.3 and §8.3.1 for one axis: a start and an end property (resolved against
+`L`) to a 0-based start line (it may be negative: implicit tracks before the
+explicit grid), a span, and whether the position is definite.
+*/
+private void resolveLines(in GridLine a, in GridLine b, in Lines L, out int s, out int sp, out bool def)
+    @safe pure nothrow @nogc
+{
+    // a line property alone: an index, or none (auto, or a span)
+    bool line(in GridLine g, bool isEnd, out int at) @safe pure nothrow @nogc
+    {
+        if (g.span || g.isAuto)
+            return false;
+        if (g.name is null)
+        {
+            at = g.n > 0 ? g.n - 1 : L.count + 1 + g.n;
+            return true;
+        }
+        if (g.n == 0)
+        {
+            // a bare name: the area's -start/-end line, else the first line so named, else an implicit one
+            const sfx = isEnd ? "-end" : "-start";
+            if (L.any(g.name, sfx))
+            {
+                at = L.nth(g.name, 1, 0, 1, true, sfx);
+                return true;
+            }
+            at = L.nth(g.name, 1, 0, 1, true);
+            return true;
+        }
+        at = g.n > 0 ? L.nth(g.name, g.n, 0, 1, true) : L.nth(g.name, -g.n, L.count, -1, true);
+        return true;
+    }
+    int la, lb;
+    const ha = line(a, false, la), hb = line(b, true, lb);
+    sp = 1;
+    def = ha || hb;
+    if (ha && hb)
+    {
+        if (lb < la)
+        {
+            const t = la;
+            la = lb;
+            lb = t;
+        }
+        s = la;
+        sp = lb == la ? 1 : lb - la;
+    }
+    else if (ha)
+    {
+        s = la;
+        if (b.span) // span n / span name from the start line, forwards
+            sp = b.name is null ? (b.n > 0 ? b.n : 1) : L.nth(b.name, b.n > 0 ? b.n : 1, la, 1, false) - la;
+    }
+    else if (hb)
+    {
+        if (a.span) // backwards from the end line
+            sp = a.name is null ? (a.n > 0 ? a.n : 1) : lb - L.nth(a.name, a.n > 0 ? a.n : 1, lb, -1, false);
+        s = lb - sp;
+    }
+    else
+    {
+        s = 0;
+        // an automatic position: a span (a named one counts as one); two spans: the end one is ignored
+        const g = a.span ? a : b.span ? b : a;
+        sp = g.span && g.name is null && g.n > 0 ? g.n : 1;
+    }
+}
+
+/// Round 2: an item's placement as a record: its `GridItem`, or its `cell()` data as one.
+private GridItem itemOf(Elem e, in Decoded d, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
+{
+    if (const r = ctx.itemOf!GridItem(e))
+        return *r;
+    GridItem g;
+    g.colStart = GridLine(d.col);
+    g.colEnd = GridLine(d.colEnd);
+    g.rowStart = GridLine(d.row);
+    g.rowEnd = GridLine(d.rowEnd);
+    void spanOn(ref GridLine s, ref GridLine en, int n)
+    {
+        if (n <= 0)
+            return;
+        if (s.n != 0 && en.n != 0)
+            return; // two lines win over a span
+        if (s.n != 0 || en.n == 0)
+            en = GridLine(n, null, true);
+        else
+            s = GridLine(n, null, true);
+    }
+    spanOn(g.colStart, g.colEnd, d.colSpan);
+    spanOn(g.rowStart, g.rowEnd, d.rowSpan);
+    g.justify = d.justify;
+    g.align_ = d.align_;
+    return g;
 }

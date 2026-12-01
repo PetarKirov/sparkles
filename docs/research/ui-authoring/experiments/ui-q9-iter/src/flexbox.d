@@ -458,6 +458,7 @@ private void run(in Flex p, ref FlexOut o, int innerW, int innerH, scope ref Lay
             k.w = it.target;
             k.h = it.cross;
         }
+        k.definiteH = true; // a flex item's sizes are definite once its line is sized (as browsers do)
     }
 }
 
@@ -590,7 +591,7 @@ struct Block
     {
         const w = c.boundedW ? c.maxW : intrinsic(p, Intrinsic.maxContent, kids, ctx);
         int base;
-        const h = flow(w, ctx, null, base);
+        const h = flow(w, -1, ctx, null, base);
         return Measured(w, h, base);
     }
 
@@ -612,11 +613,11 @@ struct Block
     static void arrange(in Block p, Size inner, scope Child[] kids, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
     {
         int base;
-        cast(void) flow(inner.w, ctx, kids, base);
+        cast(void) flow(inner.w, ctx.heightDefinite ? inner.h : -1, ctx, kids, base);
     }
 }
 
-private int flow(int innerW, scope ref LayoutCtx ctx, scope Child[] kids, out int baseline) @safe pure nothrow @nogc
+private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] kids, out int baseline) @safe pure nothrow @nogc
 {
     const n = ctx.countOf(ctx.selfElem);
     int y;
@@ -646,7 +647,12 @@ private int flow(int innerW, scope ref LayoutCtx ctx, scope Child[] kids, out in
         if (free > 0 && (al || ar))
             x += al && ar ? free / 2 : al ? free : 0;
         const hs = ctx.heightOf(e);
-        const h = hs.mode == SizeMode.fixed ? ctx.clampOf(e, true, hs.value) : ctx.heightForOf(e, w);
+        // a percentage of a definite height (else auto)
+        const h = hs.mode == SizeMode.fixed ? ctx.clampOf(e, true, hs.value, innerH)
+            : hs.mode == SizeMode.percent && innerH >= 0 ? ctx.clampOf(e, true, cast(int) (cast(long) innerH * hs.value / 100), innerH)
+            : ctx.heightForOf(e, w);
+        if (kids !is null)
+            kids[i].definiteH = hs.mode == SizeMode.fixed || (hs.mode == SizeMode.percent && innerH >= 0);
         // collapse with the previous sibling's bottom margin
         const mt = marT(mg);
         if (!first)
