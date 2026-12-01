@@ -40,7 +40,8 @@ import sparkles.build_graph.canonicalize : canonicalizeDFlags;
 import sparkles.build_graph.generators : Generator, GeneratorError, GeneratorKind, recognizeGenerator;
 import sparkles.d_source.mentions : IsVersionCandidate, Mention, ScannedSource, StringConditionKind,
     isPredefinedVersion, isVersionUses, scanSource, scanText;
-import sparkles.build_graph.summaries : PlanMemo;
+import sparkles.build_graph.summaries : LayoutVerdict, PlanMemo, ScanSummary, planningDigest, verdictDigest;
+import sparkles.build_primitives.workspace.discovery : ReadEntry;
 
 /// A variant's role (BGV2).
 enum Role : ubyte
@@ -373,6 +374,8 @@ PlanExpected!(VariantPlan, PlanError) planVariants(const Resolution[] resolution
         if (auto e = layoutError(plan.layout))
             return planErr!VariantPlan(PlanError(e.message, e.file, e.line));
     }
+    // BGP5: what planning took from each file it scanned, in the read set.
+    scans.noteSummaries();
     plan.conditions = scans.conditionReports
         .sort!((a, b) => a.file != b.file ? a.file < b.file : a.line < b.line).release;
     return planOk!PlanError(plan);
@@ -414,49 +417,19 @@ LayoutFinding[] layoutFindings(ref const VariantPlan plan, const PlanOptions opt
                 continue;
             done[key] = true;
             string text_;
-            if (!scans.tree.readText(file, text_))
+            ubyte[32] digest;
+            bool direct;
+            if (!scans.tree.readSource(file, text_, digest, direct))
                 continue;
             const importPaths = v.settings.importPaths;
             bool dependedOn(const(char)[] module_) @safe
                 => isToolchainModule(module_) || scans.moduleFile(module_.idup, importPaths).length > 0;
-            bool versionSet(const(char)[] id) @safe => versions.canFind(id);
             const pkg = v.package_;
-            // BGP3: the verdict kept for these bytes and versions, while every
-            // module it asked about is still present or absent as it was.
-            import sparkles.build_graph.summaries : LayoutVerdict, decode, encode;
-
-            // Relative to the worktree, so worktrees share them.
-            const named = options.root.length && file.startsWith(options.root ~ "/") ? file[options.root.length + 1 .. $] : file;
-            const memoKey = "layout " ~ named ~ "\0" ~ hex(scans.contentDigest(file, text_)) ~ "\0" ~ versions.join(",");
-            LayoutVerdict verdict;
-            bool holds;
-            if (scans.memo !is null)
-                if (const kept = scans.memo.get(memoKey))
-                    if (decode(kept, verdict))
-                    {
-                        holds = true;
-                        foreach (i, m; verdict.asked)
-                            if (dependedOn(m) != verdict.answers[i])
-                            {
-                                holds = false;
-                                break;
-                            }
-                    }
-            if (!holds)
-            {
-                verdict = LayoutVerdict.init;
-                bool asking(const(char)[] module_) @safe
-                {
-                    const answer = dependedOn(module_);
-                    verdict.asked ~= module_.idup;
-                    verdict.answers ~= answer;
-                    return answer;
-                }
-                verdict.parsed = options.layoutCheck(file, text_, &asking, &versionSet,
-                    (uint line, string what) @safe { verdict.lines ~= line; verdict.whats ~= what; });
-                if (scans.memo !is null)
-                    scans.memo.put(memoKey, encode(verdict));
-            }
+            auto verdict = layoutVerdictOf(scans.memo, options.layoutCheck, options.root, file, digest, text_,
+                versions.join(","), &dependedOn);
+            // BGP5: the read set holds the verdict, not the bytes.
+            if (direct)
+                scans.layoutRuns[key] = LayoutRun(file, versions.join(","), verdict, verdictDigest(verdict), digest);
             foreach (i, line; verdict.lines)
                 found ~= LayoutFinding(pkg, file, line, verdict.whats[i], registry);
             const parsed = verdict.parsed;
@@ -471,6 +444,194 @@ LayoutFinding[] layoutFindings(ref const VariantPlan plan, const PlanOptions opt
         if (!unique.length || unique[$ - 1].file != f.file || unique[$ - 1].line != f.line || unique[$ - 1].what != f.what)
             unique ~= f;
     return unique;
+}
+
+/// A layout verdict on a file under a set of versions (BGP5).
+public struct LayoutRun
+{
+    string file;          ///
+    string versions;      /// comma-separated, sorted
+    LayoutVerdict verdict; ///
+    ubyte[32] digest;     /// `verdictDigest(verdict)`
+    ubyte[32] content;    /// the digest of the bytes it was made from
+}
+
+/// A layout summary entry's `names`: `layout <versions>`, then each module the
+/// lint asked about and its answer, tab-separated (BGP5).
+public string layoutNames(string versions, in LayoutVerdict v) @safe pure
+{
+    string s = "layout " ~ versions;
+    foreach (i, m; v.asked)
+        s ~= "\t" ~ m ~ (v.answers[i] ? "=1" : "=0");
+    return s;
+}
+
+/// The versions, questions and answers `names` holds; false when it is no
+/// layout summary's.
+public bool parseLayoutNames(string names, out string versions, out bool[string] answers) @safe pure
+{
+    import std.algorithm.iteration : splitter;
+    import std.algorithm.searching : endsWith;
+    import std.string : indexOf;
+
+    if (!names.startsWith("layout "))
+        return false;
+    const rest = names["layout ".length .. $];
+    const tab = rest.indexOf('\t');
+    versions = tab < 0 ? rest : rest[0 .. tab];
+    if (tab < 0)
+        return true;
+    foreach (part; rest[tab + 1 .. $].splitter('\t'))
+    {
+        if (part.length < 3 || !(part.endsWith("=1") || part.endsWith("=0")))
+            return false;
+        answers[part[0 .. $ - 2]] = part[$ - 1] == '1';
+    }
+    return true;
+}
+
+///
+@("build_graph.variants.layoutNames")
+@safe pure unittest
+{
+    const v = LayoutVerdict(true, null, null, ["a.b", "c"], [true, false]);
+    string versions;
+    bool[string] answers;
+    assert(parseLayoutNames(layoutNames("X,Y", v), versions, answers));
+    assert(versions == "X,Y" && answers == ["a.b": true, "c": false]);
+    assert(parseLayoutNames(layoutNames("", LayoutVerdict.init), versions, answers) && versions == "");
+    assert(!parseLayoutNames("scan", versions, answers));
+}
+
+/// The planning summary of a D file whose bytes, `content`, have `digest`:
+/// kept in `memo` (BGP3), else scanned and kept.
+public ScanSummary summaryOf(PlanMemo memo, const ubyte[32] digest, const(char)[] content) @safe
+{
+    import sparkles.build_graph.summaries : decode, encode, summarize;
+
+    const key = "scan " ~ hex(digest);
+    ScanSummary m;
+    const kept = memo is null ? null : memo.get(key);
+    if (kept is null || !decode(kept, m))
+    {
+        m = summarize(scanSource(content));
+        if (memo !is null)
+            memo.put(key, encode(m));
+    }
+    return m;
+}
+
+/**
+The layout lint's verdict on `file` (BGV5), whose bytes `content` have
+`digest`, under `versions` (comma-separated, sorted), with `dependedOn`
+answering whether a module is present: kept in `memo` for these bytes and
+versions while every module it asked about is present or absent as it was
+(BGP3), else made and kept.
+*/
+public LayoutVerdict layoutVerdictOf(PlanMemo memo, LayoutCheck check, string root, string file, const ubyte[32] digest,
+    const(char)[] content, string versions, scope bool delegate(const(char)[]) @safe dependedOn) @safe
+{
+    import std.array : split;
+    import sparkles.build_graph.summaries : decode, encode;
+
+    // Relative to the worktree, so worktrees share them.
+    const named = root.length && file.startsWith(root ~ "/") ? file[root.length + 1 .. $] : file;
+    const memoKey = "layout " ~ named ~ "\0" ~ hex(digest) ~ "\0" ~ versions;
+    LayoutVerdict verdict;
+    if (memo !is null)
+        if (const kept = memo.get(memoKey))
+            if (decode(kept, verdict))
+            {
+                bool holds = true;
+                foreach (i, m; verdict.asked)
+                    if (dependedOn(m) != verdict.answers[i])
+                    {
+                        holds = false;
+                        break;
+                    }
+                if (holds)
+                    return verdict;
+            }
+    verdict = LayoutVerdict.init;
+    const set = versions.length ? versions.split(",") : null;
+    bool versionSet(const(char)[] id) @safe => set.canFind(id);
+    bool asking(const(char)[] module_) @safe
+    {
+        const answer = dependedOn(module_);
+        verdict.asked ~= module_.idup;
+        verdict.answers ~= answer;
+        return answer;
+    }
+    verdict.parsed = check(file, content, &asking, &versionSet,
+        (uint line, string what) @safe { verdict.lines ~= line; verdict.whats ~= what; });
+    if (memo !is null)
+        memo.put(memoKey, encode(verdict));
+    return verdict;
+}
+
+/**
+Whether the summary entry `e` (BGP5) still holds for the file's bytes
+`content`: its planning digest, or its layout verdict made again with the
+answers it recorded, is the one recorded. A verdict that asks about a module
+the entry does not answer does not hold.
+*/
+public bool summaryHolds(const ref ReadEntry e, const(char)[] content, PlanMemo memo, LayoutCheck check, string root) @safe
+{
+    import sparkles.base.hash.blake3 : blake3;
+
+    const digest = blake3(cast(const(ubyte)[]) content);
+    if (e.names == "scan")
+    {
+        const m = summaryOf(memo, digest, content);
+        return planningDigest(m) == e.digest;
+    }
+    string versions;
+    bool[string] answers;
+    if (check is null || !parseLayoutNames(e.names, versions, answers))
+        return false;
+    bool unanswered;
+    bool dependedOn(const(char)[] module_) @safe
+    {
+        if (auto a = module_ in answers)
+            return *a;
+        unanswered = true;
+        return false;
+    }
+    const verdict = layoutVerdictOf(memo, check, root, e.path, digest, content, versions, &dependedOn);
+    return !unanswered && verdictDigest(verdict) == e.digest;
+}
+
+///
+@("build_graph.variants.summaryHolds")
+@safe unittest
+{
+    import sparkles.build_primitives.workspace.discovery : ReadKind;
+
+    const before = "module a;\nimport b;\nversion (X) {}\nvoid f() { int x = 1; }\n";
+    const body = "module a;\n\nimport b;\n// moved\nversion (X) {}\nvoid f() { int x = 2; }\n";
+    const imported = "module a;\nimport b;\nimport c;\nversion (X) {}\n";
+    const mentioned = "module a;\nimport b;\nversion (Y) {}\n";
+    const m = summaryOf(null, (ubyte[32]).init, before);
+    auto e = ReadEntry("/r/a.d", true, planningDigest(m), ReadKind.summary, "scan");
+    assert(summaryHolds(e, before, null, null, "/r"));
+    assert(summaryHolds(e, body, null, null, "/r"), "a body edit, its lines moved");
+    assert(!summaryHolds(e, imported, null, null, "/r"), "an import added");
+    assert(!summaryHolds(e, mentioned, null, null, "/r"), "a version mention changed");
+
+    // A layout verdict, made again with the answers recorded.
+    LayoutCheck lint = (string path, const(char)[] source, scope bool delegate(const(char)[]) @safe dependedOn,
+        scope bool delegate(const(char)[]) @safe versionSet, scope void delegate(uint, string) @safe finding) @safe {
+        if (source.canFind("bad"))
+            finding(3, "bad");
+        cast(void) dependedOn(source.canFind("import c") ? "c" : "b");
+        return true;
+    };
+    bool present(const(char)[] module_) @safe => module_ == "b";
+    const v = layoutVerdictOf(null, lint, "/r", "/r/a.d", (ubyte[32]).init, before, "", &present);
+    auto l = ReadEntry("/r/a.d", true, verdictDigest(v), ReadKind.summary, layoutNames("", v));
+    assert(summaryHolds(l, body, null, lint, "/r"));
+    assert(!summaryHolds(l, body ~ "bad", null, lint, "/r"), "a finding");
+    assert(!summaryHolds(l, imported, null, lint, "/r"), "a question it did not ask");
 }
 
 // The plan fails on the in-tree findings, all of them in one message.
@@ -854,6 +1015,27 @@ struct SourceScans
     bool[string] linted;            // D files whose isVersion uses were checked
     Reached[string] reached;         // what `filesOf` found, by files and roots
     Facts[string] factsMemo;         // what `factsOf` found, by the same and its generators
+    // BGP5: the D files read through no link, which the read set records by
+    // what planning took from them; their planning digests; and the layout
+    // verdicts on them, by file and versions.
+    bool[string] direct;
+    ubyte[32][string] planning;
+    LayoutRun[string] layoutRuns;
+
+    // Notes in the tree's read set what planning took from each D file it
+    // read through no link (BGP5).
+    void noteSummaries() @safe
+    {
+        import std.algorithm.sorting : sort;
+
+        foreach (path; planning.keys.sort.release)
+            tree.noteSummary(path, "scan", planning[path], digests[path]);
+        foreach (key; layoutRuns.keys.sort.release)
+        {
+            const run = &layoutRuns[key];
+            tree.noteSummary(run.file, layoutNames(run.versions, run.verdict), run.digest, run.content);
+        }
+    }
 
     // A variant.s files and roots, as one key.
     static string reachKey(const ref BuildSettings s) @safe pure
@@ -893,26 +1075,25 @@ struct SourceScans
         string content;
         {
             auto span = PlanSpan("source read");
-            if (!tree.readText(path, content))
+            ubyte[32] digest;
+            bool isDirect;
+            if (!tree.readSource(path, content, digest, isDirect))
                 return null;
+            digests[path] = digest;
+            if (isDirect)
+                direct[path] = true;
         }
         auto s = new ScannedSource;
         {
             auto span = PlanSpan("scanSource");
-            import sparkles.build_graph.summaries : ScanSummary, decode, encode, summarize;
+            import sparkles.build_graph.summaries : ScanSummary, planningDigest;
 
-            // BGP3: the summary kept for these bytes, else a scan of them, kept.
-            const key = "scan " ~ hex(contentDigest(path, content));
-            ScanSummary m;
-            const kept = memo is null ? null : memo.get(key);
-            if (kept is null || !decode(kept, m))
-            {
-                m = summarize(scanSource(content));
-                if (memo !is null)
-                    memo.put(key, encode(m));
-            }
+            auto m = summaryOf(memo, contentDigest(path, content), content);
             *s = m.scan;
-            candidates[path] = m.candidates;
+            candidates[path] = m.candidates.dup;
+            // BGP5: the read set holds what planning took from it, not its bytes.
+            if (path in direct)
+                planning[path] = planningDigest(m);
         }
         foreach (c; s.stringConditions)
             if (!(s.moduleName == "sparkles.base.meta" && c.kind == StringConditionKind.mixin_))

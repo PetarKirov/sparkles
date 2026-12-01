@@ -29,6 +29,19 @@ interface ResolveTree
     /// such file.
     bool readText(string path, out string text) @safe;
 
+    /**
+    The text of the D file at `path`, which planning summarizes (BGP5), and
+    the digest of its bytes. When `direct`, the file was found without
+    crossing a link and nothing is recorded: the caller notes what it
+    extracted ($(LREF ResolveTree.noteSummary)). Otherwise it is recorded as
+    `readText` records it.
+    */
+    bool readSource(string path, out string text, out ubyte[32] digest, out bool direct) @safe;
+
+    /// Records `digest`, of what planning extracted from the file at `path`
+    /// whose bytes have the digest `content`, as `names` names it (BGP5).
+    void noteSummary(string path, string names, const ubyte[32] digest, const ubyte[32] content) @safe;
+
     /// Whether `path` names a directory, a link to one included: a probe
     /// whose `names` is `directory`.
     bool isDirectory(string path) @safe;
@@ -273,12 +286,31 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
 
     bool readText(string path, out string text) @safe
     {
+        ubyte[32] digest;
+        bool direct;
+        return readFile(path, text, digest, direct, false);
+    }
+
+    bool readSource(string path, out string text, out ubyte[32] digest, out bool direct) @safe
+        => readFile(path, text, digest, direct, true);
+
+    void noteSummary(string path, string names, const ubyte[32] digest, const ubyte[32] content) @safe
+    {
+        auto e = ReadEntry(slashes(path), true, digest, ReadKind.summary, names);
+        e.content = content;
+        note(e);
+    }
+
+    // `readText`, and with `summarized` `readSource`: a file found through
+    // no link and without a fault is left for the caller to note.
+    private bool readFile(string path, out string text, out ubyte[32] digest, out bool direct, bool summarized) @safe
+    {
         import sparkles.base.hash.blake3 : blake3;
 
         const(ubyte)[] bytes;
         string resolved;
         bool found;
-        ubyte[32] digest;
+        bool crossed;
         if (auto known = path in fileReads)
         {
             found = known.found;
@@ -287,8 +319,11 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
             digest = known.digest;
             // The links its lookup crossed, noted again.
             if (auto l = path in looked)
+            {
+                crossed = l.links.length > 0;
                 foreach (link; l.links)
                     note(link);
+            }
         }
         else
         {
@@ -298,9 +333,19 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
                 digest = blake3(bytes);
             if (faults_.length == faultsBefore)
                 fileReads[path] = FileRead(found, bytes, resolved, digest);
+            else
+                crossed = true;
+            if (auto l = path in looked)
+                crossed |= l.links.length > 0;
         }
 
         auto e = ReadEntry(slashes(path), found);
+        direct = summarized && found && !crossed && resolved == e.path;
+        if (direct)
+        {
+            text = (() @trusted => cast(string) bytes)();
+            return true;
+        }
         if (found)
             e.digest = digest;
         note(e);
@@ -1111,6 +1156,26 @@ private final class OverlayTree : ResolveTree
         return base.readText(path, text);
     }
 
+    // A file laid over the tree is on no disk to be read again: not direct.
+    bool readSource(string path, out string text, out ubyte[32] digest, out bool direct) @safe
+    {
+        import sparkles.base.hash.blake3 : blake3;
+
+        if (auto f = path in laid)
+        {
+            text = *f;
+            digest = blake3(*f);
+            return true;
+        }
+        return base.readSource(path, text, digest, direct);
+    }
+
+    void noteSummary(string path, string names, const ubyte[32] digest, const ubyte[32] content) @safe
+    {
+        if (path !in laid)
+            base.noteSummary(path, names, digest, content);
+    }
+
     bool isDirectory(string path) @safe => path !in laid && (above(path) || base.isDirectory(path));
     bool exists(string path) @safe => path in laid || above(path) || base.exists(path);
 
@@ -1180,6 +1245,10 @@ private final class OverlayTree : ResolveTree
     assert(tree.exists("/r/build/x") && tree.isDirectory("/r/build") && !tree.isDirectory("/r/build/x/demo.d"));
     assert(!tree.exists("/r/other"));
     assert(tree.files("/r/build", ["*.d"]) == ["/r/build/x/demo.d"]);
+    ubyte[32] digest;
+    bool direct;
+    assert(tree.readSource("/r/build/x/demo.d", text, digest, direct) && text == "demo" && !direct);
+    assert(tree.readSource("/r/a.d", text, digest, direct) && text == "a" && direct);
 }
 
 /**
@@ -1418,6 +1487,35 @@ unittest
 }
 
 version (unittest) import std.algorithm : filter;
+
+/// BGP5: a D file read for its summary is left to the caller to note, unless
+/// a link led to it or it is absent: then it is recorded as `readText` would.
+@("build_primitives.resolve.tree.readSource")
+@safe
+unittest
+{
+    import std.algorithm : canFind;
+    import sparkles.base.hash.blake3 : blake3;
+
+    auto tree = memoryTree(["/r/a.d": "module a;", "/r/docs/b.d": "module b;"], ["/r/l.d": "docs/b.d"]);
+    string content;
+    ubyte[32] digest;
+    bool direct;
+    assert(tree.readSource("/r/a.d", content, digest, direct) && direct && content == "module a;");
+    assert(digest == blake3("module a;"));
+    assert(!tree.reads.entries.canFind!(e => e.path == "/r/a.d"), "left to the caller");
+    // Read again, from the tree's memo: still the caller's.
+    assert(tree.readSource("/r/a.d", content, digest, direct) && direct);
+    tree.noteSummary("/r/a.d", "scan", blake3("summary"), digest);
+    assert(tree.reads.entries.canFind!(e => e.path == "/r/a.d" && e.kind == ReadKind.summary && e.names == "scan"
+        && e.digest == blake3("summary") && e.content == blake3("module a;")));
+
+    assert(tree.readSource("/r/l.d", content, digest, direct) && !direct && content == "module b;");
+    assert(tree.reads.entries.canFind!(e => e.path == "/r/l.d" && e.kind == ReadKind.file), "through a link");
+    assert(tree.reads.entries.canFind!(e => e.path == "/r/docs/b.d" && e.kind == ReadKind.file));
+    assert(!tree.readSource("/r/gone.d", content, digest, direct) && !direct);
+    assert(tree.reads.entries.canFind!(e => e.path == "/r/gone.d" && e.kind == ReadKind.file && !e.found));
+}
 
 /// A listing walked with its directories' identities (BGP2) names the
 /// directories it rests on: the way down to it, through no link, and each one
