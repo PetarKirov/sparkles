@@ -129,6 +129,13 @@ private int emUnits = 10 * S;
 /// Round 2: the inherited font's glyph advance, ×10 000 of its size: Ahem's square, or `monospace`'s 0.6021 em
 /// (DejaVu Sans Mono, the browsers' monospace here)
 private int fontAdvance = 10_000;
+/// Round 2: the text is in DejaVu Sans or Serif (a `"ua"` page's default, or named): `line-height: normal`
+/// is its ascent and descent, each rounded (0.928 and 0.236 em), as Chromium and Firefox lay it out.
+private bool fontProp;
+/// Round 2: `text-orientation: sideways` on the element being lowered or an ancestor.
+private bool sidewaysHere;
+/// Round 2: `line-height: normal` (its value depends on the font).
+private enum int lhNormal = 1_000_000;
 /// Round 2: whether the element being lowered is a grid's child (only a grid item can be a subgrid)
 private bool parentIsGrid;
 /// Round 2: whether the element being lowered sits in block flow (its parent, or the viewport for the root, is a block)
@@ -136,6 +143,8 @@ private bool parentIsBlock, rootInBlock;
 
 /// Round 2: whether the element being lowered is rtl (`left`/`right` alignment); any element tag in a grid or flex.
 private bool alignRtl;
+/// Round 2: the nearest transformed ancestor is the nearest positioned one (`position: fixed` lowers)
+private bool fixedCbHere;
 /// Round 2: the fixture has no base stylesheet (`base: "ua"`: WPT, Ladybird).
 private bool uaBase;
 private enum anyTag = true; // (a grid or flex item is blockified, whatever its tag)
@@ -168,6 +177,11 @@ private int px64(string v) @safe
     v = v.strip;
     if (v == "0")
         return 0;
+    // Round 2: em and rem, as `px` reads them
+    if (v.endsWith("rem"))
+        return toLu(v[0 .. $ - 3].to!double * 16 * S);
+    if (v.endsWith("em"))
+        return toLu(v[0 .. $ - 2].to!double * emUnits);
     if (!v.endsWith("px"))
         throw new Unsupported("length " ~ v);
     return toLu(v[0 .. $ - 2].to!double * S); // ×64 of a layout unit
@@ -234,10 +248,7 @@ private TrackFn breadth(string v) @safe
         return fnFr(cast(int) (v[0 .. $ - 2].to!double * 100 + 0.5));
     if (v.endsWith("%"))
     {
-        const p = v[0 .. $ - 1].to!double;
-        if (p != floor(p))
-            throw new Unsupported("fractional percent " ~ v);
-        return fnPct(cast(int) p);
+        return fnPctX100(cast(int) floor(v[0 .. $ - 1].to!double * 100 + 0.5)); // Round 2: fractions too
     }
     return fnLen(Len.px64(px64(v)));
 }
@@ -459,8 +470,8 @@ private GridLine gridLine(string p) @safe
     {
         if (tk == "span")
             g.span = true;
-        else if (tk[0] == '-' || (tk[0] >= '0' && tk[0] <= '9'))
-            g.n = tk.to!int;
+        else if ((tk[0] >= '0' && tk[0] <= '9') || (tk[0] == '-' && tk.length > 1 && tk[1] >= '0' && tk[1] <= '9'))
+            g.n = tk.to!int; // (`-start` is an ident)
         else
             g.name = tk.idup;
     }
@@ -495,17 +506,27 @@ struct AhemText
     int lh100 = 100;   // Round 2: line-height ×100
     int adv = 10_000;  // Round 2: a glyph's advance, ×10 000 of its size (Ahem: square)
 
+    /// Round 2: proportional text (`dejaVuSans`): each word's advances in font units, and the space's;
+    /// empty: every glyph is `adv` wide
+    immutable(int)[] units;
+    int spaceUnits;
+
     private static int g(in AhemText p, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
         => p.size.isSet ? roundLu(ctx.resolve64(p.size)) : p.glyph;
     private static int advOf(in AhemText p, int gl) @safe pure nothrow @nogc => cast(int) ((cast(long) gl * p.adv + 5_000) / 10_000);
+    /// Round 2: word `i`'s width, and a space's, at glyph size `gl`.
+    private static int wordOf(in AhemText p, size_t i, int gl) @safe pure nothrow @nogc
+        => p.units.length ? cast(int) ((cast(long) gl * p.units[i] + dejaVuUpm / 2) / dejaVuUpm) : p.words[i] * advOf(p, gl);
+    private static int spaceOf(in AhemText p, int gl) @safe pure nothrow @nogc
+        => p.units.length ? cast(int) ((cast(long) gl * p.spaceUnits + dejaVuUpm / 2) / dejaVuUpm) : advOf(p, gl);
 
     private static int lines(in AhemText p, int w, int gl) @safe pure nothrow @nogc
     {
-        const aw = advOf(p, gl);
+        const aw = spaceOf(p, gl);
         int n = 1, at = -1;
         foreach (i, c; p.words)
         {
-            const ww = c * aw;
+            const ww = wordOf(p, i, gl);
             const sp = p.spaceBefore[i] ? aw : 0;
             if (at < 0)
                 at = ww;
@@ -530,7 +551,10 @@ struct AhemText
         const w = c.boundedW && c.maxW < maxC ? c.maxW : maxC;
         const line = p.lh100 >= 0 ? cast(int) (cast(long) gl * p.lh100 / 100) : -p.lh100;
         const n = lines(p, w, gl);
-        const base = (line - gl) / 2 + gl * 8 / 10;
+        // Round 2: in vertical-lr the line's over side (where the ascent is) is its block end
+        const env = ctx.selfEnv();
+        const over = (line - gl) / 2 + gl * 8 / 10;
+        const base = env.vertical && !env.vrl ? line - over : over;
         return Measured(w, n * line, base, (n - 1) * line + base);
     }
 
@@ -538,7 +562,7 @@ struct AhemText
     {
         int s;
         foreach (i, c; p.words)
-            s += c * advOf(p, gl) + (i && p.spaceBefore[i] ? advOf(p, gl) : 0);
+            s += wordOf(p, i, gl) + (i && p.spaceBefore[i] ? spaceOf(p, gl) : 0);
         return s;
     }
 
@@ -549,9 +573,9 @@ struct AhemText
         if (which == Intrinsic.maxContent)
             return maxContent(p, gl);
         int m;
-        foreach (c; p.words)
-            if (c * advOf(p, gl) > m)
-                m = c * advOf(p, gl);
+        foreach (i; 0 .. p.words.length)
+            if (wordOf(p, i, gl) > m)
+                m = wordOf(p, i, gl);
         return m;
     }
 
@@ -568,6 +592,7 @@ final class FxD
     GridItem item; // Round 2: its placement in a parent grid
     bool dirSet, rtl; // Round 2: `direction` (inherited through `Env.rtl`)
     bool vertical, vrl; // Round 2: a vertical writing mode (inherited, `Env.vertical`, `Env.vrl`)
+    bool sideways; // Round 2: `text-orientation: sideways` (inherited): the dominant baseline stays alphabetic
     ubyte border;
     bool isGrid;
     Grid grid;
@@ -761,7 +786,7 @@ private immutable string[] supportedProps = [
 ];
 
 FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool inNone = false, bool rtlIn = false,
-    bool vertIn = false, bool vrlIn = false, Len fontL = Len.init, int lh100 = 100) @safe
+    bool vertIn = false, bool vrlIn = false, Len fontL = Len.init, int lh100 = lhNormal) @safe
 {
     auto d = new FxD;
     // Round 2: layout or paint containment and size containers establish an independent formatting context
@@ -769,6 +794,60 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
     const cont = e.style.get("contain", "none"), ctype = e.style.get("container-type", "normal").strip;
     const independent = ["layout", "paint", "strict", "content"].any!(w => cont.split.canFind(w))
         || ctype == "size" || ctype == "inline-size";
+    // Round 2: on a `"ua"` page a border side's style is `none` unless set (Taffy's base sets `solid`):
+    // its width computes to 0 (read before `normalize` drops the paint-only styles)
+    // (and the font, before `normalize` drops a family that is not monospace)
+    if (root)
+        fontProp = uaBase;
+    const propIn = fontProp;
+    scope (exit)
+        fontProp = propIn;
+    if (auto v = "font-family" in e.style)
+        fontProp = !(*v).toLower.canFind("ahem") && (*v).strip.toLower != "monospace";
+    // (`text-orientation` too: `normalize` drops it)
+    const sideIn = sidewaysHere;
+    scope (exit)
+        sidewaysHere = sideIn;
+    if (auto v = "text-orientation" in e.style)
+        sidewaysHere = (*v).strip.startsWith("sideways");
+    else if (root)
+        sidewaysHere = false;
+    bool[4] noBorder;
+    if (uaBase)
+        foreach (i, sd; ["top", "right", "bottom", "left"])
+        {
+            string st = "none";
+            foreach (prop; ["border", "border-style", "border-" ~ sd, "border-" ~ sd ~ "-style"])
+                if (auto v = prop in e.style)
+                {
+                    auto t = tokens(*v);
+                    if (prop == "border-style" && t.length)
+                        st = t[[0, t.length > 1 ? 1 : 0, t.length > 2 ? 2 : 0, t.length > 3 ? 3 : t.length > 1 ? 1 : 0][i]];
+                    else
+                        foreach (tk; t)
+                            if (["none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset",
+                                "outset"].canFind(tk))
+                                st = tk;
+                }
+            noBorder[i] = st == "none" || st == "hidden";
+        }
+    // Round 2: `position: fixed` lowers as `absolute` when its containing block (the nearest transformed
+    // ancestor) is also the nearest positioned one, the abspos containing block (read before `normalize`
+    // drops `transform`); else the viewport, which the harness does not model
+    const fixedIn = fixedCbHere;
+    scope (exit)
+        fixedCbHere = fixedIn;
+    {
+        const tf = e.style.get("transform", "none").strip != "none";
+        const pos = e.style.get("position", "static").strip;
+        if (root)
+            fixedCbHere = false;
+        if (tf)
+            fixedCbHere = pos != "static";
+        else if (pos != "static")
+            fixedCbHere = false;
+    }
+    const fixedOk = fixedIn;
     normalize(e, root, rtlIn, vertIn, vrlIn); // Round 2: the WPT corpora's cascaded styles
     emUnits = fontPx;
     const inGrid = parentIsGrid && !root;
@@ -786,6 +865,8 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
     if (auto v = "position" in e.style)
     {
         if (*v == "absolute" && !root) // Round 2
+            d.lay.absolute = true;
+        else if (*v == "fixed" && !root && fixedOk) // Round 2: a transformed positioned ancestor holds it
             d.lay.absolute = true;
         else if (*v == "static" && !root) // Round 2: no containing block for abspos descendants
             d.lay.staticPos = true;
@@ -810,6 +891,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         d.vertical = wm != "horizontal-tb";
         d.vrl = wm == "vertical-rl";
     }
+    d.sideways = sidewaysHere;
     d.lay.inset = insets(e.style); // Round 2 (on a relatively positioned box they move it: unsupported)
     // (on a relatively positioned box the insets are offsets: the core moves it after layout)
     // Round 2: a `"ua"` fixture keeps the UA's defaults: `content-box`, `position: static`, a `p`'s margins
@@ -836,7 +918,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
     {
         const lv = (*v).strip;
         // a number (×100), or an absolute length (negative: layout units); `normal` is 1 for Ahem
-        lh100 = lv == "normal" ? 100 : lv.endsWith("px") ? -px(lv) : cast(int) (lv.to!double * 100 + 0.5);
+        lh100 = lv == "normal" ? lhNormal : lv.endsWith("px") ? -px(lv) : cast(int) (lv.to!double * 100 + 0.5);
     }
     if (auto v = "container-type" in e.style)
         d.lay.container = (*v).strip == "inline-size";
@@ -903,6 +985,9 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
                 else
                     bw[i] = px(*v);
             }
+        foreach (i; 0 .. 4)
+            if (noBorder[i])
+                bw[i] = 0;
         foreach (v; bw)
             if (v < 0 || d.lay.pad.l + v > ushort.max)
                 throw new Unsupported("border width");
@@ -940,7 +1025,8 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         if (cx || cy)
             d.scroll = Scroll(x: cx || cy, y: cx || cy);
         enum bar = 15 * S;
-        if (oy == "scroll" && rtlHere) // a vertical bar is at the inline end: the left in rtl
+        // a vertical bar is on the left in rtl (horizontal) and in vertical-rl, as Chromium and WebKit place it
+        if (oy == "scroll" && ((rtlHere && !d.vertical) || d.vrl))
         {
             d.lay.pad.l = cast(ushort) (d.lay.pad.l + bar);
             d.lay.border.l = cast(ushort) (d.lay.border.l + bar);
@@ -995,6 +1081,8 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
     gi.align_ = as;
     if (js <= GA.stretch) d.lay.jSelf = cast(ubyte) js; // Round 2: where the core places an abspos box
     if (as <= GA.stretch) d.lay.aSelf = cast(ubyte) as;
+    d.lay.jSafe = jsafe;
+    d.lay.aSafe = asafe;
     gi.justifySafe = jsafe;
     gi.alignSafe = asafe;
     d.item = gi;
@@ -1094,6 +1182,12 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         void gapOf(string v, ref Len l, ref int pct)
         {
             v = v.strip;
+            if (v == "normal") // a grid's `normal` gap is 0
+            {
+                l = Len.px64(0);
+                pct = -1;
+                return;
+            }
             if (isCalc(v)) // Round 2
             {
                 l = calcLen(v);
@@ -1122,9 +1216,9 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         if (auto v = "row-gap" in e.style)
             gapOf(*v, g.rowGap, g.rowGapPct);
         if (auto v = "justify-items" in e.style)
-            g.justifyItems = selfAlign(*v);
+            g.justifyItems = selfAlign(*v, g.justifyItemsSafe);
         if (auto v = "align-items" in e.style)
-            g.alignItems = selfAlign(*v);
+            g.alignItems = selfAlign(*v, g.alignItemsSafe);
         bool safe;
         if (auto v = "justify-content" in e.style)
         {
@@ -1202,8 +1296,9 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         return d;
     }
     auto words = appender!(int[]);
+    auto units = appender!(int[]); // Round 2: each word's DejaVu Sans advances (proportional text)
     bool[] spaces;
-    int cur;
+    int cur, curUnits;
     bool pendingSpace, sawAny;
     import std.utf : byDchar;
     foreach (dchar c; e.text.byDchar)
@@ -1213,8 +1308,9 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
             if (cur)
             {
                 words.put(cur);
+                units.put(curUnits);
                 spaces ~= pendingSpace && words.data.length > 1;
-                cur = 0;
+                cur = curUnits = 0;
                 pendingSpace = false;
             }
             if (c != '​' && sawAny)
@@ -1222,27 +1318,58 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
             continue;
         }
         cur++;
+        curUnits += dejaVuAdvance(c);
         sawAny = true;
     }
     if (cur)
     {
         words.put(cur);
+        units.put(curUnits);
         spaces ~= pendingSpace && words.data.length > 1;
     }
     if (words.data.length)
     {
         d.hasText = true;
-        d.text = AhemText(words.data.idup, spaces.idup, fontPx, fontL, lh100, fontAdvance);
+        d.text = AhemText(words.data.idup, spaces.idup, fontPx, fontL,
+            lh100 != lhNormal ? lh100 : fontProp && !fontL.isSet
+                ? -S * (cast(int) (0.928 * fontPx / S + 0.5) + cast(int) (0.236 * fontPx / S + 0.5)) : 100, fontAdvance);
+        if (fontProp) // Round 2: neither Ahem nor monospace: DejaVu Sans's proportional advances
+        {
+            d.text.units = units.data.idup;
+            d.text.spaceUnits = dejaVuAdvance(' ');
+        }
     }
     return d;
 }
+
+/**
+Round 2: DejaVu Sans's advances (font units, `dejaVuUpm` to the em) for U+0020 … U+007E, measured in
+the oracle's three engines at 2048 px with `font-kerning: none` (Chromium and WebKitGTK give these
+units exactly; Firefox, which caps a font at 2000 px, the same scaled; a word measures the sum of its
+glyphs). It is the text of a `"ua"` page without a font family: WebKitGTK's default face there, and
+every engine's `sans-serif`; Firefox's default is DejaVu Serif and Chromium's a Times-metric serif,
+so votes that depend on such text's width are mostly majorities or disputed. Other code points take
+the width of `x`.
+*/
+private enum int dejaVuUpm = 2048;
+/// ditto
+private immutable short[95] dejaVuSans = [651, 821, 942, 1716, 1303, 1946, 1597, 563, 799, 799, 1024, 1716, 651,
+    739, 651, 690, 1303, 1303, 1303, 1303, 1303, 1303, 1303, 1303, 1303, 1303, 690, 690, 1716, 1716, 1716, 1087,
+    2048, 1401, 1405, 1430, 1577, 1294, 1178, 1587, 1540, 604, 604, 1343, 1141, 1767, 1532, 1612, 1235, 1612, 1423,
+    1300, 1251, 1499, 1401, 2025, 1403, 1251, 1403, 799, 690, 799, 1716, 1024, 1024, 1255, 1300, 1126, 1300, 1260,
+    721, 1300, 1298, 569, 569, 1186, 569, 1995, 1298, 1253, 1300, 1300, 842, 1067, 803, 1298, 1212, 1675, 1212,
+    1212, 1075, 1303, 690, 1303, 1716];
+
+private int dejaVuAdvance(dchar c) @safe pure nothrow @nogc
+    => c >= 0x20 && c < 0x7F ? dejaVuSans[c - 0x20] : dejaVuSans['x' - 0x20];
 
 import std.array : appender;
 
 private Node buildFx(ref Ui ui, const(FxD) d) @safe pure nothrow @nogc
 {
     const item = ui.itemData(d.item); // Round 2: read by a parent grid
-    const env = EnvOverride(true, Env(rtl: d.rtl, vertical: d.vertical, vrl: d.vrl)); // Round 2: inherited, set on every box
+    const env = EnvOverride(true, Env(rtl: d.rtl, vertical: d.vertical, vrl: d.vrl,
+        central: d.vertical && !d.sideways)); // Round 2: inherited, set on every box
     if (d.none)
         return ui.box(layout: Lay(w: Sizing.fixed(0), h: Sizing.fixed(0)), floating: Floating(active: true, to: FloatTo.root),
             children: d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
@@ -1278,6 +1405,9 @@ struct FxResult
     enum Status { pass, fail, skip, disputed }
     Status status;
     string why;
+    /// Round 2: a fail or skip outside Grid compliance: the formatting context it needs ("inline formatting",
+    /// "floats", "multi-column", "tables", "line-clamp", …), from part A's label or `scopeOf`; empty: in scope
+    string outOfScope;
 }
 
 private int roundHalfUp(double v) @safe => cast(int) floor(v + 0.5 + 1e-6);
@@ -1469,7 +1599,19 @@ FxResult runOracleFixture(const JSONValue fx, Ui* ui, bool cache, out int[4][] g
         uaBase = ("base" in fx.object) !is null && fx["base"].str == "ua";
         const vpBlock = ("viewport" in fx.object) !is null && fromTree(fx["viewport"]).style.get("display", "flex") == "block";
         rootInBlock = vpBlock;
-        d = lower(fromTree(fx["fixture"]), true, 10 * S, ("viewport" in fx.object) !is null && !vpBlock);
+        // (a "ua" page's default font is the UA's medium, 16 px; Taffy's base stylesheet sets 10 px)
+        auto rootEl = fromTree(fx["fixture"]);
+        // Round 2: a root's percentage width or height in a block viewport of a fixed size is that many px
+        // (so a content-box root adds its padding and border to it)
+        if (vpBlock)
+        {
+            auto vs = fromTree(fx["viewport"]).style;
+            foreach (k; ["width", "height"])
+                if (auto v = k in rootEl.style)
+                    if ((*v).strip.endsWith("%") && k in vs && vs[k].strip.endsWith("px"))
+                        rootEl.style[k] = format("%spx", vs[k].strip[0 .. $ - 2].to!double * (*v).strip[0 .. $ - 1].to!double / 100);
+        }
+        d = lower(rootEl, true, (uaBase ? 16 : 10) * S, ("viewport" in fx.object) && !vpBlock);
         if ("viewport" in fx.object)
         {
             auto v = fromTree(fx["viewport"]);
@@ -1566,7 +1708,10 @@ FxResult[string] runOracleCorpus(string corpus, string base = "oracle/") @truste
                 header = false;
                 continue;
             }
-            r[fx["name"].str] = runOracleFixture(fx, ui);
+            auto res = runOracleFixture(fx, ui);
+            if (res.status == FxResult.Status.fail || res.status == FxResult.Status.skip)
+                res.outOfScope = scopeOf(fx, res.why);
+            r[fx["name"].str] = res;
         }
     }
     return r;
@@ -1692,12 +1837,14 @@ private void normalize(FxElem e, bool root, bool rtlIn, bool vertIn, bool vrlIn)
         }
         return true;
     }
-    if (!drop("font-size-adjust", ["none"]) || !drop("text-indent", ["0", "0px"]) || !drop("float", ["none"])
-        || !drop("clear", ["none"]) || !drop("column-count", ["auto"]) || !drop("column-width", ["auto"])
-        || !drop("-webkit-line-clamp", ["none"]) || !drop("column-wrap", ["auto", "nowrap"])
-        || !drop("column-height", ["auto"]) || !drop("scrollbar-gutter", ["auto"])
-        || !drop("contain", ["none", "style", "paint", "layout", "content"]))
-        throw new Unsupported("layout property beyond the subset");
+    // (the reason names the property: it decides the fixture's scope, `scopeOf`)
+    static immutable string[2][] limited = [["font-size-adjust", "none"], ["text-indent", "0 0px"], ["float", "none"],
+        ["clear", "none"], ["column-count", "auto"], ["column-width", "auto"], ["-webkit-line-clamp", "none"],
+        ["column-wrap", "auto nowrap"], ["column-height", "auto"], ["scrollbar-gutter", "auto"],
+        ["contain", "none style paint layout content"]];
+    foreach (p; limited)
+        if (!drop(p[0], p[1].split(" ")))
+            throw new Unsupported("layout property beyond the subset: " ~ p[0]);
     if (auto v = "font-family" in st)
     {
         const f = (*v).strip.toLower;
@@ -1712,8 +1859,9 @@ private void normalize(FxElem e, bool root, bool rtlIn, bool vertIn, bool vrlIn)
         // an inline-level root shrinks to fit (it sits on a line of the viewport's block)
         if (root && dv.startsWith("inline") && "width" !in st)
             st["width"] = "fit-content";
-        // Round 2: so does an absolutely positioned root without both horizontal insets (shrink-to-fit)
-        if (root && st.get("position", "") == "absolute" && st.get("width", "auto") == "auto"
+        // Round 2: so does an absolutely positioned root without both horizontal insets (shrink-to-fit;
+        // a fixed one too: the viewport is its containing block)
+        if (root && ["absolute", "fixed"].canFind(st.get("position", "")) && st.get("width", "auto") == "auto"
             && !(st.get("left", "auto") != "auto" && st.get("right", "auto") != "auto"))
             st["width"] = "fit-content";
         if (dv == "inline-grid")
@@ -1784,7 +1932,8 @@ private void contentToBorderBox(ref Lay lay) @safe
             throw new Unsupported("content-box with fluid or percentage padding");
         return;
     }
-    const ih = lay.pad.l + lay.pad.r, iv = lay.pad.t + lay.pad.b;
+    // (a scrollbar's gutter is taken from the content box, not added to it: css-overflow-3 §3)
+    const ih = lay.pad.l + lay.pad.r - lay.gutter.l - lay.gutter.r, iv = lay.pad.t + lay.pad.b - lay.gutter.t - lay.gutter.b;
     void add(ref Sizing s, int inset)
     {
         if (s.mode == SizeMode.fixed && !s.len.isSet)
@@ -1798,4 +1947,49 @@ private void contentToBorderBox(ref Lay lay) @safe
     add(lay.maxW, ih);
     add(lay.minH, iv);
     add(lay.maxH, iv);
+}
+
+// ── Round 2: scope (the owner's decision, 2026-11-30) ───────────────────────
+
+/// Round 2: the fixtures whose failures are inline formatting (inline-block and inline-grid baselines, an
+/// empty inline-block on a line, `::first-letter`), until part A's labels say so per fixture.
+private immutable string[] inlineFailClusters = [
+    "css-grid/alignment/grid-align-baseline-flex-", "css-grid/alignment/grid-align-baseline-grid-",
+    "css-grid/alignment/grid-container-baseline-001", "css-grid/alignment/grid-align-baseline#",
+    "css-grid/grid-definition/flex-content-resolution-columns-002",
+    "css-grid/grid-model/grid-container-ignores-first-letter-001",
+];
+
+/**
+Round 2: the formatting context a failing or skipped fixture needs that is outside CSS Grid compliance
+(the owner's scope decision, 2026-11-30), or `null` when it is in scope. Part A's label on the record
+(`outOfScope`: the modes, sorted, joined here with `+`) decides; without one, the skip reason (the property the
+harness does not lower) or the inline failure clusters do.
+*/
+string scopeOf(const JSONValue fx, string why) @trusted
+{
+    // part A's label: the modes the fixture needs (`outOfScope`, sorted; empty: in scope)
+    if (auto s = "outOfScope" in fx.object)
+    {
+        string m;
+        foreach (x; s.array)
+            m ~= (m.length ? "+" : "") ~ x.str;
+        return m.length ? m : null;
+    }
+    const name = fx["name"].str;
+    foreach (p; inlineFailClusters)
+        if (name.startsWith(p))
+            return "inline formatting";
+    static immutable string[2][] byReason = [
+        ["text beside elements", "inline formatting"], ["element br", "inline formatting"],
+        ["(not Ahem) with text", "inline formatting"], ["text directly in", "inline formatting"],
+        [": text-indent", "inline formatting"], [": font-size-adjust", "inline formatting"],
+        ["display table", "tables"], ["display inline-table", "tables"],
+        [": float", "floats"], [": clear", "floats"],
+        [": column-", "multi-column"], [": -webkit-line-clamp", "line-clamp"],
+    ];
+    foreach (p; byReason)
+        if (why.canFind(p[0]))
+            return p[1];
+    return null;
 }

@@ -312,16 +312,12 @@ unittest
     assert(item(ui, 2).x == 3, format("third edge exact is 1+.5+1+.5=3, got %s", item(ui, 2)));
 }
 
-/// Firefox 150 returns 6 here; the spec's hypothetical edge item gives 9
-/// (6 + 5 of padding − the 2-cell first track). Round 1 follows the spec
-/// (NOTES: "Firefox disagreements").
-@("review.codex.32.subgridUnoccupiedEdgeStillContributesPadding") @safe
+/// The spec's example adds a hypothetical edge item, which would give 9 (6 + 5 of padding − the
+/// 2-cell first track); Chromium, Firefox and WebKit add none and give 6. The owner's decision
+/// (2026-11-30): follow the browsers (`codex_subgrid_empty_edge_padding`'s override rejected).
+@("review.codex.32.subgridUnoccupiedEdgeFollowsBrowsers") @safe
 unittest
 {
-    import sparkles.test_runner.skip : skipTest;
-    import grid : subgridEdgeHypothetical;
-    if (!subgridEdgeHypothetical) // Round 2: the engine follows the three-engine majority until the owner decides
-        skipTest("css-grid-2 §9 hypothetical edge items are off (`codex_subgrid_empty_edge_padding` awaits the owner)");
     static immutable Track[2] cols = [px(2), autoTrack()];
     auto ui = new Ui;
     step(ui, 20, 8, Backend.terminal, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
@@ -330,7 +326,7 @@ unittest
                 data: cell(col: 1, row: 1, colSpan: 2), children:
                 u.text(text: "abcdef", data: cell(col: 2))),
             u.box(data: cell(col: 2, row: 2)))));
-    assert(item(ui, 1).w == 9, format("second track must fit 6 cells and 3 cells of excess subgrid padding, got %s", item(ui, 1)));
+    assert(item(ui, 1).w == 6, format("the second track fits the 6 cells alone (no hypothetical edge item), got %s", item(ui, 1)));
 }
 
 @("review.codex.17.subgridAlignsInStandaloneAxis") @safe

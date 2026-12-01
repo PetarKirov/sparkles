@@ -9,6 +9,9 @@ pass wm_horizontal_item_in_vertical_grid
 pass wm_orthogonal_item_auto_rows
 pass wm_orthogonal_item_definite_row
 pass wm_orthogonal_item_start_aligned
+pass wm_orthogonal_ratio_item_empty
+pass wm_orthogonal_ratio_item_text
+disputed wm_orthogonal_ratio_item_two_rows: disputed without an approved override
 pass wm_vertical_grid_auto_size
 pass wm_vertical_grid_fixed
 pass wm_vertical_grid_margins_alignment

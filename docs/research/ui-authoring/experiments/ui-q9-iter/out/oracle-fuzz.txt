@@ -1,3 +1,3 @@
 DISPUTED fuzz-1000: disputed without an approved override
 DISPUTED fuzz-1003: disputed without an approved override
-pass 3 fail 0 skip 0 disputed 2 of 5
+pass 3 fail 0 skip 0 out-of-scope 0 () disputed 2 of 5
