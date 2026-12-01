@@ -72,6 +72,8 @@ From this directory. `run.sh` enters the repository's own dev shell.
 ./run.sh 'dub build -c q9-grid    --compiler=ldc2 --skip-registry=all'
 ./run.sh 'dub build -c primitives --compiler=ldc2 --skip-registry=all'
 ./run.sh 'dub build -c q9-iter    --compiler=ldc2 --skip-registry=all'
+# if the build-graph `dub` stops on a DMD frontend assertion (`transitive.d`),
+# add --build-mode=separate to the build and test commands
 
 # interactive
 ./run.sh './build/proto-viewer --page dashboard'          # a window; drag its edge
@@ -96,7 +98,8 @@ export VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/lvp_icd.x86_64.jso
 # tests (the agreement test draws on a device: opt in, as the canvas's own readbacks do)
 ./run.sh "SPARKLES_VULKAN_READBACK=1 VK_ICD_FILENAMES=$VK_ICD_FILENAMES dub test --compiler=ldc2 --skip-registry=all"
 
-# regenerate out/*.png (every page at three widths, cropped to the surface)
+# regenerate out/*.png (every page at three widths, cropped to the surface;
+# needs `magick` on PATH, which the dev shell does not provide)
 ./run.sh 'dub run --single shots.d'
 
 # re-derive the hooked q9-grid core after the prototype changes
@@ -335,6 +338,13 @@ at free sizes`):
 [`out/iter/`](out/iter/) holds the same pages on `q9-iter` (round 2), and
 `golden-toolbar-grid-700.png`: the hand-made golden matches it too (4 of 4).
 
+`adapters/q9iter/core/` is synced with round 2's final `../ui-q9-iter/src`
+(`45f598fdb`, after the baselines, atomic inline lines, line-clamp and the font
+tier). The shots were regenerated from that core and came out byte-identical to
+the ones taken mid-way through round 2: the rest of the round changed none of
+these pages. The one exception is `flip-cells-120.png`, a frame taken partway
+through a FLIP transition, which changes on every run, so it is kept as it was.
+
 The `utopia` page (`q9-iter` only) rebuilds the demo at the top of
 https://utopia.fyi/ on the engine's fluid lengths (`../ui-q9-iter/src/utopia_page.d`, which
 lists the CSS values it takes; the text and logo are ours). Resizing the window drives its
@@ -354,6 +364,8 @@ Things to look at:
   below its content. The `Sizing.group` form below it wraps the value instead.
   **Fixed in `q9-iter`**: the value track is `minmax(0, 1fr)`, so the values
   wrap (`out/iter/forms-px-360.png`; test `review.viewer.forms.valuesInsideFieldsets`).
+  A value with no break opportunity is split mid-word to fit: `Europe/Londo`
+  then `n` at 360 px, in both forms.
 - **`subgrid-cards`**: title, body and action rows line up across each row of
   cards at every width.
 - **Q9 widgets drawn in px** (F4) get 1 px padding. Their numbers were written
