@@ -1477,8 +1477,23 @@ RunExpected!void runFenceAuditNodes(W)(in FenceAuditOptions opts, ref W writer)
     }, writer);
 }
 
-// The audit's report: its counts and tables, and the JSON when asked for.
+// The audit's report, on a fiber of its own: laying out its tables takes more
+// stack than an instrumented build leaves of a scheduler fiber's 256 KiB. On no
+// thread of its own, as this one holds standard output's lock for its transcript.
 private RunExpected!void reportAudit(R)(ref AuditResult result, in FenceAuditOptions opts, ref R registry,
+    in bool[string] bundled, in string[] srcExclude)
+{
+    import core.thread : Fiber;
+
+    RunExpected!void reported;
+    // It parks nowhere, so the one call runs it to its end.
+    auto onItsOwn = new Fiber(() { reported = writeReport(result, opts, registry, bundled, srcExclude); }, 4 << 20);
+    onItsOwn.call();
+    return reported;
+}
+
+// Its counts and tables, and the JSON when asked for.
+private RunExpected!void writeReport(R)(ref AuditResult result, in FenceAuditOptions opts, ref R registry,
     in bool[string] bundled, in string[] srcExclude)
 {
     import std.stdio : writeln;

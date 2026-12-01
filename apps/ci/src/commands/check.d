@@ -1131,17 +1131,18 @@ RunExpected!void runCheckSpecEvidence(bool updateBacklog, bool dryRun = false, s
 it names an entry (`sparkles.docs.glossary.checkGlossary`).
 
 Whole-tree, like `ci check sidebar`: deleting an entry breaks pages the
-change never touched.
+change never touched. The tree is the repository at `root`, else the current
+directory's.
 +/
-RunExpected!void runCheckGlossary()
+RunExpected!void runCheckGlossary(string root = null)
 {
-    const repoRoot = detectRepoRoot();
+    const repoRoot = root.length ? root : detectRepoRoot();
 
     auto entries = loadGlossary(repoRoot);
     if (entries.hasError)
     return failRun(text(i"Could not read the glossary $(glossaryDataPath): $(entries.error)"));
 
-    const listed = execute(["git", "-C", repoRoot, "ls-files", "--", "docs"]);
+    const listed = lsFiles(root, repoRoot, ["--", "docs"]);
     if (listed.status != 0)
     return failRun("Failed to enumerate docs files with git ls-files");
 
@@ -1195,15 +1196,16 @@ RunExpected!void runCheckPinCache()
     return failRun("ci check pin-cache needs a POSIX host");
 }
 
-/// `ci check credits`: the credits document against the build inputs (`credits`).
-RunExpected!void runCheckCredits()
+/// `ci check credits`: the credits document against the build inputs (`credits`),
+/// in the repository at `root`, else the current directory's.
+RunExpected!void runCheckCredits(string root = null)
 {
     import credits : checkCredits, creditsDir, partsDir;
     import std.file : dirEntries, isFile, SpanMode;
     import std.path : stripExtension;
     import std.stdio : stderr;
 
-    const repoRoot = detectRepoRoot();
+    const repoRoot = root.length ? root : detectRepoRoot();
     string readOrNull(string rel) @safe
     {
         const path = buildPath(repoRoot, rel);
@@ -1252,11 +1254,14 @@ RunExpected!void runCheckCredits()
     return failRun("the credits do not match the build inputs");
 }
 
-RunExpected!void runCheckDocsSidebar()
+/// `ci check sidebar`: every published docs page is linked from the sidebar,
+/// and every sidebar link names one, in the repository at `root`, else the
+/// current directory's.
+RunExpected!void runCheckDocsSidebar(string root = null)
 {
     import std.stdio : stderr;
 
-    const repoRoot = detectRepoRoot();
+    const repoRoot = root.length ? root : detectRepoRoot();
 
     // The sidebar tree and srcExclude list are data files `config.mts` imports;
     // see sparkles.docs.sidebar. A malformed or missing file is a hard error — never an
@@ -1270,7 +1275,7 @@ RunExpected!void runCheckDocsSidebar()
     return failRun(text(i"Could not read the docs config: $(docsConfig.error)"));
 
     // Tracked docs markdown only (excludes untracked WIP and docs/public assets).
-    const result = execute(["git", "-C", repoRoot, "ls-files", "--", "docs"]);
+    const result = lsFiles(root, repoRoot, ["--", "docs"]);
     if (result.status != 0)
     return failRun("Failed to enumerate docs files with git ls-files");
 
@@ -1819,4 +1824,276 @@ void writeAtomically(string pathGiven, scope const(char)[] content)
         ~ "       Error ✗ 1 new unresolved citation(s) of 4 in 1 spec files — an evidence column that names nothing "
         ~ "turns the delivery gate into decoration.\n", stray.output);
     assert(stray.transcript == oneNodeTranscript("scan", "check-spec-evidence", 1), stray.transcript);
+}
+
+/// `ci fix spec-evidence-backlog` over a fixture repository (M10's parity
+/// fixture): `--dry-run` writes nothing; the fix lists the one unresolved
+/// citation, after which the check passes, naming it as known; once its row
+/// resolves, the check fails on the stale line until the fix drops it.
+@("ci.fix.specEvidenceBacklog.fixture")
+@serial @system unittest
+{
+    import command_fixture : captureCommand, expectRun, fixtureRepository, updateFixture;
+    import std.file : exists, readText, rmdirRecurse;
+    import std.path : buildPath;
+    import sparkles.build_primitives.task.model : TaskKind;
+
+    enum spec = "docs/specs/a/SPEC.md";
+    enum table = "| ID | Requirement | Status | Traces to |\n| -- | ----------- | ------ | --------- |\n"
+        ~ "| A1 | a thing | full | `realSymbol` |\n";
+    const root = fixtureRepository("spec-evidence-backlog", [
+        spec: table ~ "| A2 | stray | full | `strayCitation` |\n",
+        "src/a.d": "void realSymbol() {}\n",
+    ]);
+    scope (exit)
+        rmdirRecurse(root);
+    const backlog = buildPath(root, backlogPath);
+    auto check() => captureCommand("check-spec-evidence", TaskKind.scan,
+        () => runCheckSpecEvidence(updateBacklog: false, root: root));
+    auto fix(bool dryRun) => captureCommand("fix-spec-evidence-backlog", TaskKind.rewrite,
+        () => runCheckSpecEvidence(updateBacklog: true, dryRun: dryRun, root: root));
+
+    expectRun(fix(true), "rewrite", "fix-spec-evidence-backlog", 0, "        Info ✓ Would write "
+        ~ "docs/specs/evidence-backlog.txt (--dry-run: nothing written): 1 unresolved citation(s) of 2 in 1 spec "
+        ~ "files.\n");
+    assert(!exists(backlog), "a dry run writes nothing");
+
+    expectRun(fix(false), "rewrite", "fix-spec-evidence-backlog", 0, "        Info ✓ Wrote "
+        ~ "docs/specs/evidence-backlog.txt: 1 unresolved citation(s) of 2 in 1 spec files.\n");
+    assert(readText(backlog) == renderBacklog(null) ~ "docs/specs/a/SPEC.md A2 strayCitation\n", readText(backlog));
+    updateFixture(root, backlogPath, readText(backlog));
+    expectRun(check(), "scan", "check-spec-evidence", 0, "        Info ✓ Spec evidence: no new unresolved "
+        ~ "citations of 2 across 1 spec files; 1 known ones remain in docs/specs/evidence-backlog.txt.\n");
+
+    // The row resolves: its backlog line is stale, and fails the check.
+    updateFixture(root, "src/b.d", "void strayCitation() {}\n");
+    expectRun(check(), "scan", "check-spec-evidence", 1, "       Error docs/specs/evidence-backlog.txt: "
+        ~ "`docs/specs/a/SPEC.md A2 strayCitation` resolves now (or its row is gone) — delete the line\n"
+        ~ "       Error ✗ 1 line(s) in docs/specs/evidence-backlog.txt no longer apply — the backlog only shrinks.\n");
+    expectRun(fix(false), "rewrite", "fix-spec-evidence-backlog", 0, "        Info ✓ Wrote "
+        ~ "docs/specs/evidence-backlog.txt: 0 unresolved citation(s) of 2 in 1 spec files.\n");
+    assert(readText(backlog) == renderBacklog(null), readText(backlog));
+    expectRun(check(), "scan", "check-spec-evidence", 0, "        Info ✓ Spec evidence resolves: all 2 cited "
+        ~ "symbols across 1 spec files name something in the tree.\n");
+}
+
+/// `ci check sidebar` over a fixture repository (M10's parity fixture): a
+/// sidebar linking every page passes; a page it does not link and a link to
+/// no page each fail it, listed with the advice it prints.
+@("ci.check.sidebar.fixture")
+@serial @system unittest
+{
+    import command_fixture : captureCommand, expectRun, fixtureRepository, updateFixture;
+    import std.file : rmdirRecurse;
+    import sparkles.build_primitives.task.model : TaskKind;
+
+    const root = fixtureRepository("sidebar", [
+        "docs/.vitepress/sidebar.json": `[{ "text": "Guide", "items": [{ "text": "A", "link": "/a" }] }]`,
+        "docs/.vitepress/docs-config.json": `{ "srcExclude": ["drafts/**"] }`,
+        "docs/index.md": "# Home\n",
+        "docs/a.md": "# A\n",
+        "docs/drafts/x.md": "# Excluded\n",
+    ]);
+    scope (exit)
+        rmdirRecurse(root);
+    auto check() => captureCommand("check-sidebar", TaskKind.scan, () => runCheckDocsSidebar(root));
+
+    expectRun(check(), "scan", "check-sidebar", 0, "        Info \x1B[32m✓\x1B[39m Docs sidebar is consistent: "
+        ~ "every published page is linked, and every sidebar link resolves (3 markdown files checked).\n");
+    updateFixture(root, "docs/b.md", "# B\n");
+    updateFixture(root, "docs/.vitepress/sidebar.json",
+        `[{ "text": "Guide", "items": [{ "text": "A", "link": "/a" }, { "text": "Gone", "link": "/gone" }] }]`);
+    expectRun(check(), "scan", "check-sidebar", 1, "✗ 1 docs page(s) are not linked from the VitePress sidebar in "
+        ~ "docs/.vitepress/sidebar.json:\n\n  docs/b.md\n\nAdd each page to the sidebar tree (or exclude it via "
+        ~ "srcExclude in docs/.vitepress/docs-config.json if it must not be published). The home page docs/index.md "
+        ~ "is always considered linked.\n\n✗ 1 sidebar link(s) in docs/.vitepress/sidebar.json do not resolve to a "
+        ~ "published docs page:\n\n  /gone\n\nPoint each link at an existing docs/**/*.md page (or remove the "
+        ~ "entry). Links that only match an srcExclude-d path are treated as dangling.\n");
+}
+
+/// `ci check glossary` over a fixture repository (M10's parity fixture): a
+/// link to an entry passes, an entry nothing links is reported but passes,
+/// and a link to no entry fails.
+@("ci.check.glossary.fixture")
+@serial @system unittest
+{
+    import command_fixture : captureCommand, expectRun, fixtureRepository, updateFixture;
+    import std.file : rmdirRecurse;
+    import std.format : format;
+    import sparkles.build_primitives.task.model : TaskKind;
+
+    enum entry = `{ "id": "%s", "term": "%s", "summary": "A term.", "definition": "A term.", "owner": "global" }`;
+
+    const root = fixtureRepository("glossary", [
+        "docs/.vitepress/glossary.json": "[" ~ format!entry("linked-term", "linked term") ~ ", "
+            ~ format!entry("lonely-term", "lonely term") ~ "]",
+        "docs/a.md": "See the [linked term](/glossary#linked-term).\n",
+    ]);
+    scope (exit)
+        rmdirRecurse(root);
+    auto check() => captureCommand("check-glossary", TaskKind.scan, () => runCheckGlossary(root));
+
+    enum unused = "        Info Glossary entry lonely-term is not linked from any docs page.\n";
+    expectRun(check(), "scan", "check-glossary", 0, unused
+        ~ "        Info ✓ Glossary is consistent: 2 entries, 1 links from 1 docs pages.\n");
+    updateFixture(root, "docs/b.md", "See the [missing term](/glossary#missing-term).\n");
+    expectRun(check(), "scan", "check-glossary", 1, unused
+        ~ "       Error ✗ docs/b.md:1: link to unknown glossary entry `missing-term`\n");
+}
+
+/// `ci check credits` over a fixture repository (M10's parity fixture): a
+/// document crediting exactly what the build ships passes; with a part gone,
+/// what it shipped is uncredited and the pages include a part that does not
+/// exist, each listed.
+@("ci.check.credits.fixture")
+@serial @system unittest
+{
+    import command_fixture : captureCommand, expectRun, fixtureRepository, updateFixture;
+    import credits : allParts, creditsDir, fixtureParts, fixtureTree, partsDir;
+    import std.file : rmdirRecurse;
+    import sparkles.build_primitives.task.model : TaskKind;
+
+    string[string] files = fixtureTree();
+    foreach (id, text_; fixtureParts())
+        files[partsDir ~ "/" ~ id ~ ".md"] = text_;
+    foreach (page; ["index", "terminal", "hue", "fileset-explorer"])
+        files[creditsDir ~ "/" ~ page ~ ".md"] = allParts;
+    const root = fixtureRepository("credits", files);
+    scope (exit)
+        rmdirRecurse(root);
+    auto check() => captureCommand("check-credits", TaskKind.scan, () => runCheckCredits(root));
+
+    expectRun(check(), "scan", "check-credits", 0, "        Info \x1B[32m✓\x1B[39m Credits are complete: 3 parts "
+        ~ "cover the 4 components the build inputs name, and every page includes exactly its own parts.\n");
+    updateFixture(root, partsDir ~ "/raylib.md", null);
+    expectRun(check(), "scan", "check-credits", 1, "✗ Shipped, and credited by no part — add "
+        ~ "docs/credits/parts/<id>.md naming it in `Ships as` (2):\n  -lraylib  (terminal, from libs/base/dub.sdl)\n"
+        ~ "  libraylib.a  (terminal, from nix/packages/android/build-d-android-lib.nix)\n\n"
+        ~ "✗ Pages that include the wrong parts (4):\n"
+        ~ "  docs/credits/index.md includes parts/raylib.md, which does not exist\n"
+        ~ "  docs/credits/terminal.md includes parts/raylib.md, which does not exist\n"
+        ~ "  docs/credits/hue.md includes parts/raylib.md, which does not exist\n"
+        ~ "  docs/credits/fileset-explorer.md includes parts/raylib.md, which does not exist\n\n");
+}
+
+/// `ci docs fences-audit` over a fixture repository (M10's parity fixture):
+/// the report leaves out a page `srcExclude` names, as the site does, and
+/// counts a nested fence apart; its graph of parts prints what the single
+/// node prints and exits as it does; without the grammar bundle both refuse.
+@("ci.docs.fencesAudit.fixture")
+@serial @system unittest
+{
+    import command_fixture : captureCommand, captureRun, expectRun, fixtureRepository;
+    import fence_audit : AuditScope, FenceAuditOptions, runFenceAudit, runFenceAuditNodes;
+    import std.array : replace;
+    import std.file : rmdirRecurse;
+    import std.process : environment;
+    import std.regex : regex, replaceAll;
+    import sparkles.build_primitives.task.model : TaskKind;
+    import sparkles.test_runner.skip : skipTest;
+
+    const root = fixtureRepository("fences-audit", [
+        "docs/.vitepress/docs-config.json": `{ "srcExclude": ["**/drafts/**"] }`,
+        "docs/index.md": "# Home\n\n```d\nvoid main() {}\n```\n\n```nosuchlanguage\nx\n```\n",
+        "docs/a.md": "```d\nint x;\n```\n\n````md\n```d\nnested\n```\n````\n",
+        "docs/drafts/x.md": "```sh\nls\n```\n",
+        "README.md": "```sh\nls\n```\n",
+    ]);
+    scope (exit)
+        rmdirRecurse(root);
+    const options = FenceAuditOptions(root: root, auditScope: AuditScope.site);
+    auto single() => captureCommand("docs-fences-audit", TaskKind.scan, () => runFenceAudit(options));
+    auto graph() => captureRun((ref transcript) => runFenceAuditNodes(options, transcript));
+
+    // Without the bundle, both refuse before reading anything, printing
+    // nothing but the failure `ci` reports as it exits; the graph plans none.
+    const bundle = environment.get("SPARKLES_TS_GRAMMAR_PATH");
+    environment.remove("SPARKLES_TS_GRAMMAR_PATH");
+    {
+        scope (exit)
+            if (bundle !is null)
+                environment["SPARKLES_TS_GRAMMAR_PATH"] = bundle;
+        expectRun(single(), "scan", "docs-fences-audit", 1, "");
+        const g = graph();
+        assert(g.exitCode == 1 && g.output == "" && g.transcript == "", g.output);
+        assert(g.result.error.message == single().result.error.message, g.result.error.message);
+    }
+    if (bundle is null)
+        return skipTest("SPARKLES_TS_GRAMMAR_PATH is not set");
+
+    // The bundle's path and size are the host's.
+    string shown(string output) => output.replace(bundle, "<bundle>")
+        .replaceAll(regex(`\d+ grammars in the bundle`), "<n> grammars in the bundle");
+    enum report = "        Info Fence audit: \x1B[1m5\x1B[22m top-level fences across \x1B[1m3\x1B[22m files\n"
+        ~ "        Info 4 distinct labels; <n> grammars in the bundle; scope: site\n"
+        ~ "        Info 1 further fences are nested inside wrapper blocks (quoted markdown; the site never highlights them on their own).\n"
+        ~ "        Info 1 file(s) skipped as srcExclude'd; see the note below and rerun with --audit-scope excluded to census them.\n"
+        ~ "\n"
+        ~ "╭──╼ Classification ╾──┬────────┬────────┬────────╮\n"
+        ~ "│ Classification       │ Labels │ Fences │ Share  │\n"
+        ~ "┝━━━━━━━━━━━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━━━┿━━━━━━━━┥\n"
+        ~ "│ grammar-backed       │ 3      │ 4      │ 80.0%  │\n"
+        ~ "│ plain-text-by-design │ 0      │ 0      │ 0.0%   │\n"
+        ~ "│ uncovered            │ 1      │ 1      │ 20.0%  │\n"
+        ~ "│ total                │ 4      │ 5      │ 100.0% │\n"
+        ~ "╰──────────────────────┴────────┴────────┴────────╯\n"
+        ~ "\n"
+        ~ "\n"
+        ~ "╭──╼ Fence Labels ╾───────────────┬────────────────┬────────┬───────┬───────╮\n"
+        ~ "│ Label          │ Canonical      │ Classification │ Fences │ Share │ Files │\n"
+        ~ "┝━━━━━━━━━━━━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━━┿━━━━━━━┥\n"
+        ~ "│ d              │ d              │ grammar-backed │ 2      │ 40.0% │ 2     │\n"
+        ~ "│ md             │ markdown       │ grammar-backed │ 1      │ 20.0% │ 1     │\n"
+        ~ "│ nosuchlanguage │ nosuchlanguage │ uncovered      │ 1      │ 20.0% │ 1     │\n"
+        ~ "│ sh             │ bash           │ grammar-backed │ 1      │ 20.0% │ 1     │\n"
+        ~ "╰────────────────┴────────────────┴────────────────┴────────┴───────┴───────╯\n"
+        ~ "\n"
+        ~ "\n"
+        ~ "╭──╼ Uncovered Labels (would render plain under hue) ╾────────────────╮\n"
+        ~ "│ Label          │ Canonical      │ Fences │ Files │ First occurrence │\n"
+        ~ "┝━━━━━━━━━━━━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━━┿━━━━━━━━━━━━━━━━━━┥\n"
+        ~ "│ nosuchlanguage │ nosuchlanguage │ 1      │ 1     │ docs/index.md:7  │\n"
+        ~ "╰────────────────┴────────────────┴────────┴───────┴──────────────────╯\n"
+        ~ "\n"
+        ~ "\n"
+        ~ "        Info Grammar search path: <bundle>\n"
+        ~ "        Info srcExclude read from docs/.vitepress/docs-config.json (1 patterns) — the same list the site uses.\n"
+        ;
+    const s = single(), g = graph();
+    expectRun(s, "scan", "docs-fences-audit", 0, s.output);
+    assert(shown(s.output) == report, s.output);
+    assert(g.exitCode == 0 && g.output == s.output, g.output);
+    assert(g.transcript == "summary: 5 tasks: 5 succeeded, 0 failed, 0 degraded, 0 skipped, 0 blocked, 0 unneeded, "
+        ~ "0 cancelled\ntime: <t>\nexit: 0\n", g.transcript);
+
+    // With `--json`, each writes the same report.
+    import std.file : readText;
+    import std.json : parseJSON;
+    import std.path : buildPath;
+
+    const singleJson = buildPath(root, "single.json"), graphJson = buildPath(root, "graph.json");
+    const js = captureCommand("docs-fences-audit", TaskKind.scan, () => runFenceAudit(FenceAuditOptions(root: root,
+        jsonPath: singleJson, auditScope: AuditScope.site)));
+    const jg = captureRun((ref transcript) => runFenceAuditNodes(FenceAuditOptions(root: root, jsonPath: graphJson,
+        auditScope: AuditScope.site), transcript));
+    assert(js.exitCode == 0 && jg.exitCode == 0, jg.output);
+    assert(js.output == s.output ~ "        Info Wrote " ~ singleJson ~ "\n", js.output);
+    assert(readText(singleJson) == readText(graphJson) && parseJSON(readText(singleJson))["totals"]["fences"].integer == 5,
+        readText(graphJson));
+}
+
+/// `ci check wasm-modules` refuses a run whose modules are missing, naming
+/// the options, and exits 1 (M10's parity fixture). Its comparison, which
+/// needs the modules built for WASI and `node`, is CI's job (TCM9).
+@("ci.check.wasmModules.fixture")
+@serial @system unittest
+{
+    import command_fixture : captureCommand, expectRun;
+    import sparkles.build_primitives.task.model : TaskKind;
+    import wasm_modules_check : runCheckWasmModules;
+
+    expectRun(captureCommand("check-wasm-modules", TaskKind.scan,
+        () => runCheckWasmModules("", "", "", "", "")), "scan", "check-wasm-modules", 1,
+        "ci check wasm-modules: '' does not exist (pass --text-module, --table-module, --wired-module, "
+        ~ "--wasi-loader and --wasi-shim)\n");
 }

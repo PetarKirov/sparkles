@@ -361,9 +361,28 @@ its batch by its action, not its text
 (`one_node.runFileNodes.dispatchByAction`). `ci stats` stays one node: only
 its outcome changed (degraded, M11). The
 fixtures run each graph beside the single node the pipeline runs
-(`ci.check.referenceLinks.fixture`, `ci.check.blobPaths.fixture`). Open:
-parity fixtures for the other checks and for `ci fix
-spec-evidence-backlog`.
+(`ci.check.referenceLinks.fixture`, `ci.check.blobPaths.fixture`).
+
+The other documentation commands have fixtures too, each running the
+command's body as `ci` does, a one-node graph with `ci`'s console, over a
+fixture repository, and pinning what it prints, its transcript and its exit
+status, so a change to any of them fails it (`command_fixture`):
+`ci check spec-evidence` (a stray citation fails it), `ci fix
+spec-evidence-backlog` (nothing written under `--dry-run`; a line whose
+citation resolves fails the check until the fix drops it), `ci check
+sidebar`, `ci check glossary`, `ci check credits`, and `ci docs
+fences-audit`, whose parts' graph prints what its single node prints. `ci
+check wasm-modules` has one for its refusal without its modules; its
+comparison needs the modules built for WASI and `node`, and runs as CI's
+`WebAssembly modules` job (TCM9). The hooks keep their invocations; their
+run over the whole tree is the lint job's `prek run --all-files`. An unresolved
+citation had left `ci check spec-evidence` exiting 0; fixed, and the
+fixtures found two more faults, fixed with them: `ci check credits` took an
+empty build file for an unreadable one, and the fence audit matched
+`srcExclude` against paths from the repository's root, not the docs root
+VitePress reads it from, so it counted the credits' parts as published
+pages (the pages that include them render their fences; the audit does not
+follow includes).
 
 ## M11: Statistics, commit checks and maintenance commands
 
@@ -544,7 +563,7 @@ passes `--since`.
 | M7b       | `ci test` on the build graph      | done        |
 | M8        | Coverage and special modes        | done        |
 | M9        | Examples                          | done        |
-| M10       | Docs commands                     | in progress |
+| M10       | Docs commands                     | done        |
 | M11       | Stats, commits, maintenance       | done        |
 | M12       | `ci pipeline`, beside dub         | in progress |
 | M13       | Consumer migration                | done        |
