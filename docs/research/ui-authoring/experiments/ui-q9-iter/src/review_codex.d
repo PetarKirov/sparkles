@@ -318,6 +318,10 @@ unittest
 @("review.codex.32.subgridUnoccupiedEdgeStillContributesPadding") @safe
 unittest
 {
+    import sparkles.test_runner.skip : skipTest;
+    import grid : subgridEdgeHypothetical;
+    if (!subgridEdgeHypothetical) // Round 2: the engine follows the three-engine majority until the owner decides
+        skipTest("css-grid-2 §9 hypothetical edge items are off (`codex_subgrid_empty_edge_padding` awaits the owner)");
     static immutable Track[2] cols = [px(2), autoTrack()];
     auto ui = new Ui;
     step(ui, 20, 8, Backend.terminal, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:

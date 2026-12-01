@@ -214,6 +214,10 @@ private enum long inf = long.max / 8;
 /// suggests [−10000, 10000]); lines beyond are clamped (AUT25's hard cap).
 private enum int lineLimit = 10_000;
 
+/// Round 2: css-grid-2 §9's hypothetical items for a subgrid's empty edge tracks (the spec's example; the
+/// three-engine majority adds none). Off: the engine follows the majority until the owner decides.
+enum bool subgridEdgeHypothetical = false;
+
 /// Round 2: `indefinite` is an auto block size (rows): its free space is indefinite (maximise to the
 /// limits, the indefinite fr), but it is no min-/max-content constraint (minimum contributions).
 private enum Cons : ubyte { definite, minContent, maxContent, indefinite }
@@ -1922,7 +1926,9 @@ private void collectColsInto(scope Placed[] items, int offset, long edgeL, long 
             }
             collectColsInto(subItems, offset + it.c0, l, r, it.cs, ownGap, false, &addInner, ctx);
             // hypothetical items for empty edge tracks (css-grid-2 §9)
-            if (subItems.length)
+            // Round 2: off until the owner decides `codex_subgrid_empty_edge_padding`: Chromium and Firefox
+            // (the majority) add no hypothetical item for an empty edge track; the spec's example does
+            if (subgridEdgeHypothetical && subItems.length)
             {
                 int firstOcc = int.max, lastOcc = -1;
                 foreach (ref s; subItems)

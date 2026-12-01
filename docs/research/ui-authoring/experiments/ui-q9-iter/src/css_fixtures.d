@@ -124,11 +124,32 @@ FxElem parseHtml(string html) @safe
 enum int S = 64;
 
 /// A px length in layout units (1/`S` px), rounded to the nearest.
+/// Round 2: the current element's font size (layout units), for `em`; `rem` is 16 px.
+private int emUnits = 10 * S;
+
+/// Round 2: whether the element being lowered is rtl (`left`/`right` alignment); any element tag in a grid or flex.
+private bool alignRtl;
+/// Round 2: the fixture has no base stylesheet (`base: "ua"`: WPT, Ladybird).
+private bool uaBase;
+private enum anyTag = true; // (a grid or flex item is blockified, whatever its tag)
+
 private int px(string v) @safe
 {
     v = v.strip;
     if (v == "0")
         return 0;
+    // Round 2: border-width keywords, em, rem
+    switch (v)
+    {
+        case "thin": return 1 * S;
+        case "medium": return 3 * S;
+        case "thick": return 5 * S;
+        default: break;
+    }
+    if (v.endsWith("rem"))
+        return cast(int) floor(v[0 .. $ - 3].to!double * 16 * S + 0.5);
+    if (v.endsWith("em"))
+        return cast(int) floor(v[0 .. $ - 2].to!double * emUnits + 0.5);
     if (!v.endsWith("px"))
         throw new Unsupported("length " ~ v);
     const d = v[0 .. $ - 2].to!double * S;
@@ -272,9 +293,10 @@ private AxisTemplate parseTemplate(string v) @safe
             else if (tk.startsWith("repeat("))
             {
                 const a = args(tk);
-                if (a[0] == "auto-fill")
-                    throw new Unsupported("subgrid repeat(auto-fill)");
-                foreach (_; 0 .. a[0].to!int)
+                // Round 2: `auto-fill` repeats them over every line the subgrid could span (names past its
+                // span are never looked up)
+                const times = a[0] == "auto-fill" ? 200 : a[0].to!int;
+                foreach (_; 0 .. times)
                     foreach (inner; tokens(a[1]))
                         nameAt(line++, inner);
             }
@@ -378,6 +400,8 @@ private GA selfAlign(string v, out bool safe) @safe
         case "stretch": return GA.stretch;
         case "baseline", "first baseline": return GA.baseline;
         case "last baseline": return GA.lastBaseline; // Round 2
+        case "left": return alignRtl ? GA.end : GA.start; // Round 2: physical, in the inline axis
+        case "right": return alignRtl ? GA.start : GA.end;
         default: throw new Unsupported("alignment " ~ v);
     }
 }
@@ -397,6 +421,8 @@ private Content contentAlign(string v, out bool safe) @safe
         case "normal": return Content.normal;
         case "start", "flex-start": return Content.start;
         case "end", "flex-end": return Content.end;
+        case "left": return alignRtl ? Content.end : Content.start; // Round 2
+        case "right": return alignRtl ? Content.start : Content.end;
         case "center": return Content.center;
         case "stretch": return Content.stretch;
         case "space-between": return Content.spaceBetween;
@@ -483,7 +509,7 @@ struct AhemText
         const gl = g(p, ctx);
         const maxC = maxContent(p, gl);
         const w = c.boundedW && c.maxW < maxC ? c.maxW : maxC;
-        const line = cast(int) (cast(long) gl * p.lh100 / 100);
+        const line = p.lh100 >= 0 ? cast(int) (cast(long) gl * p.lh100 / 100) : -p.lh100;
         const n = lines(p, w, gl);
         const base = (line - gl) / 2 + gl * 8 / 10;
         return Measured(w, n * line, base, (n - 1) * line + base);
@@ -708,7 +734,7 @@ private immutable string[] supportedProps = [
     "max-height", "aspect-ratio",
     "flex-grow", "flex-shrink", "flex-basis", "flex-direction", "flex-wrap",
     "left", "right", "top", "bottom", "inset", "overflow-x", "overflow-y", "writing-mode", "line-height", "container-type",
-    "list-style", "counter-reset", "counter-increment", "border-radius", "font-weight", "font-family",
+    "list-style", "counter-reset", "counter-increment", "border-radius", "font-weight", "font-family", "margin-block-start",
     // paint only: no effect on geometry
     "background", "background-color", "border-color", "border-style", "color", "z-index", "visibility", "outline",
     "grid",
@@ -718,6 +744,8 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
     bool vertIn = false, bool vrlIn = false, Len fontL = Len.init, int lh100 = 100) @safe
 {
     auto d = new FxD;
+    normalize(e, root, rtlIn, vertIn, vrlIn); // Round 2: the WPT corpora's cascaded styles
+    emUnits = fontPx;
     foreach (k, v; e.style)
         if (!supportedProps.canFind(k))
             throw new Unsupported("property " ~ k);
@@ -736,6 +764,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         d.rtl = (*v).strip == "rtl";
     }
     const rtlHere = d.dirSet ? d.rtl : rtlIn; // inherited
+    alignRtl = rtlHere;
     d.rtl = rtlHere;
     d.vertical = vertIn;
     d.vrl = vrlIn;
@@ -749,9 +778,15 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
     }
     d.lay.inset = insets(e.style); // Round 2 (on a relatively positioned box they move it: unsupported)
     // (on a relatively positioned box the insets are offsets: the core moves it after layout)
-    if (auto v = "box-sizing" in e.style)
-        if (*v != "border-box")
-            throw new Unsupported("box-sizing " ~ *v);
+    // Round 2: a `"ua"` fixture keeps the UA's defaults: `content-box`, `position: static`, a `p`'s margins
+    const contentBox = e.style.get("box-sizing", uaBase ? "content-box" : "border-box").strip == "content-box";
+    if (uaBase && "position" !in e.style)
+        d.lay.staticPos = !root;
+    if (uaBase && e.tag == "p" && "margin" !in e.style && "margin-top" !in e.style && "margin-bottom" !in e.style)
+    {
+        e.style["margin-top"] = "1em";
+        e.style["margin-bottom"] = "1em";
+    }
     if (auto v = "font-size" in e.style)
     {
         if (isCalc(*v)) // Round 2: a fluid size, inherited
@@ -761,12 +796,20 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
             fontPx = px(*v);
             fontL = Len.init;
         }
+        emUnits = fontPx;
     }
     if (auto v = "line-height" in e.style)
-        lh100 = cast(int) ((*v).strip.to!double * 100 + 0.5);
+    {
+        const lv = (*v).strip;
+        // a number (×100), or an absolute length (negative: layout units); `normal` is 1 for Ahem
+        lh100 = lv == "normal" ? 100 : lv.endsWith("px") ? -px(lv) : cast(int) (lv.to!double * 100 + 0.5);
+    }
     if (auto v = "container-type" in e.style)
         d.lay.container = (*v).strip == "inline-size";
-    const display = e.style.get("display", "flex");
+    // (UA: a `div` or `p` is a block, other tags inline, blockified as an item: Round 2)
+    string display = e.style.get("display", uaBase ? "block" : "flex");
+    if (display == "inline")
+        display = "block";
     if (display == "none" || inNone) // Round 2: no box; it (and its subtree) measures 0 × 0 at the page origin
     {
         d.none = true;
@@ -882,6 +925,8 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
             d.lay.gutter.b = bar;
         }
     }
+    if (contentBox) // Round 2: sizes name the content box: add the padding and border (fixed ones)
+        contentToBorderBox(d.lay);
     // placement in the parent grid
     // Round 2: placement as a `GridItem` record (names, spans of any size)
     GridItem gi;
@@ -1051,7 +1096,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         d.grid = g;
         foreach (k; e.kids)
         {
-            if (k.tag != "div")
+            if (k.tag != "div" && !anyTag)
                 throw new Unsupported("element " ~ k.tag);
             d.kids ~= lower(k, false, fontPx, false, false, rtlHere, d.vertical, d.vrl, fontL, lh100);
         }
@@ -1101,7 +1146,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         }
         foreach (k; e.kids)
         {
-            if (k.tag != "div")
+            if (k.tag != "div" && !d.isFlex && ("display" !in k.style))
                 throw new Unsupported("element " ~ k.tag);
             d.kids ~= lower(k, false, fontPx, d.isFlex, false, rtlHere, d.vertical, d.vrl, fontL, lh100);
         }
@@ -1371,13 +1416,20 @@ FxResult runOracleFixture(const JSONValue fx, Ui* ui, bool cache, out int[4][] g
     FxD vp;
     try
     {
-        d = lower(fromTree(fx["fixture"]), true, 10 * S, ("viewport" in fx.object) !is null);
+        // Round 2: the viewport is a flex row (Taffy's) or a block (the WPT corpora's, positioned)
+        uaBase = ("base" in fx.object) !is null && fx["base"].str == "ua";
+        const vpBlock = ("viewport" in fx.object) !is null && fromTree(fx["viewport"]).style.get("display", "flex") == "block";
+        d = lower(fromTree(fx["fixture"]), true, 10 * S, ("viewport" in fx.object) !is null && !vpBlock);
         if ("viewport" in fx.object)
         {
             auto v = fromTree(fx["viewport"]);
             vp = new FxD;
-            vp.isFlex = true;
+            vp.isFlex = !vpBlock;
+            vp.isBlock = vpBlock;
             vp.flex.alignItems = GA.start;
+            v.style.remove("display");
+            if (v.style.get("position", "") == "relative")
+                v.style.remove("position");
             vp.lay.borderBox = true;
             if (auto w = "width" in v.style)
                 if (*w != "max-content")
@@ -1534,4 +1586,154 @@ FxResult runAgainstVote(const JSONValue fx, string engine, Ui* ui) @trusted
     f["expected"] = JSONValue(["edges": JSONValue(edges)]);
     f["exact"] = JSONValue(false);
     return runOracleFixture(f, ui);
+}
+
+// ── Round 2: the cascaded styles of the WPT and Ladybird corpora ────────────
+
+/// Properties that do not move a box (painting, text shaping Ahem ignores, fragmentation without a
+/// fragmentainer): accepted whatever their value.
+private immutable string[] paintOnly = [
+    "background-image", "background-size", "background-repeat", "background-position-x", "background-position-y",
+    "background-origin", "background-clip", "background-attachment", "border-top-color", "border-right-color",
+    "border-bottom-color", "border-left-color", "border-image-source", "border-image-slice", "border-image-width",
+    "border-image-outset", "border-image-repeat", "outline-color", "outline-width", "outline-style", "outline-offset",
+    "font-style", "font-variant-caps", "font-variant-ligatures", "font-variant-numeric", "font-variant-east-asian",
+    "font-variant-alternates", "font-variant-position", "font-variant-emoji", "font-weight", "font-stretch",
+    "font-kerning", "font-feature-settings", "font-variation-settings", "font-language-override",
+    "font-optical-sizing", "unicode-bidi", "transform", "text-orientation", "-webkit-text-orientation",
+    "break-inside", "break-before", "break-after", "column-span", "column-fill", "vertical-align", "id",
+    "-webkit-box-orient",
+];
+
+/**
+Maps a cascaded style onto the subset the harness lowers: logical properties to physical ones
+(by the element's writing mode and direction, inherited), no-op values dropped, inline display
+types blockified (a grid item or the root is blockified anyway), border sides whose style is
+`none` given no width. Anything left that changes layout is rejected later as unsupported.
+*/
+private void normalize(FxElem e, bool root, bool rtlIn, bool vertIn, bool vrlIn) @safe
+{
+    auto st = e.style;
+    foreach (k; paintOnly)
+        st.remove(k);
+    // `initial`: the initial value (16 px for a font size), which the harness's defaults are
+    foreach (k; st.keys)
+        if (st[k].strip == "initial")
+        {
+            if (k == "font-size")
+                st[k] = "16px";
+            else
+                st.remove(k);
+        }
+    bool drop(string k, string[] ok)
+    {
+        if (auto v = k in st)
+        {
+            if (!ok.canFind((*v).strip))
+                return false;
+            st.remove(k);
+        }
+        return true;
+    }
+    if (!drop("font-size-adjust", ["none"]) || !drop("text-indent", ["0", "0px"]) || !drop("float", ["none"])
+        || !drop("clear", ["none"]) || !drop("column-count", ["auto"]) || !drop("column-width", ["auto"])
+        || !drop("-webkit-line-clamp", ["none"]) || !drop("column-wrap", ["auto", "nowrap"])
+        || !drop("column-height", ["auto"]) || !drop("scrollbar-gutter", ["auto"])
+        || !drop("contain", ["none", "style", "paint", "layout", "content"]))
+        throw new Unsupported("layout property beyond the subset");
+    if (auto v = "font-family" in st)
+    {
+        const f = (*v).strip.toLower;
+        if (f != "ahem" && e.text.strip.length)
+            throw new Unsupported("font-family " ~ f ~ " (not Ahem) with text");
+        st.remove("font-family");
+    }
+    if (auto v = "display" in st)
+    {
+        const dv = (*v).strip;
+        // an inline-level root shrinks to fit (it sits on a line of the viewport's block)
+        if (root && dv.startsWith("inline") && "width" !in st)
+            st["width"] = "fit-content";
+        if (dv == "inline-grid")
+            st["display"] = "grid";
+        else if (dv == "inline-block" || dv == "flow-root")
+            st["display"] = "block";
+        else if (dv == "inline-flex")
+            st["display"] = "flex";
+    }
+    // the element's own writing mode and direction (they apply to its own logical properties)
+    bool vert = vertIn, vrl = vrlIn, rtl = rtlIn;
+    if (auto v = "writing-mode" in st)
+    {
+        vert = (*v).strip != "horizontal-tb";
+        vrl = (*v).strip == "vertical-rl";
+    }
+    if (auto v = "direction" in st)
+        rtl = (*v).strip == "rtl";
+    // logical sides: inline-start/end, block-start/end
+    const string iS = vert ? (rtl ? "bottom" : "top") : (rtl ? "right" : "left");
+    const string iE = vert ? (rtl ? "top" : "bottom") : (rtl ? "left" : "right");
+    const string bS = vert ? (vrl ? "right" : "left") : "top";
+    const string bE = vert ? (vrl ? "left" : "right") : "bottom";
+    void map(string from, string to)
+    {
+        if (auto v = from in st)
+        {
+            st[to] = *v;
+            st.remove(from);
+        }
+    }
+    foreach (p; ["padding", "margin"])
+    {
+        map(p ~ "-inline-start", p ~ "-" ~ iS);
+        map(p ~ "-inline-end", p ~ "-" ~ iE);
+        map(p ~ "-block-start", p ~ "-" ~ bS);
+        map(p ~ "-block-end", p ~ "-" ~ bE);
+    }
+    map("border-inline-start-width", "border-" ~ iS ~ "-width");
+    map("border-inline-end-width", "border-" ~ iE ~ "-width");
+    map("border-block-start-width", "border-" ~ bS ~ "-width");
+    map("border-block-end-width", "border-" ~ bE ~ "-width");
+    map("inline-size", vert ? "height" : "width");
+    map("block-size", vert ? "width" : "height");
+    map("min-inline-size", vert ? "min-height" : "min-width");
+    map("max-inline-size", vert ? "max-height" : "max-width");
+    map("min-block-size", vert ? "min-width" : "min-height");
+    map("max-block-size", vert ? "max-width" : "max-height");
+    // a side whose border style draws nothing has no width
+    foreach (sd; ["top", "right", "bottom", "left"])
+        if (auto s = ("border-" ~ sd ~ "-style") in st)
+        {
+            if ((*s).strip == "none" || (*s).strip == "hidden")
+                st["border-" ~ sd ~ "-width"] = "0";
+            st.remove("border-" ~ sd ~ "-style");
+        }
+    e.style = st;
+}
+
+/// Round 2: `box-sizing: content-box`: a fixed (or min/max) size names the content box, so the
+/// border box adds the padding and border. Fluid or percentage insets cannot be added here.
+private void contentToBorderBox(ref Lay lay) @safe
+{
+    if (lay.padPctMask || lay.padTop.isSet || lay.padBottom.isSet || lay.padLeft.isSet || lay.padRight.isSet
+        || lay.padX.isSet || lay.padY.isSet)
+    {
+        if (lay.w.mode == SizeMode.fixed || lay.h.mode == SizeMode.fixed)
+            throw new Unsupported("content-box with fluid or percentage padding");
+        return;
+    }
+    const ih = lay.pad.l + lay.pad.r, iv = lay.pad.t + lay.pad.b;
+    void add(ref Sizing s, int inset)
+    {
+        if (s.mode == SizeMode.fixed && !s.len.isSet)
+            s.value += inset;
+        else if (s.mode == SizeMode.percent && inset)
+            throw new Unsupported("content-box percentage size with padding or border");
+    }
+    add(lay.w, ih);
+    add(lay.h, iv);
+    add(lay.minW, ih);
+    add(lay.maxW, ih);
+    add(lay.minH, iv);
+    add(lay.maxH, iv);
 }

@@ -279,3 +279,95 @@ unittest
     assert(n == 38, format("%s runs", n));
     assert(bad.length == 0, format("%s of %s:\n  %-(%s\n  %)", bad.length, n, bad));
 }
+
+/// Round 2: every voted corpus's pass floor (they only rise).
+immutable size_t[string] oracleFloors;
+
+shared static this()
+{
+    oracleFloors = ["taffy-grid": 587, "review": 46, "wpt-check-layout": 2373, "wpt-subgrid": 97, "ladybird-subgrid": 14, "fuzz": 2];
+}
+
+/**
+Round 2: the gate over every corpus part A voted (`fixtures/oracle/<corpus>/`): each
+corpus's agreed and majority fixtures, ratcheted by `oracleFloors`; the log
+(`out/oracle-<corpus>.txt`) lists every fail, skip and dispute.
+*/
+@("fixtures.oracle.all") @system
+unittest
+{
+    import std.file : exists;
+    import std.stdio : writefln;
+    string[] low;
+    foreach (corpus; oracleFloors.keys.sort)
+    {
+        if (!exists(fixtureDir ~ "oracle/" ~ corpus))
+            continue;
+        auto r = runOracleCorpus(corpus);
+        size_t pass, fail, skip, disputed;
+        auto log = File(fixtureDir ~ "../out/oracle-" ~ corpus ~ ".txt", "w");
+        foreach (name; r.keys.sort)
+        {
+            const res = r[name];
+            final switch (res.status)
+            {
+                case FxResult.Status.pass: pass++; break;
+                case FxResult.Status.fail: fail++; log.writefln("FAIL %s:%s", name, res.why); break;
+                case FxResult.Status.skip: skip++; log.writefln("SKIP %s: %s", name, res.why); break;
+                case FxResult.Status.disputed: disputed++; log.writefln("DISPUTED %s: %s", name, res.why); break;
+            }
+        }
+        log.writefln("pass %s fail %s skip %s disputed %s of %s", pass, fail, skip, disputed, r.length);
+        writefln("oracle %s: pass %s, fail %s, skip %s, disputed %s (of %s)", corpus, pass, fail, skip, disputed, r.length);
+        if (pass < oracleFloors[corpus])
+            low ~= format("%s: %s passing, floor %s", corpus, pass, oracleFloors[corpus]);
+    }
+    assert(low.length == 0, format("%-(%s\n%)", low));
+}
+
+/**
+Round 2: the proposed spec overrides (`fixtures/oracle/spec-overrides.jsonl`, none approved):
+how the engine does against each, reported (`out/oracle-overrides.txt`), not gated.
+*/
+@("fixtures.oracle.overrides") @system
+unittest
+{
+    import std.file : dirEntries, exists, readText, SpanMode;
+    import std.string : lineSplitter, strip;
+    const of = fixtureDir ~ "oracle/spec-overrides.jsonl";
+    if (!exists(of))
+        return;
+    JSONValue[string] byName;
+    foreach (line; readText(of).lineSplitter)
+        if (line.strip.length)
+        {
+            const o = parseJSON(line);
+            byName[o["corpus"].str ~ "/" ~ o["name"].str] = o;
+        }
+    auto ui = new Ui;
+    auto log = File(fixtureDir ~ "../out/oracle-overrides.txt", "w");
+    foreach (corpus; oracleFloors.keys.sort)
+        foreach (string f; dirEntries(fixtureDir ~ "oracle/" ~ corpus, "shard-*.jsonl", SpanMode.shallow))
+        {
+            bool header = true;
+            foreach (line; readText(f).lineSplitter)
+            {
+                if (line.strip.length == 0)
+                    continue;
+                if (header)
+                {
+                    header = false;
+                    continue;
+                }
+                auto fx = parseJSON(line);
+                const key = corpus ~ "/" ~ fx["name"].str;
+                if (key !in byName)
+                    continue;
+                fx["expected"] = JSONValue(["edges": byName[key]["edges"]]);
+                fx["exact"] = JSONValue(true);
+                const r = runOracleFixture(fx, ui);
+                log.writefln("%s %s (vote %s, override %s)%s", r.status, key, fx["status"].str,
+                    byName[key]["review"].str, r.why.length ? ": " ~ r.why : "");
+            }
+        }
+}

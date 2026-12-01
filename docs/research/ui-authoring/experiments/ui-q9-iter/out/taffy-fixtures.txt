@@ -1,7 +1,7 @@
 FAIL chrome_issue_325928327: [0] got (0,0,62500,40) want (0,0,40,40) [1] got (31230,0,40,40) want (0,0,40,40) [2] got (31230,0,40,40) want (0,0,40,40)
 FAIL grid_absolute_auto_fit_overlapping_gutters: [6] got (70,70,0,0) want (65,65,0,0)
 FAIL grid_absolute_resolved_insets: [0] got (0,0,400,200) want (0,0,1350,540) [1] got (0,0,200,200) want (0,0,270,270) [4] got (180,180,0,0) want (250,250,0,0) [7] got (20,20,160,160) want (20,20,230,230) [8] got (200,0,200,200) want (0,270,270,270) [9] got (220,20,0,0) want (20,290,0,0) [10] got (220,20,0,0) want (20,290,0,0) [11] got (365,165,0,0) want (238,508,0,0) [12] got (220,20,0,0) want (20,290,0,0) [13] got (250,50,0,0) want (50,320,0,0) [14] got (220,20,145,145) want (20,290,218,218)
-SKIP grid_absolute_safe_static_outer_cb_tentative: box-sizing content-box
+FAIL grid_absolute_safe_static_outer_cb_tentative: [2] got (-10,1,45,35) want (5,6,45,35) [3] got (-10,8,45,35) want (5,23,45,35) [5] got (-14,1,45,35) want (9,8,45,35)
 FAIL grid_absolute_scrollable_overflow_grid_area: [2] got (15,30,100,20) want (18,30,100,20)
 FAIL grid_align_items_baseline_child_auto_margin: [0] got (0,0,120,30) want (0,0,120,50) [3] got (80,5,40,25) want (80,25,40,25) [4] got (80,5,40,5) want (80,25,40,5)
 FAIL grid_available_space_smaller_than_max_content: [0] got (0,0,160,10) want (0,0,80,20) [1] got (0,0,80,10) want (0,0,40,20) [2] got (80,0,80,10) want (40,0,40,20)
@@ -41,4 +41,4 @@ FAIL grid_span_2_min_content_fit_content_30px_indefinite: [0] got (0,0,50,40) wa
 FAIL grid_span_2_min_content_fit_content_30px_indefinite_hidden: [0] got (0,0,70,40) want (0,0,80,40)
 FAIL xgrid_fr_span_2_proportion_sub_1_sum_with_non_spanned_track: [0] got (0,0,78,80) want (0,0,60,80) [2] got (60,0,9,40) want (33,0,13.5,40) [3] got (0,40,24,40) want (0,40,15,40) [4] got (24,40,36,40) want (15,40,18,40) [5] got (60,40,9,40) want (33,40,13.5,40)
 FAIL xgrid_span_2_max_content_minmax_max_content_min_content_indefinite: [2] got (0,40,60,40) want (0,40,80,40) [3] got (60,40,20,40) want (80,40,0,40)
-pass 549 fail 42 skip 1 of 592
+pass 549 fail 43 skip 0 of 592

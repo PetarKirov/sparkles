@@ -1,0 +1,1127 @@
+FAIL css-grid/abspos/absolute-positioning-grid-container-parent-001#1: [1] got [30, 20, 370, 240] want [30, 0, 370, 220] [2] got [50, 30, 550, 430] want [50, 10, 550, 410]
+FAIL css-grid/abspos/absolute-positioning-grid-container-parent-001#10: [1] got [30, 20, 370, 240] want [30, 0, 370, 220] [2] got [35, 25, 365, 235] want [35, 5, 365, 215]
+FAIL css-grid/abspos/absolute-positioning-grid-container-parent-001#11: [1] got [30, 20, 370, 240] want [30, 0, 370, 220] [2] got [35, 30, 350, 235] want [35, 10, 350, 215]
+FAIL css-grid/abspos/absolute-positioning-grid-container-parent-001#12: [1] got [30, 20, 370, 240] want [30, 0, 370, 220] [2] got [35, 55, 300, 235] want [35, 35, 300, 215]
+FAIL css-grid/abspos/absolute-positioning-grid-container-parent-001#2: [1] got [30, 20, 370, 240] want [30, 0, 370, 220] [2] got [50, 30, 550, 430] want [50, 10, 550, 410]
+FAIL css-grid/abspos/absolute-positioning-grid-container-parent-001#3: [1] got [30, 20, 370, 240] want [30, 0, 370, 220] [2] got [50, 30, 550, 430] want [50, 10, 550, 410]
+FAIL css-grid/abspos/absolute-positioning-grid-container-parent-001#4: [1] got [30, 20, 370, 240] want [30, 0, 370, 220] [2] got [35, 25, 365, 235] want [35, 5, 365, 215]
+FAIL css-grid/abspos/absolute-positioning-grid-container-parent-001#5: [1] got [30, 20, 370, 240] want [30, 0, 370, 220] [2] got [50, 30, 365, 235] want [50, 10, 365, 215]
+FAIL css-grid/abspos/absolute-positioning-grid-container-parent-001#6: [1] got [30, 20, 370, 240] want [30, 0, 370, 220] [2] got [100, 55, 365, 235] want [100, 35, 365, 215]
+FAIL css-grid/abspos/absolute-positioning-grid-container-parent-001#7: [1] got [30, 20, 370, 240] want [30, 0, 370, 220] [2] got [-150, 30, 350, 430] want [-150, 10, 350, 410]
+FAIL css-grid/abspos/absolute-positioning-grid-container-parent-001#8: [1] got [30, 20, 370, 240] want [30, 0, 370, 220] [2] got [-150, 30, 350, 430] want [-150, 10, 350, 410]
+FAIL css-grid/abspos/absolute-positioning-grid-container-parent-001#9: [1] got [30, 20, 370, 240] want [30, 0, 370, 220] [2] got [-150, 30, 350, 430] want [-150, 10, 350, 410]
+SKIP css-grid/abspos/grid-container-min-max-height-abspos-descendant-001#1: text beside elements in a flex/block container
+SKIP css-grid/abspos/grid-container-min-max-height-abspos-descendant-001#3: text beside elements in a flex/block container
+SKIP css-grid/abspos/grid-positioned-items-gaps-002#2: value: Unexpected '%' when converting from type string to type double
+SKIP css-grid/abspos/grid-positioned-items-gaps-002-rtl#2: value: Unexpected '%' when converting from type string to type double
+SKIP css-grid/abspos/grid-sizing-positioned-items-001#1: content-box percentage size with padding or border
+SKIP css-grid/abspos/grid-sizing-positioned-items-001#2: content-box percentage size with padding or border
+SKIP css-grid/abspos/grid-sizing-positioned-items-001#3: content-box percentage size with padding or border
+SKIP css-grid/abspos/grid-sizing-positioned-items-001#4: content-box percentage size with padding or border
+SKIP css-grid/abspos/grid-sizing-positioned-items-001#5: content-box percentage size with padding or border
+SKIP css-grid/abspos/grid-sizing-positioned-items-001#6: content-box percentage size with padding or border
+SKIP css-grid/abspos/grid-sizing-positioned-items-001#7: content-box percentage size with padding or border
+SKIP css-grid/abspos/grid-sizing-positioned-items-001#8: content-box percentage size with padding or border
+SKIP css-grid/abspos/positioned-grid-items-should-not-take-up-space-001#10: position fixed
+SKIP css-grid/abspos/positioned-grid-items-should-not-take-up-space-001#11: position fixed
+SKIP css-grid/abspos/positioned-grid-items-should-not-take-up-space-001#12: position fixed
+SKIP css-grid/abspos/positioned-grid-items-should-not-take-up-space-001#7: position fixed
+SKIP css-grid/abspos/positioned-grid-items-should-not-take-up-space-001#8: position fixed
+SKIP css-grid/abspos/positioned-grid-items-should-not-take-up-space-001#9: position fixed
+FAIL css-grid/alignment/grid-align#14: [5] got [180, 0, 200, 40] want [0, 0, 20, 40] [6] got [180, 0, 188, 16] want [0, 0, 8, 16] [7] got [0, 100, 20, 140] want [180, 100, 200, 140] [8] got [0, 100, 8, 116] want [180, 100, 188, 116]
+FAIL css-grid/alignment/grid-align#16: [5] got [200, 0, 220, 40] want [380, 0, 400, 40] [6] got [212, 0, 220, 16] want [392, 0, 400, 16] [7] got [380, 100, 400, 140] want [200, 100, 220, 140] [8] got [392, 100, 400, 116] want [212, 100, 220, 116]
+FAIL css-grid/alignment/grid-align-baseline#1: [0] got [0, 0, 600, 80] want [0, 0, 600, 100] [1] got [0, 40, 200, 40] want [0, 40, 200, 60] [2] got [0, 40, 200, 40] want [0, 56, 0, 56] [3] got [200, 80, 400, 80] want [200, 80, 400, 100] [4] got [200, 80, 400, 80] want [200, 96, 200, 96] [5] got [400, 40, 600, 40] want [400, 40, 600, 60] [6] got [400, 40, 600, 40] want [400, 56, 400, 56]
+DISPUTED css-grid/alignment/grid-align-baseline-001: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-002: disputed without an approved override
+SKIP css-grid/alignment/grid-align-baseline-003: element br
+SKIP css-grid/alignment/grid-align-baseline-004: element br
+FAIL css-grid/alignment/grid-align-baseline-flex-001#10: [1] got [13, 88, 83, 108] want [13, 73, 83, 93] [2] got [13, 88, 33, 108] want [13, 73, 33, 93]
+FAIL css-grid/alignment/grid-align-baseline-flex-001#11: [1] got [13, 28, 83, 48] want [13, 38, 83, 58] [2] got [13, 28, 33, 48] want [13, 38, 33, 58]
+FAIL css-grid/alignment/grid-align-baseline-flex-001#12: [1] got [13, 88, 83, 108] want [13, 48, 83, 68] [2] got [13, 88, 33, 108] want [13, 48, 33, 68]
+FAIL css-grid/alignment/grid-align-baseline-flex-001#14: [1] got [13, 73, 91, 93] want [13, 53, 91, 73] [2] got [13, 73, 33, 93] want [13, 53, 33, 73]
+SKIP css-grid/alignment/grid-align-baseline-flex-001#15: flex-direction column-reverse
+SKIP css-grid/alignment/grid-align-baseline-flex-001#16: flex-direction column-reverse
+FAIL css-grid/alignment/grid-align-baseline-flex-001#17: [0] got [0, 0, 226, 91] want [0, 0, 226, 121] [1] got [13, 28, 83, 48] want [13, 18, 83, 38] [2] got [13, 28, 33, 48] want [13, 18, 33, 38] [3] got [83, 13, 163, 78] want [83, 13, 163, 108] [4] got [98, 28, 118, 63] want [98, 63, 118, 93] [5] got [98, 28, 118, 48] want [98, 63, 118, 83] [6] got [118, 28, 148, 63] want [118, 63, 148, 93] [7] got [118, 28, 148, 58] want [118, 63, 148, 93] [8] got [148, 28, 158, 63] want [98, 28, 108, 63] [9] got [148, 28, 158, 38] want [98, 28, 108, 38] [10] got [158, 28, 193, 63] want [108, 28, 143, 63] [11] got [158, 28, 193, 63] want [108, 28, 143, 63]
+FAIL css-grid/alignment/grid-align-baseline-flex-001#18: [0] got [0, 0, 226, 91] want [0, 0, 226, 121] [1] got [13, 58, 83, 78] want [13, 73, 83, 93] [2] got [13, 58, 33, 78] want [13, 73, 33, 93] [3] got [83, 13, 163, 78] want [83, 13, 163, 108] [4] got [98, 28, 118, 63] want [98, 63, 118, 93] [5] got [98, 28, 118, 48] want [98, 63, 118, 83] [6] got [118, 28, 148, 63] want [118, 63, 148, 93] [7] got [118, 28, 148, 58] want [118, 63, 148, 93] [8] got [148, 28, 158, 63] want [98, 28, 108, 63] [9] got [148, 28, 158, 38] want [98, 28, 108, 38] [10] got [158, 28, 193, 63] want [108, 28, 143, 63] [11] got [158, 28, 193, 63] want [108, 28, 143, 63]
+FAIL css-grid/alignment/grid-align-baseline-flex-001#19: [0] got [0, 0, 226, 91] want [0, 0, 226, 121] [1] got [13, 28, 83, 48] want [13, 43, 83, 63] [2] got [13, 28, 33, 48] want [13, 43, 33, 63] [3] got [83, 13, 163, 78] want [83, 13, 163, 108] [4] got [128, 28, 148, 63] want [128, 63, 148, 93] [5] got [128, 28, 148, 48] want [128, 63, 148, 83] [6] got [98, 28, 128, 63] want [98, 63, 128, 93] [7] got [98, 28, 128, 58] want [98, 63, 128, 93] [8] got [88, 28, 98, 63] want [138, 28, 148, 63] [9] got [88, 28, 98, 38] want [138, 28, 148, 38] [10] got [53, 28, 88, 63] want [103, 28, 138, 63] [11] got [53, 28, 88, 63] want [103, 28, 138, 63]
+FAIL css-grid/alignment/grid-align-baseline-flex-001#2: [1] got [13, 53, 88, 73] want [13, 38, 88, 58] [2] got [13, 53, 33, 73] want [13, 38, 33, 58]
+FAIL css-grid/alignment/grid-align-baseline-flex-001#20: [0] got [0, 0, 226, 91] want [0, 0, 226, 121] [1] got [13, 58, 83, 78] want [13, 63, 83, 83] [2] got [13, 58, 33, 78] want [13, 63, 33, 83] [3] got [83, 13, 163, 78] want [83, 13, 163, 108] [4] got [128, 28, 148, 63] want [128, 63, 148, 93] [5] got [128, 28, 148, 48] want [128, 63, 148, 83] [6] got [98, 28, 128, 63] want [98, 63, 128, 93] [7] got [98, 28, 128, 58] want [98, 63, 128, 93] [8] got [88, 28, 98, 63] want [138, 28, 148, 63] [9] got [88, 28, 98, 38] want [138, 28, 148, 38] [10] got [53, 28, 88, 63] want [103, 28, 138, 63] [11] got [53, 28, 88, 63] want [103, 28, 138, 63]
+FAIL css-grid/alignment/grid-align-baseline-flex-001#21: [1] got [13, 28, 91, 48] want [13, 18, 91, 38] [2] got [13, 28, 33, 48] want [13, 18, 33, 38] [4] got [106, 28, 198, 48] want [154, 28, 198, 48] [5] got [106, 28, 126, 48] want [154, 28, 174, 48] [6] got [106, 48, 198, 78] want [154, 48, 198, 78] [7] got [106, 48, 136, 78] want [154, 48, 184, 78] [8] got [106, 78, 198, 88] want [106, 28, 154, 38] [9] got [106, 78, 116, 88] want [106, 28, 116, 38] [10] got [106, 88, 198, 123] want [106, 38, 154, 73] [11] got [106, 88, 141, 123] want [106, 38, 141, 73]
+FAIL css-grid/alignment/grid-align-baseline-flex-001#22: [1] got [13, 73, 91, 93] want [13, 58, 91, 78] [2] got [13, 73, 33, 93] want [13, 58, 33, 78] [4] got [106, 28, 198, 48] want [154, 28, 198, 48] [5] got [106, 28, 126, 48] want [154, 28, 174, 48] [6] got [106, 48, 198, 78] want [154, 48, 198, 78] [7] got [106, 48, 136, 78] want [154, 48, 184, 78] [8] got [106, 78, 198, 88] want [106, 28, 154, 38] [9] got [106, 78, 116, 88] want [106, 28, 116, 38] [10] got [106, 88, 198, 123] want [106, 38, 154, 73] [11] got [106, 88, 141, 123] want [106, 38, 141, 73]
+SKIP css-grid/alignment/grid-align-baseline-flex-001#23: flex-direction column-reverse
+SKIP css-grid/alignment/grid-align-baseline-flex-001#24: flex-direction column-reverse
+FAIL css-grid/alignment/grid-align-baseline-flex-001#3: [1] got [13, 18, 88, 38] want [13, 38, 88, 58] [2] got [13, 18, 33, 38] want [13, 38, 33, 58]
+FAIL css-grid/alignment/grid-align-baseline-flex-001#4: [1] got [13, 53, 88, 73] want [13, 18, 88, 38] [2] got [13, 53, 33, 73] want [13, 18, 33, 38]
+FAIL css-grid/alignment/grid-align-baseline-flex-001#6: [1] got [13, 63, 93, 83] want [13, 48, 93, 68] [2] got [13, 63, 33, 83] want [13, 48, 33, 68]
+SKIP css-grid/alignment/grid-align-baseline-flex-001#7: flex-direction column-reverse
+SKIP css-grid/alignment/grid-align-baseline-flex-001#8: flex-direction column-reverse
+FAIL css-grid/alignment/grid-align-baseline-flex-002#1: [0] got [0, 0, 784, 226] want [0, 0, 86, 226] [1] got [746, 13, 766, 88] want [43, 13, 63, 88] [2] got [746, 13, 766, 33] want [43, 13, 63, 33] [3] got [711, 88, 771, 213] want [13, 88, 73, 213] [4] got [726, 103, 756, 113] want [28, 103, 58, 113] [5] got [746, 103, 756, 113] want [48, 103, 58, 113] [6] got [726, 113, 756, 143] want [28, 113, 58, 143] [7] got [726, 113, 756, 143] want [28, 113, 58, 143]
+FAIL css-grid/alignment/grid-align-baseline-flex-002#10: [0] got [0, 0, 784, 226] want [0, 0, 121, 226] [1] got [28, 13, 48, 83] want [36, 13, 56, 83] [2] got [28, 13, 48, 33] want [36, 13, 56, 33]
+FAIL css-grid/alignment/grid-align-baseline-flex-002#11: [0] got [0, 0, 784, 226] want [0, 0, 121, 226] [1] got [736, 13, 756, 83] want [68, 13, 88, 83] [2] got [736, 13, 756, 33] want [68, 13, 88, 33] [3] got [676, 83, 771, 163] want [13, 83, 108, 163] [4] got [726, 128, 756, 148] want [63, 128, 93, 148] [5] got [736, 128, 756, 148] want [73, 128, 93, 148] [6] got [726, 98, 756, 128] want [63, 98, 93, 128] [7] got [726, 98, 756, 128] want [63, 98, 93, 128] [8] got [691, 138, 726, 148] want [28, 138, 63, 148] [9] got [716, 138, 726, 148] want [53, 138, 63, 148] [10] got [691, 103, 726, 138] want [28, 103, 63, 138] [11] got [691, 103, 726, 138] want [28, 103, 63, 138]
+FAIL css-grid/alignment/grid-align-baseline-flex-002#12: [0] got [0, 0, 784, 226] want [0, 0, 121, 226] [1] got [28, 13, 48, 83] want [48, 13, 68, 83] [2] got [28, 13, 48, 33] want [48, 13, 68, 33]
+FAIL css-grid/alignment/grid-align-baseline-flex-002#13: [0] got [0, 0, 784, 226] want [0, 0, 106, 226] [1] got [736, 13, 756, 91] want [58, 13, 78, 91] [2] got [736, 13, 756, 33] want [58, 13, 78, 33] [3] got [691, 91, 771, 213] want [13, 91, 93, 213] [4] got [736, 106, 756, 149] want [58, 106, 78, 149] [5] got [736, 106, 756, 126] want [58, 106, 78, 126] [6] got [706, 106, 736, 149] want [28, 106, 58, 149] [7] got [706, 106, 736, 136] want [28, 106, 58, 136] [8] got [746, 149, 756, 198] want [68, 149, 78, 198] [9] got [746, 149, 756, 159] want [68, 149, 78, 159] [10] got [711, 149, 746, 198] want [33, 149, 68, 198] [11] got [711, 149, 746, 184] want [33, 149, 68, 184]
+FAIL css-grid/alignment/grid-align-baseline-flex-002#14: [0] got [0, 0, 784, 226] want [0, 0, 106, 226] [1] got [13, 13, 33, 91] want [40, 13, 60, 91] [2] got [13, 13, 33, 33] want [40, 13, 60, 33] [3] got [58, 91, 138, 213] want [13, 91, 93, 213] [4] got [103, 106, 123, 149] want [58, 106, 78, 149] [5] got [103, 106, 123, 126] want [58, 106, 78, 126] [6] got [73, 106, 103, 149] want [28, 106, 58, 149] [7] got [73, 106, 103, 136] want [28, 106, 58, 136] [8] got [113, 149, 123, 198] want [68, 149, 78, 198] [9] got [113, 149, 123, 159] want [68, 149, 78, 159] [10] got [78, 149, 113, 198] want [33, 149, 68, 198] [11] got [78, 149, 113, 184] want [33, 149, 68, 184]
+SKIP css-grid/alignment/grid-align-baseline-flex-002#15: flex-direction column-reverse
+SKIP css-grid/alignment/grid-align-baseline-flex-002#16: flex-direction column-reverse
+FAIL css-grid/alignment/grid-align-baseline-flex-002#17: [0] got [0, 0, 784, 226] want [0, 0, 121, 226] [1] got [736, 13, 756, 83] want [78, 13, 98, 83] [2] got [736, 13, 756, 33] want [78, 13, 98, 33] [3] got [706, 83, 771, 163] want [13, 83, 108, 163] [4] got [721, 98, 756, 118] want [28, 98, 58, 118] [5] got [736, 98, 756, 118] want [38, 98, 58, 118] [6] got [721, 118, 756, 148] want [28, 118, 58, 148] [7] got [726, 118, 756, 148] want [28, 118, 58, 148] [8] got [721, 148, 756, 158] want [58, 98, 93, 108] [9] got [746, 148, 756, 158] want [83, 98, 93, 108] [10] got [721, 158, 756, 193] want [58, 108, 93, 143] [11] got [721, 158, 756, 193] want [58, 108, 93, 143]
+FAIL css-grid/alignment/grid-align-baseline-flex-002#18: [0] got [0, 0, 784, 226] want [0, 0, 121, 226] [1] got [13, 13, 33, 83] want [33, 13, 53, 83] [2] got [13, 13, 33, 33] want [33, 13, 53, 33] [3] got [28, 83, 93, 163] want [13, 83, 108, 163] [4] got [43, 98, 78, 118] want [28, 98, 58, 118] [5] got [58, 98, 78, 118] want [38, 98, 58, 118] [6] got [43, 118, 78, 148] want [28, 118, 58, 148] [7] got [48, 118, 78, 148] want [28, 118, 58, 148] [8] got [43, 148, 78, 158] want [58, 98, 93, 108] [9] got [68, 148, 78, 158] want [83, 98, 93, 108] [10] got [43, 158, 78, 193] want [58, 108, 93, 143] [11] got [43, 158, 78, 193] want [58, 108, 93, 143]
+FAIL css-grid/alignment/grid-align-baseline-flex-002#19: [0] got [0, 0, 784, 226] want [0, 0, 121, 226] [1] got [736, 13, 756, 83] want [66, 13, 86, 83] [2] got [736, 13, 756, 33] want [66, 13, 86, 33] [3] got [706, 83, 771, 163] want [13, 83, 108, 163] [4] got [721, 128, 756, 148] want [28, 128, 58, 148] [5] got [736, 128, 756, 148] want [38, 128, 58, 148] [6] got [721, 98, 756, 128] want [28, 98, 58, 128] [7] got [726, 98, 756, 128] want [28, 98, 58, 128] [8] got [721, 88, 756, 98] want [58, 138, 93, 148] [9] got [746, 88, 756, 98] want [83, 138, 93, 148] [10] got [721, 53, 756, 88] want [58, 103, 93, 138] [11] got [721, 53, 756, 88] want [58, 103, 93, 138]
+FAIL css-grid/alignment/grid-align-baseline-flex-002#2: [0] got [0, 0, 784, 226] want [0, 0, 86, 226] [1] got [13, 13, 33, 88] want [33, 13, 53, 88] [2] got [13, 13, 33, 33] want [33, 13, 53, 33]
+FAIL css-grid/alignment/grid-align-baseline-flex-002#20: [0] got [0, 0, 784, 226] want [0, 0, 121, 226] [1] got [13, 13, 33, 83] want [38, 13, 58, 83] [2] got [13, 13, 33, 33] want [38, 13, 58, 33] [3] got [28, 83, 93, 163] want [13, 83, 108, 163] [4] got [43, 128, 78, 148] want [28, 128, 58, 148] [5] got [58, 128, 78, 148] want [38, 128, 58, 148] [6] got [43, 98, 78, 128] want [28, 98, 58, 128] [7] got [48, 98, 78, 128] want [28, 98, 58, 128] [8] got [43, 88, 78, 98] want [58, 138, 93, 148] [9] got [68, 88, 78, 98] want [83, 138, 93, 148] [10] got [43, 53, 78, 88] want [58, 103, 93, 138] [11] got [43, 53, 78, 88] want [58, 103, 93, 138]
+FAIL css-grid/alignment/grid-align-baseline-flex-002#21: [0] got [0, 0, 784, 226] want [0, 0, 106, 226] [1] got [736, 13, 756, 91] want [63, 13, 83, 91] [2] got [736, 13, 756, 33] want [63, 13, 83, 33] [3] got [691, 91, 771, 213] want [13, 91, 93, 213] [4] got [736, 106, 756, 198] want [58, 154, 78, 198] [5] got [736, 106, 756, 126] want [58, 154, 78, 174] [6] got [706, 106, 736, 198] want [28, 154, 58, 198] [7] got [706, 106, 736, 136] want [28, 154, 58, 184] [8] got [696, 106, 706, 198] want [68, 106, 78, 154] [9] got [696, 106, 706, 116] want [68, 106, 78, 116] [10] got [661, 106, 696, 198] want [33, 106, 68, 154] [11] got [661, 106, 696, 141] want [33, 106, 68, 141]
+FAIL css-grid/alignment/grid-align-baseline-flex-002#22: [0] got [0, 0, 784, 226] want [0, 0, 106, 226] [1] got [13, 13, 33, 91] want [33, 13, 53, 91] [2] got [13, 13, 33, 33] want [33, 13, 53, 33] [3] got [58, 91, 138, 213] want [13, 91, 93, 213] [4] got [103, 106, 123, 198] want [58, 154, 78, 198] [5] got [103, 106, 123, 126] want [58, 154, 78, 174] [6] got [73, 106, 103, 198] want [28, 154, 58, 198] [7] got [73, 106, 103, 136] want [28, 154, 58, 184] [8] got [63, 106, 73, 198] want [68, 106, 78, 154] [9] got [63, 106, 73, 116] want [68, 106, 78, 116] [10] got [28, 106, 63, 198] want [33, 106, 68, 154] [11] got [28, 106, 63, 141] want [33, 106, 68, 141]
+SKIP css-grid/alignment/grid-align-baseline-flex-002#23: flex-direction column-reverse
+SKIP css-grid/alignment/grid-align-baseline-flex-002#24: flex-direction column-reverse
+FAIL css-grid/alignment/grid-align-baseline-flex-002#3: [0] got [0, 0, 784, 226] want [0, 0, 86, 226] [1] got [746, 13, 766, 88] want [33, 13, 53, 88] [2] got [746, 13, 766, 33] want [33, 13, 53, 33] [3] got [711, 88, 771, 213] want [13, 88, 73, 213] [4] got [726, 188, 756, 198] want [28, 188, 58, 198] [5] got [746, 188, 756, 198] want [48, 188, 58, 198] [6] got [726, 158, 756, 188] want [28, 158, 58, 188] [7] got [726, 158, 756, 188] want [28, 158, 58, 188]
+FAIL css-grid/alignment/grid-align-baseline-flex-002#4: [0] got [0, 0, 784, 226] want [0, 0, 86, 226] [1] got [13, 13, 33, 88] want [43, 13, 63, 88] [2] got [13, 13, 33, 33] want [43, 13, 63, 33]
+FAIL css-grid/alignment/grid-align-baseline-flex-002#5: [0] got [0, 0, 784, 226] want [0, 0, 96, 226] [1] got [746, 13, 766, 93] want [53, 13, 73, 93] [2] got [746, 13, 766, 33] want [53, 13, 73, 33] [3] got [701, 93, 771, 213] want [13, 93, 83, 213] [4] got [746, 108, 756, 198] want [58, 108, 68, 198] [5] got [746, 108, 756, 118] want [58, 108, 68, 118] [6] got [716, 108, 746, 198] want [28, 108, 58, 198] [7] got [716, 108, 746, 138] want [28, 108, 58, 138]
+FAIL css-grid/alignment/grid-align-baseline-flex-002#6: [0] got [0, 0, 784, 226] want [0, 0, 96, 226] [1] got [13, 13, 33, 93] want [33, 13, 53, 93] [2] got [13, 13, 33, 33] want [33, 13, 53, 33]
+SKIP css-grid/alignment/grid-align-baseline-flex-002#7: flex-direction column-reverse
+SKIP css-grid/alignment/grid-align-baseline-flex-002#8: flex-direction column-reverse
+FAIL css-grid/alignment/grid-align-baseline-flex-002#9: [0] got [0, 0, 784, 226] want [0, 0, 121, 226] [1] got [736, 13, 756, 83] want [73, 13, 93, 83] [2] got [736, 13, 756, 33] want [73, 13, 93, 33] [3] got [676, 83, 771, 163] want [13, 83, 108, 163] [4] got [726, 98, 756, 118] want [63, 98, 93, 118] [5] got [736, 98, 756, 118] want [73, 98, 93, 118] [6] got [726, 118, 756, 148] want [63, 118, 93, 148] [7] got [726, 118, 756, 148] want [63, 118, 93, 148] [8] got [691, 98, 726, 108] want [28, 98, 63, 108] [9] got [716, 98, 726, 108] want [53, 98, 63, 108] [10] got [691, 108, 726, 143] want [28, 108, 63, 143] [11] got [691, 108, 726, 143] want [28, 108, 63, 143]
+FAIL css-grid/alignment/grid-align-baseline-flex-003#1: [1] got [13, 18, 38, 38] want [13, 48, 38, 68] [2] got [13, 18, 33, 38] want [13, 48, 33, 68]
+FAIL css-grid/alignment/grid-align-baseline-flex-003#2: [1] got [13, 18, 38, 38] want [13, 48, 38, 68] [2] got [13, 18, 33, 38] want [13, 48, 33, 68]
+FAIL css-grid/alignment/grid-align-baseline-flex-003#3: [0] got [0, 0, 226, 116] want [0, 0, 226, 176] [1] got [13, 18, 38, 38] want [13, 58, 38, 78] [2] got [13, 18, 33, 38] want [13, 58, 33, 78] [3] got [38, 13, 208, 103] want [38, 13, 208, 163] [4] got [53, 28, 63, 88] want [53, 98, 63, 148] [5] got [53, 28, 63, 38] want [53, 98, 63, 108] [6] got [73, 48, 103, 78] want [73, 108, 103, 138] [7] got [73, 48, 103, 78] want [73, 108, 103, 138] [8] got [113, 28, 163, 88] want [113, 98, 163, 148] [9] got [113, 28, 163, 78] want [113, 98, 163, 148] [10] got [173, 28, 233, 88] want [53, 28, 113, 88] [11] got [173, 28, 233, 88] want [53, 28, 113, 88] [12] got [243, 38, 283, 78] want [123, 38, 163, 78] [13] got [243, 38, 283, 78] want [123, 38, 163, 78] [14] got [293, 28, 313, 88] want [173, 28, 193, 88] [15] got [293, 28, 313, 48] want [173, 28, 193, 48]
+FAIL css-grid/alignment/grid-align-baseline-flex-003#4: [0] got [0, 0, 226, 116] want [0, 0, 226, 176] [1] got [13, 18, 38, 38] want [13, 58, 38, 78] [2] got [13, 18, 33, 38] want [13, 58, 33, 78] [3] got [38, 13, 208, 103] want [38, 13, 208, 163] [4] got [53, 28, 63, 88] want [53, 98, 63, 148] [5] got [53, 28, 63, 38] want [53, 98, 63, 108] [6] got [73, 38, 103, 68] want [73, 108, 103, 138] [7] got [73, 38, 103, 68] want [73, 108, 103, 138] [8] got [113, 28, 163, 88] want [113, 98, 163, 148] [9] got [113, 28, 163, 78] want [113, 98, 163, 148] [10] got [173, 28, 233, 88] want [53, 28, 113, 88] [11] got [173, 28, 233, 88] want [53, 28, 113, 88] [12] got [243, 38, 283, 78] want [123, 38, 163, 78] [13] got [243, 38, 283, 78] want [123, 38, 163, 78] [14] got [293, 28, 313, 88] want [173, 28, 193, 88] [15] got [293, 28, 313, 48] want [173, 28, 193, 48]
+FAIL css-grid/alignment/grid-align-baseline-flex-003#5: [1] got [13, 143, 38, 163] want [13, 118, 38, 138] [2] got [13, 143, 33, 163] want [13, 118, 33, 138]
+FAIL css-grid/alignment/grid-align-baseline-flex-003#6: [1] got [13, 143, 38, 163] want [13, 118, 38, 138] [2] got [13, 143, 33, 163] want [13, 118, 33, 138]
+FAIL css-grid/alignment/grid-align-baseline-flex-003#7: [0] got [0, 0, 226, 116] want [0, 0, 226, 176] [1] got [13, 83, 38, 103] want [13, 118, 38, 138] [2] got [13, 83, 33, 103] want [13, 118, 33, 138] [3] got [38, 13, 208, 103] want [38, 13, 208, 163] [4] got [53, 28, 63, 88] want [53, 98, 63, 148] [5] got [53, 28, 63, 38] want [53, 98, 63, 108] [6] got [73, 48, 103, 78] want [73, 108, 103, 138] [7] got [73, 48, 103, 78] want [73, 108, 103, 138] [8] got [113, 28, 163, 88] want [113, 98, 163, 148] [9] got [113, 28, 163, 78] want [113, 98, 163, 148] [10] got [173, 28, 233, 88] want [53, 28, 113, 88] [11] got [173, 28, 233, 88] want [53, 28, 113, 88] [12] got [243, 38, 283, 78] want [123, 38, 163, 78] [13] got [243, 38, 283, 78] want [123, 38, 163, 78] [14] got [293, 28, 313, 88] want [173, 28, 193, 88] [15] got [293, 28, 313, 48] want [173, 28, 193, 48]
+FAIL css-grid/alignment/grid-align-baseline-flex-003#8: [0] got [0, 0, 226, 116] want [0, 0, 226, 176] [1] got [13, 83, 38, 103] want [13, 118, 38, 138] [2] got [13, 83, 33, 103] want [13, 118, 33, 138] [3] got [38, 13, 208, 103] want [38, 13, 208, 163] [4] got [53, 28, 63, 88] want [53, 98, 63, 148] [5] got [53, 28, 63, 38] want [53, 98, 63, 108] [6] got [73, 38, 103, 68] want [73, 108, 103, 138] [7] got [73, 38, 103, 68] want [73, 108, 103, 138] [8] got [113, 28, 163, 88] want [113, 98, 163, 148] [9] got [113, 28, 163, 78] want [113, 98, 163, 148] [10] got [173, 28, 233, 88] want [53, 28, 113, 88] [11] got [173, 28, 233, 88] want [53, 28, 113, 88] [12] got [243, 38, 283, 78] want [123, 38, 163, 78] [13] got [243, 38, 283, 78] want [123, 38, 163, 78] [14] got [293, 28, 313, 88] want [173, 28, 193, 88] [15] got [293, 28, 313, 48] want [173, 28, 193, 48]
+FAIL css-grid/alignment/grid-align-baseline-flex-004#1: [0] got [0, 0, 764, 226] want [0, 0, 176, 226] [1] got [726, 13, 746, 38] want [113, 13, 133, 38] [2] got [726, 13, 746, 33] want [113, 13, 133, 33] [3] got [601, 38, 751, 208] want [13, 38, 163, 208] [4] got [686, 53, 736, 63] want [98, 53, 148, 63] [5] got [726, 53, 736, 63] want [138, 53, 148, 63] [6] got [696, 73, 726, 103] want [108, 73, 138, 103] [7] got [696, 73, 726, 103] want [108, 73, 138, 103] [8] got [686, 113, 736, 163] want [98, 113, 148, 163] [9] got [686, 113, 736, 163] want [98, 113, 148, 163] [10] got [616, 53, 676, 113] want [28, 53, 88, 113] [11] got [616, 53, 676, 113] want [28, 53, 88, 113] [12] got [626, 123, 666, 163] want [38, 123, 78, 163] [13] got [626, 123, 666, 163] want [38, 123, 78, 163] [14] got [616, 173, 676, 193] want [28, 173, 88, 193] [15] got [656, 173, 676, 193] want [68, 173, 88, 193]
+FAIL css-grid/alignment/grid-align-baseline-flex-004#2: [0] got [0, 0, 764, 226] want [0, 0, 176, 226] [1] got [726, 13, 746, 38] want [113, 13, 133, 38] [2] got [726, 13, 746, 33] want [113, 13, 133, 33] [3] got [601, 38, 751, 208] want [13, 38, 163, 208] [4] got [686, 53, 736, 63] want [98, 53, 148, 63] [5] got [726, 53, 736, 63] want [138, 53, 148, 63] [6] got [696, 73, 726, 103] want [108, 73, 138, 103] [7] got [696, 73, 726, 103] want [108, 73, 138, 103] [8] got [686, 113, 736, 163] want [98, 113, 148, 163] [9] got [686, 113, 736, 163] want [98, 113, 148, 163] [10] got [616, 53, 676, 113] want [28, 53, 88, 113] [11] got [616, 53, 676, 113] want [28, 53, 88, 113] [12] got [626, 123, 666, 163] want [38, 123, 78, 163] [13] got [626, 123, 666, 163] want [38, 123, 78, 163] [14] got [616, 173, 676, 193] want [28, 173, 88, 193] [15] got [656, 173, 676, 193] want [68, 173, 88, 193]
+FAIL css-grid/alignment/grid-align-baseline-flex-004#3: [0] got [0, 0, 764, 226] want [0, 0, 176, 226] [1] got [726, 13, 746, 38] want [108, 13, 128, 38] [2] got [726, 13, 746, 33] want [108, 13, 128, 33] [3] got [661, 38, 751, 208] want [13, 38, 163, 208] [4] got [676, 53, 736, 63] want [28, 53, 78, 63] [5] got [726, 53, 736, 63] want [68, 53, 78, 63] [6] got [686, 73, 716, 103] want [38, 73, 68, 103] [7] got [686, 73, 716, 103] want [38, 73, 68, 103] [8] got [676, 113, 736, 163] want [28, 113, 78, 163] [9] got [686, 113, 736, 163] want [28, 113, 78, 163] [10] got [676, 173, 736, 233] want [88, 53, 148, 113] [11] got [676, 173, 736, 233] want [88, 53, 148, 113] [12] got [686, 243, 726, 283] want [98, 123, 138, 163] [13] got [686, 243, 726, 283] want [98, 123, 138, 163] [14] got [676, 293, 736, 313] want [88, 173, 148, 193] [15] got [716, 293, 736, 313] want [128, 173, 148, 193]
+FAIL css-grid/alignment/grid-align-baseline-flex-004#4: [0] got [0, 0, 764, 226] want [0, 0, 176, 226] [1] got [726, 13, 746, 38] want [108, 13, 128, 38] [2] got [726, 13, 746, 33] want [108, 13, 128, 33] [3] got [661, 38, 751, 208] want [13, 38, 163, 208] [4] got [676, 53, 736, 63] want [28, 53, 78, 63] [5] got [726, 53, 736, 63] want [68, 53, 78, 63] [6] got [696, 73, 726, 103] want [38, 73, 68, 103] [7] got [696, 73, 726, 103] want [38, 73, 68, 103] [8] got [676, 113, 736, 163] want [28, 113, 78, 163] [9] got [686, 113, 736, 163] want [28, 113, 78, 163] [10] got [676, 173, 736, 233] want [88, 53, 148, 113] [11] got [676, 173, 736, 233] want [88, 53, 148, 113] [12] got [686, 243, 726, 283] want [98, 123, 138, 163] [13] got [686, 243, 726, 283] want [98, 123, 138, 163] [14] got [676, 293, 736, 313] want [88, 173, 148, 193] [15] got [716, 293, 736, 313] want [128, 173, 148, 193]
+FAIL css-grid/alignment/grid-align-baseline-flex-004#5: [0] got [0, 0, 764, 226] want [0, 0, 176, 226] [1] got [13, 13, 33, 38] want [48, 13, 68, 38] [2] got [13, 13, 33, 33] want [48, 13, 68, 33] [3] got [33, 38, 183, 208] want [13, 38, 163, 208] [4] got [118, 53, 168, 63] want [98, 53, 148, 63] [5] got [158, 53, 168, 63] want [138, 53, 148, 63] [6] got [128, 73, 158, 103] want [108, 73, 138, 103] [7] got [128, 73, 158, 103] want [108, 73, 138, 103] [8] got [118, 113, 168, 163] want [98, 113, 148, 163] [9] got [118, 113, 168, 163] want [98, 113, 148, 163] [10] got [48, 53, 108, 113] want [28, 53, 88, 113] [11] got [48, 53, 108, 113] want [28, 53, 88, 113] [12] got [58, 123, 98, 163] want [38, 123, 78, 163] [13] got [58, 123, 98, 163] want [38, 123, 78, 163] [14] got [48, 173, 108, 193] want [28, 173, 88, 193] [15] got [88, 173, 108, 193] want [68, 173, 88, 193]
+FAIL css-grid/alignment/grid-align-baseline-flex-004#6: [0] got [0, 0, 764, 226] want [0, 0, 176, 226] [1] got [13, 13, 33, 38] want [48, 13, 68, 38] [2] got [13, 13, 33, 33] want [48, 13, 68, 33] [3] got [33, 38, 183, 208] want [13, 38, 163, 208] [4] got [118, 53, 168, 63] want [98, 53, 148, 63] [5] got [158, 53, 168, 63] want [138, 53, 148, 63] [6] got [128, 73, 158, 103] want [108, 73, 138, 103] [7] got [128, 73, 158, 103] want [108, 73, 138, 103] [8] got [118, 113, 168, 163] want [98, 113, 148, 163] [9] got [118, 113, 168, 163] want [98, 113, 148, 163] [10] got [48, 53, 108, 113] want [28, 53, 88, 113] [11] got [48, 53, 108, 113] want [28, 53, 88, 113] [12] got [58, 123, 98, 163] want [38, 123, 78, 163] [13] got [58, 123, 98, 163] want [38, 123, 78, 163] [14] got [48, 173, 108, 193] want [28, 173, 88, 193] [15] got [88, 173, 108, 193] want [68, 173, 88, 193]
+FAIL css-grid/alignment/grid-align-baseline-flex-004#7: [0] got [0, 0, 764, 226] want [0, 0, 176, 226] [1] got [13, 13, 33, 38] want [43, 13, 63, 38] [2] got [13, 13, 33, 33] want [43, 13, 63, 33] [3] got [93, 38, 183, 208] want [13, 38, 163, 208] [4] got [108, 53, 168, 63] want [28, 53, 78, 63] [5] got [158, 53, 168, 63] want [68, 53, 78, 63] [6] got [118, 73, 148, 103] want [38, 73, 68, 103] [7] got [118, 73, 148, 103] want [38, 73, 68, 103] [8] got [108, 113, 168, 163] want [28, 113, 78, 163] [9] got [118, 113, 168, 163] want [28, 113, 78, 163] [10] got [108, 173, 168, 233] want [88, 53, 148, 113] [11] got [108, 173, 168, 233] want [88, 53, 148, 113] [12] got [118, 243, 158, 283] want [98, 123, 138, 163] [13] got [118, 243, 158, 283] want [98, 123, 138, 163] [14] got [108, 293, 168, 313] want [88, 173, 148, 193] [15] got [148, 293, 168, 313] want [128, 173, 148, 193]
+FAIL css-grid/alignment/grid-align-baseline-flex-004#8: [0] got [0, 0, 764, 226] want [0, 0, 176, 226] [1] got [13, 13, 33, 38] want [43, 13, 63, 38] [2] got [13, 13, 33, 33] want [43, 13, 63, 33] [3] got [93, 38, 183, 208] want [13, 38, 163, 208] [4] got [108, 53, 168, 63] want [28, 53, 78, 63] [5] got [158, 53, 168, 63] want [68, 53, 78, 63] [6] got [128, 73, 158, 103] want [38, 73, 68, 103] [7] got [128, 73, 158, 103] want [38, 73, 68, 103] [8] got [108, 113, 168, 163] want [28, 113, 78, 163] [9] got [118, 113, 168, 163] want [28, 113, 78, 163] [10] got [108, 173, 168, 233] want [88, 53, 148, 113] [11] got [108, 173, 168, 233] want [88, 53, 148, 113] [12] got [118, 243, 158, 283] want [98, 123, 138, 163] [13] got [118, 243, 158, 283] want [98, 123, 138, 163] [14] got [108, 293, 168, 313] want [88, 173, 148, 193] [15] got [148, 293, 168, 313] want [128, 173, 148, 193]
+FAIL css-grid/alignment/grid-align-baseline-grid-001#2: [1] got [13, 133, 73, 153] want [13, 103, 73, 123] [2] got [13, 133, 33, 153] want [13, 103, 33, 123]
+FAIL css-grid/alignment/grid-align-baseline-grid-001#3: [1] got [13, 28, 73, 48] want [13, 58, 73, 78] [2] got [13, 28, 33, 48] want [13, 58, 33, 78]
+FAIL css-grid/alignment/grid-align-baseline-grid-001#4: [1] got [13, 133, 73, 153] want [13, 118, 73, 138] [2] got [13, 133, 33, 153] want [13, 118, 33, 138]
+FAIL css-grid/alignment/grid-align-baseline-grid-001#6: [1] got [13, 133, 73, 153] want [13, 93, 73, 113] [2] got [13, 133, 33, 153] want [13, 93, 33, 113]
+FAIL css-grid/alignment/grid-align-baseline-grid-002#1: [0] got [0, 0, 764, 326] want [0, 0, 166, 326] [1] got [706, 13, 726, 73] want [113, 13, 133, 73] [2] got [706, 13, 726, 33] want [113, 13, 133, 33] [3] got [611, 73, 751, 313] want [13, 73, 153, 313] [4] got [716, 88, 736, 138] want [118, 88, 138, 138] [5] got [716, 88, 736, 108] want [118, 88, 138, 108] [6] got [706, 148, 716, 198] want [118, 148, 128, 198] [7] got [706, 148, 716, 158] want [118, 148, 128, 158] [8] got [706, 208, 736, 258] want [108, 208, 138, 258] [9] got [706, 208, 736, 238] want [108, 208, 138, 238] [10] got [641, 88, 656, 138] want [53, 88, 68, 138] [11] got [641, 88, 656, 103] want [53, 88, 68, 103] [12] got [641, 148, 676, 198] want [43, 148, 78, 198] [13] got [641, 148, 676, 183] want [43, 148, 78, 183] [14] got [651, 208, 676, 258] want [53, 208, 78, 258] [15] got [651, 208, 676, 233] want [53, 208, 78, 233]
+FAIL css-grid/alignment/grid-align-baseline-grid-002#2: [0] got [0, 0, 764, 326] want [0, 0, 166, 326] [1] got [13, 13, 33, 73] want [51, 13, 71, 73] [2] got [13, 13, 33, 33] want [51, 13, 71, 33] [6] got [108, 148, 118, 198] want [118, 148, 128, 198] [7] got [108, 148, 118, 158] want [118, 148, 128, 158] [10] got [43, 88, 58, 138] want [53, 88, 68, 138] [11] got [43, 88, 58, 103] want [53, 88, 68, 103]
+FAIL css-grid/alignment/grid-align-baseline-grid-002#3: [0] got [0, 0, 764, 326] want [0, 0, 166, 326] [1] got [716, 13, 736, 73] want [93, 13, 113, 73] [2] got [716, 13, 736, 33] want [93, 13, 113, 33] [3] got [611, 73, 751, 313] want [13, 73, 153, 313] [4] got [716, 88, 736, 138] want [118, 88, 138, 138] [5] got [716, 88, 736, 108] want [118, 88, 138, 108] [6] got [686, 148, 696, 198] want [98, 148, 108, 198] [7] got [686, 148, 696, 158] want [98, 148, 108, 158] [8] got [686, 208, 716, 258] want [88, 208, 118, 258] [9] got [686, 208, 716, 238] want [88, 208, 118, 238] [10] got [626, 88, 641, 138] want [38, 88, 53, 138] [11] got [626, 88, 641, 103] want [38, 88, 53, 103] [12] got [626, 148, 661, 198] want [28, 148, 63, 198] [13] got [626, 148, 661, 183] want [28, 148, 63, 183] [14] got [651, 208, 676, 258] want [53, 208, 78, 258] [15] got [651, 208, 676, 233] want [53, 208, 78, 233]
+FAIL css-grid/alignment/grid-align-baseline-grid-002#4: [0] got [0, 0, 764, 326] want [0, 0, 166, 326] [1] got [13, 13, 33, 73] want [36, 13, 56, 73] [2] got [13, 13, 33, 33] want [36, 13, 56, 33] [6] got [88, 148, 98, 198] want [98, 148, 108, 198] [7] got [88, 148, 98, 158] want [98, 148, 108, 158] [10] got [28, 88, 43, 138] want [38, 88, 53, 138] [11] got [28, 88, 43, 103] want [38, 88, 53, 103]
+FAIL css-grid/alignment/grid-align-baseline-grid-002#5: [0] got [0, 0, 764, 326] want [0, 0, 166, 326] [1] got [716, 13, 736, 73] want [118, 13, 138, 73] [2] got [716, 13, 736, 33] want [118, 13, 138, 33] [3] got [611, 73, 751, 313] want [13, 73, 153, 313] [4] got [716, 88, 736, 138] want [118, 88, 138, 138] [5] got [716, 88, 736, 108] want [118, 88, 138, 108] [6] got [686, 148, 696, 198] want [88, 148, 98, 198] [7] got [686, 148, 696, 158] want [88, 148, 98, 158] [8] got [686, 208, 716, 258] want [88, 208, 118, 258] [9] got [686, 208, 716, 238] want [88, 208, 118, 238] [10] got [626, 88, 641, 138] want [28, 88, 43, 138] [11] got [626, 88, 641, 103] want [28, 88, 43, 103] [12] got [626, 148, 661, 198] want [28, 148, 63, 198] [13] got [626, 148, 661, 183] want [28, 148, 63, 183] [14] got [651, 208, 676, 258] want [53, 208, 78, 258] [15] got [651, 208, 676, 233] want [53, 208, 78, 233]
+FAIL css-grid/alignment/grid-align-baseline-grid-002#6: [0] got [0, 0, 764, 326] want [0, 0, 166, 326] [1] got [13, 13, 33, 73] want [56, 13, 76, 73] [2] got [13, 13, 33, 33] want [56, 13, 76, 33]
+FAIL css-grid/alignment/grid-align-baseline-grid-003#1: [0] got [0, 0, 764, 326] want [0, 0, 166, 326] [1] got [38, 13, 58, 73] want [33, 13, 53, 73] [2] got [38, 13, 58, 33] want [33, 13, 53, 33] [6] got [48, 148, 58, 198] want [38, 148, 48, 198] [7] got [48, 148, 58, 158] want [38, 148, 48, 158] [10] got [108, 88, 123, 138] want [98, 88, 113, 138] [11] got [108, 88, 123, 103] want [98, 88, 113, 103]
+FAIL css-grid/alignment/grid-align-baseline-grid-003#2: [0] got [0, 0, 764, 326] want [0, 0, 166, 326] [1] got [731, 13, 751, 73] want [96, 13, 116, 73] [2] got [731, 13, 751, 33] want [96, 13, 116, 33] [3] got [611, 73, 751, 313] want [13, 73, 153, 313] [4] got [626, 88, 646, 138] want [28, 88, 48, 138] [5] got [626, 88, 646, 108] want [28, 88, 48, 108] [6] got [646, 148, 656, 198] want [38, 148, 48, 198] [7] got [646, 148, 656, 158] want [38, 148, 48, 158] [8] got [626, 208, 656, 258] want [28, 208, 58, 258] [9] got [626, 208, 656, 238] want [28, 208, 58, 238] [10] got [706, 88, 721, 138] want [98, 88, 113, 138] [11] got [706, 88, 721, 103] want [98, 88, 113, 103] [12] got [686, 148, 721, 198] want [88, 148, 123, 198] [13] got [686, 148, 721, 183] want [88, 148, 123, 183] [14] got [686, 208, 711, 258] want [88, 208, 113, 258] [15] got [686, 208, 711, 233] want [88, 208, 113, 233]
+FAIL css-grid/alignment/grid-align-baseline-grid-003#3: [0] got [0, 0, 764, 326] want [0, 0, 166, 326] [1] got [28, 13, 48, 73] want [53, 13, 73, 73] [2] got [28, 13, 48, 33] want [53, 13, 73, 33] [6] got [68, 148, 78, 198] want [58, 148, 68, 198] [7] got [68, 148, 78, 158] want [58, 148, 68, 158] [10] got [123, 88, 138, 138] want [113, 88, 128, 138] [11] got [123, 88, 138, 103] want [113, 88, 128, 103]
+FAIL css-grid/alignment/grid-align-baseline-grid-003#4: [0] got [0, 0, 764, 326] want [0, 0, 166, 326] [1] got [731, 13, 751, 73] want [111, 13, 131, 73] [2] got [731, 13, 751, 33] want [111, 13, 131, 33] [3] got [611, 73, 751, 313] want [13, 73, 153, 313] [4] got [626, 88, 646, 138] want [28, 88, 48, 138] [5] got [626, 88, 646, 108] want [28, 88, 48, 108] [6] got [666, 148, 676, 198] want [58, 148, 68, 198] [7] got [666, 148, 676, 158] want [58, 148, 68, 158] [8] got [646, 208, 676, 258] want [48, 208, 78, 258] [9] got [646, 208, 676, 238] want [48, 208, 78, 238] [10] got [721, 88, 736, 138] want [113, 88, 128, 138] [11] got [721, 88, 736, 103] want [113, 88, 128, 103] [12] got [701, 148, 736, 198] want [103, 148, 138, 198] [13] got [701, 148, 736, 183] want [103, 148, 138, 183] [14] got [686, 208, 711, 258] want [88, 208, 113, 258] [15] got [686, 208, 711, 233] want [88, 208, 113, 233]
+FAIL css-grid/alignment/grid-align-baseline-grid-003#5: [0] got [0, 0, 764, 326] want [0, 0, 166, 326]
+FAIL css-grid/alignment/grid-align-baseline-grid-003#6: [0] got [0, 0, 764, 326] want [0, 0, 166, 326] [1] got [731, 13, 751, 73] want [91, 13, 111, 73] [2] got [731, 13, 751, 33] want [91, 13, 111, 33] [3] got [611, 73, 751, 313] want [13, 73, 153, 313] [4] got [626, 88, 646, 138] want [28, 88, 48, 138] [5] got [626, 88, 646, 108] want [28, 88, 48, 108] [6] got [666, 148, 676, 198] want [68, 148, 78, 198] [7] got [666, 148, 676, 158] want [68, 148, 78, 158] [8] got [646, 208, 676, 258] want [48, 208, 78, 258] [9] got [646, 208, 676, 238] want [48, 208, 78, 238] [10] got [721, 88, 736, 138] want [123, 88, 138, 138] [11] got [721, 88, 736, 103] want [123, 88, 138, 103] [12] got [701, 148, 736, 198] want [103, 148, 138, 198] [13] got [701, 148, 736, 183] want [103, 148, 138, 183] [14] got [686, 208, 711, 258] want [88, 208, 113, 258] [15] got [686, 208, 711, 233] want [88, 208, 113, 233]
+SKIP css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#1: layout property beyond the subset
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#10: disputed without an approved override
+SKIP css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#11: layout property beyond the subset
+SKIP css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#12: layout property beyond the subset
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#13: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#2: disputed without an approved override
+SKIP css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#3: layout property beyond the subset
+SKIP css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#4: layout property beyond the subset
+SKIP css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#5: layout property beyond the subset
+SKIP css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#6: layout property beyond the subset
+SKIP css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#7: layout property beyond the subset
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#8: disputed without an approved override
+SKIP css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#9: layout property beyond the subset
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-002.tentative#1: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-002.tentative#2: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-002.tentative#3: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-002.tentative#4: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-002.tentative#5: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-002.tentative#6: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#1: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#10: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#11: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#12: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#2: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#3: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#4: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#5: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#6: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#7: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#8: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-003.tentative#9: disputed without an approved override
+SKIP css-grid/alignment/grid-align-baseline-multicol-001#1: layout property beyond the subset
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-001#2: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-001#3: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-001#4: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-001#5: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-001#6: disputed without an approved override
+SKIP css-grid/alignment/grid-align-baseline-multicol-002#1: layout property beyond the subset
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-002#2: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-002#3: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-002#4: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-002#5: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-002#6: disputed without an approved override
+SKIP css-grid/alignment/grid-align-baseline-multicol-003#1: layout property beyond the subset
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-003#2: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-003#3: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-003#4: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-003#5: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-multicol-003#6: disputed without an approved override
+FAIL css-grid/alignment/grid-align-baseline-nested-intrinsic-sizing-001#1: [0] got [0, 0, 400, 10] want [0, 0, 400, 19] [1] got [0, 0, 400, 10] want [0, 0, 400, 19]
+SKIP css-grid/alignment/grid-align-baseline-overflow-001#1: element br
+SKIP css-grid/alignment/grid-align-baseline-overflow-001#2: element br
+DISPUTED css-grid/alignment/grid-align-baseline-overflow-001#3: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-overflow-001#4: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-overflow-001#5: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-overflow-001#6: disputed without an approved override
+SKIP css-grid/alignment/grid-align-baseline-overflow-002#1: element br
+SKIP css-grid/alignment/grid-align-baseline-overflow-002#2: element br
+DISPUTED css-grid/alignment/grid-align-baseline-overflow-002#3: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-overflow-002#4: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-overflow-002#5: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-overflow-002#6: disputed without an approved override
+SKIP css-grid/alignment/grid-align-baseline-overflow-003#1: element br
+SKIP css-grid/alignment/grid-align-baseline-overflow-003#2: element br
+DISPUTED css-grid/alignment/grid-align-baseline-overflow-003#3: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-overflow-003#4: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-overflow-003#5: disputed without an approved override
+DISPUTED css-grid/alignment/grid-align-baseline-overflow-003#6: disputed without an approved override
+FAIL css-grid/alignment/grid-align-baseline-vertical#1: [0] got [0, 0, 784, 600] want [0, 0, 100, 600] [1] got [754, 0, 774, 150] want [70, 0, 90, 150] [2] got [764, 150, 774, 300] want [70, 150, 80, 300] [3] got [764, 300, 774, 450] want [70, 300, 80, 450] [4] got [684, 450, 784, 600] want [0, 450, 100, 600]
+FAIL css-grid/alignment/grid-align-baseline-vertical-mixed#1: [0] got [0, 0, 784, 600] want [0, 0, 100, 600] [1] got [754, 0, 774, 150] want [65, 0, 85, 150] [2] got [764, 150, 774, 300] want [70, 150, 80, 300] [3] got [764, 300, 774, 450] want [70, 300, 80, 450] [4] got [684, 450, 784, 600] want [0, 450, 100, 600]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#1: [1] got [414, 19, 434, 59] want [422, 19, 442, 59] [2] got [414, 119, 434, 159] want [422, 119, 442, 159] [3] got [214, 19, 234, 59] want [222, 19, 242, 59] [4] got [214, 119, 234, 159] want [222, 119, 242, 159]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#10: [1] got [414, 263, 434, 303] want [422, 263, 442, 303] [2] got [414, 163, 434, 203] want [422, 163, 442, 203] [3] got [214, 263, 234, 303] want [222, 263, 242, 303] [4] got [214, 163, 234, 203] want [222, 163, 242, 203]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#11: [1] got [336, 241, 356, 281] want [344, 241, 364, 281] [4] got [136, 91, 156, 131] want [144, 91, 164, 131]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#12: [1] got [258, 219, 278, 259] want [266, 219, 286, 259] [4] got [58, 19, 78, 59] want [66, 19, 86, 59]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#13: [1] got [414, 219, 434, 259] want [422, 219, 442, 259] [4] got [214, 19, 234, 59] want [222, 19, 242, 59]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#14: [1] got [414, 263, 434, 303] want [422, 263, 442, 303] [4] got [214, 163, 234, 203] want [222, 163, 242, 203]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#15: [1] got [414, 219, 434, 259] want [422, 219, 442, 259] [4] got [214, 19, 234, 59] want [222, 19, 242, 59]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#16: [1] got [258, 263, 278, 303] want [266, 263, 286, 303] [4] got [58, 163, 78, 203] want [66, 163, 86, 203]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#17: [1] got [414, 263, 434, 303] want [422, 263, 442, 303] [4] got [214, 163, 234, 203] want [222, 163, 242, 203]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#18: [1] got [258, 219, 278, 259] want [266, 219, 286, 259] [4] got [58, 19, 78, 59] want [66, 19, 86, 59]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#2: [1] got [336, 41, 356, 81] want [344, 41, 364, 81] [4] got [136, 191, 156, 231] want [144, 191, 164, 231]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#3: [1] got [258, 63, 278, 103] want [266, 63, 286, 103] [4] got [58, 263, 78, 303] want [66, 263, 86, 303]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#4: [1] got [414, 19, 434, 59] want [422, 19, 442, 59] [4] got [214, 119, 234, 159] want [222, 119, 242, 159]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#5: [1] got [414, 63, 434, 103] want [422, 63, 442, 103] [4] got [214, 263, 234, 303] want [222, 263, 242, 303]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#6: [1] got [414, 63, 434, 103] want [422, 63, 442, 103] [4] got [214, 263, 234, 303] want [222, 263, 242, 303]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#7: [1] got [258, 19, 278, 59] want [266, 19, 286, 59] [4] got [58, 119, 78, 159] want [66, 119, 86, 159]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#8: [1] got [414, 19, 434, 59] want [422, 19, 442, 59] [4] got [214, 119, 234, 159] want [222, 119, 242, 159]
+FAIL css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl#9: [1] got [258, 63, 278, 103] want [266, 63, 286, 103] [4] got [58, 263, 78, 303] want [66, 263, 86, 303]
+SKIP css-grid/alignment/grid-align-justify-overflow#3: alignment safe center
+SKIP css-grid/alignment/grid-align-justify-overflow#4: alignment safe center
+SKIP css-grid/alignment/grid-align-justify-overflow#7: alignment safe end
+SKIP css-grid/alignment/grid-align-justify-overflow#8: alignment safe end
+FAIL css-grid/alignment/grid-align-justify-stretch-with-orthogonal-flows#1: [4] got [100, 150, 110, 180] want [190, 150, 200, 180]
+FAIL css-grid/alignment/grid-align-justify-stretch-with-orthogonal-flows#5: [4] got [120, 100, 150, 110] want [0, 100, 30, 110]
+FAIL css-grid/alignment/grid-align-justify-stretch-with-orthogonal-flows#6: [2] got [150, 100, 180, 200] want [270, 100, 300, 200] [4] got [120, 100, 150, 200] want [0, 100, 30, 200]
+FAIL css-grid/alignment/grid-baseline-004#11: [1] got [0, 45, 40, 90] want [0, 60, 40, 90]
+FAIL css-grid/alignment/grid-baseline-004#17: [3] got [50, 60, 90, 105] want [50, 60, 90, 75]
+FAIL css-grid/alignment/grid-baseline-004#7: [3] got [0, 45, 40, 90] want [0, 60, 40, 90]
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-001#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-001#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-001#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-001#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-002#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-002#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-002#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-002#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-003#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-003#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-003#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-003#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-004#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-004#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-004#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-004#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-005#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-005#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-005#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-005#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-006#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-006#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-006#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-006#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-007#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-007#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-007#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-007#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-008#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-008#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-008#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-008#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-009#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-009#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-009#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-009#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-010#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-010#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-010#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-010#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-011#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-011#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-011#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-011#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-012#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-012#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-012#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-012#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-013#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-013#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-013#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-013#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-014#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-014#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-014#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-014#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-015#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-015#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-015#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-015#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-016#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-016#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-016#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-016#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-017#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-017#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-017#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-positioned-items-017#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-column-axis-alignment-sticky-positioned-items-001#1: layout property beyond the subset
+SKIP css-grid/alignment/grid-column-axis-alignment-sticky-positioned-items-001#2: layout property beyond the subset
+SKIP css-grid/alignment/grid-column-axis-alignment-sticky-positioned-items-002#2: layout property beyond the subset
+FAIL css-grid/alignment/grid-column-axis-self-baseline-synthesized-002#2: [0] got [0, 0, 784, 300] want [0, 0, 300, 300] [1] got [40, 0, 165, 100] want [30, 0, 155, 100]
+FAIL css-grid/alignment/grid-column-axis-self-baseline-synthesized-002#3: [0] got [0, 0, 784, 300] want [0, 0, 300, 300] [1] got [619, 0, 744, 100] want [175, 0, 300, 100] [2] got [664, 100, 784, 300] want [115, 100, 235, 300] [3] got [559, 0, 584, 300] want [75, 0, 100, 300]
+FAIL css-grid/alignment/grid-column-axis-self-baseline-synthesized-003#1: [1] got [0, 40, 100, 140] want [0, 0, 100, 100] [2] got [100, 0, 300, 100] want [100, 60, 300, 160]
+FAIL css-grid/alignment/grid-column-axis-self-baseline-synthesized-003#2: [0] got [0, 0, 784, 300] want [0, 0, 300, 300] [1] got [40, 0, 140, 100] want [30, 0, 130, 100]
+FAIL css-grid/alignment/grid-column-axis-self-baseline-synthesized-003#3: [0] got [0, 0, 784, 300] want [0, 0, 300, 300] [1] got [644, 0, 744, 100] want [200, 0, 300, 100] [2] got [664, 100, 784, 300] want [140, 100, 260, 300] [3] got [559, 0, 584, 300] want [75, 0, 100, 300]
+FAIL css-grid/alignment/grid-column-axis-self-baseline-synthesized-004#2: [0] got [0, 0, 784, 300] want [0, 0, 180, 300] [1] got [40, 0, 165, 100] want [30, 0, 155, 100] [3] got [462, 0, 487, 300] want [155, 0, 180, 300]
+FAIL css-grid/alignment/grid-column-axis-self-baseline-synthesized-004#3: [0] got [0, 0, 784, 300] want [0, 0, 210, 300] [1] got [619, 0, 744, 100] want [85, 0, 210, 100] [2] got [664, 100, 784, 300] want [25, 100, 145, 300] [3] got [297, 0, 322, 300] want [0, 0, 25, 300]
+FAIL css-grid/alignment/grid-column-axis-self-baseline-synthesized-005#1: [1] got [0, 24, 35, 144] want [0, 0, 35, 120] [2] got [35, 0, 100, 50] want [35, 70, 100, 120]
+FAIL css-grid/alignment/grid-column-axis-self-baseline-synthesized-005#2: [1] got [0, 24, 35, 144] want [0, 0, 35, 120] [2] got [35, 0, 100, 50] want [35, 70, 100, 120]
+FAIL css-grid/alignment/grid-container-baseline-001#1: [0] got [0, 0, 764, 120] want [0, 0, 764, 100] [1] got [0, 0, 20, 10] want [0, 40, 20, 50] [2] got [0, 10, 764, 110] want [25, 0, 350, 100] [3] got [0, 10, 150, 110] want [25, 0, 175, 100] [4] got [296, 10, 371, 60] want [175, 0, 250, 50] [5] got [518, 10, 618, 85] want [250, 0, 350, 75] [6] got [0, 110, 20, 120] want [355, 40, 375, 50]
+FAIL css-grid/alignment/grid-container-baseline-001#10: [0] got [0, 0, 764, 225] want [0, 0, 150, 255] [1] got [744, 0, 764, 10] want [75, 0, 95, 10] [2] got [594, 0, 744, 225] want [0, 15, 150, 240] [3] got [594, 0, 744, 100] want [0, 15, 150, 115] [4] got [669, 100, 744, 150] want [75, 115, 150, 165] [5] got [644, 150, 744, 225] want [50, 165, 150, 240] [6] got [574, 0, 594, 10] want [75, 245, 95, 255]
+FAIL css-grid/alignment/grid-container-baseline-001#2: [0] got [0, 0, 764, 120] want [0, 0, 764, 100] [1] got [0, 0, 20, 10] want [0, 40, 20, 50] [2] got [0, 10, 764, 110] want [25, 0, 350, 100] [3] got [0, 10, 150, 110] want [25, 0, 175, 100] [4] got [296, 10, 371, 60] want [175, 0, 250, 50] [5] got [518, 10, 618, 85] want [250, 0, 350, 75] [6] got [0, 110, 20, 120] want [355, 40, 375, 50]
+FAIL css-grid/alignment/grid-container-baseline-001#3: [0] got [0, 0, 764, 120] want [0, 0, 764, 100] [1] got [0, 0, 20, 10] want [0, 40, 20, 50] [2] got [0, 10, 764, 110] want [25, 0, 350, 100] [3] got [0, 10, 150, 110] want [25, 0, 175, 100] [4] got [296, 10, 371, 60] want [175, 0, 250, 50] [5] got [518, 10, 618, 85] want [250, 0, 350, 75] [6] got [0, 110, 20, 120] want [355, 40, 375, 50]
+FAIL css-grid/alignment/grid-container-baseline-001#4: [0] got [0, 0, 764, 225] want [0, 0, 150, 255] [2] got [20, 0, 170, 225] want [0, 15, 150, 240] [3] got [20, 0, 170, 100] want [0, 15, 150, 115] [4] got [20, 100, 95, 150] want [0, 115, 75, 165] [5] got [20, 150, 120, 225] want [0, 165, 100, 240] [6] got [170, 0, 190, 10] want [0, 245, 20, 255]
+FAIL css-grid/alignment/grid-container-baseline-001#5: [0] got [0, 0, 764, 225] want [0, 0, 150, 255] [2] got [20, 0, 170, 225] want [0, 15, 150, 240] [3] got [20, 0, 170, 100] want [0, 15, 150, 115] [4] got [20, 100, 95, 150] want [0, 115, 75, 165] [5] got [20, 150, 120, 225] want [0, 165, 100, 240] [6] got [170, 0, 190, 10] want [0, 245, 20, 255]
+FAIL css-grid/alignment/grid-container-baseline-001#7: [0] got [0, 0, 764, 225] want [0, 0, 150, 255] [2] got [20, 0, 170, 225] want [0, 15, 150, 240] [3] got [20, 0, 170, 100] want [0, 15, 150, 115] [4] got [20, 100, 95, 150] want [0, 115, 75, 165] [5] got [20, 150, 120, 225] want [0, 165, 100, 240] [6] got [170, 0, 190, 10] want [0, 245, 20, 255]
+FAIL css-grid/alignment/grid-container-baseline-001#8: [0] got [0, 0, 764, 225] want [0, 0, 150, 255] [1] got [744, 0, 764, 10] want [75, 0, 95, 10] [2] got [594, 0, 744, 225] want [0, 15, 150, 240] [3] got [594, 0, 744, 100] want [0, 15, 150, 115] [4] got [669, 100, 744, 150] want [75, 115, 150, 165] [5] got [644, 150, 744, 225] want [50, 165, 150, 240] [6] got [574, 0, 594, 10] want [75, 245, 95, 255]
+FAIL css-grid/alignment/grid-container-baseline-001#9: [0] got [0, 0, 764, 225] want [0, 0, 150, 255] [1] got [744, 0, 764, 10] want [75, 0, 95, 10] [2] got [594, 0, 744, 225] want [0, 15, 150, 240] [3] got [594, 0, 744, 100] want [0, 15, 150, 115] [4] got [669, 100, 744, 150] want [75, 115, 150, 165] [5] got [644, 150, 744, 225] want [50, 165, 150, 240] [6] got [574, 0, 594, 10] want [75, 245, 95, 255]
+FAIL css-grid/alignment/grid-content-alignment-second-pass-001#3: [1] got [0, 0, 25, 50] want [0, 0, 50, 50]
+FAIL css-grid/alignment/grid-content-alignment-second-pass-001#4: [1] got [38, 0, 63, 50] want [25, 0, 75, 50]
+FAIL css-grid/alignment/grid-content-alignment-second-pass-001#5: [1] got [75, 0, 100, 50] want [50, 0, 100, 50]
+FAIL css-grid/alignment/grid-content-alignment-second-pass-001#6: [1] got [0, 0, 25, 50] want [0, 0, 50, 50]
+FAIL css-grid/alignment/grid-content-alignment-second-pass-001#7: [1] got [18, 0, 43, 50] want [10, 0, 60, 50] [2] got [62, 0, 87, 50] want [70, 0, 95, 50]
+FAIL css-grid/alignment/grid-content-alignment-second-pass-001#8: [1] got [16, 0, 41, 50] want [10, 0, 60, 50] [2] got [74, 0, 99, 50] want [80, 0, 105, 50]
+SKIP css-grid/alignment/grid-content-alignment-second-pass-002#8: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-fit-content-tracks-dont-stretch-001#12: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-fit-content-tracks-dont-stretch-001#18: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-fit-content-tracks-dont-stretch-001#24: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-fit-content-tracks-dont-stretch-001#30: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-fit-content-tracks-dont-stretch-001#36: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-fit-content-tracks-dont-stretch-001#6: text beside elements in a flex/block container
+FAIL css-grid/alignment/grid-item-alignment-with-orthogonal-flows#1: [4] got [180, 250, 200, 300] want [100, 250, 120, 300] [5] got [0, 300, 20, 350] want [80, 300, 100, 350]
+FAIL css-grid/alignment/grid-item-alignment-with-orthogonal-flows#2: [4] got [80, 250, 100, 300] want [0, 250, 20, 300] [5] got [100, 300, 120, 350] want [180, 300, 200, 350]
+FAIL css-grid/alignment/grid-item-alignment-with-orthogonal-flows#3: [4] got [100, 250, 120, 300] want [100, 150, 120, 200] [5] got [80, 300, 100, 350] want [80, 400, 100, 450]
+FAIL css-grid/alignment/grid-item-alignment-with-orthogonal-flows#4: [4] got [0, 250, 20, 300] want [0, 150, 20, 200] [5] got [180, 300, 200, 350] want [180, 400, 200, 450]
+FAIL css-grid/alignment/grid-item-alignment-with-orthogonal-flows#7: [4] got [0, 250, 20, 300] want [80, 150, 100, 200] [5] got [180, 300, 200, 350] want [100, 400, 120, 450]
+FAIL css-grid/alignment/grid-item-alignment-with-orthogonal-flows-vertical-lr#3: [4] got [250, 100, 300, 120] want [150, 180, 200, 200] [5] got [300, 80, 350, 100] want [400, 0, 450, 20]
+FAIL css-grid/alignment/grid-item-alignment-with-orthogonal-flows-vertical-lr#4: [4] got [250, 0, 300, 20] want [150, 80, 200, 100] [5] got [300, 180, 350, 200] want [400, 100, 450, 120]
+FAIL css-grid/alignment/grid-item-alignment-with-orthogonal-flows-vertical-rl#1: [4] got [150, 180, 200, 200] want [250, 180, 300, 200] [5] got [100, 0, 150, 20] want [0, 0, 50, 20]
+FAIL css-grid/alignment/grid-item-alignment-with-orthogonal-flows-vertical-rl#2: [4] got [150, 80, 200, 100] want [250, 80, 300, 100] [5] got [100, 100, 150, 120] want [0, 100, 50, 120]
+FAIL css-grid/alignment/grid-item-alignment-with-orthogonal-flows-vertical-rl#3: [4] got [150, 100, 200, 120] want [150, 180, 200, 200] [5] got [100, 80, 150, 100] want [100, 0, 150, 20]
+FAIL css-grid/alignment/grid-item-alignment-with-orthogonal-flows-vertical-rl#4: [4] got [150, 0, 200, 20] want [150, 80, 200, 100] [5] got [100, 180, 150, 200] want [100, 100, 150, 120]
+FAIL css-grid/alignment/grid-item-aspect-ratio-justify-self-001#14: [1] got [2, 2, 18, 34] want [10, 2, 26, 34]
+FAIL css-grid/alignment/grid-item-aspect-ratio-justify-self-001#15: [1] got [10, 2, 26, 34] want [2, 2, 18, 34]
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#1: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#10: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#11: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#12: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#13: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#14: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#15: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#16: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#17: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#18: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#19: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#2: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#20: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#3: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#4: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#5: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#6: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#7: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#8: display table
+SKIP css-grid/alignment/grid-item-aspect-ratio-justify-self-002#9: display table
+FAIL css-grid/alignment/grid-item-auto-margins-alignment-vertical-rl#1: [2] got [380, 130, 400, 170] want [200, 130, 220, 170] [3] got [0, 30, 20, 70] want [180, 30, 200, 70]
+FAIL css-grid/alignment/grid-item-auto-margins-alignment-vertical-rl#3: [3] got [380, 130, 400, 170] want [200, 130, 220, 170] [4] got [380, 130, 400, 170] want [200, 130, 220, 170] [5] got [0, 30, 20, 70] want [180, 30, 200, 70] [6] got [0, 30, 20, 70] want [180, 30, 200, 70]
+FAIL css-grid/alignment/grid-item-auto-margins-alignment-vertical-rl#5: [2] got [380, 30, 400, 70] want [200, 30, 220, 70] [3] got [0, 130, 20, 170] want [180, 130, 200, 170]
+FAIL css-grid/alignment/grid-item-auto-margins-alignment-vertical-rl#7: [3] got [380, 30, 400, 70] want [200, 30, 220, 70] [4] got [380, 30, 400, 70] want [200, 30, 220, 70] [5] got [0, 130, 20, 170] want [180, 130, 200, 170] [6] got [0, 130, 20, 170] want [180, 130, 200, 170]
+FAIL css-grid/alignment/grid-item-auto-margins-alignment-vertical-rl#8: [0] got [0, 0, 784, 200] want [0, 0, 400, 200] [1] got [674, 130, 694, 170] want [290, 130, 310, 170] [2] got [674, 130, 694, 170] want [290, 130, 310, 170] [3] got [674, 30, 694, 70] want [290, 30, 310, 70] [4] got [674, 30, 694, 70] want [290, 30, 310, 70] [5] got [474, 130, 494, 170] want [90, 130, 110, 170] [6] got [474, 130, 494, 170] want [90, 130, 110, 170] [7] got [474, 30, 494, 70] want [90, 30, 110, 70] [8] got [474, 30, 494, 70] want [90, 30, 110, 70]
+FAIL css-grid/alignment/grid-item-stretch-margin-border-padding-vertical-rl-001#1: [1] got [208, 4, 384, 88] want [216, 4, 392, 88] [4] got [8, 104, 184, 188] want [16, 104, 192, 188]
+FAIL css-grid/alignment/grid-item-stretch-margin-border-padding-vertical-rl-001#10: [1] got [208, 104, 384, 188] want [216, 104, 392, 188] [4] got [8, 4, 184, 88] want [16, 4, 192, 88]
+FAIL css-grid/alignment/grid-item-stretch-margin-border-padding-vertical-rl-001#11: [1] got [208, 104, 384, 188] want [216, 104, 392, 188] [4] got [8, 4, 184, 88] want [16, 4, 192, 88]
+FAIL css-grid/alignment/grid-item-stretch-margin-border-padding-vertical-rl-001#12: [1] got [208, 104, 384, 188] want [216, 104, 392, 188] [4] got [8, 4, 184, 88] want [16, 4, 192, 88]
+FAIL css-grid/alignment/grid-item-stretch-margin-border-padding-vertical-rl-001#4: [1] got [208, 4, 384, 88] want [216, 4, 392, 88] [4] got [8, 104, 184, 188] want [16, 104, 192, 188]
+FAIL css-grid/alignment/grid-item-stretch-margin-border-padding-vertical-rl-001#5: [1] got [208, 4, 384, 88] want [216, 4, 392, 88] [4] got [8, 104, 184, 188] want [16, 104, 192, 188]
+FAIL css-grid/alignment/grid-item-stretch-margin-border-padding-vertical-rl-001#6: [1] got [208, 4, 384, 88] want [216, 4, 392, 88] [4] got [8, 104, 184, 188] want [16, 104, 192, 188]
+FAIL css-grid/alignment/grid-item-stretch-margin-border-padding-vertical-rl-001#7: [1] got [208, 104, 384, 188] want [216, 104, 392, 188] [4] got [8, 4, 184, 88] want [16, 4, 192, 88]
+DISPUTED css-grid/alignment/grid-justify-baseline-002: disputed without an approved override
+SKIP css-grid/alignment/grid-justify-baseline-003: element br
+SKIP css-grid/alignment/grid-justify-baseline-004: element br
+DISPUTED css-grid/alignment/grid-justify-baseline-005: disputed without an approved override
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-001#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-001#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-001#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-001#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-002#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-002#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-002#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-002#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-003#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-003#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-003#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-003#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-004#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-004#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-004#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-004#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-005#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-005#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-005#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-005#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-006#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-006#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-006#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-006#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-007#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-007#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-007#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-007#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-008#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-008#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-008#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-008#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-009#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-009#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-009#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-009#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-010#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-010#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-010#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-010#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-011#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-011#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-011#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-011#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-012#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-012#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-012#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-012#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-013#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-013#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-013#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-013#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-014#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-014#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-014#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-014#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-015#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-015#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-015#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-015#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-016#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-016#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-016#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-016#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-017#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-017#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-017#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-positioned-items-017#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-row-axis-alignment-sticky-positioned-items-001#1: position sticky
+DISPUTED css-grid/alignment/grid-row-axis-alignment-sticky-positioned-items-001#2: disputed without an approved override
+DISPUTED css-grid/alignment/grid-row-axis-alignment-sticky-positioned-items-002#2: disputed without an approved override
+FAIL css-grid/alignment/grid-row-axis-self-baseline-synthesized-001#1: [1] got [0, 0, 150, 100] want [0, 0, 200, 100] [2] got [0, 100, 75, 300] want [75, 100, 200, 300]
+FAIL css-grid/alignment/grid-row-axis-self-baseline-synthesized-001#2: [1] got [0, 0, 150, 100] want [35, 0, 235, 100] [2] got [0, 100, 75, 300] want [0, 100, 125, 300]
+FAIL css-grid/alignment/grid-row-axis-self-baseline-synthesized-002#1: [1] got [0, 0, 125, 100] want [30, 0, 155, 100] [2] got [0, 100, 70, 300] want [0, 100, 120, 300]
+FAIL css-grid/alignment/grid-row-axis-self-baseline-synthesized-002#2: [2] got [0, 100, 70, 300] want [80, 100, 200, 300]
+FAIL css-grid/alignment/grid-row-axis-self-baseline-synthesized-002#3: [0] got [0, 0, 784, 300] want [0, 0, 300, 300] [2] got [100, 0, 300, 50] want [100, 85, 300, 185]
+FAIL css-grid/alignment/grid-row-axis-self-baseline-synthesized-002#4: [0] got [0, 0, 784, 300] want [0, 0, 300, 300] [1] got [684, 0, 784, 125] want [200, 0, 300, 125] [2] got [484, 0, 684, 50] want [0, 85, 200, 185] [3] got [484, 200, 784, 225] want [0, 200, 300, 225]
+FAIL css-grid/alignment/grid-row-axis-self-baseline-synthesized-003#1: [1] got [0, 0, 100, 100] want [30, 0, 130, 100] [2] got [0, 100, 70, 300] want [0, 100, 120, 300]
+FAIL css-grid/alignment/grid-row-axis-self-baseline-synthesized-003#2: [2] got [0, 100, 70, 300] want [80, 100, 200, 300]
+FAIL css-grid/alignment/grid-row-axis-self-baseline-synthesized-004#1: [0] got [0, 0, 150, 300] want [0, 0, 180, 300] [1] got [0, 0, 125, 100] want [30, 0, 155, 100] [2] got [0, 100, 70, 300] want [0, 100, 120, 300] [3] got [125, 0, 150, 300] want [155, 0, 180, 300]
+FAIL css-grid/alignment/grid-row-axis-self-baseline-synthesized-004#2: [2] got [0, 100, 70, 300] want [5, 100, 125, 300]
+FAIL css-grid/alignment/grid-row-axis-self-baseline-synthesized-004#3: [0] got [0, 0, 300, 150] want [0, 0, 300, 210] [2] got [100, 0, 300, 50] want [100, 85, 300, 185] [3] got [0, 125, 300, 150] want [0, 185, 300, 210]
+FAIL css-grid/alignment/grid-row-axis-self-baseline-synthesized-004#4: [0] got [0, 0, 300, 150] want [0, 0, 300, 210] [2] got [0, 0, 200, 50] want [0, 85, 200, 185] [3] got [0, 125, 300, 150] want [0, 185, 300, 210]
+SKIP css-grid/alignment/grid-row-axis-self-baseline-synthesized-005#1: viewport property writing-mode
+SKIP css-grid/alignment/grid-row-axis-self-baseline-synthesized-005#2: viewport property writing-mode
+FAIL css-grid/alignment/grid-self-alignment#10: [1] got [13, 13, 23, 23] want [3, 13, 13, 23]
+FAIL css-grid/alignment/grid-self-alignment#11: [1] got [13, 3, 23, 13] want [13, 13, 23, 23]
+FAIL css-grid/alignment/grid-self-alignment#12: [1] got [3, 13, 13, 23] want [3, 3, 13, 13]
+FAIL css-grid/alignment/grid-self-alignment#19: [1] got [13, 3, 23, 13] want [3, 13, 13, 23]
+FAIL css-grid/alignment/grid-self-alignment#20: [1] got [3, 13, 13, 23] want [13, 3, 23, 13]
+FAIL css-grid/alignment/grid-self-alignment#21: [1] got [3, 3, 13, 13] want [13, 3, 23, 13]
+FAIL css-grid/alignment/grid-self-alignment#22: [1] got [13, 13, 23, 23] want [3, 13, 13, 23]
+FAIL css-grid/alignment/grid-self-alignment#23: [1] got [13, 3, 23, 13] want [13, 13, 23, 23]
+FAIL css-grid/alignment/grid-self-alignment#24: [1] got [3, 13, 13, 23] want [3, 3, 13, 13]
+FAIL css-grid/alignment/grid-self-alignment#27: [1] got [3, 13, 13, 23] want [13, 3, 23, 13]
+FAIL css-grid/alignment/grid-self-alignment#28: [1] got [13, 3, 23, 13] want [3, 13, 13, 23]
+FAIL css-grid/alignment/grid-self-alignment#33: [1] got [3, 3, 13, 13] want [13, 3, 23, 13]
+FAIL css-grid/alignment/grid-self-alignment#34: [1] got [13, 13, 23, 23] want [3, 13, 13, 23]
+FAIL css-grid/alignment/grid-self-alignment#35: [1] got [3, 13, 13, 23] want [13, 13, 23, 23]
+FAIL css-grid/alignment/grid-self-alignment#36: [1] got [13, 3, 23, 13] want [3, 3, 13, 13]
+FAIL css-grid/alignment/grid-self-alignment#39: [1] got [3, 13, 13, 23] want [13, 3, 23, 13]
+FAIL css-grid/alignment/grid-self-alignment#40: [1] got [13, 3, 23, 13] want [3, 13, 13, 23]
+FAIL css-grid/alignment/grid-self-alignment#45: [1] got [3, 3, 13, 13] want [13, 3, 23, 13]
+FAIL css-grid/alignment/grid-self-alignment#46: [1] got [13, 13, 23, 23] want [3, 13, 13, 23]
+FAIL css-grid/alignment/grid-self-alignment#47: [1] got [3, 13, 13, 23] want [13, 13, 23, 23]
+FAIL css-grid/alignment/grid-self-alignment#48: [1] got [13, 3, 23, 13] want [3, 3, 13, 13]
+FAIL css-grid/alignment/grid-self-alignment#49: [1] got [13, 3, 23, 13] want [3, 3, 13, 13]
+FAIL css-grid/alignment/grid-self-alignment#50: [1] got [3, 13, 13, 23] want [13, 13, 23, 23]
+FAIL css-grid/alignment/grid-self-alignment#51: [1] got [13, 13, 23, 23] want [13, 3, 23, 13]
+FAIL css-grid/alignment/grid-self-alignment#52: [1] got [3, 3, 13, 13] want [3, 13, 13, 23]
+FAIL css-grid/alignment/grid-self-alignment#53: [1] got [13, 3, 23, 13] want [3, 3, 13, 13]
+FAIL css-grid/alignment/grid-self-alignment#54: [1] got [3, 13, 13, 23] want [13, 13, 23, 23]
+FAIL css-grid/alignment/grid-self-alignment#55: [1] got [13, 13, 23, 23] want [3, 13, 13, 23]
+FAIL css-grid/alignment/grid-self-alignment#56: [1] got [3, 3, 13, 13] want [13, 3, 23, 13]
+FAIL css-grid/alignment/grid-self-alignment#61: [1] got [13, 3, 23, 13] want [3, 3, 13, 13]
+FAIL css-grid/alignment/grid-self-alignment#62: [1] got [3, 13, 13, 23] want [13, 13, 23, 23]
+FAIL css-grid/alignment/grid-self-alignment#63: [1] got [13, 13, 23, 23] want [13, 3, 23, 13]
+FAIL css-grid/alignment/grid-self-alignment#64: [1] got [3, 3, 13, 13] want [3, 13, 13, 23]
+FAIL css-grid/alignment/grid-self-alignment#65: [1] got [13, 3, 23, 13] want [3, 3, 13, 13]
+FAIL css-grid/alignment/grid-self-alignment#66: [1] got [3, 13, 13, 23] want [13, 13, 23, 23]
+FAIL css-grid/alignment/grid-self-alignment#67: [1] got [13, 13, 23, 23] want [3, 13, 13, 23]
+FAIL css-grid/alignment/grid-self-alignment#68: [1] got [3, 3, 13, 13] want [13, 3, 23, 13]
+FAIL css-grid/alignment/grid-self-alignment#7: [1] got [13, 3, 23, 13] want [3, 13, 13, 23]
+FAIL css-grid/alignment/grid-self-alignment#8: [1] got [3, 13, 13, 23] want [13, 3, 23, 13]
+FAIL css-grid/alignment/grid-self-alignment#9: [1] got [3, 3, 13, 13] want [13, 3, 23, 13]
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-001#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-001#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-001#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-001#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-002#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-002#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-002#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-002#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-003#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-003#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-003#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-003#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-004#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-004#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-004#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-004#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-005#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-005#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-005#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-005#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-006#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-006#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-006#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-006#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-007#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-007#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-007#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-007#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-008#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-008#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-008#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-008#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-009#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-009#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-009#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-009#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-010#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-010#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-010#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-010#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-011#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-011#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-011#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-011#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-012#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-012#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-012#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-non-static-positioned-items-012#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-001#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-001#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-001#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-001#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-002#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-002#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-002#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-002#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-003#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-003#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-003#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-003#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-004: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-005#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-005#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-005#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-005#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-006#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-006#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-006#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-006#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-007#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-007#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-007#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-007#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-008#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-008#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-008#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-008#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-009#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-009#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-009#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-009#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-010#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-010#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-010#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-010#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-011#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-011#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-011#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-011#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-012#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-012#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-012#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-012#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-013#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-013#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-013#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-013#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-014#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-014#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-014#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-014#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-015#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-015#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-015#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-015#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-016#1: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-016#2: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-016#3: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-016#4: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-001: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-002: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-003: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-004: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-005: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-006: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-007: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-008: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-lr-001: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-lr-002: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-lr-003: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-lr-004: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-lr-005: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-lr-006: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-lr-007: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-lr-008: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-rl-001: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-rl-002: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-rl-003: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-rl-004: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-rl-005: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-rl-006: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-rl-007: text beside elements in a flex/block container
+SKIP css-grid/alignment/grid-self-alignment-stretch-vertical-rl-008: text beside elements in a flex/block container
+FAIL css-grid/alignment/grid-self-alignment-stretch-vertical-rl-010: [2] got [120, 120, 230, 200] want [140, 120, 250, 200] [4] got [0, 120, 110, 230] want [10, 120, 120, 230]
+FAIL css-grid/alignment/grid-self-alignment-stretch-vertical-rl-014: [2] got [140, 120, 250, 140] want [120, 120, 230, 140] [4] got [10, 120, 120, 230] want [0, 120, 110, 230]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001#1: [2] got [103, 53, 203, 153] want [103, 3, 203, 103]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001#10: [1] got [3, 3, 18, 103] want [3, 3, 78, 103]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001#2: [2] got [103, 15, 203, 165] want [103, 3, 203, 153]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001#3: [2] got [103, 15, 203, 165] want [103, 3, 203, 153]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001#4: [2] got [103, 15, 203, 165] want [103, 3, 203, 153]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001#5: [2] got [103, 53, 203, 153] want [103, 3, 203, 103]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001#6: [2] got [103, 53, 203, 153] want [103, 3, 203, 103]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001#8: [1] got [3, 3, 18, 103] want [3, 3, 78, 103]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001#9: [1] got [3, 3, 18, 103] want [3, 3, 78, 103]
+DISPUTED css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#1: disputed without an approved override
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#10: [0] got [0, 0, 421, 206] want [0, 0, 456, 206] [2] got [3, 103, 393, 203] want [38, 103, 428, 203] [3] got [393, 3, 418, 203] want [428, 3, 453, 203]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#11: [0] got [0, 0, 421, 206] want [0, 0, 456, 206] [2] got [3, 103, 393, 203] want [38, 103, 428, 203] [3] got [393, 3, 418, 203] want [428, 3, 453, 203]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#12: [0] got [0, 0, 106, 156] want [0, 0, 138, 156] [2] got [3, 53, 18, 153] want [35, 53, 110, 153] [3] got [78, 3, 103, 153] want [110, 3, 135, 153]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#13: [2] got [31, 103, 206, 203] want [38, 103, 213, 203]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#14: [0] got [0, 0, 119, 206] want [0, 0, 126, 206] [2] got [31, 103, 119, 203] want [38, 103, 133, 203] [3] got [91, 3, 116, 203] want [98, 3, 123, 203]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#15: [0] got [0, 0, 449, 206] want [0, 0, 456, 206] [2] got [31, 103, 421, 203] want [38, 103, 428, 203] [3] got [421, 3, 446, 203] want [428, 3, 453, 203]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#16: [0] got [0, 0, 449, 206] want [0, 0, 456, 206] [2] got [31, 103, 421, 203] want [38, 103, 428, 203] [3] got [421, 3, 446, 203] want [428, 3, 453, 203]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#17: [0] got [0, 0, 449, 206] want [0, 0, 456, 206] [2] got [31, 103, 421, 203] want [38, 103, 428, 203] [3] got [421, 3, 446, 203] want [428, 3, 453, 203]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#18: [0] got [0, 0, 134, 156] want [0, 0, 113, 156] [2] got [31, 53, 106, 153] want [10, 53, 85, 153] [3] got [106, 3, 131, 153] want [85, 3, 110, 153]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#2: [0] got [0, 0, 206, 119] want [0, 0, 206, 456] [1] got [3, 3, 103, 78] want [3, 353, 103, 428] [2] got [103, 31, 203, 119] want [103, 3, 203, 393] [3] got [3, 91, 203, 116] want [3, 428, 203, 453]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#20: [0] got [0, 0, 119, 206] want [0, 0, 456, 206] [1] got [41, 3, 116, 103] want [28, 3, 103, 103] [2] got [0, 103, 88, 203] want [63, 103, 453, 203]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#21: [0] got [0, 0, 449, 206] want [0, 0, 456, 206] [1] got [371, 3, 446, 103] want [28, 3, 103, 103] [2] got [28, 103, 418, 203] want [63, 103, 453, 203]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#22: [0] got [0, 0, 449, 156] want [0, 0, 456, 156] [1] got [371, 3, 446, 53] want [28, 3, 103, 53] [2] got [28, 53, 418, 153] want [63, 53, 453, 153]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#23: [0] got [0, 0, 449, 156] want [0, 0, 456, 156] [1] got [371, 3, 446, 53] want [28, 3, 103, 53] [2] got [28, 53, 418, 153] want [63, 53, 453, 153]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#24: [0] got [0, 0, 449, 156] want [0, 0, 456, 156] [1] got [371, 3, 446, 53] want [28, 3, 103, 53] [2] got [28, 53, 418, 153] want [63, 53, 453, 153]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#3: [0] got [0, 0, 206, 449] want [0, 0, 206, 456] [1] got [3, 3, 103, 78] want [3, 353, 103, 428] [2] got [103, 31, 203, 421] want [103, 3, 203, 393] [3] got [3, 421, 203, 446] want [3, 428, 203, 453]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#4: [0] got [0, 0, 206, 449] want [0, 0, 206, 456] [1] got [3, 3, 103, 78] want [3, 353, 103, 428] [2] got [103, 31, 203, 421] want [103, 3, 203, 393] [3] got [3, 421, 203, 446] want [3, 428, 203, 453]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#5: [0] got [0, 0, 206, 449] want [0, 0, 206, 456] [1] got [3, 3, 103, 78] want [3, 353, 103, 428] [2] got [103, 31, 203, 421] want [103, 3, 203, 393] [3] got [3, 421, 203, 446] want [3, 428, 203, 453]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#6: [0] got [0, 0, 206, 524] want [0, 0, 206, 531] [1] got [3, 3, 103, 78] want [3, 353, 103, 428] [2] got [103, 31, 203, 421] want [103, 3, 203, 393] [3] got [3, 421, 203, 446] want [3, 428, 203, 453]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#7: [2] got [3, 103, 178, 203] want [38, 103, 213, 203]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#8: [0] got [0, 0, 106, 206] want [0, 0, 126, 206] [2] got [3, 103, 78, 203] want [38, 103, 133, 203] [3] got [78, 3, 103, 203] want [98, 3, 123, 203]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#9: [0] got [0, 0, 421, 206] want [0, 0, 456, 206] [2] got [3, 103, 393, 203] want [38, 103, 428, 203] [3] got [393, 3, 418, 203] want [428, 3, 453, 203]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003#1: [1] got [0, 40, 30, 70] want [0, 34, 30, 64]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003#2: [0] got [0, 0, 180, 80] want [0, 0, 180, 86] [1] got [0, 40, 30, 80] want [0, 56, 30, 99] [2] got [30, 48, 80, 68] want [30, 64, 80, 84]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003#3: [2] got [30, 48, 80, 68] want [30, 44, 80, 64]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003#4: [1] got [0, 0, 30, 30] want [16, 0, 46, 30] [2] got [0, 30, 20, 80] want [12, 30, 32, 80]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003#5: [1] got [0, 0, 40, 50] want [16, 0, 56, 50] [2] got [0, 50, 20, 100] want [12, 50, 32, 100]
+FAIL css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003#6: [1] got [0, 0, 40, 50] want [16, 0, 56, 50] [2] got [0, 50, 20, 100] want [16, 50, 36, 100]
+SKIP css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional#10: text beside elements in a flex/block container
+SKIP css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional#11: text beside elements in a flex/block container
+SKIP css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional#12: text beside elements in a flex/block container
+FAIL css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional#2: [0] got [0, 0, 401, 430] want [0, 0, 405, 470] [1] got [12, 42, 52, 85] want [20, 30, 60, 73] [2] got [117, 10, 167, 87] want [121, 17, 171, 94] [3] got [215, 26, 297, 89] want [219, 10, 301, 73] [4] got [315, 10, 395, 93] want [319, 17, 399, 100] [5] got [12, 107, 62, 184] want [18, 114, 68, 191] [6] got [117, 123, 177, 186] want [121, 151, 181, 214] [7] got [215, 139, 255, 182] want [245, 148, 285, 191] [8] got [315, 107, 395, 190] want [319, 135, 399, 218] [9] got [12, 204, 92, 287] want [12, 235, 92, 318] [10] got [117, 236, 157, 279] want [121, 294, 161, 337] [11] got [215, 220, 275, 306] want [241, 232, 301, 318] [12] got [315, 204, 365, 281] want [319, 262, 369, 339] [13] got [12, 336, 99, 399] want [16, 353, 103, 416] [14] got [117, 320, 197, 426] want [121, 360, 201, 466] [15] got [215, 344, 265, 397] want [243, 363, 293, 416] [16] got [315, 352, 355, 395] want [319, 392, 359, 435]
+FAIL css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional#3: [0] got [0, 0, 379, 442] want [0, 0, 427, 506] [1] got [12, 42, 74, 85] want [12, 30, 74, 73] [2] got [110, 34, 160, 87] want [144, 41, 194, 94] [3] got [188, 26, 275, 89] want [212, 10, 299, 73] [4] got [293, 10, 373, 93] want [341, 17, 421, 100] [5] got [12, 131, 62, 184] want [50, 188, 100, 241] [6] got [110, 123, 170, 186] want [124, 157, 184, 220] [7] got [188, 139, 228, 182] want [232, 196, 272, 239] [8] got [293, 107, 373, 213] want [317, 114, 397, 220] [9] got [12, 235, 92, 341] want [26, 255, 106, 361] [10] got [188, 227, 248, 314] want [212, 274, 272, 361] [11] got [110, 259, 160, 312] want [144, 329, 194, 382] [12] got [293, 251, 353, 314] want [341, 321, 401, 384] [13] got [12, 355, 92, 438] want [26, 398, 106, 481] [14] got [110, 379, 160, 432] want [144, 449, 194, 502] [15] got [188, 387, 228, 430] want [216, 438, 256, 481]
+FAIL css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional#4: [0] got [0, 0, 470, 416] want [0, 0, 406, 448] [1] got [44, 10, 84, 53] want [12, 42, 52, 85] [2] got [36, 107, 86, 160] want [12, 172, 62, 225] [3] got [28, 228, 115, 291] want [12, 284, 99, 347] [4] got [12, 329, 92, 412] want [12, 361, 92, 444] [5] got [157, 10, 207, 86] want [117, 34, 167, 110] [6] got [149, 107, 209, 170] want [117, 164, 177, 227] [7] got [165, 228, 205, 271] want [117, 300, 157, 343] [8] got [133, 329, 213, 412] want [117, 361, 197, 444] [9] got [239, 10, 319, 93] want [215, 10, 295, 93] [10] got [271, 107, 311, 173] want [215, 180, 255, 246] [11] got [231, 228, 291, 315] want [215, 260, 275, 347] [12] got [263, 329, 313, 382] want [215, 385, 265, 438] [13] got [377, 10, 464, 73] want [313, 26, 400, 89] [14] got [337, 107, 417, 214] want [313, 124, 393, 231] [15] got [385, 228, 435, 281] want [313, 292, 363, 345] [16] got [393, 329, 433, 372] want [313, 393, 353, 436]
+FAIL css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional#7: [0] got [0, 0, 450, 439] want [0, 0, 414, 454] [1] got [390, 10, 430, 77] want [328, 18, 368, 85] [2] got [364, 107, 414, 160] want [328, 155, 378, 208] [3] got [362, 228, 422, 291] want [328, 267, 388, 330] [4] got [358, 329, 438, 435] want [328, 344, 408, 450] [5] got [258, 10, 308, 63] want [230, 34, 280, 87] [6] got [280, 107, 340, 194] want [230, 123, 290, 210] [7] got [260, 228, 300, 271] want [230, 283, 270, 326] [8] got [252, 329, 332, 412] want [230, 344, 310, 427] [9] got [124, 10, 226, 93] want [110, 10, 212, 93] [10] got [154, 107, 194, 173] want [110, 163, 150, 229] [11] got [174, 228, 234, 315] want [110, 243, 170, 330] [12] got [176, 329, 226, 406] want [110, 344, 160, 421] [13] got [6, 10, 66, 73] want [12, 26, 72, 89] [14] got [26, 107, 106, 214] want [12, 107, 92, 214] [15] got [8, 228, 58, 281] want [12, 275, 62, 328] [16] got [10, 329, 50, 372] want [12, 376, 52, 419]
+FAIL css-grid/grid-definition/flex-content-resolution-columns-002#10: [3] got [40, 0, 140, 0] want [40, 8, 140, 8]
+FAIL css-grid/grid-definition/flex-content-resolution-columns-002#11: [3] got [40, 0, 140, 0] want [40, 8, 140, 8]
+FAIL css-grid/grid-definition/flex-content-resolution-columns-002#7: [2] got [0, 0, 200, 0] want [0, 8, 200, 8]
+FAIL css-grid/grid-definition/flex-content-resolution-columns-002#8: [2] got [0, 0, 200, 0] want [0, 8, 200, 8]
+FAIL css-grid/grid-definition/flex-content-resolution-columns-002#9: [3] got [40, 0, 140, 0] want [40, 8, 140, 8]
+SKIP css-grid/grid-definition/flex-content-resolution-rows-001#1: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-auto-fill-columns-001#32: length 2em
+SKIP css-grid/grid-definition/grid-auto-fill-columns-001#33: length 2em
+SKIP css-grid/grid-definition/grid-auto-fill-columns-001#5: fractional percent 6.5%
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#1: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#10: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#11: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#12: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#13: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#14: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#15: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#16: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#17: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#18: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#19: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#2: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#20: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#21: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#22: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#23: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#24: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#25: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#26: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#27: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#28: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#29: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#3: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#30: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#31: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#32: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#33: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#34: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#35: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#4: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#5: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#6: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#7: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#8: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fill-rows-001#9: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-columns-001#32: length 2em
+SKIP css-grid/grid-definition/grid-auto-fit-columns-001#33: length 2em
+SKIP css-grid/grid-definition/grid-auto-fit-columns-001#5: fractional percent 6.5%
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#1: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#10: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#11: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#12: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#13: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#14: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#15: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#16: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#17: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#18: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#19: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#2: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#20: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#21: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#22: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#23: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#24: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#25: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#26: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#27: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#28: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#29: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#3: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#30: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#31: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#32: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#33: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#4: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#5: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#6: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#7: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#8: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-fit-rows-001#9: layout property beyond the subset
+FAIL css-grid/grid-definition/grid-auto-repeat-max-size-001.tentative#1: [0] got [0, 0, 300, 50] want [0, 0, 300, 200] [1] got [200, 0, 300, 50] want [200, 150, 300, 200]
+SKIP css-grid/grid-definition/grid-auto-repeat-max-size-001.tentative#14: length calc(10% + 20px)
+FAIL css-grid/grid-definition/grid-auto-repeat-max-size-001.tentative#15: [0] got [0, 0, 120, 70] want [0, 0, 220, 170] [1] got [10, 10, 110, 60] want [110, 110, 210, 160]
+FAIL css-grid/grid-definition/grid-auto-repeat-max-size-001.tentative#18: [0] got [0, 0, 120, 70] want [0, 0, 220, 170] [1] got [10, 10, 110, 60] want [110, 110, 210, 160]
+FAIL css-grid/grid-definition/grid-auto-repeat-max-size-001.tentative#3: [0] got [0, 0, 100, 50] want [0, 0, 300, 200] [1] got [0, 0, 100, 50] want [200, 150, 300, 200]
+FAIL css-grid/grid-definition/grid-auto-repeat-max-size-001.tentative#4: [0] got [0, 0, 100, 50] want [0, 0, 300, 200] [1] got [0, 0, 100, 50] want [200, 150, 300, 200]
+FAIL css-grid/grid-definition/grid-auto-repeat-max-size-001.tentative#5: [0] got [0, 0, 320, 70] want [0, 0, 320, 220] [1] got [210, 10, 310, 60] want [210, 160, 310, 210]
+FAIL css-grid/grid-definition/grid-auto-repeat-max-size-001.tentative#7: [0] got [0, 0, 120, 70] want [0, 0, 320, 220] [1] got [10, 10, 110, 60] want [210, 160, 310, 210]
+FAIL css-grid/grid-definition/grid-auto-repeat-max-size-001.tentative#8: [0] got [0, 0, 120, 70] want [0, 0, 320, 220] [1] got [10, 10, 110, 60] want [210, 160, 310, 210]
+FAIL css-grid/grid-definition/grid-auto-repeat-max-size-001.tentative#9: [0] got [0, 0, 300, 70] want [0, 0, 300, 170] [1] got [110, 10, 210, 60] want [110, 110, 210, 160]
+FAIL css-grid/grid-definition/grid-auto-repeat-max-size-002#1: [0] got [0, 0, 300, 50] want [0, 0, 300, 200] [1] got [200, 0, 300, 50] want [200, 150, 300, 200]
+FAIL css-grid/grid-definition/grid-auto-repeat-max-size-002#3: [0] got [0, 0, 100, 50] want [0, 0, 300, 200] [1] got [0, 0, 100, 50] want [200, 150, 300, 200]
+FAIL css-grid/grid-definition/grid-auto-repeat-max-size-002#4: [0] got [0, 0, 100, 50] want [0, 0, 300, 200] [1] got [0, 0, 100, 50] want [200, 150, 300, 200]
+SKIP css-grid/grid-definition/grid-auto-repeat-min-max-size-001#1: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-max-size-001#2: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-max-size-001#3: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-max-size-001#4: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-001#1: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-001#10: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-001#11: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-001#12: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-001#2: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-001#3: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-001#4: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-001#5: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-001#6: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-001#7: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-001#8: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-001#9: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-002#1: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-002#2: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-002#3: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-002#4: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-003: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-auto-repeat-min-size-004: layout property beyond the subset
+SKIP css-grid/grid-definition/grid-percentage-auto-rows-indefinite-height-003#3: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-auto-rows-indefinite-height-003#4: length calc(50% + 10px)
+FAIL css-grid/grid-definition/grid-percentage-max-size-flex-rows-001#1: [0] got [0, 0, 300, 400] want [0, 0, 300, 200] [1] got [200, 300, 300, 400] want [200, 150, 300, 250]
+FAIL css-grid/grid-definition/grid-percentage-max-size-flex-rows-001#3: [0] got [0, 0, 300, 400] want [0, 0, 300, 200] [1] got [200, 300, 300, 400] want [200, 150, 300, 250]
+FAIL css-grid/grid-definition/grid-percentage-max-size-flex-rows-001#4: [0] got [0, 0, 300, 400] want [0, 0, 300, 200] [1] got [200, 300, 300, 400] want [200, 150, 300, 250]
+SKIP css-grid/grid-definition/grid-percentage-max-size-flex-rows-002#1: length calc(40% + 60px)
+SKIP css-grid/grid-definition/grid-percentage-max-size-flex-rows-002#2: length calc(40% + 60px)
+SKIP css-grid/grid-definition/grid-percentage-max-size-flex-rows-002#3: length calc(40% + 60px)
+SKIP css-grid/grid-definition/grid-percentage-max-size-flex-rows-002#4: length calc(40% + 60px)
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#102: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#105: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#108: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#111: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#114: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#117: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#12: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#120: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#15: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#18: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#21: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#24: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#27: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#3: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#30: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#33: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#36: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#39: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#42: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#45: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#48: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#51: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#54: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#57: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#6: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#60: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#63: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#66: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#69: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#72: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#75: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#78: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#81: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#84: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#87: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#9: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#90: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#93: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#96: text beside elements in a flex/block container
+SKIP css-grid/grid-definition/grid-percentage-rows-indefinite-height-001#99: text beside elements in a flex/block container
+FAIL css-grid/grid-items/grid-item-children-percentage-resolution-001#13: [2] got [0, 0, 200, 0] want [0, 0, 200, 100]
+FAIL css-grid/grid-items/grid-item-children-percentage-resolution-001#14: [2] got [0, 0, 100, 0] want [0, 0, 100, 50]
+FAIL css-grid/grid-items/grid-item-min-contribution-fit-content-001: [0] got [0, 0, 50, 25] want [0, 0, 100, 25]
+FAIL css-grid/grid-items/grid-item-min-width-height-auto-001#6: [0] got [0, 0, 200, 5] want [0, 0, 5, 5]
+FAIL css-grid/grid-items/grid-item-min-width-height-auto-001#7: [0] got [0, 0, 200, 5] want [0, 0, 5, 5]
+FAIL css-grid/grid-items/grid-item-min-width-height-auto-001#8: [0] got [0, 0, 200, 5] want [0, 0, 5, 5]
+SKIP css-grid/grid-items/grid-item-min-width-margin-box-001#10: content-box percentage size with padding or border
+SKIP css-grid/grid-items/grid-item-min-width-margin-box-001#11: length min-content
+SKIP css-grid/grid-items/grid-item-min-width-margin-box-001#12: length min-content
+SKIP css-grid/grid-items/grid-item-min-width-margin-box-001#13: length max-content
+SKIP css-grid/grid-items/grid-item-min-width-margin-box-001#14: length max-content
+FAIL css-grid/grid-items/grid-item-percentage-resolution-writing-modes-quirks-001#2: [0] got [0, 0, 784, 400] want [0, 0, 200, 400] [1] got [734, 0, 784, 15] want [150, 0, 200, 15] [2] got [769, 100, 784, 400] want [185, 100, 200, 400] [3] got [584, 0, 734, 100] want [0, 0, 150, 100] [4] got [584, 100, 734, 400] want [0, 100, 150, 400]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#21: [1] got [25, 5, 100, 15] want [20, 5, 95, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#22: [1] got [25, 5, 100, 15] want [20, 5, 95, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#25: [1] got [40, 15, 100, 25] want [45, 15, 105, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#26: [1] got [40, 15, 100, 25] want [45, 15, 105, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#27: [1] got [45, 15, 105, 25] want [35, 15, 95, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#28: [1] got [45, 15, 105, 25] want [35, 15, 95, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#29: [1] got [40, 15, 100, 25] want [35, 15, 95, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#3: [1] got [40, 5, 100, 15] want [45, 5, 105, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#30: [1] got [40, 15, 100, 25] want [35, 15, 95, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#4: [1] got [40, 5, 100, 15] want [45, 5, 105, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#43: [1] got [25, 15, 100, 25] want [20, 15, 95, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#44: [1] got [25, 15, 100, 25] want [20, 15, 95, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#5: [1] got [45, 5, 105, 15] want [35, 5, 95, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#6: [1] got [45, 5, 105, 15] want [35, 5, 95, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#7: [1] got [40, 5, 100, 15] want [35, 5, 95, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-001#8: [1] got [40, 5, 100, 15] want [35, 5, 95, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#21: [1] got [15, 5, 90, 15] want [10, 5, 85, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#22: [1] got [15, 5, 90, 15] want [10, 5, 85, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#25: [1] got [5, 15, 65, 25] want [10, 15, 70, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#26: [1] got [5, 15, 65, 25] want [10, 15, 70, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#27: [1] got [15, 15, 75, 25] want [5, 15, 65, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#28: [1] got [15, 15, 75, 25] want [5, 15, 65, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#29: [1] got [15, 15, 75, 25] want [10, 15, 70, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#3: [1] got [5, 5, 65, 15] want [10, 5, 70, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#30: [1] got [15, 15, 75, 25] want [10, 15, 70, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#4: [1] got [5, 5, 65, 15] want [10, 5, 70, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#43: [1] got [15, 15, 90, 25] want [10, 15, 85, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#44: [1] got [15, 15, 90, 25] want [10, 15, 85, 25]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#5: [1] got [15, 5, 75, 15] want [5, 5, 65, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#6: [1] got [15, 5, 75, 15] want [5, 5, 65, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#7: [1] got [15, 5, 75, 15] want [10, 5, 70, 15]
+FAIL css-grid/grid-items/grid-items-minimum-width-vertical-rl-002#8: [1] got [15, 5, 75, 15] want [10, 5, 70, 15]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-001#1: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [50, 0, 417, 10] want [50, 0, 60, 10] [2] got [417, 0, 427, 100] want [60, 0, 70, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-001#2: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [0, 0, 367, 10] want [0, 0, 10, 10] [2] got [417, 0, 427, 100] want [60, 0, 70, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-001#3: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 50, 392, 60] want [0, 50, 10, 60] [2] got [392, 0, 402, 100] want [10, 0, 20, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-001#4: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 0, 392, 10] want [0, 0, 10, 10] [2] got [392, 0, 402, 100] want [10, 0, 20, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-001#5: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [50, 490, 417, 500] want [50, 490, 60, 500] [2] got [417, 400, 427, 500] want [60, 400, 70, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-001#6: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [0, 490, 367, 500] want [0, 490, 10, 500] [2] got [417, 400, 427, 500] want [60, 400, 70, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-001#7: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 490, 392, 500] want [0, 490, 10, 500] [2] got [392, 400, 402, 500] want [10, 400, 20, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-001#8: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 440, 392, 450] want [0, 440, 10, 450] [2] got [392, 400, 402, 500] want [10, 400, 20, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-002#1: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [50, 0, 417, 10] want [50, 0, 60, 10] [2] got [417, 0, 427, 100] want [60, 0, 70, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-002#2: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [0, 0, 367, 10] want [0, 0, 10, 10] [2] got [417, 0, 427, 100] want [60, 0, 70, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-002#3: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 50, 392, 60] want [0, 50, 10, 60] [2] got [392, 0, 402, 100] want [10, 0, 20, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-002#4: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 0, 392, 10] want [0, 0, 10, 10] [2] got [392, 0, 402, 100] want [10, 0, 20, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-002#5: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [50, 490, 417, 500] want [50, 490, 60, 500] [2] got [417, 400, 427, 500] want [60, 400, 70, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-002#6: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [0, 490, 367, 500] want [0, 490, 10, 500] [2] got [417, 400, 427, 500] want [60, 400, 70, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-002#7: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 490, 392, 500] want [0, 490, 10, 500] [2] got [392, 400, 402, 500] want [10, 400, 20, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-lr-002#8: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 440, 392, 450] want [0, 440, 10, 450] [2] got [392, 400, 402, 500] want [10, 400, 20, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-001#1: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [367, 0, 734, 10] want [60, 0, 70, 10] [2] got [357, 0, 367, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-001#2: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [417, 0, 784, 10] want [10, 0, 20, 10] [2] got [357, 0, 367, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-001#3: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 50, 784, 60] want [10, 50, 20, 60] [2] got [382, 0, 392, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-001#4: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 0, 784, 10] want [10, 0, 20, 10] [2] got [382, 0, 392, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-001#5: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [367, 490, 734, 500] want [60, 490, 70, 500] [2] got [357, 400, 367, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-001#6: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [417, 490, 784, 500] want [10, 490, 20, 500] [2] got [357, 400, 367, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-001#7: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 490, 784, 500] want [10, 490, 20, 500] [2] got [382, 400, 392, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-001#8: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 440, 784, 450] want [10, 440, 20, 450] [2] got [382, 400, 392, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-002#1: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [367, 0, 734, 10] want [60, 0, 70, 10] [2] got [357, 0, 367, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-002#2: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [417, 0, 784, 10] want [10, 0, 20, 10] [2] got [357, 0, 367, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-002#3: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 50, 784, 60] want [10, 50, 20, 60] [2] got [382, 0, 392, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-002#4: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 0, 784, 10] want [10, 0, 20, 10] [2] got [382, 0, 392, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-002#5: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [367, 490, 734, 500] want [60, 490, 70, 500] [2] got [357, 400, 367, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-002#6: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [417, 490, 784, 500] want [10, 490, 20, 500] [2] got [357, 400, 367, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-002#7: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 490, 784, 500] want [10, 490, 20, 500] [2] got [382, 400, 392, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-margins-vertical-rl-002#8: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 440, 784, 450] want [10, 440, 20, 450] [2] got [382, 400, 392, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-001#1: [1] got [0, 0, 50, 10] want [0, 0, 60, 10]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-001#2: [1] got [0, 0, 50, 10] want [0, 0, 60, 10]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-001#5: [1] got [450, 0, 500, 10] want [440, 0, 500, 10]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-001#6: [1] got [450, 0, 500, 10] want [440, 0, 500, 10]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-002#1: [1] got [0, 0, 50, 10] want [0, 0, 60, 10]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-002#2: [1] got [0, 0, 50, 10] want [0, 0, 60, 10]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-002#5: [1] got [450, 0, 500, 10] want [440, 0, 500, 10]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-002#6: [1] got [450, 0, 500, 10] want [440, 0, 500, 10]
+SKIP css-grid/grid-items/grid-items-percentage-paddings-margins-writing-modes-001#1: content-box with fluid or percentage padding
+SKIP css-grid/grid-items/grid-items-percentage-paddings-margins-writing-modes-001#2: content-box with fluid or percentage padding
+SKIP css-grid/grid-items/grid-items-percentage-paddings-margins-writing-modes-001#3: content-box with fluid or percentage padding
+SKIP css-grid/grid-items/grid-items-percentage-paddings-margins-writing-modes-001#4: content-box with fluid or percentage padding
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-001#1: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [0, 0, 417, 10] want [0, 0, 60, 10] [2] got [417, 0, 427, 100] want [60, 0, 70, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-001#2: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [0, 0, 417, 10] want [0, 0, 60, 10] [2] got [417, 0, 427, 100] want [60, 0, 70, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-001#3: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 0, 392, 50] want [0, 0, 10, 60] [2] got [392, 0, 402, 100] want [10, 0, 20, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-001#4: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 0, 392, 50] want [0, 0, 10, 60] [2] got [392, 0, 402, 100] want [10, 0, 20, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-001#5: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [0, 490, 417, 500] want [0, 490, 60, 500] [2] got [417, 400, 427, 500] want [60, 400, 70, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-001#6: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [0, 490, 417, 500] want [0, 490, 60, 500] [2] got [417, 400, 427, 500] want [60, 400, 70, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-001#7: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 450, 392, 500] want [0, 440, 10, 500] [2] got [392, 400, 402, 500] want [10, 400, 20, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-001#8: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 450, 392, 500] want [0, 440, 10, 500] [2] got [392, 400, 402, 500] want [10, 400, 20, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-002#1: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [0, 0, 417, 10] want [0, 0, 60, 10] [2] got [417, 0, 427, 100] want [60, 0, 70, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-002#2: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [0, 0, 417, 10] want [0, 0, 60, 10] [2] got [417, 0, 427, 100] want [60, 0, 70, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-002#3: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 0, 392, 50] want [0, 0, 10, 60] [2] got [392, 0, 402, 100] want [10, 0, 20, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-002#4: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 0, 392, 50] want [0, 0, 10, 60] [2] got [392, 0, 402, 100] want [10, 0, 20, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-002#5: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [0, 490, 417, 500] want [0, 490, 60, 500] [2] got [417, 400, 427, 500] want [60, 400, 70, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-002#6: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [0, 490, 417, 500] want [0, 490, 60, 500] [2] got [417, 400, 427, 500] want [60, 400, 70, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-002#7: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 450, 392, 500] want [0, 440, 10, 500] [2] got [392, 400, 402, 500] want [10, 400, 20, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-002#8: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [0, 450, 392, 500] want [0, 440, 10, 500] [2] got [392, 400, 402, 500] want [10, 400, 20, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-001#1: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [367, 0, 784, 10] want [10, 0, 70, 10] [2] got [357, 0, 367, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-001#2: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [367, 0, 784, 10] want [10, 0, 70, 10] [2] got [357, 0, 367, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-001#3: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 0, 784, 50] want [10, 0, 20, 60] [2] got [382, 0, 392, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-001#4: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 0, 784, 50] want [10, 0, 20, 60] [2] got [382, 0, 392, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-001#5: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [367, 490, 784, 500] want [10, 490, 70, 500] [2] got [357, 400, 367, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-001#6: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [367, 490, 784, 500] want [10, 490, 70, 500] [2] got [357, 400, 367, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-001#7: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 450, 784, 500] want [10, 440, 20, 500] [2] got [382, 400, 392, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-001#8: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 450, 784, 500] want [10, 440, 20, 500] [2] got [382, 400, 392, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-002#1: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [367, 0, 784, 10] want [10, 0, 70, 10] [2] got [357, 0, 367, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-002#2: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [367, 0, 784, 10] want [10, 0, 70, 10] [2] got [357, 0, 367, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-002#3: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 0, 784, 50] want [10, 0, 20, 60] [2] got [382, 0, 392, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-002#4: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 0, 784, 50] want [10, 0, 20, 60] [2] got [382, 0, 392, 100] want [0, 0, 10, 100]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-002#5: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [367, 490, 784, 500] want [10, 490, 70, 500] [2] got [357, 400, 367, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-002#6: [0] got [0, 0, 784, 500] want [0, 0, 70, 500] [1] got [367, 490, 784, 500] want [10, 490, 70, 500] [2] got [357, 400, 367, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-002#7: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 450, 784, 500] want [10, 440, 20, 500] [2] got [382, 400, 392, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-002#8: [0] got [0, 0, 784, 500] want [0, 0, 20, 500] [1] got [392, 450, 784, 500] want [10, 440, 20, 500] [2] got [382, 400, 392, 500] want [0, 400, 10, 500]
+FAIL css-grid/grid-items/grid-items-relative-offsets-002#1: [1] got [30, 30, 230, 120] want [10, 9, 210, 99] [2] got [140, 30, 290, 90] want [185, 78, 335, 138] [3] got [170, -60, 270, -30] want [320, 129, 420, 159]
+FAIL css-grid/grid-items/grid-items-relative-offsets-002#2: [1] got [430, 30, 630, 120] want [410, 9, 610, 99] [2] got [190, 30, 340, 90] want [235, 78, 385, 138] [3] got [-30, -60, 70, -30] want [120, 129, 220, 159]
+FAIL css-grid/grid-items/grid-items-relative-offsets-002#3: [1] got [30, 30, 120, 230] want [9, 10, 99, 210] [2] got [30, 140, 90, 290] want [78, 185, 138, 335] [3] got [-60, 170, -30, 270] want [129, 320, 159, 420]
+FAIL css-grid/grid-items/grid-items-relative-offsets-002#4: [1] got [30, 430, 120, 630] want [9, 410, 99, 610] [2] got [30, 190, 90, 340] want [78, 235, 138, 385] [3] got [-60, -30, -30, 70] want [129, 120, 159, 220]
+FAIL css-grid/grid-items/grid-items-relative-offsets-002#5: [1] got [240, 30, 330, 230] want [219, 10, 309, 210] [2] got [90, 140, 150, 290] want [138, 185, 198, 335] [3] got [-90, 170, -60, 270] want [99, 320, 129, 420]
+FAIL css-grid/grid-items/grid-items-relative-offsets-002#6: [1] got [240, 430, 330, 630] want [219, 410, 309, 610] [2] got [90, 190, 150, 340] want [138, 235, 198, 385] [3] got [-90, -30, -60, 70] want [99, 120, 129, 220]
+DISPUTED css-grid/grid-model/compute-intrinsic-widths-scrollbar-001#1: disputed without an approved override
+DISPUTED css-grid/grid-model/compute-intrinsic-widths-scrollbar-001#2: disputed without an approved override
+FAIL css-grid/grid-model/fixed-width-intrinsic-width-should-exclude-scrollbar-001: [1] got [0, 0, 65, 65] want [0, 0, 50, 50] [2] got [400, 0, 465, 65] want [400, 0, 450, 50] [3] got [0, 200, 65, 265] want [0, 200, 50, 250] [4] got [400, 200, 465, 265] want [400, 200, 450, 250]
+FAIL css-grid/grid-model/grid-box-sizing-001#13: [0] got [0, 0, 246, 44] want [0, 0, 246, 100] [1] got [23, 22, 223, 22] want [23, 22, 223, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#14: [0] got [0, 0, 246, 44] want [0, 0, 246, 100] [1] got [23, 22, 223, 22] want [23, 22, 223, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#15: [0] got [0, 0, 200, 44] want [0, 0, 200, 100] [1] got [23, 22, 177, 22] want [23, 22, 177, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#16: [0] got [0, 0, 200, 44] want [0, 0, 200, 100] [1] got [23, 22, 177, 22] want [23, 22, 177, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#17: [0] got [0, 0, 200, 44] want [0, 0, 200, 100] [1] got [23, 22, 177, 22] want [23, 22, 177, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#18: [0] got [0, 0, 200, 44] want [0, 0, 200, 100] [1] got [23, 22, 177, 22] want [23, 22, 177, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#19: [0] got [0, 0, 200, 44] want [0, 0, 200, 100] [1] got [23, 22, 177, 22] want [23, 22, 177, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#20: [0] got [0, 0, 200, 44] want [0, 0, 200, 100] [1] got [23, 22, 177, 22] want [23, 22, 177, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#21: [0] got [0, 0, 246, 44] want [0, 0, 246, 100] [1] got [23, 22, 223, 22] want [23, 22, 223, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#22: [0] got [0, 0, 246, 44] want [0, 0, 246, 100] [1] got [23, 22, 223, 22] want [23, 22, 223, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#23: [0] got [0, 0, 200, 44] want [0, 0, 200, 100] [1] got [23, 22, 177, 22] want [23, 22, 177, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#24: [0] got [0, 0, 200, 44] want [0, 0, 200, 100] [1] got [23, 22, 177, 22] want [23, 22, 177, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#5: [0] got [0, 0, 200, 44] want [0, 0, 200, 100] [1] got [23, 22, 177, 22] want [23, 22, 177, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#6: [0] got [0, 0, 200, 44] want [0, 0, 200, 100] [1] got [23, 22, 177, 22] want [23, 22, 177, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#7: [0] got [0, 0, 200, 44] want [0, 0, 200, 100] [1] got [23, 22, 177, 22] want [23, 22, 177, 78]
+FAIL css-grid/grid-model/grid-box-sizing-001#8: [0] got [0, 0, 200, 44] want [0, 0, 200, 100] [1] got [23, 22, 177, 22] want [23, 22, 177, 78]
+FAIL css-grid/grid-model/grid-container-ignores-first-letter-001#10: [1] got [0, 0, 784, 40] want [0, 0, 138, 40] [2] got [0, 0, 784, 20] want [0, 0, 138, 20] [3] got [0, 20, 784, 40] want [0, 20, 138, 40]
+SKIP css-grid/grid-model/grid-container-ignores-first-letter-001#11: text directly in a grid
+SKIP css-grid/grid-model/grid-container-ignores-first-letter-001#12: text directly in a grid
+FAIL css-grid/grid-model/grid-container-ignores-first-letter-001#2: [1] got [0, 0, 784, 40] want [0, 0, 138, 40] [2] got [0, 0, 784, 20] want [0, 0, 138, 20] [3] got [0, 20, 784, 40] want [0, 20, 138, 40]
+SKIP css-grid/grid-model/grid-container-ignores-first-letter-001#3: text directly in a grid
+SKIP css-grid/grid-model/grid-container-ignores-first-letter-001#4: text directly in a grid
+FAIL css-grid/grid-model/grid-container-ignores-first-letter-001#6: [1] got [0, 0, 784, 40] want [0, 0, 138, 40] [2] got [0, 0, 784, 20] want [0, 0, 138, 20] [3] got [0, 20, 784, 40] want [0, 20, 138, 40]
+SKIP css-grid/grid-model/grid-container-ignores-first-letter-001#7: text directly in a grid
+SKIP css-grid/grid-model/grid-container-ignores-first-letter-001#8: text directly in a grid
+SKIP css-grid/grid-model/grid-container-ignores-first-line-001#11: font-family "dejavu sans", "bitstream vera sans", arial, sans (not Ahem) with text
+FAIL css-grid/grid-model/grid-container-ignores-first-line-001#2: [0] got [0, 0, 160, 40] want [0, 0, 138, 40] [1] got [0, 0, 160, 20] want [0, 0, 138, 20] [2] got [0, 20, 160, 40] want [0, 20, 138, 40]
+SKIP css-grid/grid-model/grid-container-ignores-first-line-001#3: font-family "dejavu sans", "bitstream vera sans", arial, sans (not Ahem) with text
+SKIP css-grid/grid-model/grid-container-ignores-first-line-001#4: font-family "dejavu sans", "bitstream vera sans", arial, sans (not Ahem) with text
+SKIP css-grid/grid-model/grid-container-ignores-first-line-001#7: font-family "dejavu sans", "bitstream vera sans", arial, sans (not Ahem) with text
+FAIL css-grid/grid-model/grid-container-padding-border-size-001#1: [0] got [0, 0, 784, 100] want [0, 0, 160, 100]
+FAIL css-grid/grid-model/grid-container-padding-border-size-001#2: [0] got [0, 0, 784, 150] want [0, 0, 110, 150]
+FAIL css-grid/grid-model/grid-container-padding-border-size-001#3: [0] got [0, 0, 784, 90] want [0, 0, 160, 90]
+FAIL css-grid/grid-model/grid-container-padding-border-size-001#4: [0] got [0, 0, 784, 140] want [0, 0, 110, 140]
+FAIL css-grid/grid-model/grid-container-padding-border-size-001#5: [0] got [0, 0, 784, 140] want [0, 0, 220, 140]
+FAIL css-grid/grid-model/grid-container-padding-border-size-001#6: [0] got [0, 0, 784, 190] want [0, 0, 170, 190]
+FAIL css-grid/grid-model/grid-container-rows-or-columns-only-001#1: [0] got [0, 0, 784, 0] want [0, 0, 50, 0]
+FAIL css-grid/grid-model/grid-container-rows-or-columns-only-001#2: [0] got [0, 0, 784, 130] want [0, 0, 0, 130]
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#1: layout property beyond the subset
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#10: layout property beyond the subset
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#11: layout property beyond the subset
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#12: layout property beyond the subset
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#13: layout property beyond the subset
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#14: layout property beyond the subset
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#15: layout property beyond the subset
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#2: layout property beyond the subset
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#3: layout property beyond the subset
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#4: layout property beyond the subset
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#5: layout property beyond the subset
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#6: layout property beyond the subset
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#7: layout property beyond the subset
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#8: layout property beyond the subset
+SKIP css-grid/grid-model/grid-container-sizing-constraints-001#9: layout property beyond the subset
+SKIP css-grid/grid-model/grid-float-002: layout property beyond the subset
+SKIP css-grid/grid-model/grid-gutters-and-tracks-001#1: length normal
+SKIP css-grid/grid-model/grid-gutters-and-tracks-001#13: text beside elements in a flex/block container
+FAIL css-grid/grid-model/grid-gutters-and-tracks-001#17: [0] got [0, 0, 800, 226] want [0, 0, 226, 226] [1] got [722, 140, 742, 180] want [168, 140, 188, 180] [2] got [722, 24, 742, 64] want [168, 24, 188, 64] [3] got [606, 140, 626, 180] want [52, 140, 72, 180] [4] got [606, 24, 626, 64] want [52, 24, 72, 64]
+SKIP css-grid/grid-model/grid-gutters-and-tracks-001#2: length normal
+SKIP css-grid/grid-model/grid-gutters-and-tracks-001#3: text beside elements in a flex/block container
+SKIP css-grid/grid-model/grid-gutters-and-tracks-001#4: text beside elements in a flex/block container
+SKIP css-grid/grid-model/grid-gutters-and-tracks-001#5: text beside elements in a flex/block container
+SKIP css-grid/grid-model/grid-gutters-and-tracks-001#8: text beside elements in a flex/block container
+SKIP css-grid/grid-model/grid-gutters-and-tracks-001#9: text beside elements in a flex/block container
+FAIL css-grid/grid-model/grid-size-shrink-to-fit-001#2: [0] got [0, 0, 600, 400] want [0, 0, 400, 400]
+FAIL css-grid/grid-model/grid-size-shrink-to-fit-001#3: [0] got [0, 0, 600, 400] want [0, 0, 400, 400]
+SKIP css-grid/grid-model/grid-size-shrink-to-fit-001#4: layout property beyond the subset
+SKIP css-grid/implicit-grids/grid-auto-columns-rows-auto-flow-resolution-001#5: length 10em
+SKIP css-grid/implicit-grids/grid-auto-columns-rows-auto-flow-resolution-001#6: length 10em
+SKIP css-grid/implicit-grids/grid-auto-columns-rows-auto-flow-resolution-001#7: length 10em
+SKIP css-grid/implicit-grids/grid-auto-columns-rows-auto-flow-resolution-001#8: length 10em
+SKIP css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#1: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#10: length max-content
+SKIP css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#11: length max-content
+SKIP css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#2: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#3: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#4: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#5: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#6: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#7: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#8: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-columns-min-max-width-001#9: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#1: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#10: length max-content
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#11: length max-content
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#2: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#3: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#4: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#5: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#6: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#7: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#8: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-001#9: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-border-box-001#1: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-border-box-001#2: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-border-box-001#3: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-border-box-001#4: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-border-box-001#5: layout property beyond the subset
+SKIP css-grid/layout-algorithm/flex-sizing-rows-min-max-height-border-box-001#6: layout property beyond the subset
+SKIP css-grid/layout-algorithm/grid-container-percentage-001#1: layout property beyond the subset
+SKIP css-grid/layout-algorithm/grid-container-percentage-001#11: layout property beyond the subset
+FAIL css-grid/layout-algorithm/grid-container-percentage-001#12: [0] got [0, 0, 784, 10] want [0, 0, 140, 10] [1] got [0, 0, 392, 10] want [0, 0, 70, 10] [2] got [392, 0, 492, 10] want [70, 0, 170, 10]
+SKIP css-grid/layout-algorithm/grid-container-percentage-001#16: layout property beyond the subset
+FAIL css-grid/layout-algorithm/grid-container-percentage-001#17: [0] got [0, 0, 784, 10] want [0, 0, 100, 10] [1] got [0, 0, 392, 10] want [0, 0, 50, 10] [2] got [392, 0, 492, 10] want [50, 0, 150, 10]
+FAIL css-grid/layout-algorithm/grid-container-percentage-001#2: [0] got [0, 0, 784, 10] want [0, 0, 40, 10] [1] got [0, 0, 784, 10] want [0, 0, 40, 10]
+SKIP css-grid/layout-algorithm/grid-container-percentage-001#6: layout property beyond the subset
+FAIL css-grid/layout-algorithm/grid-container-percentage-001#7: [0] got [0, 0, 784, 10] want [0, 0, 40, 20] [1] got [0, 0, 392, 10] want [0, 0, 20, 20]
+FAIL css-grid/layout-algorithm/grid-content-distribution-must-account-for-track-sizing-002: [0] got [0, 0, 80, 200] want [0, 0, 40, 200] [1] got [0, 0, 80, 200] want [0, 0, 40, 200]
+SKIP css-grid/layout-algorithm/grid-find-fr-size-gutters-001#10: layout property beyond the subset
+SKIP css-grid/layout-algorithm/grid-find-fr-size-gutters-001#11: layout property beyond the subset
+SKIP css-grid/layout-algorithm/grid-find-fr-size-gutters-001#12: layout property beyond the subset
+SKIP css-grid/layout-algorithm/grid-find-fr-size-gutters-001#13: layout property beyond the subset
+SKIP css-grid/layout-algorithm/grid-find-fr-size-gutters-001#14: layout property beyond the subset
+SKIP css-grid/layout-algorithm/grid-find-fr-size-gutters-001#15: layout property beyond the subset
+SKIP css-grid/layout-algorithm/grid-find-fr-size-gutters-001#16: layout property beyond the subset
+SKIP css-grid/layout-algorithm/grid-find-fr-size-gutters-001#17: layout property beyond the subset
+SKIP css-grid/layout-algorithm/grid-find-fr-size-gutters-001#7: layout property beyond the subset
+SKIP css-grid/layout-algorithm/grid-find-fr-size-gutters-001#8: layout property beyond the subset
+SKIP css-grid/layout-algorithm/grid-find-fr-size-gutters-001#9: layout property beyond the subset
+FAIL css-grid/layout-algorithm/grid-intrinsic-size-with-orthogonal-items#1: [0] got [0, 0, 25, 150] want [0, 0, 75, 150] [1] got [0, 0, 25, 150] want [0, 0, 75, 150]
+FAIL css-grid/layout-algorithm/grid-intrinsic-size-with-orthogonal-items#2: [0] got [0, 0, 50, 150] want [0, 0, 75, 150] [1] got [0, 0, 50, 150] want [0, 0, 75, 150]
+FAIL css-grid/layout-algorithm/grid-intrinsic-size-with-orthogonal-items#3: [0] got [0, 0, 50, 150] want [0, 0, 75, 150] [1] got [0, 0, 50, 150] want [0, 0, 75, 150]
+FAIL css-grid/layout-algorithm/grid-intrinsic-size-with-orthogonal-items#4: [0] got [0, 0, 25, 150] want [0, 0, 75, 150] [1] got [0, 0, 25, 150] want [0, 0, 75, 150]
+FAIL css-grid/layout-algorithm/grid-intrinsic-size-with-orthogonal-items#6: [0] got [0, 0, 25, 150] want [0, 0, 75, 150] [1] got [0, 0, 25, 150] want [0, 0, 75, 150]
+FAIL css-grid/layout-algorithm/grid-intrinsic-size-with-orthogonal-items#7: [0] got [0, 0, 25, 150] want [0, 0, 75, 150] [1] got [0, 0, 25, 150] want [0, 0, 75, 150]
+FAIL css-grid/layout-algorithm/grid-intrinsic-width-minmax-tracks-001#23: [0] got [0, 0, 110, 10] want [0, 0, 80, 10] [1] got [0, 0, 110, 10] want [0, 0, 80, 10] [2] got [15, 0, 110, 10] want [0, 0, 80, 10]
+FAIL css-grid/layout-algorithm/grid-item-positioning-orthogonal-flows-001#1: [1] got [0, 0, 10, 80] want [0, 0, 20, 80] [2] got [10, 0, 20, 80] want [20, 0, 40, 80] [3] got [0, 80, 10, 160] want [0, 80, 20, 160] [4] got [10, 80, 20, 160] want [20, 80, 40, 160]
+FAIL css-grid/layout-algorithm/grid-item-positioning-orthogonal-flows-001#2: [1] got [0, 0, 10, 80] want [0, 0, 20, 80] [2] got [10, 0, 20, 80] want [20, 0, 40, 80] [3] got [0, 80, 10, 160] want [0, 80, 20, 160] [4] got [10, 80, 20, 160] want [20, 80, 40, 160]
+FAIL css-grid/layout-algorithm/grid-item-sizing-orthogonal-flows-001#1: [1] got [0, 0, 10, 80] want [0, 0, 20, 80]
+FAIL css-grid/layout-algorithm/grid-item-sizing-orthogonal-flows-001#2: [1] got [0, 0, 10, 80] want [0, 0, 20, 80]
+SKIP css-grid/layout-algorithm/grid-percentage-of-indefinite-auto-track-size-001#1: text beside elements in a flex/block container
+SKIP css-grid/layout-algorithm/grid-percentage-of-indefinite-auto-track-size-001#4: text beside elements in a flex/block container
+SKIP css-grid/layout-algorithm/grid-percentage-of-indefinite-auto-track-size-001#5: text beside elements in a flex/block container
+SKIP css-grid/layout-algorithm/grid-percentage-of-indefinite-auto-track-size-001#6: text beside elements in a flex/block container
+SKIP css-grid/layout-algorithm/grid-percentage-of-indefinite-track-size-001#1: text beside elements in a flex/block container
+SKIP css-grid/layout-algorithm/grid-percentage-of-indefinite-track-size-001#4: text beside elements in a flex/block container
+SKIP css-grid/layout-algorithm/grid-percentage-of-indefinite-track-size-001#5: text beside elements in a flex/block container
+SKIP css-grid/layout-algorithm/grid-percentage-of-indefinite-track-size-001#6: text beside elements in a flex/block container
+SKIP css-grid/layout-algorithm/grid-percentage-tracks-container-size-001#5: value: Unexpected '%' when converting from type string to type double
+SKIP css-grid/layout-algorithm/grid-percentage-tracks-container-size-001#6: value: Unexpected '%' when converting from type string to type double
+FAIL css-grid/layout-algorithm/grid-spanning-items-orthogonal-flows-001#1: [1] got [0, 0, 10, 90] want [0, 0, 20, 105] [2] got [20, 0, 300, 30] want [180, 0, 300, 60] [3] got [10, 90, 20, 200] want [20, 105, 220, 200]
+FAIL css-grid/layout-algorithm/grid-spanning-items-orthogonal-flows-001#2: [2] got [10, 0, 300, 30] want [35, 0, 300, 30] [3] got [10, 30, 20, 200] want [10, 30, 110, 200]
+FAIL css-grid/layout-algorithm/grid-spanning-items-orthogonal-flows-001#3: [1] got [0, 0, 10, 110] want [0, 0, 20, 130] [2] got [20, 0, 300, 30] want [220, 0, 300, 90] [3] got [10, 110, 20, 200] want [20, 130, 270, 200]
+FAIL css-grid/layout-algorithm/grid-spanning-items-orthogonal-flows-001#4: [2] got [20, 0, 300, 30] want [110, 0, 300, 40] [3] got [10, 30, 20, 200] want [10, 40, 120, 200]
+FAIL css-grid/layout-algorithm/grid-spanning-items-orthogonal-flows-001#5: [1] got [0, 0, 10, 115] want [0, 0, 20, 115] [2] got [10, 0, 300, 30] want [20, 0, 300, 30] [3] got [10, 30, 20, 200] want [20, 30, 120, 200]
+FAIL css-grid/layout-algorithm/grid-spanning-items-orthogonal-flows-001#6: [0] got [0, 0, 50, 100] want [0, 0, 150, 100] [1] got [0, 0, 50, 100] want [0, 0, 150, 100] [2] got [0, 0, 50, 100] want [0, 0, 150, 50]
+SKIP css-grid/placement/grid-placement-named-lines-and-areas-001#21: value: Unexpected 's' when converting from type string to type int
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#1: [0] got [0, 0, 784, 150] want [0, 0, 350, 150]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#10: [0] got [0, 0, 784, 750] want [0, 0, 150, 750]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#11: [0] got [0, 0, 784, 150] want [0, 0, 150, 150]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#12: [0] got [0, 0, 784, 750] want [0, 0, 150, 750]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#13: [0] got [0, 0, 784, 150] want [0, 0, 150, 150]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#14: [0] got [0, 0, 784, 150] want [0, 0, 550, 150]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#15: [0] got [0, 0, 784, 150] want [0, 0, 1950, 150]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#16: [0] got [0, 0, 784, 150] want [0, 0, 550, 150]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#2: [0] got [0, 0, 784, 350] want [0, 0, 150, 350]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#3: [0] got [0, 0, 784, 150] want [0, 0, 350, 150]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#4: [0] got [0, 0, 784, 350] want [0, 0, 150, 350]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#5: [0] got [0, 0, 784, 150] want [0, 0, 550, 150]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#6: [0] got [0, 0, 784, 550] want [0, 0, 150, 550]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#7: [0] got [0, 0, 784, 150] want [0, 0, 550, 150]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#8: [0] got [0, 0, 784, 950] want [0, 0, 150, 950]
+FAIL css-grid/placement/grid-placement-negative-position-resolution-001#9: [0] got [0, 0, 784, 150] want [0, 0, 150, 150]
+FAIL css-grid/placement/grid-placement-unknown-named-grid-line-001#10: [0] got [0, 0, 784, 115] want [0, 0, 784, 120] [1] got [20, 10, 30, 15] want [20, 10, 200, 115] [2] got [20, 10, 30, 15] want [20, 10, 200, 115] [3] got [20, 10, 200, 115] want [20, 10, 210, 120] [4] got [20, 10, 200, 115] want [20, 10, 210, 120]
+FAIL css-grid/placement/grid-placement-unknown-named-grid-line-001#17: [1] got [200, 115, 210, 120] want [80, 45, 210, 120] [2] got [190, 110, 210, 120] want [20, 10, 210, 120] [3] got [0, 0, 10, 5] want [0, 0, 80, 45] [4] got [0, 0, 20, 10] want [0, 0, 190, 110]
+FAIL css-grid/placement/grid-placement-unknown-named-grid-line-001#9: [0] got [0, 0, 784, 115] want [0, 0, 784, 120] [1] got [180, 105, 190, 110] want [190, 110, 200, 115] [2] got [180, 105, 190, 110] want [190, 110, 200, 115] [3] got [180, 105, 200, 115] want [190, 110, 210, 120] [4] got [180, 105, 200, 115] want [190, 110, 210, 120] [5] got [170, 100, 180, 105] want [10, 5, 190, 110] [6] got [170, 100, 180, 105] want [10, 5, 190, 110] [7] got [0, 0, 180, 105] want [0, 0, 190, 110] [8] got [0, 0, 180, 105] want [0, 0, 190, 110]
+pass 2373 fail 461 skip 607 disputed 58 of 3499
