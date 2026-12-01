@@ -43,6 +43,9 @@ configuration "library" {
     // ImportC needs `vulkan.pc`'s `-I`; dub skips pkg-config for static
     // libraries, so follow `sparkles:vulkan` and distribute source here.
     targetType "sourceLibrary"
+    // The tests' own modules, `version (unittest)` throughout: the test root
+    // alone compiles them (build-graph BGV4).
+    excludedSourceFiles "src/sparkles/ui_vulkan/canvas_test.d" "src/sparkles/ui_vulkan/effect_chain_test.d" "src/sparkles/ui_vulkan/shading_test.d"
     preGenerateCommands "$DUB run -q --root=$PACKAGE_DIR/../../apps/shader-compile -- --package=$PACKAGE_DIR --out=$PACKAGE_DIR/generated/shaders --if-stale"
 }
 

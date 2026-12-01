@@ -488,12 +488,14 @@ version (unittest)
     import std.process : environment;
     import sparkles.syntax.md.model : extractMarkdown;
     import sparkles.syntax.ts.registry : GrammarRegistry;
-    import sparkles.test_runner.skip : skipTest;
 
     // Render `md` to a block-HTML string (grammar-bundle gated).
     private string renderBlock(string md) @system
     {
         import std.array : appender;
+        // Here, not at module scope: the library does not depend on the
+        // runner (build-graph BGV4).
+        import sparkles.test_runner.skip : skipTest;
         if (environment.get("SPARKLES_TS_GRAMMAR_PATH", "").length == 0)
             skipTest("SPARKLES_TS_GRAMMAR_PATH not set (enter `nix develop`)");
         auto registry = GrammarRegistry.fromEnvironment();
@@ -506,6 +508,7 @@ version (unittest)
     private string renderInline(string md) @system
     {
         import std.array : appender;
+        import sparkles.test_runner.skip : skipTest;
         if (environment.get("SPARKLES_TS_GRAMMAR_PATH", "").length == 0)
             skipTest("SPARKLES_TS_GRAMMAR_PATH not set (enter `nix develop`)");
         auto registry = GrammarRegistry.fromEnvironment();
@@ -563,6 +566,7 @@ unittest
 {
     import std.algorithm.searching : canFind;
     import sparkles.base.buffer : SharedBuffer;
+    import sparkles.test_runner.skip : skipTest;
     if (environment.get("SPARKLES_TS_GRAMMAR_PATH", "").length == 0)
         skipTest("SPARKLES_TS_GRAMMAR_PATH not set (enter `nix develop`)");
     auto registry = GrammarRegistry.fromEnvironment();

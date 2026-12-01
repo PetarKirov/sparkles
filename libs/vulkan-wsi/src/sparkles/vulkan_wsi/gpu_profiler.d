@@ -465,7 +465,10 @@ version (unittest)
         char[32] lastLabel;
     }
 
-    private FakeGpu* gpuOf(T)(T handle) @trusted nothrow @nogc => cast(FakeGpu*) cast(void*) handle;
+    // Overloads, not a template: a template under `version (unittest)` is what
+    // a dependent could instantiate differently (build-graph BGV4).
+    private FakeGpu* gpuOf(VkDevice handle) @trusted nothrow @nogc => cast(FakeGpu*) cast(void*) handle;
+    private FakeGpu* gpuOf(VkCommandBuffer handle) @trusted nothrow @nogc => cast(FakeGpu*) cast(void*) handle;
     private FakePool* poolOf(VkQueryPool handle) @trusted nothrow @nogc
         => cast(FakePool*) cast(void*) handle;
 

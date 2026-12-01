@@ -667,7 +667,7 @@ version (unittest)
 
     /// Builds a configured json highlight config from the test bundle, or
     /// skips the calling test outside the devshell.
-    package TsHighlightConfig jsonConfigForTest(string queryOverride = null) @system
+    private TsHighlightConfig jsonConfigForTest(string queryOverride = null) @system
     {
         import std.process : environment;
         import sparkles.test_runner.skip : skipTest;
@@ -696,7 +696,7 @@ version (unittest)
     }
 
     /// Collects the event stream for `source` under `config`.
-    package HighlightEvent[] eventsForTest(ref const TsHighlightConfig config,
+    private HighlightEvent[] eventsForTest(ref const TsHighlightConfig config,
         string source, HighlightOptions options = HighlightOptions()) @system
     {
         import std.array : appender;
@@ -708,7 +708,7 @@ version (unittest)
     }
 
     /// The labeled span texts of an event stream, as "label:text" strings.
-    package string[] labeledSpans(const(HighlightEvent)[] events, string source) @safe
+    private string[] labeledSpans(const(HighlightEvent)[] events, string source) @safe
     {
         import std.array : appender;
         import sparkles.syntax.event : byStyledSpan;
@@ -722,7 +722,7 @@ version (unittest)
     }
 
     /// Structural invariants every event stream must satisfy.
-    package void assertWellFormed(const(HighlightEvent)[] events, string source) @safe
+    private void assertWellFormed(const(HighlightEvent)[] events, string source) @safe
     {
         size_t depth = 0;
         size_t offset = 0;
@@ -898,7 +898,7 @@ version (unittest)
     import sparkles.syntax.ts.injection : TsConfigCache;
 
     /// Runs the layered path and returns the event stream (bundle-gated).
-    package HighlightEvent[] injectedEventsForTest(string rootLanguage, string source) @system
+    private HighlightEvent[] injectedEventsForTest(string rootLanguage, string source) @system
     {
         import std.array : appender;
         import std.process : environment;
