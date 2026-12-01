@@ -9,11 +9,12 @@ import commands.files : InputFiles, collectInputFiles, detectRepoRoot;
 import commands.output : uiWidth;
 import core.time : seconds;
 import docs_sidebar : checkDocsSidebar;
+import one_node : FileCheck;
 import dub_deps : inTreePackageNames;
 import sparkles.base.expected : andThen, ok;
 import sparkles.base.logger : error, info, warning;
 import sparkles.base.text.case_text : asciiLower, unicodeLower;
-import sparkles.core_cli.args : failRun, ranOk, RunExpected;
+import sparkles.core_cli.args : failRun, ranOk, RunError, RunExpected;
 import sparkles.test_runner.attributes : serial;
 import sparkles.docs.glossary :
     checkGlossary, frontMatterOwner, glossaryDataPath, glossaryReferences, GlossaryReference,
@@ -258,87 +259,123 @@ RunExpected!void runReferenceLinksNodes(in FileSelection files, bool fix, bool d
 
 private RunExpected!void referenceLinksOnNodes(W)(string[] mdFiles, bool fix, bool dryRun, ref W writer)
 {
-    import one_node : runFileNodesInto;
+    import one_node : runFileCheckInto, runFileNodesInto;
     import sparkles.build_primitives.task.model : TaskKind;
 
-    const title = fix
-        ? "Rewriting duplicate markdown reference links"
-        : "Checking duplicate markdown reference links";
-    title
-        .drawHeader(HeaderProps(style: HeaderStyle.banner, width: uiWidth()))
-        .writeln("\n");
-
-    string[] existingFiles;
-    int missingFiles = 0;
-    foreach (filePath; mdFiles)
-    {
-        if (!filePath.exists)
-        {
-            error(i"File not found: $(filePath)");
-            missingFiles++;
-            continue;
-        }
-        existingFiles ~= filePath;
-    }
-    const missing = () => missingFiles > 0 ? failRun(text(missingFiles, " file(s) not found")) : ranOk();
-
-    const name = fix ? "fix-reference-links" : "check-reference-links";
-    const kind = fix ? TaskKind.rewrite : TaskKind.scan;
-    auto groupsOf = new DuplicateGroup[][](existingFiles.length);
-    auto rewrites = new string[](existingFiles.length);
-    string[] changed, changedTexts;
-    const found = runFileNodesInto(name, kind, existingFiles, (size_t n) {
-        groupsOf[n] = sortedGroups(duplicateGroupsIn(existingFiles[n]));
-        if (fix && groupsOf[n].length)
-            rewrites[n] = rewrittenText(existingFiles[n], groupsOf[n]);
-        return ranOk();
-    }, () {
-        DuplicateGroup[] groups;
-        foreach (g; groupsOf)
-            groups ~= g;
-        groups = sortedGroups(groups);
-        if (groups.length == 0)
-        {
-            info(i"{green ✓} No duplicate markdown reference URLs found.");
-            return missing();
-        }
-        printDuplicateGroups(groups);
-        if (!fix)
-            return failRun(text(groups.length, " duplicate reference group(s)"));
-        foreach (n, rewritten; rewrites)
-            if (rewritten !is null)
-            {
-                changed ~= existingFiles[n];
-                changedTexts ~= rewritten;
-            }
-        if (dryRun)
-        {
-            writeln();
-            info(i"{green ✓} Would update $(changed.length) file(s) (--dry-run: nothing written).");
-            foreach (filePath; changed)
-                writeln("  ", filePath);
-        }
-        else if (!changed.length)
-        {
-            writeln();
-            info(i"{green ✓} Updated 0 file(s).");
-        }
-        // The writes, when there are any, report what is missing after them.
-        return !dryRun && changed.length ? ranOk() : missing();
-    }, writer);
-    if (found.hasError || !fix || dryRun || !changed.length)
+    auto links = new ReferenceLinks(mdFiles, fix, dryRun);
+    const found = runFileCheckInto(links.check, writer);
+    if (found.hasError || !fix || dryRun || !links.changed.length)
         return found;
     // Every read is done; each changed file is written whole, by rename.
-    return runFileNodesInto("write-reference-links", TaskKind.rewrite, changed, (size_t n) {
-        writeAtomically(changed[n], changedTexts[n]);
+    return runFileNodesInto("write-reference-links", TaskKind.rewrite, links.changed, (size_t n) {
+        writeAtomically(links.changed[n], links.changedTexts[n]);
         return ranOk();
     }, () {
         writeln();
-        info(i"{green ✓} Updated $(changed.length) file(s).");
-        foreach (filePath; changed)
+        info(i"{green ✓} Updated $(links.changed.length) file(s).");
+        foreach (filePath; links.changed)
             writeln("  ", filePath);
-        return missing();
+        return links.missing();
     }, writer);
+}
+
+/**
+`ci check reference-links`, and the reading half of `ci fix
+reference-links`, as a check of parts and a report (CIC2), apart from the
+graph that runs it: `runReferenceLinksNodes` runs it as a graph of its own,
+`ci pipeline` as nodes of its one graph (M12). Its banner and the files not
+found are said when it is made; its parts read the files and find their
+duplicate groups, and for the fix each changed file's rewrite, which the
+report collects in `changed` and `changedTexts`.
+*/
+final class ReferenceLinks
+{
+
+    FileCheck check;       ///
+    string[] changed;      /// the fix's files to rewrite, once the report ran
+    string[] changedTexts; /// ditto, their new texts
+    private int missingFiles;
+
+    ///
+    this(string[] mdFiles, bool fix, bool dryRun)
+    {
+        import sparkles.build_primitives.task.model : TaskKind;
+
+        const title = fix
+            ? "Rewriting duplicate markdown reference links"
+            : "Checking duplicate markdown reference links";
+        title
+            .drawHeader(HeaderProps(style: HeaderStyle.banner, width: uiWidth()))
+            .writeln("\n");
+
+        string[] existingFiles;
+        foreach (filePath; mdFiles)
+        {
+            if (!filePath.exists)
+            {
+                error(i"File not found: $(filePath)");
+                missingFiles++;
+                continue;
+            }
+            existingFiles ~= filePath;
+        }
+
+        const name = fix ? "fix-reference-links" : "check-reference-links";
+        const kind = fix ? TaskKind.rewrite : TaskKind.scan;
+        auto groupsOf = new DuplicateGroup[][](existingFiles.length);
+        auto rewrites = new string[](existingFiles.length);
+        check = new FileCheck(name, kind, existingFiles, (size_t n) {
+            groupsOf[n] = sortedGroups(duplicateGroupsIn(existingFiles[n]));
+            if (fix && groupsOf[n].length)
+                rewrites[n] = rewrittenText(existingFiles[n], groupsOf[n]);
+            return ranOk();
+        }, () {
+            DuplicateGroup[] groups;
+            foreach (g; groupsOf)
+                groups ~= g;
+            groups = sortedGroups(groups);
+            if (groups.length == 0)
+            {
+                info(i"{green ✓} No duplicate markdown reference URLs found.");
+                return missing();
+            }
+            printDuplicateGroups(groups);
+            if (!fix)
+                return failRun(text(groups.length, " duplicate reference group(s)"));
+            foreach (n, rewritten; rewrites)
+                if (rewritten !is null)
+                {
+                    changed ~= existingFiles[n];
+                    changedTexts ~= rewritten;
+                }
+            if (dryRun)
+            {
+                writeln();
+                info(i"{green ✓} Would update $(changed.length) file(s) (--dry-run: nothing written).");
+                foreach (filePath; changed)
+                    writeln("  ", filePath);
+            }
+            else if (!changed.length)
+            {
+                writeln();
+                info(i"{green ✓} Updated 0 file(s).");
+            }
+            // The writes, when there are any, report what is missing after them.
+            return !dryRun && changed.length ? ranOk() : missing();
+        });
+    }
+
+    /// A failure counting the files not found, or success.
+    RunExpected!void missing() const
+        => missingFiles > 0 ? failRun(text(missingFiles, " file(s) not found")) : ranOk();
+}
+
+/// `ci check reference-links` over `files` as a check of parts and a
+/// report ($(LREF ReferenceLinks)): what `ci pipeline` runs (M12).
+RunExpected!(ReferenceLinks) referenceLinksCheck(in FileSelection files)
+{
+    return collectInputFiles(files, InputFiles.markdown, "ci check reference-links")
+        .andThen!(mdFiles => ok!RunError(new ReferenceLinks(mdFiles, false, false)));
 }
 
 /// `ci check vcs-urls`.
@@ -358,18 +395,29 @@ RunExpected!void runCheckVcsUrlsNodes(in FileSelection files)
     return vcsUrlsOnNodes(files, writer);
 }
 
-// `runCheckVcsUrlsNodes`, its transcript to `writer`: the parts scan their
-// files at once, each file's findings kept apart, and the report writes
-// them in the files' order.
+// `runCheckVcsUrlsNodes`, its transcript to `writer`.
 private RunExpected!void vcsUrlsOnNodes(W)(in FileSelection files, ref W writer)
 {
-    import one_node : runFileNodesInto;
+    import one_node : runFileCheckInto;
+
+    return vcsUrlsCheck(files).andThen!(check => runFileCheckInto(check, writer));
+}
+
+/**
+`ci check vcs-urls` over `files` as a check of parts and a report (CIC2),
+apart from the graph that runs it: `runCheckVcsUrlsNodes` runs it as a
+graph of its own, `ci pipeline` as nodes of its one graph (M12). The parts
+scan their files at once, each file's findings kept apart, and the report
+writes them in the files' order.
+*/
+RunExpected!FileCheck vcsUrlsCheck(in FileSelection files)
+{
     import sparkles.build_primitives.task.model : TaskKind;
 
     return collectInputFiles(files, InputFiles.markdown, "ci check vcs-urls").andThen!((string[] mdFiles) {
         auto findings = new string[](mdFiles.length);
         auto counts = new int[](mdFiles.length);
-        return runFileNodesInto("check-vcs-urls", TaskKind.scan, mdFiles, (size_t n) {
+        return ok!RunError(new FileCheck("check-vcs-urls", TaskKind.scan, mdFiles, (size_t n) {
             counts[n] = vcsViolationsIn(mdFiles[n], findings[n]);
             return ranOk();
         }, () {
@@ -380,7 +428,7 @@ private RunExpected!void vcsUrlsOnNodes(W)(in FileSelection files, ref W writer)
                 totalErrors += counts[n];
             }
             return vcsReport(totalErrors);
-        }, writer);
+        }));
     });
 }
 
