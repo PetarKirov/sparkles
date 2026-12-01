@@ -1037,17 +1037,24 @@ struct SourceScans
         }
     }
 
-    // A variant.s files and roots, as one key.
+    // A variant's files and roots, as one key: their digest, so the memos
+    // hash a short key, not every path (BGP4).
     static string reachKey(const ref BuildSettings s) @safe pure
     {
-        string key;
+        import sparkles.base.hash.blake3 : Blake3;
+
+        Blake3 h;
         foreach (part; [s.sourceFiles, s.importPaths, s.stringImportPaths])
         {
             foreach (p; part)
-                key ~= p ~ "\0";
-            key ~= "\1";
+            {
+                h.put(p);
+                h.put("\0");
+            }
+            h.put("\1");
         }
-        return key;
+        const ubyte[32] d = h.finish;
+        return hex(d);
     }
     ConditionReport[] conditionReports;
     PlanError* firstLintError;
