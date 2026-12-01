@@ -185,14 +185,15 @@ the build graph, by `ci examples` in a graph of their own or by `ci
 pipeline` in its one graph (M12), and `finish` to show and judge what became
 of them.
 */
-RunExpected!MarkdownExamples markdownExamples(ExampleAction action, in FileSelection files, bool failFast)
+RunExpected!MarkdownExamples markdownExamples(ExampleAction action, in FileSelection files, bool failFast,
+    bool dryRun = false)
 {
     import sparkles.base.expected : ok;
     import sparkles.core_cli.args : RunError;
 
     const command = text("ci examples ", action);
     return collectInputFiles(files, InputFiles.markdownExamples, command)
-        .andThen!(mdFiles => ok!RunError(new MarkdownExamples(mdFiles, action, failFast)));
+        .andThen!(mdFiles => ok!RunError(new MarkdownExamples(mdFiles, action, failFast, dryRun)));
 }
 
 /// ditto
@@ -214,8 +215,11 @@ final class MarkdownExamples
     private size_t[] executionIndices;
     private size_t[] contractIndices;
     ExampleJob[] jobs; /// what to build and run, one per distinct example
+    /// With `dryRun`, each inline example's text, which is not written, by
+    /// the path it is planned at.
+    string[string] unwritten;
 
-    private this(string[] mdFiles, ExampleAction action, bool failFast)
+    private this(string[] mdFiles, ExampleAction action, bool failFast, bool dryRun)
     {
         this.action = action;
         this.failFast = failFast;
@@ -300,7 +304,19 @@ final class MarkdownExamples
             contractIndices ~= uniqueExamples.length;
             uniqueExamples ~= example;
         }
-        jobs = exampleJobs(uniqueExamples, detectRepoRoot());
+        jobs = exampleJobs(uniqueExamples, detectRepoRoot(), dryRun ? &unwritten : null);
+        // Every occurrence of an example judges its one run's output, in the
+        // graph: each has its own expected output.
+        if (action == ExampleAction.verify)
+            foreach (index, ref job; jobs)
+            {
+                Example[] occurrences;
+                foreach (n, example; allExamples)
+                    if (executionIndices[n] == index)
+                        occurrences ~= example;
+                if (occurrences.length)
+                    job.verify = verifierOf(occurrences);
+            }
     }
 
     /**
@@ -363,15 +379,23 @@ The build graph's jobs for `examples` (M9, CIC8): each a single-file
 package, an inline one extracted to its content-addressed path, built
 against the store's variants and run in the worktree.
 */
-private ExampleJob[] exampleJobs(Example[] examples, string repoRoot)
+private ExampleJob[] exampleJobs(Example[] examples, string repoRoot, string[string]* unwritten = null)
 {
-    import example_graph : ExampleJob, extractedExamplePath;
+    import example_graph : extractedExample, extractedExamplePath;
     import std.path : absolutePath;
 
+    // An inline example's file: written, or, with `unwritten`, only planned.
+    string inlineFile(ref const Example e)
+    {
+        if (unwritten is null)
+            return extractedExamplePath(repoRoot, e.name, e.code);
+        const x = extractedExample(repoRoot, e.name, e.code);
+        (*unwritten)[x.file] = x.text;
+        return x.file;
+    }
     ExampleJob[] jobs;
     foreach (ref e; examples)
-        jobs ~= ExampleJob(e.sourcePath.length ? absolutePath(e.sourcePath)
-            : extractedExamplePath(repoRoot, e.name, e.code), e.name,
+        jobs ~= ExampleJob(e.sourcePath.length ? absolutePath(e.sourcePath) : inlineFile(e), e.name,
             // An imported program says so as a standalone one does.
             runAlways: e.runAlways || (e.sourcePath.endsWith(".d") && e.sourcePath.exists
                 && detectStandaloneExampleSpec(e.sourcePath).runAlways));
@@ -400,14 +424,84 @@ private ExecutionResult[] executionResults(Example[] examples, const ExampleOutc
     }
     auto results = new ExecutionResult[examples.length];
     foreach (i, ref e; examples)
-    {
-        const raw = why.length ? why : outcomes[i].output;
-        const cleaned = e.sourcePath.length ? raw.unstyle
-            : raw.unstyle.lineSplitter.map!(l => l.stripRight).join("\n");
-        results[i] = ExecutionResult(success: !why.length && outcomes[i].success, programOutput: cleaned,
-            rawOutput: raw);
-    }
+        results[i] = resultOf(e, !why.length && outcomes[i].success, why.length ? why : outcomes[i].output);
     return results;
+}
+
+// What an example that printed `raw` did, as its presentation reads it.
+private ExecutionResult resultOf(in Example e, bool success, string raw)
+{
+    const cleaned = e.sourcePath.length ? raw.unstyle
+        : raw.unstyle.lineSplitter.map!(l => l.stripRight).join("\n");
+    return ExecutionResult(success: success, programOutput: cleaned, rawOutput: raw);
+}
+
+/// How an example's output compares with what its file expects of it.
+enum OutputMatch
+{
+    unexpected, /// the file expects no output
+    matches,    ///
+    differs,    ///
+}
+
+/// How `result`, a run that succeeded, compares with what `example` expects;
+/// `expected` is that.
+OutputMatch outputMatch(in Example example, in ExecutionResult result, out string expected)
+{
+    // Use verifyPattern (from <!-- md-example-expected --> directive)
+    // if present, otherwise fall back to the literal output block.
+    const against = example.verifyPattern !is null ? example.verifyPattern : example.expectedOutput;
+    if (against is null && example.sourcePath.length == 0)
+        return OutputMatch.unexpected;
+    const actual = example.verifyPattern is null && isAnsiFence(example.outputFenceType)
+        ? result.rawOutput.lineSplitter.map!(l => l.stripRight).join("\n").strip
+        : result.programOutput.strip;
+    expected = against.strip;
+    return (example.sourcePath.length ? actual == expected : matchesWithWildcards(actual, expected))
+        ? OutputMatch.matches : OutputMatch.differs;
+}
+
+// What is wrong with an output for any of `occurrences`, the examples one
+// run serves; null when it is what each of them expects.
+private string delegate(string) verifierOf(Example[] occurrences)
+    => (string output) {
+        foreach (ref e; occurrences)
+        {
+            string expected;
+            if (outputMatch(e, resultOf(e, true, output), expected) == OutputMatch.differs)
+                return text(e.name, ": its output is not what its file expects");
+        }
+        return null;
+    };
+
+/// One run serves every occurrence of an example, and a wrong output for any
+/// of them is found, as it is for a run that the store served.
+@("ci.examples.verifierOf.everyOccurrence")
+@system unittest
+{
+    auto a = Example(name: "a", expectedOutput: "one"), b = Example(name: "b", expectedOutput: "two");
+    assert(verifierOf([a])("one\n") is null);
+    assert(verifierOf([a, b])("one\n") == "b: its output is not what its file expects");
+    assert(verifierOf([Example(name: "c")])("anything") is null, "a file that expects no output");
+}
+
+/// A dry run plans an inline example at its path without writing it (CIC1).
+@("ci.examples.exampleJobs.dryRunWritesNothing")
+@system unittest
+{
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+    import std.process : thisProcessID;
+
+    const root = buildPath(tempDir, text("ci-dry-examples-", thisProcessID));
+    scope (exit)
+        if (root.exists)
+            rmdirRecurse(root);
+    auto e = Example(name: "demo", code: "void main() {}\n");
+    string[string] unwritten;
+    const planned = exampleJobs([e], root, &unwritten)[0].file;
+    assert(!root.exists && unwritten.length == 1 && unwritten[planned] == "void main() {}\n", text(unwritten));
+    assert(exampleJobs([e], root)[0].file == planned && planned.readText == "void main() {}\n");
 }
 
 /// The directory holding the build graph's store: `<cache home>/sparkles` (see `cache_home`).
@@ -900,13 +994,9 @@ RunExpected!void runVerifyMode(Example[] examples, ExecutionResult[] results, st
             continue;
         }
 
-        // Use verifyPattern (from <!-- md-example-expected --> directive)
-        // if present, otherwise fall back to the literal output block.
-        auto verifyAgainst = example.verifyPattern !is null
-            ? example.verifyPattern
-            : example.expectedOutput;
-
-        if (verifyAgainst is null && example.sourcePath.length == 0)
+        string expected;
+        const match = outputMatch(example, result, expected);
+        if (match == OutputMatch.unexpected)
         {
             outputLines
                 .formatOutputLines
@@ -917,22 +1007,7 @@ RunExpected!void runVerifyMode(Example[] examples, ExecutionResult[] results, st
             continue;
         }
 
-        string actual;
-        if (example.verifyPattern is null && isAnsiFence(example.outputFenceType))
-        {
-            actual = result.rawOutput
-                .lineSplitter
-                .map!(l => l.stripRight)
-                .join("\n")
-                .strip;
-        }
-        else
-        {
-            actual = result.programOutput.strip;
-        }
-        auto expected = verifyAgainst.strip;
-
-        if (example.sourcePath.length ? actual == expected : matchesWithWildcards(actual, expected))
+        if (match == OutputMatch.matches)
         {
             outputLines
                 .formatOutputLines

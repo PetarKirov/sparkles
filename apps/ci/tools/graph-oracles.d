@@ -5504,6 +5504,16 @@ Verdict[] oracleM9()
         "two examples sharing a package name, in two directories, each ran its own program");
     vs ~= Verdict("build-only", first[6].success && second[6].success ? null : text("build-only: ", first[6]),
         "a build-only example whose program would fail was linked and passed");
+    // Only what its file expects changes: the run is reused, and its output
+    // judged again, by a node that fails.
+    {
+        string error, log;
+        runExamplesOnGraph(root, cache, [ExampleJob(jobs[0].file, "probe",
+            verify: (string output) => "expected something else")], 8, 5.seconds, false, error, &log);
+        vs ~= Verdict("verified", !error.length && log.canFind("expected something else")
+            && log.canFind("2 failed") == false && log.canFind(" 1 failed") && !log.canFind("example:run:build-mode-probe.d: failed")
+            ? null : text("the verified run: ", error, log), "a reused run's output was judged again, and failed the graph");
+    }
     std.process.environment["SPARKLES_ORACLE_M9"] = "changed";
     scope (exit)
         std.process.environment.remove("SPARKLES_ORACLE_M9");

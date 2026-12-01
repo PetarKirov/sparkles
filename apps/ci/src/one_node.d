@@ -814,14 +814,15 @@ while the body still runs. So `ci pipeline`'s checks run off it.
 @system unittest
 {
     import core.thread : Thread;
-    import core.time : MonoTime, msecs;
+    import core.atomic : atomicLoad, atomicStore;
+    import core.time : MonoTime, msecs, seconds;
     import std.conv : text;
     import std.sumtype : match;
     import sparkles.build_primitives.task.action : InProcessAction, ProcessAction, TaskAction;
     import sparkles.build_primitives.task.executor : ExecutorOptions, runGraph;
     import sparkles.build_primitives.task.graph : TaskGraphBuilder;
-    import sparkles.build_primitives.task.model : PresentationKey, ResourceClaim, Succeeded, TaskFinished, TaskNode,
-        taskId;
+    import sparkles.build_primitives.task.model : kindOf, OutcomeKind, PresentationKey, ResourceClaim, Succeeded,
+        TaskFinished, TaskNode, taskId;
     import sparkles.build_primitives.task.process : EventChannel, MonotonicClock, ProcessDriver,
         ProcessDriverOptions;
     import sparkles.event_horizon.loop : LoopConfig;
@@ -851,11 +852,16 @@ while the body still runs. So `ci pipeline`'s checks run off it.
         scope (exit)
             cast(void) pool.shutdown();
         auto driver = ProcessDriver(ProcessDriverOptions.init, 2);
-        MonoTime bodyEnded, processEnded;
+        // Whether the process ended, as the run saw it, with success.
+        shared bool processEnded, seenByBody;
         driver.register("body", (ref TaskContext!Sched ctx, const ref InProcessAction a) {
             auto blocking = () {
-                Thread.sleep(600.msecs);
-                bodyEnded = MonoTime.currTime;
+                // Blocks until the process ended: for a second where it cannot
+                // be seen to, and as long as a loaded host needs where it can.
+                const until = MonoTime.currTime + (pooled ? 60.seconds : 1.seconds);
+                while (!atomicLoad(processEnded) && MonoTime.currTime < until)
+                    Thread.sleep(5.msecs);
+                atomicStore(seenByBody, atomicLoad(processEnded));
                 return ranOk();
             };
             return checkOutcome(pooled ? runOffScheduler(ctx, &pool, blocking).result : blocking());
@@ -868,8 +874,8 @@ while the body still runs. So `ci pipeline`'s checks run off it.
                 sc.spawn(() {
                     for (auto e = sink.take(s); !e.hasError; e = sink.take(s))
                         e.value.payload.match!((ref const TaskFinished f) {
-                            if (graph[f.task].id == process)
-                                processEnded = e.value.at;
+                            if (graph[f.task].id == process && kindOf(f.outcome) == OutcomeKind.succeeded)
+                                atomicStore(processEnded, true);
                         }, (ref const _) {});
                 });
                 outcomes = runGraph(s, clock, graph, driver, *sink, ExecutorOptions(capacity: 2)).outcomes;
@@ -879,9 +885,8 @@ while the body still runs. So `ci pipeline`'s checks run off it.
         assert(!ran.hasError);
         foreach (ref o; outcomes)
             assert(o.match!((ref const Succeeded _) => true, (ref const _) => false), text(o));
-        if (pooled)
-            assert(processEnded < bodyEnded, "off the scheduler, the process ends while the body runs");
-        else
-            assert(processEnded >= bodyEnded, "on the scheduler's thread, the body holds the process's end");
+        assert(atomicLoad(processEnded), "the process ran and succeeded");
+        assert(atomicLoad(seenByBody) == pooled, pooled ? "off the scheduler, the process ends while the body runs"
+            : "on the scheduler's thread, the body holds the process's end");
     }
 }
