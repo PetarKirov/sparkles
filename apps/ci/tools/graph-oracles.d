@@ -96,7 +96,7 @@ int main(string[] args)
             continue;
         foreach (v; o.check())
         {
-            ++kinds[v.failure.length ? "FAIL" : v.kind.length ? v.kind : "pass"];
+            ++kinds[v.failure.length && v.kind != "UNCOMPARED" ? "FAIL" : v.kind.length ? v.kind : "pass"];
             writeln(v.failure.length ? "FAIL" : v.kind.length ? v.kind : "pass", " oracle ", o.id, " ", v.step, ": ",
                 v.failure.length ? v.failure : v.detail);
             ok &= v.failure.length == 0;
@@ -3282,6 +3282,29 @@ string[] verdictLines(string output)
     return lines.sort.release;
 }
 
+/// What a failing pair whose failures cannot be compared starts with.
+enum uncompared = "both runs fail before their tests can be compared: ";
+
+/**
+How a failing test run ended: `failing tests`, with how many a signal ended,
+when its summary counts failures (the runner goes on past a test that
+crashes); else what cut it short.
+*/
+string failureClass(string log)
+{
+    import std.regex : ctRegex, matchFirst;
+
+    if (!log.matchFirst(ctRegex!`Summary: .*[1-9]\d* failed`).empty)
+        return text("failing tests, ", log.lineSplitter.count!(l => l.canFind("was killed by signal")), " by a signal");
+    if (log.canFind("timed out"))
+        return "a timeout";
+    if (!log.matchFirst(ctRegex!`(exited with code -\d+|exited on signal|signal \d+|Segmentation fault|SIG(SEGV|ABRT|BUS))`).empty)
+        return "a crash";
+    if (log.canFind("undefined reference") || log.canFind("undefined symbol") || log.canFind("linker exited"))
+        return "a link failure";
+    return "a build failure";
+}
+
 /**
 What differs between the graph's run of `pkg`'s tests and `dub test`'s, both
 in `configuration` and under `buildType` when named (`-c`, `-b`, E7); null
@@ -3341,12 +3364,23 @@ string equivalence(string pkg, out size_t tests, out bool passed, string configu
     // Each test's line, not the summary's.
     tests = dubLines.count!(l => l[0] >= 0x80);
     // dub failed before any test ran: it could not build.
+    if (!dubLines.length && !graphLines.length && d.status != 0 && g.exitCode != 0)
+        return text(uncompared, failureClass(d.output), ":", tailOf(g.log), tailOf(d.output));
     if (!dubLines.length && d.status != 0)
         return "dub test reported no verdict:" ~ tailOf(d.output);
     if (!dubLines.length && !graphLines.length && g.exitCode == 0)
         return "neither run reported a verdict, so nothing was compared:" ~ tailOf(d.output);
     if ((g.exitCode == 0) != (d.status == 0))
         return text("the graph exited ", g.exitCode, " and dub test ", d.status, ":", tailOf(g.log), tailOf(d.output));
+    // Both failing: how each run ended, beside which tests failed.
+    if (g.exitCode != 0)
+    {
+        const ours = failureClass(g.log), theirs = failureClass(d.output);
+        if (ours != theirs)
+            return text("the graph's run ended as ", ours, " and dub's as ", theirs, ":", tailOf(g.log), tailOf(d.output));
+        if (!ours.startsWith("failing tests"))
+            return text(uncompared, ours, ":", tailOf(g.log), tailOf(d.output));
+    }
     if (graphLines != dubLines)
     {
         string why = "the verdicts differ:";
@@ -3936,7 +3970,8 @@ output and exit status of `--help`, run without a display.
 Each verdict is of one kind, counted apart: `MATCH`, the verdicts, symbols or
 behaviour agree; `BUILD-ONLY`, an executable whose symbols agree and whose
 behaviour was not compared, since it prints no usage; `NO-TESTS`, both ran a
-test binary that reports nothing; `NEITHER`, no tool builds it; or `FAIL`.
+test binary that reports nothing; `NEITHER`, no tool builds it; `UNCOMPARED`, both test runs end before their
+tests can be compared; or `FAIL`.
 A build both fail passes only for a reason $(LREF expectedFailure) lists.
 `ORACLE_E7_PACKAGES` narrows the packages, `ORACLE_E7_KINDS` to `test`
 or `build`, and `ORACLE_E7_SHARD=K/N` takes every N-th package from the K-th
@@ -4002,7 +4037,7 @@ Verdict[] oracleE7All()
         if (!ci.length)
         {
             const built = execute([realDub, "build", "-q", "--skip-registry=all", "--root=" ~ root, ":ci", "-b",
-                "checked"]);
+                "checked", "--compiler=ldc2"]);
             if (built.status != 0)
                 return [Verdict("setup", "cannot build `ci`:\n" ~ built.output, null)];
         }
@@ -4140,6 +4175,11 @@ Verdict[] oracleE7All()
                 dubFails = true;
                 failure = "only dub's run fails: " ~ failure;
             }
+            else if (failure.startsWith(uncompared))
+            {
+                kind = "UNCOMPARED"; // of its own kind, and a failure
+                detail = failure;
+            }
             else if (!failure.length && passed && tests == 0)
                 kind = "NO-TESTS";
             else if (failure.startsWith("neither run reported a verdict"))
@@ -4150,9 +4190,10 @@ Verdict[] oracleE7All()
             }
             // Both sides failing the same tests is agreement where the build
             // type removes the assertions or the timing the tests rely on.
-            else if (!failure.length && !passed && !r.buildType.startsWith("bench"))
+            else if (kind == "MATCH" && !failure.length && !passed && !r.buildType.startsWith("bench"))
                 failure = "both runs fail the same tests";
-            detail = text(retried, tests, " verdict lines and the exit status agree", passed ? ", passing" : "; both fail");
+            if (kind != "UNCOMPARED")
+                detail = text(retried, tests, " verdict lines and the exit status agree", passed ? ", passing" : "; both fail");
         }
         else
         {
@@ -4248,7 +4289,7 @@ Verdict[] oracleE7All()
                 }
             }
         }
-        record(text(dubFails ? "DUB-FAILS" : failure.length ? "FAIL" : kind, " ", label, ": ", failure.length ? failure : detail));
+        record(text(dubFails ? "DUB-FAILS" : failure.length && kind != "UNCOMPARED" ? "FAIL" : kind, " ", label, ": ", failure.length ? failure : detail));
         vs ~= Verdict(label, failure, detail, kind);
     }
     return vs;
@@ -4391,9 +4432,12 @@ string expectedFailure(const MatrixRequest r, string ours, string theirs)
         return "a deliberate compile error";
     if (r.pkg.canFind("libdecor-variant") || std.algorithm.endsWith(r.pkg, "bench/clay"))
     {
-        const library = r.pkg.canFind("libdecor") ? "libdecor" : "clay.h";
-        if (theirs.canFind(library))
-            return "the dev shell lacks " ~ library;
+        // The tool's own words: the package's path names libdecor too.
+        const decor = r.pkg.canFind("libdecor");
+        // The graph refuses the variant's generator before it looks for libdecor.
+        if (ours.canFind(decor ? "a pre-generate command that does not run dub" : "clay.h")
+                && theirs.canFind(decor ? "No package 'libdecor-0' found" : "clay.h"))
+            return "the dev shell lacks " ~ (decor ? "libdecor" : "clay.h");
     }
     return null;
 }
