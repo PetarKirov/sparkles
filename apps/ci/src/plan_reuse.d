@@ -42,6 +42,7 @@ import core.thread : Thread;
 import std.algorithm.searching : startsWith;
 import std.conv : text, to;
 
+import sparkles.build_graph.cutoff : PlanParts;
 import sparkles.build_graph.actions : Action, ActionGraph, ActionKind, DeclaredOutput;
 import sparkles.build_primitives.resolve.tree : ResolveTree, WalkedDirectory;
 import sparkles.build_primitives.task.action : EnvEntry, InertAction, InProcessAction, ProcessAction,
@@ -82,6 +83,7 @@ struct ReusablePlan
     string[string] singleFileLinks;  ///
     string[string] singleFileErrors; ///
     RequestArtifact[] artifacts;     ///
+    PlanParts parts;                 /// BGP6: kept apart; a plan taken back has none
     /// The digest of its actions, edges and text, as hex: what names its
     /// actions for the whole-run record (BGS12), which keeping it again with
     /// other identities does not move; empty until it is first kept.
@@ -202,6 +204,13 @@ private struct StoredPlan
     string nonce;
 }
 
+// A plan's parts (BGP6), kept apart: read only when a summary changed.
+private struct StoredParts
+{
+    uint format;
+    string nonce; // its plan's
+    PlanParts parts;
+}
 
 // ── the stored form's bytes: every field in declaration order, a number in
 // its own width little-endian, a string or an array after its length; a
@@ -534,11 +543,11 @@ lies on the clock's device.
 immutable(ubyte)[] planBytes(const ref ReusablePlan p, string request, PlanClock clock,
     scope bool delegate(string path, const ubyte[32] digest, out Stat identity) @safe identities,
     scope bool delegate(string path, string names, const ubyte[32] digest, out WalkedDirectory[] walked) @safe walks
-        = null, string* contents = null, immutable(ubyte)[]* reads = null) @safe
+        = null, string* contents = null, immutable(ubyte)[]* reads = null, immutable(ubyte)[]* parts = null) @safe
 {
     import std.array : appender;
 
-    StoredPlan s;
+    StoredPlan s = storedContents(p);
     s.format = planCacheFormat;
     s.request = request;
     s.clocked = clock.known;
@@ -570,19 +579,6 @@ immutable(ubyte)[] planBytes(const ref ReusablePlan p, string request, PlanClock
                     w.stat.mtimeNs, w.stat.ctimeNs);
         s.reads ~= t;
     }
-    foreach (ref a; p.graph.actions)
-        s.actions ~= stored(a);
-    foreach (ref e; p.graph.edges)
-        s.edges ~= StoredEdge(e.prerequisite.text, e.dependent.text, e.condition, e.reason);
-    s.text = p.text;
-    s.requests = p.requests;
-    s.targets = p.targets;
-    s.packageDirectories = p.packageDirectories.dup;
-    s.roots = p.roots.dup;
-    s.testTools = pairs(p.testTools);
-    s.singleFileLinks = pairs(p.singleFileLinks);
-    s.singleFileErrors = pairs(p.singleFileErrors);
-    s.artifacts = p.artifacts.dup;
     s.contents = p.contents.length ? p.contents : contentsDigest(s);
     if (contents !is null)
         *contents = s.contents;
@@ -596,6 +592,8 @@ immutable(ubyte)[] planBytes(const ref ReusablePlan p, string request, PlanClock
 
         s.nonce = hex(blake3(text(unpredictableSeed, " ", MonoTime.currTime.ticks)));
         *reads = framed(readsPart(s));
+        if (parts !is null)
+            *parts = framed(StoredParts(planCacheFormat, s.nonce, partsCopy(p.parts)));
         s.reads = null;
         s.clocked = false;
         s.madeAtNs = 0;
@@ -619,8 +617,21 @@ private StoredPlan readsPart(ref StoredPlan s) @safe
     return r;
 }
 
+// A deep copy of `p`.
+private PlanParts partsCopy(const ref PlanParts p) @safe
+{
+    import sparkles.build_graph.cutoff : PlanClosure, PlanRoot;
+
+    auto c = PlanParts(p.usable, p.versions.dup, p.debugVersions.dup, p.files.dup);
+    foreach (ref x; p.closures)
+        c.closures ~= PlanClosure(x.importPaths.dup, x.files.dup, x.parents.dup, x.everything);
+    foreach (ref x; p.roots)
+        c.roots ~= PlanRoot(x.root, x.names.dup, x.files.dup);
+    return c;
+}
+
 // `s`'s stored bytes: the magic, the BLAKE3 digest of the rest, the rest.
-private immutable(ubyte)[] framed(const StoredPlan s) @safe
+private immutable(ubyte)[] framed(T)(const T s) @safe
 {
     import std.array : appender;
     import sparkles.base.hash.blake3 : blake3;
@@ -631,8 +642,8 @@ private immutable(ubyte)[] framed(const StoredPlan s) @safe
     return (cast(const(ubyte)[]) planMagic ~ digest[] ~ payload[]).idup;
 }
 
-// The plan `source` frames, or false when it does not parse.
-private bool unframed(immutable(ubyte)[] source, out StoredPlan s) @safe
+// What `source` frames, or false when it does not parse.
+private bool unframed(T)(immutable(ubyte)[] source, out T s) @safe
 {
     import sparkles.base.hash.blake3 : blake3;
 
@@ -751,6 +762,8 @@ struct Checked
     /// summary entries whose files' bytes changed and whose extracts held
     /// (BGP5): the plan is kept again with the bytes it now rests on
     size_t resummarized;
+    /// those of them whose extracts changed and leave the plan as it was (BGP6)
+    size_t cutOff;
     /// Its reads, kept again (`planBytes`'s `reads`), when `resummarized`.
     immutable(ubyte)[] rekept;
     /// The kept plan's digest, as hex, when reused: what names its actions (BGS12).
@@ -909,7 +922,10 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
     scope bool delegate(string name, out string value) @safe environment,
     scope bool delegate(string arguments, bool succeeded, const ubyte[32] answer) @safe queryHolds,
     scope bool delegate(const ref ReadEntry e, const(char)[] content) @safe summaryHolds = null,
-    immutable(ubyte)[] readsSource = null) @safe
+    immutable(ubyte)[] readsSource = null,
+    scope immutable(ubyte)[] delegate() @safe partsSource = null,
+    scope bool delegate(const ref PlanParts parts, const ref ReadEntry e, const(char)[] content,
+        out ubyte[32] digest) @safe leavesPlan = null) @safe
 {
     import sparkles.base.hash.blake3 : blake3;
 
@@ -1050,6 +1066,27 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
     // BGP5: a file whose bytes changed holds while what planning took from
     // it is what it took before, summarized here, on one thread.
     ubyte[32][size_t] contentNow;
+    // BGP6: or while what changed of it leaves the plan as it was.
+    ubyte[32][size_t] digestNow;
+    StoredParts parts;
+    bool partsAsked, partsHere;
+    bool cutOff(const ref ReadEntry entry, string bytes, size_t index)
+    {
+        if (partsSource is null || leavesPlan is null)
+            return false;
+        if (!partsAsked)
+        {
+            partsAsked = true;
+            partsHere = unframed(partsSource(), parts) && parts.format == planCacheFormat && s.nonce.length
+                && parts.nonce == s.nonce;
+            lap("parts");
+        }
+        ubyte[32] now;
+        if (!partsHere || !leavesPlan(parts.parts, entry, bytes, now))
+            return false;
+        digestNow[index] = now;
+        return true;
+    }
     foreach (ref part; rescans)
         foreach (ref r; part)
         {
@@ -1058,7 +1095,8 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
             cast(void) unhex(e.digest, entry.digest);
             entry.kind = e.kind;
             entry.names = e.names;
-            if (summaryHolds is null || !summaryHolds(entry, r.bytes))
+            cast(void) unhex(e.content, entry.content);
+            if (summaryHolds is null || !summaryHolds(entry, r.bytes) && !cutOff(entry, r.bytes, r.index))
                 return Checked(why: text("what planning takes from ", e.path, " changed (", e.names.length > 6
                     ? e.names[0 .. 6] ~ "…" : e.names, ")"));
             contentNow[r.index] = r.digest;
@@ -1074,6 +1112,8 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
             s.reads[i].content = hex(d);
             s.reads[i].identified = false;
         }
+        foreach (i, d; digestNow)
+            s.reads[i].digest = hex(d);
         c.rekept = framed(readsPart(s));
     }
     // Every entry held: the plan.
@@ -1081,7 +1121,7 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
     foreach (i, ref e; s.reads)
     {
         ReadEntry r = ReadEntry(e.path, e.found);
-        cast(void) unhex(e.digest, r.digest);
+        cast(void) unhex(e.digest, r.digest); // `digestNow`'s where it changed
         r.kind = e.kind;
         r.names = e.names;
         if (auto now = i in contentNow)
@@ -1120,12 +1160,99 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
     if (!p.contents.length)
         return Checked(why: "the kept plan names no digest of its contents");
     return Checked(reused: true, plan: p, rehashed: c.rehashed, listingsHeld: c.listingsHeld,
-        resummarized: c.resummarized, digest: p.contents, detail: spent, rekept: c.rekept);
+        resummarized: c.resummarized, cutOff: digestNow.length, digest: p.contents, detail: spent, rekept: c.rekept);
+}
+
+/**
+What names `p`'s actions (BGS12): the digest of all of it but its reads,
+whatever name it carries. Equal for two plans exactly when they plan alike.
+*/
+string contentsOf(const ref ReusablePlan p) @safe => contentsDigest(storedContents(p));
+
+// `p`'s stored form, but its reads.
+private StoredPlan storedContents(const ref ReusablePlan p) @safe
+{
+    StoredPlan s;
+    foreach (ref a; p.graph.actions)
+        s.actions ~= stored(a);
+    foreach (ref e; p.graph.edges)
+        s.edges ~= StoredEdge(e.prerequisite.text, e.dependent.text, e.condition, e.reason);
+    s.text = p.text;
+    s.requests = p.requests;
+    s.targets = p.targets;
+    s.packageDirectories = p.packageDirectories.dup;
+    s.roots = p.roots.dup;
+    s.testTools = pairs(p.testTools);
+    s.singleFileLinks = pairs(p.singleFileLinks);
+    s.singleFileErrors = pairs(p.singleFileErrors);
+    s.artifacts = p.artifacts.dup;
+    return s;
+}
+
+/**
+How the plan `kept` took back differs from `fresh`, made anew (BGP6); null
+when it does not: its actions, edges and text, then what it says it read.
+*/
+string planDifference(const ref ReusablePlan kept, const ref ReusablePlan fresh) @safe
+{
+    import std.algorithm.sorting : sort;
+
+    if (kept.text != fresh.text)
+        return "the rendered plans differ";
+    if (contentsOf(kept) != contentsOf(fresh))
+        return "the plans' actions, edges or artifacts differ";
+    static string[] lines(const ref ReadSet reads)
+    {
+        string[] all;
+        foreach (ref e; reads.entries)
+            all ~= text(e.kind, " ", e.path, " ", e.names, " ", e.found, " ", hex(e.digest), " ", hex(e.content));
+        return all.sort.release;
+    }
+    const a = lines(kept.reads), b = lines(fresh.reads);
+    size_t i, j;
+    while (i < a.length && j < b.length && a[i] == b[j])
+    {
+        ++i;
+        ++j;
+    }
+    if (i < a.length || j < b.length)
+        return text("the kept plan rests on other reads: ", i < a.length ? a[i] : "nothing more", " where a fresh one has ",
+            j < b.length ? b[j] : "nothing more");
+    return null;
+}
+
+/// A kept plan that differs from a fresh one in its text, an action or a read
+/// is told apart; one that differs in nothing is not.
+@("plan_reuse.planDifference")
+@safe unittest
+{
+    import sparkles.build_primitives.resolve.tree : memoryTree;
+    import sparkles.build_primitives.task.model : taskId;
+
+    static ReusablePlan made(string argument, string source)
+    {
+        auto tree = memoryTree(["/r/a.d": source]);
+        string a;
+        cast(void) tree.readText("/r/a.d", a);
+        ReusablePlan p;
+        p.reads = tree.reads;
+        p.graph.actions ~= Action(ActionKind.compile, taskId("compile", "a", "library", "ldc", "k").value, 0,
+            TaskAction(ProcessAction(argv: ["ldc2", argument])), [DeclaredOutput("a.o")], 2);
+        p.text = "plan";
+        return p;
+    }
+    auto a = made("-c", "1"), same = made("-c", "1"), act = made("-w", "1"), read = made("-c", "2");
+    same.contents = "its own name";
+    assert(planDifference(a, same) is null);
+    assert(planDifference(a, act) == "the plans' actions, edges or artifacts differ");
+    assert(planDifference(a, read).length);
+    same.text = "other";
+    assert(planDifference(a, same) == "the rendered plans differ");
 }
 
 // The digest of all `s` holds but its reads, its clock and its request, as
 // hex: its contents.
-private string contentsDigest(const ref StoredPlan s) @safe
+private string contentsDigest(const StoredPlan s) @safe
 {
     import std.array : appender;
     import sparkles.base.hash.blake3 : blake3;
