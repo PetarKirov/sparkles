@@ -381,6 +381,22 @@ final class SystemPkgConfig : PkgConfigDriver
     /// are not its, and is not kept.
     static shared size_t unanswered;
 
+    // Whether the program is there to be started.
+    private static bool present(string executable) @safe nothrow
+    {
+        import std.algorithm.searching : any, canFind;
+        import std.file : exists;
+        import std.algorithm.iteration : splitter;
+        import std.path : buildPath, pathSeparator;
+        import std.process : environment;
+
+        try
+            return executable.canFind('/') ? exists(executable)
+                : environment.get("PATH", "").splitter(pathSeparator).any!(d => d.length && exists(buildPath(d, executable)));
+        catch (Exception)
+            return true;
+    }
+
     private void failed() @safe nothrow @nogc
     {
         import core.atomic : atomicOp;
@@ -408,7 +424,10 @@ final class SystemPkgConfig : PkgConfigDriver
         }
         catch (Exception e)
         {
-            failed();
+            // One that is not there answers as it will next time.
+            spawnFailed = true;
+            if (present(executable))
+                failed();
             return Tuple!(int, "status", string, "output")(-1, e.msg);
         }
     }

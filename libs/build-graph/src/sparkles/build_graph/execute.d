@@ -1552,10 +1552,7 @@ struct ActionDriver
         // Keyed by the store's secret (BGS8): an action's variables may be secret.
         auto w = appender!string;
         w.reserve(8192);
-        // Not its variant's place in the plan, which another package moves.
-        static foreach (i; 0 .. Action.tupleof.length)
-            static if (!__traits(isSame, Action.tupleof[i], Action.variant))
-                putFields(w, a.tupleof[i]);
+        putAction(w, a);
         return hexOf(blake3Keyed(store.secret, w[])[]);
     }
 
@@ -5574,7 +5571,16 @@ private void putFields(W, T)(ref W w, const ref T v) @safe
         static assert(false, "no bytes for " ~ T.stringof);
 }
 
-/// Every field of an action is in what is written of it.
+// Writes every field of `a` but its variant's place in the plan, which
+// another package moves.
+private void putAction(W)(ref W w, const ref Action a) @safe
+{
+    static foreach (i; 0 .. Action.tupleof.length)
+        static if (!__traits(isSame, Action.tupleof[i], Action.variant))
+            putFields(w, a.tupleof[i]);
+}
+
+/// Every field of an action but its variant is in what is written of it.
 @("build_graph.execute.putFields")
 @safe unittest
 {
@@ -5587,7 +5593,7 @@ private void putFields(W, T)(ref W w, const ref T v) @safe
     static string of(const Action a)
     {
         auto w = appender!string;
-        putFields(w, a);
+        putAction(w, a);
         return w[];
     }
     static Action made(string[] argv = ["cc", "a b"], uint weight = 1)
@@ -5597,6 +5603,9 @@ private void putFields(W, T)(ref W w, const ref T v) @safe
     assert(base == of(made));
     assert(base != of(made(["cc", "a", "b"])), "another split of the same words");
     assert(base != of(made(["cc", "a b"], 2)));
+    auto moved = made;
+    moved.variant = 7;
+    assert(base == of(moved), "its variant's place in the plan");
     auto inert = made;
     (() @trusted { inert.action = TaskAction(InertAction("cc")); })();
     assert(base != of(inert));
