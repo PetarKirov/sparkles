@@ -1498,6 +1498,8 @@ struct ActionDriver
             carriedFacts = null;
             carriedGroups = null;
             carriedGlobal = null;
+            heldFiles = null;
+            heldPresence = null;
         }
         else
         {
@@ -1546,11 +1548,14 @@ struct ActionDriver
     // (its arguments, environment, outputs or toolchain) serves nothing.
     private string actionDigest(ref const Action a) @safe
     {
+        import std.array : appender;
         import sparkles.base.hash.blake3 : blake3Keyed;
 
         // Keyed by the store's secret (BGS8): an action's variables may be secret.
-        return hexOf(blake3Keyed(store.secret, text(a.kind, "\n", a.id.text, "\n", a.action, "\n", a.outputs, "\n",
-            a.weight, "\n", a.provisional, "\n", a.searchInputs, "\n", a.exclusiveKeys, "\n", a.toolchain))[]);
+        auto w = appender!string;
+        w.reserve(8192);
+        putFields(w, a);
+        return hexOf(blake3Keyed(store.secret, w[])[]);
     }
 
     // The record's secret field: the digest of the store's secret (BGS8),
@@ -1687,6 +1692,18 @@ struct ActionDriver
         carriedFacts = r.facts;
         carriedGroups = r.groups;
         carriedGlobal = r.global;
+        // What held of it, for the actions looked up: a file's bytes, and
+        // whether a path exists, need not be asked again.
+        if (serving.length < keyedTasks.length)
+            foreach (i, ref f; r.facts)
+            {
+                if (failing[i])
+                    continue;
+                if (f.kind == FactKind.file || f.kind == FactKind.hash)
+                    heldFiles[f.path] = f;
+                else if (f.kind == FactKind.present)
+                    heldPresence[f.path] = f;
+            }
         linkServed(serving);
         lap("linked");
         if (serving.length < candidates.length)
@@ -4868,6 +4885,14 @@ struct ActionDriver
                     noteRunRead(path);
                 return true;
             }
+        // BGP7: what the record says of it, checked as this run began.
+        if (!fresh)
+            if (auto f = path in heldFiles)
+            {
+                digest = digests[path] = f.digest;
+                fact(*f);
+                return true;
+            }
         // BGK5: a worktree file's digest is cached by its identity, on the
         // file system whose clock the store's probe read.
         import sparkles.base.vfs.types : Stat, StatMask;
@@ -4980,6 +5005,7 @@ struct ActionDriver
         {
             f = Fact.identified(FactKind.file, root, path, st);
             f.target = resolved;
+            f.digest = digest;
         }
         else
         {
@@ -5033,6 +5059,13 @@ struct ActionDriver
         if (memo)
             if (auto known = path in presentNow)
                 return *known;
+        // BGP7: what the record says of it, checked as this run began.
+        if (memo && recording)
+            if (auto f = path in heldPresence)
+            {
+                fact(*f);
+                return presentNow[path] = f.exists;
+            }
         const found = presentAt(path);
         if (memo)
             presentNow[path] = found;
@@ -5106,6 +5139,8 @@ struct ActionDriver
     private bool presentAt(string path)
         => path.startsWith("/") ? !statPath(system, path[1 .. $]).hasError : !statPath(worktree, path).hasError;
 
+    // BGP7: the facts of the record that held as this run began, by path.
+    private Fact[string] heldFiles, heldPresence;
     private bool[string] presentNow; // each path's presence this run, by its name
 
     /*
@@ -5504,6 +5539,100 @@ private final class Sampler
         return true;
     }
 }
+
+// Writes every field of `v`, in order, each string and array after its
+// length, so no two values write the same bytes. A field added to a type is
+// written without a change here.
+private void putFields(W, T)(ref W w, const ref T v) @safe
+{
+    import std.conv : to;
+    import std.sumtype : isSumType, match;
+    import std.traits : isIntegral, isSomeChar, OriginalType;
+
+    static if (is(T == enum))
+    {
+        const OriginalType!T raw = v;
+        putFields(w, raw);
+    }
+    else static if (is(T == bool))
+        w ~= v ? "t;" : "f;";
+    else static if (isIntegral!T)
+    {
+        w ~= v.to!string;
+        w ~= ";";
+    }
+    else static if (is(T : const(char)[]))
+    {
+        const n = v.length;
+        putFields(w, n);
+        w ~= v;
+    }
+    else static if (is(T : const(E)[], E))
+    {
+        const n = v.length;
+        putFields(w, n);
+        foreach (ref e; v)
+            putFields(w, e);
+    }
+    else static if (isSumType!T)
+    {
+        // Which of its types it holds, then that.
+        v.match!((ref const x) {
+            w ~= typeof(x).stringof;
+            w ~= ":";
+            putFields(w, x);
+        });
+    }
+    else static if (is(T == Duration))
+    {
+        const n = v.total!"hnsecs";
+        putFields(w, n);
+    }
+    else static if (is(typeof(v.text) : const(char)[]))
+    {
+        const s = v.text;
+        putFields(w, s);
+    }
+    else static if (is(T == struct))
+    {
+        foreach (ref f; v.tupleof)
+            putFields(w, f);
+    }
+    else
+        static assert(false, "no bytes for " ~ T.stringof);
+}
+
+/// Every field of an action is in what is written of it.
+@("build_graph.execute.putFields")
+@safe unittest
+{
+    import core.time : seconds;
+    import std.array : appender;
+    import sparkles.build_graph.actions : DeclaredOutput;
+    import sparkles.build_primitives.task.action : TaskAction;
+    import sparkles.build_primitives.task.model : taskId;
+
+    static string of(const Action a)
+    {
+        auto w = appender!string;
+        putFields(w, a);
+        return w[];
+    }
+    static Action made(string[] argv = ["cc", "a b"], uint weight = 1)
+        => Action(ActionKind.compile, taskId("compile", "a", "library", "ldc", "k").value, 0,
+            TaskAction(ProcessAction(argv: argv, timeout: 5.seconds)), [DeclaredOutput("a.o")], weight);
+    const base = of(made);
+    assert(base == of(made));
+    assert(base != of(made(["cc", "a", "b"])), "another split of the same words");
+    assert(base != of(made(["cc", "a b"], 2)));
+    auto inert = made;
+    (() @trusted { inert.action = TaskAction(InertAction("cc")); })();
+    assert(base != of(inert));
+    auto out_ = made;
+    out_.outputs[0].tree = true;
+    assert(base != of(out_));
+}
+
 
 /*
 BGS12: checks a record's facts through roots of its own, so a thread can
