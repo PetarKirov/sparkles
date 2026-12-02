@@ -798,8 +798,37 @@ against a scratch cache home, with every process creation traced
    test.
 7. An unknown configuration, a `preBuildCommands`, another compiler and
    `-b syntax` are each refused, naming it, with exit status 2.
+8. The matrix (`--only=e7-all`), read from the recipes: for each sub-package
+   of the root recipe, its test root and each other test configuration (a
+   `unittest-*` one, or one that names the test runner) under `unittest`;
+   its test root under each other build type it declares that compiles the
+   unittests, the `bench*` ones only where its sources hold benchmarks and
+   not `unittest-cov-ctfe`, which nothing in the repository names;
+   each other configuration under `checked` and `debug`, and under each
+   other declared build type that compiles none (`wasm-lto`); the
+   terminal's `application` under `release`, which its benchmarking guide
+   builds; and every other tracked recipe, by its directory, under `debug`.
+   Each request runs through the graph and through the pinned dub with the
+   same compiler. A test request compares every test's verdict and the exit
+   status, as oracle 2 does; a build request compares the artifact at the
+   recipe's target path: an archive's defined global symbols; an
+   executable's global symbols, every one of dub's among the graph's (the
+   graph's may hold more archive members), and its `--help`, standard output
+   and exit status, run without a display.
+9. With the matrix's DMD leg (`ORACLE_E7_COMPILERS=dmd`), every test root
+   and test configuration under `unittest` and `unittest-cov`, what the CI's
+   DMD legs run.
 
-**Expected:** every step as stated, and no traced process is dub.
+**Expected:** every step as stated, and no traced process is dub. In the
+matrix each verdict is of one kind, counted apart: a match; a build whose
+behaviour was not compared, because the program prints no usage (a windowing
+demo without a display ends at once); a package without tests; a request
+neither tool builds; or a failure. Neither building passes only for a listed reason (another
+platform's configuration, a GPU device build, a source library, a demo that
+is a compile error on purpose, a C library the shell lacks); both failing the
+same tests passes only under a `bench*` build type, which removes assertions
+those tests rely on; and a failure of dub's alone fails. An executable's
+flags and linked libraries are compared only through its symbols and `--help`.
 
 ## The recipe vocabulary
 

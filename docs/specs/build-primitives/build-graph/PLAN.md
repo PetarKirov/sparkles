@@ -709,10 +709,9 @@ unittest-portable`, `versions -b bench` and `terminal -c unittest-raylib`
   probe, the C driver's `-print-file-name`): every build action is a store
   hit; it takes 75 s, the examples' own runs. Of the
   391 tracked files with a dub shebang and an inline recipe, `ci build`
-  builds 371; of the other 20, 19 fail under `dub build --single` too (other
+  builds 372; the other 19 fail under `dub build --single` too (other
   platforms' examples, stale tools, a deliberately broken demo, test
-  fixtures), and `cursor-shapes.d` is refused because its `raylib-d` range
-  admits no locked version. The workflows run
+  fixtures). The workflows run
   `prepare-event-horizon-comparisons.d` through `ci run`. Oracle 5 step 5
   runs: an example built twice from empty stores gives every compile the
   same result key.
@@ -748,20 +747,54 @@ unittest-portable`, `versions -b bench` and `terminal -c unittest-raylib`
   as `ci run` through the shell's `dub` (the X11 and the Wayland example agree with dub under Xvfb and a
   headless weston), and the gen-text-svg hook runs `ci run --temp-build`,
   writing the committed SVG byte for byte.
-- **Remaining:** the requests beyond the representative set in
-  `--only=2-configured-all`; the steps on hosts with no `ci`, which keep
+- **The matrix:** oracle E7's step 8 (`--only=e7-all`) reads the requests from
+  the recipes (and the terminal's `release` build) and compares each with dub's. Totals, each kind counted apart:
+
+  | Kind                                             | LDC builds | LDC tests | DMD tests |
+  | ------------------------------------------------ | ---------- | --------- | --------- |
+  | match                                            | 186        | 286       | 168       |
+  | same build, behaviour not compared               | 45         | none      | none      |
+  | no tests to compare                              | none       | 21        | 10        |
+  | neither tool builds it, for a listed reason      | 137        | none      | none      |
+  | fail: dub builds or tests it, the graph does not | 19         | 1         | 1         |
+  | total                                            | 387        | 308       | 179       |
+
+  No pair of failing runs was left uncompared and none failed under dub alone.
+  In 7 of the matching LDC tests, under `bench*` build types, both tools fail
+  the same tests. The failures are 18 Wayland demos, the `dub-sdlang` binding
+  and `profiling -c unittest-tracy`. Of the 137, 58 are source libraries, 38
+  other platforms' demos, 16 Android's and 9 WebAssembly's configurations (E5
+  builds those for their hosts), 10 GPU device builds, 3 deliberate compile
+  errors, 2 want Clay's `clay.h` (pinned as the `clay-src` flake input) and 1
+  libdecor (`nixpkgs#libdecor`). A windowing demo without a display ends at
+  once, so its run proves no behaviour. The test comparison runs each binary's
+  own runner; through `ci test`'s runner, 81 of the 82 packages that print
+  totals pass and fail as many tests as under `dub test` (LDC), and
+  `font-oracle` fewer by its 5 `@slow` tests.
+
+- **Speed, median of 7 on pc2-local:** from an empty store `ci` is faster in
+  all seven sampled requests, `ci build :ui-app -c tui -b checked` 27.0 s
+  against dub's 52.7 s, since a build makes only what its artifact needs
+  (CIC24). With nothing changed, `versions -b bench-static` is a tie (+0.4 ms
+  over 41 alternating pairs) and `font -c engine-unittest` is 55 ms of 10.3 s
+  slower (15 pairs); the other five are faster. `ci test --build-only` takes
+  144 ms.
+- **Remaining:** what the graph does not yet do:
+  `ci test` of the five benchmark suites outside the root recipe
+  (`libs/base/bench/blake3` and `utf`, `libs/event-horizon/bench/suite`,
+  `libs/tui/bench/render`, `libs/wired/bench/runtime`); `profiling -c unittest-tracy`, whose recipe reads `$SPARKLES_TRACY_PREFIX`, where CIC26
+  resolves tests without the shell's variables; the `dub-sdlang` binding,
+  whose sources lie beneath none of the graph's roots; the Wayland demos'
+  `generate.sh` (BGG7); what the matrix does not walk: the single-file packages, `-c` with another
+  test build type, and builds with DMD; the 55 ms
+  above; and the steps on hosts with no `ci`, which keep
   dub: the Windows legs (`ci/test-windows.sh`, the portable parker, the
   Win32 smoke and OS-API demos; no Nix there) and the FreeBSD VM's
   base.sync suite; on dub (`SPARKLES_DUB_PASSTHROUGH=1 dub` or
   `$SPARKLES_REAL_DUB`), the GPU read-backs, whose tests build their probes
   with `dub run`, which a `ci test` leg does not let a test start, the
   cloud-environment job's `dub test :base`, which checks the packages
-  `dub add-local` registered, `cursor-shapes.d` (in `ci/run-all.sh` too),
-  whose `raylib-d` range the graph refuses, and the OS-API demo loops: the graph
-  refuses the Wayland demos' `generate.sh` pre-generate step (BGG7), and the
-  X11 demos f08 to f11 include headers their recipes do not name (`Xrender.h`,
-  `Xge.h`), which dub finds through the shell's compiler wrapper and the
-  graph's hermetic ImportC step does not (the other 13 X11 demos agree); and the Nix backend's own builds,
+  `dub add-local` registered; and the Nix backend's own builds,
   until E4.
 
 ## E8: Interface cutoff
