@@ -363,26 +363,27 @@ its outcome changed (degraded, M11). The
 fixtures run each graph beside the single node the pipeline runs
 (`ci.check.referenceLinks.fixture`, `ci.check.blobPaths.fixture`).
 
-The other documentation commands have fixtures too, each running the
-command's body as `ci` does, a one-node graph with `ci`'s console, over a
-fixture repository, and pinning what it prints, its transcript and its exit
-status, so a change to any of them fails it (`command_fixture`):
-`ci check spec-evidence` (a stray citation fails it), `ci fix
-spec-evidence-backlog` (nothing written under `--dry-run`; a line whose
-citation resolves fails the check until the fix drops it), `ci check
-sidebar`, `ci check glossary`, `ci check credits`, and `ci docs
-fences-audit`, whose parts' graph prints what its single node prints. `ci
-check wasm-modules` has one for its refusal without its modules; its
-comparison needs the modules built for WASI and `node`, and runs as CI's
-`WebAssembly modules` job (TCM9). The hooks keep their invocations; their
-run over the whole tree is the lint job's `prek run --all-files`. An unresolved
-citation had left `ci check spec-evidence` exiting 0; fixed, and the
-fixtures found two more faults, fixed with them: `ci check credits` took an
-empty build file for an unreadable one, and the fence audit matched
-`srcExclude` against paths from the repository's root, not the docs root
-VitePress reads it from, so it counted the credits' parts as published
-pages (the pages that include them render their fences; the audit does not
-follow includes).
+The other documentation commands have fixtures too. Each runs the command's
+body as `ci` does, as a one-node graph with `ci`'s console, over a fixture
+repository. Each pins what the command prints, its transcript and its exit
+status (`command_fixture`):
+
+- `ci check spec-evidence`: a stray citation fails it, and so does each way of
+  hiding one: a name left in a comment or in the check's own test data, a Nix
+  name whose binding is gone, a row with an escaped pipe, a hyphenated package,
+  an unreadable file (`ci.check.specEvidence.missingTargets`). One fixture runs
+  `ci` as a process and checks its exit status and both output streams
+  (`ci.check.specEvidence.process`).
+- `ci fix spec-evidence-backlog`: the list is empty and may only shrink, so a
+  line excuses nothing, and the fix drops it. `--dry-run` writes nothing.
+- `ci check sidebar`, `ci check glossary` and `ci check credits`.
+- `ci docs fences-audit`: the graph prints what the single node prints.
+- `ci check wasm-modules`: the refusal without its modules. The comparison
+  needs modules built for WASI and `node`, so CI's `WebAssembly modules` job
+  runs it (TCM9).
+
+The hooks keep their invocations; the lint job's `prek run --all-files` runs
+them over the whole tree.
 
 ## M11: Statistics, commit checks and maintenance commands
 

@@ -1188,9 +1188,9 @@ struct CheckCommand
 
     @(Command("spec-evidence",
         shortDescription: "Check that every symbol a spec's evidence column cites resolves",
-        description: "Citations listed in docs/specs/evidence-backlog.txt are reported, not "
-        ~ "failed; a new unresolved citation fails, and so does a listed one that now resolves "
-        ~ "(`ci fix spec-evidence-backlog` rewrites the list).",
+        description: "A citation that resolves nowhere fails, and so do a line in "
+        ~ "docs/specs/evidence-backlog.txt, which may only shrink and is empty, and a tracked file "
+        ~ "that cannot be read.",
     ))
     struct SpecEvidence
     {
@@ -1325,11 +1325,11 @@ struct FixCommand
     }
 
     @(Command("spec-evidence-backlog",
-        shortDescription: "Rewrite docs/specs/evidence-backlog.txt to the citations that resolve nowhere now",
+        shortDescription: "Empty docs/specs/evidence-backlog.txt, which may only shrink",
     ))
     struct SpecEvidenceBacklog
     {
-        @(Option(`dry-run`, description: "Report what the backlog would hold; write nothing."))
+        @(Option(`dry-run`, description: "Report how many lines would go; write nothing."))
         bool dryRun;
 
         RunExpected!void run() => runOneNode("fix-spec-evidence-backlog", TaskKind.rewrite,
