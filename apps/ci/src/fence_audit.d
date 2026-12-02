@@ -1569,14 +1569,13 @@ private string[] trackedDocMarkdown(string root)
 {
     import std.process : execute;
     import sparkles.base.logger : error;
+    import sparkles.build_primitives.git_env : runGit;
     import std.string : endsWith;
 
-    auto cmd = ["git"];
-    if (root.length)
-        cmd ~= ["-C", root];
-    cmd ~= ["ls-files", "--", "docs", "README.md"];
-
-    const result = execute(cmd);
+    // A root named (`--root`, a fixture's) is that repository whatever git
+    // exported; without one, the repository the command runs in.
+    enum args = ["ls-files", "--", "docs", "README.md"];
+    const result = root.length ? runGit(args, root) : execute(["git"] ~ args);
     if (result.status != 0)
     {
         error(i"Failed to enumerate markdown files with git ls-files");
