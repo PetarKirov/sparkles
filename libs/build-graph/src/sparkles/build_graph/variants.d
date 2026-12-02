@@ -1081,7 +1081,7 @@ struct SourceScans
     PlanMemo memo;                  // the summaries kept across plans (BGP3), or null
     Mention[][string] texts;        // string-import files, by path
     string[][string] listings;      // by root and patterns
-    bool[string] reexporting;       // module name → re-exports isVersion
+    bool[string] reexporting;       // module name and roots → re-exports isVersion
     string[string][string] moduleIndex; // root → module name → file
     bool[string] linted;            // D files whose isVersion uses were checked
     Reached[string] reached;         // what `filesOf` found, by files and roots
@@ -1385,7 +1385,9 @@ struct SourceScans
     // visited once, so neither a cycle nor the order of asking shows.
     bool reexportsIsVersion(string module_, const string[] importPaths) @safe
     {
-        if (auto known = module_ in reexporting)
+        // As the roots say: another request's may resolve it otherwise.
+        const key = module_ ~ "\0" ~ importPaths.join("\0");
+        if (auto known = key in reexporting)
             return *known;
         bool[string] seen = [module_: true];
         string[] pending = [module_];
@@ -1411,7 +1413,7 @@ struct SourceScans
                     pending ~= imp.module_;
                 }
         }
-        return reexporting[module_] = result;
+        return reexporting[key] = result;
     }
 
     // The file a module name resolves to under `importPaths`, or null: from

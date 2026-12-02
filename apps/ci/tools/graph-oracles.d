@@ -2086,6 +2086,7 @@ Verdict[] oracleBgp2()
     Verdict[] vs;
     static string differs(ref const GraphRun a, ref const GraphRun b)
         => a.plan.text != b.plan.text ? "the rendered plans differ"
+        : a.plan.artifacts != b.plan.artifacts ? "the artifacts differ"
         : a.plan.graph.actions != b.plan.graph.actions ? "the actions differ"
         : a.plan.graph.edges != b.plan.graph.edges ? "the edges differ"
         : a.plan.requests != b.plan.requests || a.plan.targets != b.plan.targets ? "the counts differ" : null;
@@ -2295,7 +2296,6 @@ Verdict[] oracleBgp6()
     import sparkles.build_graph.variants : RequestProfile;
     import sparkles.build_primitives.task.action : EnvEntry;
 
-    auto shadow = Environment.set(["SPARKLES_CI_PLAN_SHADOW": "1"]);
     enum lib = "src/sparkles/zz_op6a/m.d", user = "src/sparkles/zz_op6b/m.d", other = "src/sparkles/zz_op6a/n.d",
         data = "views/d.txt";
     enum libText = "module sparkles.zz_op6a.m;\n\nimport sparkles.zz_op6a.n;\n\nint f() => 1;\nversion (ZzMentioned) {}\n"
@@ -2406,8 +2406,10 @@ Verdict[] oracleBgp6()
     requests[3].o.packages = [a.name, b.name, c.name, "versions", "release"];
 
     Verdict[] vs;
-    foreach (ref r; requests)
+    foreach (ri, ref r; requests)
     {
+        // The last against plans made without the store's summaries too.
+        auto shadow = Environment.set(["SPARKLES_CI_PLAN_SHADOW": ri + 1 == requests.length ? "independent" : "1"]);
         const cache = freshCache("bgp6");
         // Planned and taken back once first.
         string why;
@@ -2441,6 +2443,14 @@ Verdict[] oracleBgp6()
                     why = what ~ ": the request after it planned again";
             }
         }
+        // Edits kept one upon another, with no fresh plan between.
+        foreach (upTo; [true, false])
+            foreach (ref e; [edits[0], edits[9], edits[2]])
+            {
+                upTo ? e.apply() : e.revert();
+                if (!planned(e.name ~ ", upon the others").planReused && !why.length)
+                    why = e.name ~ ", upon the others, planned again";
+            }
         vs ~= Verdict(r.name, why, text(total, " edits and reverts: ", kept, " took the kept plan, each the fresh one, and ",
             total - kept, " planned again"));
         if (why.length)

@@ -231,7 +231,8 @@ struct DirectoryListings(D)
         if (opened.hasError)
         {
             const k = opened.error.kind;
-            return answer(k == ErrorKind.notFound || k == ErrorKind.notADirectory ? State.missing : State.unknown);
+            // Its parent lists it, so one that is gone went since: no answer.
+            return answer(k == ErrorKind.notADirectory ? State.missing : State.unknown);
         }
         if (e is null)
         {

@@ -1313,7 +1313,7 @@ struct PackageRequest
 
     /// The request as a plan request holds it (BGP2).
     string toString() const @safe pure
-        => text(subPackage, "|", directory, "|", singleFile, "|", configuration, "|", buildType);
+        => listed([subPackage, directory, singleFile, configuration, buildType]);
 }
 
 /// What a run asks for, beyond its package.
@@ -1474,6 +1474,15 @@ private immutable string[] systemDirectories = ["CPATH", "C_INCLUDE_PATH", "CPLU
 private bool namesSearchedDirectories(string name) @safe pure
     => !systemDirectories.canFind(name) && (name.canFind("PATH") || name.canFind("DIR"));
 
+// `items` as one text, each after its length: no two lists share one.
+private string listed(const string[] items) @safe pure
+{
+    string s = text(items.length, ":");
+    foreach (i; items)
+        s ~= text(i.length, ":", i);
+    return s;
+}
+
 // The request a plan answers: what planning reads that its read set does not
 // hold. `ci`'s own binary is in it, so a rebuilt `ci` plans again, and so is
 // the toolchain table's digest, so a host's variables it supplies need not be
@@ -1495,20 +1504,20 @@ private string planRequestOf(string root, string only, const ref Tools tools, st
         text("store ", layoutVersion, " ", formatVersion),
         "ci " ~ exe ~ " " ~ ambientIdentity(exe),
         "root " ~ root, "only " ~ only, "toolchain " ~ toolchain, text("lint ", lint),
-        "packages " ~ packages.join(" "), text("coverage ", coverage), "single " ~ singleFiles.join(" "),
-        "applications " ~ applications.join(" "), "host " ~ host().join(" "),
+        "packages " ~ listed(packages), text("coverage ", coverage), "single " ~ listed(singleFiles),
+        "applications " ~ listed(applications), "host " ~ host().join(" "),
         "toolchains " ~ environment.get("SPARKLES_TOOLCHAINS", "") ~ " " ~ toolchainTableDigest(),
         "sources " ~ d.sources, "pkg-config " ~ d.pkgConfig,
     ];
     foreach (ref r; requests)
         parts ~= "request " ~ r.toString;
     if (testConfiguration.length || testBuildType.length)
-        parts ~= "test " ~ testConfiguration ~ "|" ~ testBuildType;
+        parts ~= "test " ~ listed([testConfiguration, testBuildType]);
     parts ~= "profile " ~ profileText(base);
     foreach (ref tp; profiles)
-        parts ~= "profile " ~ tp.packages.join(" ") ~ " " ~ profileText(tp.profile);
+        parts ~= "profile " ~ listed(tp.packages) ~ " " ~ profileText(tp.profile);
     foreach (config; hostApplications.keys.sort.release)
-        parts ~= "for " ~ config ~ " " ~ hostApplications[config].join(" ");
+        parts ~= "for " ~ listed([config]) ~ listed(hostApplications[config]);
     const vars = pkgConfigEnvironment();
     foreach (name; vars.keys.sort.release)
         parts ~= "env " ~ name ~ "=" ~ vars[name];
@@ -1641,8 +1650,9 @@ private final class QueryCheck
         }
         bool ok;
         string output;
-        if (!ask(driver, args, ok, output))
-            return false;
+        const unanswered = SystemPkgConfig.unanswered;
+        if (!ask(driver, args, ok, output) || SystemPkgConfig.unanswered != unanswered)
+            return false; // asked of no one
         return ok == succeeded && blake3(cast(const(ubyte)[]) text(ok ? 0 : 1, "\n", output)) == answer;
     }
 
@@ -1971,7 +1981,11 @@ private string shadowDifference(string cache, string request, const ref Planned 
     Planned again;
     const held = takeAgain(again);
     auto now = reusable(again);
-    if (!held || !sameReads(a, now))
+    // A file changed while the fresh plan was made, and back since, is told
+    // from a plan that is wrong by making another.
+    const second = plan();
+    auto c = reusable(second);
+    if (!held || !sameReads(a, now) || !second.error.length && planDifference(a, c) is null)
     {
         trace(i"plan: the shadow check met a change made since the plan was taken: $(what)");
         return null;
@@ -2232,7 +2246,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         {
             import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
             auto spanK = PlanSpan("keepPlan");
-        if (reuse && !dry && !g.plan.error.length && SystemPkgConfig.unanswered == unanswered)
+        if (reuse && !dry && !g.plan.error.length && SystemPkgConfig.unanswered == unanswered && !g.plan.reads.conflicting)
             planDigest = keepPlan(o.cache, request, g.plan, clock);
         }
     }
@@ -2241,11 +2255,15 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     string delegate() shadow;
     if (reused && !dry)
     {
+        import std.algorithm.comparison : among;
+
         shadow = () {
             forgetPkgConfigAnswers();
-            pkgConfigAnswerDir = buildPath(o.cache, "pkg-config-answers");
+            // `independent`: without the store's summaries and answers either.
+            const apart = environment.get("SPARKLES_CI_PLAN_SHADOW", "") == "independent";
+            pkgConfigAnswerDir = apart ? null : buildPath(o.cache, "pkg-config-answers");
             pkgConfigAnswersWritable = !dry;
-            planMemo = new StoredPlanMemo(o.cache, !dry);
+            planMemo = apart ? null : new StoredPlanMemo(o.cache, !dry);
             return shadowDifference(o.cache, request, keptPlan, () => planRepository(root, false, only, tools,
                 g.toolchain.identity, !o.noLayoutLint, o.packages, o.coverage, o.singleFiles, o.applications,
                 o.hostApplications, o.requests, o.testConfiguration, o.testBuildType, base, o.profiles), (out Planned again) {
@@ -2255,7 +2273,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
                 });
         };
         keptPlan = g.plan;
-        if (environment.get("SPARKLES_CI_PLAN_SHADOW", "") == "1")
+        if (environment.get("SPARKLES_CI_PLAN_SHADOW", "").among("1", "independent"))
         {
             if (const why = shadow())
                 return PreparedRun(GraphRun(why));

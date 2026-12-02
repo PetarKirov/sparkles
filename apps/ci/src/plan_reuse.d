@@ -53,7 +53,7 @@ import sparkles.build_primitives.workspace.discovery : EnvironmentSource, ReadEn
 
 /// The cache's own format: any change to what it holds, or to how a request
 /// or an entry is checked, moves it.
-enum uint planCacheFormat = 7;
+enum uint planCacheFormat = 8;
 
 /// BGK5: the clock a plan was made by, as the file system holding the cache
 /// keeps it (the mtime of a file written as planning began), and that file

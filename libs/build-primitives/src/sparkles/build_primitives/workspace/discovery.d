@@ -83,6 +83,9 @@ struct ReadEntry
 struct ReadSet
 {
     ReadEntry[] entries; ///
+    /// Whether one read found otherwise than another of the same did: a file
+    /// changed meanwhile, and no one set of entries says what was read.
+    bool conflicting;
 
     /// Records that the file `path` was read, holding `bytes`, or was absent.
     void add(string path, scope const(ubyte)[] bytes, bool found) @safe pure nothrow
@@ -118,6 +121,8 @@ struct ReadSet
         if (lo < entries.length && entries[lo].path == e.path && entries[lo].kind == e.kind
                 && entries[lo].names == e.names)
         {
+            if (entries[lo] != e)
+                conflicting = true;
             entries[lo] = e;
             return;
         }
