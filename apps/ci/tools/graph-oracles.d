@@ -2063,7 +2063,7 @@ Verdict[] oracle8()
 // === Oracle BGP2: a plan reused while nothing it read changes ===
 
 /// BGP2: a request planned twice takes the kept plan the second time, the
-/// same as the fresh one; an edited module, a new one in a listed directory,
+/// same as the fresh one, as does one after a body's edit; a renamed module, a new one in a listed directory,
 /// a path planning probed and found absent, a changed variable and a changed
 /// answer to a `pkg-config` query whose search path is outside the Nix store
 /// each plan again. Every run plans successfully, and each mutation follows
@@ -2180,13 +2180,23 @@ Verdict[] oracleBgp2()
             ~ "binds the serial leg to -t 1 and the parallel one to -t 3");
     }
 
+    // BGP5: a body edited keeps the plan, which is the one a fresh cache makes;
+    // what planning takes from the file, changed, plans again.
     pkg.put("src/sparkles/zz_op2/m.d", "module sparkles.zz_op2.m;\n\nunittest\n{\n    assert(true);\n}\n");
     auto edited = run(pkg.name, cache, o);
-    auto editedAgain = run(pkg.name, cache, o);
+    auto editedFresh = run(pkg.name, freshCache("bgp2-edited"), o);
+    pkg.put("src/sparkles/zz_op2/m.d", "module sparkles.zz_op2.renamed;\n\nunittest\n{\n    assert(true);\n}\n");
+    auto renamed = run(pkg.name, cache, o);
+    auto renamedAgain = run(pkg.name, cache, o);
+    pkg.put("src/sparkles/zz_op2/m.d", "module sparkles.zz_op2.m;\n\nunittest\n{\n    assert(true);\n}\n");
     vs ~= Verdict("step 2, a file", failed(edited, "the edited request") ? failed(edited, "the edited request")
-        : edited.planReused ? "an edited module's request took the kept plan"
-        : !editedAgain.planReused ? "the request after it planned again" : differs(edited, editedAgain),
-        "an edited module planned again, and its plan was kept");
+        : failed(editedFresh, "the fresh request") ? failed(editedFresh, "the fresh request")
+        : failed(renamed, "the renamed request") ? failed(renamed, "the renamed request")
+        : !edited.planReused ? "a body edited planned again"
+        : editedFresh.planReused ? "a fresh cache held a plan" : differs(edited, editedFresh) ? differs(edited, editedFresh)
+        : renamed.planReused ? "a module renamed took the kept plan"
+        : !renamedAgain.planReused ? "the request after it planned again" : differs(renamed, renamedAgain),
+        "an edited body took the kept plan, equal to a fresh one; a renamed module planned again, and its plan was kept");
 
     const before3 = reusedNow(pkg.name);
     pkg.put("src/sparkles/zz_op2/n.d", "module sparkles.zz_op2.n;\n");
