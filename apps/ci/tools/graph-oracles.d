@@ -3599,7 +3599,7 @@ preBuildCommands "echo before"
         const ours = exists(binary) ? execute([binary, "x"]).output : null;
         if (exists(binary))
             std.file.remove(binary);
-        const d = execute(["dub", "build", "-q", "--skip-registry=all", "--root=" ~ root, ":" ~ app.name,
+        const d = execute(["dub", "build", "-q", "--skip-registry=all", "--compiler=ldc2", "--root=" ~ root, ":" ~ app.name,
             "--config=alt", "--build=zz-e7"]);
         const theirs = d.status == 0 && exists(binary) ? execute([binary, "x"]).output : null;
         vs ~= Verdict("step 1", r.status != 0 ? "ci build failed:" ~ tailOf(r.output)
@@ -3631,7 +3631,7 @@ preBuildCommands "echo before"
         const ours = exists(archive) ? symbols(archive) : null;
         if (exists(archive))
             std.file.remove(archive);
-        const d = execute(["dub", "build", "-q", "--skip-registry=all", "--root=" ~ root, ":" ~ lib.name,
+        const d = execute(["dub", "build", "-q", "--skip-registry=all", "--compiler=ldc2", "--root=" ~ root, ":" ~ lib.name,
             "--config=alt"]);
         const theirs = d.status == 0 && exists(archive) ? symbols(archive) : null;
         vs ~= Verdict("step 3", r.status != 0 ? "ci build failed:" ~ tailOf(r.output)
