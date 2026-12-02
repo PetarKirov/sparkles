@@ -1364,10 +1364,40 @@ re-executes a given set of actions **cold and unshared**:
 - **Unshared:** its outputs go to a private store, created empty for the check
   and discarded after it, and never reach the shared store or a binary cache.
 
-The check compares each action's output digests, manifest, diagnostics and
-exit status with its published result. A difference **must** fail the check,
+The check compares each action's output digests and executable bits, and its
+exit status, with its published result. Where several published manifests hold,
+it compares with the result it is told, and it **must not** change which of them
+a later run takes. What a rerun reports reading **must not** flag or remove a
+result. A difference **must** fail the check,
 name the action, its result key and each differing item, and remove the
-published result as BGS7's removal does. BGS3's nondeterminism reports feed the same report.
+published result as BGS7's removal does. A result that a live lease keeps
+**must** be reported as kept, so its caller can remove it once the lease ends.
+The check **must** also say which published result each action was compared
+with: an action that only ran again was not checked. It compares with no other
+result than the one it is told, none for a task it is not told of, and it
+removes none whose inputs, read again, changed while the action ran. A differing result it cannot remove is on record before
+it is reported, so stopping the check loses none, and the run that leased it
+removes it once its leases end, before any eviction, with the digest record an
+eviction left. Diagnostics are not compared yet: they name each run's own
+directories. BGS3's nondeterminism reports feed the same report.
+
+Known gaps:
+
+- **What a rerun read is not compared.** A compile that reads other files and
+  writes the same outputs passes, so a result can be kept under a key that
+  misses an input.
+- **An output it cannot read counts as missing.** The rerun's unreadable file is
+  left out of its outputs, so a good result is reported as differing, and removed.
+- **Stored bytes are sampled.** The comparison uses the recorded digests, so a
+  stored output altered at the same size passes unless the lookup rehashes it.
+- **An input made from its digest record may differ.** The rerun then ran on
+  other inputs (`keyStale`), and is compared all the same: it can pass, or a
+  good result can be removed.
+- **`--task` outside the recorded run.** With a record that holds no result
+  keys, a task named by hand is compared with whatever its lookup finds, and a
+  difference removes that result, though the record does not name it.
+- **An empty sample passes.** With no keyed result recorded, `ci cache verify
+--rerun` checks nothing and exits 0.
 
 _Rationale:_ a determinism check must run cold and unshared, or it tests the
 cache ([reproducibility](../../../research/build-systems/reproducibility.md)).
