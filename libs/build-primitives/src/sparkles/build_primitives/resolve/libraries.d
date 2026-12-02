@@ -386,7 +386,12 @@ final class SystemPkgConfig : PkgConfigDriver
             string[string] all = overrides.dup;
             foreach (name, value; env)
                 all[name] = value;
-            return execute([executable] ~ arguments, all, overrides is null ? Config.none : Config.newEnv);
+            auto r = execute([executable] ~ arguments, all, overrides is null ? Config.none : Config.newEnv);
+            // Killed by a signal (itself, or beneath a shell wrapper, which
+            // reports 128 and the signal), or never run by that wrapper: no answer.
+            if (r.status < 0 || r.status >= 126)
+                spawnFailed = true;
+            return r;
         }
         catch (Exception e)
         {

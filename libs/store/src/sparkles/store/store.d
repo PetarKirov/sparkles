@@ -1052,8 +1052,22 @@ struct Store(D)
                     list ~= other;
             }
             auto dir = writeV().walk("manifests");
-            if (!dir.hasError && !dir.value.writeFileAtomic(declaredKey, manifestListText(list)).hasError)
-                grew();
+            const written = manifestListText(list);
+            if (dir.hasError || dir.value.writeFileAtomic(declaredKey, written).hasError)
+                return;
+            grew();
+            // BGS12: what a lookup read here is no longer what is here: the next
+            // finds this list, whose first manifest is the one this hit held to.
+            // Another process's list in its place leaves the one that was read,
+            // which the next run finds changed.
+            if (evidence !is null)
+            {
+                ubyte[] bytes;
+                Stat st;
+                if (readBytes(v, "manifests/" ~ declaredKey, bytes, st, identityMask)
+                        && bytes == cast(const(ubyte)[]) written)
+                    evidence("manifests/" ~ declaredKey, &st, bytes);
+            }
         }
     }
 
