@@ -898,9 +898,11 @@ struct Store(D)
             auto dir = writeV().walk("probes");
             if (dir.hasError)
                 return false;
+            const there = !dir.value.statAt(digest).hasError;
             if (dir.value.writeFileAtomic(digest, p.text).hasError)
                 return false;
-            grew();
+            if (!there)
+                grew();
             probeBlocks.remove(digest);
             return true;
         }
@@ -1055,7 +1057,9 @@ struct Store(D)
             const written = manifestListText(list);
             if (dir.hasError || dir.value.writeFileAtomic(declaredKey, written).hasError)
                 return;
-            grew();
+            // An order changed is no growth (BGS5).
+            if (list.length > current.length)
+                grew();
             // BGS12: what a lookup read here is no longer what is here: the next
             // finds this list, whose first manifest is the one this hit held to.
             // Another process's list in its place leaves the one that was read,
