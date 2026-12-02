@@ -66,6 +66,15 @@ struct RunLayout
     /// With `check`, the tasks it checks (CIC13's sample); empty checks every
     /// keyed action, and the rest are looked up as in a run.
     string[] checkTasks;
+    /// With `check`, the result key each task must be compared with, by task:
+    /// another result, which the lookup may lead to when an input changed, is
+    /// neither compared nor removed, nor is any result of a task it does not
+    /// name. Empty compares each task with the result its lookup finds.
+    string[string] checkKeys;
+    /// BGS9: a file of result keys, a line each. A check appends each differing
+    /// result that it could not remove, as it finds it; a run, once its leases
+    /// ended, removes each result named there. Empty for neither.
+    string suspects;
     /// BGS7: the tasks to replace. Each runs with its lookup bypassed, and its
     /// result replaces the published one, which moves to `trash/`.
     string[] replaceTasks;
@@ -534,6 +543,12 @@ struct RunStats
     /// The tasks that executed, in the order they finished; every other
     /// keyed task was reused.
     string[] executedTasks;
+    /// BGS9: per task a check compared, the key of the published result it
+    /// was compared with; a task that merely ran again is not among them.
+    string[string] compared;
+    /// BGS9: the keys of the results a check found to differ, each removed;
+    /// and those it could not remove, a live lease holding them.
+    string[] suspects, suspectsKept;
     /// How many results the run published: none leaves the store as eviction
     /// found it, which it need not look at again (BGS5).
     size_t published;
@@ -1942,13 +1957,14 @@ struct ActionDriver
         bool keyedConservatively; // the hit, a failure under its BGK6 key
         bool lookupUnsettled; // the lookup met a corrupt or unreadable entry (not a mark)
         bool lookupCut; // the hit came through unread bodies (BGK10)
+        string wantedKey; // with a check: the one result it compares, whatever else matches first
         const(ResultRecord)* lookupReporting()
         {
             const sample = store.hashSample;
             if (rehashHit)
                 store.hashSample = 1;
             store.brokenSeen = false;
-            auto r = lookup(**a, declared, keyedConservatively, lookupCut);
+            auto r = lookup(**a, declared, keyedConservatively, lookupCut, wantedKey, checking);
             store.hashSample = sample;
             lookupUnsettled = store.brokenSeen;
             // Taken before any notice: delivering one can park this fiber
@@ -1965,7 +1981,14 @@ struct ActionDriver
             return r;
         }
         if (declared.length && checking)
+        {
+            const expected = layout.checkKeys.get(id.text, null);
+            wantedKey = expected;
             checked = lookupReporting();
+            // A task the checked run has no result of has nothing to compare.
+            if (checked !is null && layout.checkKeys.length && checked.resultKey != expected)
+                checked = null; // another input's result: not this check's
+        }
         else if (declared.length && !replacing)
         {
             if (auto hit = lookupReporting())
@@ -2161,15 +2184,46 @@ struct ActionDriver
             if (checked !is null)
             {
                 const differing = differences(*checked, record);
+                // Copied: the lookups after it reuse their record.
+                const key = checked.resultKey.idup;
+                wantedKey = key;
+                // An input that changed while the action ran makes it another
+                // result's: nothing is compared, and nothing is removed.
+                if (differing.length)
+                {
+                    // What this run read before it is no answer to that.
+                    forgetReads();
+                    string nowPreimage;
+                    declared = declaredPreimage(**a, nowPreimage) ? declaredKeyOf(nowPreimage) : null;
+                    const again = declared.length ? lookupReporting() : null;
+                    if (again is null || again.resultKey != key)
+                    {
+                        ctx.notice("not compared: its inputs changed while it ran");
+                        return outcome;
+                    }
+                }
+                stats.compared[id.text] = key;
                 if (differing.length)
                 {
                     stats.miss("nondeterministic");
-                    ctx.output(OutputStream.stderr, "nondeterministic: result " ~ checked.resultKey
-                        ~ " differs in " ~ differing ~ "; removed");
                     string[] held;
-                    const key = checked.resultKey;
-                    cast(void) store.remove((ref const ResultRecord r) => r.resultKey == key,
-                        (string h) => holderRuns(h), held);
+                    const gone = store.remove((ref const ResultRecord r) => r.resultKey == key,
+                        (string h) => holderRuns(h), held).canFind(key);
+                    (gone ? stats.suspects : stats.suspectsKept) ~= key;
+                    // On disk before it is said: a check stopped now has told
+                    // its caller what to remove.
+                    if (!gone && layout.suspects.length)
+                        (() @trusted {
+                            import std.file : append;
+
+                            try
+                                append(layout.suspects, key ~ "\n");
+                            catch (Exception e)
+                                ctx.notice("cannot record the differing result: " ~ e.msg);
+                        })();
+                    ctx.output(OutputStream.stderr, "nondeterministic: result " ~ key ~ " differs in " ~ differing
+                        ~ (gone ? "; removed" : held.length ? "; not removed: a live lease holds it"
+                            : "; not removed"));
                     // An authoritative failure (ci task-DAG CIC13).
                     return TaskOutcome(Failed(FailureReason.contract));
                 }
@@ -3498,8 +3552,11 @@ struct ActionDriver
         return lookup(a, declared, conservative, cut);
     }
 
-    // ditto; `cut` says the hit came through unread bodies (BGK10).
-    private const(ResultRecord)* lookup(ref const Action a, string declared, out bool conservative, out bool cut)
+    // ditto; `cut` says the hit came through unread bodies (BGK10), and
+    // `wanted`, when given, is the one result a manifest may lead to. A lookup
+    // that only `looks`, a check's, leaves the manifests as they are (BGS9).
+    private const(ResultRecord)* lookup(ref const Action a, string declared, out bool conservative, out bool cut,
+        string wanted = null, bool looks = false)
     {
         // BGS6: a success must record each file the action declares.
         string[] required;
@@ -3520,9 +3577,13 @@ struct ActionDriver
             if (holds(m, now, masking))
             {
                 const key = resultKey(declared, m);
+                if (wanted.length && key != wanted)
+                    continue;
                 if (auto r = withStore!((ref s) => s.find(key, required))(this))
                 {
                     cut = now.files.length > 0;
+                    if (looks)
+                        return r;
                     withStore!((ref s) => s.useManifest(declared, cut ? now : m, key, list, cut))(this);
                     return r;
                 }
@@ -4298,6 +4359,21 @@ struct ActionDriver
         if (path.startsWith(layout.root ~ "/"))
             return path[layout.root.length + 1 .. $];
         return path;
+    }
+
+    // Forgets what this run read of the worktree and decided from it, so the
+    // next key and lookup see it as it now is (BGS9).
+    private void forgetReads()
+    {
+        digests = null;
+        treeDigests = null;
+        treesIncomplete = null;
+        blockHolds = null;
+        firstPresent = null;
+        stringPresent = null;
+        presentNow = null;
+        listings.beginCheck();
+        store.forgetProbes();
     }
 
     // The digest of the file a manifest path names, read once per run
@@ -5466,6 +5542,10 @@ in (stats.length == parts.length, "one stats slot per part")
         driver.finish();
     foreach (k, driver; router.drivers)
         stats[k] = driver.stats;
+    // BGS9: its own leases ended, and before any eviction.
+    foreach (k, ref part; parts)
+        if (!part.layout.check && part.layout.suspects.length && part.layout.cache.length)
+            removeSuspects(part.layout, stats[k]);
     foreach (i, outcome; result.outcomes)
     {
         const k = router.partOf[i];
@@ -5474,6 +5554,27 @@ in (stats.length == parts.length, "one stats slot per part")
     if (!ran)
         return RunResult(exitCode: 2);
     return result;
+}
+
+// Removes each result `layout.suspects` names, noting in `stats` which are
+// gone and which a live lease still keeps.
+private void removeSuspects(const ref RunLayout layout, ref RunStats stats) @system
+{
+    import std.array : appender;
+    import std.file : exists, readText;
+    import std.string : lineSplitter, strip;
+
+    if (!exists(layout.suspects))
+        return;
+    foreach (line; readText(layout.suspects).lineSplitter)
+    {
+        const key = line.strip.idup;
+        if (!key.length || stats.suspects.canFind(key) || stats.suspectsKept.canFind(key))
+            continue;
+        auto said = appender!string;
+        const gone = storeOperation(layout.cache, "forget-key=" ~ key, said) == 0;
+        (gone ? stats.suspects : stats.suspectsKept) ~= key;
+    }
 }
 
 // The driver of `part`'s actions among the run's `nodes`, its generators
@@ -5815,6 +5916,290 @@ private void tickLiveView(ref Sched s, LiveView view, const(bool)* working)
     const r = runActions(nodes, g, layout, log, 1, &stats, false, handlers, reporting);
     assert(r.exitCode == 0, log[]);
     assert(seen.length && seen == stats.resultKeys[made.text], text(seen, " ", stats.resultKeys));
+}
+
+/// BGS9: a differing result that a live lease holds is reported as kept, not
+/// as removed, and is removed once that lease ends; and the key compared is
+/// recorded, so an action that only ran again is told from one compared.
+@("build_graph.execute.check.aLeasedSuspectIsReportedKept")
+@system unittest
+{
+    import core.sys.posix.unistd : getppid;
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, readText, remove, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_graph.store : layoutVersion;
+    import sparkles.build_primitives.task.model : taskId;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("check-lease-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            rmdirRecurse(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    mkdirRecurse(root);
+    const id = taskId("generate", "r.random", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.generate, id, 0,
+        // With the file `gone`, it takes away the result it is compared with as
+        // it runs, as an input's change would.
+        TaskAction(ProcessAction(argv: [sh, "-c", "[ -e " ~ buildPath(top, "gone") ~ " ] && rm -rf "
+            ~ buildPath(cache, "build") ~ "/v*/results/*; head -c 16 /dev/urandom | od -An -tx1 > $OUT/done"],
+            envDelta: [EnvEntry("PATH", environment.get("PATH", ""))])),
+        [DeclaredOutput("done")], defaultWeight(ActionKind.generate));
+    RunStats stats;
+    string[string] expected;
+    const suspects = buildPath(top, "suspects");
+    string runOnce(string name, bool check)
+    {
+        const run = buildPath(cache, "runs", name);
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache);
+        layout.check = check;
+        layout.checkKeys = expected.dup;
+        layout.suspects = check ? suspects : null;
+        auto log = appender!string;
+        cast(void) runActions(executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]), g, layout,
+            log, 1, &stats);
+        return log[];
+    }
+    cast(void) runOnce("a", false);
+    const key = stats.resultKeys[id.text];
+    // Another result than the run's is neither compared nor removed.
+    expected = [id.text: "another"];
+    cast(void) runOnce("other", true);
+    assert(!stats.compared.length && !stats.suspects.length && !stats.suspectsKept.length, text(stats.compared));
+    // Nor is a result of a task the run's keys do not name.
+    expected = ["generate:another": key];
+    cast(void) runOnce("unnamed", true);
+    assert(!stats.compared.length && !stats.suspects.length && !stats.suspectsKept.length, text(stats.compared));
+    expected = [id.text: key];
+    // The lease of a process that runs: this one's parent.
+    const leases = buildPath(cache, "build", text("v", layoutVersion), "leases", key);
+    mkdirRecurse(leases);
+    const lease = buildPath(leases, text(getppid, "-1"));
+    write(lease, "");
+    const log = runOnce("b", true);
+    assert(stats.compared.get(id.text, null) == key && stats.suspectsKept == [key] && !stats.suspects.length, log);
+    assert(log.canFind("not removed: a live lease holds it"), log);
+    assert(readText(suspects) == key ~ "\n", "journaled as it was found");
+    remove(lease);
+    // Evicted meanwhile, it leaves a digest record, which goes too.
+    auto said = appender!string;
+    assert(storeOperation(cache, "evict=0", said) == 0, said[]);
+    const record = buildPath(cache, "build", text("v", layoutVersion), "records", key);
+    assert(exists(record), "eviction kept its digest record");
+    assert(storeOperation(cache, "forget-key=" ~ key, said) == 0 && !exists(record), said[]);
+    // Nothing is published now, so the action runs again and compares nothing.
+    cast(void) runOnce("c", true);
+    assert(stats.executedTasks == [id.text] && !stats.compared.length, text(stats.compared));
+    // Nor is anything compared when its result is another's once it ran.
+    expected = null;
+    cast(void) runOnce("d", false);
+    write(buildPath(top, "gone"), "");
+    const during = runOnce("e", true);
+    assert(!stats.compared.length && !stats.suspects.length && !stats.suspectsKept.length
+        && during.canFind("not compared: its inputs changed"), during);
+    // Nor when one of its inputs is edited while it runs, though the run
+    // read that input before: the published result stays.
+    remove(buildPath(top, "gone"));
+    const input = buildPath(root, "input");
+    write(input, "one");
+    g.actions[0].action.match!((ref ProcessAction p) {
+        p.argv = [sh, "-c", "[ -e " ~ buildPath(top, "edit") ~ " ] && echo two > " ~ input
+            ~ "; head -c 16 /dev/urandom | od -An -tx1 > $OUT/done", "./input"];
+    }, (ref _) {});
+    cast(void) runOnce("f", false);
+    const edited = stats.resultKeys[id.text];
+    write(buildPath(top, "edit"), "");
+    const while_ = runOnce("g", true);
+    assert(!stats.compared.length && !stats.suspects.length && while_.canFind("not compared: its inputs changed"), while_);
+    said = appender!string;
+    cast(void) storeOperation(cache, "list", said);
+    assert(said[].canFind(edited), said[]);
+}
+
+/// BGS9: a check compares with the result the checked run used, though another
+/// manifest of the same inputs comes first, and leaves that order; a probe block
+/// that went while it ran leaves nothing to compare; and what a rerun reports
+/// reading is no difference.
+@("build_graph.execute.check.theRunsOwnResultAlone")
+@system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, remove, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : taskId;
+
+    string onPath(string name)
+    {
+        foreach (dir; environment.get("PATH", "").splitter(':'))
+            if (dir.length && exists(buildPath(dir, name)))
+                return buildPath(dir, name);
+        return null;
+    }
+    const sh = onPath("sh"), rm = onPath("rm");
+    assert(sh.length && rm.length, "sh and rm are on PATH");
+    const top = buildPath(tempDir, text("check-manifest-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            rmdirRecurse(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), drop = buildPath(top, "drop"),
+        silent = buildPath(top, "silent");
+    mkdirRecurse(buildPath(root, "lib"));
+    const string[string] texts = ["a": "module a;\n", "b": "module b;\n"];
+    foreach (n; ["a", "b"])
+        write(buildPath(root, "lib", n ~ ".d"), texts[n]);
+    // What the compiler reports it read, and where it searched.
+    void reports(string[] modules...)
+    {
+        string s;
+        foreach (n; modules)
+            s ~= hexOf(blake3(texts[n])[]) ~ "  lib/" ~ n ~ ".d\n";
+        write(buildPath(top, "digests"), s);
+    }
+    write(buildPath(top, "probes"), "format 1\ncandidates .di .d\nroot " ~ root ~ "/lib\nprobe - - none\n");
+    const id = taskId("compile", "r.user", "library", "ldc", "abc").value;
+    ActionGraph g;
+    g.actions ~= Action(ActionKind.compile, id, 0, TaskAction(ProcessAction(argv: [sh, "-c",
+        "c() { while IFS= read -r l; do printf '%s\\n' \"$l\"; done < \"$1\" > \"$2\"; }; { [ -e " ~ silent ~ " ] || c " ~ top
+        ~ "/digests $MEASURE/digests; } && c " ~ top ~ "/probes $MEASURE/probes && if [ -e " ~ drop ~ " ]; then "
+        ~ rm ~ " -rf " ~ cache ~ "/build/v*/probes; printf other; else printf o; fi > $OUT/x.o", "sh", "-I=lib",
+        "--makedeps-digests=$MEASURE/digests"])), [DeclaredOutput("x.o")], defaultWeight(ActionKind.compile));
+    RunStats stats;
+    size_t runs;
+    string[string] expected;
+    string runOnce(bool check)
+    {
+        const run = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache);
+        layout.check = check;
+        layout.checkKeys = expected.dup;
+        auto log = appender!string;
+        stats = RunStats.init;
+        cast(void) runActions(executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]), g, layout,
+            log, 1, &stats);
+        return log[];
+    }
+    reports("a");
+    cast(void) runOnce(false);
+    const keyA = stats.resultKeys[id.text];
+    // The same report, the same bytes.
+    const same = runOnce(true);
+    assert(stats.compared.get(id.text, null) == keyA && !stats.suspects.length, same);
+
+    // What it reports, or that it reports nothing, flags nothing.
+    write(silent, "");
+    const unreported = runOnce(true);
+    remove(silent);
+    assert(stats.compared.get(id.text, null) == keyA && !stats.suspects.length, unreported);
+    reports("a", "b");
+    const more = runOnce(true);
+    reports("a");
+    assert(stats.compared.get(id.text, null) == keyA && !stats.suspects.length, more);
+
+    // A block removed while it ran: a lookup now would find nothing.
+    write(drop, "");
+    const dropped = runOnce(true);
+    remove(drop);
+    assert(!stats.compared.length && !stats.suspects.length && dropped.canFind("not compared: its inputs changed"),
+        dropped);
+    cast(void) runOnce(false); // writes the block again
+
+    // Another manifest of the same inputs first: the run's own is checked.
+    write(buildPath(root, "lib/a.d"), "module a; // edited\n" ~ texts["a"]);
+    reports("b");
+    cast(void) runOnce(false);
+    const keyB = stats.resultKeys[id.text];
+    assert(stats.executedTasks == [id.text] && keyB != keyA, text(stats.executedTasks));
+    write(buildPath(root, "lib/a.d"), texts["a"]);
+    reports("a");
+    expected = [id.text: keyA];
+    const wanted = runOnce(true);
+    assert(stats.compared.get(id.text, null) == keyA && !stats.suspects.length, wanted);
+    // A check only looks: the next run is served as it was before.
+    expected = null;
+    cast(void) runOnce(false);
+    assert(!stats.executedTasks.length && stats.resultKeys[id.text] == keyB, text(stats.resultKeys));
+}
+
+/// BGS9, as `ci pipeline` runs it: a check within a run meets that run's own
+/// lease on a differing result, which the run removes once it ended.
+@("build_graph.execute.check.theRunsOwnLeaseEnds")
+@system unittest
+{
+    import std.algorithm.iteration : splitter;
+    import std.array : appender;
+    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, Succeeded, taskId;
+
+    const top = buildPath(tempDir, text("check-own-lease-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            rmdirRecurse(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache"), suspects = buildPath(top, "suspects");
+    mkdirRecurse(root);
+    const path = EnvEntry("PATH", environment.get("PATH", ""));
+    const made = taskId("generate", "r.random", "library", "ldc", "abc").value;
+    const checker = taskId("test", "r.checker").value;
+    ActionGraph inner;
+    inner.actions ~= Action(ActionKind.generate, made, 0, TaskAction(ProcessAction(
+        argv: ["sh", "-c", "head -c 16 /dev/urandom | od -An -tx1 > $OUT/done"], envDelta: [path])),
+        [DeclaredOutput("done")], defaultWeight(ActionKind.generate));
+    ActionGraph outer;
+    outer.actions = inner.actions.dup;
+    outer.actions ~= Action(ActionKind.test, checker, size_t.max, TaskAction(InProcessAction("check", null)), null, 1);
+    outer.edges ~= TaskEdge(made, checker, EdgeCondition.onSuccess, EdgeReason.reduction);
+    RunLayout layoutOf(string name)
+    {
+        const run = buildPath(cache, "runs", name);
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache);
+        layout.suspects = suspects;
+        return layout;
+    }
+    RunStats within, stats;
+    auto log = appender!string;
+    InProcessHandler[string] handlers;
+    handlers["check"] = (ref TaskContext!Sched ctx, const ref InProcessAction a) {
+        // On a thread of its own, as the check is a process of its own.
+        auto t = new Thread({
+            auto layout = layoutOf("check");
+            layout.check = true;
+            cast(void) runActions(executionNodes(inner, layout, [path]), inner, layout, log, 1, &within);
+        });
+        t.start();
+        t.join();
+        return TaskOutcome(Succeeded());
+    };
+    auto layout = layoutOf("run");
+    auto mine = appender!string;
+    const r = runActions(executionNodes(outer, layout, [path]), outer, layout, mine, 1, &stats, false, handlers);
+    assert(r.exitCode == 0, mine[]);
+    const key = stats.resultKeys[made.text];
+    assert(within.suspectsKept == [key], log[]);
+    assert(stats.suspects == [key] && !stats.suspectsKept.length, text(stats.suspects, stats.suspectsKept));
+    auto said = appender!string;
+    cast(void) storeOperation(cache, "list", said);
+    assert(!said[].canFind(key), said[]);
 }
 
 /// BGS7 and TDM21: a replacement that another live process's lease holds
@@ -7054,6 +7439,17 @@ int storeOperation(W)(string cache, string op, ref W writer)
                 " records dropped; ", formatted!writeBytes(r.resultBytes), " of results, ", formatted!writeBytes(r.recordBytes),
                 " of records"));
             return 0;
+        case "forget-key": // BGS9: the result, and the record eviction leaves of one
+        {
+            string[] held;
+            const removed = store.remove((ref const ResultRecord r) => r.resultKey == value, &alive, held);
+            const forgotten = !held.length && store.forgetRecord(value);
+            // One that could not be moved is still there to be reused.
+            const kept = held.length || store.publishedRecord(value) !is null || store.hasRecord(value);
+            line(text(held.length ? "held by a live lease: " : kept ? "could not be removed: "
+                : removed.length || forgotten ? "removed " : "not published: ", value));
+            return kept ? 1 : 0;
+        }
         case "remove-key", "remove-task", "remove-package", "remove-toolchain":
             bool which(ref const ResultRecord r)
             {

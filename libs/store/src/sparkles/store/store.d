@@ -936,6 +936,13 @@ struct Store(D)
         return p;
     }
 
+    /// Forgets the probe blocks read so far: the next lookup through each
+    /// reads it again.
+    void forgetProbes() @safe pure nothrow @nogc
+    {
+        probeBlocks = null;
+    }
+
     private const(Probes)*[string] probeBlocks;
 
     /*
@@ -2139,6 +2146,23 @@ struct Store(D)
         }
     }
 
+    /// Whether the store has a digest record of the result `key`.
+    bool hasRecord(string key) => !statPath(v, "records/" ~ key).hasError;
+
+    /// Drops the digest record that eviction leaves of the result `key`
+    /// (BGS5), so no later run is served its digests; whether there was one.
+    /// A read-only store drops nothing.
+    bool forgetRecord(string key)
+    {
+        static if (readOnly)
+            return false;
+        else
+        {
+            auto records = writeV().walk("records");
+            return !records.hasError && !records.value.unlinkAt(key).hasError;
+        }
+    }
+
     /**
     Eviction (BGS5): while the results' output bytes exceed `resultsBound`,
     or the records' bytes `recordsBound`, removes the least recently used
@@ -3254,11 +3278,13 @@ string preimageDifferences(scope const(char)[] older, scope const(char)[] newer)
 string differences(const ref ResultRecord a, const ref ResultRecord b) @safe pure
 {
     string s;
+    if (a.status != b.status)
+        s = "its exit status";
     foreach (ref x; a.outputs)
     {
         bool same;
         foreach (ref y; b.outputs)
-            if (y.path == x.path && y.digest == x.digest && y.size == x.size)
+            if (y.path == x.path && y.digest == x.digest && y.size == x.size && y.executable == x.executable)
                 same = true;
         if (!same)
             s ~= (s.length ? ", " : "") ~ x.path;
@@ -4916,4 +4942,20 @@ private string[] repeatLines(string s, size_t n) @safe pure
     };
     assert(ro.find("bad-key", ["blob"]) is null);
     assert(ro.unsettled && !ro.discarded.length, text(ro.discarded));
+}
+
+/// Two failures that leave the same outputs differ when they exit with
+/// different statuses (BGS9).
+@("store.differences.exitStatus")
+@safe pure unittest
+{
+    ResultRecord a, b;
+    assert(!differences(a, b).length);
+    b.status = 1;
+    assert(differences(a, b) == "its exit status");
+    // An output whose bytes are the same differs by its executable bit.
+    b.status = 0;
+    a.outputs = [OutputRecord("script", 1)];
+    b.outputs = [OutputRecord("script", 1, true)];
+    assert(differences(a, b) == "script");
 }
