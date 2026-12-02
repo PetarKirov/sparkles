@@ -424,9 +424,10 @@ final class SystemPkgConfig : PkgConfigDriver
         }
         catch (Exception e)
         {
-            // One that is not there answers as it will next time.
+            // One that is not there answers as it will next time; a store path's
+            // absence is no answer, as what rests on it is not asked again.
             spawnFailed = true;
-            if (present(executable))
+            if (present(executable) || executable.startsWith("/nix/store/"))
                 failed();
             return Tuple!(int, "status", string, "output")(-1, e.msg);
         }

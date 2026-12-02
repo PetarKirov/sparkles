@@ -1054,9 +1054,18 @@ struct Facts
 struct Reached
 {
     string[] dFiles, textFiles;
+    ScannedFile[] scanned; // `dFiles`, each found once
     const(string)[] importPaths;
     uint[] parents; // the position of the file that led to each of `dFiles` (BGP6)
     bool everything; // every D file beneath the roots
+}
+
+// A D file's scan, null when it cannot be read, and the identifiers it
+// mentions (`SourceScans.mentionsIn`).
+struct ScannedFile
+{
+    const(ScannedSource)* source;
+    const(uint)[] mentions;
 }
 
 // What planning took from a text file, read through no link (BGP5).
@@ -1083,6 +1092,7 @@ struct SourceScans
     string[][string] listings;      // by root and patterns
     bool[string] reexporting;       // module name and roots → re-exports isVersion
     string[string][string] moduleIndex; // root → module name → file
+    bool[const(ScannedSource)*] lintedSources; // the scans `lint` was asked of
     bool[string] linted;            // D files whose isVersion uses were checked
     Reached[string] reached;         // what `filesOf` found, by files and roots
     Facts[string] factsMemo;         // what `factsOf` found, by the same and its generators
@@ -1093,6 +1103,9 @@ struct SourceScans
     ubyte[32][string] planning;
     LayoutRun[string] layoutRuns;
     TextRun[string] textRuns;
+    uint[][string] mentionsOf;  // `mentionsIn`, by file (a text file's after a NUL)
+    uint[string] mentionIds;
+    Mention[] mentionNames;
     // BGP6: every version and debug identifier a target inherits.
     bool[string] passedVersions, passedDebugVersions;
 
@@ -1248,7 +1261,7 @@ struct SourceScans
     // imports, found under the import roots as the compiler searches them.
     // A reached file that may import through a `mixin` makes every D file
     // under the import roots reachable.
-    void filesOf(const ref BuildSettings s, out string[] dFiles, out string[] textFiles) @safe
+    void filesOf(const ref BuildSettings s, out string[] dFiles, out string[] textFiles, out ScannedFile[] scanned) @safe
     {
         import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
         auto span = PlanSpan("filesOf");
@@ -1259,12 +1272,13 @@ struct SourceScans
         {
             dFiles = known.dFiles;
             textFiles = known.textFiles;
+            scanned = known.scanned;
             return;
         }
         uint[] parents;
         bool everything;
         scope (success)
-            reached[key] = Reached(dFiles, textFiles, s.importPaths, parents, everything);
+            reached[key] = Reached(dFiles, textFiles, scanned, s.importPaths, parents, everything);
         bool[string] seen;
         void addD(string f, uint parent = noParent)
         {
@@ -1280,6 +1294,7 @@ struct SourceScans
         for (size_t next = 0; next < dFiles.length && !everything; ++next)
         {
             auto src = source(dFiles[next]);
+            scanned ~= ScannedFile(src, src is null ? null : mentionsIn(dFiles[next], src.mentions));
             if (src is null)
                 continue;
             if (src.mixinImports.length)
@@ -1292,6 +1307,11 @@ struct SourceScans
             foreach (root; s.importPaths)
                 foreach (f; list(root, ["*.d", "*.di"]))
                     addD(f);
+        foreach (f; dFiles[scanned.length .. $])
+        {
+            auto src = source(f);
+            scanned ~= ScannedFile(src, src is null ? null : mentionsIn(f, src.mentions));
+        }
         foreach (root; s.stringImportPaths)
             foreach (f; list(root, ["*"]))
                 if (f !in seen)
@@ -1299,6 +1319,36 @@ struct SourceScans
                     seen[f] = true;
                     textFiles ~= f;
                 }
+    }
+
+    // The distinct identifiers of `mentions`, `file`'s, as numbers into
+    // `mentionNames`.
+    const(uint)[] mentionsIn(string file, const Mention[] mentions) @safe
+    {
+        if (auto known = file in mentionsOf)
+            return *known;
+        uint[] ids;
+        bool[uint] have;
+        foreach (ref m; mentions)
+        {
+            const key = (m.debug_ ? "d" : "v") ~ m.identifier;
+            auto id = key in mentionIds;
+            uint n;
+            if (id is null)
+            {
+                n = cast(uint) mentionNames.length;
+                mentionIds[key] = n;
+                mentionNames ~= Mention(m.identifier, 0, m.debug_);
+            }
+            else
+                n = *id;
+            if (n !in have)
+            {
+                have[n] = true;
+                ids ~= n;
+            }
+        }
+        return mentionsOf[file] = ids;
     }
 
     Facts factsOf(const ref BuildSettings s) @safe
@@ -1315,19 +1365,23 @@ struct SourceScans
             factsMemo[key] = facts;
 
         string[] dFiles, textFiles;
-        filesOf(s, dFiles, textFiles);
-        bool[string] versions, debugVersions;
-        void note(const Mention m)
+        ScannedFile[] scanned;
+        filesOf(s, dFiles, textFiles, scanned);
+        // Each identifier once per file, by its number: a file is in many closures.
+        auto seen = new bool[mentionIds.length];
+        void note(const(uint)[] ids)
         {
-            (m.debug_ ? debugVersions : versions)[m.identifier] = true;
+            if (seen.length < mentionNames.length)
+                seen.length = mentionNames.length;
+            foreach (id; ids)
+                seen[id] = true;
         }
-        foreach (f; dFiles)
+        foreach (i, f; dFiles)
         {
-            auto src = source(f);
+            auto src = scanned[i].source;
             if (src is null)
                 continue;
-            foreach (m; src.mentions)
-                note(m);
+            note(scanned[i].mentions);
             if (!facts.keepAll.length)
                 foreach (c; src.stringConditions)
                     // A `unittest` block compiles only in its own test root,
@@ -1338,13 +1392,18 @@ struct SourceScans
                         facts.keepAll = text("a condition built from strings at ", f, ":", c.line);
                         break;
                     }
-            lint(f, *src, s);
+            // Linted once, whichever closure comes first.
+            if (src !in lintedSources)
+            {
+                lintedSources[src] = true;
+                lint(f, *src, s);
+            }
         }
         foreach (f; textFiles)
-            foreach (m; textOf(f))
-                note(m);
-        facts.versions = versions.keys;
-        facts.debugVersions = debugVersions.keys;
+            note(mentionsIn("\0" ~ f, textOf(f)));
+        foreach (id, there; seen)
+            if (there)
+                (mentionNames[id].debug_ ? facts.debugVersions : facts.versions) ~= mentionNames[id].identifier;
         return facts;
     }
 

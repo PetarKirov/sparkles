@@ -525,7 +525,7 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
     }
 
     // A copy: `put` inserts in place, which a shared array would show.
-    ReadSet reads() @safe => ReadSet(reads_.entries.dup);
+    ReadSet reads() @safe => ReadSet(reads_.entries.dup, reads_.conflicting);
 
     ReadSet recorded(scope void delegate() @safe work) @safe
     {
@@ -1510,6 +1510,12 @@ unittest
     assert(tree.reads.entries.canFind!(e => e.path == "/r/a.d" && e.kind == ReadKind.summary && e.names == "scan"
         && e.digest == blake3("summary") && e.content == blake3("module a;")));
 
+    // Noted otherwise than before: no one set says what was read.
+    assert(!tree.reads.conflicting);
+    auto other = memoryTree(["/r/a.d": "module a;"]);
+    other.noteSummary("/r/a.d", "scan", blake3("summary"), digest);
+    other.noteSummary("/r/a.d", "scan", blake3("another"), digest);
+    assert(other.reads.conflicting);
     assert(tree.readSource("/r/l.d", content, digest, direct) && !direct && content == "module b;");
     assert(tree.reads.entries.canFind!(e => e.path == "/r/l.d" && e.kind == ReadKind.file), "through a link");
     assert(tree.reads.entries.canFind!(e => e.path == "/r/docs/b.d" && e.kind == ReadKind.file));

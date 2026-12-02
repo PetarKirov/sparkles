@@ -230,8 +230,10 @@ bool writable(const ref FastRecord r) @safe pure nothrow
 }
 
 /// Parses a record's text; false for another format, a digest that does
-/// not match, or any line it does not know.
-bool parseFastRecord(string source, out FastRecord r) @safe
+/// not match, or any line it does not know. Without `lists`, the facts and
+/// groups each hit rests on, and the groups, are left empty: a run all of whose
+/// facts hold asks for none.
+bool parseFastRecord(string source, out FastRecord r, bool lists = true) @safe
 {
     import std.algorithm.iteration : splitter;
     import std.conv : ConvException, to;
@@ -298,7 +300,8 @@ bool parseFastRecord(string source, out FastRecord r) @safe
             {
                 if (n != 2)
                     return false;
-                r.groups ~= indices(fields[1]);
+                if (lists)
+                    r.groups ~= indices(fields[1]);
                 continue;
             }
             if (name == "hit")
@@ -306,8 +309,11 @@ bool parseFastRecord(string source, out FastRecord r) @safe
                 if (n != 8)
                     return false;
                 auto h = FastHit(fields[1], fields[2], fields[3], fields[4], fields[5]);
-                h.facts = indices(fields[6]);
-                h.groups = indices(fields[7]);
+                if (lists)
+                {
+                    h.facts = indices(fields[6]);
+                    h.groups = indices(fields[7]);
+                }
                 r.hits ~= h;
                 continue;
             }
