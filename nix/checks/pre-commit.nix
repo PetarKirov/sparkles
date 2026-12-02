@@ -424,8 +424,7 @@ in
               };
 
               # Every symbol a spec's evidence column cites must exist in the
-              # tree (apps/ci check spec-evidence), against the committed
-              # backlog of ones that did not when the gate went on. Whole-tree,
+              # tree (apps/ci check spec-evidence). Whole-tree,
               # and triggered by D sources as well as specs (and the Nix files
               # whose bindings a row may cite): a citation goes
               # stale when the code it names is renamed, not when the spec is

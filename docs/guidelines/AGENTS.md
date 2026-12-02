@@ -633,15 +633,17 @@ Hooks run on commit and may modify or block it; each bypasses with
 - **check-docs-sidebar** — whole-tree sidebar ↔ pages check whenever `docs/`
   is staged.
 - **check-spec-evidence** — resolves every symbol, file and sub-package a spec's
-  evidence column cites (a D symbol, or a name a Nix file binds), whenever a
-  spec, a D source, a Nix file or a `dub.sdl` is staged.
-  Citations stale when it became a gate are listed in
-  `docs/specs/evidence-backlog.txt`, which may only shrink: a new unresolved
-  citation fails, and so does a listed one that now resolves (delete its line).
-  Only rows that claim delivery are checked: a row whose status is
-  `not started`, `researched`, `deferred`, `planned`, `proposed` or `open`
-  names code it will be, not code that exists. So fix a backlog row by citing what
-  satisfies it, or, if it was never delivered, by giving it that status.
+  evidence column cites, whenever a spec, a D source, a Nix file or a `dub.sdl`
+  is staged. A D name counts in code and strings, not in comments. A name no
+  D source has counts when the same cell names the Nix file that binds it. A
+  row with a wrong number of cells fails (write a `|` in a cell as `\|`). Put only such
+  names between backticks; an outside tool or a key press is plain text. A
+  tracked file the check cannot read fails it.
+  `docs/specs/evidence-backlog.txt` once excused old rows. It may only shrink
+  and is empty, so any line in it fails: fix the row instead. Cite what
+  satisfies it, or give an undelivered row its true status. Rows whose status
+  is `not started`, `researched`, `deferred`, `planned`, `proposed` or `open`
+  are not checked: they name code that will exist.
 - **check-opaque-recipes** — whenever a `dub.sdl` is staged, reports every recipe
   entry no input set can hold: a `preBuildCommands`-style command (other than
   `shader-compile` run through `$DUB run`), a flag carrying a path, or a path

@@ -21,7 +21,7 @@ import sparkles.docs.glossary :
 import sparkles.docs.sidebar : loadDocsConfig, loadSidebar, sidebarDataPath;
 import sparkles.ui.components.header : drawHeader, HeaderProps, HeaderStyle;
 import spec_evidence :
-    backlogPath, Citation, citationsIn, nixBindingNames, ratchet, renderBacklog, unresolvedCitations;
+    backlogHeader, backlogLines, backlogPath, Citation, citationsIn, unresolvedCitations;
 import std.algorithm : any, canFind, filter, map, sort, startsWith;
 import std.array : array, join;
 import std.conv : text, to;
@@ -1030,99 +1030,118 @@ private auto lsFiles(string root, string repoRoot, string[] args)
 
 Whole-tree, like `ci check sidebar`: a requirement's traceability claim is
 not a property of the diff that touched it, and the rows that rot are precisely
-the ones nobody is editing. A citation that resolves nowhere and is not in
-the backlog fails the check, and so does a backlog line that resolves now.
+the ones nobody is editing. A citation that resolves nowhere fails the check,
+and so do a line in the backlog and a tracked file that cannot be read.
 The tree is the repository at `root`, else the current directory's.
 +/
 RunExpected!void runCheckSpecEvidence(bool updateBacklog, bool dryRun = false, string root = null)
 {
-    import std.file : exists, readText, write;
+    import std.array : split;
+    import std.file : exists, read, readText;
     import std.path : buildPath, extension;
-    import std.string : splitLines;
 
     const repoRoot = root.length ? root : detectRepoRoot();
 
-    const specs = lsFiles(root, repoRoot, ["--", "docs/specs"]);
+    const specs = lsFiles(root, repoRoot, ["-z", "--", "docs/specs"]);
     if (specs.status != 0)
         return failRun("Failed to enumerate spec files with git ls-files");
 
-    const srcList = lsFiles(root, repoRoot, null);
+    const srcList = lsFiles(root, repoRoot, ["-z"]);
     if (srcList.status != 0)
         return failRun("Failed to enumerate the tracked files with git ls-files");
 
-    // Paths resolve against every tracked file; identifiers only against D
-    // sources and the names Nix files bind: a row may cite a Nix builder
-    // (`buildSparklesAppWith`) as well as a D symbol, but not a name a Nix
-    // comment happens to mention.
+    // Reads the tracked `path`: what stopped it, or null. A file deleted in
+    // the working tree is not there to be read; any other that cannot be read
+    // fails the check, which cannot vouch for what it did not see.
+    string tracked(string path, scope void delegate(string full) reader)
+    {
+        import core.stdc.errno : ENOENT;
+        import std.file : FileException, isSymlink;
+
+        const full = buildPath(repoRoot, path);
+        try
+            reader(full);
+        catch (Exception e)
+        {
+            try
+                cast(void) isSymlink(full);
+            catch (FileException gone)
+            {
+                if (gone.errno == ENOENT)
+                    return null;
+            }
+            return text(path, ": ", e.msg);
+        }
+        return null;
+    }
+    string[] unreadable;
+
+    // Paths resolve against every tracked file; identifiers only against the
+    // code of D sources, and what a Nix file a row names binds.
     string[] paths;
     string[string] sources;
-    foreach (rel; splitLines(srcList.output))
+    foreach (path; srcList.output.split('\0'))
     {
-        const path = rel.strip;
         if (path.length == 0)
             continue;
         paths ~= path;
         if (path.extension != ".d" && path.extension != ".nix")
             continue;
-        try
-        {
-            const contents = readText(buildPath(repoRoot, path));
-            sources[path] = path.extension == ".nix" ? nixBindingNames(contents) : contents;
-        }
-        catch (Exception)
-        {
-        }
+        if (auto problem = tracked(path, (full) { sources[path] = (() @trusted => cast(string) read(full))(); }))
+            unreadable ~= problem;
     }
 
     Citation[] cites;
+    string[] malformed; // rows whose evidence cannot be told
     size_t files;
-    foreach (rel; splitLines(specs.output))
+    foreach (path; specs.output.split('\0'))
     {
-        const path = rel.strip;
         if (path.length == 0 || path.extension != ".md")
             continue;
         ++files;
-        try
-            cites ~= citationsIn(path, readText(buildPath(repoRoot, path)));
-        catch (Exception)
-        {
-        }
+        if (auto problem = tracked(path, (full) { cites ~= citationsIn(path, readText(full), &malformed); }))
+            unreadable ~= problem;
+    }
+
+    if (unreadable.length)
+    {
+        foreach (problem; unreadable)
+            error(i"Cannot read $(problem)");
+        return failRun(text(unreadable.length, " tracked file(s) could not be read"));
     }
 
     const bad = unresolvedCitations(cites, sources, paths);
     const backlogFile = buildPath(repoRoot, backlogPath);
+    const listed = backlogLines(backlogFile.exists ? readText(backlogFile) : "");
 
     if (updateBacklog)
     {
+        // Emptied, never extended: the list may only shrink, and it is empty.
         if (dryRun)
         {
-            info(i"✓ Would write $(backlogPath) (--dry-run: nothing written): $(bad.length) unresolved citation(s) of $(cites.length) in $(files) spec files.");
+            info(i"✓ Would empty $(backlogPath) (--dry-run: nothing written): $(listed.length) line(s) to drop; $(bad.length) unresolved citation(s) of $(cites.length) in $(files) spec files.");
             return ranOk();
         }
-        writeAtomically(backlogFile, renderBacklog(bad));
-        info(i"✓ Wrote $(backlogPath): $(bad.length) unresolved citation(s) of $(cites.length) in $(files) spec files.");
+        writeAtomically(backlogFile, backlogHeader);
+        info(i"✓ Emptied $(backlogPath): $(listed.length) line(s) dropped; $(bad.length) unresolved citation(s) of $(cites.length) in $(files) spec files.");
         return ranOk();
     }
 
-    const r = ratchet(bad, backlogFile.exists ? readText(backlogFile) : "");
-    foreach (u; r.fresh)
+    foreach (ref u; bad)
         error(i"$(u.cite.file):$(u.cite.line): $(u.cite.id) cites `$(u.cite.token)` — no `$(u.name)` anywhere in the tree");
-    foreach (key; r.stale)
-        error(i"$(backlogPath): `$(key)` resolves now (or its row is gone) — delete the line");
+    foreach (line; listed)
+        error(i"$(backlogPath): `$(line)` — the backlog is empty and may only shrink: resolve the citation and delete the line");
 
     // Either fails the check, alone or with the other.
-    if (r.fresh.length)
-        error(i"✗ $(r.fresh.length) new unresolved citation(s) of $(cites.length) in $(files) spec files — an evidence column that names nothing turns the delivery gate into decoration.");
-    if (r.stale.length)
-        error(i"✗ $(r.stale.length) line(s) in $(backlogPath) no longer apply — the backlog only shrinks.");
-    if (r.fresh.length || r.stale.length)
-        return failRun(text(r.fresh.length, " new unresolved citation(s), ", r.stale.length,
-            " stale backlog line(s)"));
+    if (bad.length)
+        error(i"✗ $(bad.length) unresolved citation(s) of $(cites.length) in $(files) spec files — an evidence column that names nothing turns the delivery gate into decoration.");
+    foreach (row; malformed)
+        error(i"$(row): a `|` inside a cell is written `\\|`");
+    if (bad.length || listed.length || malformed.length)
+        return failRun(text(bad.length, " unresolved citation(s), ", listed.length, " backlog line(s), ",
+            malformed.length, " malformed row(s)"));
 
-    if (r.known)
-        info(i"✓ Spec evidence: no new unresolved citations of $(cites.length) across $(files) spec files; $(r.known) known ones remain in $(backlogPath).");
-    else
-        info(i"✓ Spec evidence resolves: all $(cites.length) cited symbols across $(files) spec files name something in the tree.");
+    info(i"✓ Spec evidence resolves: all $(cites.length) cited symbols across $(files) spec files name something in the tree.");
     return ranOk();
 }
 
@@ -1796,7 +1815,7 @@ void writeAtomically(string pathGiven, scope const(char)[] content)
     enum spec = "docs/specs/a/SPEC.md";
     enum table = "| ID | Requirement | Status | Traces to |\n| -- | ----------- | ------ | --------- |\n"
         ~ "| A1 | a thing | full | `realSymbol`, `a.nix` |\n"
-        ~ "| A2 | a Nix builder | full | `aNixBuilder` |\n"
+        ~ "| A2 | a Nix builder | full | `aNixBuilder` in `nix/a.nix` |\n"
         ~ "| A3 | later | planned | `notYetWritten` |\n";
     const root = fixtureRepository("spec-evidence", [
         spec: table,
@@ -1810,26 +1829,135 @@ void writeAtomically(string pathGiven, scope const(char)[] content)
 
     const clean = check();
     assert(clean.exitCode == 0, clean.result.error.message);
-    assert(clean.output == "        Info ✓ Spec evidence resolves: all 3 cited symbols across 1 spec files name "
+    assert(clean.output == "        Info ✓ Spec evidence resolves: all 5 cited symbols across 1 spec files name "
         ~ "something in the tree.\n", clean.output);
     assert(clean.transcript == oneNodeTranscript("scan", "check-spec-evidence", 0), clean.transcript);
 
     updateFixture(root, spec, table ~ "| A4 | stray | full | `strayCitation` |\n");
     const stray = check();
     assert(stray.exitCode == 1, "a stray citation fails the check");
-    assert(stray.result.error.message == "1 new unresolved citation(s), 0 stale backlog line(s)",
+    assert(stray.result.error.message == "1 unresolved citation(s), 0 backlog line(s), 0 malformed row(s)",
         stray.result.error.message);
     assert(stray.output
         == "       Error docs/specs/a/SPEC.md:6: A4 cites `strayCitation` — no `strayCitation` anywhere in the tree\n"
-        ~ "       Error ✗ 1 new unresolved citation(s) of 4 in 1 spec files — an evidence column that names nothing "
+        ~ "       Error ✗ 1 unresolved citation(s) of 6 in 1 spec files — an evidence column that names nothing "
         ~ "turns the delivery gate into decoration.\n", stray.output);
     assert(stray.transcript == oneNodeTranscript("scan", "check-spec-evidence", 1), stray.transcript);
 }
 
+/// `ci check spec-evidence` fails on each citation whose target is missing,
+/// however much the fixture repository mentions it elsewhere: a name left in D
+/// comments, the check's own test strings and Nix text after its binding is
+/// gone; one in a row holding an escaped pipe; a hyphenated package; and every
+/// tracked file it cannot read.
+@("ci.check.specEvidence.missingTargets")
+@serial @system unittest
+{
+    import command_fixture : captureCommand, fixtureRepository, updateFixture;
+    import std.algorithm.searching : canFind;
+    import std.file : remove, rmdirRecurse, symlink;
+    import sparkles.build_primitives.task.model : TaskKind;
+
+    enum spec = "docs/specs/a/SPEC.md";
+    enum head = "| ID | Requirement | Status | Traces to |\n| -- | ----------- | ------ | --------- |\n";
+    const root = fixtureRepository("spec-evidence-missing", [
+        spec: head ~ "| A1 | a builder | full | `aBuilder` in `nix/a.nix` |\n",
+        "nix/a.nix": "{\n  aBuilder\n    = 1;\n}\n",
+        "apps/ci/src/spec_evidence.d": "unittest { f(\"aBuilder = 1\"); }\n",
+        "src/b.d": "// aBuilder\n/+ aBuilder +/ int b;\n",
+        "nix/b.nix": "{ aBuilder = 1; }\n",
+        "libs/base/text-wasm/dub.sdl": "name \"text-wasm\"\n",
+    ]);
+    scope (exit)
+        rmdirRecurse(root);
+    auto check() => captureCommand("check-spec-evidence", TaskKind.scan,
+        () => runCheckSpecEvidence(updateBacklog: false, root: root));
+
+    assert(check().exitCode == 0, check().output);
+    updateFixture(root, "nix/a.nix", "# aBuilder = 1\n{ s = \"aBuilder = 2\"; /* aBuilder = 3; */ }\n");
+    const gone = check();
+    assert(gone.exitCode == 1 && gone.output.canFind("A1 cites `aBuilder`"), gone.output);
+
+    updateFixture(root, spec, head ~ "| A2 | `x \\| y` | full | `noSuchThing` |\n"
+        ~ "| A3 | packages | full | `sparkles:text-wasm`, `sparkles:no-such` |\n");
+    const missed = check();
+    assert(missed.exitCode == 1 && missed.output.canFind("A2 cites `noSuchThing`")
+        && missed.output.canFind("A3 cites `sparkles:no-such`") && !missed.output.canFind("text-wasm"), missed.output);
+
+    // A row whose cells do not match its table's, and a name only a comment has.
+    updateFixture(root, spec, head ~ "| A5 | full | `noSuchThing` |\n");
+    const row = check();
+    assert(row.exitCode == 1 && row.output.canFind("SPEC.md:3: the row of `A5` has 3 cells, its table 4"), row.output);
+    updateFixture(root, spec, head ~ "| A6 | a pair | full | `gone:pair` |\n");
+    updateFixture(root, "src/c.d", "// gone:pair\n");
+    assert(check().output.canFind("A6 cites `gone:pair`"));
+
+    // A directory that cannot be entered hides nothing: its spec fails the check.
+    version (Posix)
+    {
+        import core.sys.posix.unistd : geteuid;
+        import std.conv : octal;
+        import std.file : setAttributes;
+
+        if (geteuid() != 0)
+        {
+            updateFixture(root, "src/c.d", "int gone, pair;\n");
+            setAttributes(buildPath(root, "docs/specs/a"), octal!0);
+            const hidden = check();
+            setAttributes(buildPath(root, "docs/specs/a"), octal!755);
+            assert(hidden.exitCode == 1 && hidden.output.canFind("Cannot read docs/specs/a/SPEC.md"), hidden.output);
+        }
+    }
+
+    // Unreadable: not UTF-8, and a link to nothing. The fix, too, writes nothing.
+    updateFixture(root, spec, head ~ "| A4 | `\xff` | full | `noSuchThing` |\n");
+    const invalid = check();
+    assert(invalid.exitCode == 1 && invalid.output.canFind("Cannot read docs/specs/a/SPEC.md"), invalid.output);
+    updateFixture(root, spec, null);
+    symlink("nowhere.md", buildPath(root, "docs/specs/a/L.md"));
+    updateFixture(root, "src/b.d", "int b;\n");
+    const link = check();
+    assert(link.exitCode == 1 && link.output.canFind("Cannot read docs/specs/a/L.md"), link.output);
+    assert(captureCommand("fix", TaskKind.rewrite, () => runCheckSpecEvidence(updateBacklog: true, root: root))
+        .exitCode == 1);
+    assert(!buildPath(root, backlogPath).exists);
+}
+
+/// `ci` itself, a process of its own (`ci_child`), ends with the check's exit
+/// status, its lines on standard error and its transcript on standard output.
+@("ci.check.specEvidence.process")
+@serial @system unittest
+{
+    import ci_child : runCi;
+    import command_fixture : elideDurations, fixtureRepository, oneNodeTranscript, updateFixture;
+    import std.file : rmdirRecurse;
+
+    enum spec = "docs/specs/a/SPEC.md";
+    enum table = "| ID | Requirement | Status | Traces to |\n| -- | ----------- | ------ | --------- |\n"
+        ~ "| A1 | a thing | full | `realSymbol` |\n";
+    const root = fixtureRepository("spec-evidence-process", [spec: table, "src/a.d": "void realSymbol() {}\n"]);
+    scope (exit)
+        rmdirRecurse(root);
+
+    const clean = runCi(["check", "spec-evidence"], root);
+    assert(clean.status == 0 && clean.err
+        == "        Info ✓ Spec evidence resolves: all 1 cited symbols across 1 spec files name something in the tree.\n",
+        clean.err);
+    assert(elideDurations(clean.output) == oneNodeTranscript("scan", "check-spec-evidence", 0), clean.output);
+
+    updateFixture(root, spec, table ~ "| A2 | stray | full | `strayCitation` |\n");
+    const stray = runCi(["check", "spec-evidence"], root);
+    assert(stray.status == 1, text(stray.status));
+    assert(stray.err
+        == "       Error docs/specs/a/SPEC.md:4: A2 cites `strayCitation` — no `strayCitation` anywhere in the tree\n"
+        ~ "       Error ✗ 1 unresolved citation(s) of 2 in 1 spec files — an evidence column that names nothing turns "
+        ~ "the delivery gate into decoration.\nError: 1 unresolved citation(s), 0 backlog line(s), 0 malformed row(s)\n", stray.err);
+    assert(elideDurations(stray.output) == oneNodeTranscript("scan", "check-spec-evidence", 1), stray.output);
+}
+
 /// `ci fix spec-evidence-backlog` over a fixture repository (M10's parity
-/// fixture): `--dry-run` writes nothing; the fix lists the one unresolved
-/// citation, after which the check passes, naming it as known; once its row
-/// resolves, the check fails on the stale line until the fix drops it.
+/// fixture): a line in the list excuses no citation and fails the check,
+/// `--dry-run` writes nothing, and the fix empties the list.
 @("ci.fix.specEvidenceBacklog.fixture")
 @serial @system unittest
 {
@@ -1853,26 +1981,29 @@ void writeAtomically(string pathGiven, scope const(char)[] content)
     auto fix(bool dryRun) => captureCommand("fix-spec-evidence-backlog", TaskKind.rewrite,
         () => runCheckSpecEvidence(updateBacklog: true, dryRun: dryRun, root: root));
 
-    expectRun(fix(true), "rewrite", "fix-spec-evidence-backlog", 0, "        Info ✓ Would write "
-        ~ "docs/specs/evidence-backlog.txt (--dry-run: nothing written): 1 unresolved citation(s) of 2 in 1 spec "
-        ~ "files.\n");
-    assert(!exists(backlog), "a dry run writes nothing");
+    // A citation that resolves nowhere cannot be added to the list: a line
+    // naming it excuses nothing, and the fix drops the line.
+    updateFixture(root, backlogPath, backlogHeader ~ "docs/specs/a/SPEC.md A2 strayCitation\n");
+    const listed = readText(backlog);
+    expectRun(check(), "scan", "check-spec-evidence", 1,
+        "       Error docs/specs/a/SPEC.md:4: A2 cites `strayCitation` — no `strayCitation` anywhere in the tree\n"
+        ~ "       Error docs/specs/evidence-backlog.txt: `docs/specs/a/SPEC.md A2 strayCitation` — the backlog is empty "
+        ~ "and may only shrink: resolve the citation and delete the line\n"
+        ~ "       Error ✗ 1 unresolved citation(s) of 2 in 1 spec files — an evidence column that names nothing turns "
+        ~ "the delivery gate into decoration.\n");
+    expectRun(fix(true), "rewrite", "fix-spec-evidence-backlog", 0, "        Info ✓ Would empty "
+        ~ "docs/specs/evidence-backlog.txt (--dry-run: nothing written): 1 line(s) to drop; 1 unresolved citation(s) "
+        ~ "of 2 in 1 spec files.\n");
+    assert(readText(backlog) == listed, "a dry run writes nothing");
 
-    expectRun(fix(false), "rewrite", "fix-spec-evidence-backlog", 0, "        Info ✓ Wrote "
-        ~ "docs/specs/evidence-backlog.txt: 1 unresolved citation(s) of 2 in 1 spec files.\n");
-    assert(readText(backlog) == renderBacklog(null) ~ "docs/specs/a/SPEC.md A2 strayCitation\n", readText(backlog));
-    updateFixture(root, backlogPath, readText(backlog));
-    expectRun(check(), "scan", "check-spec-evidence", 0, "        Info ✓ Spec evidence: no new unresolved "
-        ~ "citations of 2 across 1 spec files; 1 known ones remain in docs/specs/evidence-backlog.txt.\n");
-
-    // The row resolves: its backlog line is stale, and fails the check.
+    // A line whose citation resolves fails the check too.
     updateFixture(root, "src/b.d", "void strayCitation() {}\n");
     expectRun(check(), "scan", "check-spec-evidence", 1, "       Error docs/specs/evidence-backlog.txt: "
-        ~ "`docs/specs/a/SPEC.md A2 strayCitation` resolves now (or its row is gone) — delete the line\n"
-        ~ "       Error ✗ 1 line(s) in docs/specs/evidence-backlog.txt no longer apply — the backlog only shrinks.\n");
-    expectRun(fix(false), "rewrite", "fix-spec-evidence-backlog", 0, "        Info ✓ Wrote "
-        ~ "docs/specs/evidence-backlog.txt: 0 unresolved citation(s) of 2 in 1 spec files.\n");
-    assert(readText(backlog) == renderBacklog(null), readText(backlog));
+        ~ "`docs/specs/a/SPEC.md A2 strayCitation` — the backlog is empty and may only shrink: resolve the citation "
+        ~ "and delete the line\n");
+    expectRun(fix(false), "rewrite", "fix-spec-evidence-backlog", 0, "        Info ✓ Emptied "
+        ~ "docs/specs/evidence-backlog.txt: 1 line(s) dropped; 0 unresolved citation(s) of 2 in 1 spec files.\n");
+    assert(readText(backlog) == backlogHeader, readText(backlog));
     expectRun(check(), "scan", "check-spec-evidence", 0, "        Info ✓ Spec evidence resolves: all 2 cited "
         ~ "symbols across 1 spec files name something in the tree.\n");
 }
