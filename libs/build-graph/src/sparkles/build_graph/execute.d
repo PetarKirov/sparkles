@@ -35,8 +35,9 @@ module sparkles.build_graph.execute;
 
 import core.time : Duration, MonoTime;
 
+import std.algorithm.iteration : map;
 import std.algorithm.searching : canFind, endsWith, startsWith;
-import std.array : join, replace;
+import std.array : array, join, replace;
 import std.conv : text;
 import std.sumtype : match;
 
@@ -1439,15 +1440,20 @@ struct ActionDriver
             // A probe block written again holds the same bytes, as a list this
             // run wrote holds those it wrote (`Fact.byContent`).
             const sameBytes = f.byContent && facts[*i].byContent && facts[*i].digest == f.digest;
-            if (f.byContent && f.path.startsWith("manifests/"))
-                facts[*i] = f; // the list as this run left it, which the lookup's hit heads
+            // The list as this run left it, which its action's hit heads; another
+            // action's hit rests on the list it read.
+            if (f.byContent && f.path.startsWith("manifests/") && (sameBytes || listReader.get(k, null) == currentTask))
+                facts[*i] = f;
             else if (facts[*i] != f && !sameEntries && !sameBytes)
                 spoil(f.path ~ " was seen two ways in one run");
             return;
         }
         factSeen[k] = facts.length;
+        listReader[k] = currentTask;
         facts ~= f;
     }
+
+    private string[string] listReader; // the task that first noted each fact, by its key
 
     // BGP7: the running task's key or lookup consulted `path` (worktree-
     // relative, or absolute); one ending in `/` consulted all beneath it.
@@ -1985,6 +1991,25 @@ struct ActionDriver
                 }
                 return false;
             }
+            // A served producer's outputs, for the reads beneath them.
+            foreach (paths; [runReads, runProbes.map!(q => q.path).array])
+                foreach (p; paths)
+                {
+                    const owner = ownerIn(p);
+                    if (!owner.length || owner !in servedDone || owner !in served)
+                        continue;
+                    const dir = "$RUN/out/" ~ RunLayout.idPath((*planned[owner]).id) ~ "/";
+                    if (dir in hitOutputs)
+                        continue;
+                    if (auto r = store.publishedRecord(served[owner].result))
+                    {
+                        bool[string] names;
+                        foreach (ref o; r.outputs)
+                            names[o.path] = true;
+                        hitOutputs[dir] = names;
+                        hitKeyOf[dir] = served[owner].result;
+                    }
+                }
             bool[string]* outputs;
             string rest;
             foreach (k, p; runReads)
@@ -1996,8 +2021,14 @@ struct ActionDriver
                 // lookup found it: the result's own path, by identity or absence.
                 // One of an action not looked up and reused this run: served
                 // from the record, which settles it, or dropped with its readers.
-                if (!vouchedRead(q.path, runProbeTasks[k]) || !split(q.path, outputs, rest))
+                if (!vouchedRead(q.path, runProbeTasks[k]))
                     continue;
+                if (!split(q.path, outputs, rest))
+                {
+                    // Nothing says what it found: no hit of the record.
+                    unvouched[runProbeTasks[k]] = true;
+                    continue;
+                }
                 const prefix = q.path[0 .. $ - rest.length];
                 const at = "results/" ~ hitKeyOf[prefix.length && prefix[$ - 1] == '/' ? prefix : prefix ~ "/"] ~ "/out"
                     ~ (rest.length ? "/" ~ rest : "");
@@ -5059,8 +5090,20 @@ struct ActionDriver
                 }
             }
             else
-                fact(Fact(FactKind.present, path.startsWith("/") ? FactRoot.system : FactRoot.worktree, path,
-                    exists: found));
+            {
+                // A directory is no file a key reads: which it is, is kept.
+                auto f = Fact(FactKind.present, path.startsWith("/") ? FactRoot.system : FactRoot.worktree, path,
+                    exists: found);
+                if (found)
+                {
+                    const st = path.startsWith("/") ? statPath(system, path[1 .. $]) : statPath(worktree, path);
+                    if (st.hasError)
+                        spoil(path ~ " was seen two ways in one run");
+                    else
+                        f.entry = st.value.kind;
+                }
+                fact(f);
+            }
         }
         return found;
     }
@@ -5782,7 +5825,9 @@ private struct FactChecker
             if (now.hasError && now.error.kind != ErrorKind.notFound && now.error.kind != ErrorKind.notADirectory
                     && now.error.kind != ErrorKind.nameTooLong && now.error.kind != ErrorKind.invalidName)
                 return f.path ~ " cannot be resolved";
-            return !now.hasError == f.exists ? null : f.path ~ (f.exists ? " is gone" : " appeared");
+            if (!now.hasError != f.exists)
+                return f.path ~ (f.exists ? " is gone" : " appeared");
+            return f.exists && f.path.startsWith("/nix/store/") == false && now.value.kind != f.entry ? changed() : null;
         }
         case FactKind.dir:
         case FactKind.tree:

@@ -1472,13 +1472,14 @@ the store **may** keep a record of it, `<store>/fast/<run key>`: each keyed
 action's declared key, result key and outputs digest, and every fact its keys
 and lookups rested on. A later run with the same run key **may** take each
 keyed action's result from the record, building no key and looking nothing
-up, only when every fact still holds. Otherwise it **must** look every
-action up as a run without a record does.
+up, only when every fact still holds; BGP7 says which actions it serves when
+some do not, and looks the others up as a run without a record does. Where
+the two differ, BGP7 holds.
 
 - **The run key** names the run's actions: the plan's request, the kept
   plan's digest (BGP2), and the selection made from it (`--build-only`, the
-  tasks a selection kept). Only a run that reused its plan keeps or reads a
-  record, and a determinism check (BGS9), an explanation (BGS8), a
+  tasks a selection kept); BGP7 leaves the plan's digest out. A run whose plan
+  was not kept, a determinism check (BGS9), an explanation (BGS8), a
   replacement (BGS7), a confined run, a run with the cache inside the worktree
   and one with `SPARKLES_CI_FAST_PATH=0` keep and read none. The record also
   names the toolchain identity with the in-process generators' code (BGT1),

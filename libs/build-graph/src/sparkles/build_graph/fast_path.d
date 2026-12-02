@@ -23,7 +23,7 @@ module sparkles.build_graph.fast_path;
 import sparkles.base.vfs.types : EntryKind, Stat;
 
 /// The record's format: a record in another is no record.
-enum uint fastRecordFormat = 4;
+enum uint fastRecordFormat = 6;
 
 /// A keyed action the record served from the store.
 struct FastHit
@@ -77,7 +77,7 @@ struct Fact
     /// lead to, as the run resolved it; the path itself when it crosses none.
     string target;
     bool exists;     /// `present`: whether it existed; `store`: whether `digest` is its content's
-    EntryKind entry; /// `store`: its kind
+    EntryKind entry; /// `store`, `present`: its kind
     ulong device;    ///
     ulong inode;     ///
     ulong size;      /// `file`, `store`
@@ -399,7 +399,7 @@ bool parseFastRecord(string source, out FastRecord r) @safe
     auto flipped = text_.dup;
     flipped[$ - 2] = flipped[$ - 2] == '0' ? '1' : '0';
     assert(!parseFastRecord(flipped.idup, back), "a digest that does not match");
-    assert(!parseFastRecord("sparkles-fast-path 0" ~ text_["sparkles-fast-path 4".length .. $], back));
+    assert(!parseFastRecord("sparkles-fast-path 0" ~ text_["sparkles-fast-path 6".length .. $], back));
     r.facts[0].path = "tab\there";
     assert(!writable(r));
 }
