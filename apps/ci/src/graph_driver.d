@@ -33,7 +33,8 @@ import sparkles.build_graph.execute : RunLayout, RunReporting, RunStats;
 import sparkles.build_graph.platforms : HostToolchain, ToolchainTable;
 import sparkles.base.expected : Expected;
 import sparkles.build_graph.summaries : PlanMemo;
-import sparkles.build_graph.variants : holdsSummary = summaryHolds;
+import sparkles.build_graph.cutoff : PlanParts;
+import sparkles.build_graph.variants : holdsSummary = summaryHolds, summaryLeavesPlan;
 import sparkles.build_graph.variants : LayoutCheck, PlanError, PlanOptions, RequestProfile, Role, ToolchainIdentity,
     VariantPlan, planVariants;
 import sparkles.build_primitives.task.model : OutputPolicy, PlanExpected, TaskNode, planErr, planOk;
@@ -1818,15 +1819,28 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
     auto lint = layoutLint();
     bool summaryHolds(const ref ReadEntry e, const(char)[] content) @safe
         => holdsSummary(e, content, memo, lint, root);
+    // BGP6: and whether what changed of it leaves the plan as it was.
+    immutable(ubyte)[] partsSource() @trusted
+    {
+        import std.file : getSize;
+
+        const partsFile = file[0 .. $ - ".plan".length] ~ ".parts";
+        try
+            return getSize(partsFile) > (1UL << 28) ? null : assumeUnique(cast(ubyte[]) read(partsFile));
+        catch (Exception)
+            return null;
+    }
+    bool leavesPlan(const ref PlanParts parts, const ref ReadEntry e, const(char)[] content, out ubyte[32] digest) @safe
+        => summaryLeavesPlan(parts, e, content, memo, digest);
     const c = reusePlan(source, request, delegate(const(string)[] roots) => rootedTree(roots), &variable,
-        &queries.holds, &summaryHolds, readsSource);
+        &queries.holds, &summaryHolds, readsSource, &partsSource, &leavesPlan);
     if (!c.reused)
     {
         trace(i"plan: planning again: $(c.why)");
         return false;
     }
     const checked = c.plan.reads.entries.length;
-    trace(i"plan: reused, $(checked) reads checked, $(c.rehashed) files read, $(c.listingsHeld) listings held, $(c.resummarized) summaries taken again");
+    trace(i"plan: reused, $(checked) reads checked, $(c.rehashed) files read, $(c.listingsHeld) listings held, $(c.resummarized) summaries taken again, $(c.cutOff) of them changed");
     if (resummarized !is null)
         *resummarized = c.resummarized;
     if (rekept !is null)
@@ -1900,17 +1914,10 @@ version (linux)
     assert(!localTimestamps("/no/such/directory"));
 }
 
-// Keeps `plan`, made for `request` by `clock`, in the cache's `plans`
-// directory, written atomically under a name of its own: a failure only
-// costs the next run its reuse. Each file's identity is taken on the handle
-// that reads it again, and kept only when it still holds the digest planning
-// recorded. Each listing's directories are taken as it is listed again, and kept
-// only when that listing finds the digest planning recorded.
-private string keepPlan(string cache, string request, const ref Planned plan, PlanClock clock)
+// What of `plan` is kept, sharing its arrays.
+private auto reusable(const ref Planned plan)
 {
-    import plan_reuse : ReusablePlan, planBytes;
-    import sparkles.base.vfs.types : Stat;
-    import sparkles.build_primitives.resolve.tree : WalkedDirectory;
+    import plan_reuse : ReusablePlan;
 
     ReusablePlan r;
     r.graph = cast(ActionGraph) plan.graph;
@@ -1927,7 +1934,73 @@ private string keepPlan(string cache, string request, const ref Planned plan, Pl
     foreach (k, v; plan.singleFileErrors)
         r.singleFileErrors[k] = v;
     r.artifacts = plan.artifacts.dup;
+    r.parts = (() @trusted => cast(PlanParts) plan.plan.parts)(); // read, never written
     r.contents = plan.contents;
+    return r;
+}
+
+/*
+BGP6's check at run time: whether the plan `kept`, taken back for `request`,
+is the plan made afresh now (`plan`). On a difference, writes both beneath
+the cache's `plan-shadow` directory and says what differs; null when they are
+alike, or when the kept plan no longer holds: a file changed since.
+*/
+private string shadowDifference(string cache, string request, const ref Planned kept, scope Planned delegate() plan,
+    scope bool delegate() stillHolds)
+{
+    import std.file : mkdirRecurse, write;
+    import sparkles.base.logger : trace;
+    import plan_reuse : planDifference;
+
+    auto a = reusable(kept);
+    const fresh = plan();
+    auto b = reusable(fresh);
+    const what = fresh.error.length ? "planning afresh failed: " ~ fresh.error : planDifference(a, b);
+    if (!what.length)
+    {
+        trace(i"plan: the kept plan is the fresh one (shadow check)");
+        return null;
+    }
+    if (!stillHolds())
+    {
+        trace(i"plan: the shadow check met a change made since the plan was taken: $(what)");
+        return null;
+    }
+    const dir = buildPath(cache, "plan-shadow");
+    static string described(P)(ref P p)
+    {
+        string s = p.text ~ "reads\n";
+        foreach (ref e; p.reads.entries)
+            s ~= text("  ", e.kind, " ", e.path, " ", e.names, " ", e.found, " ", e.digest, " ", e.content, "\n");
+        foreach (ref x; p.graph.actions)
+            s ~= text("action ", x, "\n");
+        return s;
+    }
+    try
+    {
+        mkdirRecurse(dir);
+        write(buildPath(dir, request ~ ".kept.txt"), described(a));
+        write(buildPath(dir, request ~ ".fresh.txt"), described(b));
+    }
+    catch (Exception)
+    {
+    }
+    return text("the kept plan is not the plan made afresh (BGP6): ", what, "; both are in ", dir);
+}
+
+// Keeps `plan`, made for `request` by `clock`, in the cache's `plans`
+// directory, written atomically under a name of its own: a failure only
+// costs the next run its reuse. Each file's identity is taken on the handle
+// that reads it again, and kept only when it still holds the digest planning
+// recorded. Each listing's directories are taken as it is listed again, and kept
+// only when that listing finds the digest planning recorded.
+private string keepPlan(string cache, string request, const ref Planned plan, PlanClock clock)
+{
+    import plan_reuse : ReusablePlan, planBytes;
+    import sparkles.base.vfs.types : Stat;
+    import sparkles.build_primitives.resolve.tree : WalkedDirectory;
+
+    auto r = reusable(plan);
     auto tree = rootedTree(r.roots);
     bool identity(string path, const ubyte[32] digest, out Stat st) @safe
     {
@@ -1944,12 +2017,13 @@ private string keepPlan(string cache, string request, const ref Planned plan, Pl
     // A directory's times vouch for its entries only on a local file system
     // that moves them with every change and answers a stat afresh (BGP2).
     string contents;
-    immutable(ubyte)[] reads;
+    immutable(ubyte)[] reads, parts;
     const bytes = planBytes(r, request, clock, &identity,
-        localTimestamps(buildPath(cache, "plans")) ? &walk : null, &contents, &reads);
+        localTimestamps(buildPath(cache, "plans")) ? &walk : null, &contents, &reads, &parts);
     Dir!(BlockingVfs, Rights.all) plans;
     if (bytes.length && openPlans(cache, plans))
         if (!plans.writeFileAtomic(request ~ ".plan", bytes).hasError
+            && !plans.writeFileAtomic(request ~ ".parts", parts).hasError
             && !plans.writeFileAtomic(request ~ ".reads", reads).hasError)
             return contents;
     return null;
@@ -1991,6 +2065,15 @@ string fastPathKey(string request, bool buildOnly, scope const ActionGraph* sele
     assert(whole != fastPathKey("r", true, &g), "a task selection");
 }
 
+// Whether this run is one of the one in fifty whose kept plan is checked
+// (BGP6); none is under `SPARKLES_CI_PLAN_SHADOW=0`.
+private bool sampledShadow()
+{
+    import std.random : uniform;
+
+    return environment.get("SPARKLES_CI_PLAN_SHADOW", "") != "0" && uniform(0, 50) == 0;
+}
+
 /// A run planned and lowered onto the executor's nodes, not yet run
 /// ($(LREF prepareGraph)).
 struct PreparedRun
@@ -2001,6 +2084,8 @@ struct PreparedRun
     InProcessHandler[string] handlers; /// the client's and the runner core's
     string trap;      /// the dub trap's directory (BGX1)
     bool dry;         /// a dry run or an explain, which writes nothing
+    /// BGP6's sampled check of the kept plan, or null: what differs.
+    string delegate() shadow;
 }
 
 /**
@@ -2099,6 +2184,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     // with the files on disk.
     const reuse = o.reusePlan && o.cache.length && !o.traceCompiles && !o.unwritten.length;
     string request, planDigest;
+    Planned keptPlan; // as it was taken back, before anything adjusts it
     bool reused;
     if (reuse)
     {
@@ -2138,6 +2224,35 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         if (reuse && !dry && !g.plan.error.length)
             planDigest = keepPlan(o.cache, request, g.plan, clock);
         }
+    }
+    // BGP6: the plan taken back, checked against one made afresh: always when
+    // asked, and in a sample of other runs, after the run (`runGraph`).
+    string delegate() shadow;
+    if (reused)
+    {
+        shadow = () {
+            forgetPkgConfigAnswers();
+            pkgConfigAnswerDir = buildPath(o.cache, "pkg-config-answers");
+            pkgConfigAnswersWritable = !dry;
+            planMemo = new StoredPlanMemo(o.cache, !dry);
+            return shadowDifference(o.cache, request, keptPlan, () => planRepository(root, false, only, tools,
+                g.toolchain.identity, !o.noLayoutLint, o.packages, o.coverage, o.singleFiles, o.applications,
+                o.hostApplications, o.requests, o.testConfiguration, o.testBuildType, base, o.profiles), () {
+                    Planned again;
+                    string digest;
+                    return takeKeptPlan(buildPath(o.cache, "plans", request ~ ".plan"), request, again, digest, root,
+                        new StoredPlanMemo(o.cache, !dry));
+                });
+        };
+        keptPlan = g.plan;
+        if (environment.get("SPARKLES_CI_PLAN_SHADOW", "") == "1")
+        {
+            if (const why = shadow())
+                return PreparedRun(GraphRun(why));
+            shadow = null;
+        }
+        else if (!sampledShadow)
+            shadow = null;
     }
     g.planReused = reused;
     g.phases.planReused = reused;
@@ -2365,7 +2480,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
                 (ref _) {});
             (() @trusted { n.action = action; })();
         }
-    return PreparedRun(g, nodes, layout, handlers, trap, dry);
+    return PreparedRun(g, nodes, layout, handlers, trap, dry, shadow);
 }
 
 // What `compiler -v` says over an empty module, read from standard input: no
@@ -2527,6 +2642,15 @@ GraphRun runGraph(string root, string only, RunOptions o)
                         c.measuredAfter = true;
                     }
     p.run.phases.store = MonoTime.currTime - executed;
+    // BGP6: after everything the run is for.
+    if (p.shadow !is null && !r.cancelled)
+        if (const why = p.shadow())
+        {
+            import sparkles.base.logger : logError = error;
+
+            logError(i"$(why)");
+            p.run.exitCode = p.run.exitCode ? p.run.exitCode : 1;
+        }
     return p.run;
 }
 

@@ -149,6 +149,7 @@ immutable Oracle[] oracles = [
     Oracle("21", &oracle21),
     Oracle("21-replay", &oracle21Replay),
     Oracle("bgp2", &oracleBgp2),
+    Oracle("bgp6", &oracleBgp6),
     Oracle("24", &oracle24),
     Oracle("25", &oracle25),
     Oracle("cic11", &oracleCic11),
@@ -2266,6 +2267,179 @@ Verdict[] oracleBgp2()
             : changed.planReused ? "a changed .pc file's answer took the kept plan"
             : !changed.plan.text.canFind("zzbgp2new") ? "the new plan does not link the changed library" : null,
             "a query outside the Nix store was asked again: an unchanged answer reused the plan, a changed one planned again");
+    }
+    return vs;
+}
+
+// === Oracle BGP6: a plan taken back after an edit is the plan made afresh ===
+
+/// BGP5, BGP6: for each class of edit, its revert and all of them at once, a
+/// run that takes the kept plan takes the one a fresh run makes (the run's own
+/// check, `SPARKLES_CI_PLAN_SHADOW=1`, compares them), for a whole run, a
+/// sanitized one, the pipeline's profiles and coverage, and a few packages.
+/// The edits no plan can show take the kept plan; those one shows do not.
+Verdict[] oracleBgp6()
+{
+    import std.file : remove;
+    import sparkles.build_graph.actions : TestLeg;
+    import sparkles.build_graph.variants : RequestProfile;
+    import sparkles.build_primitives.task.action : EnvEntry;
+
+    auto shadow = Environment.set(["SPARKLES_CI_PLAN_SHADOW": "1"]);
+    enum lib = "src/sparkles/zz_op6a/m.d", user = "src/sparkles/zz_op6b/m.d", other = "src/sparkles/zz_op6a/n.d",
+        data = "views/d.txt";
+    enum libText = "module sparkles.zz_op6a.m;\n\nimport sparkles.zz_op6a.n;\n\nint f() => 1;\nversion (ZzMentioned) {}\n"
+        ~ "enum d = import(\"d.txt\");\n";
+    enum userText = "module sparkles.zz_op6b.m;\n\nimport sparkles.zz_op6a.m;\nimport sparkles.zz_op6a.n;\n\n"
+        ~ "unittest\n{\n}\n";
+    enum otherText = "module sparkles.zz_op6a.n;\n\nint g() => 2;\n";
+    string libRecipe(string[] versions = null, string[] dependencies = null)
+        => recipeOf("op6a", dependencies, null, versions, (ref DubManifest m) {
+            m.stringImportPaths = [platformValues("views")];
+        });
+    auto a = Fixture.add("op6a", ["dub.sdl": libRecipe, lib: libText, other: otherText, data: "data\n",
+        "src/sparkles/zz_op6a/z.d": "module sparkles.zz_op6a.z;\n\nint z() => 3;\n"]);
+    // `b` passes `ZzPassed` and `ZzMentioned` down to `a`.
+    auto b = Fixture.add("op6b", ["dub.sdl": recipeOf("op6b", [a.name], null, ["ZzPassed", "ZzMentioned"]),
+        user: userText]);
+    // `c` makes `b` a library, whose closure is what its own imports lead to:
+    // a test root reaches the runner, and by a `mixin` of its every file.
+    auto c = Fixture.add("op6c", ["dub.sdl": recipeOf("op6c", [b.name]),
+        "src/sparkles/zz_op6c/m.d": "module sparkles.zz_op6c.m;\n\nimport sparkles.zz_op6b.m;\n\nunittest\n{\n}\n"]);
+
+    static struct Edit
+    {
+        string name;
+        bool keeps; // whether the kept plan is the plan after it, and is taken
+        void delegate() apply, revert;
+    }
+    Edit file(string name, bool keeps, ref Fixture f, string path, string was, string now)
+    {
+        auto p = &f;
+        return Edit(name, keeps, () { p.put(path, now); }, () { p.put(path, was); });
+    }
+    Edit[] edits = [
+        file("a function body", true, a, lib, libText, libText.replace("=> 1", "=> 11")),
+        file("an import of the library's", true, a, lib, libText, libText.replace("int f", "import std.math;\nint f")),
+        file("an import of a file already reached", true, a, other, otherText,
+            otherText.replace("int g", "import sparkles.zz_op6a.m;\nint g")),
+        // Every closure has it as a source file, or by `b`'s own import.
+        file("an import gone, its file reached otherwise", true, a, lib, libText,
+            libText.replace("import sparkles.zz_op6a.n;\n", "")),
+        file("an import gone, its file with it", false, b, user, userText,
+            userText.replace("import sparkles.zz_op6a.m;\nimport sparkles.zz_op6a.n;\n", "")),
+        file("an import of a file not reached", false, b, user, userText,
+            userText.replace("\n\nunittest", "\nimport sparkles.zz_op6a.z;\n\nunittest")),
+        file("a version no package sets", true, a, lib, libText, libText ~ "version (ZzNobody) {}\n"),
+        file("a version a dependent sets", false, a, lib, libText, libText ~ "version (ZzPassed) {}\n"),
+        file("that version gone", false, a, lib, libText, libText.replace("version (ZzMentioned) {}\n", "")),
+        file("a string import's text", true, a, data, "data\n", "data 2\n"),
+        file("a string import's version", false, a, data, "data\n", "version (ZzPassed) {}\n"),
+        file("a string-built condition", false, a, lib, libText, libText ~ "mixin(\"version (\" ~ \"ZzPassed) {}\");\n"),
+        file("a `mixin` import", false, a, lib, libText, libText ~ "mixin(\"import \" ~ \"sparkles.zz_op6a.n;\");\n"),
+        Edit("a new file", false, () { a.put("src/sparkles/zz_op6a/o.d", "module sparkles.zz_op6a.o;\n"); },
+            () { remove(buildPath(a.dir, "src/sparkles/zz_op6a/o.d")); }),
+        Edit("a deleted file", false, () {
+            remove(buildPath(a.dir, other));
+            a.put(lib, libText.replace("import sparkles.zz_op6a.n;\n", ""));
+            b.put(user, userText.replace("import sparkles.zz_op6a.n;\n", ""));
+        }, () {
+            a.put(other, otherText);
+            a.put(lib, libText);
+            b.put(user, userText);
+        }),
+        file("a recipe's version", false, a, "dub.sdl", libRecipe, libRecipe(["ZzFlag"])),
+        file("a recipe's dependency", false, a, "dub.sdl", libRecipe, libRecipe(null, ["versions"])),
+    ];
+    // All that fit together: each file edited once.
+    Edit mix = Edit("a mix of them", false, () {
+        a.put(lib, libText.replace("=> 1", "=> 11").replace("int f", "import std.math;\nint f") ~ "version (ZzNobody) {}\n");
+        a.put(data, "data 2\n");
+        a.put("src/sparkles/zz_op6a/o.d", "module sparkles.zz_op6a.o;\n");
+        a.put("dub.sdl", libRecipe(["ZzFlag"]));
+        b.put(user, userText.replace("import sparkles.zz_op6a.n;\n", "import std.conv;\n"));
+    }, () {
+        a.put(lib, libText);
+        a.put(data, "data\n");
+        remove(buildPath(a.dir, "src/sparkles/zz_op6a/o.d"));
+        a.put("dub.sdl", libRecipe);
+        b.put(user, userText);
+    });
+    edits ~= mix;
+    edits ~= Edit("a mix that keeps the plan", true, () {
+        a.put(lib, libText.replace("=> 1", "=> 11").replace("int f", "import std.math;\nint f") ~ "version (ZzNobody) {}\n");
+        a.put(data, "data 2\n");
+        b.put(user, userText.replace("\n\nunittest", "\nimport std.conv;\n\nunittest"));
+    }, () {
+        a.put(lib, libText);
+        a.put(data, "data\n");
+        b.put(user, userText);
+    });
+
+    static struct Request
+    {
+        string name;
+        RunOptions o;
+    }
+    const sanitized = RequestProfile(["-fsanitize=address"], [EnvEntry("ASAN_OPTIONS", "detect_leaks=0")],
+        [TestLeg(8, false, "sanitize")]);
+    RunOptions base;
+    base.reusePlan = true;
+    base.planOnly = true;
+    Request[] requests = [Request("the whole run", base), Request("a sanitized run", base),
+        Request("the pipeline", base), Request("a few packages", base)];
+    requests[1].o.extraFlags = sanitized.dflags.dup;
+    requests[1].o.runtimeEnvironment = sanitized.runtimeEnvironment.dup;
+    requests[2].o.coverage = true;
+    requests[2].o.profiles = [TestProfile([a.name, b.name, c.name, "base"], RequestProfile(sanitized.dflags.dup,
+        sanitized.runtimeEnvironment.dup, sanitized.testLegs.dup))];
+    requests[3].o.packages = [a.name, b.name, c.name, "versions", "release"];
+
+    Verdict[] vs;
+    foreach (ref r; requests)
+    {
+        const cache = freshCache("bgp6");
+        // Planned and taken back once first.
+        string why;
+        GraphRun planned(string what)
+        {
+            auto g = run(null, cache, r.o);
+            if (g.error.length && !why.length)
+                why = what ~ ": " ~ g.error;
+            return g;
+        }
+        cast(void) planned("the first plan");
+        if (!planned("the second").planReused && !why.length)
+            why = "the second request planned again";
+        size_t kept, total;
+        foreach (ref e; edits)
+        {
+            if (why.length)
+                break;
+            foreach (step; ["", "its revert"])
+            {
+                const what = e.name ~ (step.length ? ", " ~ step : "");
+                step.length ? e.revert() : e.apply();
+                const taken = planned(what).planReused;
+                // The run after keeps to what this one left.
+                const again = planned(what ~ ", again").planReused;
+                ++total;
+                kept += taken;
+                if (!why.length && taken != e.keeps)
+                    why = what ~ (taken ? " took the kept plan" : " planned again");
+                if (!why.length && !again)
+                    why = what ~ ": the request after it planned again";
+            }
+        }
+        vs ~= Verdict(r.name, why, text(total, " edits and reverts: ", kept, " took the kept plan, each the fresh one, and ",
+            total - kept, " planned again"));
+        if (why.length)
+            foreach (ref e; edits)
+                try
+                    e.revert();
+                catch (Exception)
+                {
+                }
     }
     return vs;
 }

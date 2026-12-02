@@ -37,6 +37,7 @@ import sparkles.build_primitives.task.model : PlanExpected, planErr, planOk;
 import sparkles.build_primitives.task.action : EnvEntry;
 import sparkles.build_graph.actions : TestLeg;
 import sparkles.build_graph.canonicalize : canonicalizeDFlags;
+import sparkles.build_graph.cutoff : PlanClosure, PlanParts, PlanRoot, noParent;
 import sparkles.build_graph.generators : Generator, GeneratorError, GeneratorKind, recognizeGenerator;
 import sparkles.d_source.mentions : IsVersionCandidate, Mention, ScannedSource, StringConditionKind,
     isPredefinedVersion, isVersionUses, scanSource, scanText;
@@ -171,6 +172,8 @@ struct VariantPlan
     /// their own (the shader compiler's), each a request after the given
     /// ones: `requests` holds their variants at the same indices.
     Resolution[] toolResolutions;
+    /// How it came of the D files it read (BGP6).
+    PlanParts parts;
 }
 
 /// Why planning failed: a lint's finding, at a place in a file.
@@ -376,6 +379,7 @@ PlanExpected!(VariantPlan, PlanError) planVariants(const Resolution[] resolution
     }
     // BGP5: what planning took from each file it scanned, in the read set.
     scans.noteSummaries();
+    plan.parts = scans.parts(resolutions, plan.toolResolutions);
     plan.conditions = scans.conditionReports
         .sort!((a, b) => a.file != b.file ? a.file < b.file : a.line < b.line).release;
     return planOk!PlanError(plan);
@@ -457,12 +461,14 @@ public struct LayoutRun
 }
 
 /// A layout summary entry's `names`: `layout <versions>`, then each module the
-/// lint asked about and its answer, tab-separated (BGP5).
+/// lint asked about and its answer, tab-separated (BGP5); a toolchain module,
+/// always present, is none.
 public string layoutNames(string versions, in LayoutVerdict v) @safe pure
 {
     string s = "layout " ~ versions;
     foreach (i, m; v.asked)
-        s ~= "\t" ~ m ~ (v.answers[i] ? "=1" : "=0");
+        if (!isToolchainModule(m))
+            s ~= "\t" ~ m ~ (v.answers[i] ? "=1" : "=0");
     return s;
 }
 
@@ -570,6 +576,54 @@ public LayoutVerdict layoutVerdictOf(PlanMemo memo, LayoutCheck check, string ro
 }
 
 /**
+Whether the D file of the summary entry `e`, whose bytes are now `content`,
+leaves the plan whose parts are `parts` as it was (BGP6), though its summary
+is another: $(REF leavesPlan, sparkles,build_graph,cutoff). Its summary then
+is what `memo` kept for the bytes `e` names, and `digest` the one now.
+*/
+public bool summaryLeavesPlan(const ref PlanParts parts, const ref ReadEntry e, const(char)[] content, PlanMemo memo,
+    out ubyte[32] digest) @safe
+{
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.cutoff : leavesPlan;
+    import sparkles.build_graph.summaries : decode;
+
+    if (e.names != "scan" || memo is null)
+        return false;
+    const kept = memo.get("scan " ~ hex(e.content));
+    ScanSummary before;
+    if (kept is null || !decode(kept, before) || planningDigest(before) != e.digest)
+        return false;
+    const after = summaryOf(memo, blake3(cast(const(ubyte)[]) content), content);
+    digest = planningDigest(after);
+    return leavesPlan(parts, e.path, before, after);
+}
+
+/// The digest of what planning takes from a text file a compile may import:
+/// the identifiers its conditions mention (BGP5).
+public ubyte[32] textDigest(const Mention[] mentions) @safe
+{
+    import sparkles.base.hash.blake3 : blake3;
+
+    bool[string] lines;
+    foreach (ref m; mentions)
+        lines[text(m.debug_ ? "debug " : "version ", m.identifier, "\n")] = true;
+    return blake3(cast(const(ubyte)[]) ("text 1\n" ~ lines.keys.sort.release.join("")));
+}
+
+/// An edit to a text file holds while the identifiers it mentions are the same.
+@("build_graph.variants.summaryHolds.text")
+@safe unittest
+{
+    import sparkles.build_primitives.workspace.discovery : ReadKind;
+
+    const before = "body { }\nversion (X) {}";
+    auto e = ReadEntry("/r/a.css", true, textDigest(scanText(before)), ReadKind.summary, "text");
+    assert(summaryHolds(e, "\n" ~ before ~ before, null, null, "/r"));
+    assert(!summaryHolds(e, before ~ " version (Y) {}", null, null, "/r"));
+}
+
+/**
 Whether the summary entry `e` (BGP5) still holds for the file's bytes
 `content`: its planning digest, or its layout verdict made again with the
 answers it recorded, is the one recorded. A verdict that asks about a module
@@ -585,6 +639,8 @@ public bool summaryHolds(const ref ReadEntry e, const(char)[] content, PlanMemo 
         const m = summaryOf(memo, digest, content);
         return planningDigest(m) == e.digest;
     }
+    if (e.names == "text")
+        return textDigest(scanText(content)) == e.digest;
     string versions;
     bool[string] answers;
     if (check is null || !parseLayoutNames(e.names, versions, answers))
@@ -594,6 +650,8 @@ public bool summaryHolds(const ref ReadEntry e, const(char)[] content, PlanMemo 
     {
         if (auto a = module_ in answers)
             return *a;
+        if (isToolchainModule(module_))
+            return true;
         unanswered = true;
         return false;
     }
@@ -922,6 +980,10 @@ PlanExpected!(Variant, PlanError) variantOf(ref const Resolution r, ref const Re
             ? Role.application
         : Role.dependencyLibrary;
 
+    foreach (id; t.inheritedVersions)
+        scans.passedVersions[id] = true;
+    foreach (id; t.inheritedDebugVersions)
+        scans.passedDebugVersions[id] = true;
     if (t.inheritedVersions.length || t.inheritedDebugVersions.length)
     {
         const facts = scans.factsOf(t.settings);
@@ -992,6 +1054,15 @@ struct Facts
 struct Reached
 {
     string[] dFiles, textFiles;
+    const(string)[] importPaths;
+    uint[] parents; // the position of the file that led to each of `dFiles` (BGP6)
+    bool everything; // every D file beneath the roots
+}
+
+// What planning took from a text file, read through no link (BGP5).
+struct TextRun
+{
+    ubyte[32] digest, content;
 }
 
 struct LocatedMention
@@ -1021,6 +1092,43 @@ struct SourceScans
     bool[string] direct;
     ubyte[32][string] planning;
     LayoutRun[string] layoutRuns;
+    TextRun[string] textRuns;
+    // BGP6: every version and debug identifier a target inherits.
+    bool[string] passedVersions, passedDebugVersions;
+
+    // What a plan of these scans keeps of them (BGP6).
+    PlanParts parts(const Resolution[] resolutions, const Resolution[] tools) @safe
+    {
+        PlanParts p;
+        foreach (rs; [resolutions, tools])
+            foreach (ref r; rs)
+                if (r.inheritance != VersionInheritance.faithful)
+                    return p;
+        p.usable = true;
+        p.versions = passedVersions.keys.sort.release;
+        p.debugVersions = passedDebugVersions.keys.sort.release;
+        uint[string] ids;
+        foreach (key; reached.keys.sort.release)
+        {
+            const r = &reached[key];
+            PlanClosure c;
+            c.importPaths = r.importPaths.dup;
+            c.parents = r.parents.dup;
+            c.everything = r.everything;
+            foreach (f; r.dFiles)
+                c.files ~= ids.require(f, { p.files ~= f; return cast(uint)(p.files.length - 1); }());
+            p.closures ~= c;
+        }
+        foreach (root; moduleIndex.keys.sort.release)
+        {
+            PlanRoot r = PlanRoot(root);
+            r.names = moduleIndex[root].keys.sort.release;
+            foreach (n; r.names)
+                r.files ~= moduleIndex[root][n];
+            p.roots ~= r;
+        }
+        return p;
+    }
 
     // Notes in the tree's read set what planning took from each D file it
     // read through no link (BGP5).
@@ -1035,6 +1143,8 @@ struct SourceScans
             const run = &layoutRuns[key];
             tree.noteSummary(run.file, layoutNames(run.versions, run.verdict), run.digest, run.content);
         }
+        foreach (path; textRuns.keys.sort.release)
+            tree.noteSummary(path, "text", textRuns[path].digest, textRuns[path].content);
     }
 
     // A variant's files and roots, as one key: their digest, so the memos
@@ -1124,7 +1234,11 @@ struct SourceScans
         if (auto m = path in texts)
             return *m;
         string content;
-        const m = tree.readText(path, content) ? scanText(content) : null;
+        ubyte[32] digest;
+        bool isDirect;
+        const m = tree.readSource(path, content, digest, isDirect) ? scanText(content) : null;
+        if (isDirect)
+            textRuns[path] = TextRun(textDigest(m), digest);
         texts[path] = m.dup;
         return texts[path];
     }
@@ -1147,20 +1261,22 @@ struct SourceScans
             textFiles = known.textFiles;
             return;
         }
+        uint[] parents;
+        bool everything;
         scope (success)
-            reached[key] = Reached(dFiles, textFiles);
+            reached[key] = Reached(dFiles, textFiles, s.importPaths, parents, everything);
         bool[string] seen;
-        void addD(string f)
+        void addD(string f, uint parent = noParent)
         {
             if (f !in seen && (f.endsWithAny(".d", ".di")))
             {
                 seen[f] = true;
                 dFiles ~= f;
+                parents ~= parent;
             }
         }
         foreach (f; s.sourceFiles)
             addD(f);
-        bool everything;
         for (size_t next = 0; next < dFiles.length && !everything; ++next)
         {
             auto src = source(dFiles[next]);
@@ -1170,7 +1286,7 @@ struct SourceScans
                 everything = true;
             foreach (ref imp; src.imports)
                 if (auto f = moduleFile(imp.module_, s.importPaths))
-                    addD(f);
+                    addD(f, cast(uint) next);
         }
         if (everything)
             foreach (root; s.importPaths)

@@ -1074,8 +1074,8 @@ selection took 6–10 s (ci task-DAG M12's measurements: 10.7 s after a
 unittest's body changed). The choice now: content-keyed summaries of what
 planning extracts from each file, kept in the store and shared by worktrees
 (BGP3); a fresh plan that reads, stats and resolves each thing once (BGP4);
-a kept plan that holds while no summary changes (BGP5); incremental
-replanning with a shadow check (BGP6); and a whole-run record that
+a kept plan that holds while no summary changes (BGP5), and while what
+changed cannot change it, with a shadow check (BGP6); and a whole-run record that
 degrades per action (BGP7). The summaries are memos of pure functions of
 bytes, keyed by their digest, so they are caches of planning, not
 persistent scheduler state. The bars: a fresh plan under one second, and

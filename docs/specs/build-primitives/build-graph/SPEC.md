@@ -2102,16 +2102,37 @@ else. A plan that so held **must** be kept again on the new bytes, its reads
 alone rewritten. Line numbers are diagnostics and **must not** reach the kept
 plan.
 
-**BGP6: Incremental replanning.** Each part of a kept plan (a package's
-resolution, its variants, its actions with their edges and declared inputs)
-**must** record the read-set entries and summaries it read. When entries
-change, a driver **may** rebuild only the parts that read them and splice
-them into the kept plan; an entry no part claims (a root recipe, the
-toolchain, the request) plans afresh. The plan spliced **must** equal the
-fresh plan: the same digest, actions, edges and ids. With
-`SPARKLES_CI_PLAN_SHADOW=1`, and in a sample of one local run in fifty, the
-driver **must** also plan afresh, compare, and fail the run on any difference,
-writing both plans.
+**BGP6: A kept plan holds across an edit that cannot change it.** A plan
+takes one thing from the D files a compile can reach, its closure: which of
+the version and debug identifiers passed down to it any of them mentions. A
+plan that is kept **must** therefore be kept with its parts: each closure, and
+for each file in it the file whose import led to it; the modules beneath each
+import root listed; and every identifier passed down anywhere in the plan. A
+file whose summary changed (BGP5) leaves the plan as it was when all of these
+hold:
+
+- its module name, string-built conditions, public imports, and places
+  `isVersion` may be instantiated are the same, and it imports by a `mixin`
+  if and only if it did before;
+- no identifier it began or ceased to mention is one that is passed down;
+- each import it gained leads, in each closure the file is in, to no file or
+  to one already there;
+- each import it lost led to no file, or to one that another import led to,
+  or still does.
+
+A root that was not listed, parts that do not parse or are another plan's, a
+summary the store no longer holds, and the divergent mode (D13) **must** plan
+afresh. So **must** a change of any other kind: a file that appears or is
+gone, or an edit to a recipe. A text file beneath a string import root holds
+while it mentions the same identifiers.
+
+A plan taken back **must** equal the one made afresh: its actions, edges, text
+and artifacts, and what it says it read. With `SPARKLES_CI_PLAN_SHADOW=1`
+the driver **must** also plan afresh, compare, and fail the run on any
+difference, writing both plans to the cache's `plan-shadow` directory; a
+difference made by a file that changed in between is none. Without the
+variable it **must** do so for one run in fifty that took a kept plan, after
+the run's work; `SPARKLES_CI_PLAN_SHADOW=0` turns that off. CI sets it to 1.
 
 **BGP7: The whole-run record degrades per action.** A record **must** be named
 by the plan's request and selection, not by the plan, and **must** hold, for
@@ -2124,7 +2145,10 @@ noted outside an action's key and lookup **must** be held for every hit, and
 carried into each later record. A run **must** check
 every fact; a fact held for every hit, which the record
 names, that no longer holds serves nothing. A directory whose identity moved
-holds while its entries' names and kinds are those recorded.
+holds while its entries' names and kinds are those recorded, and a probe block
+or a list of manifests while its bytes are. Facts that held **may** answer the
+keys and lookups of the same run; each such answer **must** be noted as the
+fact it came from.
 Otherwise each hit **must** be served while its action is planned as it was,
 its facts and groups hold, and every keyed producer of its action is served;
 every other action is looked up. A run that served or looked up results
