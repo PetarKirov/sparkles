@@ -615,12 +615,17 @@ Stages, each measured as it lands:
     again, and lexing and parsing every scanned file. Each is now done once
     per plan, and what depends only on a file's bytes (its scan summary, its
     layout verdict) or on the Nix store (`pkg-config`'s answers) is kept in
-    the store across runs: 1.42–1.50 s (median 1.44 s, seven runs), the
-    same plan. A warm no-op `--build-only` stays at 0.16 s (0.17 s before).
-    Left: resolution, 0.8 s of the 1.3 s of planning (a project loaded per
-    request), and BGP5–BGP7: a kept plan that holds across an edit to a
-    function body, incremental replanning, and a whole-run record that
-    degrades per action.
+    the store across runs. Medians of seven, whole commands, on pc2 (32 cores)
+    and an M4 Max: a fresh plan 8.98 s to 1.03 s, and 8.83 s to 1.01 s (planning
+    alone 0.9 s); a no-op `--build-only` 0.14 s to 0.15 s, and 4.2 s to 0.13 s,
+    once macOS answers absence from listings and keeps its toolchain identity.
+    After an edit to `libs/versions` with every compile in the store: a body
+    0.49 s and 0.66 s (9.5 s and 12 s before), an import or a version mention
+    the same, a string import 0.34 s and 0.43 s, a new file 1.8 s and 2.2 s, a
+    recipe 1.7 s and 1.8 s; after an edit to a package nothing depends on,
+    0.16 s and 0.14 s. Left: the 80 actions looked up after a library's edit
+    (key building, manifests and the record kept again), and planning afresh
+    for a new file or a recipe, which splices no part (BGP6).
 
 Gate:
 

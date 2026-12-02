@@ -1966,11 +1966,15 @@ private string shadowDifference(string cache, string request, const ref Planned 
     auto a = reusable(kept);
     const unanswered = SystemPkgConfig.unanswered;
     const fresh = plan();
-    if (SystemPkgConfig.unanswered != unanswered)
+    bool unasked()
     {
+        if (SystemPkgConfig.unanswered == unanswered)
+            return false;
         trace(i"plan: no shadow check: a pkg-config query got no answer");
-        return null;
+        return true;
     }
+    if (unasked())
+        return null;
     auto b = reusable(fresh);
     const what = fresh.error.length ? "planning afresh failed: " ~ fresh.error : planDifference(a, b);
     if (!what.length)
@@ -1984,6 +1988,8 @@ private string shadowDifference(string cache, string request, const ref Planned 
     // A file changed while the fresh plan was made, and back since, is told
     // from a plan that is wrong by making another.
     const second = plan();
+    if (unasked())
+        return null;
     auto c = reusable(second);
     if (!held || !sameReads(a, now) || !second.error.length && planDifference(a, c) is null)
     {
@@ -2864,6 +2870,13 @@ struct Toolchain
     bool inStore;
 }
 
+// Whether a C toolchain of this platform has startup files and a C library of
+// its own. macOS's are its SDK's, whose directories the includes are.
+version (OSX)
+    private enum startupFiles = false;
+else
+    private enum startupFiles = true;
+
 /*
 §8: the compiler reports its configuration file and where `object` lies,
 so the run passes the one explicitly and remaps the other's tree (BGA11).
@@ -2952,7 +2965,7 @@ Toolchain toolchainOf(const Tools tools)
     // found and every path it names among them, and every probe answered.
     t.inStore = reported == 0 && inNixStore(t.config) && (!t.root.length || inNixStore(t.root))
         && mentioned.all!(p => inNixStore(p.startsWith("@") ? p[1 .. $] : p)) && ignored.all!(p => inNixStore(buildNormalizedPath(p)))
-        && runtimeAnswered && includesAnswered && (!tools.cc.length || runtime.length && includes.length)
+        && runtimeAnswered && includesAnswered && (!tools.cc.length || (runtime.length || !startupFiles) && includes.length)
         && listing.length > 0 && listing.splitter('\n').all!(l => l.startsWith("/nix/store/"));
     return t;
 }
@@ -3142,7 +3155,13 @@ string[] cIncludeDirectories(string cc, out bool answered, out string[] ignored)
         else if (line.startsWith("End of search list."))
             break;
         else if (inList && line.strip.startsWith("/"))
-            dirs ~= line.strip.idup;
+        {
+            // Clang marks Apple's framework directories.
+            enum framework = " (framework directory)";
+            auto dir = line.strip;
+            // Outside the store they are named and not read: the whole SDK's.
+            dirs ~= (dir.endsWith(framework) && dir.startsWith("/nix/store/") ? dir[0 .. $ - framework.length] : dir).idup;
+        }
     }
     return dirs;
 }

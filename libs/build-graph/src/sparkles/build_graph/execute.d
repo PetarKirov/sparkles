@@ -1206,6 +1206,7 @@ struct ActionDriver
     private uint consultQuiet; // inside a tree walk, whose root was consulted
     private FastHit[] carried;           // the record's hits served this run, kept in the next record
     private Fact[] carriedFacts;         // the facts the record held, which `carried` indexes
+    private string carriedSource; // the record's text, while the lists of `carried` are not read
     private size_t[][] carriedGroups;    // and its groups
     private size_t[] carriedGlobal;      // and the facts it held for every hit
     private bool[size_t] taskless;       // facts noted outside any task's key or lookup, or shared by tasks
@@ -1433,6 +1434,8 @@ struct ActionDriver
             factsOfTask[currentTask] ~= factSeen.get(k, facts.length);
         if (auto i = k in factSeen)
         {
+            if (f.byContent)
+                listReaders[k][currentTask] = true;
             // A path asked twice (one a run does not memoize) and answered
             // otherwise the second time: no one fact says what the run saw.
             // A directory of the same entries is one, whatever its times say.
@@ -1442,18 +1445,19 @@ struct ActionDriver
             const sameBytes = f.byContent && facts[*i].byContent && facts[*i].digest == f.digest;
             // The list as this run left it, which its action's hit heads; another
             // action's hit rests on the list it read.
-            if (f.byContent && f.path.startsWith("manifests/") && (sameBytes || listReader.get(k, null) == currentTask))
+            if (f.byContent && f.path.startsWith("manifests/") && (sameBytes || (k in listReaders) && listReaders[k] == [currentTask: true]))
                 facts[*i] = f;
             else if (facts[*i] != f && !sameEntries && !sameBytes)
                 spoil(f.path ~ " was seen two ways in one run");
             return;
         }
         factSeen[k] = facts.length;
-        listReader[k] = currentTask;
+        if (f.byContent)
+            listReaders[k][currentTask] = true;
         facts ~= f;
     }
 
-    private string[string] listReader; // the task that first noted each fact, by its key
+    private bool[string][string] listReaders; // the tasks that noted each store file's bytes, by its fact's key
 
     // BGP7: the running task's key or lookup consulted `path` (worktree-
     // relative, or absolute); one ending in `/` consulted all beneath it.
@@ -1596,7 +1600,7 @@ struct ActionDriver
             return "no record is kept for this plan";
         lap("read");
         FastRecord r;
-        if (!parseFastRecord(source, r))
+        if (!parseFastRecord(source, r, lists: false))
             return "the record does not parse";
         lap("parsed");
         if (r.key != layout.fastPath || r.toolchain != recordedToolchain() || r.root != layout.root
@@ -1631,13 +1635,26 @@ struct ActionDriver
         foreach (i; r.global)
             if (failing[i])
                 return r.facts[i].path ~ " changed, which every action's result rests on";
+        size_t failed;
+        foreach (f; failing)
+            failed += f;
+        // What each hit rests on, once something failed.
+        if (failed)
+        {
+            FastRecord whole;
+            if (!parseFastRecord(source, whole))
+                return "the record does not parse";
+            FastHit[string] byTask;
+            foreach (ref h; whole.hits)
+                byTask[h.task] = h;
+            foreach (ref h; candidates)
+                h = byTask[h.task];
+            r = whole;
+        }
         auto groupFails = new bool[r.groups.length];
         foreach (g, ref members; r.groups)
             foreach (i; members)
                 groupFails[g] = groupFails[g] || failing[i];
-        size_t failed;
-        foreach (f; failing)
-            failed += f;
         // A hit holds while its facts hold and every keyed producer of its
         // action is served too: a producer looked up may change its key.
         FastHit[string] holding;
@@ -1662,8 +1679,11 @@ struct ActionDriver
             return decided[task] = ok;
         }
         FastHit[] serving;
+        // Under the plan it was made by, with every fact held, each of its hits
+        // holds: a record holds each hit's keyed producers.
+        const whole = !failed && r.plan.length && r.plan == layout.planContents && candidates.length == r.hits.length;
         foreach (ref h; candidates)
-            if (serves(h.task))
+            if (whole || serves(h.task))
                 serving ~= h;
         if (!serving.length)
         {
@@ -1693,6 +1713,7 @@ struct ActionDriver
         }
         // BGP7: what the next record keeps of this one.
         carried = serving;
+        carriedSource = failed ? null : source;
         carriedFacts = r.facts;
         carriedGroups = r.groups;
         carriedGlobal = r.global;
@@ -2088,6 +2109,21 @@ struct ActionDriver
         size_t[string] groupOf;      // by consulted path
         size_t[size_t] carriedGroupAt; // by a carried group's index in the record
         FastHit[] all;
+        if (carriedSource.length)
+        {
+            // What the served hits rest on, read only now that it is kept again.
+            import sparkles.build_graph.fast_path : parseFastRecord;
+
+            FastRecord r;
+            if (!parseFastRecord(carriedSource, r))
+                return spoil("the record served does not parse");
+            FastHit[string] byTask;
+            foreach (ref h; r.hits)
+                byTask[h.task] = h;
+            foreach (ref h; carried)
+                h = byTask[h.task];
+            carriedGroups = r.groups;
+        }
         foreach (ref h; carried)
             if (h.task in servedDone)
             {
@@ -5780,6 +5816,10 @@ private struct FactChecker
         }
     }
 
+    // Whether `path` is a store path itself, and nothing within one.
+    private static bool isStorePath(string path) @safe pure
+        => path.startsWith("/nix/store/") && !path["/nix/store/".length .. $].canFind('/');
+
     /// Why `f` no longer holds, or null.
     string fails(ref const Fact f)
     {
@@ -5827,7 +5867,8 @@ private struct FactChecker
                 return f.path ~ " cannot be resolved";
             if (!now.hasError != f.exists)
                 return f.path ~ (f.exists ? " is gone" : " appeared");
-            return f.exists && f.path.startsWith("/nix/store/") == false && now.value.kind != f.entry ? changed() : null;
+            // A store path itself is what its name says.
+            return f.exists && !isStorePath(f.path) && now.value.kind != f.entry ? changed() : null;
         }
         case FactKind.dir:
         case FactKind.tree:

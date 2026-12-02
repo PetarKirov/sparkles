@@ -375,6 +375,13 @@ private HiddenEdge[] hiddenEdgesOf(ref LoadedRequest loaded, RegistrySources reg
     string where;
     foreach (ref l; locations)
         where ~= l.name ~ "\0" ~ l.directory ~ "\0";
+    {
+        // Its digest: a long text in every package's key is hashed for each.
+        import sparkles.base.hash.blake3 : blake3;
+
+        const digest = blake3(cast(const(ubyte)[]) where);
+        where = (() @trusted => cast(string) digest[].idup)();
+    }
     foreach (p; loaded.dependentsFirst)
     {
         string key = p.name ~ "\0" ~ p.recipe ~ "\0" ~ p.directory ~ "\0";
