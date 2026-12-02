@@ -2136,6 +2136,11 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
                 links ~= a.id.text;
         g.plan.graph = needing(g.plan.graph, links);
     }
+    // A package command makes its artifact and what that needs (CIC24): a
+    // library's archive links nothing, so its dependencies' archives are not
+    // built, as `dub build` builds none of them.
+    if (o.requests.length && !o.tasks.length && !g.plan.artifacts.any!(a => a.task.length == 0))
+        g.plan.graph = needing(g.plan.graph, g.plan.artifacts.map!(a => a.task).array);
     if (o.tasks.length)
     {
         string[] targets;
