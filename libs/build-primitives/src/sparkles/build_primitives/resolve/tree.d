@@ -962,6 +962,108 @@ ResolveTree systemTree() @safe
 }
 
 /**
+`base` with `files`, absolute path to text, laid over it: a file planned
+before it is written, as a dry run's are, which writes nothing. Such a file
+and the directories above it exist; everything else is `base`'s.
+*/
+ResolveTree withFiles(ResolveTree base, const string[string] files) @safe
+    => new OverlayTree(base, files);
+
+private final class OverlayTree : ResolveTree
+{
+    private ResolveTree base;
+    private const string[string] laid;
+
+    this(ResolveTree base, const string[string] laid) @safe
+    {
+        this.base = base;
+        this.laid = laid;
+    }
+
+    private bool above(string path) @safe
+    {
+        import std.algorithm.searching : any, startsWith;
+
+        return laid.byKey.any!(f => f.startsWith(path ~ "/"));
+    }
+
+    bool readText(string path, out string text) @safe
+    {
+        if (auto f = path in laid)
+        {
+            text = *f;
+            return true;
+        }
+        return base.readText(path, text);
+    }
+
+    bool isDirectory(string path) @safe => path !in laid && (above(path) || base.isDirectory(path));
+    bool exists(string path) @safe => path in laid || above(path) || base.exists(path);
+
+    string[] files(string root, scope const(string)[] names) @safe
+    {
+        import std.algorithm.iteration : uniq;
+        import std.algorithm.searching : startsWith;
+        import std.algorithm.sorting : sort;
+        import std.array : array;
+        import std.path : baseName, globMatch;
+
+        auto found = base.files(root, names);
+        foreach (f; laid.byKey)
+            if (f.startsWith(root ~ "/"))
+                foreach (n; names)
+                    if (f.baseName.globMatch(n))
+                    {
+                        found ~= f;
+                        break;
+                    }
+        return found.sort.uniq.array;
+    }
+
+    ReadSet reads() @safe => base.reads;
+    ReadSet recorded(scope void delegate() @safe work) @safe => base.recorded(work);
+    size_t listingsMade() @safe => base.listingsMade;
+    PlanExpected!(Workspace, DiscoveryError) workspace(string root) @safe => base.workspace(root);
+    void noteQuery(scope const(string)[] arguments, int status, scope const(char)[] output) @safe
+    {
+        base.noteQuery(arguments, status, output);
+    }
+    void noteEnvironment(string name, scope const(char)[] value, bool set) @safe
+    {
+        base.noteEnvironment(name, value, set);
+    }
+    const(TreeFault)[] faults() @safe => base.faults;
+    bool identify(string path, out Stat stat) @safe => base.identify(path, stat);
+    bool readIdentified(string path, out Stat stat, out ubyte[32] digest) @safe
+        => base.readIdentified(path, stat, digest);
+    bool linkTarget(string path, out string target) @safe => base.linkTarget(path, target);
+    bool walkIdentified(string root, scope const(string)[] names, out ubyte[32] digest,
+        out WalkedDirectory[] walked) @safe => base.walkIdentified(root, names, digest, walked);
+    void identifyDirectories(scope const(string)[] paths, scope Stat[] stats, scope bool[] found) @safe
+    {
+        base.identifyDirectories(paths, stats, found);
+    }
+    void identifyEntries(scope const(string)[] paths, scope Stat[] stats, scope bool[] found) @safe
+    {
+        base.identifyEntries(paths, stats, found);
+    }
+}
+
+/// A file laid over a tree is read, listed and found with its directories,
+/// and the rest is the tree's.
+@("build_primitives.resolve.tree.withFiles")
+@system unittest
+{
+    auto tree = memoryTree(["/r/a.d": "a"]).withFiles(["/r/build/x/demo.d": "demo"]);
+    string text;
+    assert(tree.readText("/r/build/x/demo.d", text) && text == "demo");
+    assert(tree.readText("/r/a.d", text) && text == "a");
+    assert(tree.exists("/r/build/x") && tree.isDirectory("/r/build") && !tree.isDirectory("/r/build/x/demo.d"));
+    assert(!tree.exists("/r/other"));
+    assert(tree.files("/r/build", ["*.d"]) == ["/r/build/x/demo.d"]);
+}
+
+/**
 A tree over the process's file system that serves only `roots` (BGF2), each
 opened once, read-only, with ambient authority. The first is the worktree,
 whose listings follow links beneath it; the others are pinned registry
