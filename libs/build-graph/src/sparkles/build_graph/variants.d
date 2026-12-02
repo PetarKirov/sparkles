@@ -1082,6 +1082,8 @@ struct SourceScans
     Mention[][string] texts;        // string-import files, by path
     string[][string] listings;      // by root and patterns
     bool[string] reexporting;       // module name → re-exports isVersion
+    bool[string] reexportsOpen;     // those being decided
+    bool reexportsCut;              // whether one was met again, or too deep, meanwhile
     string[string][string] moduleIndex; // root → module name → file
     bool[string] linted;            // D files whose isVersion uses were checked
     Reached[string] reached;         // what `filesOf` found, by files and roots
@@ -1388,9 +1390,18 @@ struct SourceScans
             return true;
         if (auto known = module_ in reexporting)
             return *known;
-        reexporting[module_] = false; // a cycle re-exports nothing new
-        if (depth > 16)
+        // A cycle re-exports nothing new; a "no" found on the way round one,
+        // or cut short, is the asker's alone, so no order of asking shows.
+        if (module_ in reexportsOpen || depth > 16)
+        {
+            reexportsCut = true;
             return false;
+        }
+        if (depth == 0)
+            reexportsCut = false;
+        reexportsOpen[module_] = true;
+        scope (exit)
+            reexportsOpen.remove(module_);
         const file = moduleFile(module_, importPaths);
         bool result;
         if (file.length)
@@ -1402,7 +1413,8 @@ struct SourceScans
                         result = true;
                         break;
                     }
-        reexporting[module_] = result;
+        if (result || depth == 0 || !reexportsCut)
+            reexporting[module_] = result;
         return result;
     }
 

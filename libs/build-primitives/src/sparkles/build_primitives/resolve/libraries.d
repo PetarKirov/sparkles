@@ -376,6 +376,19 @@ final class SystemPkgConfig : PkgConfigDriver
         return r.status == 0;
     }
 
+    /// How many queries of this process got no answer: `pkg-config` could not
+    /// be started, or was killed. A plan made meanwhile rests on answers that
+    /// are not its, and is not kept.
+    static shared size_t unanswered;
+
+    private void failed() @safe nothrow @nogc
+    {
+        import core.atomic : atomicOp;
+
+        spawnFailed = true;
+        atomicOp!"+="(unanswered, 1);
+    }
+
     private auto run(const string[] arguments, const string[string] env = null) @safe
     {
         import std.process : Config, execute;
@@ -390,12 +403,12 @@ final class SystemPkgConfig : PkgConfigDriver
             // Killed by a signal (itself, or beneath a shell wrapper, which
             // reports 128 and the signal), or never run by that wrapper: no answer.
             if (r.status < 0 || r.status >= 126)
-                spawnFailed = true;
+                failed();
             return r;
         }
         catch (Exception e)
         {
-            spawnFailed = true;
+            failed();
             return Tuple!(int, "status", string, "output")(-1, e.msg);
         }
     }

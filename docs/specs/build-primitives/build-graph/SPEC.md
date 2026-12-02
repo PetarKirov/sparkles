@@ -2127,7 +2127,9 @@ gone, or an edit to a recipe. A text file beneath a string import root holds
 while it mentions the same identifiers.
 
 A plan taken back **must** equal the one made afresh: its actions, edges, text
-and artifacts, and what it says it read. With `SPARKLES_CI_PLAN_SHADOW=1`
+and artifacts; and it **must** say it read all that one read. A plan made while
+a `pkg-config` query got no answer (it could not be started, or was killed)
+**must not** be kept. With `SPARKLES_CI_PLAN_SHADOW=1`
 the driver **must** also plan afresh, compare, and fail the run on any
 difference, writing both plans to the cache's `plan-shadow` directory; a
 difference made by a file that changed in between is none. Without the
@@ -2146,9 +2148,7 @@ carried into each later record. A run **must** check
 every fact; a fact held for every hit, which the record
 names, that no longer holds serves nothing. A directory whose identity moved
 holds while its entries' names and kinds are those recorded, and a probe block
-or a list of manifests while its bytes are. Facts that held **may** answer the
-keys and lookups of the same run; each such answer **must** be noted as the
-fact it came from.
+or a list of manifests while its bytes are.
 Otherwise each hit **must** be served while its action is planned as it was,
 its facts and groups hold, and every keyed producer of its action is served;
 every other action is looked up. A run that served or looked up results

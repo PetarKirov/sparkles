@@ -1191,7 +1191,10 @@ private StoredPlan storedContents(const ref ReusablePlan p) @safe
 
 /**
 How the plan `kept` took back differs from `fresh`, made anew (BGP6); null
-when it does not: its actions, edges and text, then what it says it read.
+when it does not: its actions, edges and text, then what it says it read. It
+may say more than the fresh one, which costs at most a plan made again: a
+listing an import it lost had planning make, or a question the layout lint
+no longer asks.
 */
 string planDifference(const ref ReusablePlan kept, const ref ReusablePlan fresh) @safe
 {
@@ -1205,20 +1208,41 @@ string planDifference(const ref ReusablePlan kept, const ref ReusablePlan fresh)
     {
         string[] all;
         foreach (ref e; reads.entries)
-            all ~= text(e.kind, " ", e.path, " ", e.names, " ", e.found, " ", hex(e.digest), " ", hex(e.content));
+        {
+            // A layout entry but its questions.
+            string names = e.names;
+            if (e.kind == ReadKind.summary)
+                foreach (i, ch; e.names)
+                    if (ch == '\t')
+                    {
+                        names = e.names[0 .. i];
+                        break;
+                    }
+            all ~= text(e.kind, " ", e.path, " ", names, " ", e.found, " ", hex(e.digest), " ", hex(e.content));
+        }
         return all.sort.release;
     }
     const a = lines(kept.reads), b = lines(fresh.reads);
-    size_t i, j;
-    while (i < a.length && j < b.length && a[i] == b[j])
+    size_t i;
+    foreach (line; b)
     {
-        ++i;
-        ++j;
+        while (i < a.length && a[i] < line)
+            ++i;
+        if (i == a.length || a[i] != line)
+            return text("the kept plan does not rest on ", line);
     }
-    if (i < a.length || j < b.length)
-        return text("the kept plan rests on other reads: ", i < a.length ? a[i] : "nothing more", " where a fresh one has ",
-            j < b.length ? b[j] : "nothing more");
     return null;
+}
+
+/// Whether two plans say they read the same, bytes included.
+bool sameReads(const ref ReusablePlan a, const ref ReusablePlan b) @safe
+{
+    if (a.reads.entries.length != b.reads.entries.length)
+        return false;
+    foreach (i, ref x; a.reads.entries)
+        if (x != b.reads.entries[i])
+            return false;
+    return true;
 }
 
 /// A kept plan that differs from a fresh one in its text, an action or a read
@@ -1246,6 +1270,11 @@ string planDifference(const ref ReusablePlan kept, const ref ReusablePlan fresh)
     assert(planDifference(a, same) is null);
     assert(planDifference(a, act) == "the plans' actions, edges or artifacts differ");
     assert(planDifference(a, read).length);
+    assert(sameReads(a, same) && !sameReads(a, read));
+    auto more = made("-c", "1");
+    more.reads.entries ~= ReadEntry("/r/z", true);
+    assert(planDifference(more, a) is null, "a read more costs a plan made again");
+    assert(planDifference(a, more).length, "a read fewer may miss a change");
     same.text = "other";
     assert(planDifference(a, same) == "the rendered plans differ");
 }

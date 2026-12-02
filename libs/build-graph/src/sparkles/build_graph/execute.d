@@ -1498,8 +1498,6 @@ struct ActionDriver
             carriedFacts = null;
             carriedGroups = null;
             carriedGlobal = null;
-            heldFiles = null;
-            heldPresence = null;
         }
         else
         {
@@ -1554,7 +1552,10 @@ struct ActionDriver
         // Keyed by the store's secret (BGS8): an action's variables may be secret.
         auto w = appender!string;
         w.reserve(8192);
-        putFields(w, a);
+        // Not its variant's place in the plan, which another package moves.
+        static foreach (i; 0 .. Action.tupleof.length)
+            static if (!__traits(isSame, Action.tupleof[i], Action.variant))
+                putFields(w, a.tupleof[i]);
         return hexOf(blake3Keyed(store.secret, w[])[]);
     }
 
@@ -1692,18 +1693,6 @@ struct ActionDriver
         carriedFacts = r.facts;
         carriedGroups = r.groups;
         carriedGlobal = r.global;
-        // What held of it, for the actions looked up: a file's bytes, and
-        // whether a path exists, need not be asked again.
-        if (serving.length < keyedTasks.length)
-            foreach (i, ref f; r.facts)
-            {
-                if (failing[i])
-                    continue;
-                if (f.kind == FactKind.file || f.kind == FactKind.hash)
-                    heldFiles[f.path] = f;
-                else if (f.kind == FactKind.present)
-                    heldPresence[f.path] = f;
-            }
         linkServed(serving);
         lap("linked");
         if (serving.length < candidates.length)
@@ -4885,14 +4874,6 @@ struct ActionDriver
                     noteRunRead(path);
                 return true;
             }
-        // BGP7: what the record says of it, checked as this run began.
-        if (!fresh)
-            if (auto f = path in heldFiles)
-            {
-                digest = digests[path] = f.digest;
-                fact(*f);
-                return true;
-            }
         // BGK5: a worktree file's digest is cached by its identity, on the
         // file system whose clock the store's probe read.
         import sparkles.base.vfs.types : Stat, StatMask;
@@ -5005,7 +4986,6 @@ struct ActionDriver
         {
             f = Fact.identified(FactKind.file, root, path, st);
             f.target = resolved;
-            f.digest = digest;
         }
         else
         {
@@ -5059,13 +5039,6 @@ struct ActionDriver
         if (memo)
             if (auto known = path in presentNow)
                 return *known;
-        // BGP7: what the record says of it, checked as this run began.
-        if (memo && recording)
-            if (auto f = path in heldPresence)
-            {
-                fact(*f);
-                return presentNow[path] = f.exists;
-            }
         const found = presentAt(path);
         if (memo)
             presentNow[path] = found;
@@ -5139,8 +5112,6 @@ struct ActionDriver
     private bool presentAt(string path)
         => path.startsWith("/") ? !statPath(system, path[1 .. $]).hasError : !statPath(worktree, path).hasError;
 
-    // BGP7: the facts of the record that held as this run began, by path.
-    private Fact[string] heldFiles, heldPresence;
     private bool[string] presentNow; // each path's presence this run, by its name
 
     /*
@@ -5588,7 +5559,8 @@ private void putFields(W, T)(ref W w, const ref T v) @safe
         const n = v.total!"hnsecs";
         putFields(w, n);
     }
-    else static if (is(typeof(v.text) : const(char)[]))
+    // A task id, by its one spelling.
+    else static if (__traits(hasMember, T, "text"))
     {
         const s = v.text;
         putFields(w, s);
