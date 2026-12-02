@@ -85,6 +85,18 @@ struct Fact
     long ctime;      ///
     ubyte[32] digest; /// `hash`
 
+    /// Whether the fact is its file's bytes, whatever file holds them: a
+    /// store file a lookup parsed whole, which rests on nothing else of it
+    /// (a probe block, written again by each compile that names it; an
+    /// action's list of manifests, written again by a hit).
+    bool byContent() const @safe pure nothrow @nogc
+    {
+        static bool beneath(string p, string dir) @safe pure nothrow @nogc
+            => p.length > dir.length && p[0 .. dir.length] == dir;
+
+        return kind == FactKind.store && exists && (beneath(path, "probes/") || beneath(path, "manifests/"));
+    }
+
     /// The fact's key among a run's facts: one per kind, root and path.
     string key() const @safe pure nothrow => [cast(char)('a' + kind), cast(char) root] ~ path;
 

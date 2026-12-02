@@ -1436,7 +1436,12 @@ struct ActionDriver
             // otherwise the second time: no one fact says what the run saw.
             // A directory of the same entries is one, whatever its times say.
             const sameEntries = (f.kind == FactKind.dir || f.kind == FactKind.tree) && facts[*i].digest == f.digest;
-            if (facts[*i] != f && !sameEntries)
+            // A probe block written again holds the same bytes, as a list this
+            // run wrote holds those it wrote (`Fact.byContent`).
+            const sameBytes = f.byContent && facts[*i].byContent && facts[*i].digest == f.digest;
+            if (f.byContent && f.path.startsWith("manifests/"))
+                facts[*i] = f; // the list as this run left it, which the lookup's hit heads
+            else if (facts[*i] != f && !sameEntries && !sameBytes)
                 spoil(f.path ~ " was seen two ways in one run");
             return;
         }
@@ -3110,7 +3115,7 @@ struct ActionDriver
                 if (st.error.kind != ErrorKind.notFound && st.error.kind != ErrorKind.notADirectory
                         && st.error.kind != ErrorKind.nameTooLong && st.error.kind != ErrorKind.invalidName)
                     return false; // refused: where it leads is unknown
-                cast(void) present(named); // absent, a fact
+                found(named, false);
                 return true;
             }
             const resolved = st.value.kind == EntryKind.symlink ? resolvedPath(worktree, named) : named;
@@ -3124,7 +3129,7 @@ struct ActionDriver
                 // A directory an argument names (an install prefix, `/etc`) is
                 // no input read as a file: its existence is the fact kept.
                 if (target.value.kind == EntryKind.directory)
-                    cast(void) present(named);
+                    found(named, true);
                 else
                     spoil(named ~ ", an argument, is no regular file");
                 return true;
@@ -3141,7 +3146,7 @@ struct ActionDriver
                 if (!e.isFile)
                 {
                     if (e.isDir && !hasDotDot(named))
-                        cast(void) present(named); // a directory: its existence the fact
+                        found(named, true); // a directory: its existence the fact
                     else
                         spoil(named ~ ", an argument, is no regular file");
                     return true;
@@ -3154,7 +3159,7 @@ struct ActionDriver
                 if (e.errno != ENOENT && e.errno != ENOTDIR && e.errno != ENAMETOOLONG && e.errno != EINVAL)
                     return false; // refused: where it leads is unknown
                 if (!hasDotDot(named))
-                    cast(void) present(named); // absent, a fact
+                    found(named, false);
                 return true;
             }
             // Read where its links lead, which the key names: no open follows
@@ -4994,6 +4999,15 @@ struct ActionDriver
             && st.device == clockDevice && st.mtimeNs < clockNs - racy && st.ctimeNs < clockNs - racy;
     }
 
+    // Notes that `path` was found there, or missing, by a stat of the
+    // caller's own: the fact the record keeps, unless an earlier answer this
+    // run kept says otherwise.
+    private void found(string path, bool there)
+    {
+        if (present(path) != there)
+            spoil(path ~ " was seen two ways in one run");
+    }
+
     // Whether a manifest path names an entry that exists.
     private bool present(string path)
     {
@@ -5673,7 +5687,7 @@ private struct FactChecker
         case FactKind.store:
             if (!identity(FactRoot.store, f.path, st))
                 return f.path ~ " is gone";
-            if (st.kind != f.entry || !f.sameIdentity(st, true))
+            if (st.kind != f.entry || !f.byContent && !f.sameIdentity(st, true))
                 return changed();
             if (!f.exists)
                 return null;
@@ -7356,12 +7370,14 @@ version (Posix)
     const l = taskId("link", "r.l", "test-root", "ldc", "abc").value;
     ActionGraph g;
     // The digests come from a file beside the worktree, rewritten with it.
+    // Each reports the same search, so they share one probe block, which
+    // every miss writes again.
     void compile(TaskId id, string output)
     {
         g.actions ~= Action(ActionKind.compile, id, g.actions.length, TaskAction(ProcessAction(argv: [sh, "-c",
             "IFS= read -r x < " ~ top ~ (output == "o" ? "/tree/src/own.d" : "/ext/common.d") ~ "; printf %s \"$x\" > $OUT/"
             ~ output ~ ".o; while IFS= read -r d; do printf '%s\\n' \"$d\"; done < " ~ top ~ "/" ~ output
-            ~ ".digests > $MEASURE/digests; printf '" ~ output ~ ".o: " ~ root ~ "/src/none.d\\n' > $MEASURE/absent", "sh", "-I=src", "-I=" ~ top ~ "/ext",
+            ~ ".digests > $MEASURE/digests; printf 'format 1\\ncandidates .di .d\\nroot " ~ root ~ "/src\\nprobe - - none\\n' > $MEASURE/probes", "sh", "-I=src", "-I=" ~ top ~ "/ext",
             "--makedeps-digests=$MEASURE/digests"])), [DeclaredOutput(output ~ ".o")],
             defaultWeight(ActionKind.compile));
     }
@@ -7709,10 +7725,9 @@ version (Posix)
         write(listPath, original);
         servedAgain();
     }
-    // The manifest list a lookup read, replaced as the store writes one: a new
-    // file renamed into its place. (The same bytes rewritten in place, within
-    // the second on a file system that keeps whole seconds, are the same file
-    // to every check, the full lookup's too, and rightly served.)
+    // The manifest list a lookup read, replaced as the store writes one, by a
+    // new file holding the same bytes: what the lookup read of it is what it
+    // holds, so the record serves.
     {
         string[] lists;
         foreach (e; dirEntries(buildPath(v, "manifests"), SpanMode.shallow))
@@ -7723,8 +7738,8 @@ version (Posix)
             rename(list ~ ".new", list);
         }
     }
-    fallsBack("manifests/");
-    servedAgain();
+    runOnce();
+    assert(stats.fastPath == "served", stats.fastPath);
     // With no record kept or read, the full path keys every action as the
     // record served it.
     {

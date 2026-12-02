@@ -1455,12 +1455,23 @@ struct GraphRun
 // `PKG_CONFIG_PATH` from role variables (`PKG_CONFIG_PATH_<role>`).
 private string[string] pkgConfigEnvironment() @safe
 {
+    // The directories compilers search by themselves: `pkg-config` leaves
+    // their `-I` and `-L` flags out of what it answers, reading nothing there.
     string[string] vars;
     foreach (name, value; (() @trusted => environment.toAA())())
-        if (name.startsWith("PKG_CONFIG") || name.startsWith("NIX_PKG_CONFIG"))
+        if (name.startsWith("PKG_CONFIG") || name.startsWith("NIX_PKG_CONFIG") || systemDirectories.canFind(name))
             vars[name] = value;
     return vars;
 }
+
+// The variables whose directories a compiler searches by itself.
+private immutable string[] systemDirectories = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "CPP_INCLUDE_PATH",
+    "OBJC_INCLUDE_PATH", "INCLUDE", "LIBRARY_PATH"];
+
+// Whether `pkg-config` searches the directories the variable `name`, one of
+// `pkgConfigEnvironment`'s, names.
+private bool namesSearchedDirectories(string name) @safe pure
+    => !systemDirectories.canFind(name) && (name.canFind("PATH") || name.canFind("DIR"));
 
 // The request a plan answers: what planning reads that its read set does not
 // hold. `ci`'s own binary is in it, so a rebuilt `ci` plans again, and so is
@@ -1642,7 +1653,7 @@ private final class QueryCheck
         if (!inNixStore(d.pkgConfig))
             return false;
         foreach (name, value; vars)
-            if ((name.canFind("PATH") || name.canFind("LIBDIR") || name.canFind("DIR")) && !storeOnly(value))
+            if (namesSearchedDirectories(name) && !storeOnly(value))
                 return false;
         // Its compiled-in default, searched after `PKG_CONFIG_PATH` (or in
         // place of it under `PKG_CONFIG_LIBDIR`).
@@ -4542,11 +4553,11 @@ final class StoredPkgConfig : PkgConfigDriver
             return;
         const vars = pkgConfigEnvironment();
         foreach (name, value; vars)
-            if ((name.canFind("PATH") || name.canFind("LIBDIR") || name.canFind("DIR")) && !storeOnly(value))
+            if (namesSearchedDirectories(name) && !storeOnly(value))
                 return;
         // `ci` parses the answers (`--path`, `--search-path`, `--requires`):
         // another `ci` keeps its own.
-        string s = "pkg-config-answers 2\n" ~ executable ~ "\n";
+        string s = "pkg-config-answers 3\n" ~ executable ~ "\n";
         try
         {
             const exe = thisExePath;
@@ -4598,9 +4609,14 @@ final class StoredPkgConfig : PkgConfigDriver
 
             if (exists(file))
             {
-                answer = readText(file);
-                if (valid(answer))
-                    return answer;
+                const kept = readText(file);
+                // Whole: its digest, then the answer.
+                if (kept.length > 64 && kept[0 .. 64] == hexOf(blake3(cast(const(ubyte)[]) kept[64 .. $])))
+                {
+                    answer = kept[64 .. $];
+                    if (valid(answer))
+                        return answer;
+                }
             }
         }
         catch (Exception)
@@ -4623,7 +4639,7 @@ final class StoredPkgConfig : PkgConfigDriver
         try
         {
             mkdirRecurse(file.dirName);
-            write(temporary, answer);
+            write(temporary, hexOf(blake3(cast(const(ubyte)[]) answer)) ~ answer);
             rename(temporary, file);
         }
         catch (Exception)
@@ -4696,7 +4712,7 @@ final class StoredPlanMemo : PlanMemo
     {
         import std.file : getSize, thisExePath, timeLastModified;
 
-        string scanner = "plan-summaries 1\n";
+        string scanner = "plan-summaries 2\n";
         try
         {
             const exe = thisExePath;
@@ -4747,6 +4763,9 @@ final class StoredPlanMemo : PlanMemo
         return buildPath(dir, h[0 .. 2], h);
     }
 
+    private static string checkOf(string key, string value) @safe
+        => hexOf(blake3(cast(const(ubyte)[]) text(key.length, ":", key, value)));
+
     string get(string key) @safe
     {
         import std.file : readText;
@@ -4754,7 +4773,11 @@ final class StoredPlanMemo : PlanMemo
         if (dir is null)
             return null;
         try
-            return readText(fileOf(key));
+        {
+            // Whole: the digest of the key and the value, then the value.
+            const kept = readText(fileOf(key));
+            return kept.length > 64 && kept[0 .. 64] == checkOf(key, kept[64 .. $]) ? kept[64 .. $] : null;
+        }
         catch (Exception)
             return null;
     }
@@ -4772,7 +4795,7 @@ final class StoredPlanMemo : PlanMemo
         {
             mkdirRecurse(file.dirName);
             const temporary = text(file, ".", thisProcessID, ".tmp");
-            write(temporary, value);
+            write(temporary, checkOf(key, value) ~ value);
             rename(temporary, file);
         }
         catch (Exception)
