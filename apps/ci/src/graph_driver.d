@@ -1943,14 +1943,15 @@ private auto reusable(const ref Planned plan)
 BGP6's check at run time: whether the plan `kept`, taken back for `request`,
 is the plan made afresh now (`plan`). On a difference, writes both beneath
 the cache's `plan-shadow` directory and says what differs; null when they are
-alike, or when the kept plan no longer holds: a file changed since.
+alike, or when the kept plan no longer holds, or holds on other bytes: a file
+changed since.
 */
 private string shadowDifference(string cache, string request, const ref Planned kept, scope Planned delegate() plan,
-    scope bool delegate() stillHolds)
+    scope bool delegate(out Planned again) takeAgain)
 {
     import std.file : mkdirRecurse, write;
     import sparkles.base.logger : trace;
-    import plan_reuse : planDifference;
+    import plan_reuse : planDifference, sameReads;
 
     auto a = reusable(kept);
     const fresh = plan();
@@ -1961,7 +1962,10 @@ private string shadowDifference(string cache, string request, const ref Planned 
         trace(i"plan: the kept plan is the fresh one (shadow check)");
         return null;
     }
-    if (!stillHolds())
+    Planned again;
+    const held = takeAgain(again);
+    auto now = reusable(again);
+    if (!held || !sameReads(a, now))
     {
         trace(i"plan: the shadow check met a change made since the plan was taken: $(what)");
         return null;
@@ -2215,20 +2219,21 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         pkgConfigAnswerDir = o.cache.length ? buildPath(o.cache, "pkg-config-answers") : null;
         pkgConfigAnswersWritable = !dry;
         planMemo = o.cache.length ? new StoredPlanMemo(o.cache, !dry) : null;
+        const unanswered = SystemPkgConfig.unanswered;
         g.plan = planRepository(root, false, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages,
             o.coverage, o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration,
             o.testBuildType, base, o.profiles, o.unwritten);
         {
             import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
             auto spanK = PlanSpan("keepPlan");
-        if (reuse && !dry && !g.plan.error.length)
+        if (reuse && !dry && !g.plan.error.length && SystemPkgConfig.unanswered == unanswered)
             planDigest = keepPlan(o.cache, request, g.plan, clock);
         }
     }
     // BGP6: the plan taken back, checked against one made afresh: always when
     // asked, and in a sample of other runs, after the run (`runGraph`).
     string delegate() shadow;
-    if (reused)
+    if (reused && !dry)
     {
         shadow = () {
             forgetPkgConfigAnswers();
@@ -2237,8 +2242,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
             planMemo = new StoredPlanMemo(o.cache, !dry);
             return shadowDifference(o.cache, request, keptPlan, () => planRepository(root, false, only, tools,
                 g.toolchain.identity, !o.noLayoutLint, o.packages, o.coverage, o.singleFiles, o.applications,
-                o.hostApplications, o.requests, o.testConfiguration, o.testBuildType, base, o.profiles), () {
-                    Planned again;
+                o.hostApplications, o.requests, o.testConfiguration, o.testBuildType, base, o.profiles), (out Planned again) {
                     string digest;
                     return takeKeptPlan(buildPath(o.cache, "plans", request ~ ".plan"), request, again, digest, root,
                         new StoredPlanMemo(o.cache, !dry));
