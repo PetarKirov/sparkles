@@ -1954,7 +1954,13 @@ private string shadowDifference(string cache, string request, const ref Planned 
     import plan_reuse : planDifference, sameReads;
 
     auto a = reusable(kept);
+    const unanswered = SystemPkgConfig.unanswered;
     const fresh = plan();
+    if (SystemPkgConfig.unanswered != unanswered)
+    {
+        trace(i"plan: no shadow check: a pkg-config query got no answer");
+        return null;
+    }
     auto b = reusable(fresh);
     const what = fresh.error.length ? "planning afresh failed: " ~ fresh.error : planDifference(a, b);
     if (!what.length)
@@ -4705,6 +4711,9 @@ final class StoredPkgConfig : PkgConfigDriver
                 try
                 {
                     const r = (() @trusted => execute([executable, "--variable", "pc_path", "pkg-config"]))();
+                    // Killed, or never run by a wrapper: no answer.
+                    if (r.status < 0 || r.status >= 126)
+                        inner.spawnFailed = true;
                     return r.status == 0 ? "1" ~ r.output.strip : "0";
                 }
                 catch (Exception)

@@ -2132,7 +2132,9 @@ a `pkg-config` query got no answer (it could not be started, or was killed)
 **must not** be kept. With `SPARKLES_CI_PLAN_SHADOW=1`
 the driver **must** also plan afresh, compare, and fail the run on any
 difference, writing both plans to the cache's `plan-shadow` directory; a
-difference made by a file that changed in between is none. Without the
+difference made by a file that changed in between, or met while a `pkg-config`
+query got no answer, is none. A dry run or an explanation, which writes
+nothing, makes no check. Without the
 variable it **must** do so for one run in fifty that took a kept plan, after
 the run's work; `SPARKLES_CI_PLAN_SHADOW=0` turns that off. CI sets it to 1.
 

@@ -1082,8 +1082,6 @@ struct SourceScans
     Mention[][string] texts;        // string-import files, by path
     string[][string] listings;      // by root and patterns
     bool[string] reexporting;       // module name → re-exports isVersion
-    bool[string] reexportsOpen;     // those being decided
-    bool reexportsCut;              // whether one was met again, or too deep, meanwhile
     string[string][string] moduleIndex; // root → module name → file
     bool[string] linted;            // D files whose isVersion uses were checked
     Reached[string] reached;         // what `filesOf` found, by files and roots
@@ -1369,7 +1367,7 @@ struct SourceScans
         if (path in linted || firstLintError !is null)
             return;
         linted[path] = true;
-        bool reexports(const(char)[] module_) @safe => reexportsIsVersion(module_.idup, s.importPaths, 0);
+        bool reexports(const(char)[] module_) @safe => reexportsIsVersion(module_.idup, s.importPaths);
         foreach (use; isVersionUses(src.imports, src.moduleName, src.declaresIsVersion, candidates[path], &reexports))
             if (!use.literalArgument || !isPredefinedVersion(use.literal))
             {
@@ -1383,39 +1381,37 @@ struct SourceScans
     }
 
     // Whether `module_`'s public names include `sparkles.base.meta.isVersion`:
-    // it is that module, or publicly imports one that does.
-    bool reexportsIsVersion(string module_, const string[] importPaths, uint depth) @safe
+    // it is that module, or publicly imports one that does. Each module is
+    // visited once, so neither a cycle nor the order of asking shows.
+    bool reexportsIsVersion(string module_, const string[] importPaths) @safe
     {
-        if (module_ == "sparkles.base.meta")
-            return true;
         if (auto known = module_ in reexporting)
             return *known;
-        // A cycle re-exports nothing new; a "no" found on the way round one,
-        // or cut short, is the asker's alone, so no order of asking shows.
-        if (module_ in reexportsOpen || depth > 16)
-        {
-            reexportsCut = true;
-            return false;
-        }
-        if (depth == 0)
-            reexportsCut = false;
-        reexportsOpen[module_] = true;
-        scope (exit)
-            reexportsOpen.remove(module_);
-        const file = moduleFile(module_, importPaths);
+        bool[string] seen = [module_: true];
+        string[] pending = [module_];
         bool result;
-        if (file.length)
-            if (auto src = source(file))
-                foreach (ref imp; src.imports)
-                    if (imp.public_ && reexportsIsVersion(imp.module_, importPaths, depth + 1)
-                        && (imp.bindings.length == 0 || imp.bindings.canFind!(b => b.name == "isVersion")))
-                    {
-                        result = true;
-                        break;
-                    }
-        if (result || depth == 0 || !reexportsCut)
-            reexporting[module_] = result;
-        return result;
+        while (pending.length && !result)
+        {
+            const m = pending[$ - 1];
+            pending = pending[0 .. $ - 1];
+            if (m == "sparkles.base.meta")
+            {
+                result = true;
+                break;
+            }
+            const file = moduleFile(m, importPaths);
+            auto src = file.length ? source(file) : null;
+            if (src is null)
+                continue;
+            foreach (ref imp; src.imports)
+                if (imp.public_ && imp.module_ !in seen
+                    && (imp.bindings.length == 0 || imp.bindings.canFind!(b => b.name == "isVersion")))
+                {
+                    seen[imp.module_] = true;
+                    pending ~= imp.module_;
+                }
+        }
+        return reexporting[module_] = result;
     }
 
     // The file a module name resolves to under `importPaths`, or null: from
