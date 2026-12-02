@@ -1090,7 +1090,8 @@ that variable is set, `debug` otherwise), with the compiler `--compiler` names
 (the toolchain table's `ldc2` or `dmd`, else `$DC`), and execute it against
 the shared store; the request reads the process's environment, as dub does,
 and a plan kept for it is stale once a variable it read, or found unset,
-changes. The artifact, the root's binary or a library's archive, **must**
+changes. It **must** execute only the actions the artifact needs: a library's
+archive builds none of its dependencies' archives, as dub builds none. The artifact, the root's binary or a library's archive, **must**
 land where dub writes it: the recipe's `targetPath`, else the package's
 directory. A single-file package's lands there only when its recipe names a
 `targetPath` other than its own directory, and otherwise stays in the run
