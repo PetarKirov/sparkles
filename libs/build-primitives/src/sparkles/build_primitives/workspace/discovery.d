@@ -325,7 +325,7 @@ private PlanExpected!(DubManifest, DiscoveryError) readRecipe(V, Rights R)(DirRe
 private string readWhole(V, Rights R)(DirRef!(V, R) dir, scope const(char)[] name, out ubyte[] bytes,
     out bool found)
 {
-    auto file = dir.openFile!(OpenMode.read)(name);
+    auto file = dir.openFile!(OpenMode.regularRead)(name);
     if (file.hasError)
         return describe(file.error);
     found = true;
