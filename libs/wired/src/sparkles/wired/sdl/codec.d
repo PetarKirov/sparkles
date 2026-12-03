@@ -53,7 +53,16 @@ import std.traits : fullyQualifiedName,
 import std.sumtype : isSumType, match;
 import std.typecons : Nullable, Ternary;
 
-import optional : Optional, some;
+version (Have_optional)
+{
+    import optional : Optional, some;
+}
+else
+{
+    private struct _WiredDisabledOptional(T) {}
+    private alias Optional = _WiredDisabledOptional;
+    private _WiredDisabledOptional!T some(T)(auto ref T) { assert(0); }
+}
 
 import sparkles.base.text.errors : valueOf;
 import sparkles.base.buffer : SharedBuffer, UniqueBuffer;
@@ -2857,6 +2866,7 @@ private enum fullSource =
     assert(decoded.value == doc);
 }
 
+version (Have_optional)
 @("wired.sdl.codec.nullAwareMatrix")
 @system unittest
 {
@@ -2959,15 +2969,18 @@ private enum fullSource =
 @("wired.sdl.codec.presenceAndDefaults")
 @safe unittest
 {
-    static struct Presence
+    version (Have_optional)
     {
-        @SdlTagValue(0) @WireOptional(WireSkip.whenDefault) int defaulted;
-        @SdlTagValue(1) Optional!int wrapper;
+        static struct Presence
+        {
+            @SdlTagValue(0) @WireOptional(WireSkip.whenDefault) int defaulted;
+            @SdlTagValue(1) Optional!int wrapper;
+        }
+        auto allAbsent = fromSDL!(Presence, sdlFull)("p");
+        assert(allAbsent.hasValue);
+        assert(allAbsent.value.defaulted == 0
+            && allAbsent.value.wrapper == Optional!int());
     }
-    auto allAbsent = fromSDL!(Presence, sdlFull)("p");
-    assert(allAbsent.hasValue);
-    assert(allAbsent.value.defaulted == 0
-        && allAbsent.value.wrapper == Optional!int());
 
     static struct Fallback
     {
@@ -3051,18 +3064,21 @@ private enum fullSource =
     // A null-aware collection element: the decode kernel's `Optional` branch
     // put its `return` inside a `@trusted` lambda, so the function fell off
     // its end and every element of this shape failed to compile.
-    static struct OptSeq
+    version (Have_optional)
     {
-        @SdlAttribute() Optional!int[] xs;
+        static struct OptSeq
+        {
+            @SdlAttribute() Optional!int[] xs;
+        }
+        static struct OptSeqDoc
+        {
+            @SdlChild() OptSeq t;
+        }
+        const opt = fromSDL!(OptSeqDoc, sdlFull)("t xs=1 xs=2\n");
+        assert(opt.hasValue, opt.error.toString);
+        assert(opt.value.t.xs.length == 2);
+        assert(opt.value.t.xs[0] == some(1) && opt.value.t.xs[1] == some(2));
     }
-    static struct OptSeqDoc
-    {
-        @SdlChild() OptSeq t;
-    }
-    const opt = fromSDL!(OptSeqDoc, sdlFull)("t xs=1 xs=2\n");
-    assert(opt.hasValue, opt.error.toString);
-    assert(opt.value.t.xs.length == 2);
-    assert(opt.value.t.xs[0] == some(1) && opt.value.t.xs[1] == some(2));
 
     // A scalar-valued associative array: §5.2 constrains AA *keys*, not
     // values, and the encode side already handled this shape.
@@ -5478,6 +5494,7 @@ version (unittest)
 
 // Null-aware singular attributes unwrap their payload on encode: a present
 // wrapper emits its contained value, an absent one emits nothing.
+version (Have_optional)
 @("wired.sdl.codec.writeSDL.nullAwareAttribute")
 @system unittest
 {
