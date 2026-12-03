@@ -342,7 +342,9 @@ code that keeps the input out of the action instead.
 
 Residual gaps, which the code neither keys nor refuses: a result
 whose directory or digest record becomes unsearchable while `forget-key` runs,
-which it can call gone; a `pragma(lib)`
+which it can call gone; a file a
+generator opens that none of its arguments names, unless its tool reports what
+it read (BGG5); a `pragma(lib)`
 name lld resolves as an exact file after its search; an output of a hit this
 process cannot read (its consumer fails reading it, never reads other bytes);
 a library a
