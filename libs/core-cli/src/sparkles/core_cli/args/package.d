@@ -29,10 +29,20 @@ public import sparkles.core_cli.args.internal :
 
 public import sparkles.core_cli.args.switches : isSwitches, Switches;
 
+public import sparkles.core_cli.args.canonicalize :
+    ArgvSchema,
+    argvSchemaOf,
+    canonicalizeArgv,
+    FlagSpec,
+    PreparedArgvSchema,
+    prepareSchema;
+
 public import sparkles.core_cli.args.uda :
     Argument,
     Command,
     Description,
+    FlagAlgebra,
+    FlagDialect,
     Flatten,
     Option,
     SubCommandRegistration,

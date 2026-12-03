@@ -8,6 +8,23 @@ import sparkles.core_cli.help_formatting : Sections;
 
 private struct NamedOnly {}
 
+/// Algebraic normalization class for a CLI option under `canonicalizeArgv`.
+enum FlagAlgebra : ubyte
+{
+    ordered,          /// Free monoid: preserve exact order and duplicates (default, sound fallback)
+    commutative,      /// Commutative idempotent set: deduplicate and lexicographically sort
+    lastWins,         /// Right-zero semigroup: retain only the final occurrence (per flag or overrideGroup)
+    firstWinsOrdered, /// Left-absorptive ordered sequence: keep first occurrence in relative order (x·y·x ≡ x·y)
+    ignored,          /// Omitted from canonical normal form
+}
+
+/// CLI flag syntax dialect for `ArgvSchema` tokenization.
+enum FlagDialect : ubyte
+{
+    posix,          /// POSIX/GNU: `-a`, `-abc` clustering, `--long=val`, `--long val`
+    singleDashLong, /// LLVM/DMD: multi-char single-dash flags (`-lib`, `-preview=in`), no short clustering
+}
+
 struct Command
 {
     string name;
@@ -21,6 +38,7 @@ struct Command
     bool hidden_;
     string viewsRoot_;
     bool isDefault_;
+    FlagDialect dialect_ = FlagDialect.posix;
 
     this(
         string name,
@@ -35,6 +53,7 @@ struct Command
         bool hidden = false,
         string viewsRoot = null,
         bool isDefault = false,
+        FlagDialect dialect = FlagDialect.posix,
     ) @safe
     {
         this.name = name;
@@ -48,6 +67,7 @@ struct Command
         this.hidden_ = hidden;
         this.viewsRoot_ = viewsRoot;
         this.isDefault_ = isDefault;
+        this.dialect_ = dialect;
     }
 
     Command description(string text) @safe
@@ -155,6 +175,14 @@ struct Option
     /// The environment variable the option falls back to when the command
     /// line leaves it out; `--help` names it.
     string envFallback_;
+    /// Algebraic normalization class for `canonicalizeArgv`.
+    FlagAlgebra algebra_ = FlagAlgebra.ordered;
+    /// Shared mutual-exclusion group for `FlagAlgebra.lastWins` (e.g. `"optLevel"`).
+    string overrideGroup_;
+    /// Whether this option accepts a value attached directly with no separator (e.g. `-Ipath`, `-L-Ldir`).
+    bool prefixAttached_;
+    /// Canonical separator emitted between flag name and value (`"="`, `" "`, or `""`).
+    string valueSeparator_ = "=";
 
     this(
         string aliases,
@@ -166,6 +194,10 @@ struct Option
         bool counter = false,
         string[] allowedValues = null,
         string envFallback = null,
+        FlagAlgebra algebra = FlagAlgebra.ordered,
+        string overrideGroup = null,
+        bool prefixAttached = false,
+        string valueSeparator = "=",
     ) @safe
     {
         this.aliases = aliases;
@@ -176,6 +208,10 @@ struct Option
         this.counter_ = counter;
         this.allowedValues_ = allowedValues.dup;
         this.envFallback_ = envFallback;
+        this.algebra_ = algebra;
+        this.overrideGroup_ = overrideGroup;
+        this.prefixAttached_ = prefixAttached;
+        this.valueSeparator_ = valueSeparator;
     }
 
     Option description(string text) @safe
