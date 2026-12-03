@@ -174,8 +174,7 @@ string generate(string workload, string moduleName, uint size)
         ~ "import core.time : Duration, msecs;\n"
         ~ "import std.json : JSONValue;\n"
         ~ "import std.sumtype : SumType;\n"
-        ~ "import std.typecons : Nullable;\n"
-        ~ "import optional : Optional;\n\n"
+        ~ "import std.typecons : Nullable;\n\n"
         ~ "import sparkles.wired.json;\n"
         ~ "import sparkles.wired.policy;\n"
         ~ "import sparkles.base.text.case_style : CaseStyle;\n\n";
@@ -282,7 +281,7 @@ string genMixed(uint size)
         {
             case 0: s = format!"    long counterValue%s;\n"(i); break;
             case 1: s = format!"    @WireOptional() Nullable!int maybeInt%s;\n"(i); break;
-            case 2: s = format!"    @WireOptional(WireSkip.whenDefault) Optional!string maybeText%s;\n"(i); break;
+            case 2: s = format!"    @WireOptional(WireSkip.whenDefault) Nullable!string maybeText%s;\n"(i); break;
             case 3: s = format!"    @(WireMatch.first!Json) SumType!(long, string) either%s;\n"(i); break;
             case 4: s = format!"    @WireConvert!(d => d.total!\"msecs\", ms => msecs(ms)) Duration timeout%s;\n"(i); break;
             case 5: s = format!"    @WireName!Json(\"kind%s\") Kind kindTag%s;\n"(i, i); break;
