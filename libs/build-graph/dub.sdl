@@ -19,6 +19,9 @@ dependency "sparkles:build-primitives" path="../.."
 dependency "sparkles:d-source" path="../.."
 dependency "sparkles:event-horizon" path="../.."
 dependency "sparkles:base" path="../.."
+// Algebraic `argv` canonicalization over shared `core-cli` flag schemas (BGA6, D64).
+dependency "sparkles:core-cli" path="../.."
+subConfiguration "sparkles:core-cli" "args"
 
 configuration "library" {
     targetType "library"

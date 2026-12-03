@@ -45,6 +45,7 @@ import std.algorithm.searching : canFind, endsWith, startsWith;
 import std.array : array, join;
 import std.conv : text;
 
+import sparkles.build_graph.canonicalize : canonicalizeToolArgv;
 import sparkles.build_graph.variants : Role, Variant, VariantPlan;
 import sparkles.build_graph.generators : GeneratorKind;
 import sparkles.build_primitives.resolve.configure : Resolution;
@@ -489,8 +490,9 @@ PlanExpected!(ActionGraph, ActionError) planActions(ref const VariantPlan plan,
                 generated ~= GeneratedRoot(plan.generators[gi].output, gen);
             }
             // A string import root inherited from a dependency is filled by
-            // the dependency's generator, as dub runs it first: `dmd:parser`
-            // imports the `VERSION` that `dmd:lexer`'s `config.d` writes.
+            // the dependency's generator too (e.g. `dmd:parser` imports
+            // `VERSION` from `dmd:lexer`'s `config.d`, and `ui-vulkan`
+            // instantiates templates that import `.spv` from `ui`'s shader dir).
             foreach (gi, ref other; plan.generators)
                 if (!v.generators.canFind(gi) && other.output.length
                     && v.settings.stringImportPaths.canFind!(p => trimmed(p) == other.output))
@@ -530,15 +532,24 @@ PlanExpected!(ActionGraph, ActionError) planActions(ref const VariantPlan plan,
         const v = &plan.variants[rootVariant];
         if (v.role == Role.dependencyLibrary)
             continue;
+        // Preserve linkDependencies order for one-pass linkers; only collapse
+        // immediately adjacent identical archive paths.
         string[] archives;
         TaskId[] archiveIds;
+        bool[string] seenArchiveId;
         foreach (name; r.targets[0].linkDependencies)
             foreach (ti, ref t; r.targets)
                 if (t.package_ == name)
                     if (auto a = targets[ti] in archiveOf)
                     {
-                        archives ~= inputPath(*a, archiveName(plan.variants[targets[ti]]));
-                        archiveIds ~= *a;
+                        const path = inputPath(*a, archiveName(plan.variants[targets[ti]]));
+                        if (archives.length == 0 || archives[$ - 1] != path)
+                            archives ~= path;
+                        if (a.text !in seenArchiveId)
+                        {
+                            seenArchiveId[a.text] = true;
+                            archiveIds ~= *a;
+                        }
                     }
         const weight = defaultWeight(ActionKind.link);
         auto l = Action(ActionKind.link, actionId(ActionKind.link, *v), rootVariant,
@@ -945,7 +956,7 @@ string[] compileArgv(ref const Variant v, string root, const Tools build, TaskId
         argv ~= prefixMap ~ "$IN(" ~ generatedRoot.text ~ ")=generated";
         argv ~= inputPath(generatedRoot, "dub_test_root.d");
     }
-    return argv;
+    return canonicalizeToolArgv(argv, v.toolchain.vendor);
 }
 
 // The link's arguments: the root's object, the archives in link order, the
@@ -1018,7 +1029,7 @@ string[] linkArgv(ref const Variant v, string root, const Tools build, TaskId co
     // `dsymutil` LDC runs after the link, there too, still finds them.
     if (darwinLink(v))
         argv ~= ["-L-oso_prefix", "-L."];
-    return argv;
+    return canonicalizeToolArgv(argv, v.toolchain.vendor);
 }
 
 /// Whether `v` links on Darwin, where a link runs in its run directory
@@ -1717,4 +1728,224 @@ version (unittest)
     assert(link.canFind(["-L-soname", "-Llibhue.so"]), text(link));
     assert(link.canFind("-shared") && link.canFind("-of=$OUT/libhue.so") && link.canFind("-gcc=/a/clang"),
         text(link));
+}
+
+// Completeness: every flag emitted by optionFlags, compileArgv, linkArgv, and
+// request profileFlags (for LDC and DMD, Linux and Darwin) must be recognized
+// by the matching canonicalization schema without triggering a soundness barrier.
+@("build_graph.actions.canonicalize.completeness")
+@safe unittest
+{
+    import std.algorithm.searching : count;
+    import std.traits : EnumMembers;
+    import sparkles.build_graph.canonicalize : canonicalizeToolArgv;
+
+    // 1. Every BuildOption bit in optionFlags (except legacy flags rejected by
+    //    the pinned compilers, which are intentionally left as barriers).
+    foreach (ldc; [true, false])
+    {
+        const vendor = ldc ? "ldc" : "dmd";
+        const compiler = ldc ? "ldc2" : "dmd";
+        foreach (opt; EnumMembers!BuildOption)
+        {
+            if (opt == BuildOption.none)
+                continue;
+            const emitted = optionFlags(opt, ldc);
+            // Pinned LDC 1.43 rejects -disable-fp-elim, -profile=gc, -property.
+            const ldcLegacy = ldc && (opt == BuildOption.alwaysStackFrame
+                || opt == BuildOption.profileGC || opt == BuildOption.property);
+            // Pinned DMD 2.115 rejects -gc, -property.
+            const dmdLegacy = !ldc && (opt == BuildOption.debugInfoC || opt == BuildOption.property);
+            if (ldcLegacy || dmdLegacy)
+            {
+                assert(canonicalizeToolArgv([compiler] ~ emitted ~ ["-lib", "-lib", "a.d"], vendor).count("-lib") == 2,
+                    text(vendor, " legacy flag ", emitted, " should remain a barrier"));
+                continue;
+            }
+            const canon = canonicalizeToolArgv([compiler] ~ emitted ~ ["-lib", "-lib", "a.d"], vendor);
+            assert(canon.count("-lib") == 1,
+                text(vendor, " BuildOption.", opt, " (", emitted, ") acted as a barrier: ", canon));
+        }
+    }
+
+    // 2. Every flag lowered by compileArgv and linkArgv across LDC/DMD, Linux/Darwin,
+    //    and staticLibrary/dynamicLibrary/executable.
+    foreach (ldc; [true, false])
+    foreach (darwin; [false, true])
+    foreach (tt; [TargetType.staticLibrary, TargetType.dynamicLibrary, TargetType.executable])
+    {
+        const vendor = ldc ? "ldc" : "dmd";
+        Variant v;
+        v.package_ = "app";
+        v.role = tt == TargetType.staticLibrary ? Role.dependencyLibrary : Role.application;
+        v.toolchain = ToolchainIdentity(vendor, "tc");
+        v.platform = BuildPlatform(darwin ? ["osx", "posix"] : ["linux", "posix"],
+            ["x86_64"], vendor, ldc ? "ldc2" : "dmd", 2113, "1.43.0");
+        v.settings.targetType = tt;
+        v.settings.targetName = "app";
+        v.settings.options = BuildOption.debugInfo | BuildOption.optimize | BuildOption.coverage
+            | BuildOption.coverageCTFE | BuildOption.warningsAsErrors | BuildOption.unittests;
+        v.settings.dflags = ["-preview=in", "-preview=in"];
+        v.profileFlags = ldc ? ["-fsanitize=address"] : null;
+        v.settings.importPaths = ["/r/src"];
+        v.settings.cImportPaths = ["/r/cinc"];
+        v.settings.stringImportPaths = ["/r/res", "/r/gen"];
+        v.settings.versions = ["Have_app"];
+        v.settings.debugVersions = ["DebugApp"];
+        v.settings.sourceFiles = ["/r/src/app.d", "/r/extra.o"];
+        v.settings.linkerFiles = ["/r/extra.a"];
+        v.settings.libs = ["z"];
+        v.settings.lflags = ["-rpath,/r/lib"];
+
+        auto tools = Tools(
+            compiler: ldc ? "/nix/store/x/bin/ldc2" : "/nix/store/x/bin/dmd",
+            archiver: "/nix/store/x/bin/ar",
+            cc: "/nix/store/x/bin/gcc",
+            linker: "/nix/store/x/bin/ld.lld",
+            config: "/nix/store/x/etc/tool.conf",
+            triple: ldc ? "x86_64-unknown-linux-gnu" : null,
+            prefixMaps: ["/nix/store/x=/ldc"],
+            libraryPath: ["/nix/store/x/lib"],
+            dependencyOutput: true,
+            probesOutput: true,
+        );
+        const genId = TaskId("generate:root:k1");
+        const cArgv = compileArgv(v, "/r", tools, genId, [GeneratedRoot("/r/gen", genId)]);
+        // No token in compileArgv may trigger a soundness barrier before appended `-lib -lib`.
+        assert(canonicalizeToolArgv(cArgv ~ ["-lib", "-lib"], vendor).count("-lib") == 1,
+            text(vendor, " darwin=", darwin, " tt=", tt, " compileArgv had barrier: ", cArgv));
+
+        const lArgv = linkArgv(v, "/r", tools, TaskId("compile:app:k2"),
+            ["$IN(a)/liba.a", "$IN(b)/libb.a"], 4);
+        assert(canonicalizeToolArgv(lArgv ~ ["-lib", "-lib"], vendor).count("-lib") == 1,
+            text(vendor, " darwin=", darwin, " tt=", tt, " linkArgv had barrier: ", lArgv));
+        // Link archive order must be preserved.
+        size_t idxA = size_t.max, idxB = size_t.max;
+        foreach (idx, tok; lArgv)
+        {
+            if (tok == "$IN(a)/liba.a") idxA = idx;
+            if (tok == "$IN(b)/libb.a") idxB = idx;
+        }
+        assert(idxA < idxB && idxB != size_t.max, text("archive order lost: ", lArgv));
+    }
+}
+
+// Completeness: every `dflags` token declared in tracked `dub.sdl` files must
+// be recognized by the matching compiler schema (no unlisted barriers).
+@("build_graph.actions.canonicalize.dubSdlCompleteness")
+@safe unittest
+{
+    import std.algorithm.searching : count;
+    import std.file : exists, getcwd, readText;
+    import std.path : buildPath;
+    import std.process : execute;
+    import std.string : indexOf, lineSplitter, strip;
+    import sparkles.build_graph.canonicalize : canonicalizeToolArgv;
+    import sparkles.test_runner.skip : skipTest;
+
+    const cwd = getcwd();
+    if (!exists(buildPath(cwd, ".git")) || !exists(buildPath(cwd, "libs/build-graph/dub.sdl")))
+        return skipTest("dub.sdl completeness requires running from the repository root");
+
+    const lsRes = () @trusted { return execute(["git", "ls-files", "dub.sdl", "*/dub.sdl"]); }();
+    assert(lsRes.status == 0, "git ls-files failed");
+    foreach (rel; lsRes.output.lineSplitter)
+    {
+        const path = rel.strip();
+        if (!path.length || !exists(path))
+            continue;
+        foreach (rawLine; readText(path).lineSplitter)
+        {
+            const line = rawLine.strip();
+            if (!line.startsWith("dflags "))
+                continue;
+            // Parse `platform="..."` if present to route to LDC vs DMD.
+            bool checkLdc = true, checkDmd = true;
+            const platIdx = line.indexOf(`platform="`);
+            const codePart = platIdx >= 0 ? line[0 .. platIdx] : line;
+            if (platIdx >= 0)
+            {
+                const rest = line[platIdx + `platform="`.length .. $];
+                const endQ = rest.indexOf('"');
+                const plat = endQ >= 0 ? rest[0 .. endQ] : rest;
+                if (plat.canFind("ldc") || plat == "wasi")
+                    checkDmd = false;
+                else if (plat.canFind("dmd"))
+                    checkLdc = false;
+            }
+            // Extract double-quoted tokens from `dflags "..." "..."`.
+            size_t pos = 0;
+            while (pos < codePart.length)
+            {
+                const q1 = codePart[pos .. $].indexOf('"');
+                if (q1 < 0)
+                    break;
+                const start = pos + q1 + 1;
+                const q2 = codePart[start .. $].indexOf('"');
+                if (q2 < 0)
+                    break;
+                const flag = codePart[start .. start + q2];
+                pos = start + q2 + 1;
+                if (checkLdc)
+                    assert(canonicalizeToolArgv(["ldc2", flag, "-lib", "-lib", "a.d"], "ldc").count("-lib") == 1,
+                        text(path, ": unlisted LDC dflag ", flag));
+                // Explicit allowlist for LDC-only flags declared in `dub.sdl` without
+                // `platform="ldc"` (e.g. shader-compile fixtures); DMD rejects them so
+                // they must remain DMD soundness barriers.
+                const dmdLdcOnly = flag.startsWith("-mdcompute-targets=")
+                    || flag == "-enable-cross-module-inlining"
+                    || flag == "-linkonce-templates"
+                    || flag == "-singleobj";
+                if (checkDmd && !dmdLdcOnly)
+                    assert(canonicalizeToolArgv(["dmd", flag, "-lib", "-lib", "a.d"], "dmd").count("-lib") == 1,
+                        text(path, ": unlisted DMD dflag ", flag));
+            }
+        }
+    }
+}
+
+// Regression: realistic hue-shaped LDC compile and link argv with --makedeps*
+// and ~1,748 diamond-duplicated dflags must collapse repeats.
+// (On 5c785cfcc, --makedeps= acted as a barrier so all 1,748 copies remained.)
+@("build_graph.actions.canonicalize.hueDiamondCollapse")
+@safe unittest
+{
+    import std.algorithm.searching : count;
+
+    Variant v;
+    v.package_ = "hue";
+    v.role = Role.application;
+    v.toolchain = ToolchainIdentity("ldc", "tc");
+    v.platform = BuildPlatform(["linux", "posix"], ["x86_64"], "ldc", "ldc2", 2113, "1.43.0");
+    v.settings.targetType = TargetType.executable;
+    v.settings.targetName = "hue";
+    v.settings.options = BuildOption.debugInfo | BuildOption.optimize | BuildOption.unittests;
+    foreach (_; 0 .. 1748)
+        v.settings.dflags ~= ["-preview=in", "-preview=dip1000", "--linker=lld", "-linkonce-templates"];
+    foreach (_; 0 .. 50)
+        v.settings.importPaths ~= ["/r/libs/base/src", "/r/libs/ui/src"];
+    v.settings.sourceFiles = ["/r/apps/hue/src/main.d"];
+    v.settings.libs = ["vulkan"];
+
+    auto tools = Tools(
+        compiler: "/nix/store/x/bin/ldc2",
+        archiver: "/nix/store/x/bin/ar",
+        cc: "/nix/store/x/bin/gcc",
+        linker: "/nix/store/x/bin/ld.lld",
+        config: "/nix/store/x/etc/ldc2.conf",
+        prefixMaps: ["/nix/store/x=/ldc"],
+        libraryPath: ["/nix/store/x/lib"],
+        dependencyOutput: true,
+        probesOutput: true,
+    );
+
+    const cArgv = compileArgv(v, "/r", tools, TaskId.init, null);
+    assert(cArgv.length < 40, text("hue compile argv did not collapse: len=", cArgv.length));
+    assert(cArgv.count("-preview=dip1000") == 1, text("expected 1 -preview=dip1000, got ", cArgv.count("-preview=dip1000")));
+    assert(cArgv.count("--makedeps=$MEASURE/deps") == 1);
+
+    const lArgv = linkArgv(v, "/r", tools, TaskId("compile:hue:k"),
+        ["$IN(a)/libbase.a", "$IN(b)/libui.a"], 4);
+    assert(lArgv.length < 40, text("hue link argv did not collapse: len=", lArgv.length));
+    assert(lArgv.count("-preview=dip1000") == 1, text("expected 1 -preview=dip1000, got ", lArgv.count("-preview=dip1000")));
 }

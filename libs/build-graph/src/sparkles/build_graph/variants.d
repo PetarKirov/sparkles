@@ -36,6 +36,7 @@ import sparkles.build_primitives.resolve.tree : ResolveTree;
 import sparkles.build_primitives.task.model : PlanExpected, planErr, planOk;
 import sparkles.build_primitives.task.action : EnvEntry;
 import sparkles.build_graph.actions : TestLeg;
+import sparkles.build_graph.canonicalize : canonicalizeDFlags;
 import sparkles.build_graph.generators : Generator, GeneratorError, GeneratorKind, recognizeGenerator;
 import sparkles.d_source.mentions : Mention, ScannedSource, StringConditionKind, isPredefinedVersion,
     isVersionUses, scanSource, scanText;
@@ -121,8 +122,9 @@ struct Variant
             "targetType=" ~ text(settings.targetType),
             "options=" ~ optionNames(settings.options).join(","),
             "requirements=" ~ requirementNames(settings.requirements).join(","),
-            // Flag order is meaningful to the compiler, so it is kept.
-            "dflags=" ~ settings.dflags.join("\x1f"),
+            // D64 / BGV1: canonicalize dflags algebraically so equivalent flag
+            // orderings and diamond-merged duplicates share one variant key.
+            "dflags=" ~ canonicalizeDFlags(toolchain.vendor, settings.dflags).join("\x1f"),
             "versions=" ~ versions.join(","),
             "debugVersions=" ~ debugVersions.join(","),
             text("inheritance=", inheritance),
@@ -553,6 +555,10 @@ PlanError* planGenerators(ref VariantPlan plan, PlanOptions options, ResolveTree
                 auto device = options.resolveTool(directory, configuration);
                 if (device.hasError)
                     return new PlanError(device.error.message, device.error.file, device.error.line);
+                // D64: canonicalize dflags before serializing device.json so
+                // diamond-duplicated flags do not bloat the generator payload.
+                foreach (ref dt; device.value.targets)
+                    dt.settings.dflags = canonicalizeDFlags(options.toolchain.vendor, dt.settings.dflags);
                 g.described = describeDevice(device.value, options.root);
             }
             byCommand[at] = plan.generators.length;
@@ -1399,6 +1405,7 @@ version (unittest)
 @safe unittest
 {
     import sparkles.build_graph.actions : TestLeg;
+import sparkles.build_graph.canonicalize : canonicalizeDFlags;
     import sparkles.build_primitives.resolve.configure : ResolveRequest, resolve;
     import sparkles.build_primitives.resolve.platform : BuildPlatform;
     import sparkles.build_primitives.resolve.tree : memoryTree;

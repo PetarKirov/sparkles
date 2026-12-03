@@ -1107,7 +1107,33 @@ struct ActionDriver
                 (ref const ProcessAction p) { concreteProcess[own.text] = ProcessAction(p.argv.dup, p.envDelta.dup, p.cwd); },
                 (ref const _) {});
         }
-        if (layout.cache.length && layout.runDirectory.startsWith(layout.cache ~ "/"))
+        if (layout.explain)
+        {
+            // BGS8: explain is strictly read-only — create no run directory,
+            // write no CACHEDIR.TAG, open no writable lease journal.
+            if (layout.cache.length)
+            {
+                auto top = openRoot!(Rights.all)(vfs, layout.cache, ambientAuthority(),
+                    ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+                if (!top.hasError)
+                {
+                    cacheRoot = move(top.value);
+                    auto build = cacheRoot.walk("build");
+                    stored = !build.hasError && (() @trusted => Store!(Dir!(BlockingVfs, Rights.all)).openReadOnly(
+                        build.value, store))();
+                    if (stored)
+                    {
+                        store.hashSample = 0;
+                        store.holderAlive = &holderRuns;
+                    }
+                }
+            }
+            auto root = openRoot!(Rights.readOnly)(vfs, "/", ambientAuthority(),
+                ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject, crossMounts: true));
+            if (!root.hasError)
+                system = move(root.value);
+        }
+        else if (layout.cache.length && layout.runDirectory.startsWith(layout.cache ~ "/"))
         {
             // A run reads its producers' outputs through the links into the
             // store that publication leaves, all beneath the cache.
@@ -2087,15 +2113,21 @@ struct ActionDriver
         const hit = lookup(*a, declared, conservative);
         const broken = store.brokenSeen;
         foreach (d; store.discarded)
-            corrupt ~= " (" ~ d ~ ", moved to trash/)";
+            corrupt ~= " (" ~ d ~ (store.readOnly ? ", would move to trash/)" : ", moved to trash/)");
         store.discarded = null;
         if (hit !is null)
-            if (adopt(task, *hit))
-            {
-                say(text("hit: result ", hit.resultKey, hit.status ? text(", a failure with status ", hit.status,
-                    conservative ? " keyed conservatively (BGK6)" : "", ", replayed") : ""));
-                return TaskOutcome(Succeeded());
-            }
+        {
+            say(text("hit: result ", hit.resultKey, hit.status ? text(", a failure with status ", hit.status,
+                conservative ? " keyed conservatively (BGK6)" : "", ", replayed") : ""));
+            if (hit.status != 0)
+                return TaskOutcome(Failed(FailureReason.exitStatus));
+            const outRel = relativeToRun(layout.outOf(task));
+            if (outRel.startsWith("out/"))
+                explainedResultKey[outRel[4 .. $]] = hit.resultKey;
+            outputsDigestOf[id] = hit.outputsDigest;
+            noteLibraries(task, *hit);
+            return TaskOutcome(Succeeded());
+        }
         // As a run would serve it: a success, and not for a broken entry.
         auto r = broken ? null : recordedResult(*a, declared);
         if (r !is null && r.status == 0)
@@ -3175,9 +3207,17 @@ struct ActionDriver
             try
             {
                 foreach (t; parseJSON(described)["targets"].array)
-                    foreach (p; t["buildSettings"]["importPaths"].array
-                            ~ (withSources && "sourceFiles" in t["buildSettings"].objectNoRef
-                                ? t["buildSettings"]["sourceFiles"].array : null))
+                {
+                    import std.json : JSONValue;
+
+                    auto bs = t["buildSettings"];
+                    JSONValue[] entries;
+                    if (auto ip = "importPaths" in bs.objectNoRef)
+                        entries ~= ip.array;
+                    if (withSources)
+                        if (auto sf = "sourceFiles" in bs.objectNoRef)
+                            entries ~= sf.array;
+                    foreach (p; entries)
                         if (p.type == JSONType.string && outside !is null && !p.str.startsWith("$ROOT/")
                                 && !p.str.startsWith("/nix/store/"))
                             *outside = true;
@@ -3189,6 +3229,7 @@ struct ActionDriver
                             if (!dirs.canFind(d))
                                 dirs ~= d;
                         }
+                }
             }
             catch (JSONException)
                 continue;
@@ -3723,6 +3764,34 @@ struct ActionDriver
         return !parent.value.symlinkAt(baseNameOf(name), linkTo(name).replace("{}", key)).hasError;
     }
 
+    private string[string] explainedResultKey; // idPath(producer) -> resultKey for read-only explain
+
+    // Maps a `$RUN`-relative path (`out/<idPath>[/<subpath>]`) to the producer's
+    // stored result directory beneath `cacheRoot` during read-only `explain`.
+    private bool explainStorePath(string runRel, out string storeRel) const @safe pure
+    {
+        import sparkles.store.store : layoutDir;
+
+        if (!runRel.startsWith("out/"))
+            return false;
+        const tail = runRel[4 .. $];
+        string bestKey;
+        string bestResult;
+        foreach (k, rk; explainedResultKey)
+        {
+            if (k.length > bestKey.length && (tail == k || tail.startsWith(k ~ "/")))
+            {
+                bestKey = k;
+                bestResult = rk;
+            }
+        }
+        if (!bestKey.length)
+            return false;
+        const sub = tail.length > bestKey.length ? tail[bestKey.length .. $] : "";
+        storeRel = "build/" ~ layoutDir ~ "/results/" ~ bestResult ~ "/out" ~ sub;
+        return true;
+    }
+
     private bool[string] madeParents; // the run directory's link parents made this run
 
     // The regular files beneath `id`'s output directory, its `output.log`
@@ -3982,8 +4051,14 @@ struct ActionDriver
         ubyte[] bytes;
         bool read;
         if (path.startsWith("$RUN/"))
-            // Through the cache's root: a producer's link climbs above the run.
-            read = readBytes(cacheRoot, inCache(path[5 .. $]), bytes);
+        {
+            string storeRel;
+            if (layout.explain && explainStorePath(path[5 .. $], storeRel))
+                read = readBytes(cacheRoot, storeRel, bytes);
+            else
+                // Through the cache's root: a producer's link climbs above the run.
+                read = readBytes(cacheRoot, inCache(path[5 .. $]), bytes);
+        }
         else if (path.startsWith("/"))
             read = readBytes(system, path[1 .. $], bytes);
         else
@@ -4063,7 +4138,10 @@ struct ActionDriver
             // A producer's output, which its recorded result must hold (BGS12).
             if (!path.startsWith("$RUN/out/"))
                 spoil("a lookup asks for " ~ path);
-            const found = !statPath(cacheRoot, inCache(path[5 .. $])).hasError;
+            string storeRel;
+            const found = (layout.explain && explainStorePath(path[5 .. $], storeRel))
+                ? !statPath(cacheRoot, storeRel).hasError
+                : !statPath(cacheRoot, inCache(path[5 .. $])).hasError;
             if (path.startsWith("$RUN/out/") && recording)
                 runProbes ~= RunProbe(path, found);
             return found;
