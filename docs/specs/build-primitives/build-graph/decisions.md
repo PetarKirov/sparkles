@@ -1896,3 +1896,66 @@ pin moved to it on 2026-11-28.
 
 **Revisit when** upstream DMD has `-ffile-prefix-map`, reproducible `-lib` and
 UD12–UD14 in a release: build that instead, and drop the fork.
+
+## D64: Algebraic `execv` canonicalization over `core-cli` flag schemas (accepted)
+
+**Question.** `dub`'s upward `mergeFromDependency` keeps only adjacent
+`dflags` deduplication (`uniq`), so a 3-flag sequence such as
+`["-preview=in", "-preview=dip1000", "--linker=lld"]` multiplies exponentially
+across diamond dependencies (`sparkles:hue` emitted 1,633 copies of each flag
+on a single `ldc2` invocation, ~490 KB of `argv`), and observationally
+equivalent flag orderings/duplicates split variant and action cache keys. Where
+should `argv` canonicalization live, and what algebra should it enforce?
+
+**Options.**
+
+- **Ad-hoc dedup in `resolve/settings.d`:** breaks `resolve-oracle` parity with
+  `dub describe` and does not generalize to override groups (`-O0 -O2`) or
+  third-party tools.
+- **Hash-only canonicalization in `BGK1`:** shares cache keys, but still passes
+  thousands of redundant flags to `ldc2` and `ci build --dry-run`.
+- **Two-token wall around an unrecognized flag (`[u, next]` verbatim, resuming
+  canonicalization after `next`):** rejected because it breaks soundness when
+  an unrecognized 0-argument flag (e.g. `-vgc`) precedes `--`, `@file`,
+  `-run`/`--run`, or a recognized flag: `dmd -vgc -- -lib -lib` consumes `--`
+  and drops a positional `-lib` after it; `ldc2 -vgc @args.rsp -lib -lib`
+  resumes across the response file; `ldc2 -vgc --run prog.d -lib -lib` mutates
+  the runtime arguments to `prog.d`; and `ldc2 -vgc -I src -lib` consumes `-I`
+  as `-vgc`'s next word, turning `src` into a positional and hoisting `-lib`
+  between `-I` and `src`.
+- **Algebraic `execv` canonicalization in `sparkles:core-cli` applied at
+  lowering (`BGA6`) and variant keying (`BGV1`):** extend `core-cli`'s `@Option`
+  UDAs and runtime `ArgvSchema` with `FlagDialect` (`posix`, `singleDashLong`)
+  and a 5-way `FlagAlgebra` (`commutative`, `lastWins`, `firstWinsOrdered`,
+  `ordered`, `ignored`), and run $\pi(\text{argv})$ when lowering `ldc2`/`dmd`
+  actions in `build-graph` (and on variant `dflags` in `BGV1`).
+
+**Choice.** Algebraic `execv` canonicalization in `sparkles:core-cli` applied
+at lowering (`BGA6`) and variant keying (`BGV1`). `sparkles:build-graph` depends on
+`sparkles:core-cli` (`args` config) so `argv` parsing and build-cache
+canonicalization share one schema vocabulary (aligned with
+`dman/command-schema.md`). Toolchain schemas and their longest-name-first match
+tables (`PreparedArgvSchema`) are precompiled once at compile time (`static
+immutable`) rather than rebuilt per call.
+
+Without a barrier, $\pi$ maps `argv[1 .. $]` to $\text{Sets}(\text{commutative})
+\times \text{LastWins}(\text{overrideGroup}) \times \text{Tail}$, where
+`firstWinsOrdered`, `ordered`, and positionals share one ordered tail: this
+keeps `-I=a -L-lfoo` distinct from `-L-lfoo -I=a` (safe without proving
+cross-category commutativity, though it may miss an equivalence). Idempotence
+$\pi(\pi(x)) = \pi(x)$ holds unconditionally; homomorphism $\pi(xy) =
+\pi(\pi(x)\pi(y))$ holds only when $x$ has no barrier and the split falls between
+complete flags (with barriers, equal canonical form is not a congruence).
+
+Any unrecognized flag, `@responsefile`, `--`, or explicit `=val` on a
+non-`lastWins` boolean toggle acts as a soundness barrier that leaves itself and
+all remaining tokens verbatim in order, and unrecognized tools pass through
+unchanged, giving the one-way soundness promise $\pi(x) = \pi(y) \implies
+\text{Outputs}(x) = \text{Outputs}(y)$ (the converse is not promised), with one
+exception for BGA7 diagnostics: a diagnostic the compiler would repeat for a
+repeated flag may appear once, and because the build executes only
+$\pi(\text{argv})$, stored diagnostics always match what ran. Algebraic laws
+alone do not verify a flag's class (`-mdcompute-targets` satisfied them under
+`lastWins` despite being cumulative in LDC); real-compiler differential tests
+establish each flag's class. Because BGA6's normalized argument vector changes,
+`formatVersion` in `BGK1` is bumped.
