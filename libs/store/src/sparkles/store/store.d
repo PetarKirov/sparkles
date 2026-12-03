@@ -615,6 +615,8 @@ struct Store(D)
     enum bool readOnly = D.rights.isReadOnly;
 
     private D v;           // `<store>`
+    private D digestsDir;  // `<store>/digests`, once a cached digest was looked for
+    private bool digestsHeld;
     private string holder; // this process's lease name
     private string[] leased;
     private bool[string] leasedNow; // `leased`, by key
@@ -939,7 +941,7 @@ struct Store(D)
     }
 
     /// Forgets the probe blocks read so far: the next lookup through each
-    /// reads it again.
+    /// reads it again, and says what it rests on (`evidence`).
     void forgetProbes() @safe pure nothrow @nogc
     {
         probeBlocks = null;
@@ -1015,31 +1017,37 @@ struct Store(D)
     /// a list that already starts with it is left as it is. A concurrent
     /// update may lose an entry (BGS3).
     void useManifest(string declaredKey, const ref Manifest m, string key)
-        => useManifest(declaredKey, m, key, manifests(declaredKey));
+    {
+        cast(void) useManifest(declaredKey, m, key, manifests(declaredKey));
+    }
 
     /// ditto, with `current` the list a lookup just read for `declaredKey`.
     /// With `refreshed`, `m` is another manifest of a key the list holds: its
     /// masked entries name the bytes and bodies a lookup found (BGK10). It
     /// goes first, and the most recent other one of that key stays, so two
     /// worktrees whose files differ only in such bodies each keep a manifest
-    /// naming theirs, and repeated edits take no more of the list.
-    void useManifest(string declaredKey, const ref Manifest m, string key, Manifest[] current,
+    /// naming theirs, and repeated edits take no more of the list. Whether the
+    /// list there now starts with `m`.
+    bool useManifest(string declaredKey, const ref Manifest m, string key, Manifest[] current,
         bool refreshed = false)
     {
-        static if (!readOnly)
+        static if (readOnly)
+            return false;
+        else
         {
             if (!isValidKey(declaredKey) || !isValidKey(key))
-                return;
+                return false;
             if (current.length && current[0].resultKey == key && !refreshed)
             {
                 // The list stands; its block may not, and the hit's own copy of it
                 // restores it.
                 if (m.block !is null && statPath(v, "probes/" ~ m.probes).hasError)
                     cast(void) putProbes(*m.block, m.probes);
-                return;
+                // The first may be another manifest of `key`, with other bodies.
+                return current[0].listText == m.listText;
             }
             if (m.block !is null && !putProbes(*m.block, m.probes))
-                return;
+                return false;
             Manifest[] list = [cast(Manifest) m];
             list[0].resultKey = key;
             bool sameKeyKept; // with `refreshed`: one other manifest of `key`, the most recent
@@ -1056,7 +1064,7 @@ struct Store(D)
             auto dir = writeV().walk("manifests");
             const written = manifestListText(list);
             if (dir.hasError || dir.value.writeFileAtomic(declaredKey, written).hasError)
-                return;
+                return false;
             // An order changed is no growth (BGS5).
             if (list.length > current.length)
                 grew();
@@ -1070,8 +1078,12 @@ struct Store(D)
                 Stat st;
                 if (readBytes(v, "manifests/" ~ declaredKey, bytes, st, identityMask)
                         && bytes == cast(const(ubyte)[]) written)
+                {
                     evidence("manifests/" ~ declaredKey, &st, bytes);
+                    return true;
+                }
             }
+            return false;
         }
     }
 
@@ -1224,9 +1236,12 @@ struct Store(D)
         }
         foreach (ref o; r.outputs)
         {
-            if (const link = linkIn(entryPath ~ "/out/" ~ o.path))
-                return corrupt(link);
             auto st = statPath(out_.value, o.path, identityMask);
+            // An output of the directory itself crosses nothing but its own
+            // entry, which that stat does not follow.
+            if (o.path.canFind('/') || !st.hasError && st.value.kind == EntryKind.symlink)
+                if (const link = linkIn(entryPath ~ "/out/" ~ o.path))
+                    return corrupt(link);
             if (st.hasError && st.error.kind != ErrorKind.notFound && st.error.kind != ErrorKind.notADirectory)
                 return unreadable();
             if (st.hasError || st.value.kind != EntryKind.regular || st.value.size != o.size)
@@ -1606,37 +1621,59 @@ struct Store(D)
     */
     bool cachedDigest(string path, const ref Stat st, out ubyte[32] digest)
     {
-        import std.conv : ConvException, to;
-        import std.string : lineSplitter;
+        import std.conv : ConvException, parse;
+        import std.algorithm.iteration : splitter;
 
-        string source;
-        if (!readAll(v, "digests/" ~ taskFileName(path), source))
-            return false;
-        long[string] n;
-        string hex, recordedPath;
-        foreach (line; source.lineSplitter)
+        // The directory is held: a tree's digest reads one file here for each
+        // file in it, and what they hold vouches for itself.
+        if (!digestsHeld)
         {
-            string rest;
-            foreach (field; ["dev", "ino", "size", "mtime", "ctime", "recorded"])
-                if (word(line, field, rest))
+            import core.lifetime : move;
+
+            auto d = v.walk("digests");
+            if (d.hasError)
+                return false;
+            digestsDir = move(d.value);
+            digestsHeld = true;
+        }
+        string source;
+        if (!readAll(digestsDir, taskFileName(path), source))
+            return false;
+        enum head = "format " ~ formatVersion.text ~ "\n";
+        if (!source.startsWith(head))
+            return false;
+        static immutable fields = ["dev", "ino", "size", "mtime", "ctime", "recorded"];
+        long[fields.length] n;
+        bool[fields.length] have;
+        const(char)[] hex, recordedPath;
+        foreach (line; source[head.length .. $].splitter('\n'))
+        {
+            static const(char)[] after(const(char)[] line, string keyword)
+                => line.length > keyword.length && line[0 .. keyword.length] == keyword && line[keyword.length] == ' '
+                    ? line[keyword.length + 1 .. $] : null;
+
+            foreach (i, field; fields)
+                if (auto rest = after(line, field))
                 {
                     try
-                        n[field] = rest.to!long;
+                        n[i] = parse!long(rest);
                     catch (ConvException)
                         return false;
+                    if (rest.length)
+                        return false;
+                    have[i] = true;
                 }
-            if (word(line, "digest", rest))
+            if (auto rest = after(line, "digest"))
                 hex = rest;
-            if (word(line, "path", rest))
+            if (auto rest = after(line, "path"))
                 recordedPath = rest;
         }
-        if (recordedPath != path || "recorded" !in n || !source.startsWith("format " ~ formatVersion.text ~ "\n"))
-            return false;
         enum long margin = 2_000_000_000;
-        const recorded = n["recorded"];
-        if (n.get("dev", -1) != cast(long) st.device || n.get("ino", -1) != cast(long) st.inode
-            || n.get("size", -1) != cast(long) st.size || n.get("mtime", -1) != st.mtimeNs
-            || n.get("ctime", -1) != st.ctimeNs)
+        const recorded = n[5];
+        if (recordedPath != path || !have[5] || !have[0] || !have[1] || !have[2] || !have[3] || !have[4])
+            return false;
+        if (n[0] != cast(long) st.device || n[1] != cast(long) st.inode || n[2] != cast(long) st.size
+            || n[3] != st.mtimeNs || n[4] != st.ctimeNs)
             return false;
         if (st.mtimeNs >= recorded - margin || st.ctimeNs >= recorded - margin)
             return false;
