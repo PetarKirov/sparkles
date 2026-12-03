@@ -4,7 +4,7 @@
 module commands.test_;
 
 import cache_home : sparklesCache;
-import cli : Sanitizer, SpecialModes, TestCommand, TestOutput, chooseLegs;
+import cli : DryRunMode, Sanitizer, SpecialModes, TestCommand, TestOutput, chooseLegs;
 import sparkles.build_primitives.task.live_view : Transcript;
 import commands.files : detectRepoRoot;
 import commands.maintenance : seedDubHome;
@@ -48,7 +48,8 @@ import watch_mode : runWatchMode, WatchAction;
 /// `ci test`: the mode its options select.
 RunExpected!void runTestCommand(in TestCommand cmd)
 {
-    seedDubHome();
+    if (cmd.dryRun == DryRunMode.off)
+        seedDubHome();
     const where = PlacementArgs(cmd.placement, cmd.shard, cmd.historyTip, cmd.history.historyRemote);
     // `--build-only` builds what the same command without it runs, so the
     // run that follows it executes no build action (`--watch` refuses it).
@@ -278,10 +279,11 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
                 cmd.runnerArguments), where.placement, where.shard);
     // Finished once: before the summary on a run that gets one (CIC29), else
     // on the way out.
+    const isDryRun = cmd.dryRun != DryRunMode.off;
     bool recorded;
     void finishRecord()
     {
-        if (recorded || cmd.dryRun || buildOnly)
+        if (recorded || isDryRun || buildOnly)
             return;
         recorded = true;
         if (const degradation = recorder.finish())
@@ -290,7 +292,7 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     scope (exit)
         finishRecord();
 
-    auto reporting = RunReporting(interlaced: cmd.interlaced, timings: true, dryRun: cmd.dryRun,
+    auto reporting = RunReporting(interlaced: cmd.interlaced, timings: true, dryRun: isDryRun,
         traceAdmission: cmd.traceAdmission,
         ci: CiLog.detect(&systemEnvironment));
     // CIC29: the run's summary, gathered from its events.
@@ -299,7 +301,7 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     import task.reporter_status : taskName;
 
     RunObserver observer;
-    if (!cmd.dryRun)
+    if (!isDryRun)
         reporting.observer = (const(TaskGraph)* graph) {
             observer = new RunObserver(graph, (TaskIndex t) @safe => taskName(*graph, t));
             return cast(Transcript) observer;
@@ -307,7 +309,7 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     // CIC19: status lines through the console, and (TDO8) a live view
     // beneath them on a terminal outside CI; or the plain transcript.
     const statusLines = cmd.output != TestOutput.plain;
-    if (statusLines && !cmd.dryRun)
+    if (statusLines && !isDryRun)
     {
         import console : consoleColour;
         import sparkles.base.term_caps : isTerminal, StdStream, terminalSize;
@@ -348,10 +350,11 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     if (cmd.runnerArguments.length)
         foreach (n; names)
             runnerArguments["sparkles:" ~ n] = cmd.runnerArguments.dup;
-    // CIC12 under a dry run: the actions that would fail, from BGS8's
-    // explain, which executes and writes nothing.
-    if (cmd.dryRun && cmd.requireCached.length)
+    // CIC12 under a dry run, or `--dry-run=explain`: check the store read-only
+    // via BGS8's explain, which executes and writes nothing.
+    if (isDryRun && (cmd.requireCached.length || cmd.dryRun == DryRunMode.explain))
     {
+        import std.algorithm.searching : findSplit, startsWith;
         auto e = runGraph(repoRoot, null, RunOptions(into: into, cache: cache,
             packages: cmd.hosts.length ? null : names.dup, hostApplications: hostApplications, legs: legs,
             coverage: coverage, buildOnly: buildOnly, explain: true, reusePlan: true, jobs: jobs,
@@ -360,17 +363,87 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
             testConfiguration: cmd.configuration, testBuildType: cmd.buildType));
         if (e.error.length)
             return failRun(e.error);
-        size_t failing;
+        if (e.exitCode != 0 && e.stats.explained.length == 0)
+            return failRun(text("test: explain failed with exit status ", e.exitCode), e.exitCode);
+        if (cmd.requireCached.length)
+        {
+            bool[string] reusedOk;
+            bool[string] seenId;
+            size_t failing;
+            foreach (line; e.stats.explained)
+            {
+                const sp = line.findSplit(": ");
+                const tid = sp[0];
+                const verdict = sp[1].length ? sp[2] : line;
+                const kind = tid.split(":")[0];
+                seenId[tid] = true;
+                const cachedSuccess = (verdict.startsWith("hit") && !verdict.canFind("a failure with status"))
+                    || verdict.startsWith("served from its digest record");
+                if (cachedSuccess)
+                    reusedOk[tid] = true;
+                else if (cmd.requireCached.canFind(kind))
+                {
+                    writeln("would fail (--require-cached ", kind, "): ", line);
+                    ++failing;
+                }
+            }
+            const unneeded = unneededUnvisited(e.plan.graph.edges, seenId, reusedOk);
+            size_t blockedReq;
+            foreach (ref act; e.plan.graph.actions)
+            {
+                const tid = act.id.text;
+                const kind = tid.split(":")[0];
+                if (cmd.requireCached.canFind(kind) && tid !in seenId && tid !in unneeded)
+                {
+                    writeln("blocked (--require-cached ", kind, "): ", tid, " (upstream miss or failure)");
+                    ++blockedReq;
+                    ++failing;
+                }
+            }
+            writeln(failing, " action(s) would fail under --require-cached ", cmd.requireCached.join(" "),
+                blockedReq ? text(" (", blockedReq, " blocked by upstream misses)") : "");
+            return ranOk();
+        }
+        size_t hits, misses;
+        bool[string] seenId;
+        bool[string] reusedOk;
         foreach (line; e.stats.explained)
         {
-            const kind = line.split(":")[0];
-            if (cmd.requireCached.canFind(kind) && !line.canFind(": hit") && !line.canFind("digest record"))
+            const sp = line.findSplit(": ");
+            const tid = sp[0];
+            const verdict = sp[1].length ? sp[2] : line;
+            seenId[tid] = true;
+            const cached = (verdict.startsWith("hit") && !verdict.canFind("a failure with status"))
+                || verdict.startsWith("served from its digest record");
+            if (cached)
             {
-                writeln("would fail (--require-cached ", kind, "): ", line);
-                ++failing;
+                reusedOk[tid] = true;
+                ++hits;
             }
+            else
+                ++misses;
+            writeln(cached ? "  reuse  " : "  run    ", line);
         }
-        writeln(failing, " action(s) would fail under --require-cached ", cmd.requireCached.join(" "));
+        const unneeded = unneededUnvisited(e.plan.graph.edges, seenId, reusedOk);
+        size_t blocked;
+        foreach (ref act; e.plan.graph.actions)
+        {
+            const tid = act.id.text;
+            if (tid !in seenId && tid !in unneeded)
+                ++blocked;
+        }
+        const total = e.plan.graph.actions.length;
+        if (blocked && unneeded.length)
+            writeln(total, " action(s): ", hits, " cached, ", misses, " would run, ",
+                blocked, " blocked by upstream misses, ", unneeded.length, " unneeded");
+        else if (blocked)
+            writeln(total, " action(s): ", hits, " cached, ", misses, " would run, ",
+                blocked, " blocked by upstream misses");
+        else if (unneeded.length)
+            writeln(total, " action(s): ", hits, " cached, ", misses, " would run, ",
+                unneeded.length, " unneeded");
+        else
+            writeln(total, " action(s): ", hits, " cached, ", misses, " would run");
         return ranOk();
     }
     auto g = runGraph(repoRoot, null, RunOptions(into: into, cache: cache, runnerCore: true,
@@ -384,7 +457,7 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
         narrowed: runnerArguments.keys));
     // CIC29: what follows the run is its records and its coverage.
     const ran = MonoTime.currTime;
-    if (cmd.dryRun)
+    if (isDryRun)
         return g.error.length ? failRun(g.error) : ranOk();
     if (g.error.length)
         return failRun(g.error);
@@ -1178,4 +1251,71 @@ RunExpected!void runListPlacements(string provider, string githubOutput, string 
         append(githubOutput, lines);
     }
     return ranOk();
+}
+
+/**
+Classifies unvisited actions in a `--dry-run=explain` / `--require-cached` walk:
+an action that was not visited only because its `on-failure` trigger succeeded
+from the cache (or because it depends via `on-success` on such a skipped
+fallback) is unneeded rather than blocked by an upstream miss.
+*/
+package bool[string] unneededUnvisited(Edge)(
+    const Edge[] edges,
+    const bool[string] seenId,
+    const bool[string] reusedOk,
+) @safe pure
+{
+    import std.conv : text;
+    import sparkles.build_primitives.task.model : EdgeCondition;
+
+    bool[string] unneeded;
+    bool changed = true;
+    while (changed)
+    {
+        changed = false;
+        foreach (ref edge; edges)
+        {
+            const toId = edge.dependent.text;
+            if (toId in seenId || toId in unneeded)
+                continue;
+            const fromId = edge.prerequisite.text;
+            if (edge.condition == EdgeCondition.onFailure && (fromId in reusedOk))
+            {
+                unneeded[toId] = true;
+                changed = true;
+            }
+            else if (edge.condition == EdgeCondition.onSuccess && (fromId in unneeded))
+            {
+                unneeded[toId] = true;
+                changed = true;
+            }
+        }
+    }
+    return unneeded;
+}
+
+@("commands.test_.unneededUnvisited.fallbackVsBlocked")
+@safe pure unittest
+{
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, TaskEdge, taskId;
+
+    const primLink = taskId("link", "math", "primary").value;
+    const fbCompile = taskId("compile", "math", "fallback").value;
+    const fbLink = taskId("link", "math", "fallback").value;
+    const missedCompile = taskId("compile", "other", "a").value;
+    const blockedLink = taskId("link", "other", "a").value;
+
+    const edges = [
+        TaskEdge(primLink, fbCompile, EdgeCondition.onFailure, EdgeReason.coverageFallback),
+        TaskEdge(fbCompile, fbLink, EdgeCondition.onSuccess, EdgeReason.packageDependency),
+        TaskEdge(missedCompile, blockedLink, EdgeCondition.onSuccess, EdgeReason.packageDependency),
+    ];
+
+    bool[string] seenId = [primLink.text: true, missedCompile.text: true];
+    bool[string] reusedOk = [primLink.text: true];
+
+    const unneeded = unneededUnvisited(edges, seenId, reusedOk);
+    assert(fbCompile.text in unneeded);
+    assert(fbLink.text in unneeded);
+    assert(blockedLink.text !in unneeded);
 }
