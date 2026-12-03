@@ -8,15 +8,12 @@ dflags "-preview=in" "-preview=dip1000"
 
 dependency "sparkles:test-attributes" path="../.."
 dependency "sparkles:base" path="../.."
-dependency "sparkles:metadata" path="../.."
+dependency "sparkles:reflection" path="../.."
 dependency "sparkles:wired" path="../.."
 
 targetType "library"
 targetPath "build"
 
-// For `Vector`/`ScreenSize`. math depends on `sparkles:base` alone, so this
-// edge closes no cycle.
-dependency "sparkles:math" path="../.."
 importPaths "src"
 
 // The UI components moved to the canvas-first toolkit; `core-cli` keeps
