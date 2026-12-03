@@ -10,6 +10,8 @@ importPaths "src"
 
 dflags "-preview=in" "-preview=dip1000"
 
+// Content-addressed local store (depends only on `sparkles:base`).
+dependency "sparkles:store" path="../.."
 // `dub_recipe` reads `dub.sdl` through wired's SDLang reader. wired depends
 // only on `sparkles:base`, so this closes no dependency cycle.
 dependency "sparkles:wired" path="../.."
