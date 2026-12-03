@@ -314,7 +314,6 @@
           ldc2 -O2 -preview=dip1000 -preview=in -i \
             -Iapps/ci/src \
             -Ilibs/base/src \
-            -Ilibs/metadata/src \
             -Ilibs/reflection/src \
             -Ilibs/core-cli/src \
             -Ilibs/test-attributes/src \
