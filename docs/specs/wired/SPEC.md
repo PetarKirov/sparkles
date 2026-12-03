@@ -281,6 +281,7 @@ unambiguous wire shape.
 /+ dub.sdl:
     name "wired_showcase_spec"
     dependency "sparkles:wired" version="*"
+    dependency "optional" version="~>1.3.0"
 +/
 import std.stdio : writefln;
 import std.sumtype : SumType;

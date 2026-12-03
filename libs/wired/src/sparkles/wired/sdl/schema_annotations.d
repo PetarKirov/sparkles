@@ -23,7 +23,15 @@ import std.traits : ForeachType, ValueType, getUDAs, isAssociativeArray,
     isDynamicArray, isSomeString, isStaticArray, Unqual;
 import std.typecons : Nullable;
 
-import optional : Optional;
+version (Have_optional)
+{
+    import optional : Optional;
+}
+else
+{
+    private struct _WiredDisabledOptional(T) {}
+    private alias Optional = _WiredDisabledOptional;
+}
 
 import sparkles.wired.policy : AnyFormat, Repr, WireStrict, hasExplicitWireName,
     hasWireStrict, hasConvert, convertOf;

@@ -20,7 +20,15 @@ import std.traits : isAssociativeArray, isDynamicArray, isFloatingPoint,
     isIntegral, isSomeChar, isStaticArray, OriginalType, TemplateArgsOf, Unqual;
 import std.typecons : Nullable, Ternary;
 
-import optional : Optional;
+version (Have_optional)
+{
+    import optional : Optional;
+}
+else
+{
+    private struct _WiredDisabledOptional(T) {}
+    private alias Optional = _WiredDisabledOptional;
+}
 
 import sparkles.wired.policy;
 import sparkles.wired.presence : Decoded, WireValue;
