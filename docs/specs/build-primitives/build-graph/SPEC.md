@@ -1987,7 +1987,9 @@ report it with the plan:
 - every file it read or listed, with its content digest or listing digest;
 - every path it probed and found absent;
 - every symbolic link a lookup crossed, with its target (BGF3);
-- every environment variable it consulted;
+- every environment variable it consulted, by its full name, with where its
+  value came from: this process's environment, or the toolchain table, whose
+  digest the request holds. A name says nothing of its source;
 - every `pkg-config` query, with its arguments.
 
 The read set is what a plan depends on. A consumer that decides when to plan

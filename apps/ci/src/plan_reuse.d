@@ -48,11 +48,11 @@ import sparkles.build_primitives.task.action : EnvEntry, InertAction, InProcessA
     SandboxPolicy, StdinPolicy, TaskAction;
 import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, TaskEdge, TaskId;
 import sparkles.base.vfs.types : EntryKind, Stat;
-import sparkles.build_primitives.workspace.discovery : ReadEntry, ReadKind, ReadSet;
+import sparkles.build_primitives.workspace.discovery : EnvironmentSource, ReadEntry, ReadKind, ReadSet;
 
 /// The cache's own format: any change to what it holds, or to how a request
 /// or an entry is checked, moves it.
-enum uint planCacheFormat = 5;
+enum uint planCacheFormat = 6;
 
 /// BGK5: the clock a plan was made by, as the file system holding the cache
 /// keeps it (the mtime of a file written as planning began), and that file
@@ -852,7 +852,6 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
         }
         else if (e.kind == ReadKind.environment)
         {
-            import std.algorithm.searching : canFind;
             import sparkles.base.hash.blake3 : blake3;
 
             ubyte[32] want;
@@ -860,7 +859,7 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
                 return Checked(why: "a kept entry's digest does not parse: " ~ e.path);
             // A host's variable, from its toolchain table entry: the request
             // holds the table's digest.
-            if (e.path.canFind(':'))
+            if (e.names == EnvironmentSource.table)
                 continue;
             string value;
             const set = environment(e.path, value);
@@ -1029,7 +1028,7 @@ private string fieldsText(T)(const ref T value) @safe
     cast(void) tree.isDirectory("/r/lib");
     cast(void) tree.files("/r/lib", ["*.d"]);
     tree.noteEnvironment("V", "1", true);
-    tree.noteEnvironment("android:MIN_SDK", "24", true);
+    tree.noteEnvironment("android:MIN_SDK", "24", true, EnvironmentSource.table);
     ReusablePlan p;
     p.reads = tree.reads;
     const compile = taskId("compile", "r.a", "library", "ldc", "abc").value;
@@ -1078,6 +1077,25 @@ private string fieldsText(T)(const ref T value) @safe
     }
     assert(reusePlan(kept, "req", (const(string)[]) => same, &otherEnv, &holds).why
         == "the environment variable V changed");
+    // A variable of this process's is read again whatever its name holds.
+    {
+        auto named = memoryTree(["/r/a.d": "module a;"]);
+        named.noteEnvironment("CI:MODE", "One", true);
+        ReusablePlan q;
+        q.reads = named.reads;
+        q.roots = ["/r"];
+        const keptNamed = planBytes(q, "req", PlanClock.init, null);
+        string mode = "One";
+        bool modeOf(string name, out string value)
+        {
+            value = name == "CI:MODE" ? mode : null;
+            return name == "CI:MODE";
+        }
+        Checked again() => reusePlan(keptNamed, "req", (const(string)[]) => named, &modeOf, &holds);
+        assert(again().reused, again().why);
+        mode = "Two";
+        assert(again().why == "the environment variable CI:MODE changed", again().why);
+    }
     assert(!reusePlan(cast(immutable(ubyte)[]) "{", "req", (const(string)[]) => same, &env, &holds).reused);
 }
 

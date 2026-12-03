@@ -19,7 +19,7 @@ import sparkles.base.vfs.handles : Dir;
 import sparkles.base.vfs.types : EntryKind, OpenMode, Rights;
 import sparkles.base.vfs.types : Stat, StatMask;
 import sparkles.build_primitives.task.model : PlanExpected;
-import sparkles.build_primitives.workspace.discovery : ReadEntry, ReadKind, ReadSet, Workspace;
+import sparkles.build_primitives.workspace.discovery : EnvironmentSource, ReadEntry, ReadKind, ReadSet, Workspace;
 import sparkles.build_primitives.workspace.package_graph : DiscoveryError;
 
 /// What resolution reads of the file system.
@@ -68,9 +68,10 @@ interface ResolveTree
     /// Records a `pkg-config` query, its exit status and its output (BGP1).
     void noteQuery(scope const(string)[] arguments, int status, scope const(char)[] output) @safe;
 
-    /// Records that planning consulted the environment variable `name`,
-    /// and its value, or that it was unset (BGP1).
-    void noteEnvironment(string name, scope const(char)[] value, bool set) @safe;
+    /// Records that planning consulted the environment variable `name` of
+    /// `source`, and its value, or that it was unset (BGP1).
+    void noteEnvironment(string name, scope const(char)[] value, bool set,
+        EnvironmentSource source = EnvironmentSource.process) @safe;
 
     /// What must fail planning: a link that is absolute or climbs above the
     /// root holding it, and a path beneath no root (BGF3).
@@ -324,12 +325,13 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
         note(ReadEntry("pkg-config", status == 0, blake3(cast(const(ubyte)[]) answer), ReadKind.query, joined));
     }
 
-    void noteEnvironment(string name, scope const(char)[] value, bool set) @safe
+    void noteEnvironment(string name, scope const(char)[] value, bool set,
+        EnvironmentSource source = EnvironmentSource.process) @safe
     {
         import sparkles.base.hash.blake3 : blake3;
 
         note(ReadEntry(name, set, set ? blake3(cast(const(ubyte)[]) value) : (ubyte[32]).init,
-            ReadKind.environment));
+            ReadKind.environment, source));
     }
 
     const(TreeFault)[] faults() @safe => faults_;
@@ -1028,9 +1030,10 @@ private final class OverlayTree : ResolveTree
     {
         base.noteQuery(arguments, status, output);
     }
-    void noteEnvironment(string name, scope const(char)[] value, bool set) @safe
+    void noteEnvironment(string name, scope const(char)[] value, bool set,
+        EnvironmentSource source = EnvironmentSource.process) @safe
     {
-        base.noteEnvironment(name, value, set);
+        base.noteEnvironment(name, value, set, source);
     }
     const(TreeFault)[] faults() @safe => base.faults;
     bool identify(string path, out Stat stat) @safe => base.identify(path, stat);

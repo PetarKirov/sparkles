@@ -49,7 +49,7 @@ import sparkles.event_horizon.sched : Sched;
 import sparkles.event_horizon.sys : BlockingVfs;
 import plan_reuse : PlanClock, RequestArtifact;
 import run_report : DiskChange, Phases;
-import sparkles.build_primitives.workspace.discovery : ReadKind, ReadSet, readWorkspaceAt;
+import sparkles.build_primitives.workspace.discovery : EnvironmentSource, ReadKind, ReadSet, readWorkspaceAt;
 import sparkles.build_primitives.workspace.package_graph : RecipeRole, buildPackageGraph;
 import sparkles.unittest_layout.lint : checkLayout;
 import sparkles.unittest_layout.body_parse : bodyParses;
@@ -789,7 +789,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
     // process's environment, and the plan request holds the table (BGP2).
     // A package command's requests (E7) read this process's, as dub does:
     // each such variable is recorded by its name, which a kept plan reads
-    // again.
+    // again. What each read came from is recorded, not told from its name.
     foreach (ri, ref r; rs)
         foreach (name; r.environmentInputs)
         {
@@ -803,7 +803,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                 ? table.value.host(r.platform.config) : null;
             const value = entry is null ? null : name in entry.environment;
             tree.noteEnvironment("recipe:" ~ r.platform.config ~ ":" ~ name, value is null ? null : *value,
-                value !is null);
+                value !is null, EnvironmentSource.table);
         }
 
     auto pkgConfig = new RecordingPkgConfig(answers(d.pkgConfig), tree, d.pkgConfigVariables.dup);
