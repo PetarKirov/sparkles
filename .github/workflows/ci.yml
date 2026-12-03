@@ -697,7 +697,8 @@ jobs:
   # library every application links rebuilds about 25 of them, 2–6 minutes
   # each, which in one job reached its 90-minute cap (runs 46196983118,
   # 46214175315 and 46293237357; their reruns passed on what the first had
-  # pushed). That run's derivations add up to 22–30 minutes a shard. The
+  # pushed). The derivations their logs show
+  # add up to 22–30 minutes a shard, a lower bound: the cap cut the logs off. The
   # `examples` shard holds every example and what is run and hashed after
   # the build, so those steps run on that shard alone.
   nix-build:
@@ -1306,7 +1307,8 @@ jobs:
     # the shell 1.5–8.5, `ci test` 1, the TLA+ model 4, the three `ci run`
     # oracles 4. `ci test` took 11 minutes, and more than 21 in the run that
     # hit this cap (46293237357), while every Ubuntu runner hashed its
-    # /usr/local/lib into LDC's toolchain identity.
+    # /usr/local/lib into LDC's toolchain identity (the likely cause: inferred,
+    # not checked on a runner).
     timeout-minutes: 30
     steps:
       - name: Checkout

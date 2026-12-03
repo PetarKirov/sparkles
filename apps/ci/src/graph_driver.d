@@ -2760,7 +2760,8 @@ string[] configDirectories(string config, string[]* mentioned = null)
     // `00-docs.conf` names `/usr/local/lib/` and `-I/usr/local/include` in
     // its examples: read as directories, every file beneath them would be
     // hashed into the identity, which on an Ubuntu runner is the whole of
-    // `/usr/local/lib`, its Android SDK among them: ten minutes a run.
+    // `/usr/local/lib`, so probably its Android SDK (inferred, not checked
+    // there): runs took ten minutes longer.
     import std.string : indexOf;
 
     // A switch's path: an import or library root, or any other a switch names
