@@ -41,8 +41,18 @@ enum ReadKind : ubyte
     /// the digest that of its status and output
     query,
     /// an environment variable: `path` is its name, the digest that of its
-    /// value; not `found` when unset
+    /// value; not `found` when unset; `names` its source (`EnvironmentSource`)
     environment,
+}
+
+/// Where an environment read got its value: what a kept plan must ask again
+/// (BGP2). A name says nothing of it: a process's variable may hold a `:`.
+enum EnvironmentSource : string
+{
+    /// this process's environment, read again before the plan is reused
+    process = "process",
+    /// the toolchain table's entry for a host, whose digest the plan request holds
+    table = "table",
 }
 
 /**
@@ -56,7 +66,7 @@ struct ReadEntry
     bool found;        /// whether it existed; an absent one is read as absent
     ubyte[32] digest;  /// BLAKE3 (D48); zero when absent, and for a probe
     ReadKind kind;     ///
-    string names;      /// a listing's name patterns, space-separated: `*.d *.di`; a link's target; a query's arguments
+    string names;      /// a listing's name patterns, space-separated: `*.d *.di`; a link's target; a query's arguments; an environment variable's source
 }
 
 /// The files a value was derived from (BGP1), sorted by path, each once.

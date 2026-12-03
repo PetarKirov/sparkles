@@ -26,6 +26,7 @@ import std.array : split;
 
 import sparkles.build_primitives.resolve.platform : BuildPlatform;
 import sparkles.build_primitives.resolve.settings : BuildSettings, TargetType;
+import sparkles.build_primitives.workspace.discovery : EnvironmentSource;
 
 /// The `pkg-config` queries library resolution makes.
 interface PkgConfigDriver
@@ -507,8 +508,8 @@ final class RecordingPkgConfig : PkgConfigDriver
                 foreach (v; variables)
                 {
                     auto value = v in environment;
-                    tree.noteEnvironment(label.length ? label ~ ":" ~ v : v, value ? *value : null,
-                        value !is null);
+                    tree.noteEnvironment(label.length ? label ~ ":" ~ v : v, value ? *value : null, value !is null,
+                        label.length ? EnvironmentSource.table : EnvironmentSource.process);
                 }
             Answer a;
             a.ok = query(a.output);
@@ -550,7 +551,9 @@ unittest
     const both = tree.reads.entries;
     assert(both.canFind!(e => e.kind == ReadKind.query && e.names == "--libs z"));
     assert(both.canFind!(e => e.kind == ReadKind.query && e.names == "h: --libs z"));
-    assert(both.canFind!(e => e.kind == ReadKind.environment && e.path == "h:PKG_CONFIG_LIBDIR" && e.found));
+    assert(both.canFind!(e => e.kind == ReadKind.environment && e.path == "h:PKG_CONFIG_LIBDIR" && e.found
+        && e.names == EnvironmentSource.table));
+    assert(both.canFind!(e => e.path == "PKG_CONFIG_PATH" && e.names == EnvironmentSource.process));
 }
 
 /// A driver over fixed answers: `.pc` names to their `--libs` and `--cflags`.
