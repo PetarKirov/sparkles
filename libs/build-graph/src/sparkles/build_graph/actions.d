@@ -353,11 +353,14 @@ PlanExpected!(ActionGraph, ActionError) planActions(ref const VariantPlan plan,
         return a.id;
     }
 
+    bool[string] edgesMade;
     void edge(TaskId from, TaskId to)
     {
-        foreach (e; g.edges)
-            if (e.prerequisite == from && e.dependent == to)
-                return;
+        // Once each, and there are thousands: by their ids, not by a scan.
+        const pair = from.text ~ "\0" ~ to.text;
+        if (pair in edgesMade)
+            return;
+        edgesMade[pair] = true;
         g.edges ~= TaskEdge(from, to, EdgeCondition.onSuccess, EdgeReason.packageDependency);
     }
 

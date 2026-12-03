@@ -35,7 +35,7 @@ module sparkles.build_graph.execute;
 
 import core.time : Duration, MonoTime;
 
-import std.algorithm.iteration : map;
+import std.algorithm.iteration : filter, map;
 import std.algorithm.searching : canFind, endsWith, startsWith;
 import std.array : array, join, replace;
 import std.conv : text;
@@ -446,6 +446,7 @@ string moduleNameOf(string relativePath, const(char)[] source, scope const(strin
 version (Posix):
 
 import core.thread : Thread;
+import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
 import sparkles.build_primitives.task.executor : RunResult, TaskContext;
 import sparkles.build_primitives.task.live_view : LiveView, Transcript, TranscriptAndView, TranscriptLines, WithLiveView;
 import sparkles.build_primitives.task.model : OutcomeKind, TaskEvent, TaskOutcome, kindOf;
@@ -1533,6 +1534,7 @@ struct ActionDriver
         blockHolds = null;
         firstPresent = null;
         stringPresent = null;
+        store.forgetProbes();
         recording = true;
         store.evidence = (string path, const(Stat)* st, scope const(ubyte)[] content) {
             import sparkles.base.hash.blake3 : blake3;
@@ -1585,6 +1587,7 @@ struct ActionDriver
         import sparkles.build_graph.fast_path : parseFastRecord;
         import sparkles.build_graph.store : layoutDir;
 
+        auto spanServe = PlanSpan("run: record checked");
         auto mark = MonoTime.currTime;
         string spent;
         void lap(string what)
@@ -1632,9 +1635,46 @@ struct ActionDriver
         auto failing = new bool[r.facts.length];
         if (const why = checkFacts(r.facts, checked, null, &lap, failing))
             return why;
+        // BGP7: a listing that changed is no more than what probe blocks rest
+        // on: each hit's is decided again, on the listings of now. A path found
+        // or missing, checked itself, still holds.
+        bool relisted;
         foreach (i; r.global)
             if (failing[i])
-                return r.facts[i].path ~ " changed, which every action's result rests on";
+            {
+                if (r.facts[i].kind != FactKind.dir && r.facts[i].kind != FactKind.entries)
+                    return r.facts[i].path ~ " changed, which every action's result rests on";
+                relisted = true;
+            }
+        bool blockStands(string probes)
+        {
+            if (!probes.length)
+                return true;
+            if (probes == "-")
+                return false;
+            if (auto known = probes in blocksAgain)
+                return *known;
+            const block = store.probes(probes);
+            bool stable;
+            // Decided by listings alone, which the next record notes: a path
+            // asked for itself (a link on the way) is noted by no one here.
+            const asked = presentAsked;
+            const stands = block !is null && probesHold(*block, stable) && stable && presentAsked == asked;
+            // Nor is it answered from that block's decisions to another's.
+            if (presentAsked != asked)
+            {
+                firstPresent = null;
+                stringPresent = null;
+            }
+            return blocksAgain[probes] = stands;
+        }
+        if (relisted)
+        {
+            candidates = candidates.filter!(h => blockStands(h.probes)).array;
+            lap("searched again");
+        }
+        if (!candidates.length)
+            return "a listing changed, and no action the record names holds";
         size_t failed;
         foreach (f; failing)
             failed += f;
@@ -1716,10 +1756,11 @@ struct ActionDriver
         carriedSource = failed ? null : source;
         carriedFacts = r.facts;
         carriedGroups = r.groups;
-        carriedGlobal = r.global;
+        // A listing that changed is noted as it is now, when the record is kept.
+        carriedGlobal = r.global.filter!(i => !failing[i]).array;
         linkServed(serving);
         lap("linked");
-        if (serving.length < candidates.length)
+        if (serving.length < candidates.length || relisted)
         {
             string[] some;
             foreach (i, x; failing)
@@ -1731,6 +1772,8 @@ struct ActionDriver
         return null;
     }
 
+    private size_t presentAsked;         // the paths asked for themselves, not read in a listing
+    private bool[string] blocksAgain; // BGP7: each probe block decided again this run, by its digest
     private bool[string] linkedEarly; // BGS12: the served actions whose links `linkServed` made
 
     /*
@@ -1925,6 +1968,7 @@ struct ActionDriver
     {
         if (!recording)
             return;
+        auto spanKeep = PlanSpan("run: record kept");
         const keepBegan = MonoTime.currTime;
         scope (exit)
             stats.fastPathDetail ~= text("; kept in ", (MonoTime.currTime - keepBegan).total!"usecs" / 1000.0, " ms");
@@ -2429,6 +2473,10 @@ struct ActionDriver
                             if (auto r = store.publishedRecord(h.result))
                                 noteLibraries((**pa).id, *r);
                     }
+        // Directories are opened anew for each action: one replaced meanwhile
+        // is seen by the next, as a path looked up whole would be.
+        foreach (ref held; heldDirectories)
+            held.path = null;
         string declared, preimage;
         if (stored && a !is null && reusable(**a))
         {
@@ -2436,6 +2484,7 @@ struct ActionDriver
             currentTask = id.text;
             scope (exit)
                 currentTask = null;
+            auto spanKey = PlanSpan("run: keys");
             if (declaredPreimage(**a, preimage))
                 declared = declaredKeyOf(preimage);
         }
@@ -2467,6 +2516,7 @@ struct ActionDriver
                 currentTask = id.text;
                 scope (exit)
                     currentTask = null;
+                auto spanLookup = PlanSpan("run: lookups");
                 r = lookup(**a, declared, keyedConservatively, lookupCut, wantedKey, checking);
             }
             store.hashSample = sample;
@@ -2507,7 +2557,8 @@ struct ActionDriver
                     {
                         if (recording && !keyedConservatively)
                         {
-                            hits ~= FastHit(id.text, declared, hit.resultKey, hit.outputsDigest, actionDigest(**a));
+                            hits ~= FastHit(id.text, declared, hit.resultKey, hit.outputsDigest, actionDigest(**a),
+                                probes: lookupProbes);
                             bool[string] outputs;
                             foreach (ref o; hit.outputs)
                                 outputs[o.path] = true;
@@ -3008,7 +3059,17 @@ struct ActionDriver
     }
 
     // The task ids `a`'s arguments name as `$IN(<id>)`.
-    private static string[] producersOf(ref const Action a) @safe
+    private string[] producersOf(ref const Action a) @safe
+    {
+        // Asked of each action many times over, and argument lists are long.
+        if (auto known = a.id.text in producersKnown)
+            return *known;
+        return producersKnown[a.id.text] = producersIn(a);
+    }
+
+    private string[][string] producersKnown;
+
+    private static string[] producersIn(ref const Action a) @safe
     {
         string[] ids;
         void scan(string arg)
@@ -3176,6 +3237,10 @@ struct ActionDriver
         case Place.placeholder:
             return true;
         case Place.worktree:
+            // One this run already read as a file, which none of its actions
+            // write: what it is was seen then.
+            if (!mutable(named) && named in digests)
+                break;
             auto st = statPath(worktree, named);
             if (st.hasError)
             {
@@ -4089,6 +4154,8 @@ struct ActionDriver
         return hexOf(blake3(lines.sort.release.join("\n")));
     }
 
+    private string lookupProbes; // BGP7: what of the listings the last lookup rested on (`FastHit.probes`)
+
     // The result `a`'s declared key leads to, if the store holds one: for a
     // compile, through the most recently used manifest whose files hold the
     // digests it records and whose absent candidates are still absent (BGK3).
@@ -4110,9 +4177,13 @@ struct ActionDriver
         foreach (ref o; a.outputs)
             if (!o.tree)
                 required ~= o.path;
+        lookupProbes = null;
         if (!withManifest(a))
             return withStore!((ref s) => s.find(declared, required))(this);
+        lookupProbes = "-";
+        const spanList = planSpanBegin("run: manifest lists read");
         auto list = withStore!((ref s) => s.manifests(declared))(this);
+        planSpanEnd(spanList);
         // BGK10: a module may have changed in bodies the compile never read.
         // A manifest that names every file as it is wins first: another
         // worktree's, under the same key, is masked only when none does,
@@ -4121,19 +4192,26 @@ struct ActionDriver
         foreach (ref m; list)
         {
             Manifest now;
-            if (holds(m, now, masking))
+            const spanHolds = planSpanBegin("run: manifests checked");
+            const held = holds(m, now, masking);
+            planSpanEnd(spanHolds);
+            if (!held)
+                continue;
+            const key = resultKey(declared, m);
+            if (wanted.length && key != wanted)
+                continue;
+            if (auto r = withStore!((ref s) => s.find(key, required))(this))
             {
-                const key = resultKey(declared, m);
-                if (wanted.length && key != wanted)
-                    continue;
-                if (auto r = withStore!((ref s) => s.find(key, required))(this))
-                {
-                    cut = now.files.length > 0;
-                    if (looks)
-                        return r;
-                    withStore!((ref s) => s.useManifest(declared, cut ? now : m, key, list, cut))(this);
+                auto spanUse = PlanSpan("run: manifest use");
+                cut = now.files.length > 0;
+                if (looks)
                     return r;
-                }
+                // BGP7: what of the listings it rests on: its block alone, the
+                // list starting with it, so no manifest before it is looked at.
+                if (withStore!((ref s) => s.useManifest(declared, cut ? now : m, key, list, cut))(this)
+                        && !m.absent.canFind!(p => !p.startsWith("/nix/store/")))
+                    lookupProbes = m.probes;
+                return r;
             }
         }
         // A failure published without a manifest (BGA9), under the
@@ -4513,6 +4591,7 @@ struct ActionDriver
     // outputs' digest for the consumers' keys.
     private bool adopt(TaskId id, const ref ResultRecord r)
     {
+        auto spanAdopt = PlanSpan("run: adopted");
         if (!linkResult(id, r.resultKey))
             return false;
         outputsDigestOf[id.text] = r.outputsDigest;
@@ -4921,6 +5000,9 @@ struct ActionDriver
         presentNow = null;
         listings.beginCheck();
         store.forgetProbes();
+        // A directory replaced under its own name is another one.
+        foreach (ref held; heldDirectories)
+            held.path = null;
     }
 
     // The digest of the file a manifest path names, read once per run
@@ -4946,18 +5028,25 @@ struct ActionDriver
         // root, so a link that climbs out of its directory reads (BGF3), and
         // the identity cached is its target's.
         string resolved = path;
-        if (!path.startsWith("$RUN/") && !path.startsWith("/"))
+        Stat st;
+        // A regular file its held directory names: no link to follow.
+        const statted = !fresh && heldStat(path, resolved, st);
+        if (!statted && !path.startsWith("$RUN/") && !path.startsWith("/"))
             if (const r = resolvedPath(worktree, path))
                 resolved = r;
         const cacheable = clocked && !path.startsWith("$RUN/") && !path.startsWith("/");
-        Stat st;
         bool sameClock;
         if (cacheable)
         {
-            auto s = statPath(worktree, resolved, cast(StatMask)(StatMask.mtime | StatMask.identity | StatMask.change));
-            sameClock = !s.hasError && s.value.device == clockDevice;
-            if (sameClock)
-                st = s.value;
+            if (!statted)
+            {
+                auto s = statPath(worktree, resolved, identityMask);
+                if (!s.hasError)
+                    st = s.value;
+            }
+            sameClock = st.hasIdentity && st.device == clockDevice;
+            if (!sameClock)
+                st = Stat.init;
             if (sameClock)
             {
                 if (st.mtimeNs > clockNs)
@@ -5015,6 +5104,117 @@ struct ActionDriver
             noteDigest(path, resolved, true, st, sameClock, digest);
         return true;
     }
+
+    // A directory of the worktree, where its path's links lead, and a handle on it.
+    private struct HeldDirectory
+    {
+        string path;     // as a key or manifest names it
+        string resolved; // as `resolvedPath` found it
+        Dir!(BlockingVfs, Rights.readOnly) dir;
+    }
+
+    private HeldDirectory[8] heldDirectories; // those the last few files were found in
+    private size_t heldNext;
+
+    /*
+    The worktree file `path` as an entry of its own directory: `resolved`, the
+    path `resolvedPath` gives it, and its identity. Files come a directory at
+    a time (a tree's walk, a manifest), so the directory is resolved and opened
+    once for them. False when the entry is no regular file (a link is followed
+    by the caller), when the run's own actions may write it, or when its
+    directory cannot be opened. A file so found is one the path named when its
+    directory was opened; the fact kept of it is checked by its path.
+    */
+    private bool heldStat(string path, ref string resolved, out Stat st)
+    {
+        import core.lifetime : move;
+        import sparkles.base.vfs.types : EntryKind;
+
+        if (path.startsWith("/") || mutable(path) || !normalized(path))
+            return false;
+        size_t slash = path.length;
+        while (slash > 0 && path[slash - 1] != '/')
+            --slash;
+        if (!slash)
+            return false;
+        const parent = path[0 .. slash - 1], name = path[slash .. $];
+        size_t at = heldDirectories.length;
+        foreach (i, ref h; heldDirectories)
+            if (h.path.length && h.path == parent)
+                at = i;
+        if (at == heldDirectories.length)
+        {
+            const r = resolvedPath(worktree, parent);
+            // Where a link leads may be the run's own to write.
+            if (!r.length || r != parent && mutable(r))
+                return false;
+            auto d = worktree.walk(r);
+            if (d.hasError)
+                return false;
+            at = heldNext;
+            heldNext = (heldNext + 1) % heldDirectories.length;
+            heldDirectories[at].path = parent;
+            heldDirectories[at].resolved = r;
+            heldDirectories[at].dir = move(d.value);
+        }
+        auto s = heldDirectories[at].dir.statAt(name, identityMask);
+        if (s.hasError || s.value.kind != EntryKind.regular)
+            return false;
+        resolved = heldDirectories[at].resolved ~ "/" ~ name;
+        st = s.value;
+        return true;
+    }
+
+    /*
+    Whether `name` is in the directory `dir` of the Nix store (absolute): 1
+    there, 0 not, -1 when it cannot be listed through no link. A store path's
+    contents never change, so each directory is listed once a run; that the
+    store path is there is the fact `present` keeps.
+    */
+    private int inStoreDirectory(string dir, string name)
+    {
+        auto known = dir in storeDirectories;
+        if (known is null)
+        {
+            storeDirectories[dir] = StoreDirectory.init;
+            known = dir in storeDirectories;
+            if (openNoLinks)
+            {
+                auto d = systemNoLinks.walk(dir[1 .. $]);
+                if (!d.hasError)
+                {
+                    auto listing = d.value.list();
+                    known.listed = !listing.hasError;
+                    while (known.listed)
+                    {
+                        auto more = listing.value.next();
+                        if (more.hasError)
+                            known.listed = false;
+                        if (more.hasError || !more.value)
+                            break;
+                        known.names[listing.value.front.name.idup] = true;
+                    }
+                }
+            }
+        }
+        if (!known.listed)
+            return -1;
+        if (name in known.names)
+            return 1;
+        // A file system that may fold case is asked for a name listed nowhere.
+        version (OSX)
+            return -1;
+        else
+            return 0;
+    }
+
+    private struct StoreDirectory
+    {
+        bool listed;
+        bool[string] names;
+    }
+
+    private StoreDirectory[string] storeDirectories; // the Nix store's, listed this run
 
     // A key or lookup read `path` in the run directory, for the running task.
     private void noteRunRead(string path)  pure nothrow
@@ -5081,6 +5281,7 @@ struct ActionDriver
     // Whether a manifest path names an entry that exists.
     private bool present(string path)
     {
+        ++presentAsked;
         if (path.startsWith("$RUN/"))
         {
             // A producer's output, which its recorded result must hold (BGS12).
@@ -5103,14 +5304,24 @@ struct ActionDriver
         if (memo)
             if (auto known = path in presentNow)
                 return *known;
-        const found = presentAt(path);
+        // In the Nix store, a directory's one listing answers for all its names.
+        int inStore = -1;
+        if (memo && path.startsWith("/nix/store/"))
+        {
+            size_t slash = path.length;
+            while (slash > 0 && path[slash - 1] != '/')
+                --slash;
+            if (slash > "/nix/store/".length)
+                inStore = inStoreDirectory(path[0 .. slash - 1], path[slash .. $]);
+        }
+        const found = inStore < 0 ? presentAt(path) : inStore == 1;
         if (memo)
             presentNow[path] = found;
         if (recording && !spoiledBy.length)
         {
             if (mutable(path))
                 spoil("a lookup asks for " ~ path ~ ", which the run writes");
-            else if (path.startsWith("/nix/store/") && withinStorePath(path, found))
+            else if (path.startsWith("/nix/store/") && (inStore >= 0 || withinStorePath(path, found)))
             {
                 // A store path's contents never change: what lies in it, reached
                 // through no link, is settled by whether it is there.
@@ -5144,17 +5355,12 @@ struct ActionDriver
         return found;
     }
 
-    /*
-    BGS12: whether `path`, in the Nix store, was answered within its own store
-    path: through no link (one may lead to a directory that changes), as
-    present, or as absent from a directory that is there. A root that refuses
-    every link says so.
-    */
-    private bool withinStorePath(string path, bool found)
+    // Opens `systemNoLinks`, the root that refuses every link, once.
+    private bool openNoLinks()
     {
         import core.lifetime : move;
         import sparkles.base.vfs.handles : ambientAuthority, openRoot;
-        import sparkles.base.vfs.types : DotDotPolicy, EntryKind, ResolvePolicy, SymlinkPolicy;
+        import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
 
         if (!systemNoLinksOpen)
         {
@@ -5165,6 +5371,21 @@ struct ActionDriver
             systemNoLinks = move(r.value);
             systemNoLinksOpen = true;
         }
+        return true;
+    }
+
+    /*
+    BGS12: whether `path`, in the Nix store, was answered within its own store
+    path: through no link (one may lead to a directory that changes), as
+    present, or as absent from a directory that is there. A root that refuses
+    every link says so.
+    */
+    private bool withinStorePath(string path, bool found)
+    {
+        import sparkles.base.vfs.types : EntryKind;
+
+        if (!openNoLinks)
+            return false;
         import sparkles.base.io.errors : ErrorKind;
 
         const inRoot = path[1 .. $];
@@ -5376,7 +5597,7 @@ struct ActionDriver
             --slash;
         bool readFrom(D)(ref D dir, const(char)[] name)
         {
-            auto file = dir.openFile!(OpenMode.read)(name);
+            auto file = dir.openFile!(OpenMode.regularRead)(name);
             if (file.hasError)
                 return false;
             ubyte[] buffer = new ubyte[4096];
@@ -7684,6 +7905,91 @@ version (Posix)
     write(buildPath(root, "src/own.d"), "own4");
     runOnce();
     assert(ran(o) && ran(q), "served a result whose input changed: " ~ what);
+}
+
+/// BGP7: a file that appears in a searched directory is looked for again by
+/// each served compile's own search: one that could not find it is served, and
+/// one it would have resolved to runs.
+version (Posix)
+@("build_graph.execute.fastPath.newFile")
+@system unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import std.array : appender, split;
+    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.actions : DeclaredOutput, defaultWeight;
+    import sparkles.build_primitives.task.model : OutputPolicy, taskId;
+
+    string sh;
+    foreach (dir; environment.get("PATH", "").split(":"))
+        if (dir.length && exists(buildPath(dir, "sh")))
+        {
+            sh = buildPath(dir, "sh");
+            break;
+        }
+    assert(sh.length, "sh is on PATH");
+    const top = buildPath(tempDir, text("fast-newfile-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            rmdirRecurse(top);
+    const root = buildPath(top, "tree"), cache = buildPath(top, "cache");
+    mkdirRecurse(buildPath(root, "src"));
+    write(buildPath(root, "src/x.d"), "x");
+    const digest = hexOf(blake3("x")[]);
+
+    // Two compiles that read `x.d`: one looked for `b` and found none, the
+    // other for `c`.
+    ActionGraph g;
+    TaskId compile(string n)
+    {
+        const id = taskId("compile", "r." ~ n, "library", "ldc", "abc").value;
+        g.actions ~= Action(ActionKind.compile, id, g.actions.length, TaskAction(ProcessAction(argv: [sh, "-c",
+            "printf " ~ n ~ " > $OUT/x.o; printf '%s  %s\\n' " ~ digest ~ " " ~ root ~ "/src/x.d > $MEASURE/digests; "
+            ~ "printf 'format 1\\ncandidates .di .d\\nroot " ~ root ~ "/src\\nprobe - - " ~ n ~ "\\n' > $MEASURE/probes",
+            "sh", "-I=src", "--makedeps-digests=$MEASURE/digests"])), [DeclaredOutput("x.o")],
+            defaultWeight(ActionKind.compile));
+        return id;
+    }
+    const b = compile("b"), c = compile("c");
+    RunStats stats;
+    size_t runs;
+    void runOnce()
+    {
+        const run = buildPath(cache, "runs", text(++runs));
+        mkdirRecurse(run);
+        auto layout = RunLayout(root, run, cache, "t1");
+        layout.fastPath = "k";
+        auto nodes = executionNodes(g, layout, [EnvEntry("PATH", environment.get("PATH", ""))]);
+        foreach (ref n; nodes)
+            n.outputPolicy = OutputPolicy.tailOnFailure;
+        auto log = appender!string;
+        assert(runActions(nodes, g, layout, log, 2, &stats).exitCode == 0, log[]);
+    }
+    bool ran(TaskId id) => stats.executedTasks.canFind(id.text);
+    string what() => text(stats.fastPath, " ", stats.executedTasks);
+
+    runOnce();
+    assert(ran(b) && ran(c), what);
+    Thread.sleep(2100.msecs);
+    runOnce();
+    runOnce();
+    assert(stats.fastPath == "served", what);
+    // A file no compile looked for.
+    write(buildPath(root, "src/z.d"), "z");
+    runOnce();
+    assert(!stats.executedTasks.length && stats.fastPath.startsWith("served 2 of 2"), what);
+    // The record kept holds the listing as it is now.
+    assert(stats.fastPath.canFind("; recorded"), what);
+    runOnce();
+    assert(stats.fastPath == "served", what);
+    // One that a compile looked for.
+    write(buildPath(root, "src/b.d"), "b");
+    runOnce();
+    assert(ran(b) && !ran(c), "served a compile that would find another module: " ~ what);
 }
 
 /// BGS12: a run that reused every keyed action records what its keys and

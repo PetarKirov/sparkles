@@ -119,7 +119,7 @@ struct DirectoryListings(D)
     */
     Presence of(ref D root, string dir, string name, ListingClock clock, string rootName = null)
     {
-        static if (answers)
+        static if (listingsAnswer)
         {
             Entry e;
             final switch (current(root, rootName, dir, clock, e))
@@ -190,13 +190,6 @@ struct DirectoryListings(D)
                 (*e).ctime, vouched, (*e).kinds);
         }
     }
-
-    version (linux)
-        private enum answers = true;
-    else version (OSX)
-        private enum answers = true;
-    else
-        private enum answers = false;
 
     // Whether `name` is an entry of `e`.
     private static Presence isIn(const Entry e, string name) @safe
@@ -404,6 +397,14 @@ struct DirectoryListings(D)
     }
 }
 
+// Whether listings answer on this platform at all.
+version (linux)
+    private enum listingsAnswer = true;
+else version (OSX)
+    private enum listingsAnswer = true;
+else
+    private enum listingsAnswer = false;
+
 private bool isAscii(scope const(char)[] s) @safe pure nothrow @nogc
 {
     foreach (c; s)
@@ -511,7 +512,7 @@ private void give() @safe nothrow @nogc
     import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, Rights, SymlinkPolicy;
     import sparkles.test_runner.skip : skipTest;
 
-    version (linux)
+    static if (listingsAnswer)
     {
         enum long s = 1_000_000_000L;
         auto vfs = new MemVfs(new MemNode[64], new ubyte[4096]);
@@ -537,11 +538,15 @@ private void give() @safe nothrow @nogc
         assert(l.of(root.value, "a/missing/deeper", "y.d", clock) == Presence.absent);
         assert(vfs.count(OpKind.openAt) == 0 && vfs.count(OpKind.readDir) == 0, "a current listing is reused");
 
-        // A directory's names at once, as `of` reads them one at a time.
-        const(bool)[string] names;
-        assert(l.listing(root.value, "a/b", clock, null, names) == Presence.present);
-        assert("x.d" in names && "y.d" !in names);
-        assert(l.listing(root.value, "a/missing", clock, null, names) == Presence.absent);
+        // A directory's names at once, as `of` reads them one at a time: on Linux
+        // alone, where a name is spelled one way.
+        version (linux)
+        {
+            const(bool)[string] names;
+            assert(l.listing(root.value, "a/b", clock, null, names) == Presence.present);
+            assert("x.d" in names && "y.d" !in names);
+            assert(l.listing(root.value, "a/missing", clock, null, names) == Presence.absent);
+        }
 
         // A directory replaced by a rename, at a time after the clock: listed anew.
         vfs.clockNs = 200 * s;
@@ -583,7 +588,7 @@ private void give() @safe nothrow @nogc
         }
     }
     else
-        skipTest("listings answer only on Linux");
+        skipTest("listings do not answer on this platform");
 }
 
 /// On a real file system: a file created in a listed directory and in a
@@ -602,7 +607,7 @@ private void give() @safe nothrow @nogc
     import sparkles.event_horizon.sys : BlockingVfs;
     import sparkles.test_runner.skip : skipTest;
 
-    version (linux)
+    static if (listingsAnswer)
     {
         const top = buildPath(tempDir, text("sparkles-listings-", thisProcessID));
         mkdirRecurse(buildPath(top, "a"));
@@ -640,5 +645,5 @@ private void give() @safe nothrow @nogc
         assert(l.of(root.value, "s", "x.di", clock) == Presence.unknown);
     }
     else
-        skipTest("listings answer only on Linux");
+        skipTest("listings do not answer on this platform");
 }

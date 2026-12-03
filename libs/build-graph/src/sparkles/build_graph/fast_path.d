@@ -23,7 +23,7 @@ module sparkles.build_graph.fast_path;
 import sparkles.base.vfs.types : EntryKind, Stat;
 
 /// The record's format: a record in another is no record.
-enum uint fastRecordFormat = 6;
+enum uint fastRecordFormat = 7;
 
 /// A keyed action the record served from the store.
 struct FastHit
@@ -41,6 +41,9 @@ struct FastHit
     /// BGP7: the groups of facts it rests on, as indices into the record's:
     /// each a path its key or lookup consulted, with every fact beneath it.
     size_t[] groups;
+    /// BGP7: what of directories' listings its lookup rested on: nothing, the
+    /// probe block of this digest (BGK2), or `-`, what no block holds.
+    string probes;
 }
 
 /// What a fact says, and so how it is checked.
@@ -183,6 +186,7 @@ struct FastRecord
                 field(s);
             list(h.facts);
             list(h.groups);
+            field(h.probes);
             b ~= '\n';
         }
         foreach (ref f; facts)
@@ -221,7 +225,8 @@ bool writable(const ref FastRecord r) @safe pure nothrow
         if (!plain(s))
             return false;
     foreach (ref h; r.hits)
-        if (!plain(h.task) || !plain(h.declared) || !plain(h.result) || !plain(h.outputsDigest) || !plain(h.action))
+        if (!plain(h.task) || !plain(h.declared) || !plain(h.result) || !plain(h.outputsDigest) || !plain(h.action)
+                || !plain(h.probes))
             return false;
     foreach (ref f; r.facts)
         if (!plain(f.path) || !plain(f.target))
@@ -306,7 +311,7 @@ bool parseFastRecord(string source, out FastRecord r, bool lists = true) @safe
             }
             if (name == "hit")
             {
-                if (n != 8)
+                if (n != 9)
                     return false;
                 auto h = FastHit(fields[1], fields[2], fields[3], fields[4], fields[5]);
                 if (lists)
@@ -314,6 +319,7 @@ bool parseFastRecord(string source, out FastRecord r, bool lists = true) @safe
                     h.facts = indices(fields[6]);
                     h.groups = indices(fields[7]);
                 }
+                h.probes = fields[8];
                 r.hits ~= h;
                 continue;
             }
@@ -378,7 +384,7 @@ bool parseFastRecord(string source, out FastRecord r, bool lists = true) @safe
     r.plan = "p";
     r.global = [1];
     r.groups = [[1, 2], []];
-    r.hits = [FastHit("compile:a:library:ldc:abc", "d1", "r1", "o1", "a1", [0, 2], [1]), FastHit("link:b", "d2", "r2", "o2")];
+    r.hits = [FastHit("compile:a:library:ldc:abc", "d1", "r1", "o1", "a1", [0, 2], [1], "b1"), FastHit("link:b", "d2", "r2", "o2")];
     Stat st;
     st.kind = EntryKind.regular;
     st.device = 7;
@@ -405,7 +411,7 @@ bool parseFastRecord(string source, out FastRecord r, bool lists = true) @safe
     auto flipped = text_.dup;
     flipped[$ - 2] = flipped[$ - 2] == '0' ? '1' : '0';
     assert(!parseFastRecord(flipped.idup, back), "a digest that does not match");
-    assert(!parseFastRecord("sparkles-fast-path 0" ~ text_["sparkles-fast-path 6".length .. $], back));
+    assert(!parseFastRecord("sparkles-fast-path 0" ~ text_["sparkles-fast-path 7".length .. $], back));
     r.facts[0].path = "tab\there";
     assert(!writable(r));
 }
