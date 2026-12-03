@@ -29,9 +29,13 @@ $(UL
 */
 module sparkles.dql.schema;
 
+import core.time : Duration;
 import std.conv : to;
-import std.traits : isStaticArray, ReturnType, getUDAs, hasUDA;
+import std.meta : staticIndexOf;
+import std.traits : isStaticArray, ReturnType, TemplateArgsOf, Unqual, getUDAs, hasUDA;
+import std.typecons : Nullable;
 
+import sparkles.dql.ast : DqlUnitDef;
 import sparkles.dql.convention : descriptionOf, enumValueMatches,
     enumValueName, fieldAliasesOf, fieldSegmentName, getterAliasesOf,
     getterName, includeField, queryGetters, queryValueLikeGetter,
@@ -39,8 +43,6 @@ import sparkles.dql.convention : descriptionOf, enumValueMatches,
 import sparkles.dql.help : DqlPathDoc;
 import sparkles.dql.path : sameDqlPath, writeDqlSegment;
 import sparkles.metadata : Aliases, Description;
-import std.meta : staticIndexOf;
-import std.traits : TemplateArgsOf;
 
 import sparkles.reflection.kind : TypeKind, isScalarKind, typeKindOf;
 import sparkles.reflection.member : fieldCount, fieldType, isTextSliceLike;
@@ -59,6 +61,14 @@ struct DqlCategoryDoc
     string name;        /// the canonical category token
     string[] aliases;   /// additional accepted tokens
     string description; /// `@Description` on the variant type
+}
+
+/// Unit table bound to one schema path (and its aliases).
+struct DqlPathUnits
+{
+    string path;
+    string[] aliases;
+    DqlUnitDef[] units;
 }
 
 /**
@@ -81,6 +91,8 @@ struct DqlSchema(T, string strippedSuffix_ = "Event")
     static immutable DqlPathDoc[] paths = table.paths;
     /// One entry per `SumType` alternative reached by the walk.
     static immutable DqlCategoryDoc[] categories = table.categories;
+    /// Unit definitions for paths whose field type declares a unit table.
+    static immutable DqlPathUnits[] pathUnits = table.pathUnits;
 }
 
 // ── the schema walk: direct recursion over the member primitives ─────────────
@@ -110,11 +122,12 @@ private string leafExample(T)(string path) @safe pure
         return path ~ " == 0";
 }
 
-/// The two tables one walk of a subject type produces.
+/// The tables one walk of a subject type produces.
 package(sparkles.dql) struct CollectedSchema
 {
     DqlPathDoc[] paths;
     DqlCategoryDoc[] categories;
+    DqlPathUnits[] pathUnits;
 
     /// The declaring variant type of each category entry (mangled), so a
     /// repeat of one type collapses while two types sharing a token fail.
@@ -137,6 +150,57 @@ package(sparkles.dql) struct CollectedSchema
     }
 }
 
+/// Duck-typed DbI check: whether `T` declares `T.dqlUnitTable` with
+/// `(symbol, num, den)` entries (no dependency on `sparkles:dql` required).
+private template hasDqlUnitTable(T)
+{
+    enum bool hasDqlUnitTable = __traits(compiles, {
+        foreach (u; Unqual!T.dqlUnitTable)
+        {
+            string s = u.symbol;
+            ulong n = u.num;
+            ulong d = u.den;
+        }
+    });
+}
+
+private DqlUnitDef[] extractUnits(T)() @safe pure
+{
+    static if (hasDqlUnitTable!T)
+    {
+        DqlUnitDef[] defs;
+        foreach (u; Unqual!T.dqlUnitTable)
+            defs ~= DqlUnitDef(u.symbol, cast(ulong) u.num, cast(ulong) u.den);
+        return defs;
+    }
+    else static if (is(Unqual!T == Duration))
+    {
+        return [
+            DqlUnitDef("hnsec", 1, 1),
+            DqlUnitDef("ns",    1, 100),
+            DqlUnitDef("us",    10, 1),
+            DqlUnitDef("ms",    10_000, 1),
+            DqlUnitDef("s",     10_000_000, 1),
+            DqlUnitDef("m",     600_000_000, 1),
+            DqlUnitDef("h",     36_000_000_000, 1),
+            DqlUnitDef("d",     864_000_000_000, 1),
+        ];
+    }
+    else
+        return null;
+}
+
+package template isSchemaLeaf(T)
+{
+    static if (is(Unqual!T == Nullable!U, U))
+        enum bool isSchemaLeaf = isSchemaLeaf!U;
+    else
+        enum bool isSchemaLeaf = isScalarKind(typeKindOf!T)
+            || is(Unqual!T == Duration)
+            || !is(queryValueLikeGetter!T == void)
+            || isTextSliceLike!T;
+}
+
 // `segment` after `prefix`, quoted when it is not an identifier (a
 // `@WireName("my.tool")`), so every schema path parses back (SPEC §2.1).
 private string joinSegment(string prefix, string segment) @safe pure
@@ -152,10 +216,18 @@ private string joinSegment(string prefix, string segment) @safe pure
     return joined.text;
 }
 
-private void emitLeaf(T)(ref CollectedSchema o, string path,
+private void emitLeaf(T, Owner = T)(ref CollectedSchema o, string path,
     string description) @safe pure
 {
-    o.paths ~= DqlPathDoc(path, T.stringof, description, leafExample!T(path));
+    auto units = extractUnits!Owner();
+    string[] unitSymbols;
+    if (units.length)
+    {
+        foreach (ref const u; units)
+            unitSymbols ~= u.symbol;
+        o.pathUnits ~= DqlPathUnits(path, null, units);
+    }
+    o.paths ~= DqlPathDoc(path, Owner.stringof, description, leafExample!T(path), null, unitSymbols);
 }
 
 /// One recursion step. `Seen` holds the aggregate/sum types on the current
@@ -180,7 +252,15 @@ private void collectTypeBody(T, string suffix, Seen...)(ref CollectedSchema o,
     string prefix)
 {
     enum K = typeKindOf!T;
-    static if (K == TypeKind.sumType)
+    static if (is(Unqual!T == Nullable!U, U))
+    {
+        collectType!(U, suffix, Seen, T)(o, prefix);
+    }
+    else static if (is(Unqual!T == Duration))
+    {
+        emitLeaf!(long, Duration)(o, prefix, "");
+    }
+    else static if (K == TypeKind.sumType)
     {
         static foreach (V; TemplateArgsOf!T)
         {{
@@ -195,7 +275,7 @@ private void collectTypeBody(T, string suffix, Seen...)(ref CollectedSchema o,
         static if (!is(queryValueLikeGetter!T == void))
         {
             // A fieldless single-property value reads as its value.
-            emitLeaf!(ReturnType!(queryValueLikeGetter!T))(o, prefix, "");
+            emitLeaf!(ReturnType!(queryValueLikeGetter!T), T)(o, prefix, "");
         }
         else static if (isTextSliceLike!T)
         {
@@ -218,31 +298,50 @@ private void collectTypeBody(T, string suffix, Seen...)(ref CollectedSchema o,
                         collectType!(F, suffix, Seen, T)(o, prefix);
                     else
                     {
+                        const beforeUnits = o.pathUnits.length;
                         collectType!(F, suffix, Seen, T)(o,
                             joinSegment(prefix, fieldSegmentName!(T, i)));
                         // `@Aliases` on a leaf field: alternative spellings
                         // of its (single) emitted path. Aliases on composite
                         // fields are not supported — a composite's subtree
                         // would need every combination spelled out.
-                        static if (fieldAliasesOf!(T, i).length
-                            && (isScalarKind(typeKindOf!F)
-                                || !is(queryValueLikeGetter!F == void)))
+                        static if (fieldAliasesOf!(T, i).length && isSchemaLeaf!F)
+                        {
                             static foreach (aliasName; fieldAliasesOf!(T, i))
+                            {
                                 o.paths[$ - 1].aliases
                                     ~= joinSegment(prefix, aliasName);
+                                if (o.pathUnits.length > beforeUnits)
+                                    o.pathUnits[$ - 1].aliases
+                                        ~= joinSegment(prefix, aliasName);
+                            }
+                        }
                     }
                 }
             }}
             static foreach (getter; queryGetters!T)
             {{
                 alias R = ReturnType!getter;
-                static if (isScalarKind(typeKindOf!R))
+                static if (isSchemaLeaf!R)
                 {
-                    emitLeaf!R(o, joinSegment(prefix, getterName!getter),
-                        descriptionOf!getter);
+                    const beforeUnits = o.pathUnits.length;
+                    const gPath = joinSegment(prefix, getterName!getter);
+                    static if (isScalarKind(typeKindOf!R))
+                        emitLeaf!R(o, gPath, descriptionOf!getter);
+                    else
+                    {
+                        collectType!(R, suffix, Seen, T)(o, gPath);
+                        if (descriptionOf!getter.length)
+                            o.paths[$ - 1].description = descriptionOf!getter;
+                    }
                     static foreach (aliasName; getterAliasesOf!getter)
+                    {
                         o.paths[$ - 1].aliases
                             ~= joinSegment(prefix, aliasName);
+                        if (o.pathUnits.length > beforeUnits)
+                            o.pathUnits[$ - 1].aliases
+                                ~= joinSegment(prefix, aliasName);
+                    }
                 }
             }}
             // An aggregate with no addressable members (an empty variant
@@ -337,6 +436,21 @@ bool isDqlCategory(Schema)(scope const(char)[] name) @safe pure nothrow @nogc
                 return true;
     }
     return false;
+}
+
+/// Returns the accepted unit definitions for `path` (canonical or alias) in
+/// `Schema`, or an empty slice if the field is dimensionless.
+const(DqlUnitDef)[] dqlUnitsFor(Schema)(scope const(char)[] path) @safe pure nothrow @nogc
+{
+    foreach (ref const entry; Schema.pathUnits)
+    {
+        if (sameDqlPath(entry.path, path))
+            return entry.units;
+        foreach (aliasPath; entry.aliases)
+            if (sameDqlPath(aliasPath, path))
+                return entry.units;
+    }
+    return null;
 }
 
 @("dql.schema: transparent SumType addressing")
