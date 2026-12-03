@@ -39,7 +39,7 @@ again, and the reason is logged at trace level.
 module plan_reuse;
 
 import core.thread : Thread;
-import std.algorithm.searching : startsWith;
+import std.algorithm.searching : canFind, startsWith;
 import std.conv : text, to;
 
 import sparkles.build_graph.cutoff : PlanParts;
@@ -49,11 +49,12 @@ import sparkles.build_primitives.task.action : EnvEntry, InertAction, InProcessA
     SandboxPolicy, StdinPolicy, TaskAction;
 import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, TaskEdge, TaskId;
 import sparkles.base.vfs.types : EntryKind, Stat;
+import sparkles.build_primitives.resolve.configure : Resolution;
 import sparkles.build_primitives.workspace.discovery : EnvironmentSource, ReadEntry, ReadKind, ReadSet;
 
 /// The cache's own format: any change to what it holds, or to how a request
 /// or an entry is checked, moves it.
-enum uint planCacheFormat = 8;
+enum uint planCacheFormat = 11;
 
 /// BGK5: the clock a plan was made by, as the file system holding the cache
 /// keeps it (the mtime of a file written as planning began), and that file
@@ -84,6 +85,7 @@ struct ReusablePlan
     string[string] singleFileErrors; ///
     RequestArtifact[] artifacts;     ///
     PlanParts parts;                 /// BGP6: kept apart; a plan taken back has none
+    KeptRequest[] resolved;          /// BGP6: what each request resolved to; ditto
     /// The digest of its actions, edges and text, as hex: what names its
     /// actions for the whole-run record (BGS12), which keeping it again with
     /// other identities does not move; empty until it is first kept.
@@ -103,6 +105,126 @@ struct RequestArtifact
     string targetPath;       /// the directory dub writes it to, absolute
     string workingDirectory; /// where dub runs it, absolute; empty for the caller's directory
     bool executable;         /// an executable, which `ci run` runs
+}
+
+/**
+A request a plan resolved (BGP6): what names it, what it resolved to, and what
+resolving it read. One taken from a kept plan has its stored form.
+*/
+struct KeptRequest
+{
+    string key;                 /// the request whole (`requestKey`)
+    Resolution resolution;      /// as resolved; unset when `blob` is
+    string blob;                /// its stored form, when it was taken from a kept plan
+    const(ReadEntry)[] reads;   ///
+    const(uint)[] taken;        /// its reads instead, when it was: as indices into that plan's
+}
+
+/**
+What of a kept plan still holds, when some of it does not (BGP6): the reads
+that hold, what each request resolved to, and the plan's parts. A part that
+read nothing but what holds is as planning would make it again.
+*/
+final class PartialPlan
+{
+    string why;              /// why the plan was not taken whole
+    size_t failed;           /// reads that do not hold
+    private StoredEntry[] entries;
+    private ReadEntry[] reads;    // as `entries`, the bytes those of now
+    private HeldBy[] states;      // how each holds
+    private StoredRequest[string] requests;
+    private size_t[ulong] indexOf; // of each entry, by `readHash`
+    private ulong clockDevice;
+    PlanParts parts;         ///
+
+    /// Every link it crossed, those that do not hold too.
+    string[] links() @safe
+    {
+        string[] r;
+        foreach (ref e; reads)
+            if (e.kind == ReadKind.link)
+                r ~= e.path;
+        return r;
+    }
+
+    /// The reads that hold.
+    ReadEntry[] held() @safe
+    {
+        ReadEntry[] r;
+        foreach (i, ref e; reads)
+            if (states[i] != HeldBy.nothing)
+                r ~= e;
+        return r;
+    }
+
+    /// What the request `key` resolved to, when every read it made holds;
+    /// `first` the reads of it that no request taken before made.
+    bool take(string key, out KeptRequest kept, out ReadEntry[] first) @safe
+    {
+        auto s = key in requests;
+        if (s is null)
+            return false;
+        foreach (i; s.reads)
+            if (i >= reads.length || states[i] == HeldBy.nothing)
+                return false;
+        auto r = cast(immutable(ubyte)[]) s.blob;
+        if (!decode(r, kept.resolution) || r.length)
+            return false;
+        if (!replayed.length)
+            replayed = new bool[reads.length];
+        foreach (i; s.reads)
+            if (!replayed[i])
+            {
+                replayed[i] = true;
+                first ~= reads[i];
+            }
+        kept.key = key;
+        kept.blob = s.blob;
+        kept.taken = s.reads;
+        return true;
+    }
+
+    private bool[] replayed; // the reads `take` gave
+
+    // The stored entry of `e`, when it holds by its own identity.
+    private const(StoredEntry)* identified(const ref ReadEntry e, ulong device) @safe
+    {
+        if (device != clockDevice)
+            return null;
+        auto at = readHash(e) in indexOf;
+        return at !is null && states[*at] == HeldBy.identity && reads[*at] == e ? &entries[*at] : null;
+    }
+}
+
+// How an entry of a kept plan's reads holds: not at all, by its own identity
+// or its directories', or read again.
+private enum HeldBy : ubyte { nothing, identity, reading }
+
+/// The stored form of `r`, but its reads, for one the planner changes after.
+string resolutionBlob(const ref Resolution r) @safe
+{
+    import std.array : appender;
+
+    auto w = appender!(ubyte[]);
+    encode(w, r);
+    return asText(w[].idup);
+}
+
+// What names a read: its kind, path and names.
+private ulong readHash(const ref ReadEntry e) @safe pure nothrow @nogc
+{
+    ulong h = 14_695_981_039_346_656_037UL;
+    void mix(ulong x)
+    {
+        h = (h ^ x) * 1_099_511_628_211UL;
+    }
+    mix(e.kind);
+    foreach (char c; e.path)
+        mix(c);
+    mix(0x100);
+    foreach (char c; e.names)
+        mix(c);
+    return h;
 }
 
 // ── the stored form: plain fields, so the codec needs no access to any type's
@@ -126,6 +248,9 @@ private struct StoredEntry
     // A summary's: the digest of the bytes it was extracted from (BGP5),
     // which its identity vouches for, as a file's vouches for its digest.
     string content; // hex
+    // BGP6: the summary is another than the one the plan's parts were made
+    // from, and left the plan as it was: the parts do not say what it holds now.
+    bool cutOff;
 }
 
 // A directory a listing rests on, and its identity when the plan was kept.
@@ -212,6 +337,22 @@ private struct StoredParts
     PlanParts parts;
 }
 
+// What its requests resolved to (BGP6), kept apart: read only when a read of
+// the plan's does not hold.
+private struct StoredRequests
+{
+    uint format;
+    string nonce; // its plan's
+    StoredRequest[] requests;
+}
+
+private struct StoredRequest
+{
+    string key;
+    uint[] reads; // as indices into the plan's
+    string blob;  // the resolution's bytes, but its reads
+}
+
 // ── the stored form's bytes: every field in declaration order, a number in
 // its own width little-endian, a string or an array after its length; a
 // string read back is a slice of the kept bytes, so a 20 MiB plan decodes
@@ -251,6 +392,25 @@ private void encode(T, W)(ref W w, const ref T v) @safe
         foreach (ref e; v)
             encode(w, e);
     }
+    else static if (is(T : const(V[string]), V))
+    {
+        import std.algorithm.sorting : sort;
+
+        const ulong n = v.length;
+        encode(w, n);
+        foreach (k; v.keys.sort.release)
+        {
+            encode(w, k);
+            encode(w, v[k]);
+        }
+    }
+    else static if (is(immutable T == immutable Resolution))
+    {
+        // But its reads, kept beside it.
+        foreach (i, ref f; v.tupleof)
+            static if (!is(immutable typeof(f) == immutable ReadSet))
+                encode(w, f);
+    }
     else static if (is(T == struct))
     {
         foreach (ref f; v.tupleof)
@@ -271,7 +431,7 @@ private template leastBytes(T)
         enum size_t leastBytes = 1;
     else static if (isIntegral!T)
         enum size_t leastBytes = T.sizeof;
-    else static if (is(T : const(E)[], E))
+    else static if (is(T : const(E)[], E) || is(T : const(V[string]), V))
         enum size_t leastBytes = ulong.sizeof;
     else static if (is(T == struct))
     {
@@ -348,11 +508,27 @@ private bool decode(T)(ref immutable(ubyte)[] r, out T v) @safe
                 return false;
         return true;
     }
+    else static if (is(T : V[string], V))
+    {
+        ulong n;
+        if (!decode(r, n) || n > r.length / (leastBytes!string + leastBytes!V))
+            return false;
+        foreach (_; 0 .. n)
+        {
+            string k;
+            V x;
+            if (!decode(r, k) || !decode(r, x))
+                return false;
+            v[k] = x;
+        }
+        return true;
+    }
     else static if (is(T == struct))
     {
         foreach (ref f; v.tupleof)
-            if (!decode(r, f))
-                return false;
+            static if (!(is(T == Resolution) && is(typeof(f) == ReadSet)))
+                if (!decode(r, f))
+                    return false;
         return true;
     }
     else
@@ -543,7 +719,8 @@ lies on the clock's device.
 immutable(ubyte)[] planBytes(const ref ReusablePlan p, string request, PlanClock clock,
     scope bool delegate(string path, const ubyte[32] digest, out Stat identity) @safe identities,
     scope bool delegate(string path, string names, const ubyte[32] digest, out WalkedDirectory[] walked) @safe walks
-        = null, string* contents = null, immutable(ubyte)[]* reads = null, immutable(ubyte)[]* parts = null) @safe
+        = null, scope string* contents = null, scope immutable(ubyte)[]* reads = null,
+    scope immutable(ubyte)[]* parts = null, scope immutable(ubyte)[]* requests = null, PartialPlan from = null) @safe
 {
     import std.array : appender;
 
@@ -558,6 +735,22 @@ immutable(ubyte)[] planBytes(const ref ReusablePlan p, string request, PlanClock
         StoredEntry t = StoredEntry(e.path, e.found, hex(e.digest), e.kind, e.names);
         if (e.kind == ReadKind.summary)
             t.content = hex(e.content);
+        // BGP6: one that held by its identity for the kept plan some of this
+        // one was taken from holds by it still: its times were past already.
+        if (from !is null && clock.known)
+            if (auto k = from.identified(e, clock.device))
+            {
+                const content = t.content;
+                t.identified = k.identified;
+                t.device = k.device;
+                t.inode = k.inode;
+                t.size = k.size;
+                t.mtime = k.mtime;
+                t.ctime = k.ctime;
+                t.directories = k.directories.dup;
+                s.reads ~= t;
+                continue;
+            }
         Stat st;
         // A summary's identity vouches for the bytes it was taken from.
         const bytes = e.kind == ReadKind.summary ? e.content : e.digest;
@@ -594,6 +787,51 @@ immutable(ubyte)[] planBytes(const ref ReusablePlan p, string request, PlanClock
         *reads = framed(readsPart(s));
         if (parts !is null)
             *parts = framed(StoredParts(planCacheFormat, s.nonce, partsCopy(p.parts)));
+        if (requests !is null)
+        {
+            auto kept = StoredRequests(planCacheFormat, s.nonce);
+            uint[ulong] indexOf;
+            bool apart = true;
+            foreach (i, ref e; p.reads.entries)
+            {
+                const h = readHash(e);
+                apart = apart && h !in indexOf;
+                indexOf[h] = cast(uint) i;
+            }
+            // Where each read of the plan a request was taken from lies in this one.
+            uint[] now;
+            if (from !is null)
+                foreach (ref e; from.reads)
+                {
+                    auto at = readHash(e) in indexOf;
+                    now ~= at is null || p.reads.entries[*at] != e ? uint.max : *at;
+                }
+            // Each read is the plan's, or the request is not kept.
+            requests_: foreach (ref k; apart ? p.resolved : null)
+            {
+                auto q = StoredRequest(k.key);
+                q.reads.reserve(k.reads.length + k.taken.length);
+                foreach (i; k.taken)
+                {
+                    if (i >= now.length || now[i] == uint.max)
+                        continue requests_;
+                    q.reads ~= now[i];
+                }
+                foreach (ref e; k.reads)
+                {
+                    auto at = readHash(e) in indexOf;
+                    if (at is null || p.reads.entries[*at] != e)
+                        continue requests_;
+                    q.reads ~= *at;
+                }
+                if (k.blob.length)
+                    q.blob = k.blob;
+                else
+                    q.blob = resolutionBlob(k.resolution);
+                kept.requests ~= q;
+            }
+            *requests = framed(kept);
+        }
         s.reads = null;
         s.clocked = false;
         s.madeAtNs = 0;
@@ -620,13 +858,19 @@ private StoredPlan readsPart(ref StoredPlan s) @safe
 // A deep copy of `p`.
 private PlanParts partsCopy(const ref PlanParts p) @safe
 {
-    import sparkles.build_graph.cutoff : PlanClosure, PlanRoot;
+    import sparkles.build_graph.cutoff : PlanClosure, PlanFacts, PlanListing, PlanRoot;
 
     auto c = PlanParts(p.usable, p.versions.dup, p.debugVersions.dup, p.files.dup);
     foreach (ref x; p.closures)
-        c.closures ~= PlanClosure(x.importPaths.dup, x.files.dup, x.parents.dup, x.everything);
+        c.closures ~= PlanClosure(x.importPaths.dup, x.files.dup, x.parents.dup, x.everything, x.key, x.texts.dup,
+            x.stringRoots.dup, x.linted.dup);
     foreach (ref x; p.roots)
         c.roots ~= PlanRoot(x.root, x.names.dup, x.files.dup);
+    foreach (ref x; p.listings)
+        c.listings ~= PlanListing(x.root, x.patterns, x.files.dup);
+    foreach (ref x; p.facts)
+        c.facts ~= PlanFacts(x.key, x.versions.dup, x.debugVersions.dup, x.keepAll);
+    c.mentions = p.mentions.dup;
     return c;
 }
 
@@ -770,6 +1014,8 @@ struct Checked
     string digest;
     /// Where the check's time went, when reused, for the trace.
     string detail;
+    /// BGP6: what of it still holds, when some does not and what does not is known.
+    PartialPlan partial;
 }
 
 // Joins `th`, returning what it threw, or what joining it threw.
@@ -793,10 +1039,15 @@ private struct Rescan
 // Why one of the kept entries `reads[part]` (files, probes, listings, links)
 // no longer holds through `tree`, or a lookup it made is refused (BGF3); null
 // when every one holds. `rehashed` counts the files read because their
-// identity did not settle them.
+// identity did not settle them. `states` says how each holds (`reads` and it
+// are one length; another thread writes other entries); `refused`, that a
+// lookup is refused, or an entry does not parse, so nothing is known of the rest.
 private string checkOnDisk(const StoredEntry[] reads, const size_t[] part, ResolveTree tree, bool clocked,
-    ulong clockDevice, long madeAtNs, ref size_t rehashed, ref Rescan[] rescans) @safe
+    ulong clockDevice, long madeAtNs, ref size_t rehashed, ref Rescan[] rescans, HeldBy[] states,
+    ref bool refused) @safe
 {
+    string why;
+    refused = true; // until the end is reached
     import std.algorithm.iteration : splitter;
     import std.array : array;
     import sparkles.base.hash.blake3 : blake3;
@@ -835,13 +1086,20 @@ private string checkOnDisk(const StoredEntry[] reads, const size_t[] part, Resol
         ubyte[32] want;
         if (!unhex(e.digest, want))
             return "a kept entry's digest does not parse: " ~ e.path;
+        states[i] = HeldBy.identity;
+        void fails(lazy string what)
+        {
+            states[i] = HeldBy.nothing;
+            if (!why.length)
+                why = what;
+        }
         final switch (e.kind)
         {
         case ReadKind.file:
             if (!e.found)
             {
                 if (tree.exists(e.path))
-                    return e.path ~ " appeared";
+                    fails(e.path ~ " appeared");
                 break;
             }
             Stat st;
@@ -854,28 +1112,30 @@ private string checkOnDisk(const StoredEntry[] reads, const size_t[] part, Resol
                 break;
             string bytes;
             ++rehashed;
+            states[i] = HeldBy.reading;
             if (!tree.readText(e.path, bytes) || blake3(cast(const(ubyte)[]) bytes) != want)
-                return e.path ~ " changed";
+                fails(e.path ~ " changed");
             break;
         case ReadKind.probe:
             const now = e.names == "directory" ? tree.isDirectory(e.path) : tree.exists(e.path);
             if (now != e.found)
-                return e.path ~ (e.found ? " is gone" : " appeared");
+                fails(e.path ~ (e.found ? " is gone" : " appeared"));
             break;
         case ReadKind.listing:
             const patterns = e.names.splitter(' ').array;
             const listed = tree.recorded(() { cast(void) tree.files(e.path, patterns); });
             bool same;
+            states[i] = HeldBy.reading;
             foreach (ref r; listed.entries)
                 if (r.kind == ReadKind.listing && r.path == e.path && r.names == e.names)
                     same = r.found == e.found && r.digest == want;
             if (!same)
-                return "the listing of " ~ e.path ~ " (" ~ e.names ~ ") changed";
+                fails("the listing of " ~ e.path ~ " (" ~ e.names ~ ") changed");
             break;
         case ReadKind.link:
             string target;
             if (!tree.linkTarget(e.path, target) || target != e.names)
-                return "the link " ~ e.path ~ " changed";
+                fails("the link " ~ e.path ~ " changed");
             break;
         case ReadKind.summary:
             // BGP5: held by its identity, or by its bytes; bytes that changed
@@ -883,19 +1143,33 @@ private string checkOnDisk(const StoredEntry[] reads, const size_t[] part, Resol
             ubyte[32] content;
             if (!unhex(e.content, content))
                 return "a kept entry's digest does not parse: " ~ e.path;
-            Stat st;
-            if (e.path.startsWith("/nix/store/") && identity(k, e.path, st))
+            // Reached through no link, as it was: one read through a link is
+            // recorded by its link and its bytes.
+            const f = fileAt[k];
+            const direct = f != size_t.max && fileFound[f] && fileStats[f].kind == EntryKind.regular;
+            if (direct && e.path.startsWith("/nix/store/"))
                 break;
-            if (e.identified && clocked && identity(k, e.path, st) && st.device == clockDevice
+            const st = direct ? fileStats[f] : Stat.init;
+            if (direct && e.identified && clocked && st.device == clockDevice
                 && !st.ctimeSettable && st.device == e.device && st.inode == e.inode && st.size == e.size
                 && st.mtimeNs == e.mtime && st.ctimeNs == e.ctime && st.mtimeNs < madeAtNs - racyNs
                 && st.ctimeNs < madeAtNs - racyNs)
                 break;
             string bytes;
+            ubyte[32] now;
+            bool through;
             ++rehashed;
-            if (!tree.readText(e.path, bytes))
-                return e.path ~ " is gone";
-            const now = blake3(cast(const(ubyte)[]) bytes);
+            states[i] = HeldBy.reading;
+            if (!tree.readSource(e.path, bytes, now, through))
+            {
+                fails(e.path ~ " is gone");
+                break;
+            }
+            if (!through)
+            {
+                fails(e.path ~ " is read through a link");
+                break;
+            }
             if (now != content)
                 rescans ~= Rescan(i, bytes, now);
             break;
@@ -907,7 +1181,14 @@ private string checkOnDisk(const StoredEntry[] reads, const size_t[] part, Resol
     // A lookup refused, as planning would refuse it (BGF3).
     foreach (ref f; tree.faults)
         return "a lookup is refused: " ~ f.path ~ (f.target.length ? " -> " ~ f.target : "") ~ " (" ~ f.reason ~ ")";
-    return null;
+    // A link the plan did not cross then is one a plan made now would record,
+    // though what it leads to is the same: planned afresh.
+    foreach (ref l; tree.reads.entries)
+        if (l.kind == ReadKind.link && !reads.canFind!(e => e.kind == ReadKind.link && e.path == l.path
+                && e.names == l.names))
+            return why.length ? why : l.path ~ " is a link the plan did not cross";
+    refused = false;
+    return why;
 }
 
 /**
@@ -925,7 +1206,8 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
     immutable(ubyte)[] readsSource = null,
     scope immutable(ubyte)[] delegate() @safe partsSource = null,
     scope bool delegate(const ref PlanParts parts, const ref ReadEntry e, const(char)[] content,
-        out ubyte[32] digest) @safe leavesPlan = null) @safe
+        out ubyte[32] digest) @safe leavesPlan = null,
+    scope immutable(ubyte)[] delegate() @safe requestsSource = null) @safe
 {
     import sparkles.base.hash.blake3 : blake3;
 
@@ -1002,6 +1284,9 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
         else
             onDisk ~= i;
     }
+    // How each entry holds: those checked above by what they are.
+    auto states = new HeldBy[s.reads.length];
+    states[] = HeldBy.identity;
     enum perThread = 256;
     const want = onDisk.length / perThread;
     const threads = want < 1 ? 1 : want > 8 ? 8 : want;
@@ -1009,14 +1294,18 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
     foreach (ref t; trees)
         t = treeOver(s.roots);
     auto whys = new string[threads];
+    auto refused = new bool[threads];
     auto rehashed = new size_t[threads];
     auto rescans = new Rescan[][threads];
     (() @trusted {
         static Thread worker(const StoredEntry[] reads, const size_t[] part, ResolveTree tree, bool clocked,
-            ulong clockDevice, long madeAtNs, string* why, size_t* rehashed, Rescan[]* rescans)
+            ulong clockDevice, long madeAtNs, string* why, size_t* rehashed, Rescan[]* rescans, HeldBy[] states,
+            bool* refused)
         {
+            *refused = true; // until it ends
             return new Thread({
-                *why = checkOnDisk(reads, part, tree, clocked, clockDevice, madeAtNs, *rehashed, *rescans);
+                *why = checkOnDisk(reads, part, tree, clocked, clockDevice, madeAtNs, *rehashed, *rescans, states,
+                    *refused);
             });
         }
         // In order of their paths, a share of neighbours each, so a thread
@@ -1040,29 +1329,101 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
             if (threads == 1)
             {
                 whys[t] = checkOnDisk(s.reads, parts[t], trees[t], s.clocked, s.clockDevice, s.madeAtNs,
-                    rehashed[t], rescans[t]);
+                    rehashed[t], rescans[t], states, refused[t]);
                 continue;
             }
             try
                 running ~= worker(s.reads, parts[t], trees[t], s.clocked, s.clockDevice, s.madeAtNs, &whys[t],
-                    &rehashed[t], &rescans[t]).start();
+                    &rehashed[t], &rescans[t], states, &refused[t]).start();
             catch (Exception)
                 whys[t] = checkOnDisk(s.reads, parts[t], trees[t], s.clocked, s.clockDevice, s.madeAtNs,
-                    rehashed[t], rescans[t]);
+                    rehashed[t], rescans[t], states, refused[t]);
         }
         foreach (k, th; running)
         {
             if (joinQuietly(th) !is null)
+            {
                 whys[0] = whys[0].length ? whys[0] : "a thread checking the plan's reads failed";
+                refused[0] = true;
+            }
         }
         running = null;
     })();
     lap(text("entries (", threads, " threads)"));
     foreach (n; rehashed)
         c.rehashed += n;
+    // BGP6: what of the plan holds though some does not, each read known to
+    // hold or not; null when that is not known, or is not kept.
+    PartialPlan partial(string why, scope const(Rescan)[] changed)
+    {
+        foreach (r; refused)
+            if (r)
+                return null;
+        if (requestsSource is null || partsSource is null || !s.nonce.length)
+            return null;
+        StoredRequests kept;
+        StoredParts ps;
+        if (!unframed(requestsSource(), kept) || kept.format != planCacheFormat || kept.nonce != s.nonce)
+            return null;
+        if (!unframed(partsSource(), ps) || ps.format != planCacheFormat || ps.nonce != s.nonce)
+            return null;
+        auto p = new PartialPlan;
+        p.why = why;
+        p.parts = ps.parts;
+        p.entries = s.reads;
+        p.states = states;
+        p.clockDevice = s.clockDevice;
+        if (!s.clocked)
+            foreach (ref st; p.states)
+                st = st == HeldBy.identity ? HeldBy.reading : st;
+        foreach (ref q; kept.requests)
+            p.requests[q.key] = q;
+        p.reads.reserve(s.reads.length);
+        foreach (i, ref e; s.reads)
+        {
+            ReadEntry r = ReadEntry(e.path, e.found);
+            ubyte[32] d;
+            if (!unhex(e.digest, d) || e.kind == ReadKind.summary && !unhex(e.content, r.content))
+                return null;
+            r.digest = d;
+            r.kind = e.kind;
+            r.names = e.names;
+            p.reads ~= r;
+        }
+        // A file whose bytes changed holds on those of now while what planning
+        // takes from it is what it took.
+        foreach (ref x; changed)
+        {
+            if (summaryHolds !is null && summaryHolds(p.reads[x.index], x.bytes))
+                p.reads[x.index].content = x.digest;
+            else
+                p.states[x.index] = HeldBy.nothing;
+        }
+        // One that left the plan as it was is not what the parts were made
+        // from: what it mentions now was let pass only while nothing passes it.
+        foreach (i, ref e; s.reads)
+            if (e.cutOff)
+                p.states[i] = HeldBy.nothing;
+        foreach (i, ref r; p.reads)
+        {
+            p.failed += p.states[i] == HeldBy.nothing;
+            p.indexOf[readHash(r)] = i;
+        }
+        // Two reads of one name: which is whose is not known.
+        return p.indexOf.length == p.reads.length ? p : null;
+    }
+    Rescan[] changed;
+    foreach (ref part; rescans)
+        changed ~= part;
     foreach (w; whys)
         if (w.length)
-            return Checked(why: w);
+        {
+            Checked no = Checked(why: w);
+            no.partial = partial(w, changed);
+            lap("what holds");
+            no.detail = spent;
+            return no;
+        }
     // BGP5: a file whose bytes changed holds while what planning took from
     // it is what it took before, summarized here, on one thread.
     ubyte[32][size_t] contentNow;
@@ -1097,8 +1458,14 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
             entry.names = e.names;
             cast(void) unhex(e.content, entry.content);
             if (summaryHolds is null || !summaryHolds(entry, r.bytes) && !cutOff(entry, r.bytes, r.index))
-                return Checked(why: text("what planning takes from ", e.path, " changed (", e.names.length > 6
+            {
+                Checked no = Checked(why: text("what planning takes from ", e.path, " changed (", e.names.length > 6
                     ? e.names[0 .. 6] ~ "…" : e.names, ")"));
+                no.partial = partial(no.why, changed);
+                lap("what holds");
+                no.detail = spent;
+                return no;
+            }
             contentNow[r.index] = r.digest;
             ++c.resummarized;
         }
@@ -1113,7 +1480,10 @@ Checked reusePlan(immutable(ubyte)[] source, string request,
             s.reads[i].identified = false;
         }
         foreach (i, d; digestNow)
+        {
             s.reads[i].digest = hex(d);
+            s.reads[i].cutOff = true;
+        }
         c.rekept = framed(readsPart(s));
     }
     // Every entry held: the plan.
@@ -1602,4 +1972,122 @@ private string fieldsText(T)(const ref T value) @safe
     assert(asked == "--libs zlib");
     assert(reusePlan(kept, "req", (const(string)[]) => memoryTree(null), &env, &other).why
         == "a pkg-config query answers otherwise: --libs zlib");
+}
+
+/// BGP6: a plan some of whose reads do not hold gives back each request all of
+/// whose reads do, and no other; nothing when a variable changed, when its parts
+/// are another plan's, or when a lookup is refused. A plan taken in part is kept
+/// with what it took.
+@("plan_reuse.partial")
+@safe unittest
+{
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_primitives.resolve.configure : ResolvedTarget;
+    import sparkles.build_primitives.resolve.tree : memoryTree;
+
+    enum files = ["/r/a/dub.sdl": "a", "/r/b/dub.sdl": "b", "/r/b/x.d": "x", "/r/s.d": "module s;"];
+    auto tree = memoryTree(files);
+    KeptRequest request(string key, string dir)
+    {
+        KeptRequest k;
+        k.key = key;
+        k.resolution.rootPackage = key;
+        k.resolution.configurations = ["r:" ~ key: "library"];
+        k.resolution.targets = [ResolvedTarget("r:" ~ key, "library", "/r/" ~ dir)];
+        k.resolution.targets[0].settings.sourceFiles = ["/r/" ~ dir ~ "/x.d"];
+        k.resolution.targets[0].settings.environments = ["E": "1"];
+        string text_;
+        k.reads = tree.recorded(() {
+            cast(void) tree.readText("/r/" ~ dir ~ "/dub.sdl", text_);
+            cast(void) tree.files("/r/" ~ dir, ["*.d"]);
+        }).entries;
+        return k;
+    }
+    ReusablePlan p;
+    p.resolved = [request("a", "a"), request("b", "b")];
+    tree.noteSummary("/r/s.d", "scan", blake3("s1"), blake3(cast(const(ubyte)[]) "module s;"));
+    tree.noteEnvironment("V", "1", true);
+    p.reads = tree.reads;
+    p.roots = ["/r"];
+    p.parts.usable = true;
+    immutable(ubyte)[] reads, parts, requests;
+    const kept = planBytes(p, "req", PlanClock.init, null, null, null, &reads, &parts, &requests);
+
+    bool env(string, out string v)
+    {
+        v = "1";
+        return true;
+    }
+    bool otherEnv(string, out string v)
+    {
+        v = "2";
+        return true;
+    }
+    bool holds(string, bool, const ubyte[32]) => true;
+    bool summaryHolds(const ref ReadEntry, const(char)[] content) => content == "module s; // more";
+    Checked checked(string[string] now, immutable(ubyte)[] itsParts, bool sameEnv = true)
+    {
+        auto t = memoryTree(now);
+        return reusePlan(kept, "req", (const(string)[]) => t, sameEnv ? &env : &otherEnv, &holds, &summaryHolds, reads,
+            () => itsParts, null, () => requests);
+    }
+    string[string] with_(string path, string text_)
+    {
+        auto f = files;
+        f[path] = text_;
+        return f;
+    }
+    assert(checked(files, parts).reused);
+    KeptRequest k;
+    ReadEntry[] first;
+
+    // `a`'s recipe changed: `b` as it was, each of its reads once.
+    auto c = checked(with_("/r/a/dub.sdl", "a2"), parts);
+    assert(!c.reused && c.partial !is null && c.partial.failed == 1 && c.partial.parts.usable);
+    assert(!c.partial.take("a", k, first) && !c.partial.take("none", k, first));
+    assert(c.partial.take("b", k, first) && first.length == 2);
+    assert(k.resolution.targets == p.resolved[1].resolution.targets
+        && k.resolution.configurations == p.resolved[1].resolution.configurations);
+    assert(c.partial.take("b", k, first) && !first.length);
+
+    // A file of `b`'s appeared, and one scanned was edited and holds.
+    auto f = with_("/r/b/y.d", "y");
+    f["/r/s.d"] = "module s; // more";
+    c = checked(f, parts);
+    assert(c.partial !is null && c.partial.failed == 1);
+    assert(c.partial.take("a", k, first) && !c.partial.take("b", k, first));
+    bool scanned;
+    foreach (ref e; c.partial.held)
+        if (e.path == "/r/s.d")
+            scanned = e.content == blake3(cast(const(ubyte)[]) "module s; // more");
+    assert(scanned, "held on the bytes of now");
+    // One whose extract changed does not hold.
+    c = checked(with_("/r/s.d", "module t;"), parts);
+    assert(c.partial !is null && c.partial.failed == 1 && c.partial.take("a", k, first) && c.partial.take("b", k, first));
+
+    // What it took is kept with the plan made, and taken again.
+    auto now = memoryTree(with_("/r/a/dub.sdl", "a2"));
+    c = checked(with_("/r/a/dub.sdl", "a2"), parts);
+    assert(c.partial.take("b", k, first));
+    now.replay(first);
+    ReusablePlan q;
+    q.reads = now.reads;
+    q.roots = ["/r"];
+    q.resolved = [k];
+    immutable(ubyte)[] reads2, parts2, requests2;
+    const kept2 = planBytes(q, "req", PlanClock.init, null, null, null, &reads2, &parts2, &requests2, c.partial);
+    auto t2 = memoryTree(with_("/r/b/y.d", "y"));
+    const again = reusePlan(kept2, "req", (const(string)[]) => t2, &env, &holds, &summaryHolds, reads2, () => parts2,
+        null, () => requests2);
+    assert(again.why == "the listing of /r/b/ (*.d) changed");
+    auto t3 = memoryTree(["/r/b/dub.sdl": "b", "/r/b/x.d": "x"]);
+    q.reads.entries ~= ReadEntry("/r/z", true);
+    const kept3 = planBytes(q, "req", PlanClock.init, null, null, null, &reads2, &parts2, &requests2, c.partial);
+    auto third = reusePlan(kept3, "req", (const(string)[]) => t3, &env, &holds, &summaryHolds, reads2, () => parts2,
+        null, () => requests2);
+    assert(third.why == "/r/z changed" && third.partial !is null && third.partial.take("b", k, first));
+
+    // Nothing is taken: another variable, another plan's parts.
+    assert(checked(with_("/r/a/dub.sdl", "a2"), parts, false).partial is null);
+    assert(checked(with_("/r/a/dub.sdl", "a2"), parts2).partial is null);
 }

@@ -58,10 +58,11 @@ permissions:
 # A runner is disposable and runs nothing else: `ci` takes no systemd scope of
 # its own here (CIC22), so a job keeps the memory it had before containment.
 #
-# A kept plan a job takes is checked against one made afresh (build-graph BGP6).
+# A kept plan a job takes is checked against one made afresh, without the store's
+# summaries and answers, so a bad one fools neither (build-graph BGP6).
 env:
   SPARKLES_CI_MEMORY_MAX: none
-  SPARKLES_CI_PLAN_SHADOW: 1
+  SPARKLES_CI_PLAN_SHADOW: independent
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}

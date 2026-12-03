@@ -39,7 +39,7 @@ module graph_oracles;
 
 import core.time : msecs, seconds;
 import std.algorithm : all, any, canFind, count, filter, map, sort, startsWith;
-import std.array : array, join, replace, split;
+import std.array : appender, array, join, replace, split;
 import std.conv : octal, text, to;
 import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir, write;
 import std.path : absolutePath, buildNormalizedPath, buildPath, dirName;
@@ -2358,6 +2358,15 @@ Verdict[] oracleBgp6()
             a.put(lib, libText);
             b.put(user, userText);
         }),
+        Edit("a new string import", false, () { a.put("views/new.txt", "new\n"); },
+            () { remove(buildPath(a.dir, "views/new.txt")); }),
+        Edit("a new directory of files", false, () {
+            a.put("src/sparkles/zz_op6a/sub/p.d", "module sparkles.zz_op6a.sub.p;\nimport sparkles.zz_op6a.n;\n");
+            a.put(lib, libText.replace("int f", "import sparkles.zz_op6a.sub.p;\nint f"));
+        }, () {
+            remove(buildPath(a.dir, "src/sparkles/zz_op6a/sub/p.d"));
+            a.put(lib, libText);
+        }),
         file("a recipe's version", false, a, "dub.sdl", libRecipe, libRecipe(["ZzFlag"])),
         file("a recipe's dependency", false, a, "dub.sdl", libRecipe, libRecipe(null, ["versions"])),
     ];
@@ -2423,7 +2432,7 @@ Verdict[] oracleBgp6()
         cast(void) planned("the first plan");
         if (!planned("the second").planReused && !why.length)
             why = "the second request planned again";
-        size_t kept, total;
+        size_t kept, total, taken_;
         foreach (ref e; edits)
         {
             if (why.length)
@@ -2432,7 +2441,13 @@ Verdict[] oracleBgp6()
             {
                 const what = e.name ~ (step.length ? ", " ~ step : "");
                 step.length ? e.revert() : e.apply();
-                const taken = planned(what).planReused;
+                const g = planned(what);
+                const taken = g.planReused;
+                taken_ += g.planTaken;
+                // What the edit does not reach is taken from the kept plan:
+                // `release` and its kind, under every request.
+                if (!why.length && !e.keeps && !g.planTaken)
+                    why = what ~ " took nothing of the kept plan";
                 // The run after keeps to what this one left.
                 const again = planned(what ~ ", again").planReused;
                 ++total;
@@ -2451,8 +2466,32 @@ Verdict[] oracleBgp6()
                 if (!planned(e.name ~ ", upon the others").planReused && !why.length)
                     why = e.name ~ ", upon the others, planned again";
             }
+        // A mention that nothing passes keeps the plan; a recipe that passes
+        // it then makes the facts it was let past by anew.
+        {
+            const bRecipe = recipeOf("op6b", [a.name], null, ["ZzPassed", "ZzMentioned"]);
+            a.put(lib, libText ~ "version (ZzNobody) {}\n");
+            cast(void) planned("a version no package sets, first");
+            b.put("dub.sdl", recipeOf("op6b", [a.name], null, ["ZzPassed", "ZzMentioned", "ZzNobody"]));
+            cast(void) planned("the version a file came to mention, now passed to it");
+            a.put(lib, libText);
+            cast(void) planned("that mention gone");
+            b.put("dub.sdl", bRecipe);
+            cast(void) planned("that version passed no more");
+        }
+        // And edits that remake some of the plan, one upon another: each from
+        // a plan itself made in part.
+        foreach (upTo; [true, false])
+            foreach (name; ["a new file", "a recipe's version", "a new string import"])
+                foreach (ref e; edits)
+                    if (e.name == name)
+                    {
+                        upTo ? e.apply() : e.revert();
+                        if (!planned(name ~ ", upon the others").planTaken && !why.length)
+                            why = name ~ ", upon the others, took nothing of the kept plan";
+                    }
         vs ~= Verdict(r.name, why, text(total, " edits and reverts: ", kept, " took the kept plan, each the fresh one, and ",
-            total - kept, " planned again"));
+            total - kept, " planned again, taking ", taken_, " requests as they were"));
         if (why.length)
             foreach (ref e; edits)
                 try
@@ -5337,7 +5376,91 @@ Verdict[] oracle25()
     expect("a body the test never read, in a module it also reads as a string", (ref p) {}, true,
         { t.put("views/v.d", "module v;\n\nint fromV()\n{\n    return 2;\n}\n"); },
         { t.put("views/v.d", "module v;\n\nint fromV()\n{\n    return 1;\n}\n"); });
+    vs ~= cutoffAndRecords(lib, t);
     vs ~= randomEdits();
+    return vs;
+}
+
+/*
+BGK10 with BGP5 and BGP7: the same test on kept plans and whole-run records.
+After each edit the run must agree with a cold one; a masked edit reuses the
+test's compile, and the record then serves it; an edit the compile reads runs
+it, whatever the record held; and a result that was removed is made again, not
+served from the record.
+*/
+Verdict[] cutoffAndRecords(ref Fixture lib, ref Fixture t)
+{
+    import core.thread : Thread;
+    import sparkles.build_graph.execute : storeOperation;
+
+    enum libModule = "src/sparkles/zz_o25l/l.d";
+    Verdict[] vs;
+    const cache = freshCache("o25r");
+    const compile = t.task("compile");
+    // As `ci test --build-only` runs: no test runs, so the record serves all.
+    RunOptions o;
+    o.reusePlan = true;
+    o.buildOnly = true;
+    GraphRun again()
+    {
+        // BGK5: a file is vouched for by its times two seconds after its edit.
+        Thread.sleep(2100.msecs);
+        return run(t.name, cache, o);
+    }
+    void step(string scenario, string source, bool reruns, bool cut)
+    {
+        lib.put(libModule, source);
+        auto warm = again();
+        const coldCache = freshCache("o25r");
+        scope (exit)
+            rmdirRecurse(coldCache);
+        auto cold = run(t.name, coldCache, o);
+        const task = taskOf(cold, compile);
+        string why = warm.error.length ? warm.error : cold.error.length ? cold.error : null;
+        if (!why.length && !task.length)
+            why = "the test has no one compile";
+        if (!why.length && executed(warm, task) != reruns)
+            why = reruns ? "the test's compile was reused" : "the test's compile ran again";
+        if (!why.length && warm.stats.cutOff.canFind(task) != cut)
+            why = cut ? "it was not reused through unread bodies" : "it was reused through unread bodies";
+        foreach (id, key; cold.stats.resultKeys)
+            if (!why.length && warm.stats.resultKeys.get(id, null) != key)
+                why = text(id, " has the key ", warm.stats.resultKeys.get(id, "none"), ", a cold run ", key);
+        // Nothing changed since: the record serves every action, the cut one too.
+        auto after = again();
+        auto third = again();
+        if (!why.length && (after.stats.executedTasks.length || third.stats.fastPath != "served"))
+            why = text("an unchanged run executed ", after.stats.executedTasks, "; the one after: ", third.stats.fastPath);
+        foreach (id, key; cold.stats.resultKeys)
+            if (!why.length && third.stats.resultKeys.get(id, null) != key)
+                why = text("the record serves ", id, " as ", third.stats.resultKeys.get(id, "none"), ", a cold run ", key);
+        vs ~= Verdict("kept plan and record: " ~ scenario, why, text("agrees with a cold build, the record then serves it; ",
+            warm.planReused ? "plan kept" : "planned", "; ", warm.stats.fastPath));
+    }
+
+    O25Parts parts;
+    step("the first run", parts.source, true, false);
+    // The first run is cold, so nothing there is masked; from here on the
+    // library's own compile runs, and the test's is decided by the edit.
+    parts.plain = "    return x + 41;";
+    step("a body the test never read", parts.source, false, true);
+    parts.ctfe = "    return x * 4;";
+    step("a body the test evaluates", parts.source, true, false);
+    parts.ctfe = O25Parts.init.ctfe;
+    // Its manifest names the file as it now is: there is no mask to check.
+    step("that edit undone, the masked one kept", parts.source, false, false);
+    step("the first text again", O25Parts.init.source, false, true);
+    // A removed result is no longer the record's to serve.
+    {
+        auto before = again();
+        const task = taskOf(before, compile), key = before.stats.resultKeys.get(task, null);
+        auto said = appender!string;
+        const status = storeOperation(cache, "forget-key=" ~ key, said);
+        auto after = again();
+        vs ~= Verdict("kept plan and record: a removed result", !key.length ? "the compile has no result key"
+            : status != 0 ? said[] : !executed(after, task) ? "it was served from the record: " ~ after.stats.fastPath : null,
+            "the compile ran again");
+    }
     return vs;
 }
 

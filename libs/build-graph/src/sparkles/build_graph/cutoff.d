@@ -31,6 +31,27 @@ struct PlanClosure
     /// Whether it holds every D file beneath its roots, as one of its files
     /// may import any by a `mixin`: no import adds one, then.
     bool everything;
+    string key;           /// what names it among a plan's: its source files' and roots' digest
+    uint[] texts;         /// the files beneath its string import roots, as indices into `PlanParts.files`
+    string[] stringRoots; /// those roots
+    uint[] linted;        /// the positions in `files` of those that may use `isVersion`
+}
+
+/// Which identifiers a closure mentions, and whether none may be pruned.
+struct PlanFacts
+{
+    string key;       /// its closure's, after `g` when a generator fills a root, else after `-`
+    uint[] versions;  /// as indices into `PlanParts.mentions`
+    uint[] debugVersions; /// ditto
+    string keepAll;   /// why nothing may be pruned, or null
+}
+
+/// The files beneath a root that planning listed.
+struct PlanListing
+{
+    string root;     ///
+    string patterns; /// the name patterns listed by, one space between
+    uint[] files;    /// as indices into `PlanParts.files`
 }
 
 /// The modules beneath an import root, as planning listed it.
@@ -52,6 +73,9 @@ struct PlanParts
     string[] files;         /// every closure's files
     PlanClosure[] closures; ///
     PlanRoot[] roots;       /// every import root listed
+    PlanListing[] listings; /// and every listing made
+    PlanFacts[] facts;      /// of each closure
+    string[] mentions;      /// the identifiers `facts` name
 }
 
 /// Whether the file at `path`, summarized as `before` when `parts` was made,
