@@ -90,6 +90,10 @@ struct ResolveRequest
     makes. Resolution reads no other environment.
     */
     string[string] environment;
+    /// Whether to leave out the hidden edges (BGR8), which finding reads every
+    /// recipe the worktree declares: a planner, which builds nothing from
+    /// them, asks for none.
+    bool withoutHiddenEdges;
 }
 
 /// The process's environment variables, for `ResolveRequest.environment`.
@@ -288,6 +292,10 @@ private struct LoadedRequest
 }
 
 private Memo!LoadedRequest loadedLast; // of `hiddenMemoTree`
+
+/// What names `request` among all others: every field of it.
+string requestKey(ref const ResolveRequest request) @safe
+    => loadKey(request) ~ "buildType\0" ~ request.buildType;
 
 // Every field of `request` but its build type.
 private string loadKey(ref const ResolveRequest request) @safe
@@ -496,6 +504,8 @@ private Resolution resolveOrThrow(ref const ResolveRequest request, ResolveTree 
 
     planSpanEnd(spanBt);
     auto spanHe = PlanSpan("r.hiddenEdges");
+    if (request.withoutHiddenEdges)
+        return resolution;
     if (!loaded.hiddenRead)
     {
         const reads = tree.recorded(() { loaded.hidden = hiddenEdgesOf(*loaded, registry, tree); });

@@ -189,8 +189,17 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
     private Mount*[] mounts; // each malloc'd, released by the destructor
     private bool ambient;
     private ReadSet reads_;
-    private ReadSet* recording;
+    // What is being recorded, and the memos' reads replayed into it whole.
+    private static struct Recording
+    {
+        ReadSet reads;
+        size_t[const(ReadEntry)*] replayed; // each slice's length, by its start
+    }
+
+    private Recording* recording;
+    private size_t[const(ReadEntry)*] replayed; // ditto, into the tree's own
     private string[][string] listed; // by root and names: each listing made once
+    private ReadEntry[][string] listedLinks; // the links each crossed
     private bool[string] rootFound;  // by the same key: whether the root was a directory
     private size_t listingsMade_;
     private TreeFault[] faults_;
@@ -464,7 +473,7 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
             return false;
         bool from(D)(ref D d)
         {
-            auto file = d.openFile!(OpenMode.read)(name);
+            auto file = d.openFile!(OpenMode.regularRead)(name);
             if (file.hasError)
                 return false;
             auto before = file.value.stat(identityMask);
@@ -512,11 +521,21 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
             key ~= " " ~ name;
         if (auto cached = key in listed)
         {
+            // The links its making crossed, noted again.
+            if (auto links = key in listedLinks)
+                foreach (l; *links)
+                    note(l);
             noteListing(base, names, *cached, rootFound[key]);
             return (*cached).dup;
         }
         bool found;
-        auto made = list(root, names, found);
+        string[] made;
+        auto reads = recorded(() { made = list(root, names, found); });
+        // `recorded` holds them apart from any recording around it.
+        replay(reads.entries);
+        foreach (ref e; reads.entries)
+            if (e.kind == ReadKind.link)
+                listedLinks[key] ~= e;
         listed[key] = made;
         rootFound[key] = found;
         ++listingsMade_;
@@ -529,19 +548,40 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
 
     ReadSet recorded(scope void delegate() @safe work) @safe
     {
-        auto into = new ReadSet;
+        auto into = new Recording;
         auto outer = recording;
         recording = into;
         scope (exit)
             recording = outer;
         work();
-        return *into;
+        return into.reads;
     }
 
     void replay(scope const(ReadEntry)[] entries) @safe
     {
-        foreach (e; entries)
-            note(e);
+        if (!entries.length)
+            return;
+        // A memo's reads, noted whole once, are noted: planning replays a
+        // package's for each request that reaches it, thousands of entries.
+        // The slice is the memo's, which nothing changes, and is held here.
+        enum size_t few = 8;
+        bool once(ref size_t[const(ReadEntry)*] done) @trusted
+        {
+            if (entries.length < few)
+                return false;
+            const at = cast(const(ReadEntry)*) entries.ptr;
+            if (auto n = at in done)
+                if (*n >= entries.length)
+                    return true;
+            done[at] = entries.length;
+            return false;
+        }
+        if (!once(replayed))
+            foreach (e; entries)
+                reads_.put(e);
+        if (recording !is null && !once(recording.replayed))
+            foreach (e; entries)
+                recording.reads.put(e);
     }
 
     size_t listingsMade() @safe => listingsMade_;
@@ -551,7 +591,7 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
     {
         reads_.put(e);
         if (recording !is null)
-            recording.put(e);
+            recording.reads.put(e);
     }
 
     // Records a listing of `base` by `names`: its members' digest, or that
@@ -977,7 +1017,7 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
 
     private static bool readIn(D)(ref D dir, scope const(char)[] name, out const(ubyte)[] bytes) @safe
     {
-        auto file = dir.openFile!(OpenMode.read)(name);
+        auto file = dir.openFile!(OpenMode.regularRead)(name);
         return !file.hasError && readAllOf(file.value, bytes);
     }
 
@@ -1659,4 +1699,31 @@ unittest
     assert(stats[3].kind == EntryKind.symlink, "a link at the end is its own entry");
     tree.identifyDirectories(paths, stats, found);
     assert(found == [true, false, true, false, false, false, false], found.text);
+}
+
+/// A pipe that took a source file's place after it was looked up is refused,
+/// not waited on: nobody may ever write to it.
+version (Posix)
+@("build_primitives.resolve.tree.pipeInPlace")
+@system
+unittest
+{
+    import core.sys.posix.sys.stat : mkfifo;
+    import std.conv : octal, text;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import std.string : toStringz;
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.event_horizon.sys : BlockingVfs;
+
+    const top = buildPath(tempDir, text("tree-pipe-", thisProcessID));
+    scope (exit)
+        rmdirRecurse(top);
+    mkdirRecurse(top);
+    assert(mkfifo(buildPath(top, "a.d").toStringz, octal!600) == 0);
+    auto root = openRoot!(Rights.readOnly)(new BlockingVfs, top, ambientAuthority());
+    assert(!root.hasError);
+    const(ubyte)[] bytes;
+    assert(!VfsTree!BlockingVfs.readIn(root.value, "a.d", bytes));
 }

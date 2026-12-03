@@ -26,6 +26,7 @@ import sparkles.build_primitives.resolve.paths : isAbsolutePath, joinedPath, nor
 import sparkles.build_primitives.dub_manifest : DubManifest, DubSubPackage, DubToolchainRequirements,
     parseDubRecipeText;
 import sparkles.build_primitives.resolve.tree : ResolveTree;
+import sparkles.build_primitives.workspace.discovery : ReadEntry;
 import sparkles.build_primitives.resolve.platform : BuildPlatform;
 import sparkles.build_primitives.resolve.recipe : ConfigurationTemplate, DependencySpec,
     SettingsTemplate, expandPackageName, fillWithDefaults, packageSettings, toTemplate;
@@ -379,6 +380,113 @@ private const(RecipeRead) recipeIn(Project project, string directory) @safe
     return none.read;
 }
 
+/// The digest of what finding a subpackage takes from a recipe that is not
+/// its own (`recipe-name`, build-graph SPEC BGP5): its package's name.
+ubyte[32] recipeNameDigest(scope const(char)[] name) @safe
+{
+    import sparkles.base.hash.blake3 : blake3;
+
+    return blake3(cast(const(ubyte)[]) ("recipe-name 1\n" ~ name));
+}
+
+// The names of the subpackages `base` lists, in its order, and what finding
+// each noted: `entries[0 .. upTo[i]]` is what finding the first `i` did.
+private final class SubPackageNames
+{
+    string[] names; // null for one inline, or whose name is not known: `recipeIn` says
+    const(ReadEntry)[] entries;
+    size_t[] upTo;
+}
+
+// `base`'s, found once per tree: every request looks for its packages there.
+private SubPackageNames namesBelow(Project project, Package base) @safe
+{
+    static SubPackageNames[string] known;
+    static ResolveTree knownTree;
+
+    if (knownTree !is project.tree)
+    {
+        known = null;
+        knownTree = project.tree;
+    }
+    string key = base.recipe;
+    foreach (ref s; base.subPackages)
+        key ~= "\0" ~ (s.isInline ? "" : s.path);
+    if (auto found = key in known)
+        return *found;
+    auto made = new SubPackageNames;
+    made.upTo = [0];
+    made.entries.reserve(2 * base.subPackages.length);
+    return known[key] = made;
+}
+
+// The name at `i` of `names`, `base`'s, found in order and no further than is
+// asked: a plan rests on no recipe past those its requests looked at.
+private string nameAt(Project project, Package base, SubPackageNames names, size_t i) @safe
+{
+    while (names.names.length <= i)
+    {
+        auto s = &base.subPackages[names.names.length];
+        string name;
+        if (!s.isInline)
+        {
+            const directory = normalizedPath(base.directory, s.path);
+            bool named;
+            const reads = project.tree.recorded(() { named = recipeName(project, directory, name); });
+            if (named)
+                names.entries ~= reads.entries;
+            else
+                name = null;
+        }
+        names.names ~= name;
+        names.upTo ~= names.entries.length;
+    }
+    return names.names[i];
+}
+
+// The name of the package whose recipe is in `directory`, noting no more of the
+// recipe than that (BGP5); false when there is none, it does not parse, or
+// it is read through a link: `recipeIn` then says.
+private bool recipeName(Project project, string directory, out string name) @safe
+{
+    static struct Named
+    {
+        bool parses;
+        string name;
+        ubyte[32] digest; // `recipeNameDigest` of it
+    }
+
+    static Named[string] namedOnce; // by path and bytes
+    foreach (file; ["dub.sdl", "dub.json", "package.json"])
+    {
+        const path = directory.joinedPath(file);
+        string source;
+        ubyte[32] digest;
+        bool direct;
+        if (!project.tree.readSource(path, source, digest, direct))
+            continue;
+        if (!direct)
+            return false;
+        const key = path ~ "\0" ~ (() @trusted => cast(string) digest[].idup)();
+        auto known = key in namedOnce;
+        if (known is null)
+        {
+            auto parsed = parseDubRecipeText(source, path);
+            if (namedOnce.length >= 4096)
+                namedOnce = null;
+            namedOnce[key] = parsed.hasError ? Named.init
+                : Named(true, parsed.value.name, recipeNameDigest(parsed.value.name));
+            known = key in namedOnce;
+        }
+        if (!known.parses)
+            return false;
+        project.tree.noteSummary(path, "recipe-name", known.digest, digest);
+        name = known.name;
+        return true;
+    }
+    return false;
+}
+
 // Reads the root recipe in `directory`, once per directory.
 private Package loadRecipe(Project project, string directory, string expectedName) @safe
 {
@@ -451,9 +559,16 @@ private Package resolveSubPackage(Project project, Package base, string sub) @sa
     const fullName = base.name ~ ":" ~ sub;
     if (auto loaded = fullName in project.subPackages)
         return *loaded;
-    foreach (ref s; base.subPackages)
+    auto below = namesBelow(project, base);
+    // Each up to the one found, whose recipe is then read whole: what finding
+    // them notes in the tree is this request's too.
+    size_t passed;
+    scope (success)
+        project.tree.replay(below.entries[0 .. below.upTo[below.names.length > passed ? passed + 1 : below.names.length]]);
+    foreach (i, ref s; base.subPackages)
     {
         Package p;
+        passed = i;
         if (s.isInline)
         {
             if (s.name != sub)
@@ -463,6 +578,10 @@ private Package resolveSubPackage(Project project, Package base, string sub) @sa
         else
         {
             const directory = normalizedPath(base.directory, s.path);
+            // Another package's recipe is read for its name alone.
+            const named = nameAt(project, base, below, i); // those before it too
+            if (named !is null && named != sub)
+                continue;
             const read = recipeIn(project, directory);
             const recipe = read.path;
             if (recipe is null)
@@ -495,10 +614,15 @@ private void collectDependencies(Project project, Package p) @safe
     DependencySpec[] specsOf(string name)
     {
         DependencySpec[] specs;
-        foreach (ref c; [p.settings] ~ configurationSettings(p))
+        void of(const ref SettingsTemplate c)
+        {
             if (auto s = name in c.dependencies)
                 if (!s.optional || optionalSelected(project, p, name))
                     specs ~= *s;
+        }
+        of(p.settings);
+        foreach (ref c; p.configurations)
+            of(c.settings);
         return specs;
     }
     // The path dependencies its top level states first, each loaded before
