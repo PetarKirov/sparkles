@@ -20,7 +20,7 @@ dependency "sparkles:ui-app" path="../.."
 // Named so its configuration can be selected: dub ignores a `subConfiguration`
 // for a package that is not a direct dependency.
 dependency "sparkles:ui" path="../.."
-dependency "sparkles:metadata" path="../.."
+dependency "sparkles:reflection" path="../.."
 dependency "sparkles:wired" path="../.."
 // The document viewer (`TDV`): files programs ask to open become panes.
 dependency "sparkles:doc-view" path="../.."
