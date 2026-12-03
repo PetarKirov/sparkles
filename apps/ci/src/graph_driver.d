@@ -35,10 +35,13 @@ import sparkles.base.expected : Expected;
 import sparkles.build_graph.summaries : PlanMemo;
 import sparkles.build_graph.cutoff : PlanParts;
 import sparkles.build_graph.variants : holdsSummary = summaryHolds, summaryLeavesPlan;
-import sparkles.build_graph.variants : LayoutCheck, PlanError, PlanOptions, RequestProfile, Role, ToolchainIdentity,
+import sparkles.build_graph.variants : HeldScans, LayoutCheck, PlanError, PlanOptions, RequestProfile, Role, ToolchainIdentity,
     VariantPlan, planVariants;
 import sparkles.build_primitives.task.model : OutputPolicy, PlanExpected, TaskNode, planErr, planOk;
-import sparkles.build_primitives.resolve.configure : processEnvironment, Resolution, ResolveRequest, resolve;
+import core.thread : Thread;
+import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
+import sparkles.build_primitives.resolve.configure : processEnvironment, requestKey, Resolution, ResolveError,
+    ResolveRequest, resolve;
 import sparkles.build_primitives.resolve.libraries : PkgConfigDriver, RecordingPkgConfig, SystemPkgConfig;
 import sparkles.build_primitives.resolve.platform : BuildPlatform;
 import sparkles.build_primitives.resolve.registry : nixRegistrySources, readDubLocks;
@@ -50,7 +53,7 @@ import sparkles.base.vfs.handles : Dir;
 import sparkles.base.vfs.types : Rights;
 import sparkles.event_horizon.sched : Sched;
 import sparkles.event_horizon.sys : BlockingVfs;
-import plan_reuse : PlanClock, RequestArtifact;
+import plan_reuse : KeptRequest, PartialPlan, PlanClock, RequestArtifact, resolutionBlob;
 import run_report : DiskChange, Phases;
 import sparkles.build_primitives.workspace.discovery : EnvironmentSource, ReadEntry, ReadKind, ReadSet, readWorkspaceAt;
 import sparkles.build_primitives.workspace.package_graph : RecipeRole, buildPackageGraph;
@@ -95,7 +98,19 @@ BuildPlatform platformOf(string compiler) @safe
     if (auto known = compiler in memo)
         return *known;
     const dmd = compiler.baseName.startsWith("dmd");
-    const output = execute([compiler, "--version"]).output;
+    // BGP3: a store compiler's answer is its path's, and is kept.
+    const kept = () @trusted {
+        const led = inNixStore(compiler) ? realPathOf(compiler) : null;
+        return led.length && inNixStore(led) && planMemo !is null ? "compiler version " ~ compiler ~ "\0" ~ led : null;
+    }();
+    auto output = kept.length ? (() @trusted => planMemo.get(kept))() : null;
+    if (!output.length)
+    {
+        const asked = execute([compiler, "--version"]);
+        output = asked.output;
+        if (kept.length && asked.status == 0 && output.length)
+            (() @trusted { planMemo.put(kept, output); })();
+    }
     // `DMD64 D Compiler v2.112.1`; LDC: `(1.43.0)` and `based on DMD v2.113.0`.
     const frontend = output.matchFirst(regex(`v2\.(\d+)`));
     const own = dmd ? output.matchFirst(regex(`v(\d+\.\d+\.\d+)`)) : output.matchFirst(regex(`\((\d+\.\d+\.\d+)`));
@@ -332,6 +347,11 @@ struct Planned
     RequestArtifact[] artifacts;
     /// A kept plan's contents digest (`ReusablePlan.contents`); empty for a fresh plan.
     string contents;
+    /// BGP6: what each request resolved to, for the plan's parts, and the
+    /// kept plan some of it was taken from, or null.
+    KeptRequest[] resolved;
+    PartialPlan takenFrom;
+    size_t requestsTaken; /// how many of them it took from that plan
 }
 
 LayoutCheck layoutLint() @safe
@@ -552,6 +572,46 @@ Planned planRepository(string root, bool markers = false, string only = null, To
     if (unwritten.length)
         tree = tree.withFiles(unwritten);
     tree.noteEnvironment("SPARKLES_DUB_SOURCES", d.sources, true);
+    // BGP6: what of a kept plan still holds, taken once by the plan it is for.
+    auto partial = planPartial;
+    planPartial = null;
+    p.takenFrom = partial;
+    size_t requestsTaken;
+    // Each request resolved, and kept with the plan as it was resolved; one a
+    // kept plan resolved, every read of which holds, is as it was.
+    auto resolveOnce(ref ResolveRequest request) @safe
+    {
+        KeptRequest kept;
+        ReadEntry[] first;
+        request.withoutHiddenEdges = true;
+        const spanName = planSpanBegin("requests named");
+        // By its digest: a package command's holds this process's variables.
+        import sparkles.base.hash.blake3 : blake3;
+        import sparkles.build_graph.store : hexOf;
+
+        const key = hexOf(blake3(cast(const(ubyte)[]) requestKey(request))[]);
+        planSpanEnd(spanName);
+        const spanTake = planSpanBegin("requests taken");
+        const took = partial !is null && partial.take(key, kept, first);
+        planSpanEnd(spanTake);
+        if (took)
+        {
+            tree.replay(first);
+            ++requestsTaken;
+            p.resolved ~= KeptRequest(key, Resolution.init, kept.blob, null, kept.taken);
+            return planOk!ResolveError(kept.resolution);
+        }
+        auto r = timedResolve(request, tree);
+        if (r.hasValue)
+        {
+            // Stored now when what follows changes it.
+            if (coverage || request.singleFile.length)
+                p.resolved ~= KeptRequest(key, Resolution.init, resolutionBlob(r.value), r.value.reads.entries);
+            else
+                p.resolved ~= KeptRequest(key, r.value, null, r.value.reads.entries);
+        }
+        return r;
+    }
     string fault()
     {
         const fs = tree.faults;
@@ -593,7 +653,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                 configuration: testConfiguration, buildType: buildType, platform: platform, testRoot: true);
             foreach (n, s; registry.value)
                 request.registry[n] = s;
-            auto r = timedResolve(request, tree);
+            auto r = resolveOnce(request);
             if (r.hasError)
                 return Planned(fault() ? fault() : text(pkg.shortName, ": ", r.error.message));
             mine ~= rs.length;
@@ -616,7 +676,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                 configuration: testConfiguration, buildType: plain, platform: platform, testRoot: true);
             foreach (n, s; registry.value)
                 request.registry[n] = s;
-            auto r = timedResolve(request, tree);
+            auto r = resolveOnce(request);
             if (r.hasError)
                 return Planned(fault() ? fault() : text(pkg.shortName, ": ", r.error.message));
             mine ~= rs.length;
@@ -633,7 +693,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
         auto request = ResolveRequest(directory: root, subPackage: name, buildType: "debug", platform: platform);
         foreach (n, s; registry.value)
             request.registry[n] = s;
-        auto r = timedResolve(request, tree);
+        auto r = resolveOnce(request);
         if (r.hasError)
             return Planned(fault() ? fault() : text(name, ": ", r.error.message));
         rs ~= r.value;
@@ -661,7 +721,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                         request.environment[variable] = value;
             foreach (n, s; registry.value)
                 request.registry[n] = s;
-            auto r = timedResolve(request, tree);
+            auto r = resolveOnce(request);
             if (r.hasError)
                 return Planned(fault() ? fault() : text(name, " for ", config, ": ", r.error.message));
             rs ~= r.value;
@@ -681,7 +741,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
             inTree: [read.value.rootName: root]);
         foreach (n, s; registry.value)
             request.registry[n] = s;
-        auto r = timedResolve(request, tree);
+        auto r = resolveOnce(request);
         if (r.hasError)
         {
             p.singleFileErrors[file] = fault() ? fault() : r.error.message;
@@ -713,7 +773,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
         request.environment = processEnvironment();
         foreach (n, s; registry.value)
             request.registry[n] = s;
-        auto r = timedResolve(request, tree);
+        auto r = resolveOnce(request);
         const name = pr.subPackage.length ? ":" ~ pr.subPackage : pr.singleFile.length ? pr.singleFile : pr.directory;
         if (r.hasError)
             return Planned(fault() ? fault() : text(name, ": ", r.error.message));
@@ -764,7 +824,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                         testRoot: "testRoot" in entry && entry["testRoot"].type == JSONType.true_);
                     foreach (n, s; registry.value)
                         request.registry[n] = s;
-                    auto r = timedResolve(request, tree);
+                    auto r = resolveOnce(request);
                     if (r.hasError)
                         return Planned(fault() ? fault() : text(file, ": ", r.error.message));
                     // A program is built as each test that runs it is (M12): once
@@ -826,7 +886,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                     configuration: configuration, platform: platform);
                 foreach (n, s; registry.value)
                     request.registry[n] = s;
-                auto r = timedResolve(request, tree);
+                auto r = resolveOnce(request);
                 if (r.hasError)
                     return planErr!Resolution(PlanError(text(pkg.shortName, ": ", r.error.message)));
                 return planOk!PlanError(r.value);
@@ -865,6 +925,14 @@ Planned planRepository(string root, bool markers = false, string only = null, To
     }
     options.resolveTool = &resolveTool;
     options.memo = planMemo;
+    // BGP6: the scans that hold.
+    HeldScans held;
+    if (partial !is null)
+    {
+        auto spanHeld = PlanSpan("held scans");
+        held = HeldScans(partial.parts, partial.held, partial.links);
+        options.held = &held;
+    }
     options.root = root;
     auto profileOf = new RequestProfile[](rs.length);
     foreach (ri, profile; profileAt)
@@ -903,6 +971,13 @@ Planned planRepository(string root, bool markers = false, string only = null, To
     p.text = render(p.graph, root);
     }
     p.testTools = testTools;
+    p.requestsTaken = requestsTaken;
+    if (partial !is null)
+    {
+        import sparkles.base.logger : trace;
+
+        trace(i"plan: $(partial.failed) of its reads changed ($(partial.why)): $(requestsTaken) of $(p.resolved.length) requests as kept, $(held.closureOf.length) of $(held.parts.closures.length) closures hold, $(held.listingOf.length) of $(held.parts.listings.length) listings");
+    }
     return p;
 }
 
@@ -1441,6 +1516,7 @@ struct GraphRun
     string log;          /// the reporter's lines
     string dubCalls;     /// what tests passed to `dub` (BGX1); empty when none ran it
     bool planReused;     /// BGP2: the plan was the one kept for its request, not made
+    size_t planTaken;    /// BGP6: the requests a plan made in part took from the one kept
     /// CIC29: when planning began, and how long each step from it to the
     /// run's end took; the caller adds the steps before and after.
     MonoTime began;
@@ -1781,7 +1857,8 @@ private PlanClock planClock(string cache) @safe
 // Takes the plan kept in `file` for `request` into `plan` when nothing it
 // read changed; says why not at trace level.
 private bool takeKeptPlan(string file, string request, out Planned plan, out string digest, string root = null,
-    PlanMemo memo = null, size_t* resummarized = null, immutable(ubyte)[]* rekept = null)
+    PlanMemo memo = null, size_t* resummarized = null, immutable(ubyte)[]* rekept = null,
+    PartialPlan* partial = null)
 {
     import std.exception : assumeUnique;
     import std.file : exists, read;
@@ -1842,11 +1919,27 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
     }
     bool leavesPlan(const ref PlanParts parts, const ref ReadEntry e, const(char)[] content, out ubyte[32] digest) @safe
         => summaryLeavesPlan(parts, e, content, memo, digest);
-    const c = reusePlan(source, request, delegate(const(string)[] roots) => rootedTree(roots), &variable,
-        &queries.holds, &summaryHolds, readsSource, &partsSource, &leavesPlan);
+    // BGP6: and what each request resolved to, when some of it does not hold.
+    immutable(ubyte)[] requestsSource() @trusted
+    {
+        import std.file : getSize;
+
+        const requestsFile = file[0 .. $ - ".plan".length] ~ ".requests";
+        try
+            return getSize(requestsFile) > (1UL << 30) ? null : assumeUnique(cast(ubyte[]) read(requestsFile));
+        catch (Exception)
+            return null;
+    }
+    auto c = reusePlan(source, request, delegate(const(string)[] roots) => rootedTree(roots), &variable,
+        &queries.holds, &summaryHolds, readsSource, &partsSource, &leavesPlan,
+        partial is null ? null : &requestsSource);
     if (!c.reused)
     {
         trace(i"plan: planning again: $(c.why)");
+        if (c.detail.length)
+            trace(i"plan: read in $(readIn.total!"usecs" / 1000.0) ms, then $(c.detail)");
+        if (partial !is null)
+            *partial = c.partial;
         return false;
     }
     const checked = c.plan.reads.entries.length;
@@ -1945,6 +2038,7 @@ private auto reusable(const ref Planned plan)
         r.singleFileErrors[k] = v;
     r.artifacts = plan.artifacts.dup;
     r.parts = (() @trusted => cast(PlanParts) plan.plan.parts)(); // read, never written
+    r.resolved = (() @trusted => cast(KeptRequest[]) plan.resolved)(); // read, never written
     r.contents = plan.contents;
     return r;
 }
@@ -2047,13 +2141,15 @@ private string keepPlan(string cache, string request, const ref Planned plan, Pl
     // A directory's times vouch for its entries only on a local file system
     // that moves them with every change and answers a stat afresh (BGP2).
     string contents;
-    immutable(ubyte)[] reads, parts;
+    immutable(ubyte)[] reads, parts, requests;
     const bytes = planBytes(r, request, clock, &identity,
-        localTimestamps(buildPath(cache, "plans")) ? &walk : null, &contents, &reads, &parts);
+        localTimestamps(buildPath(cache, "plans")) ? &walk : null, &contents, &reads, &parts, &requests,
+        (() @trusted => cast(PartialPlan) plan.takenFrom)());
     Dir!(BlockingVfs, Rights.all) plans;
     if (bytes.length && openPlans(cache, plans))
         if (!plans.writeFileAtomic(request ~ ".plan", bytes).hasError
             && !plans.writeFileAtomic(request ~ ".parts", parts).hasError
+            && !plans.writeFileAtomic(request ~ ".requests", requests).hasError
             && !plans.writeFileAtomic(request ~ ".reads", reads).hasError)
             return contents;
     return null;
@@ -2116,6 +2212,7 @@ struct PreparedRun
     bool dry;         /// a dry run or an explain, which writes nothing
     /// BGP6's sampled check of the kept plan, or null: what differs.
     string delegate() shadow;
+    Thread keeping; /// the plan made, being kept (BGP2), or null: `finishRun` waits for it
 }
 
 /**
@@ -2216,6 +2313,19 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     string request, planDigest;
     Planned keptPlan; // as it was taken back, before anything adjusts it
     bool reused;
+    // Keeps the plan made: beside the run once it is prepared, else before
+    // this returns.
+    void delegate() toKeep;
+    void kept()
+    {
+        auto keep = toKeep;
+        toKeep = null;
+        if (keep !is null)
+            keep();
+    }
+    scope (success)
+        kept();
+    PartialPlan partial; // BGP6: what of a kept plan holds, when some does not
     if (reuse)
     {
         request = planRequestOf(root, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages, o.coverage,
@@ -2224,7 +2334,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         size_t resummarized;
         immutable(ubyte)[] rekept;
         reused = takeKeptPlan(buildPath(o.cache, "plans", request ~ ".plan"), request, g.plan, planDigest, root,
-            new StoredPlanMemo(o.cache, !dry), &resummarized, &rekept);
+            new StoredPlanMemo(o.cache, !dry, request), &resummarized, &rekept, &partial);
         // BGP5: a file edited without changing what planning took from it:
         // the plan is kept again on the bytes it now rests on.
         if (reused && resummarized && !dry)
@@ -2244,22 +2354,54 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         forgetPkgConfigAnswers();
         pkgConfigAnswerDir = o.cache.length ? buildPath(o.cache, "pkg-config-answers") : null;
         pkgConfigAnswersWritable = !dry;
-        planMemo = o.cache.length ? new StoredPlanMemo(o.cache, !dry) : null;
+        auto memo = o.cache.length ? new StoredPlanMemo(o.cache, !dry, request) : null;
+        planMemo = memo;
         const unanswered = SystemPkgConfig.unanswered;
-        g.plan = planRepository(root, false, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages,
-            o.coverage, o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration,
-            o.testBuildType, base, o.profiles, o.unwritten);
+        foreach (from; partial is null ? [PartialPlan.init] : [partial, null])
+        {
+            planPartial = from;
+            g.plan = planRepository(root, false, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages,
+                o.coverage, o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration,
+                o.testBuildType, base, o.profiles, o.unwritten);
+            planPartial = null;
+            // A plan that fails says why as a fresh one does: none of it taken
+            // from a kept plan (BGP6).
+            if (!g.plan.error.length)
+                break;
+        }
         {
             import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
             auto spanK = PlanSpan("keepPlan");
-        if (reuse && !dry && !g.plan.error.length && SystemPkgConfig.unanswered == unanswered && !g.plan.reads.conflicting)
-            planDigest = keepPlan(o.cache, request, g.plan, clock);
+            if (reuse && !dry && !g.plan.error.length && SystemPkgConfig.unanswered == unanswered
+                    && !g.plan.reads.conflicting)
+            {
+                import plan_reuse : contentsOf;
+
+                // Kept beside the run, which needs no more of it than its
+                // contents' digest, unless what follows changes the plan made.
+                const form = reusable(g.plan);
+                g.plan.contents = contentsOf(form);
+                planDigest = g.plan.contents;
+                Planned made = g.plan;
+                void keep()
+                {
+                    cast(void) keepPlan(o.cache, request, made, clock);
+                    memo.keepPack(made.takenFrom is null);
+                }
+                // Nothing else adds to the summaries while they are kept.
+                planMemo = null;
+                if (o.planOnly || o.confine != Confinement.none || o.adjustPlan !is null)
+                    keep();
+                else
+                    toKeep = &keep;
+            }
         }
     }
     // BGP6: the plan taken back, checked against one made afresh: always when
     // asked, and in a sample of other runs, after the run (`runGraph`).
     string delegate() shadow;
-    if (reused && !dry)
+    const tookSome = !reused && g.plan.takenFrom !is null && planDigest.length;
+    if ((reused || tookSome) && !dry)
     {
         import std.algorithm.comparison : among;
 
@@ -2269,7 +2411,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
             const apart = environment.get("SPARKLES_CI_PLAN_SHADOW", "") == "independent";
             pkgConfigAnswerDir = apart ? null : buildPath(o.cache, "pkg-config-answers");
             pkgConfigAnswersWritable = !dry;
-            planMemo = apart ? null : new StoredPlanMemo(o.cache, !dry);
+            planMemo = apart ? null : new StoredPlanMemo(o.cache, !dry, request);
             return shadowDifference(o.cache, request, keptPlan, () => planRepository(root, false, only, tools,
                 g.toolchain.identity, !o.noLayoutLint, o.packages, o.coverage, o.singleFiles, o.applications,
                 o.hostApplications, o.requests, o.testConfiguration, o.testBuildType, base, o.profiles), (out Planned again) {
@@ -2281,14 +2423,17 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         keptPlan = g.plan;
         if (environment.get("SPARKLES_CI_PLAN_SHADOW", "").among("1", "independent"))
         {
+            kept(); // the check takes it again
             if (const why = shadow())
                 return PreparedRun(GraphRun(why));
             shadow = null;
         }
-        else if (!sampledShadow)
+        // A run that changes its plan's actions leaves none to compare.
+        else if (o.confine != Confinement.none || o.adjustPlan !is null || !sampledShadow)
             shadow = null;
     }
     g.planReused = reused;
+    g.planTaken = g.plan.requestsTaken;
     g.phases.planReused = reused;
     g.phases.planning = MonoTime.currTime - toolsAt;
     {
@@ -2514,7 +2659,25 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
                 (ref _) {});
             (() @trusted { n.action = action; })();
         }
-    return PreparedRun(g, nodes, layout, handlers, trap, dry, shadow);
+    Thread keeping;
+    if (auto keep = toKeep)
+    {
+        try
+        {
+            keeping = new Thread(() {
+                try
+                    keep();
+                catch (Exception)
+                {
+                }
+            }).start();
+            toKeep = null;
+        }
+        catch (Exception)
+        {
+        }
+    }
+    return PreparedRun(g, nodes, layout, handlers, trap, dry, shadow, keeping);
 }
 
 // What `compiler -v` says over an empty module, read from standard input: no
@@ -2580,6 +2743,9 @@ GraphRun runGraph(string root, string only, RunOptions o)
     import sparkles.build_graph.execute : runActions;
 
     auto p = prepareGraph(root, only, o);
+    scope (failure)
+        if (p.keeping !is null)
+            cast(void) p.keeping.join(false);
     if (p.run.error.length || o.planOnly)
         return p.run;
     // CIC29: what the run is about to do, before it does it.
@@ -2773,6 +2939,12 @@ private bool layoutsDue(string cache)
 
 void finishRun(ref PreparedRun p, const RunOptions o)
 {
+    import sparkles.build_primitives.plan_profile : reportPlanProfile;
+
+    reportPlanProfile();
+    if (p.keeping !is null)
+        cast(void) p.keeping.join(false);
+    p.keeping = null;
     import std.array : appender;
     import std.file : exists, readText;
 
@@ -2871,7 +3043,8 @@ struct Toolchain
 }
 
 // Whether a C toolchain of this platform has startup files and a C library of
-// its own. macOS's are its SDK's, whose directories the includes are.
+// its own. macOS's are its SDK's, whose directories the includes are. Another
+// host's is asked by its target (`hostTools`), not by this platform.
 version (OSX)
     private enum startupFiles = false;
 else
@@ -2888,7 +3061,7 @@ them. Each that resolves into the Nix store is named by its store-path
 closure (BGT2); each other file by its digest, each other directory by the
 digest of its files (BGT3).
 */
-Toolchain toolchainOf(const Tools tools)
+Toolchain toolchainOf(const Tools tools, bool startsWithFiles = startupFiles)
 {
 
     import std.digest.sha : sha256Of;
@@ -2965,7 +3138,7 @@ Toolchain toolchainOf(const Tools tools)
     // found and every path it names among them, and every probe answered.
     t.inStore = reported == 0 && inNixStore(t.config) && (!t.root.length || inNixStore(t.root))
         && mentioned.all!(p => inNixStore(p.startsWith("@") ? p[1 .. $] : p)) && ignored.all!(p => inNixStore(buildNormalizedPath(p)))
-        && runtimeAnswered && includesAnswered && (!tools.cc.length || (runtime.length || !startupFiles) && includes.length)
+        && runtimeAnswered && includesAnswered && (!tools.cc.length || (runtime.length || !startsWithFiles) && includes.length)
         && listing.length > 0 && listing.splitter('\n').all!(l => l.startsWith("/nix/store/"));
     return t;
 }
@@ -3545,7 +3718,7 @@ string hostTools(ref Tools tools, const string[] configs, string cache = null, b
             return text("the toolchain table has no host ", config, "; it has ", table.value.names.join(", "));
         const own = Tools(compiler: entry.ldc, archiver: entry.archiver, cc: entry.cc, linker: entry.linker,
             fail: tools.fail);
-        const id = identified(own, cache, keep);
+        const id = identified(own, cache, keep, !entry.platform.triple.canFind("-apple-"));
         const t = id.toolchain;
         const output = id.output;
         tools.hosts[config] = HostTools(compiler: entry.ldc, archiver: entry.archiver, cc: entry.cc,
@@ -3656,7 +3829,7 @@ or a probe that failed, is identified anew each run; so is every one without
 `cache`. Only with `keep` is a new identity kept (a dry run writes nothing,
 CIC1).
 */
-IdentifiedTools identified(const Tools tools, string cache, bool keep = true)
+IdentifiedTools identified(const Tools tools, string cache, bool keep = true, bool startsWithFiles = startupFiles)
 {
     import std.array : appender;
 
@@ -3674,7 +3847,7 @@ IdentifiedTools identified(const Tools tools, string cache, bool keep = true)
             return r;
     }
     bool answered;
-    r.toolchain = toolchainOf(tools);
+    r.toolchain = toolchainOf(tools, startsWithFiles);
     r.output = dependencyOutputOf(tools.compiler, answered);
     // Best effort: an identity that cannot be kept is found again next run.
     Dir!(BlockingVfs, Rights.all) dir;
@@ -4723,8 +4896,10 @@ final class StoredPkgConfig : PkgConfigDriver
         if (!answerDir.length || !inNixStore(executable))
             return;
         const vars = pkgConfigEnvironment();
-        foreach (name, value; vars)
-            if (namesSearchedDirectories(name) && !storeOnly(value))
+        // Over an array, not the AA: a `return` from its `foreach` body (a
+        // delegate) crashed in this constructor, whose frame a closure holds.
+        foreach (name; vars.keys)
+            if (namesSearchedDirectories(name) && !storeOnly(vars[name]))
                 return;
         // `ci` parses the answers (`--path`, `--search-path`, `--requires`):
         // another `ci` keeps its own.
@@ -4881,9 +5056,15 @@ final class StoredPlanMemo : PlanMemo
 
     private string dir;
     private bool writable;
+    // What an earlier plan of the same request asked for, in one file: a plan
+    // asks for thousands. Read once anything is asked.
+    private string packName;
+    private bool packRead, packGrew;
+    private string[string] packed, used;
 
-    this(string cache, bool writable)
+    this(string cache, bool writable, string request = null)
     {
+        packName = request.length ? "pack-" ~ request : null;
         import std.file : getSize, thisExePath, timeLastModified;
 
         string scanner = "plan-summaries 2\n";
@@ -4946,14 +5127,129 @@ final class StoredPlanMemo : PlanMemo
 
         if (dir is null)
             return null;
+        if (!packRead)
+            readPack();
+        if (auto v = key in packed)
+        {
+            used[key] = *v;
+            return *v;
+        }
         try
         {
             // Whole: the digest of the key and the value, then the value.
             const kept = readText(fileOf(key));
-            return kept.length > 64 && kept[0 .. 64] == checkOf(key, kept[64 .. $]) ? kept[64 .. $] : null;
+            if (kept.length <= 64 || kept[0 .. 64] != checkOf(key, kept[64 .. $]))
+                return null;
+            used[key] = kept[64 .. $];
+            packGrew = true;
+            return kept[64 .. $];
         }
         catch (Exception)
             return null;
+    }
+
+    private enum packMagic = "sparkles-plan-pack 1\n";
+
+    // The pack: a line, the digest of the rest, then each key and value after
+    // its length. One that does not read whole holds nothing.
+    private void readPack() @trusted
+    {
+        import std.file : getSize, read;
+
+        packRead = true;
+        if (!packName.length)
+            return;
+        try
+        {
+            const file = buildPath(dir, packName);
+            if (getSize(file) > (1UL << 28))
+                return;
+            const s = cast(string) read(file);
+            enum head = packMagic.length + 64;
+            if (s.length < head || s[0 .. packMagic.length] != packMagic
+                    || s[packMagic.length .. head] != hexOf(blake3(cast(const(ubyte)[]) s[head .. $])))
+                return;
+            string rest = s[head .. $];
+            bool take(out string v)
+            {
+                if (rest.length < 4)
+                    return false;
+                size_t n;
+                foreach (i; 0 .. 4)
+                    n |= cast(size_t) cast(ubyte) rest[i] << (8 * i);
+                if (n > rest.length - 4)
+                    return false;
+                v = rest[4 .. 4 + n];
+                rest = rest[4 + n .. $];
+                return true;
+            }
+            string[string] all;
+            while (rest.length)
+            {
+                string k, v;
+                if (!take(k) || !take(v))
+                    return;
+                all[k] = v;
+            }
+            packed = all;
+            // In use, so no other run removes it as a week idle.
+            import core.time : days;
+            import std.datetime.systime : Clock;
+            import std.file : setTimes, timeLastModified;
+
+            if (writable && Clock.currTime - timeLastModified(file) > 1.days)
+                setTimes(file, Clock.currTime, Clock.currTime);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    /// Keeps what this plan asked for in one file, for the next; `whole` when
+    /// it asked for all a plan of the request does, else beside what is there.
+    void keepPack(bool whole)
+    {
+        import std.algorithm.sorting : sort;
+        import std.array : appender;
+        import std.datetime.systime : Clock;
+        import std.file : dirEntries, remove, rename, SpanMode, write;
+        import std.path : baseName;
+        import std.process : thisProcessID;
+        import core.time : days;
+
+        if (dir is null || !writable || !packName.length || !packGrew && !(whole && packed.length > 2 * used.length))
+            return;
+        auto w = appender!string;
+        void put(string s)
+        {
+            foreach (i; 0 .. 4)
+                w ~= cast(char)(s.length >> (8 * i));
+            w ~= s;
+        }
+        string[string] all = used.dup;
+        if (!whole)
+            foreach (k, v; packed)
+                all[k] = v;
+        foreach (k; all.keys.sort.release)
+        {
+            put(k);
+            put(all[k]);
+        }
+        import std.random : unpredictableSeed;
+
+        const file = buildPath(dir, packName), temporary = text(file, ".", thisProcessID, "-", unpredictableSeed, ".tmp");
+        try
+        {
+            write(temporary, packMagic ~ hexOf(blake3(cast(const(ubyte)[]) w[])) ~ w[]);
+            rename(temporary, file);
+            // Another worktree's, or an interrupted write's, gone for a week.
+            foreach (e; dirEntries(dir, "pack-*", SpanMode.shallow))
+                if (e.isFile && e.name != file && Clock.currTime - e.timeLastModified > 7.days)
+                    remove(e.name);
+        }
+        catch (Exception)
+        {
+        }
     }
 
     void put(string key, string value) @safe
@@ -4962,7 +5258,11 @@ final class StoredPlanMemo : PlanMemo
         import std.path : dirName;
         import std.process : thisProcessID;
 
-        if (dir is null || !writable)
+        if (dir is null)
+            return;
+        used[key] = value;
+        packGrew = true;
+        if (!writable)
             return;
         const file = fileOf(key);
         try
@@ -4991,3 +5291,6 @@ final class StoredPlanMemo : PlanMemo
 
 /// Where `planRepository` keeps its summaries, set by the run before it plans.
 __gshared PlanMemo planMemo;
+
+/// BGP6: what of a kept plan the next plan takes; null, none.
+__gshared PartialPlan planPartial;

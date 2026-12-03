@@ -608,24 +608,31 @@ Stages, each measured as it lands:
 12. **A fresh plan that reads, resolves and scans each thing once** (D37,
     BGP3, BGP4). Any edit planned afresh: `ci test --dry-run` with no kept
     plan took 8.6–8.7 s on a 32-core host under other work (6–10 s by its
-    load). Its time went to `ReadSet.put` (a linear walk and a whole copy per
-    entry), 141 `pkg-config` executions forked from a 1 GiB process, a tree
+    load; the median of three runs, not interleaved with the runs after the
+    change). Its time went to 141 `pkg-config` executions forked from a 1 GiB process, `ReadSet.put` (a linear walk
+    and a whole copy per entry; never isolated, at most about 1.4 s), a tree
     that walked every path component by component on every lookup, each
     request loading every declared package and every dependency's settings
     again, and lexing and parsing every scanned file. Each is now done once
     per plan, and what depends only on a file's bytes (its scan summary, its
     layout verdict) or on the Nix store (`pkg-config`'s answers) is kept in
     the store across runs. Medians of seven, whole commands, on pc2 (32 cores)
-    and an M4 Max: a fresh plan 8.98 s to 1.03 s, and 8.83 s to 1.01 s (planning
-    alone 0.9 s); a no-op `--build-only` 0.14 s to 0.15 s, and 4.2 s to 0.13 s,
+    and an M4 Max: a fresh plan 8.98 s to 0.87 s, and 8.83 s to 0.76 s,
+    with this `ci`'s scan summaries and `pkg-config` answers in the store. A
+    rebuilt `ci` has none of its own at first: an earlier build of this work took
+    3.1–3.2 s without them. A no-op `--build-only` 0.14 s to 0.15 s, and 4.2 s to 0.13 s,
     once macOS answers absence from listings and keeps its toolchain identity.
     After an edit to `libs/versions` with every compile in the store: a body
-    0.49 s and 0.66 s (9.5 s and 12 s before), an import or a version mention
-    the same, a string import 0.34 s and 0.43 s, a new file 1.8 s and 2.2 s, a
-    recipe 1.7 s and 1.8 s; after an edit to a package nothing depends on,
-    0.16 s and 0.14 s. Left: the 80 actions looked up after a library's edit
-    (key building, manifests and the record kept again), and planning afresh
-    for a new file or a recipe, which splices no part (BGP6).
+    0.44 s and 0.45 s (9.5 s and 12 s before), an import or a version mention
+    0.42 s and 0.48 s, a string import 0.32 s and 0.37 s, a new file 1.05 s and
+    0.98 s, a deleted one 1.05 s and 0.94 s, a recipe's version 0.95 s and 0.88 s,
+    its dependency 0.77 s and 0.55 s; after an edit to a package two others
+    use, 0.25 s and 0.27 s. The bar of 0.2 s after an edit is not met. Left, for
+    an edit that replans in part: 35 of 179 requests resolved again (180 ms),
+    variants and their reached files (260 ms), actions and rendering (75 ms),
+    and the run. The run after any library edit looks up its 70 to 110
+    changed actions one after another (100 to 150 ms), builds their keys
+    (47 ms), checks the record (30 to 65 ms) and keeps it again (25 to 40 ms).
 
 Gate:
 

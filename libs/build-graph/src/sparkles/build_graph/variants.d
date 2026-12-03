@@ -37,12 +37,12 @@ import sparkles.build_primitives.task.model : PlanExpected, planErr, planOk;
 import sparkles.build_primitives.task.action : EnvEntry;
 import sparkles.build_graph.actions : TestLeg;
 import sparkles.build_graph.canonicalize : canonicalizeDFlags;
-import sparkles.build_graph.cutoff : PlanClosure, PlanParts, PlanRoot, noParent;
+import sparkles.build_graph.cutoff : PlanClosure, PlanFacts, PlanListing, PlanParts, PlanRoot, noParent;
 import sparkles.build_graph.generators : Generator, GeneratorError, GeneratorKind, recognizeGenerator;
 import sparkles.d_source.mentions : IsVersionCandidate, Mention, ScannedSource, StringConditionKind,
     isPredefinedVersion, isVersionUses, scanSource, scanText;
 import sparkles.build_graph.summaries : LayoutVerdict, PlanMemo, ScanSummary, planningDigest, verdictDigest;
-import sparkles.build_primitives.workspace.discovery : ReadEntry;
+import sparkles.build_primitives.workspace.discovery : ReadEntry, ReadKind;
 
 /// A variant's role (BGV2).
 enum Role : ubyte
@@ -279,10 +279,89 @@ struct PlanOptions
     /// Where summaries of scanned files are kept across plans (BGP3); null
     /// scans every file.
     PlanMemo memo;
+    /// What a kept plan's scans found that still holds (BGP6); null scans
+    /// every closure again.
+    const(HeldScans)* held;
 
     /// Whether `platform` is another host than the build platform's.
     bool isOtherHost(const BuildPlatform platform) const @safe pure nothrow
         => platform.config.length && platform.config != build.config;
+}
+
+/**
+What a kept plan's scans found that still holds (BGP6): its parts, with each
+read its check found to hold. A closure is taken from it only when every
+file it holds, and every listing it was found by, is among them.
+*/
+struct HeldScans
+{
+    PlanParts parts;             ///
+    ReadEntry[string] scans;     /// each D file's scan, by path, its bytes those of now
+    ReadEntry[string] texts;     /// each text file's, by path
+    ReadEntry[string] layouts;   /// each layout verdict, by file, NUL and versions
+    ReadEntry[string] listings;  /// each listing, by root, NUL and patterns
+    size_t[string] closureOf;    /// the closures that hold, by key
+    size_t[string] factsOf;      /// their facts, by key
+    size_t[string] listingOf;    /// the listings that hold, as `listings` is keyed
+
+    /// What `parts` found, where `reads`, the entries that hold, say so; no
+    /// listing on whose way, or beneath which, one of `links` lies: a listing made
+    /// again notes the links it crosses.
+    this(PlanParts parts, const ReadEntry[] reads, const string[] links = null) @safe
+    {
+        import std.algorithm.searching : all;
+
+        static bool crosses(string root, string link)
+        {
+            while (root.length > 1 && root[$ - 1] == '/')
+                root = root[0 .. $ - 1];
+            return root == link || root.startsWith(link ~ "/") || link.startsWith(root ~ "/");
+        }
+
+        this.parts = parts;
+        foreach (ref e; reads)
+            if (e.kind == ReadKind.listing && links.canFind!(l => crosses(e.path, l)))
+                continue;
+            else if (e.kind == ReadKind.listing)
+                listings[listingKey(e.path, e.names)] = e;
+            else if (e.kind != ReadKind.summary)
+                continue;
+            else if (e.names == "scan")
+                scans[e.path] = e;
+            else if (e.names == "text")
+                texts[e.path] = e;
+            else
+            {
+                string versions;
+                bool[string] answers;
+                if (parseLayoutNames(e.names, versions, answers))
+                    layouts[e.path ~ "\0" ~ versions] = e;
+            }
+        if (!parts.usable)
+            return;
+        auto scanned = new bool[parts.files.length], text_ = new bool[parts.files.length];
+        foreach (i, f; parts.files)
+        {
+            scanned[i] = (f in scans) !is null;
+            text_[i] = (f in texts) !is null;
+        }
+        foreach (i, ref l; parts.listings)
+            if (const k = listingKey(l.root, l.patterns))
+                if (k in listings && l.files.all!(f => f < parts.files.length))
+                    listingOf[k] = i;
+        foreach (i, ref c; parts.closures)
+            if (c.key.length && c.parents.length == c.files.length
+                && c.files.all!(f => f < scanned.length && scanned[f])
+                && c.texts.all!(f => f < text_.length && text_[f])
+                && c.linted.all!(p => p < c.files.length)
+                && c.importPaths.all!(r => listingKey(r, "*.d *.di") in listingOf)
+                && c.stringRoots.all!(r => listingKey(r, "*") in listingOf))
+                closureOf[c.key] = i;
+        foreach (i, ref f; parts.facts)
+            if (f.key.length > 1 && f.key[1 .. $] in closureOf && f.versions.all!(v => v < parts.mentions.length)
+                && f.debugVersions.all!(v => v < parts.mentions.length))
+                factsOf[f.key] = i;
+    }
 }
 
 /// Resolves a request for a generator (see `PlanOptions.resolveTool`).
@@ -305,6 +384,7 @@ PlanExpected!(VariantPlan, PlanError) planVariants(const Resolution[] resolution
 {
     auto scans = SourceScans(tree);
     scans.memo = options.memo;
+    scans.held = options.held;
     import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
     const spanLoop = planSpanBegin("variants loop");
     // BGF3: a link the resolutions met that leaves its root.
@@ -387,6 +467,15 @@ PlanExpected!(VariantPlan, PlanError) planVariants(const Resolution[] resolution
 
 private:
 
+// What names the listing of `root` by `patterns`: a root with or without the
+// slash the read set gives it.
+string listingKey(string root, string patterns) @safe pure nothrow
+{
+    while (root.length > 1 && root[$ - 1] == '/')
+        root = root[0 .. $ - 1];
+    return root ~ "\0" ~ patterns;
+}
+
 // The first lookup the tree refused (BGF3), as a planning error naming the
 // link or path.
 PlanError* treeFault(ResolveTree tree) @safe
@@ -406,6 +495,8 @@ LayoutFinding[] layoutFindings(ref const VariantPlan plan, const PlanOptions opt
 {
     bool[string] done;
     LayoutFinding[] found;
+    const clean = LayoutVerdict(true);
+    const cleanDigest = verdictDigest(clean);
     foreach (ref v; plan.variants)
     {
         if (v.role != Role.dependencyLibrary)
@@ -420,14 +511,31 @@ LayoutFinding[] layoutFindings(ref const VariantPlan plan, const PlanOptions opt
             if (!file.endsWith(".d") || key in done)
                 continue;
             done[key] = true;
+            const importPaths = v.settings.importPaths;
+            bool dependedOn(const(char)[] module_) @safe
+                => isToolchainModule(module_) || scans.moduleFile(module_.idup, importPaths).length > 0;
+            // BGP6: a verdict the kept plan made that found nothing, on bytes
+            // that hold, each module it asked about there or not as it was.
+            if (scans.held !is null)
+                if (auto e = (file ~ "\0" ~ versions.join(",")) in scans.held.layouts)
+                {
+                    string vs;
+                    bool[string] answers;
+                    bool same = parseLayoutNames(e.names, vs, answers)
+                        && e.digest == cleanDigest;
+                    foreach (m, answer; answers)
+                        same = same && dependedOn(m) == answer;
+                    if (same)
+                    {
+                        scans.heldNotes ~= *e;
+                        continue;
+                    }
+                }
             string text_;
             ubyte[32] digest;
             bool direct;
             if (!scans.tree.readSource(file, text_, digest, direct))
                 continue;
-            const importPaths = v.settings.importPaths;
-            bool dependedOn(const(char)[] module_) @safe
-                => isToolchainModule(module_) || scans.moduleFile(module_.idup, importPaths).length > 0;
             const pkg = v.package_;
             auto verdict = layoutVerdictOf(scans.memo, options.layoutCheck, options.root, file, digest, text_,
                 versions.join(","), &dependedOn);
@@ -641,6 +749,15 @@ public bool summaryHolds(const ref ReadEntry e, const(char)[] content, PlanMemo 
     }
     if (e.names == "text")
         return textDigest(scanText(content)) == e.digest;
+    // A recipe read for its package's name alone.
+    if (e.names == "recipe-name")
+    {
+        import sparkles.build_primitives.dub_manifest : parseDubRecipeText;
+        import sparkles.build_primitives.resolve.project : recipeNameDigest;
+
+        const parsed = parseDubRecipeText(content, e.path);
+        return !parsed.hasError && recipeNameDigest(parsed.value.name) == e.digest;
+    }
     string versions;
     bool[string] answers;
     if (check is null || !parseLayoutNames(e.names, versions, answers))
@@ -1058,6 +1175,7 @@ struct Reached
     const(string)[] importPaths;
     uint[] parents; // the position of the file that led to each of `dFiles` (BGP6)
     bool everything; // every D file beneath the roots
+    const(string)[] stringRoots;
 }
 
 // A D file's scan, null when it cannot be read, and the identifiers it
@@ -1106,6 +1224,13 @@ struct SourceScans
     uint[][string] mentionsOf;  // `mentionsIn`, by file (a text file's after a NUL)
     uint[string] mentionIds;
     Mention[] mentionNames;
+    // BGP6: what a kept plan found that holds, and what of it was taken: its
+    // closures, by key, each file of theirs noted once, and other entries.
+    const(HeldScans)* held;
+    size_t[string] takenClosures;
+    bool[] takenFiles, takenTexts;
+    const(ReadEntry)[] heldNotes;
+    string[][string] lintedOf; // the files of each closure that may use `isVersion`
     // BGP6: every version and debug identifier a target inherits.
     bool[string] passedVersions, passedDebugVersions;
 
@@ -1121,16 +1246,87 @@ struct SourceScans
         p.versions = passedVersions.keys.sort.release;
         p.debugVersions = passedDebugVersions.keys.sort.release;
         uint[string] ids;
+        uint[] heldIds; // of a kept plan's files: this one's number, plus one
+        uint idOf(string f)
+        {
+            if (auto known = f in ids)
+                return *known;
+            p.files ~= f;
+            return ids[f] = cast(uint)(p.files.length - 1);
+        }
+        // A kept plan's numbers as this one's.
+        uint[] renumbered(const uint[] files)
+        {
+            uint[] r;
+            r.reserve(files.length);
+            foreach (f; files)
+            {
+                if (heldIds.length <= f)
+                    heldIds.length = held.parts.files.length;
+                if (!heldIds[f])
+                    heldIds[f] = idOf(held.parts.files[f]) + 1;
+                r ~= heldIds[f] - 1;
+            }
+            return r;
+        }
+        foreach (key; takenClosures.keys.sort.release)
+        {
+            const c = &held.parts.closures[takenClosures[key]];
+            p.closures ~= PlanClosure(c.importPaths.dup, renumbered(c.files), c.parents.dup, c.everything, c.key,
+                renumbered(c.texts), c.stringRoots.dup, c.linted.dup);
+        }
         foreach (key; reached.keys.sort.release)
         {
+            if (key in takenClosures)
+                continue;
             const r = &reached[key];
             PlanClosure c;
+            c.key = key;
             c.importPaths = r.importPaths.dup;
+            c.stringRoots = r.stringRoots.dup;
             c.parents = r.parents.dup;
             c.everything = r.everything;
             foreach (f; r.dFiles)
-                c.files ~= ids.require(f, { p.files ~= f; return cast(uint)(p.files.length - 1); }());
+            {
+                if (candidates.get(f, null).length)
+                    c.linted ~= cast(uint) c.files.length;
+                c.files ~= idOf(f);
+            }
+            foreach (f; r.textFiles)
+                c.texts ~= idOf(f);
             p.closures ~= c;
+        }
+        foreach (key; listings.keys.sort.release)
+        {
+            size_t nul;
+            while (nul < key.length && key[nul] != '\0')
+                ++nul;
+            PlanListing l;
+            l.root = key[0 .. nul];
+            foreach (ch; nul < key.length ? key[nul + 1 .. $] : "")
+                l.patterns ~= ch == '\0' ? ' ' : ch;
+            foreach (f; listings[key])
+                l.files ~= idOf(f);
+            p.listings ~= l;
+        }
+        uint[string] mentionId;
+        uint mentionOf(string m)
+        {
+            if (auto known = m in mentionId)
+                return *known;
+            p.mentions ~= m;
+            return mentionId[m] = cast(uint)(p.mentions.length - 1);
+        }
+        foreach (key; factsMemo.keys.sort.release)
+        {
+            const f = &factsMemo[key];
+            PlanFacts k = PlanFacts(key);
+            k.keepAll = f.keepAll;
+            foreach (m; f.versions)
+                k.versions ~= mentionOf(m);
+            foreach (m; f.debugVersions)
+                k.debugVersions ~= mentionOf(m);
+            p.facts ~= k;
         }
         foreach (root; moduleIndex.keys.sort.release)
         {
@@ -1139,6 +1335,37 @@ struct SourceScans
             foreach (n; r.names)
                 r.files ~= moduleIndex[root][n];
             p.roots ~= r;
+        }
+        // BGP6: the listings and roots of the closures taken from a kept plan,
+        // which this one did not list again.
+        if (held !is null)
+        {
+            bool[string] here, rootsHere;
+            foreach (ref l; p.listings)
+                here[listingKey(l.root, l.patterns)] = true;
+            foreach (ref r; p.roots)
+                rootsHere[r.root] = true;
+            bool[string] wanted, rootsWanted;
+            foreach (key, at; takenClosures)
+            {
+                const c = &held.parts.closures[at];
+                foreach (root; c.importPaths)
+                {
+                    wanted[listingKey(root, "*.d *.di")] = true;
+                    rootsWanted[root] = true;
+                }
+                foreach (root; c.stringRoots)
+                    wanted[listingKey(root, "*")] = true;
+            }
+            foreach (key; wanted.keys.sort.release)
+                if (key !in here)
+                {
+                    const l = &held.parts.listings[held.listingOf[key]];
+                    p.listings ~= PlanListing(l.root, l.patterns, renumbered(l.files));
+                }
+            foreach (ref r; held.parts.roots)
+                if (r.root in rootsWanted && r.root !in rootsHere)
+                    p.roots ~= PlanRoot(r.root, r.names.dup, r.files.dup);
         }
         return p;
     }
@@ -1151,6 +1378,20 @@ struct SourceScans
 
         foreach (path; planning.keys.sort.release)
             tree.noteSummary(path, "scan", planning[path], digests[path]);
+        // BGP6: and from each file of a closure taken from a kept plan.
+        tree.replay(heldNotes);
+        foreach (i, taken; takenFiles)
+            if (taken && held.parts.files[i] !in planning)
+            {
+                const e = held.scans[held.parts.files[i]];
+                tree.noteSummary(e.path, e.names, e.digest, e.content);
+            }
+        foreach (i, taken; takenTexts)
+            if (taken && held.parts.files[i] !in textRuns)
+            {
+                const e = held.texts[held.parts.files[i]];
+                tree.noteSummary(e.path, e.names, e.digest, e.content);
+            }
         foreach (key; layoutRuns.keys.sort.release)
         {
             const run = &layoutRuns[key];
@@ -1164,19 +1405,27 @@ struct SourceScans
     // hash a short key, not every path (BGP4).
     static string reachKey(const ref BuildSettings s) @safe pure
     {
-        import sparkles.base.hash.blake3 : Blake3;
+        import sparkles.base.hash.blake3 : blake3;
 
-        Blake3 h;
-        foreach (part; [s.sourceFiles, s.importPaths, s.stringImportPaths])
+        // Hashed whole: a digest of many short strings, one after another,
+        // takes several times as long.
+        size_t n = 3;
+        static foreach (part; ["sourceFiles", "importPaths", "stringImportPaths"])
+            foreach (p; __traits(getMember, s, part))
+                n += p.length + 1;
+        auto bytes = new char[n];
+        size_t at;
+        static foreach (part; ["sourceFiles", "importPaths", "stringImportPaths"])
         {
-            foreach (p; part)
+            foreach (p; __traits(getMember, s, part))
             {
-                h.put(p);
-                h.put("\0");
+                bytes[at .. at + p.length] = p;
+                bytes[at + p.length] = '\0';
+                at += p.length + 1;
             }
-            h.put("\1");
+            bytes[at++] = '\1';
         }
-        const ubyte[32] d = h.finish;
+        const ubyte[32] d = blake3(cast(const(ubyte)[]) bytes);
         return hex(d);
     }
     ConditionReport[] conditionReports;
@@ -1192,6 +1441,15 @@ struct SourceScans
         const k = root ~ "\0" ~ names.join("\0");
         if (auto l = k in listings)
             return *l;
+        if (held !is null)
+            if (auto at = listingKey(root, names.join(" ")) in held.listingOf)
+            {
+                string[] files;
+                foreach (f; held.parts.listings[*at].files)
+                    files ~= held.parts.files[f];
+                tree.replay([held.listings[listingKey(root, names.join(" "))]]);
+                return listings[k] = files;
+            }
         auto l = tree.files(root, names);
         listings[k] = l;
         return l;
@@ -1203,6 +1461,21 @@ struct SourceScans
             return *s;
         import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
         string content;
+        // BGP6: one whose scan holds, from the summary kept of its bytes.
+        if (held !is null && memo !is null)
+            if (auto e = path in held.scans)
+                if (const kept = memo.get("scan " ~ hex(e.content)))
+                {
+                    import sparkles.build_graph.summaries : decode, planningDigest, ScanSummary;
+
+                    ScanSummary m;
+                    if (decode(kept, m) && planningDigest(m) == e.digest)
+                    {
+                        digests[path] = e.content;
+                        direct[path] = true;
+                        return taken(path, m);
+                    }
+                }
         {
             auto span = PlanSpan("source read");
             ubyte[32] digest;
@@ -1213,18 +1486,22 @@ struct SourceScans
             if (isDirect)
                 direct[path] = true;
         }
-        auto s = new ScannedSource;
-        {
-            auto span = PlanSpan("scanSource");
-            import sparkles.build_graph.summaries : ScanSummary, planningDigest;
+        auto span = PlanSpan("scanSource");
+        auto m = summaryOf(memo, contentDigest(path, content), content);
+        return taken(path, m);
+    }
 
-            auto m = summaryOf(memo, contentDigest(path, content), content);
-            *s = m.scan;
-            candidates[path] = m.candidates.dup;
-            // BGP5: the read set holds what planning took from it, not its bytes.
-            if (path in direct)
-                planning[path] = planningDigest(m);
-        }
+    // The scan of `path`, summarized as `m`.
+    private const(ScannedSource)* taken(string path, ref ScanSummary m) @safe
+    {
+        import sparkles.build_graph.summaries : planningDigest;
+
+        auto s = new ScannedSource;
+        *s = m.scan;
+        candidates[path] = m.candidates.dup;
+        // BGP5: the read set holds what planning took from it, not its bytes.
+        if (path in direct)
+            planning[path] = planningDigest(m);
         foreach (c; s.stringConditions)
             if (!(s.moduleName == "sparkles.base.meta" && c.kind == StringConditionKind.mixin_))
                 conditionReports ~= ConditionReport(path, c.line, c.kind, c.insideUnittest);
@@ -1278,47 +1555,136 @@ struct SourceScans
         uint[] parents;
         bool everything;
         scope (success)
-            reached[key] = Reached(dFiles, textFiles, scanned, s.importPaths, parents, everything);
-        bool[string] seen;
-        void addD(string f, uint parent = noParent)
+            reached[key] = Reached(dFiles, textFiles, scanned, s.importPaths, parents, everything,
+                s.stringImportPaths);
+        // Files and modules by number: the closures of a plan hold a hundred
+        // thousand files between them, and follow a million imports.
+        bool[] seen = new bool[fileNames.length + 256];
+        uint[] dIds;
+        bool first(uint id)
         {
-            if (f !in seen && (f.endsWithAny(".d", ".di")))
+            if (id >= seen.length)
+                seen.length = 2 * id + 256;
+            if (seen[id])
+                return false;
+            return seen[id] = true;
+        }
+        void addD(uint id, uint parent = noParent)
+        {
+            const f = fileNames[id];
+            if (f.endsWithAny(".d", ".di") && first(id))
             {
-                seen[f] = true;
                 dFiles ~= f;
+                dIds ~= id;
                 parents ~= parent;
             }
         }
         foreach (f; s.sourceFiles)
-            addD(f);
+            addD(fileNumber(f));
+        const(uint)[][] roots; // each import root's modules
         for (size_t next = 0; next < dFiles.length && !everything; ++next)
         {
-            auto src = source(dFiles[next]);
-            scanned ~= ScannedFile(src, src is null ? null : mentionsIn(dFiles[next], src.mentions));
-            if (src is null)
+            auto scan = &scanOf(dIds[next]);
+            scanned ~= ScannedFile(scan.source, scan.mentions);
+            if (scan.source is null)
                 continue;
-            if (src.mixinImports.length)
+            if (scan.source.mixinImports.length)
                 everything = true;
-            foreach (ref imp; src.imports)
-                if (auto f = moduleFile(imp.module_, s.importPaths))
-                    addD(f, cast(uint) next);
+            foreach (m; scan.imports)
+            {
+                // `moduleFile`: the first root that has it. A root is listed
+                // only once an import is looked for there.
+                for (size_t r = 0; r < s.importPaths.length; ++r)
+                {
+                    if (r == roots.length)
+                        roots ~= rootModules(s.importPaths[r]);
+                    if (m < roots[r].length && roots[r][m])
+                    {
+                        addD(roots[r][m] - 1, cast(uint) next);
+                        break;
+                    }
+                }
+            }
         }
         if (everything)
             foreach (root; s.importPaths)
                 foreach (f; list(root, ["*.d", "*.di"]))
-                    addD(f);
-        foreach (f; dFiles[scanned.length .. $])
+                    addD(fileNumber(f));
+        foreach (id; dIds[scanned.length .. $])
         {
-            auto src = source(f);
-            scanned ~= ScannedFile(src, src is null ? null : mentionsIn(f, src.mentions));
+            auto scan = &scanOf(id);
+            scanned ~= ScannedFile(scan.source, scan.mentions);
         }
         foreach (root; s.stringImportPaths)
             foreach (f; list(root, ["*"]))
-                if (f !in seen)
-                {
-                    seen[f] = true;
+                if (first(fileNumber(f)))
                     textFiles ~= f;
-                }
+    }
+
+    // Files and modules by number (`filesOf`).
+    private static struct NumberedScan
+    {
+        bool made;
+        const(ScannedSource)* source;
+        const(uint)[] mentions, imports; // by `mentionsIn`, and as modules' numbers
+    }
+
+    private uint[string] fileNumbers, moduleNumbers;
+    private string[] fileNames;
+    private NumberedScan[] numberedScans; // by file
+    private uint[][string] numberedRoots; // by root: each module's file, plus one, or zero
+
+    private uint fileNumber(string f) @safe
+    {
+        if (auto n = f in fileNumbers)
+            return *n;
+        fileNames ~= f;
+        return fileNumbers[f] = cast(uint)(fileNames.length - 1);
+    }
+
+    private uint moduleNumber(string m) @safe
+    {
+        if (auto n = m in moduleNumbers)
+            return *n;
+        const n = cast(uint) moduleNumbers.length;
+        return moduleNumbers[m] = n;
+    }
+
+    private ref NumberedScan scanOf(uint id) @safe return
+    {
+        if (id >= numberedScans.length)
+            numberedScans.length = fileNames.length;
+        if (!numberedScans[id].made)
+        {
+            NumberedScan n;
+            n.made = true;
+            n.source = source(fileNames[id]);
+            if (n.source !is null)
+            {
+                n.mentions = mentionsIn(fileNames[id], n.source.mentions);
+                uint[] imports;
+                foreach (ref imp; n.source.imports)
+                    imports ~= moduleNumber(imp.module_);
+                n.imports = imports;
+            }
+            numberedScans[id] = n;
+        }
+        return numberedScans[id];
+    }
+
+    private const(uint)[] rootModules(string root) @safe
+    {
+        if (auto known = root in numberedRoots)
+            return *known;
+        uint[] files;
+        foreach (m, f; modulesUnder(root))
+        {
+            const n = moduleNumber(m);
+            if (n >= files.length)
+                files.length = n + 256;
+            files[n] = fileNumber(f) + 1;
+        }
+        return numberedRoots[root] = files;
     }
 
     // The distinct identifiers of `mentions`, `file`'s, as numbers into
@@ -1351,6 +1717,40 @@ struct SourceScans
         return mentionsOf[file] = ids;
     }
 
+    // Notes what the closure `key`, taken from a kept plan for `s`, read, and
+    // makes the lints of its files that are made once, with the first closure
+    // each is in (`factsOf`).
+    private void takeClosure(string key, const ref BuildSettings s) @safe
+    {
+        if (key in takenClosures)
+            return;
+        takenClosures[key] = held.closureOf[key];
+        const c = &held.parts.closures[held.closureOf[key]];
+        if (!takenFiles.length)
+        {
+            takenFiles = new bool[held.parts.files.length];
+            takenTexts = new bool[held.parts.files.length];
+        }
+        foreach (f; c.files)
+            takenFiles[f] = true;
+        foreach (f; c.texts)
+            takenTexts[f] = true;
+        foreach (root; c.importPaths)
+            tree.replay([held.listings[listingKey(root, "*.d *.di")]]);
+        foreach (root; c.stringRoots)
+            tree.replay([held.listings[listingKey(root, "*")]]);
+        foreach (p; c.linted)
+        {
+            const f = held.parts.files[c.files[p]];
+            auto src = source(f);
+            if (src !is null && src !in lintedSources)
+            {
+                lintedSources[src] = true;
+                lint(f, *src, s);
+            }
+        }
+    }
+
     Facts factsOf(const ref BuildSettings s) @safe
     {
         import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
@@ -1361,6 +1761,19 @@ struct SourceScans
         const key = (facts.keepAll.length ? "g" : "-") ~ reachKey(s);
         if (auto known = key in factsMemo)
             return *known;
+        // BGP6: a closure a kept plan found, every file and listing of which holds.
+        if (held !is null && key in held.factsOf)
+        {
+            takeClosure(key[1 .. $], s);
+            const k = &held.parts.facts[held.factsOf[key]];
+            Facts taken;
+            taken.keepAll = k.keepAll;
+            foreach (m; k.versions)
+                taken.versions ~= held.parts.mentions[m];
+            foreach (m; k.debugVersions)
+                taken.debugVersions ~= held.parts.mentions[m];
+            return factsMemo[key] = taken;
+        }
         scope (success)
             factsMemo[key] = facts;
 
@@ -1541,6 +1954,7 @@ version (unittest)
 {
     import sparkles.build_primitives.resolve.configure : ResolveRequest, resolve;
     import sparkles.build_primitives.resolve.tree : memoryTree;
+    import sparkles.build_primitives.workspace.discovery : ReadSet;
 
     private enum linuxLdc = BuildPlatform(["linux", "posix"], ["x86_64"], "ldc", "ldc2", 2111, "1.41.0");
     private enum ldc = PlanOptions(ToolchainIdentity("ldc", "test-toolchain"));
@@ -1588,6 +2002,46 @@ version (unittest)
         auto plan = planVariants(rs, ldc, tree);
         assert(plan.hasValue, plan.hasError ? text(plan.error) : null);
         return plan.value;
+    }
+
+    // `files` planned with the scans of `before` that still hold taken from it.
+    private VariantPlan plannedFrom(string[string] before, string[string] files, out size_t closures,
+        string[] packages...) @safe
+    {
+        static VariantPlan made(string[string] files, string[] packages, const(HeldScans)* held, out ReadSet reads)
+        {
+            auto tree = memoryTree(files);
+            Resolution[] rs;
+            foreach (p; packages)
+                rs ~= resolve(ResolveRequest(directory: "/r", subPackage: p, buildType: "unittest",
+                    platform: linuxLdc, testRoot: true), tree).value;
+            auto options = ldc;
+            options.held = held;
+            auto plan = planVariants(rs, options, tree);
+            assert(plan.hasValue, plan.hasError ? text(plan.error) : null);
+            reads = tree.reads;
+            return plan.value;
+        }
+        ReadSet old, fresh, mixed;
+        const kept = made(before, packages, null, old);
+        const again = made(files, packages, null, fresh);
+        // Every read of `before` that a fresh plan makes alike holds.
+        ReadEntry[] holding;
+        foreach (ref e; old.entries)
+            if (fresh.entries.canFind(e))
+                holding ~= e;
+        auto held = new HeldScans((() @trusted => cast(PlanParts) kept.parts)(), holding);
+        closures = held.closureOf.length;
+        auto plan = made(files, packages, held, mixed);
+        foreach (i, ref const v; plan.variants)
+        {
+            assert(v.keyText == again.variants[i].keyText, v.keyText ~ "\n" ~ again.variants[i].keyText);
+            assert(text(v.settings) == text(again.variants[i].settings), text(v.settings, "\n", again.variants[i].settings));
+        }
+        assert(plan.variants.length == again.variants.length && plan.requests == again.requests);
+        foreach (ref e; fresh.entries)
+            assert(mixed.entries.canFind(e), "it does not rest on " ~ e.path);
+        return plan;
     }
 
     private const(Variant) variantIn(const VariantPlan plan, size_t request, string pkg) @safe
@@ -1933,4 +2387,38 @@ import sparkles.build_graph.canonicalize : canonicalizeDFlags;
     options.profiles = [RequestProfile.init, RequestProfile.init];
     const shared_ = planVariants(rs, options, tree);
     assert(shared_.hasValue && shared_.value.requests[0] == shared_.value.requests[1]);
+}
+
+/// BGP6: a plan that takes a kept plan's scans is the fresh one: where nothing
+/// changed every closure is taken, and a file that appears, is gone, or
+/// mentions another version makes those that hold it anew, no other.
+@("build_graph.variants.heldScans")
+@safe unittest
+{
+
+    size_t closures;
+    string[string] with_(string path, string text_)
+    {
+        auto files = fixtureFiles;
+        if (text_ is null)
+            files.remove(path);
+        else
+            files[path] = text_;
+        return files;
+    }
+    cast(void) plannedFrom(fixtureFiles, fixtureFiles, closures, "t1", "t2");
+    const all = closures;
+    assert(all > 2);
+    // A new file of `t2`'s, which a version it mentions is passed to: `t1` and
+    // the libraries hold.
+    cast(void) plannedFrom(fixtureFiles, with_("/r/t2/source/more.d", "module more;\nversion (T2Only) {}\n"), closures,
+        "t1", "t2");
+    assert(closures > 0 && closures < all);
+    // A file gone, and a mention that keeps an identifier in a dependency.
+    cast(void) plannedFrom(with_("/r/t2/source/more.d", "module more;\n"), fixtureFiles, closures, "t1", "t2");
+    assert(closures > 0);
+    auto plan = plannedFrom(fixtureFiles, with_("/r/leaf/source/leaf.d", "module leaf;\nversion (T1Only) int leaf;\n"),
+        closures, "t1", "t2");
+    assert(variantIn(plan, 0, "r:leaf").keptVersions.canFind("T1Only"), "the edit is seen");
+    assert(closures < all);
 }

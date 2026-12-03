@@ -2072,7 +2072,10 @@ made with kept summaries **must** be the plan made without them. A dry run
 **may** be kept the same way, keyed by the program, the `PKG_CONFIG*` and
 `NIX_PKG_CONFIG*` variables and the query, only while the program, every
 directory those variables name, and its compiled-in default lie in the Nix
-store (BGP2's condition for holding a query unasked).
+store (BGP2's condition for holding a query unasked). So **may** what a
+compiler answers to `--version`, keyed by its path and where that leads, while
+both lie in the Nix store. What a plan asked for **may** be kept again as one
+file per request, read whole, under a digest of it.
 
 **BGP4: A fresh plan reads each thing once.** Within one plan, a tree
 **must** look each path up, read each file and stat each entry at most once,
@@ -2122,13 +2125,41 @@ hold:
   or still does.
 
 A root that was not listed, parts that do not parse or are another plan's, a
-summary the store no longer holds, and the divergent mode (D13) **must** plan
-afresh. So **must** a change of any other kind: a file that appears or is
-gone, or an edit to a recipe. A text file beneath a string import root holds
-while it mentions the same identifiers.
+summary the store no longer holds, and the divergent mode (D13) take the plan
+whole for no edit. A text file beneath a string import root holds while it
+mentions the same identifiers.
 
-A plan taken back **must** equal the one made afresh: its actions, edges, text
-and artifacts; and it **must** say it read all that one read. A plan made while
+**A plan made in part.** When some reads of a kept plan do not hold (a file
+that appears or is gone, an edit to a recipe, a summary that changed
+otherwise) and every other read is known to, the planner **must** make again
+only what read one of them:
+
+- a request is resolved again unless each read its resolution made holds; the
+  plan is kept with what each request resolved to and what that read, the
+  request named by all of it (its directory, configuration, build type,
+  platform, registry sources and variables);
+- a closure is followed again unless each file in it, and each listing it was
+  found by, holds; its facts (the identifiers it mentions, and why none may be
+  pruned) are taken with it, and the `isVersion` lint is made, as a fresh plan
+  makes it, over each of its files that may use one;
+- a layout verdict is made again unless it found nothing, on bytes that hold,
+  and each module it asked about answers as it did.
+
+The rest of planning runs whole on those parts. A recipe a request reads only
+to find a package by name **must** be recorded for that request by the name
+alone (`recipe-name`), so another package's recipe resolves nothing again. The
+requests of a planner ask for no hidden edges (BGR8), which read every recipe.
+A changed variable, `pkg-config` answer, toolchain or request, a refused
+lookup, and parts that do not parse or are another plan's take nothing. A plan
+made in part that fails **must** be made again taking nothing, so it fails as
+a fresh one does. An entry that held by its own identity keeps that identity in
+the plan made from it; any other is identified anew. A plan may be kept while
+the run it was made for goes on; its actions are named by the digest of its
+contents (BGS12), taken before.
+
+A plan taken back, whole or in part, **must** equal the one made afresh: its
+actions, edges, text and artifacts; and it **must** say it read all that one
+read. A plan made while
 a `pkg-config` query got no answer (it could not be started, or was killed)
 **must not** be kept. With `SPARKLES_CI_PLAN_SHADOW=1`
 the driver **must** also plan afresh, compare, and fail the run on any
@@ -2138,7 +2169,9 @@ query got no answer, is none; so is one a second fresh plan does not show. The
 value `independent` plans afresh without the store's summaries and answers. A dry run or an explanation, which writes
 nothing, makes no check. Without the
 variable it **must** do so for one run in fifty that took a kept plan, after
-the run's work; `SPARKLES_CI_PLAN_SHADOW=0` turns that off. CI sets it to 1.
+the run's work; `SPARKLES_CI_PLAN_SHADOW=0` turns that off. CI sets it to
+`independent`: a summary or answer the store holds wrongly would be in both
+plans otherwise.
 
 **BGP7: The whole-run record degrades per action.** A record **must** be named
 by the plan's request and selection, not by the plan, and **must** hold, for
@@ -2150,12 +2183,18 @@ them answer (probe blocks, candidates, an ancestor's listing), and every fact
 noted outside an action's key and lookup **must** be held for every hit, and
 carried into each later record. A run **must** check
 every fact; a fact held for every hit, which the record
-names, that no longer holds serves nothing. A directory whose identity moved
+names, that no longer holds serves nothing, but a listing. A directory whose identity moved
 holds while its entries' names and kinds are those recorded, and a probe block
 or a list of manifests while its bytes are.
 Otherwise each hit **must** be served while its action is planned as it was,
 its facts and groups hold, and every keyed producer of its action is served;
-every other action is looked up. A run that served or looked up results
+every other action is looked up. A listing that changed (a file that
+appeared, is gone, or changed kind) serves a hit whose lookup rested on a
+probe block (BGK2) only while that block, decided again on the listings of
+now, finds each of its candidates absent; one whose list of manifests did not
+start with the manifest it was served through, or which rests on candidates
+outside a block, is looked up; one that rests on no listing is served. The
+listing is recorded as it is now. A run that served or looked up results
 **must** keep a record of them, the served ones with the facts they rested
 on, without any hit whose keyed producer it does not hold; a run that ran an
 action keeps the rest; one whose key or lookup read the output of an action
