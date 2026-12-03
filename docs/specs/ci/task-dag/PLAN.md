@@ -496,10 +496,10 @@ lacks, and the comparison examples need clones it lacks. Standalone, on pc2,
 1,773 ms as a single node, and `ci check reference-links` 187 ms, against
 193 ms and 781 ms. `ci test --build-only` takes 294 ms on both sides.
 
-Open: a sanitized test root's object holds the path of its generated root
-module, which names the run directory, so each run's differs and the
-determinism check fails whenever it samples one. AddressSanitizer stores that
-path, and `--ffile-prefix-map` does not reach it.
+A sanitized test root's object is the same in every run, so the determinism
+check may sample one: its generated root module, which lies in the run
+directory, is the first source LDC is given (build graph BGA5), and the path
+AddressSanitizer stores is the last emitted one's, a source in the tree.
 
 The dub path keeps each route: the watch rounds plan `dub test` legs as
 tasks (`watch_round.d`), `ci commits build-each` builds a package planning

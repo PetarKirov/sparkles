@@ -461,6 +461,16 @@ identity could hash one driver while the compiler runs another.
   `./libs/base/src/…`, and so is the debug information's compilation
   directory, which is the root itself. Store paths name no worktree, so this
   map leaves them alone; BGA11 maps the toolchain's for another reason.
+- **Generated test root:** a test root's compile **must** map its generated
+  module's directory, which lies in the run directory, to `generated`, and on
+  LDC **must** pass that module before every other source. LDC names a single
+  object's LLVM module after the last source it emits code for, and no prefix
+  map reaches that name, which AddressSanitizer and ThinLTO store in the
+  object. So the object is the same in every run. AddressSanitizer reports
+  that one name, relative to the root, as the file of every global variable in
+  the object, whichever file defines it. The exception is a root with no other
+  source that LDC emits host code for (none, only `.di` files, or only
+  `@compute` device modules): its object still names the run directory there.
 - **Fallback:** with a compiler that cannot map them, the repository root's
   absolute path is part of the action key.
 
