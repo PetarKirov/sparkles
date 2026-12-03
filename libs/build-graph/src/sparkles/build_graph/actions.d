@@ -958,16 +958,22 @@ string[] compileArgv(ref const Variant v, string root, const Tools build, TaskId
         argv ~= (ldc ? "-d-version=" : "-version=") ~ id;
     foreach (id; s.debugVersions)
         argv ~= (ldc ? "-d-debug=" : "-debug=") ~ id;
+    // The generated module lies in its producer's output directory, which the
+    // run chooses: mapped to a fixed name, as the root is.
+    if (!generatedRoot.empty)
+        argv ~= prefixMap ~ "$IN(" ~ generatedRoot.text ~ ")=generated";
+    // LDC names the LLVM module of a single object after the last source it
+    // emits code for (it emits them in reverse), and no prefix map reaches
+    // that name, which AddressSanitizer and ThinLTO store in the object. So
+    // the generated module goes first there: it names the object only when
+    // LDC emits host code for no other source.
+    if (!generatedRoot.empty && ldc)
+        argv ~= inputPath(generatedRoot, "dub_test_root.d");
     foreach (f; s.sourceFiles)
         if (!isLinkerInput(f))
             argv ~= relative(f, root);
-    if (!generatedRoot.empty)
-    {
-        // The generated module lies in its producer's output directory,
-        // which the run chooses: mapped to a fixed name, as the root is.
-        argv ~= prefixMap ~ "$IN(" ~ generatedRoot.text ~ ")=generated";
+    if (!generatedRoot.empty && !ldc)
         argv ~= inputPath(generatedRoot, "dub_test_root.d");
-    }
     return canonicalizeToolArgv(argv, v.toolchain.vendor);
 }
 
@@ -1498,6 +1504,77 @@ version (unittest)
                         ++testRoots;
                 }, (_) {});
         assert(compiles && testRoots == 1, text(compiler, ": ", compiles, " compiles, ", testRoots, " test roots"));
+    }
+}
+
+/// BGA5: a test root's object is the same from two run directories, though
+/// its generated module lies in them: plain, and where the compiler stores the
+/// LLVM module's name (AddressSanitizer, ThinLTO).
+@("build_graph.actions.compileArgv.objectsNameNoRunDirectory")
+@system unittest
+{
+    import std.algorithm.iteration : map, splitter;
+    import std.array : array;
+    import std.file : exists, mkdirRecurse, read, rmdirRecurse, tempDir, write;
+    import std.path : buildPath, dirName;
+    import std.process : Config, environment, execute, thisProcessID;
+    import std.string : representation;
+    import sparkles.build_graph.execute : RunLayout, expand;
+    import sparkles.test_runner.skip : skipTest;
+
+    string ldc;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (dir.length && exists(buildPath(dir, "ldc2")))
+        {
+            ldc = buildPath(dir, "ldc2");
+            break;
+        }
+    if (!ldc.length)
+        return skipTest("no ldc2 on PATH");
+
+    const top = buildPath(tempDir, text("run-directory-objects-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            rmdirRecurse(top);
+    const root = buildPath(top, "r");
+    foreach (name, source; [
+        "t1/source/t1.d": "module t1;\n__gshared int[4] table = [1, 2, 3, 4];\n"
+            ~ "int at(int i) { assert(i != 7, __FILE__); return table[i]; }\nunittest { assert(at(1) == 2); }\n",
+        "mid/source/mid.d": "module mid;\n", "leaf/source/leaf.d": "module leaf;\n"])
+    {
+        mkdirRecurse(dirName(buildPath(root, name)));
+        write(buildPath(root, name), source);
+    }
+
+    foreach (flags; [[], ["-fsanitize=address"], ["-flto=thin"], ["-g", "-cov"], ["-fsanitize=address", "-g", "-cov"]])
+    {
+        const g = graphWith([[":t1", "unittest"]], null, Tools(compiler: ldc), null, ["linux", "posix"], "ldc",
+            [RequestProfile(flags.dup)]);
+        immutable(ubyte)[][2] objects;
+        foreach (k, run; ["run-1111", "run-2222"])
+        {
+            const layout = RunLayout(root, buildPath(top, run));
+            foreach (ref a; g.actions)
+                if (a.kind == ActionKind.generate)
+                {
+                    mkdirRecurse(layout.outOf(a.id));
+                    write(buildPath(layout.outOf(a.id), "dub_test_root.d"),
+                        "module dub_test_root;\nstatic import t1;\n__gshared int[3] own = [1, 2, 3];\n"
+                        ~ "void main() { assert(own[0] == 1, __FILE__); }\n");
+                }
+            foreach (ref a; g.actions)
+                if (a.kind == ActionKind.compile && a.id.text.canFind("test-root"))
+                {
+                    const argv = a.action.match!((ref const ProcessAction p) => p.argv.dup, (_) => string[].init);
+                    assert(argv.canFind!(x => x.endsWith("/dub_test_root.d")), text(argv));
+                    mkdirRecurse(layout.outOf(a.id));
+                    const r = execute(argv.map!(x => expand(x, layout, a.id)).array, null, Config.none, size_t.max, root);
+                    assert(r.status == 0, r.output);
+                    objects[k] = cast(immutable(ubyte)[]) read(buildPath(layout.outOf(a.id), a.outputs[0].path));
+                }
+        }
+        assert(objects[0].length && objects[0] == objects[1], text("the objects differ under ", flags));
+        assert(!objects[0].canFind("run-1111".representation), text("the object names its run under ", flags));
     }
 }
 
