@@ -19,6 +19,8 @@ struct DqlPathDoc
     string description;
     string example;
     string[] aliases;
+    /// Unit symbols accepted on numeric literals for this field (empty if dimensionless).
+    string[] acceptedUnits;
 }
 
 /// Tutorial example strings derived from a doc set, so the help never
@@ -208,10 +210,13 @@ void writeDqlHelp(Writer)(ref Writer w, scope const(DqlPathDoc)[] paths,
     writeStyled(w, depth, i"  {bold Pattern Matching Functions}\n");
     writeExampleLine(w, depth, "regexMatch(path, `re`)", "Regular expression matching",
         t.textPath.length ? "regexMatch(" ~ t.textPath ~ ", `^[a-z]+$`)" : "");
-    writeExampleLine(w, depth, "globMatch(path, `pat`)", "Glob wildcard matching",
-        t.textPath.length ? "globMatch(" ~ t.textPath ~ ", `*test*`)" : "");
-    writeExampleLine(w, depth, "fuzzyMatch(path, `q`)", "Typo-tolerant fuzzy ranking search",
-        t.textPath.length ? "fuzzyMatch(" ~ t.textPath ~ ", `hello`)" : "");
+    version (DqlNoFuzzy) {} else
+    {
+        writeExampleLine(w, depth, "globMatch(path, `pat`)", "Glob wildcard matching",
+            t.textPath.length ? "globMatch(" ~ t.textPath ~ ", `*test*`)" : "");
+        writeExampleLine(w, depth, "fuzzyMatch(path, `q`)", "Typo-tolerant fuzzy ranking search",
+            t.textPath.length ? "fuzzyMatch(" ~ t.textPath ~ ", `hello`)" : "");
+    }
     writeStyled(w, depth, i"\n");
 
     writeStyled(w, depth, i"  {bold Logical Combinators}\n");

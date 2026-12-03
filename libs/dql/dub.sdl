@@ -11,14 +11,22 @@ importPaths "src"
 dflags "-preview=in" "-preview=dip1000"
 
 dependency "sparkles:base" path="../.."
-dependency "sparkles:fuzzy" path="../.."
-dependency "sparkles:metadata" path="../.."
+dependency "sparkles:reflection" path="../.."
 
 configuration "library" {
     targetType "library"
+    dependency "sparkles:fuzzy" path="../.."
+}
+
+// Dependency-minimal configuration without `sparkles:fuzzy` (`globMatch` and
+// `fuzzyMatch` return a parse error; all other DQL features work unchanged).
+configuration "core" {
+    targetType "library"
+    versions "DqlNoFuzzy"
 }
 
 configuration "unittest" {
+    dependency "sparkles:fuzzy" path="../.."
     dependency "sparkles:test-runner" path="../.."
     // Integration schemas over the real event vocabularies: the queried
     // types are ordinary library values; the DQL side reads them through the
