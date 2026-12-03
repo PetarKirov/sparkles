@@ -246,7 +246,8 @@ the same variant exactly when they produce interchangeable object code.
 - its configuration, including one chosen by a consumer's `subConfiguration`;
 - its role (BGV2);
 - its resolved build options and flags, including coverage instrumentation,
-  sanitizers and optimization, after inheritance (BGR3);
+  sanitizers and optimization, after inheritance (BGR3) and algebraic `dflags`
+  canonicalization (BGA6, D64);
 - its versions and debug versions after inheritance, pruned as below;
 - the inheritance mode (BGR3);
 - the toolchain identity (§8);
@@ -463,12 +464,52 @@ identity could hash one driver while the compiler runs another.
 - **Fallback:** with a compiler that cannot map them, the repository root's
   absolute path is part of the action key.
 
-**BGA6: Argument normalization.** Before an action's argument vector enters its
-key (§5), the absolute repository root **must** be replaced by a fixed
-placeholder, the action's private output directory by another, and its
-measurement directory by a third. No other
-argument is rewritten. So a prefix-map argument naming a worktree hashes
-equally in every worktree.
+**BGA6: Argument normalization.** Every lowered `ProcessAction`'s argument
+vector **must** pass through two deterministic normalizations before execution
+and before entering its key (§5):
+
+1. **Algebraic `execv` canonicalization ($\pi$):** for recognized toolchain
+   executables (`ldc2`, `dmd`), `argv[1 .. $]` is reduced to its canonical normal
+   form over `sparkles:core-cli`'s `ArgvSchema` (D64). Without a barrier, $\pi$
+   maps `argv[1 .. $]` into $\text{Sets}(\text{commutative}) \times
+   \text{LastWins}(\text{overrideGroup}) \times \text{Tail}$, where
+   `firstWinsOrdered`, `ordered`, and positionals share one ordered tail (so
+   `-I=a -L-lfoo` and `-L-lfoo -I=a` stay distinct). Specifically: alias/separator
+   desugaring, deduplicated sorted `commutative` flags (`-lib`, `-c`, `-oq`,
+   `-singleobj`, `-cleanup-obj`, `-linkonce-templates`, `-cov`, `-cov=ctfe`,
+   `-fdmd-trace-functions`, `-v`, `-o-`, `-lowmem`, `-shared`, `-d-version=*`,
+   `-d-debug=*`, `-fsanitize=*`, LDC `-preview=*`/`-revert=*`, DMD `-gs`,
+   `-profile`, `-profile=gc`), `lastWins` override groups (`-O0`..`-O3`/`-Os`/`-Oz`,
+   `-w`/`-wi`, `-d`/`-dw`/`-de`, `-g`/`-gc`/`--gline-tables-only`, `--linker=*`,
+   `-checkaction=*`, `-boundscheck=*`, `-mcpu=*`, `-mtriple=*`, `-gcc=*`,
+   `-of=*`, `-od=*`, `-fvisibility=*`, `-relocation-model=*`, `-flto=*`,
+   `-mexec-model=*`, `--cov-increment=*`, `-enable-inlining`, `-enable-color`,
+   DMD `-color`, and LDC
+   `--makedeps=*`/`--makedeps-probes=*`/`--makedeps-absent=*`/`--makedeps-digests=*`),
+   and the shared tail of `firstWinsOrdered` search paths (`-I=`, `-J=`,
+   `-P-I`/`-P=-I`, `-L-L`) and exact-order `ordered` sequences
+   (`--ffile-prefix-map=`, `--fdebug-prefix-map=`, `-mdcompute-targets=*`, DMD
+   `-preview=*`/`-revert=*` and `-makedeps=*`, `-L-l`, `-L*`, `-P-D*`, `-P-U*`,
+   `-Xcc`, `-conf`, positionals). Any unrecognized flag, response file (`@file`),
+   `--`, or explicit `=val` on a non-`lastWins` boolean toggle acts as a
+   soundness barrier, keeping itself and all subsequent tokens verbatim in
+   order. Unrecognized executables keep their raw `argv` unchanged.
+
+   **Laws and guarantee:** $\pi(\pi(x)) = \pi(x)$ holds for all $x$;
+   $\pi(xy) = \pi(\pi(x)\pi(y))$ holds only when $x$ contains no barrier and the
+   split falls between complete flags (with barriers, equal canonical form is
+   not a congruence). Soundness is one-way: $\pi(x) = \pi(y) \implies
+   \text{Outputs}(x) = \text{Outputs}(y)$ (the converse is not promised),
+   except that a diagnostic the compiler would emit once per repeated flag may
+   appear once instead of repeatedly (BGA7 counts diagnostics as outputs; since
+   the build executes only $\pi(\text{argv})$, stored diagnostics always match
+   what ran).
+
+2. **Relocatable placeholders:** before an action's argument vector enters its
+   key (§5), the absolute repository root **must** be replaced by a fixed
+   placeholder, the action's private output directory by another, and its
+   measurement directory by a third. So a prefix-map argument naming a worktree
+   hashes equally in every worktree.
 
 **BGA7: Diagnostics are outputs.** An action's standard output, standard error
 and exit status **must** be recorded with its outputs and replayed on a cache
