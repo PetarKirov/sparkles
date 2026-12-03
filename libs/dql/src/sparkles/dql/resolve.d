@@ -20,10 +20,12 @@ $(UL
 */
 module sparkles.dql.resolve;
 
+import core.time : Duration;
 import std.meta : staticIndexOf;
 import std.sumtype : match;
 import std.traits : ReturnType, TemplateArgsOf, Unqual, getUDAs, hasUDA,
     isStaticArray;
+import std.typecons : Nullable;
 
 import sparkles.dql.convention : consume, consumeIndex, fieldAliasesOf,
     fieldSegmentName, getterAliasesOf, getterName, includeField, queryGetters,
@@ -46,7 +48,20 @@ private DqlResolution resolveValue(T, string suffix, Sink)(ref const T value,
 {
     alias K = typeKindOf!T;
 
-    static if (isScalarKind(K))
+    static if (is(Unqual!T == Nullable!U, U))
+    {
+        if (value.isNull)
+            return DqlResolution.absent;
+        return resolveValue!(U, suffix, Sink)(value.get, path, sink, hops);
+    }
+    else static if (is(Unqual!T == Duration))
+    {
+        if (path.length)
+            return DqlResolution.unknown;
+        sink(value.total!"hnsecs"());
+        return DqlResolution.value;
+    }
+    else static if (isScalarKind(K))
     {
         if (path.length)
             return DqlResolution.unknown;
@@ -154,7 +169,10 @@ private DqlResolution resolveValue(T, string suffix, Sink)(ref const T value,
                     // the same, and only the, spellings the schema lists.
                     static if (typeKindOf!F != TypeKind.sumType
                         && (isScalarKind(typeKindOf!F)
-                            || !is(queryValueLikeGetter!F == void)))
+                            || is(Unqual!F == Nullable!U, U)
+                            || is(Unqual!F == Duration)
+                            || !is(queryValueLikeGetter!F == void)
+                            || isTextSliceLike!F))
                         static foreach (aliasName; fieldAliasesOf!(T, i))
                             if (!consumed)
                                 consumed = consume(path, aliasName);
@@ -183,17 +201,14 @@ private DqlResolution resolveValue(T, string suffix, Sink)(ref const T value,
                             consumed = consume(path, aliasName);
                     if (consumed)
                     {
+                        import sparkles.dql.schema : isSchemaLeaf;
+
                         matched = true;
                         alias R = ReturnType!getter;
-                        static if (isScalarKind(typeKindOf!R))
+                        static if (isSchemaLeaf!R)
                         {
-                            if (consumed == path.length)
-                            {
-                                sink(propertyValue!(T, getter)(value));
-                                result = DqlResolution.value;
-                            }
-                            else
-                                result = DqlResolution.unknown;
+                            auto val = propertyValue!(T, getter)(value);
+                            result = resolveValue!(R, suffix, Sink)(val, path[consumed .. $], sink, hops + 1);
                         }
                         else
                             result = DqlResolution.unknown;
@@ -640,4 +655,51 @@ bool resolveDqlCategory(Schema)(ref const Schema.Subject subject,
     assert(resolveDqlPath!Schema(holder, "text", sink)
         == DqlResolution.value);
     assert(hit);
+}
+
+@("dql.resolve: @property getters returning Duration and unit-tagged structs")
+@safe unittest
+{
+    import core.time : Duration, msecs;
+    import sparkles.dql.schema : DqlSchema;
+    import sparkles.dql.ast : DqlUnitDef;
+
+    struct MetricSize
+    {
+        private ulong raw_;
+        static immutable DqlUnitDef[] dqlUnitTable = [
+            DqlUnitDef("B", 1),
+            DqlUnitDef("KiB", 1024),
+        ];
+        @property ulong value() const pure nothrow @nogc => raw_;
+    }
+
+    struct Subject
+    {
+        @property Duration elapsed() const pure nothrow @nogc => 250.msecs;
+        @property MetricSize size() const pure nothrow @nogc => MetricSize(2048);
+    }
+
+    alias Schema = DqlSchema!Subject;
+    Subject s;
+
+    bool sawDuration;
+    bool sawUnit;
+    struct Sink
+    {
+        bool* dHit;
+        bool* uHit;
+        void opCall(V)(in V) {}
+        void opCall(long hnsecs) { *dHit = hnsecs == 250.msecs.total!"hnsecs"(); }
+        void opCall(ulong bytes) { *uHit = bytes == 2048; }
+    }
+
+    Sink sink;
+    sink.dHit = &sawDuration;
+    sink.uHit = &sawUnit;
+
+    assert(resolveDqlPath!Schema(s, "elapsed", sink) == DqlResolution.value);
+    assert(sawDuration);
+    assert(resolveDqlPath!Schema(s, "size", sink) == DqlResolution.value);
+    assert(sawUnit);
 }

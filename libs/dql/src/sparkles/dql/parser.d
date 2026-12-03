@@ -13,10 +13,14 @@ import sparkles.base.text.readers : readQuotedString;
 import sparkles.base.text.span : TextSpan;
 import sparkles.dql.ast;
 import sparkles.dql.engine : DqlEngine, DqlParseError;
-import sparkles.dql.schema : isDqlCategory, isDqlPath;
-import sparkles.fuzzy.common : PathFlavor;
-import sparkles.fuzzy.glob : compileGlob, GlobProgram;
-import sparkles.fuzzy.query : parseQuery;
+import sparkles.dql.schema : dqlUnitsFor, isDqlCategory, isDqlPath;
+version (DqlNoFuzzy) {}
+else
+{
+    import sparkles.fuzzy.common : PathFlavor;
+    import sparkles.fuzzy.glob : compileGlob, GlobProgram;
+    import sparkles.fuzzy.query : parseQuery;
+}
 
 @safe:
 
@@ -46,6 +50,15 @@ enum DqlTokenKind : ubyte
     fnFuzzyMatch, // fuzzyMatch
 }
 
+/// Operator syntax accepted by `DqlLexer` / `parseDql`.
+enum DqlSyntaxMode : ubyte
+{
+    /// Standard D-native operators: `&&`, `||`, `==` (SPEC §1).
+    standard,
+    /// Also accepts single-character `&`, `|`, `=` shorthands.
+    shorthand,
+}
+
 /// Token with byte span and typed payload.
 struct DqlToken
 {
@@ -55,6 +68,8 @@ struct DqlToken
     bool boolValue = false;
     TextSpan span;
     DqlValue number;
+    /// Optional unit suffix attached to a `numberLiteral` (empty when unsuffixed).
+    TextSpan unit;
 }
 
 /// Tokenizer for DQL expressions.
@@ -63,6 +78,7 @@ struct DqlLexer
     const(char)[] source;
     size_t cursor;
     UniqueBuffer!(char, 64) unescapeBuffer;
+    DqlSyntaxMode mode = DqlSyntaxMode.standard;
 
     @safe:
 
@@ -128,6 +144,12 @@ struct DqlLexer
         if (c == ',') { cursor++; return ok!DqlParseError(DqlToken(DqlTokenKind.kwOr, engine.intern(","), 0, false, TextSpan.of(cast(uint) start, cast(uint) cursor))); }
         if (c == '(') { cursor++; return ok!DqlParseError(DqlToken(DqlTokenKind.lParen, engine.intern("("), 0, false, TextSpan.of(cast(uint) start, cast(uint) cursor))); }
         if (c == ')') { cursor++; return ok!DqlParseError(DqlToken(DqlTokenKind.rParen, engine.intern(")"), 0, false, TextSpan.of(cast(uint) start, cast(uint) cursor))); }
+        if (mode == DqlSyntaxMode.shorthand)
+        {
+            if (c == '&') { cursor++; return ok!DqlParseError(DqlToken(DqlTokenKind.kwAnd, engine.intern("&"), 0, false, TextSpan.of(cast(uint) start, cast(uint) cursor))); }
+            if (c == '|') { cursor++; return ok!DqlParseError(DqlToken(DqlTokenKind.kwOr, engine.intern("|"), 0, false, TextSpan.of(cast(uint) start, cast(uint) cursor))); }
+            if (c == '=') { cursor++; return ok!DqlParseError(DqlToken(DqlTokenKind.opEq, engine.intern("="), 0, false, TextSpan.of(cast(uint) start, cast(uint) cursor))); }
+        }
 
         // 3. Numbers
         if ((c >= '0' && c <= '9')
@@ -252,7 +274,10 @@ struct DqlLexer
                 continue;
             }
 
-            if (!based && (ch == '.' || ch == 'e' || ch == 'E'))
+            if (!based && (ch == '.' || ((ch == 'e' || ch == 'E')
+                && cursor + 1 < source.length
+                && ((source[cursor + 1] >= '0' && source[cursor + 1] <= '9')
+                    || source[cursor + 1] == '+' || source[cursor + 1] == '-'))))
             {
                 floating = true;
                 break;
@@ -271,6 +296,12 @@ struct DqlLexer
                 if ((ch >= '0' && ch <= '9') || ch == '.' || ch == 'e'
                     || ch == 'E' || ch == '+' || ch == '-')
                 {
+                    // Stop before an exponent marker only if it actually begins
+                    // a unit suffix (e.g. `1.5GiB` stops at `G`; `1.5e2` keeps `e`).
+                    if ((ch == 'e' || ch == 'E') && !(cursor + 1 < source.length
+                        && ((source[cursor + 1] >= '0' && source[cursor + 1] <= '9')
+                            || source[cursor + 1] == '+' || source[cursor + 1] == '-')))
+                        break;
                     unescapeBuffer ~= ch;
                     cursor++;
                     continue;
@@ -286,8 +317,11 @@ struct DqlLexer
             auto parsed = readDecimalFloat(rest);
             if (parsed.hasError || rest.length)
                 return numberError(start, "invalid floating-point literal");
-            return makeNumberToken(engine, start, DqlValue(parsed.value));
+            const unitSpan = scanUnitSuffix(engine);
+            return makeNumberToken(engine, start, DqlValue(parsed.value), unitSpan);
         }
+
+        const unitSpan = based ? TextSpan.init : scanUnitSuffix(engine);
 
         if (negative)
         {
@@ -295,15 +329,35 @@ struct DqlLexer
             if (magnitude > limit)
                 return numberError(start, "signed integer literal overflow");
             const value = magnitude == limit ? long.min : -cast(long) magnitude;
-            return makeNumberToken(engine, start, DqlValue(value));
+            return makeNumberToken(engine, start, DqlValue(value), unitSpan);
         }
         if (magnitude <= long.max)
-            return makeNumberToken(engine, start, DqlValue(cast(long) magnitude));
-        return makeNumberToken(engine, start, DqlValue(magnitude));
+            return makeNumberToken(engine, start, DqlValue(cast(long) magnitude), unitSpan);
+        return makeNumberToken(engine, start, DqlValue(magnitude), unitSpan);
+    }
+
+    private TextSpan scanUnitSuffix(ref DqlEngine engine)
+    {
+        if (cursor >= source.length)
+            return TextSpan.init;
+        const c0 = source[cursor];
+        if (!((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z')))
+            return TextSpan.init;
+        const unitStart = cursor;
+        while (cursor < source.length)
+        {
+            const ch = source[cursor];
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+                || (ch >= '0' && ch <= '9') || ch == '_')
+                cursor++;
+            else
+                break;
+        }
+        return engine.intern(source[unitStart .. cursor]);
     }
 
     private Expected!(DqlToken, DqlParseError) makeNumberToken(
-        ref DqlEngine engine, size_t start, DqlValue value)
+        ref DqlEngine engine, size_t start, DqlValue value, TextSpan unit = TextSpan.init)
     {
         DqlToken token = DqlToken(
             DqlTokenKind.numberLiteral,
@@ -313,12 +367,20 @@ struct DqlLexer
             TextSpan.of(cast(uint) start, cast(uint) cursor),
         );
         token.number = value;
+        token.unit = unit;
         return ok!DqlParseError(token);
     }
 
     private Expected!(DqlToken, DqlParseError) numberError(
         size_t start, string message)
         => err!DqlToken(DqlParseError(message, start, cursor - start));
+}
+
+private struct PendingUnit
+{
+    uint nodeIndex;
+    TextSpan unit;
+    TextSpan span;
 }
 
 /// Recursive Pratt parser with binding-power operator precedence.
@@ -328,13 +390,16 @@ struct DqlParser
     DqlLexer lexer;
     DqlToken currentToken;
     DqlFilter filter;
+    PendingUnit[] pendingUnits;
 
     @safe:
 
-    this(ref DqlEngine eng, scope const(char)[] source) @trusted
+    this(ref DqlEngine eng, scope const(char)[] source,
+        DqlSyntaxMode mode = DqlSyntaxMode.standard) @trusted
     {
         engine = &eng;
         lexer = DqlLexer(source, 0);
+        lexer.mode = mode;
     }
 
     Expected!(DqlFilter, DqlParseError) parseFilter()
@@ -499,6 +564,8 @@ struct DqlParser
                 const span = TextSpan.of(token.span.startOffset, valToken.span.endOffset);
                 uint nodeIdx = cast(uint) filter.nodes.length;
                 filter.nodes ~= DqlAstNode(DqlNodeKind.compare, ComparePayload(token.text, op, dqlVal), span);
+                if (valToken.kind == DqlTokenKind.numberLiteral && valToken.unit.length > 0)
+                    pendingUnits ~= PendingUnit(nodeIdx, valToken.unit, valToken.span);
                 return ok!DqlParseError(nodeIdx);
             }
 
@@ -583,22 +650,36 @@ struct DqlParser
         }
         else if (fnKind == DqlTokenKind.fnGlobMatch)
         {
-            GlobProgram!() prog;
-            auto compileRes = compileGlob(patSlice, PathFlavor.unix, false, prog,
-                engine.matcherWorkspace().textWorkspace());
-            if (compileRes.hasError)
-                return err!uint(DqlParseError("invalid glob pattern: " ~ compileRes.error.context, fnSpan.startOffset, fnSpan.length));
-            const uint gIdx = engine.registerGlob(prog);
-            filter.nodes ~= DqlAstNode(DqlNodeKind.glob, GlobPayload(path, gIdx), span);
+            version (DqlNoFuzzy)
+            {
+                return err!uint(DqlParseError("globMatch is disabled in this build (DqlNoFuzzy)", fnSpan.startOffset, fnSpan.length));
+            }
+            else
+            {
+                GlobProgram!() prog;
+                auto compileRes = compileGlob(patSlice, PathFlavor.unix, false, prog,
+                    engine.matcherWorkspace().textWorkspace());
+                if (compileRes.hasError)
+                    return err!uint(DqlParseError("invalid glob pattern: " ~ compileRes.error.context, fnSpan.startOffset, fnSpan.length));
+                const uint gIdx = engine.registerGlob(prog);
+                filter.nodes ~= DqlAstNode(DqlNodeKind.glob, GlobPayload(path, gIdx), span);
+            }
         }
         else if (fnKind == DqlTokenKind.fnFuzzyMatch)
         {
-            auto qRes = parseQuery(patSlice,
-                engine.matcherWorkspace().textWorkspace());
-            if (!qRes.hasValue)
-                return err!uint(DqlParseError("invalid fuzzy query", fnSpan.startOffset, fnSpan.length));
-            const uint fIdx = engine.registerFuzzy(qRes.value);
-            filter.nodes ~= DqlAstNode(DqlNodeKind.fuzzy, FuzzyPayload(path, fIdx), span);
+            version (DqlNoFuzzy)
+            {
+                return err!uint(DqlParseError("fuzzyMatch is disabled in this build (DqlNoFuzzy)", fnSpan.startOffset, fnSpan.length));
+            }
+            else
+            {
+                auto qRes = parseQuery(patSlice,
+                    engine.matcherWorkspace().textWorkspace());
+                if (!qRes.hasValue)
+                    return err!uint(DqlParseError("invalid fuzzy query", fnSpan.startOffset, fnSpan.length));
+                const uint fIdx = engine.registerFuzzy(qRes.value);
+                filter.nodes ~= DqlAstNode(DqlNodeKind.fuzzy, FuzzyPayload(path, fIdx), span);
+            }
         }
 
         return ok!DqlParseError(nodeIdx);
@@ -639,24 +720,111 @@ struct DqlParser
     }
 }
 
+private ulong unitGcd(ulong a, ulong b) @safe pure nothrow @nogc
+{
+    while (b != 0)
+    {
+        const t = a % b;
+        a = b;
+        b = t;
+    }
+    return a == 0 ? 1 : a;
+}
+
+/// Applies an exact rational unit scale (`num / den`) to a parsed numeric literal.
+private Expected!(DqlValue, string) applyUnitScale(in DqlValue raw, in DqlUnitDef unit) @safe pure nothrow @nogc
+{
+    if (unit.den == 0)
+        return err!DqlValue("unit denominator must be non-zero");
+    const g = unitGcd(unit.num, unit.den);
+    const num = unit.num / g;
+    const den = unit.den / g;
+
+    return raw.match!((auto ref v) {
+        alias V = typeof(v);
+        static if (is(V == const(long)) || is(V == long))
+        {
+            const neg = v < 0;
+            const ulong mag = neg ? (v == long.min ? cast(ulong) long.max + 1 : cast(ulong)(-v)) : cast(ulong) v;
+            const g2 = unitGcd(mag, den);
+            const mRed = mag / g2;
+            const dRed = den / g2;
+            if (dRed == 1)
+            {
+                if (num != 0 && mRed > ulong.max / num)
+                    return err!DqlValue("scaled numeric literal overflow");
+                const scaled = mRed * num;
+                if (neg)
+                {
+                    enum limit = cast(ulong) long.max + 1;
+                    if (scaled > limit)
+                        return err!DqlValue("scaled signed literal overflow");
+                    return ok!string(DqlValue(scaled == limit ? long.min : -cast(long) scaled));
+                }
+                return scaled <= long.max
+                    ? ok!string(DqlValue(cast(long) scaled))
+                    : ok!string(DqlValue(scaled));
+            }
+            return ok!string(DqlValue(cast(double) v * (cast(double) num / cast(double) den)));
+        }
+        else static if (is(V == const(ulong)) || is(V == ulong))
+        {
+            const g2 = unitGcd(v, den);
+            const mRed = v / g2;
+            const dRed = den / g2;
+            if (dRed == 1)
+            {
+                if (num != 0 && mRed > ulong.max / num)
+                    return err!DqlValue("scaled numeric literal overflow");
+                return ok!string(DqlValue(mRed * num));
+            }
+            return ok!string(DqlValue(cast(double) v * (cast(double) num / cast(double) den)));
+        }
+        else static if (is(V == const(double)) || is(V == double))
+        {
+            return ok!string(DqlValue(v * (cast(double) num / cast(double) den)));
+        }
+        else
+            return err!DqlValue("unit suffix requires a numeric literal");
+    });
+}
+
 /// Parses a DQL filter expression using `engine`.
-Expected!(DqlFilter, DqlParseError) parseDql(ref DqlEngine engine, scope const(char)[] expr)
+Expected!(DqlFilter, DqlParseError) parseDql(ref DqlEngine engine, scope const(char)[] expr,
+    DqlSyntaxMode mode = DqlSyntaxMode.standard)
 {
     const(char)[] s = expr.strip;
     if (s.length == 0)
         return ok!DqlParseError(DqlFilter.init);
 
-    DqlParser parser = DqlParser(engine, s);
-    return parser.parseFilter();
+    DqlParser parser = DqlParser(engine, s, mode);
+    auto parsed = parser.parseFilter();
+    if (parsed.hasError)
+        return move(parsed);
+    if (parser.pendingUnits.length > 0)
+    {
+        const pu = parser.pendingUnits[0];
+        return err!DqlFilter(DqlParseError(
+            "unit suffix \"" ~ engine.textOf(pu.unit).idup ~ "\" requires a DQL schema",
+            pu.span.startOffset, pu.span.length));
+    }
+    return move(parsed);
 }
 
-/// Parses and validates an expression against a reflected schema.
+/// Parses and validates an expression against a reflected schema, resolving any
+/// unit suffixes against the target field's declared unit table.
 Expected!(DqlFilter, DqlParseError) parseDql(Schema)(ref DqlEngine engine,
-    scope const(char)[] expr)
+    scope const(char)[] expr, DqlSyntaxMode mode = DqlSyntaxMode.standard)
 {
-    auto parsed = parseDql(engine, expr);
+    const(char)[] s = expr.strip;
+    if (s.length == 0)
+        return ok!DqlParseError(DqlFilter.init);
+
+    DqlParser parser = DqlParser(engine, s, mode);
+    auto parsed = parser.parseFilter();
     if (parsed.hasError)
         return err!DqlFilter(parsed.error);
+
     foreach (ref const node; parsed.value.nodes)
     {
         bool valid = true;
@@ -686,6 +854,41 @@ Expected!(DqlFilter, DqlParseError) parseDql(Schema)(ref DqlEngine engine,
                 "path or category is not present in the DQL schema",
                 node.span.startOffset, node.span.length));
     }
+
+    foreach (ref const pu; parser.pendingUnits)
+    {
+        auto cmp = parsed.value.nodes[pu.nodeIndex].payload.get!ComparePayload;
+        const path = engine.textOf(cmp.path);
+        const unitText = engine.textOf(pu.unit);
+        const units = dqlUnitsFor!Schema(path);
+        if (units.length == 0)
+            return err!DqlFilter(DqlParseError(
+                "unit \"" ~ unitText.idup ~ "\" is not valid for dimensionless field \"" ~ path.idup ~ "\"",
+                pu.span.startOffset, pu.span.length));
+
+        bool found;
+        DqlUnitDef matched;
+        foreach (ref const u; units)
+        {
+            if (u.symbol == unitText)
+            {
+                matched = u;
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            return err!DqlFilter(DqlParseError(
+                "unknown unit \"" ~ unitText.idup ~ "\" for field \"" ~ path.idup ~ "\"",
+                pu.span.startOffset, pu.span.length));
+
+        auto scaled = applyUnitScale(cmp.target, matched);
+        if (scaled.hasError)
+            return err!DqlFilter(DqlParseError(scaled.error, pu.span.startOffset, pu.span.length));
+        cmp.target = scaled.value;
+        parsed.value.nodes[pu.nodeIndex].payload = cmp;
+    }
+
     return move(parsed);
 }
 
@@ -710,13 +913,21 @@ unittest
     assert(!res4.hasError);
     assert(res4.value.nodes[res4.value.rootIndex].kind == DqlNodeKind.regex);
 
-    auto res5 = parseDql(engine, "globMatch(path, `*.png`)");
-    assert(!res5.hasError);
-    assert(res5.value.nodes[res5.value.rootIndex].kind == DqlNodeKind.glob);
+    version (DqlNoFuzzy)
+    {
+        assert(parseDql(engine, "globMatch(path, `*.png`)").hasError);
+        assert(parseDql(engine, "fuzzyMatch(title, `wsi echo`)").hasError);
+    }
+    else
+    {
+        auto res5 = parseDql(engine, "globMatch(path, `*.png`)");
+        assert(!res5.hasError);
+        assert(res5.value.nodes[res5.value.rootIndex].kind == DqlNodeKind.glob);
 
-    auto res6 = parseDql(engine, "fuzzyMatch(title, `wsi echo`)");
-    assert(!res6.hasError);
-    assert(res6.value.nodes[res6.value.rootIndex].kind == DqlNodeKind.fuzzy);
+        auto res6 = parseDql(engine, "fuzzyMatch(title, `wsi echo`)");
+        assert(!res6.hasError);
+        assert(res6.value.nodes[res6.value.rootIndex].kind == DqlNodeKind.fuzzy);
+    }
 
     auto res7 = parseDql(engine, "text.text != null");
     assert(!res7.hasError);
@@ -739,9 +950,12 @@ unittest
     const right = quoted.value.nodes[1].payload.get!ComparePayload;
     assert(engine.textOf(right.path) == `a["x (y) == z"].b`);
 
-    auto escaped = parseDql(engine, `globMatch(a["q\"]"], "*")`);
-    assert(!escaped.hasError);
-    assert(engine.textOf(escaped.value.nodes[0].payload.get!GlobPayload.path) == `a["q\"]"]`);
+    version (DqlNoFuzzy) {} else
+    {
+        auto escaped = parseDql(engine, `globMatch(a["q\"]"], "*")`);
+        assert(!escaped.hasError);
+        assert(engine.textOf(escaped.value.nodes[0].payload.get!GlobPayload.path) == `a["q\"]"]`);
+    }
 
     assert(parseDql(engine, `a["open == 1`).hasError);
 }
@@ -767,6 +981,7 @@ unittest
     assert(parseDql(engine, "(a").hasError);
 }
 
+version (DqlNoFuzzy) {} else
 @("dql.parser: stored fuzzy query text survives later string pool growth")
 @safe
 unittest

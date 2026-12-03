@@ -5,6 +5,7 @@ import std.regex : matchFirst;
 import std.sumtype : SumType, match;
 import std.traits : isBoolean, isFloatingPoint, isIntegral, isSomeString,
     isUnsigned;
+public import std.typecons : Ternary;
 
 import sparkles.base.text.span : TextSpan;
 import sparkles.base.text.utf : decodeToken, UtfStatus;
@@ -14,9 +15,13 @@ import sparkles.dql.engine : DqlEngine;
 import sparkles.dql.resolve : resolveDqlCategory, resolveDqlPath;
 import sparkles.dql.convention : enumValueMatches;
 import sparkles.dql.schema : DqlResolution;
-import sparkles.fuzzy.common : CandidateView;
-import sparkles.fuzzy.glob : globMatch;
-import sparkles.fuzzy.match : MatchKind, match;
+version (DqlNoFuzzy) {}
+else
+{
+    import sparkles.fuzzy.common : CandidateView;
+    import sparkles.fuzzy.glob : globMatch;
+    import sparkles.fuzzy.match : MatchKind, match;
+}
 
 @safe:
 
@@ -172,27 +177,41 @@ bool evalRegex(ref DqlEngine engine, scope const(char)[] text, in RegexPayload p
 /// Evaluates a precompiled glob pattern reusing the engine's storage and workspace.
 bool evalGlob(ref DqlEngine engine, scope const(char)[] text, in GlobPayload payload) nothrow @nogc
 {
-    if (payload.globIndex >= engine.globPrograms.length)
+    version (DqlNoFuzzy)
+    {
         return false;
-    auto matched = globMatch(engine.globPrograms[payload.globIndex], text, engine.globWorkspace());
-    if (matched.hasError)
-        return false;
-    return matched.value;
+    }
+    else
+    {
+        if (payload.globIndex >= engine.globPrograms.length)
+            return false;
+        auto matched = globMatch(engine.globPrograms[payload.globIndex], text, engine.globWorkspace());
+        if (matched.hasError)
+            return false;
+        return matched.value;
+    }
 }
 
 /// Evaluates a pre-parsed fuzzy query reusing the engine's storage and workspace.
 bool evalFuzzy(ref DqlEngine engine, scope const(char)[] text, in FuzzyPayload payload) nothrow @nogc
 {
-    if (payload.fuzzyIndex >= engine.fuzzyQueries.length)
+    version (DqlNoFuzzy)
+    {
         return false;
-    CandidateView candidate;
-    candidate.path = text;
-    candidate.filenameOffset = 0;
+    }
+    else
+    {
+        if (payload.fuzzyIndex >= engine.fuzzyQueries.length)
+            return false;
+        CandidateView candidate;
+        candidate.path = text;
+        candidate.filenameOffset = 0;
 
-    auto result = match(engine.fuzzyQueries[payload.fuzzyIndex], candidate, engine.matcherWorkspace());
-    if (result.hasError)
-        return false;
-    return result.value.kind != MatchKind.rejected;
+        auto result = match(engine.fuzzyQueries[payload.fuzzyIndex], candidate, engine.matcherWorkspace());
+        if (result.hasError)
+            return false;
+        return result.value.kind != MatchKind.rejected;
+    }
 }
 
 private bool resolveFieldString(Resolver)(auto ref Resolver resolver, scope const(char)[] path, out const(char)[] value) @safe
@@ -404,6 +423,128 @@ bool evalDql(Resolver)(ref DqlEngine engine, scope ref const DqlFilter filter, s
     if (filter.empty)
         return filter.allowAllByDefault;
     return evalAstNode(engine, filter, filter.rootIndex, resolver);
+}
+
+/// Availability state of a field during staged/partial evaluation.
+enum DqlFieldState : ubyte
+{
+    /// Value has been fetched and is present (non-null).
+    present,
+    /// Value has been fetched and is null/unavailable (compares false except `== null`).
+    absent,
+    /// Value has not been fetched yet; predicates on this field yield `Ternary.unknown`.
+    unfetched,
+}
+
+private DqlFieldState queryFieldState(Resolver)(scope ref Resolver resolver, scope const(char)[] path) @safe
+{
+    static if (__traits(compiles, () @safe => resolver.fieldState(path)))
+        return resolver.fieldState(path);
+    else
+        return DqlFieldState.present;
+}
+
+private Ternary evalAstNodePartial(Resolver)(
+    ref DqlEngine engine,
+    scope ref const DqlFilter filter,
+    uint nodeIndex,
+    scope ref Resolver resolver,
+)
+{
+    if (nodeIndex >= filter.nodes.length)
+        return Ternary.yes;
+
+    const node = filter.nodes[nodeIndex];
+    return node.payload.match!(
+        (in CategoryPayload cat) => Ternary(resolver.resolveCategory(engine.textOf(cat.name))),
+        (in BinaryPayload bin) {
+            auto left = evalAstNodePartial(engine, filter, bin.left, resolver);
+            if (node.kind == DqlNodeKind.and_)
+            {
+                if (left == Ternary.no)
+                    return Ternary.no;
+                return left & evalAstNodePartial(engine, filter, bin.right, resolver);
+            }
+            else
+            {
+                if (left == Ternary.yes)
+                    return Ternary.yes;
+                return left | evalAstNodePartial(engine, filter, bin.right, resolver);
+            }
+        },
+        (in UnaryPayload un) => ~evalAstNodePartial(engine, filter, un.child, resolver),
+        (in ComparePayload cmp) {
+            const path = engine.textOf(cmp.path);
+            const state = queryFieldState(resolver, path);
+            if (state == DqlFieldState.unfetched)
+                return Ternary.unknown;
+            if (state == DqlFieldState.absent)
+                return Ternary.no;
+            return Ternary(cmp.target.match!((auto ref target) =>
+                evalCompareTarget(engine, path, cmp.op, target, resolver)));
+        },
+        (in RegexPayload reg) {
+            const path = engine.textOf(reg.path);
+            const state = queryFieldState(resolver, path);
+            if (state == DqlFieldState.unfetched)
+                return Ternary.unknown;
+            if (state == DqlFieldState.absent)
+                return Ternary.no;
+            const(char)[] s;
+            if (!resolveFieldString(resolver, path, s))
+                return Ternary.no;
+            return Ternary(evalRegex(engine, s, reg));
+        },
+        (in GlobPayload glb) {
+            const path = engine.textOf(glb.path);
+            const state = queryFieldState(resolver, path);
+            if (state == DqlFieldState.unfetched)
+                return Ternary.unknown;
+            if (state == DqlFieldState.absent)
+                return Ternary.no;
+            const(char)[] s;
+            if (!resolveFieldString(resolver, path, s))
+                return Ternary.no;
+            return Ternary(evalGlob(engine, s, glb));
+        },
+        (in FuzzyPayload fz) {
+            const path = engine.textOf(fz.path);
+            const state = queryFieldState(resolver, path);
+            if (state == DqlFieldState.unfetched)
+                return Ternary.unknown;
+            if (state == DqlFieldState.absent)
+                return Ternary.no;
+            const(char)[] s;
+            if (!resolveFieldString(resolver, path, s))
+                return Ternary.no;
+            return Ternary(evalFuzzy(engine, s, fz));
+        },
+        (in NullCheckPayload nc) {
+            const path = engine.textOf(nc.path);
+            const state = queryFieldState(resolver, path);
+            if (state == DqlFieldState.unfetched)
+                return Ternary.unknown;
+            if (state == DqlFieldState.absent)
+                return Ternary(nc.isNull);
+            return Ternary(!nc.isNull);
+        },
+        (in CustomPayload) => Ternary.yes,
+    );
+}
+
+/**
+Evaluates a `DqlFilter` with 3-valued Kleene logic (`std.typecons.Ternary`)
+against a partial resolver whose fields may still be `DqlFieldState.unfetched`.
+*/
+Ternary evalDqlPartial(Resolver)(
+    ref DqlEngine engine,
+    scope ref const DqlFilter filter,
+    scope auto ref Resolver resolver,
+)
+{
+    if (filter.empty)
+        return Ternary(filter.allowAllByDefault);
+    return evalAstNodePartial(engine, filter, filter.rootIndex, resolver);
 }
 
 /// `true` when a reflected leaf of type `V` is comparable and matchable as
@@ -647,12 +788,17 @@ unittest
         "keyed.tag == `abcd`": true,
         "keyed.tag != `abcd`": false,
         "regexMatch(keyed.tag, `^ab`)": true,
-        "globMatch(keyed.tag, `ab*`)": true,
     ])
     {
         auto parsed = parseDql!Schema(engine, query);
         assert(parsed.hasValue, parsed.error.message);
         assert(evalDql!Schema(engine, parsed.value, event) == expected, query);
+    }
+    version (DqlNoFuzzy) {} else
+    {
+        auto gp = parseDql!Schema(engine, "globMatch(keyed.tag, `ab*`)");
+        assert(gp.hasValue, gp.error.message);
+        assert(evalDql!Schema(engine, gp.value, event));
     }
 
     // A non-ASCII code point works through both spellings.
@@ -768,18 +914,21 @@ unittest
     RegexResolver reResolver;
     assert(evalDql(engine, f2, reResolver));
 
-    auto res3 = parseDql(engine, "globMatch(path, `*.png`)");
-    assert(!res3.hasError);
-    ref const f3 = res3.value;
-    struct GlobResolver
+    version (DqlNoFuzzy) {} else
     {
-        bool resolveCategory(scope const(char)[] cat) scope pure nothrow @nogc { return true; }
-        bool resolveValue(scope const(char)[] path, out const(char)[] value) scope pure nothrow @nogc
+        auto res3 = parseDql(engine, "globMatch(path, `*.png`)");
+        assert(!res3.hasError);
+        ref const f3 = res3.value;
+        struct GlobResolver
         {
-            value = "image.png";
-            return true;
+            bool resolveCategory(scope const(char)[] cat) scope pure nothrow @nogc { return true; }
+            bool resolveValue(scope const(char)[] path, out const(char)[] value) scope pure nothrow @nogc
+            {
+                value = "image.png";
+                return true;
+            }
         }
+        GlobResolver globResolver;
+        assert(evalDql(engine, f3, globResolver));
     }
-    GlobResolver globResolver;
-    assert(evalDql(engine, f3, globResolver));
 }
