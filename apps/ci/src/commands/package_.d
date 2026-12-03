@@ -24,7 +24,7 @@ import std.conv : text;
 import std.path : absolutePath, baseName, buildNormalizedPath, buildPath, dirName, relativePath;
 import std.process : environment;
 
-import cli : TestOutput;
+import cli : DryRunMode, TestOutput;
 import graph_driver : PackageRequest;
 import sparkles.core_cli.args : failRun, ranOk, RunExpected;
 
@@ -40,6 +40,7 @@ struct PackageInvocation
     uint jobs;            /// the weighted capacity; 0 for the host's processors
     TestOutput output;    /// how the build reports
     bool tempBuild;       /// as dub's `--temp-build`: the artifact stays in the run directory
+    DryRunMode dryRun;    /// plan-only or read-only explain; builds and runs nothing
 }
 
 /**
@@ -249,8 +250,10 @@ RunExpected!void runPackageCommand(in PackageInvocation inv)
     const cache = sparklesCache();
     const into = buildPath(cache, "runs", text(inv.run ? "ci-run-" : "ci-build-", Clock.currTime.toUnixTime, "-",
         thisProcessID));
-    auto reporting = RunReporting(timings: true, ci: CiLog.detect(&systemEnvironment));
-    if (inv.output != TestOutput.plain)
+    const isDryRun = inv.dryRun != DryRunMode.off;
+    auto reporting = RunReporting(timings: true, dryRun: inv.dryRun == DryRunMode.plan,
+        ci: CiLog.detect(&systemEnvironment));
+    if (inv.output != TestOutput.plain && !isDryRun)
     {
         import console : consoleColour;
         import sparkles.base.term_caps : isTerminal, StdStream, terminalSize;
@@ -276,9 +279,100 @@ RunExpected!void runPackageCommand(in PackageInvocation inv)
     trace(i"$(verb): planning $(request.toString) on the build graph; run directory $(into)");
     // The plain transcript goes to standard output for `ci build`, and to
     // standard error for `ci run`, whose standard output is its program's.
-    auto o = RunOptions(into: into, cache: cache, requests: [request], jobs: inv.jobs, failFast: true,
-        echo: inv.output == TestOutput.plain && !inv.run, reporting: reporting, reusePlan: true);
+    auto o = RunOptions(into: into, cache: cache, requests: [request], jobs: inv.jobs,
+        failFast: inv.dryRun != DryRunMode.explain,
+        echo: (inv.output == TestOutput.plain && !inv.run)
+            || (inv.dryRun == DryRunMode.plan && inv.output == TestOutput.plain),
+        explain: inv.dryRun == DryRunMode.explain,
+        reporting: reporting, reusePlan: true);
     auto g = runGraph(root, null, o);
+    if (inv.dryRun == DryRunMode.explain)
+    {
+        import std.algorithm.searching : findSplit, startsWith;
+        import std.stdio : writeln;
+
+        if (g.error.length)
+            return failRun(text(verb, ": ", g.error), 2);
+        if (g.exitCode != 0 && g.stats.explained.length == 0)
+            return failRun(text(verb, ": explain failed with exit status ", g.exitCode), g.exitCode);
+        import commands.test_ : unneededUnvisited;
+
+        size_t hits, misses;
+        bool[string] seenId;
+        bool[string] reusedOk;
+        foreach (line; g.stats.explained)
+        {
+            const sp = line.findSplit(": ");
+            const tid = sp[0];
+            const verdict = sp[1].length ? sp[2] : line;
+            seenId[tid] = true;
+            const cached = (verdict.startsWith("hit") && !verdict.canFind("a failure with status"))
+                || verdict.startsWith("served from its digest record");
+            if (cached)
+            {
+                reusedOk[tid] = true;
+                ++hits;
+            }
+            else
+                ++misses;
+            writeln(cached ? "  reuse  " : "  run    ", line);
+        }
+        const unneeded = unneededUnvisited(g.plan.graph.edges, seenId, reusedOk);
+        size_t blocked;
+        foreach (ref act; g.plan.graph.actions)
+        {
+            const tid = act.id.text;
+            if (tid !in seenId && tid !in unneeded)
+                ++blocked;
+        }
+        const total = g.plan.graph.actions.length;
+        if (blocked && unneeded.length)
+            writeln(total, " action(s): ", hits, " cached, ", misses, " would run, ",
+                blocked, " blocked by upstream misses, ", unneeded.length, " unneeded");
+        else if (blocked)
+            writeln(total, " action(s): ", hits, " cached, ", misses, " would run, ",
+                blocked, " blocked by upstream misses");
+        else if (unneeded.length)
+            writeln(total, " action(s): ", hits, " cached, ", misses, " would run, ",
+                unneeded.length, " unneeded");
+        else
+            writeln(total, " action(s): ", hits, " cached, ", misses, " would run");
+        if (inv.run && g.plan.artifacts.length)
+        {
+            const art = g.plan.artifacts[0];
+            writeln("would run: ", art.file, inv.arguments.length ? " " ~ inv.arguments.join(" ") : "");
+        }
+        return ranOk();
+    }
+    if (inv.dryRun == DryRunMode.plan)
+    {
+        import std.algorithm.searching : findSplit, startsWith;
+        import std.stdio : writeln;
+
+        if (g.error.length)
+            return failRun(text(verb, ": ", g.error), 2);
+        if (inv.output != TestOutput.plain)
+        {
+            import commands.graph : actionGraphToModel, formatPlanTitle;
+            import console : consoleColour;
+            import graph_model : CacheStatus;
+            import graph_render : renderTopologicalLayers;
+            import run_resources : loadTimings, Timings;
+
+            const timings = cache.length ? loadTimings(cache) : Timings.init;
+            const CacheStatus[string] noStatus;
+            const string[string] noReason;
+            const model = actionGraphToModel(formatPlanTitle(inv.run ? "run" : "build", request),
+                g.plan.graph, noStatus, noReason, timings);
+            writeln(renderTopologicalLayers(model, consoleColour()));
+        }
+        if (inv.run && g.plan.artifacts.length)
+        {
+            const art = g.plan.artifacts[0];
+            writeln("would run: ", art.file, inv.arguments.length ? " " ~ inv.arguments.join(" ") : "");
+        }
+        return ranOk();
+    }
     if (inv.output == TestOutput.plain && inv.run)
     {
         import std.stdio : stderr;
