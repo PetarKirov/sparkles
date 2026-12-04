@@ -923,24 +923,24 @@ what an action uses without changing anything it read.
 
 The store's layout is:
 
-| Directory                  | Holds                                                                         |
-| -------------------------- | ----------------------------------------------------------------------------- |
-| `<store>/results/<key>/`   | a published result: outputs, diagnostics, digests                             |
-| `<store>/manifests/<key>`  | the manifest list of a declared key                                           |
-| `<store>/records/<key>`    | the digest record of an evicted result (BGS5)                                 |
-| `<store>/preimages/<task>` | the declared-key preimage a task last published (BGS8)                        |
-| `<store>/leases/<key>/`    | the marks of processes moving a result (BGS5)                                 |
-| `<store>/last-used`        | touched by every run that opens the store (BGS10)                             |
-| `<store>/holders/<holder>` | one file per process that has the store open, its lease journal (BGS4, BGS10) |
-| `<store>/ended/`           | the lease journals of processes that ended, until eviction folds them (BGS5)  |
-| `<store>/recency.log`      | when a lease on each result was last written, as folds record it (BGS5)       |
-| `<store>/eviction-due`     | present while the store grew since an eviction began (BGS5)                   |
-| `<store>/staging/`         | entries being written                                                         |
-| `<store>/trash/`           | entries being evicted or discarded                                            |
-| `<store>/prune-token`      | replaced by each change that can make a manifest prunable                     |
-| `<store>/pruned`           | the prune token a complete scan of the lists started with                     |
-| `<store>/probes/<digest>`  | a probe block (BGK2), shared by every manifest naming it                      |
-| `<store>/fast/<run key>`   | the whole-run record of a run that reused every keyed action (BGS12)          |
+| Directory                  | Holds                                                                            |
+| -------------------------- | -------------------------------------------------------------------------------- |
+| `<store>/results/<key>/`   | a published result: outputs, diagnostics, digests (or a single-file blob, BGS13) |
+| `<store>/manifests/<key>`  | the manifest list of a declared key                                              |
+| `<store>/records/<key>`    | the digest record of an evicted result (BGS5)                                    |
+| `<store>/preimages/<task>` | the declared-key preimage a task last published (BGS8)                           |
+| `<store>/leases/<key>/`    | the marks of processes moving a result (BGS5)                                    |
+| `<store>/last-used`        | touched by every run that opens the store (BGS10)                                |
+| `<store>/holders/<holder>` | one file per process that has the store open, its lease journal (BGS4, BGS10)    |
+| `<store>/ended/`           | the lease journals of processes that ended, until eviction folds them (BGS5)     |
+| `<store>/recency.log`      | when a lease on each result was last written, as folds record it (BGS5)          |
+| `<store>/eviction-due`     | present while the store grew since an eviction began (BGS5)                      |
+| `<store>/staging/`         | entries being written                                                            |
+| `<store>/trash/`           | entries being evicted or discarded                                               |
+| `<store>/prune-token`      | replaced by each change that can make a manifest prunable                        |
+| `<store>/pruned`           | the prune token a complete scan of the lists started with                        |
+| `<store>/probes/<digest>`  | a probe block (BGK2), shared by every manifest naming it                         |
+| `<store>/fast/<run key>`   | the whole-run record of a run that reused every keyed action (BGS12)             |
 
 **BGS1: One store per machine.** Results **must** live in one store per user and
 machine, under `$XDG_CACHE_HOME/sparkles/build` (`~/.cache/sparkles/build` when
@@ -961,9 +961,15 @@ another's.
 - **Results:** a result is published by one rename to `results/<key>`.
 - **Manifest lists:** a manifest list is replaced by writing a new list file and
   renaming it over the old one.
-- **Durability:** before the publishing rename, the staged entry's files and
-  its directory are flushed to stable storage (`fsync`). After a crash, a
-  published entry is therefore complete or absent.
+- **Durability:** the staged record is flushed to stable storage (`fsync`)
+  as it is written; the outputs and the directories are not. A process that
+  dies leaves a published entry complete or absent, since the rename is
+  atomic. After a power loss, a published entry may hold an output that
+  is cut short or reads as zeros. A lookup treats a wrong size as
+  corruption, and a sampled rehash wrong bytes (BGS6), but a hit that is
+  not sampled can use such an output. Flushing the outputs and
+  the directories before the rename is planned in the store's own
+  specification (`docs/specs/store/`).
 - **Failure:** a failure to stage or to publish **must not** change the
   action's outcome. The outputs serve the current run from where they were
   written, and the failure is reported.
@@ -987,8 +993,9 @@ _Rationale:_ archive and link keys digest the bytes they consume (BGK1). A loser
 that kept its own outputs would key its dependents on bytes that no store
 holds.
 
-**BGS4: Leases.** A process **must** lease every result it looks up or
-publishes, and **must** hold the lease until its run ends.
+**BGS4: Leases.** A process that can write the store **must** lease every
+result it looks up or publishes, and **must** hold the lease until its run
+ends. A process that opened the store read-only borrows instead (below).
 
 - **Lease journals:** a lease is a line, the result key, in the holder's
   journal, `holders/<holder>`: one file per open store, named by its
@@ -1020,6 +1027,23 @@ publishes, and **must** hold the lease until its run ends.
 - **Read only:** outputs are read in place, and no process modifies a
   published entry. An entry leaves `results/` only by the renames that
   eviction, removal, replacement and corruption handling make.
+- **Keys:** a result key names a directory under `results/` and is one line
+  of a journal, so the store accepts only keys of 1 to 128 characters from
+  `[0-9A-Za-z._-]` that do not start with `.`. Every operation that takes
+  a key refuses any other: no lease is made and nothing is read or
+  published. A journal's own first line starts with `#`, which no key can,
+  so a remover never mistakes a lease for it.
+- **Borrowed reads:** a store opened read-only (`ci cache explain`) cannot
+  write a journal, so it holds nothing: its leases fail rather than
+  pretend. Its lookups borrow instead. A borrowed lookup checks that no
+  process marks the key, opens `results/<key>` once and reads the record
+  and outputs through that one handle, then checks again that no process
+  marks the key and that `results/<key>` is still the directory it read
+  (same device and inode). If either check fails, the lookup misses, and
+  nothing it read is reported as corrupt. A borrowed answer is good only
+  for that one read: the entry may move as soon as it returns, so it hands
+  no path inside `results/` to anyone. Verification on a read-only store
+  borrows the same way.
 
 **BGS5: Eviction.** The store **must** enforce two configured size bounds, each
 by evicting its least recently used entries first:
@@ -1058,8 +1082,11 @@ leave more than 64 there folds them first. Eviction follows these rules:
   bytes are free when it returns, and another evictor's entries in `trash/`
   are left to it. `ci cache gc` reclaims the same way.
 - **Leased overshoot:** a result with a live lease is never evicted, so the
-  store **may** exceed its bound while leases hold it. The overshoot is
-  reported, and eviction resumes when the leases end.
+  store **may** exceed its bound while leases hold it. That includes the
+  evicting process's own leases: it may have handed the result's path to a
+  compiler or a linker that still runs. Only removal and replacement pass
+  over their own process's leases (BGS7). The overshoot is reported, and
+  eviction resumes when the leases end.
 - **Digest records:** evicting a result removes its output bytes but keeps a
   record under its result key: its output digests and sizes, the library
   names its objects and archives carry (BGK9), its diagnostics and its exit
@@ -1104,8 +1131,10 @@ An eviction of a result:
 
 1. marks the key as moving its result: `leases/<key>/.moving-<holder>`,
    named by the process as its lease is;
-2. skips a result that another live process's journal leases or its mark
-   marks, and one whose lease directory, journal or holders cannot be read;
+2. skips a result that any live lease holds, this process's own included
+   (only removal and replacement pass over their own, BGS7), or that another
+   live process marks, and one whose lease directory, journal or holders
+   cannot be read;
 3. writes its digest record;
 4. renames the result into `trash/` under a unique name;
 5. removes the mark.
@@ -1141,7 +1170,8 @@ deleted, so a concurrent publisher never meets a half-deleted directory, and
 a diagnostic is reported. The rename is made under the key's mark (BGS5),
 and only of the entry examined, by its identity on its device: an entry
 published in its place meanwhile stays. Verification leases each result it
-rehashes, as a lookup does (BGS4). Corruption is detected at three points:
+rehashes, as a lookup does (BGS4); on a read-only store it borrows each, and
+reports one corrupt only if the key still names the entry it read. Corruption is detected at three points:
 
 - **Every lookup** checks that each of the entry's declared outputs exists,
   with its recorded type, size and execute bit, that a success records
@@ -1384,6 +1414,33 @@ keys and looking up results it will reuse. The record's facts are the union
 of what those keys and lookups read, so checking them is the same decision
 made from one pass over the file system, and any doubt costs only the full
 lookups.
+
+**BGS13: Single-file blobs.** A store **may** publish and read single-file
+blobs (`putBlob` / `readBlob`) alongside action results under `results/<key>/`:
+
+- **What a blob is:** a result entry with no run directory or symlink,
+  holding one output file `out/blob` and a `record` (status `0`,
+  `declaredKey` and `resultKey` both equal to `key`, and `out/blob`'s size
+  and BLAKE3 digest).
+- **Caller-chosen key:** the caller chooses `key` (the store does not derive
+  it from the payload bytes). It must be a key the store accepts (BGS4):
+  `putBlob` and `readBlob` refuse any other.
+- **Digest check on read:** `readBlob` **must** recompute the BLAKE3 digest
+  of `out/blob` and compare it against the digest in `record`.
+- **Leasing:** `putBlob` and `readBlob` **must** lease `key` (BGS4) and
+  honour marks (BGS5), eviction, and garbage collection as any other result.
+  A read-only store (`openReadOnly`) leases nothing: its `readBlob`
+  borrows (BGS4), and it moves nothing to `trash/`, leaving a corrupt
+  entry in place.
+- **Replace:** `putBlob` with `replacing = true` moves any existing unleased
+  entry at `key` to `trash/` first, or sets `replaceWaits` and publishes
+  nothing while another live process leases it (BGS5, BGS7). Without
+  `replacing`, a losing concurrent producer moves its staging entry to
+  `trash/` and succeeds only if a valid blob is already readable at `key`.
+- **Corruption (`corrupt`):** `readBlob` sets `corrupt = true` and returns
+  `false` only when its lookup found the entry corrupt (BGS6) or the bytes
+  it read do not match the BLAKE3 digest in `record`. A blob that is
+  absent, marked, or gone by the time it is read is a plain miss.
 
 The store also reports each lookup's outcome and miss reason, and keeps a
 bounded journal of evicted keys to tell an eviction from a first build

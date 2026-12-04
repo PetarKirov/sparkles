@@ -58,7 +58,7 @@ import std.conv : text;
 import std.string : indexOf;
 
 import sparkles.base.io.errors : ErrorKind;
-import sparkles.base.vfs.types : Access, Disposition, EntryKind, OpenMode, Rights, Stat, StatMask;
+import sparkles.base.vfs.types : Access, Disposition, EntryKind, hasRights, OpenMode, Rights, Stat, StatMask;
 import sparkles.store.probes : parseProbes, Probes;
 
 version (Posix)
@@ -91,12 +91,13 @@ private void fillRandomBytes(scope ubyte[] buf) @trusted nothrow @nogc
     }
 }
 
-/// The store's layout version: the name of its directory, `v5` (BGS1, BGS10).
+/// The store's layout version: the name of its directory, `v6` (BGS1, BGS10).
 /// 3: a key is marked while its result moves (BGS5). 4: a lease is a line in
 /// its holder's journal, and recency comes from the journals (BGS4, BGS5).
 /// 5: a record ends with an `end` line (format 3), and a result whose record is
 /// broken is replaced; format 2's maintenance would drop format 3's lists.
-enum uint layoutVersion = 5;
+/// 6: canonicalized tool flags and single-file blobs (BGS1, BGS10).
+enum uint layoutVersion = 6;
 
 /// Every field a file's identity is compared by (BGK5, BGS12): its device
 /// and inode, size, and modification and status-change times.
@@ -109,6 +110,38 @@ enum string layoutDir = text("v", layoutVersion);
 /// changes with any change to how a key, a manifest or a record is made.
 /// 3: a record ends with an `end` line, so one cut short is corrupt (BGS6).
 enum uint formatVersion = 4;
+
+/**
+BGS4: whether the store accepts `key` as a result key. A key names a
+directory under `results/` and is one line of a lease journal, so it must
+be a plain file name that no journal can misread: 1 to 128 characters from
+`[0-9A-Za-z._-]`, not starting with `.`. A journal's own header line starts
+with `#`, which no key can.
+*/
+bool isValidKey(scope const(char)[] key) @safe pure nothrow @nogc
+{
+    if (key.length == 0 || key.length > 128 || key[0] == '.')
+        return false;
+    foreach (c; key)
+        if (!(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
+            || c == '.' || c == '_' || c == '-'))
+            return false;
+    return true;
+}
+
+///
+@("store.isValidKey")
+@safe pure nothrow @nogc unittest
+{
+    assert(isValidKey("a-key"));
+    assert(isValidKey("0123abcdef"));
+    assert(!isValidKey(""));
+    assert(!isValidKey("#payload"));
+    assert(!isValidKey(".hidden"));
+    assert(!isValidKey("a/b"));
+    assert(!isValidKey("a\nb"));
+    assert(!isValidKey("a b"));
+}
 
 /// How many manifests a declared key keeps (BGK3).
 enum size_t manifestBound = 16;
@@ -476,6 +509,10 @@ never copies.
 */
 struct Store(D)
 {
+    /// True when the store's directory handle is read-only: lookups never write
+    /// leases, journals, manifests, or move corrupt entries to `trash/`.
+    enum bool readOnly = (D.rights & (Rights.write | Rights.create | Rights.remove | Rights.rename)) == 0;
+
     private D v;           // `<store>`
     private string holder; // this process's lease name
     private string[] leased;
@@ -484,15 +521,27 @@ struct Store(D)
     // BGS4: this process's lease journal, `holders/<holder>`, one leased key
     // a line, appended as each is leased; `journaling` while it is open and
     // whole (a failed append ends every later lease).
-    private JournalFile journal;
-    private bool journaling;
     private size_t journalsEnded;
     // A remover's reading of each other holder's journal, by holder.
     private JournalSeen[string] journalsSeen;
 
-    private enum journalMode = OpenMode(Access.write, Disposition.createNew);
-    private static auto openJournal(ref D d, string name) => d.openFile!journalMode(name);
-    private alias JournalFile = typeof(openJournal(*cast(D*) null, "").value);
+    static if (!readOnly)
+    {
+        private enum journalMode = OpenMode(Access.write, Disposition.createNew);
+        private static auto openJournal(ref D d, string name) => d.openFile!journalMode(name);
+        private alias JournalFile = typeof(openJournal(*cast(D*) null, "").value);
+        private JournalFile journal;
+        private bool journaling;
+    }
+
+    // Single compile-time gate for store mutations: a read-only Store holds a
+    // read-only handle and fails to compile if any write path omits
+    // `static if (!readOnly)`.
+    private ref D writeV()() return
+    {
+        static assert(!readOnly, "Store: write attempted on a read-only Store");
+        return v;
+    }
 
     /// Why a publication failed, or what it found; null when nothing.
     string note;
@@ -541,10 +590,6 @@ struct Store(D)
     /// rehashes, chosen at random; one rehashes every hit.
     double hashSample = 1.0 / 64;
 
-    /// When true, the store was opened read-only: lookups never write leases,
-    /// journals, manifests, or move corrupt entries to `trash/`.
-    bool readOnly;
-
     private ubyte[32] secret_;
 
     /**
@@ -568,19 +613,23 @@ struct Store(D)
     // whose write landed last.
     private void loadSecret()
     {
-        string text_;
-        if (!readAll(v, "secret", text_) || text_.length != 64 || !parseHex(text_, secret_))
+        static if (!readOnly)
         {
-            ubyte[32] fresh;
-            fillRandomBytes(fresh[]);
-            cast(void) v.writeFileAtomic("secret", hexOf(fresh));
-            if (!readAll(v, "secret", text_) || !parseHex(text_, secret_))
-                secret_ = fresh;
+            string text_;
+            if (!readAll(v, "secret", text_) || text_.length != 64 || !parseHex(text_, secret_))
+            {
+                ubyte[32] fresh;
+                fillRandomBytes(fresh[]);
+                cast(void) writeV().writeFileAtomic("secret", hexOf(fresh));
+                if (!readAll(v, "secret", text_) || !parseHex(text_, secret_))
+                    secret_ = fresh;
+            }
         }
     }
 
     @disable this(this);
 
+    static if (!readOnly)
     /**
     The store in `dir`, the store's top directory (`build`): its layout
     directory `v<layout>` (BGS10) is created with its subdirectories, and the
@@ -640,15 +689,16 @@ struct Store(D)
     `CACHEDIR.TAG`, no lease journal, and no `last-used` stamp. Returns false
     when the layout directory does not exist.
     */
-    static bool openReadOnly(ref D dir, out Store s, uint layout = layoutVersion)
+    static bool openReadOnly(D2)(auto ref D2 dir, out Store s, uint layout = layoutVersion)
+    if (readOnly && is(typeof(dir.attenuate!(Rights.readOnly)())))
     {
         import core.lifetime : move;
 
-        auto v = dir.walk("v" ~ layout.text);
+        auto ro = dir.attenuate!(Rights.readOnly)();
+        auto v = ro.walk("v" ~ layout.text);
         if (v.hasError)
             return false;
         s.v = move(v.value);
-        s.readOnly = true;
         string text_;
         if (readAll(s.v, "secret", text_) && text_.length == 64)
             parseHex(text_, s.secret_);
@@ -673,7 +723,9 @@ struct Store(D)
     */
     private void pruneManifests(ref size_t dropped)
     {
-        auto dir = v.walk("manifests");
+        static if (!readOnly)
+        {
+            auto dir = writeV().walk("manifests");
         if (dir.hasError)
             return;
         string token, done;
@@ -714,17 +766,19 @@ struct Store(D)
                 ++dropped;
         }
         if (complete)
-            cast(void) v.writeFileAtomic(prunedMarker, token);
+            cast(void) writeV().writeFileAtomic(prunedMarker, token);
+        }
     }
 
     // BGS5: a manifest may have become prunable; the next eviction prunes.
     private void unpruned()
     {
-        if (readOnly)
-            return;
-        ubyte[8] fresh;
-        fillRandomBytes(fresh[]);
-        cast(void) v.writeFileAtomic(pruneToken, hexOf(fresh[]));
+        static if (!readOnly)
+        {
+            ubyte[8] fresh;
+            fillRandomBytes(fresh[]);
+            cast(void) writeV().writeFileAtomic(pruneToken, hexOf(fresh[]));
+        }
     }
 
     /**
@@ -736,16 +790,19 @@ struct Store(D)
     */
     bool putProbes(const ref Probes p, string digest)
     {
-        if (readOnly)
+        static if (readOnly)
             return false;
-        auto dir = v.walk("probes");
-        if (dir.hasError)
-            return false;
-        if (dir.value.writeFileAtomic(digest, p.text).hasError)
-            return false;
-        grew();
-        probeBlocks.remove(digest);
-        return true;
+        else
+        {
+            auto dir = writeV().walk("probes");
+            if (dir.hasError)
+                return false;
+            if (dir.value.writeFileAtomic(digest, p.text).hasError)
+                return false;
+            grew();
+            probeBlocks.remove(digest);
+            return true;
+        }
     }
 
     /// The probe block `digest` names, read once per process; null when the
@@ -790,6 +847,10 @@ struct Store(D)
     */
     private size_t sweepProbes()
     {
+        static if (readOnly)
+            return 0;
+        else
+        {
         import std.datetime.systime : Clock;
 
         bool[string] named;
@@ -805,7 +866,7 @@ struct Store(D)
         }
         if (!complete)
             return 0;
-        auto dir = v.walk("probes");
+        auto dir = writeV().walk("probes");
         if (dir.hasError)
             return 0;
         const young = Clock.currStdTime - 36_000_000_000L; // an hour, in hnsecs
@@ -821,11 +882,14 @@ struct Store(D)
                 ++n;
         }
         return n;
+        }
     }
 
     /// The manifests recorded for `declaredKey`, most recently used first.
     Manifest[] manifests(string declaredKey)
     {
+        if (!isValidKey(declaredKey))
+            return null;
         ubyte[] bytes;
         Stat st;
         const read = readBytes(v, "manifests/" ~ declaredKey, bytes, st, identityMask);
@@ -846,30 +910,33 @@ struct Store(D)
     /// ditto, with `current` the list a lookup just read for `declaredKey`.
     void useManifest(string declaredKey, const ref Manifest m, string key, Manifest[] current)
     {
-        if (readOnly)
-            return;
-        if (current.length && current[0].resultKey == key)
+        static if (!readOnly)
         {
-            // The list stands; its block may not, and the hit's own copy of it
-            // restores it.
-            if (m.block !is null && statPath(v, "probes/" ~ m.probes).hasError)
-                cast(void) putProbes(*m.block, m.probes);
-            return;
+            if (!isValidKey(declaredKey) || !isValidKey(key))
+                return;
+            if (current.length && current[0].resultKey == key)
+            {
+                // The list stands; its block may not, and the hit's own copy of it
+                // restores it.
+                if (m.block !is null && statPath(v, "probes/" ~ m.probes).hasError)
+                    cast(void) putProbes(*m.block, m.probes);
+                return;
+            }
+            if (m.block !is null && !putProbes(*m.block, m.probes))
+                return;
+            Manifest[] list = [cast(Manifest) m];
+            list[0].resultKey = key;
+            foreach (ref other; current)
+            {
+                if (!other.resultKey.length)
+                    other.resultKey = resultKey(declaredKey, other);
+                if (other.resultKey != key && list.length < manifestBound)
+                    list ~= other;
+            }
+            auto dir = writeV().walk("manifests");
+            if (!dir.hasError && !dir.value.writeFileAtomic(declaredKey, manifestListText(list)).hasError)
+                grew();
         }
-        if (m.block !is null && !putProbes(*m.block, m.probes))
-            return;
-        Manifest[] list = [cast(Manifest) m];
-        list[0].resultKey = key;
-        foreach (ref other; current)
-        {
-            if (!other.resultKey.length)
-                other.resultKey = resultKey(declaredKey, other);
-            if (other.resultKey != key && list.length < manifestBound)
-                list ~= other;
-        }
-        auto dir = v.walk("manifests");
-        if (!dir.hasError && !dir.value.writeFileAtomic(declaredKey, manifestListText(list)).hasError)
-            grew();
     }
 
     /**
@@ -878,12 +945,26 @@ struct Store(D)
     recorded output exists with its size, in which case it is moved to
     `trash/` (BGS4, BGS6). Null too when no lease could be made, or another
     process marks the key while it moves the result (BGS5).
+
+    A read-only store cannot lease, so it borrows instead (BGS4): it reads
+    the entry through one handle to its directory, then checks that no
+    process marks the key and that `results/<key>` is still that
+    directory. If either check fails the lookup misses, and nothing it saw
+    is reported as corrupt. The answer is only good for this one read: the
+    entry may move as soon as it returns.
     */
     ResultRecord* find(string resultKey, scope const string[] required = null)
     {
+        if (!isValidKey(resultKey))
+            return null;
         // BGS4: the lease first, then the mark, so a removal either sees the
-        // lease or this sees its mark.
-        if (!lease(resultKey) || markedByOthers(resultKey))
+        // lease or this sees its mark. A read-only store checks the mark
+        // before and after its read instead.
+        static if (readOnly)
+            const leased = true;
+        else
+            const leased = lease(resultKey);
+        if (!leased || markedByOthers(resultKey))
         {
             unsettled = true;
             return null;
@@ -896,6 +977,36 @@ struct Store(D)
         {
             if (evidence !is null)
                 evidence(entryPath, null);
+            return null;
+        }
+        // A borrowed read is still good when nothing marks the key and the
+        // key still names the directory it read (BGS4).
+        bool stillCurrent()
+        {
+            ulong[2] now;
+            return !markedByOthers(resultKey) && identityOf(resultKey, now) && now == seen;
+        }
+        // A miss in place of an answer the entry may have changed under.
+        ResultRecord* moved()
+        {
+            unsettled = true;
+            return null;
+        }
+        // Corruption, reported only for an entry still at the key: what a
+        // borrowed read saw of an entry that moved meanwhile says nothing.
+        ResultRecord* corrupt(string why)
+        {
+            static if (readOnly)
+                if (!stillCurrent())
+                    return moved();
+            return discard(resultKey, why, seen);
+        }
+        // What is gone or of another kind is corrupt; what cannot be read
+        // for another reason is a miss.
+        ResultRecord* unreadable()
+        {
+            unsettled = true;
+            brokenSeen = true;
             return null;
         }
         if (evidence !is null)
@@ -911,17 +1022,28 @@ struct Store(D)
         // cannot read (a permission, an I/O error) is only a miss: nothing
         // says either is wrong.
         if (entry.kind != EntryKind.directory)
-            return discard(resultKey, "it is no directory", seen);
+            return corrupt("it is no directory");
+        // Everything below is read through one handle to the directory examined,
+        // so no read reaches an entry published in its place meanwhile.
+        auto here = v.walk(entryPath);
+        if (here.hasError)
+            return here.error.kind == ErrorKind.notFound ? moved()
+                : here.error.kind == ErrorKind.notADirectory ? corrupt("it is no directory") : unreadable();
         {
-            auto st = statPath(v, entryPath ~ "/record");
+            auto id = here.value.stat(StatMask.identity);
+            if (id.hasError || id.value.device != seen[0] || id.value.inode != seen[1])
+                return moved();
+        }
+        {
+            auto st = statPath(here.value, "record");
             if (st.hasError && st.error.kind == ErrorKind.notFound)
-                return discard(resultKey, "its record is missing", seen);
+                return corrupt("its record is missing");
             if (!st.hasError && st.value.kind != EntryKind.regular)
-                return discard(resultKey, "its record is no regular file", seen);
+                return corrupt("its record is no regular file");
         }
         ubyte[] recordBytes;
         Stat held;
-        if (!readBytes(v, entryPath ~ "/record", recordBytes, held, identityMask))
+        if (!readBytes(here.value, "record", recordBytes, held, identityMask))
         {
             unsettled = true;
             brokenSeen = true;
@@ -936,31 +1058,23 @@ struct Store(D)
                 unsettled = true;
                 return null;
             }
-            return discard(resultKey, "its record does not parse as this key's", seen);
+            return corrupt("its record does not parse as this key's");
         }
         // A success records every output its action must leave.
         if (r.status == 0)
             foreach (want; required)
                 if (!r.outputs.canFind!(o => o.path == want))
-                    return discard(resultKey, "its record lacks output " ~ want, seen);
+                    return corrupt("its record lacks output " ~ want);
         if (evidence !is null)
             evidence(entryPath ~ "/record", &held, recordBytes);
         // BGF4: the store refuses links, so every component an output's path
         // crosses is checked before anything is read through it.
         if (const link = linkIn(entryPath ~ "/out"))
-            return discard(resultKey, link, seen);
-        // What is gone or of another kind is corrupt; what cannot be read
-        // for another reason is a miss.
-        ResultRecord* unreadable()
-        {
-            unsettled = true;
-            brokenSeen = true;
-            return null;
-        }
-        auto out_ = v.walk(entryPath ~ "/out");
+            return corrupt(link);
+        auto out_ = here.value.walk("out");
         if (out_.hasError)
             return out_.error.kind == ErrorKind.notFound || out_.error.kind == ErrorKind.notADirectory
-                ? discard(resultKey, "its out directory is missing", seen) : unreadable();
+                ? corrupt("its out directory is missing") : unreadable();
         if (evidence !is null)
         {
             auto st = out_.value.stat(identityMask);
@@ -975,16 +1089,16 @@ struct Store(D)
         foreach (ref o; r.outputs)
         {
             if (const link = linkIn(entryPath ~ "/out/" ~ o.path))
-                return discard(resultKey, link, seen);
+                return corrupt(link);
             auto st = statPath(out_.value, o.path, identityMask);
             if (st.hasError && st.error.kind != ErrorKind.notFound && st.error.kind != ErrorKind.notADirectory)
                 return unreadable();
             if (st.hasError || st.value.kind != EntryKind.regular || st.value.size != o.size)
-                return discard(resultKey, "output " ~ o.path ~ " is missing or changed size", seen);
+                return corrupt("output " ~ o.path ~ " is missing or changed size");
             // A program that lost its execute bit, or a file that gained one,
             // is not what was published.
             if (st.value.executable != o.executable)
-                return discard(resultKey, "output " ~ o.path ~ " changed its execute bit", seen);
+                return corrupt("output " ~ o.path ~ " changed its execute bit");
             if (evidence !is null)
             {
                 const s = st.value;
@@ -1002,9 +1116,12 @@ struct Store(D)
                 if (!readBytes(out_.value, o.path, bytes))
                     return unreadable();
                 if (bytes.length != o.size || blake3(bytes) != o.digest)
-                    return discard(resultKey, "output " ~ o.path ~ " does not match its digest", seen);
+                    return corrupt("output " ~ o.path ~ " does not match its digest");
             }
         }
+        static if (readOnly)
+            if (!stillCurrent())
+                return moved();
         return r;
     }
 
@@ -1035,6 +1152,51 @@ struct Store(D)
         return null;
     }
 
+    // Creates `staging/<stage>` and opens it; sets `note` and returns false on error.
+    private bool prepareStage(string stage, out D staging, out D entry)
+    {
+        static if (readOnly)
+            return false;
+        else
+        {
+            import core.lifetime : move;
+
+            auto s = writeV().walk("staging");
+            if (s.hasError)
+                return failed("no staging directory") !is null;
+            if (s.value.mkdirAt(stage).hasError)
+                return failed("cannot create a staging entry") !is null;
+            auto e = s.value.walk(stage);
+            if (e.hasError)
+                return failed("cannot open the staging entry") !is null;
+            staging = move(s.value);
+            entry = move(e.value);
+            return true;
+        }
+    }
+
+    // Moves an existing unleased result at `key` to `trash/` for replacement.
+    private void trashExistingForReplace(string key, scope bool delegate(string holder) alive, bool noteWait)
+    {
+        static if (!readOnly)
+        {
+            final switch (trashUnleased(key, alive, () => unpruned(), keep: true))
+            {
+            case Trashed.leased:
+                replaceWaits = true;
+                if (noteWait)
+                    note = "replacing " ~ key ~ " waits for a live lease another process holds on it";
+                break;
+            case Trashed.moved:
+                trashedOld = true;
+                break;
+            case Trashed.failed:
+                note = "cannot move the published result " ~ key ~ " to trash/";
+                break;
+            }
+        }
+    }
+
     /**
     Publishes the directory `name` in `parent`, which must lie beneath the
     same root, under `record.resultKey` (BGS2): it moves to a staging entry
@@ -1057,27 +1219,26 @@ struct Store(D)
     {
         import std.array : replace;
 
-        if (readOnly)
+        static if (readOnly)
             return failed("store is read-only");
+        else
+        {
         note = null;
         replaceWaits = false;
         trashedOld = false;
         const key = record.resultKey;
+        if (!isValidKey(key))
+            return failed("the result key is not one the store accepts");
         const stage = text(key[0 .. key.length < 16 ? $ : 16], "-", holder, "-", staged++);
-        auto staging = v.walk("staging");
-        if (staging.hasError)
-            return failed("no staging directory");
-        if (staging.value.mkdirAt(stage).hasError)
-            return failed("cannot create a staging entry");
-        auto entry = staging.value.walk(stage);
-        if (entry.hasError)
-            return failed("cannot open the staging entry");
+        D staging, entry;
+        if (!prepareStage(stage, staging, entry))
+            return null;
         // BGS5: marked before the store grows, so a crash after the rename
         // still leaves the next run its eviction.
         grew();
-        if (entry.value.writeFileAtomic("record", record.text).hasError)
+        if (entry.writeFileAtomic("record", record.text).hasError)
             return failed("cannot write the record");
-        if (parent.renameAt(name, entry.value, "out").hasError)
+        if (parent.renameAt(name, entry, "out").hasError)
             return failed("cannot move the outputs into staging");
         if (beforePublication !is null)
             beforePublication(key);
@@ -1085,28 +1246,13 @@ struct Store(D)
         // BGS4: a published result this run reads unleased could move under it.
         if (!lease(key))
         {
-            cast(void) entry.value.renameAt("out", parent, name);
+            cast(void) entry.renameAt("out", parent, name);
             return failed("cannot lease the result");
         }
         scope (exit)
             unmark(key);
         if (replacing && published(key))
-        {
-            // The replacement may fail, leaving no result.
-            final switch (trashUnleased(key, alive, () => unpruned(), keep: true))
-            {
-            case Trashed.leased:
-                replaceWaits = true;
-                note = "replacing " ~ key ~ " waits for a live lease another process holds on it";
-                break;
-            case Trashed.moved:
-                trashedOld = true;
-                break;
-            case Trashed.failed:
-                note = "cannot move the published result " ~ key ~ " to trash/";
-                break;
-            }
-        }
+            trashExistingForReplace(key, alive, noteWait: true);
         auto results = v.walk("results");
         const(ResultRecord)* published = &record;
         // A replacement that waits publishes nothing, and nothing is published
@@ -1115,7 +1261,7 @@ struct Store(D)
         // moved the old result the key is its own: a later mark meets this
         // lease and moves nothing.
         if (replaceWaits || !trashedOld && markedByOthers(key) || results.hasError
-            || !install(staging.value, stage, results.value, key))
+            || !install(staging, stage, results.value, key))
         {
             // BGS3: the first rename won; adopt its entry, if it is whole. A
             // corrupt one goes to `discarded`; the note stays this one's.
@@ -1131,7 +1277,7 @@ struct Store(D)
             // publication took it first, adopted.
             if (winner is null && lastDiscardMoved && !replaceWaits && !markedByOthers(key) && !results.hasError)
             {
-                if (install(staging.value, stage, results.value, key))
+                if (install(staging, stage, results.value, key))
                     winner = &record;
                 else
                     winner = find(key, required);
@@ -1143,7 +1289,7 @@ struct Store(D)
                 // published result waits for a lease any more, unless
                 // another process marks it while it moves it.
                 replaceWaits = replaceWaits && markedByOthers(key);
-                cast(void) entry.value.renameAt("out", parent, name);
+                cast(void) entry.renameAt("out", parent, name);
                 return failed("cannot publish the entry");
             }
             const differing = differences(*winner, record);
@@ -1151,18 +1297,19 @@ struct Store(D)
                 note ~= (note.length ? "; " : "") ~ "nondeterministic: result " ~ key ~ " differs in " ~ differing;
             auto trash = v.walk("trash");
             if (!trash.hasError)
-                cast(void) staging.value.renameAt(stage, trash.value, stage);
+                cast(void) staging.renameAt(stage, trash.value, stage);
             published = winner;
         }
         if (parent.symlinkAt(name, linkTarget.replace("{}", key)).hasError)
             note ~= (note.length ? "; " : "") ~ "cannot link " ~ name ~ " to the result";
         return published;
+        }
     }
 
     /**
-    Publishes a single content-addressed blob under `key` with full BLAKE3
-    verification, atomic staging rename, lease journaling, and eviction
-    tracking, without requiring a caller run directory or symlink.
+    Publishes a single-file blob under caller-chosen `key` (BGS13) with
+    BLAKE3 digest recording, atomic staging rename, lease journaling, and
+    eviction tracking, without requiring a caller run directory or symlink.
     */
     bool putBlob(string key, string task, scope const(ubyte)[] bytes,
         string toolchain = "blob", bool replacing = false,
@@ -1170,23 +1317,22 @@ struct Store(D)
     {
         import sparkles.base.hash.blake3 : blake3;
 
-        if (readOnly)
+        static if (readOnly)
             return failed("store is read-only") !is null;
+        else
+        {
         note = null;
         replaceWaits = false;
         trashedOld = false;
+        if (!isValidKey(key))
+            return failed("the blob key is not one the store accepts") !is null;
         const stage = text("blob-", key[0 .. key.length < 16 ? $ : 16], "-", holder, "-", staged++);
-        auto staging = v.walk("staging");
-        if (staging.hasError)
-            return failed("no staging directory") !is null;
-        if (staging.value.mkdirAt(stage).hasError)
-            return failed("cannot create a staging entry") !is null;
-        auto entry = staging.value.walk(stage);
-        if (entry.hasError)
-            return failed("cannot open the staging entry") !is null;
-        if (entry.value.mkdirAt("out").hasError)
+        D staging, entry;
+        if (!prepareStage(stage, staging, entry))
+            return false;
+        if (entry.mkdirAt("out").hasError)
             return failed("cannot create staging out directory") !is null;
-        auto outDir = entry.value.walk("out");
+        auto outDir = entry.walk("out");
         if (outDir.hasError || outDir.value.writeFileAtomic("blob", bytes).hasError)
             return failed("cannot write blob") !is null;
 
@@ -1199,7 +1345,7 @@ struct Store(D)
         record.outputs = [OutputRecord("blob", bytes.length, false, blake3(bytes))];
 
         grew();
-        if (entry.value.writeFileAtomic("record", record.text).hasError)
+        if (entry.writeFileAtomic("record", record.text).hasError)
             return failed("cannot write the record") !is null;
         if (!lease(key))
             return failed("cannot lease the result") !is null;
@@ -1207,38 +1353,28 @@ struct Store(D)
         scope (exit)
             unmark(key);
         if (replacing && published(key))
-        {
-            final switch (trashUnleased(key, alive, () => unpruned(), keep: true))
-            {
-            case Trashed.leased:
-                replaceWaits = true;
-                break;
-            case Trashed.moved:
-                trashedOld = true;
-                break;
-            case Trashed.failed:
-                note = "cannot move the published result " ~ key ~ " to trash/";
-                break;
-            }
-        }
+            trashExistingForReplace(key, alive, noteWait: false);
         auto results = v.walk("results");
         if (replaceWaits || (!trashedOld && markedByOthers(key)) || results.hasError
-            || !install(staging.value, stage, results.value, key))
+            || !install(staging, stage, results.value, key))
         {
             auto trash = v.walk("trash");
             if (!trash.hasError)
-                cast(void) staging.value.renameAt(stage, trash.value, stage);
+                cast(void) staging.renameAt(stage, trash.value, stage);
             if (replaceWaits || replacing)
                 return false;
             return find(key, ["blob"]) !is null;
         }
         return true;
+        }
     }
 
     /**
     Reads a single blob previously published with $(LREF putBlob) under `key`,
-    leasing the entry and verifying its BLAKE3 digest. Sets `corrupt = true`
-    when an entry exists under `key` but its payload is missing or damaged.
+    looking it up as `find` does and verifying its BLAKE3 digest (BGS13).
+    Sets `corrupt = true` only when the lookup found the entry corrupt
+    (BGS6) or the bytes read do not match the recorded digest. A blob that
+    is absent, marked, or gone by the time it is read is a plain miss.
     */
     bool readBlob(string key, out ubyte[] bytes, out bool corrupt)
     {
@@ -1246,26 +1382,19 @@ struct Store(D)
         import sparkles.base.hash.blake3 : blake3;
 
         corrupt = false;
+        const found = discarded.length;
         const rec = find(key, ["blob"]);
         if (rec is null)
         {
-            // Distinguish a genuine miss from a damaged entry directory on disk.
-            if (!v.walk("results/" ~ key).hasError)
-                corrupt = true;
+            corrupt = discarded.length > found;
             return false;
         }
         auto dir = v.walk("results/" ~ key ~ "/out");
         if (dir.hasError)
-        {
-            corrupt = true;
             return false;
-        }
         auto sink = appender!(ubyte[])();
         if (dir.value.readFile("blob", sink).hasError)
-        {
-            corrupt = true;
             return false;
-        }
         auto data = sink[];
         foreach (ref const o; rec.outputs)
             if (o.path == "blob" && blake3(data) != o.digest)
@@ -1288,12 +1417,13 @@ struct Store(D)
     /// published (BGS8); a newer one replaces it.
     void recordPreimage(string task, scope const(char)[] preimage)
     {
-        if (readOnly)
-            return;
-        auto dir = v.walkAll("preimages");
-        if (!dir.hasError && !dir.value.writeFileAtomic(taskFileName(task),
-                "format " ~ formatVersion.text ~ "\ntask " ~ task ~ "\n" ~ preimage).hasError)
-            grew();
+        static if (!readOnly)
+        {
+            auto dir = writeV().walkAll("preimages");
+            if (!dir.hasError && !dir.value.writeFileAtomic(taskFileName(task),
+                    "format " ~ formatVersion.text ~ "\ntask " ~ task ~ "\n" ~ preimage).hasError)
+                grew();
+        }
     }
 
     /// The preimage `task` last published, without its header; null when
@@ -1316,16 +1446,19 @@ struct Store(D)
     {
         import sparkles.base.vfs.types : StatMask;
 
-        if (readOnly)
+        static if (readOnly)
             return false;
-        if (v.writeFileAtomic("clock-probe", holder).hasError)
-            return false;
-        auto st = v.statAt("clock-probe", StatMask.mtime);
-        if (st.hasError || !st.value.hasMtime)
-            return false;
-        nowNs = st.value.mtimeNs;
-        device = st.value.device;
-        return true;
+        else
+        {
+            if (writeV().writeFileAtomic("clock-probe", holder).hasError)
+                return false;
+            auto st = v.statAt("clock-probe", StatMask.mtime);
+            if (st.hasError || !st.value.hasMtime)
+                return false;
+            nowNs = st.value.mtimeNs;
+            device = st.value.device;
+            return true;
+        }
     }
 
     /**
@@ -1378,13 +1511,14 @@ struct Store(D)
     /// recording time `recordedNs`, the probe's (BGK5).
     void cacheDigest(string path, const ref Stat st, long recordedNs, const ref ubyte[32] digest)
     {
-        if (readOnly)
-            return;
-        auto dir = v.walkAll("digests");
-        if (!dir.hasError)
-            cast(void) dir.value.writeFileAtomic(taskFileName(path), text("format ", formatVersion, "\npath ", path,
-                "\ndev ", st.device, "\nino ", st.inode, "\nsize ", st.size, "\nmtime ", st.mtimeNs, "\nctime ",
-                st.ctimeNs, "\nrecorded ", recordedNs, "\ndigest ", hexOf(digest), "\n"));
+        static if (!readOnly)
+        {
+            auto dir = writeV().walkAll("digests");
+            if (!dir.hasError)
+                cast(void) dir.value.writeFileAtomic(taskFileName(path), text("format ", formatVersion, "\npath ", path,
+                    "\ndev ", st.device, "\nino ", st.inode, "\nsize ", st.size, "\nmtime ", st.mtimeNs, "\nctime ",
+                    st.ctimeNs, "\nrecorded ", recordedNs, "\ndigest ", hexOf(digest), "\n"));
+        }
     }
 
     /// BGS12: the whole-run record kept under `key`, or null.
@@ -1398,30 +1532,34 @@ struct Store(D)
     /// the one there; past `fastRecordBound`, the least recently written go.
     void keepFastRecord(string key, string text_)
     {
-        if (readOnly)
-            return;
-        auto dir = v.walkAll("fast");
-        if (dir.hasError || dir.value.writeFileAtomic(key, text_).hasError)
-            return;
-        auto all = oldestFirst("fast");
-        foreach (ref e; all.length > fastRecordBound ? all[0 .. $ - fastRecordBound] : null)
-            if (e.name != key)
-                cast(void) dir.value.unlinkAt(e.name);
+        static if (!readOnly)
+        {
+            auto dir = writeV().walkAll("fast");
+            if (dir.hasError || dir.value.writeFileAtomic(key, text_).hasError)
+                return;
+            auto all = oldestFirst("fast");
+            foreach (ref e; all.length > fastRecordBound ? all[0 .. $ - fastRecordBound] : null)
+                if (e.name != key)
+                    cast(void) dir.value.unlinkAt(e.name);
+        }
     }
 
     /// BGS12: removes the whole-run record under `key`, if any.
     void dropFastRecord(string key)
     {
-        if (readOnly)
-            return;
-        auto dir = v.walk("fast");
-        if (!dir.hasError)
-            cast(void) dir.value.unlinkAt(key);
+        static if (!readOnly)
+        {
+            auto dir = writeV().walk("fast");
+            if (!dir.hasError)
+                cast(void) dir.value.unlinkAt(key);
+        }
     }
 
     /// The digest record an evicted `resultKey` left (BGS5), or null.
     ResultRecord* record(string resultKey)
     {
+        if (!isValidKey(resultKey))
+            return null;
         string source;
         if (!readAll(v, "records/" ~ resultKey, source))
             return null;
@@ -1450,6 +1588,8 @@ struct Store(D)
     /// without a lease or a check; null when there is none to parse.
     ResultRecord* publishedRecord(string resultKey)
     {
+        if (!isValidKey(resultKey))
+            return null;
         string source;
         auto r = new ResultRecord;
         if (!readAll(v, "results/" ~ resultKey ~ "/record", source) || !parseRecord(source, *r)
@@ -1461,6 +1601,8 @@ struct Store(D)
     /// Whether `resultKey`'s result is published.
     bool published(string resultKey)
     {
+        if (!isValidKey(resultKey))
+            return false;
         string source;
         return readAll(v, "results/" ~ resultKey ~ "/record", source);
     }
@@ -1469,42 +1611,55 @@ struct Store(D)
     Leases `resultKey` for the rest of this process's run (BGS4): appends
     it to this process's lease journal, one `write`. The journal's
     modification time is the result's recency (BGS5, D38). False when the
-    journal is not open or an append to it failed: every later lease then
-    fails too, so no lease is half written.
+    key is not one the store accepts (`isValidKey`), when the store is
+    read-only (it holds nothing, and its lookups borrow instead, `find`),
+    or when the journal is not open or an append to it failed: every later
+    lease then fails too, so no lease is half written.
     */
     bool lease(string resultKey)
     {
-        if (readOnly)
+        static if (readOnly)
+            return false; // a read-only store holds nothing; its lookups borrow (`find`)
+        else
+        {
+            if (!isValidKey(resultKey))
+                return false;
+            if (resultKey in leasedNow)
+                return true;
+            if (!appendJournal(resultKey ~ "\n") && !leaseFile(resultKey))
+                return false;
+            leasedNow[resultKey] = true;
+            leased ~= resultKey;
             return true;
-        if (resultKey in leasedNow)
-            return true;
-        if (!appendJournal(resultKey ~ "\n") && !leaseFile(resultKey))
-            return false;
-        leasedNow[resultKey] = true;
-        leased ~= resultKey;
-        return true;
+        }
     }
 
     /// BGS12: leases every key of `keys` as `lease` does, in one append.
     bool leaseAll(const string[] keys)
     {
-        if (readOnly)
-            return true;
-        string lines;
-        foreach (k; keys)
-            if (k !in leasedNow)
-                lines ~= k ~ "\n";
-        if (lines.length && !appendJournal(lines))
+        static if (readOnly)
+            return false;
+        else
+        {
             foreach (k; keys)
-                if (k !in leasedNow && !leaseFile(k))
+                if (!isValidKey(k))
                     return false;
-        foreach (k; keys)
-            if (k !in leasedNow)
-            {
-                leasedNow[k] = true;
-                leased ~= k;
-            }
-        return true;
+            string lines;
+            foreach (k; keys)
+                if (k !in leasedNow)
+                    lines ~= k ~ "\n";
+            if (lines.length && !appendJournal(lines))
+                foreach (k; keys)
+                    if (k !in leasedNow && !leaseFile(k))
+                        return false;
+            foreach (k; keys)
+                if (k !in leasedNow)
+                {
+                    leasedNow[k] = true;
+                    leased ~= k;
+                }
+            return true;
+        }
     }
 
     // BGS4: a lease the journal could not take (a full file system takes no
@@ -1512,49 +1667,65 @@ struct Store(D)
     // beside the marks. Removed when the leases end.
     private bool leaseFile(string key)
     {
-        enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
-        // Another holder's mark may remove the key's directory once it is
-        // empty, between making it and creating the file: made again.
-        foreach (attempt; 0 .. 3)
+        static if (readOnly)
+            return false;
+        else
         {
-            auto dir = v.walkAll("leases/" ~ key);
-            if (!dir.hasError && !dir.value.openFile!mode(holder).hasError)
+            enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
+            // Another holder's mark may remove the key's directory once it is
+            // empty, between making it and creating the file: made again.
+            foreach (attempt; 0 .. 3)
             {
-                fileLeased ~= key;
-                return true;
+                auto dir = writeV().walkAll("leases/" ~ key);
+                if (!dir.hasError && !dir.value.openFile!mode(holder).hasError)
+                {
+                    fileLeased ~= key;
+                    return true;
+                }
             }
+            return false;
         }
-        return false;
     }
 
     private string[] fileLeased; // the keys `leaseFile` leased
 
+    // Whether this store's own current leases name `key` (BGS5).
+    private bool holdsItself(string key) const => (key in leasedNow) !is null || fileLeased.canFind(key);
+
     // Appends `lines` to the lease journal, whole or not at all.
     private bool appendJournal(string lines)
     {
-        if (!journaling)
+        static if (readOnly)
             return false;
-        auto rest = cast(const(ubyte)[]) lines;
-        while (rest.length)
+        else
         {
-            auto n = journal.write(rest);
-            if (n.hasError || n.value == 0)
-            {
-                // A partial line would run into the next: no more leases.
-                journaling = false;
+            if (!journaling)
                 return false;
+            auto rest = cast(const(ubyte)[]) lines;
+            while (rest.length)
+            {
+                auto n = journal.write(rest);
+                if (n.hasError || n.value == 0)
+                {
+                    // A partial line would run into the next: no more leases.
+                    journaling = false;
+                    return false;
+                }
+                rest = rest[n.value .. $];
             }
-            rest = rest[n.value .. $];
+            return true;
         }
-        return true;
     }
 
     // BGS5: the store grew; the next run evicts, whatever it publishes.
     private void grew()
     {
-        enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
-        if (statPath(v, evictionDueMarker).hasError)
-            cast(void) v.openFile!mode(evictionDueMarker);
+        static if (!readOnly)
+        {
+            enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
+            if (statPath(v, evictionDueMarker).hasError)
+                cast(void) writeV().openFile!mode(evictionDueMarker);
+        }
     }
 
     /// BGS12: leases `resultKey` as a lookup does, then checks that no other
@@ -1677,7 +1848,7 @@ struct Store(D)
                 continue;
             if (alive(who))
                 live = true;
-            else
+            else static if (!readOnly)
                 cast(void) dir.value.unlinkAt(h);
         }
         return live;
@@ -1691,8 +1862,10 @@ struct Store(D)
     */
     size_t collectGarbage(scope bool delegate(string holder) alive)
     {
-        if (readOnly)
+        static if (readOnly)
             return 0;
+        else
+        {
         size_t n;
         auto trash = v.walk("trash");
         if (!trash.hasError)
@@ -1727,13 +1900,17 @@ struct Store(D)
         foldJournals();
         n += sweepProbes();
         return n;
+        }
     }
 
     /**
     Verification (BGS6, BGS7): rehashes every recorded output of the results
     `keys` names, or of every result when null, each leased while it is
     rehashed. A result that differs is moved to `trash/`, unless another
-    entry took its place meanwhile. Returns the keys found corrupt.
+    entry took its place meanwhile. Returns the keys found corrupt. A
+    read-only store borrows each result instead (BGS4), and reports one
+    corrupt only if nothing marks it and the key still names the entry it
+    read once it has read it.
     */
     string[] verify(const string[] keys = null)
     {
@@ -1745,8 +1922,23 @@ struct Store(D)
             // Leased as a lookup is (BGS4): no eviction or removal moves it
             // while it is rehashed, and one being moved is not examined.
             ulong[2] seen;
-            if (!lease(key) || markedByOthers(key) || !identityOf(key, seen))
+            static if (readOnly)
+                const leased = isValidKey(key);
+            else
+                const leased = lease(key);
+            if (!leased || markedByOthers(key) || !identityOf(key, seen))
                 continue;
+            // A borrowed result is judged only while it is still the one read.
+            bool current()
+            {
+                static if (readOnly)
+                {
+                    ulong[2] now;
+                    return !markedByOthers(key) && identityOf(key, now) && now == seen;
+                }
+                else
+                    return true;
+            }
             // A record missing, of another kind, malformed or another key's is
             // corrupt, as a lookup finds it (`find`); one in another format or
             // unreadable is left.
@@ -1764,6 +1956,8 @@ struct Store(D)
                 continue;
             if (broken.length)
             {
+                if (!current())
+                    continue;
                 corrupt ~= key;
                 discard(key, broken, seen);
                 continue;
@@ -1788,6 +1982,8 @@ struct Store(D)
                 }
                 if (gone || bytes.length != o.size || blake3(bytes) != o.digest)
                 {
+                    if (!current())
+                        break;
                     corrupt ~= key;
                     discard(key, "output " ~ o.path ~ " does not match its digest", seen);
                     break;
@@ -1805,6 +2001,10 @@ struct Store(D)
     string[] remove(scope bool delegate(const ref ResultRecord) which,
         scope bool delegate(string holder) alive, out string[] held)
     {
+        static if (readOnly)
+            return null;
+        else
+        {
         string[] removed;
         foreach (key; names("results"))
         {
@@ -1825,6 +2025,7 @@ struct Store(D)
             }
         }
         return removed;
+        }
     }
 
     /**
@@ -1842,8 +2043,10 @@ struct Store(D)
     {
         import std.algorithm.sorting : sort;
 
-        if (readOnly)
+        static if (readOnly)
             return EvictionReport.init;
+        else
+        {
 
         // The mark is claimed before the scan: whatever grows the store from
         // now on marks it again, and a crash before the scan ends leaves the
@@ -1880,7 +2083,11 @@ struct Store(D)
                     if (!source.length || records.hasError || records.value.writeFileAtomic(e.key, source).hasError)
                         unpruned(); // no digest record will serve its manifests
                 }
-                const moved = trashUnleased(e.key, alive, &record, keep: true);
+                // BGS5: this process's own leases hold too: it may have handed
+                // the result's path to a compiler or a linker that still runs.
+                // Only removal and replacement pass over them (BGS7).
+                const moved = holdsItself(e.key) ? Trashed.leased
+                    : trashUnleased(e.key, alive, &record, keep: true);
                 if (moved == Trashed.leased)
                     report.leased ~= e.key;
                 if (moved != Trashed.moved)
@@ -1957,8 +2164,9 @@ struct Store(D)
         // A leased overshoot waits for the next eviction.
         if (report.resultBytes > resultsBound || report.recordBytes > recordsBound)
             grew();
-        cast(void) v.unlinkAt(claim);
+        cast(void) writeV().unlinkAt(claim);
         return report;
+        }
     }
 
     // The entries of `<store>/<dir>` with their sizes, least recently
@@ -2091,31 +2299,39 @@ struct Store(D)
     // ever removes it but as a dead holder's.
     private bool mark(string key)
     {
-        enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
-        foreach (attempt; 0 .. 3) // another holder's release removed the directory
+        static if (readOnly)
+            return false;
+        else
         {
-            auto dir = v.walkAll("leases/" ~ key);
-            if (!dir.hasError && !dir.value.openFile!mode(markPrefix ~ holder).hasError)
+            enum mode = OpenMode(Access.write, Disposition.createOrTruncate);
+            foreach (attempt; 0 .. 3) // another holder's release removed the directory
             {
-                marking = key;
-                return true;
+                auto dir = writeV().walkAll("leases/" ~ key);
+                if (!dir.hasError && !dir.value.openFile!mode(markPrefix ~ holder).hasError)
+                {
+                    marking = key;
+                    return true;
+                }
             }
+            return false;
         }
-        return false;
     }
 
     // Ends this process's mark on `key`.
     private void unmark(string key)
     {
-        if (marking != key)
-            return;
-        marking = null;
-        auto dir = v.walk("leases/" ~ key);
-        if (!dir.hasError)
-            cast(void) dir.value.unlinkAt(markPrefix ~ holder);
-        auto top = v.walk("leases");
-        if (!top.hasError)
-            cast(void) top.value.rmdirAt(key); // only when no other mark is left
+        static if (!readOnly)
+        {
+            if (marking != key)
+                return;
+            marking = null;
+            auto dir = writeV().walk("leases/" ~ key);
+            if (!dir.hasError)
+                cast(void) dir.value.unlinkAt(markPrefix ~ holder);
+            auto top = writeV().walk("leases");
+            if (!top.hasError)
+                cast(void) top.value.rmdirAt(key); // only when no other mark is left
+        }
     }
 
     /*
@@ -2137,7 +2353,7 @@ struct Store(D)
                 continue;
             if (holderAlive is null || holderAlive(h[markPrefix.length .. $]))
                 marked = true;
-            else if (!readOnly)
+            else static if (!readOnly)
                 cast(void) dir.value.unlinkAt(h);
         }
         return marked || !complete;
@@ -2146,12 +2362,17 @@ struct Store(D)
     // Renames `results/<key>` into `trash/` under a unique name.
     private bool moveToTrash(string key)
     {
-        auto results = v.walk("results");
-        auto trash = v.walk("trash");
-        if (results.hasError || trash.hasError)
+        static if (readOnly)
             return false;
-        lastTrashed = text(key, "-", holder, "-", staged++);
-        return !results.value.renameAt(key, trash.value, lastTrashed).hasError;
+        else
+        {
+            auto results = writeV().walk("results");
+            auto trash = writeV().walk("trash");
+            if (results.hasError || trash.hasError)
+                return false;
+            lastTrashed = text(key, "-", holder, "-", staged++);
+            return !results.value.renameAt(key, trash.value, lastTrashed).hasError;
+        }
     }
 
     /**
@@ -2161,26 +2382,28 @@ struct Store(D)
     */
     void releaseLeases()
     {
-        if (readOnly)
-            return;
-        endJournal();
-        auto holders = v.walk("holders");
-        if (holders.hasError)
-            return;
-        cast(void) beginJournal(holders.value);
+        static if (!readOnly)
+        {
+            endJournal();
+            auto holders = writeV().walk("holders");
+            if (holders.hasError)
+                return;
+            cast(void) beginJournal(holders.value);
+        }
     }
 
     /// Ends every lease this process holds, and its holder file, which is its
     /// journal: the layout is no longer in use by it (BGS4, BGS10).
     void close()
     {
-        if (readOnly)
-            return;
-        endJournal();
-        // BGS5: ended journals beyond the bound are folded now, so warm runs
-        // that evict nothing do not pile them up.
-        if (names("ended").length > endedJournalBound)
-            foldJournals();
+        static if (!readOnly)
+        {
+            endJournal();
+            // BGS5: ended journals beyond the bound are folded now, so warm runs
+            // that evict nothing do not pile them up.
+            if (names("ended").length > endedJournalBound)
+                foldJournals();
+        }
     }
 
     // Moves this process's journal to `ended/`, under a name no other
@@ -2188,28 +2411,31 @@ struct Store(D)
     // dates nothing, and goes. Its holder file goes from `holders/` either way.
     private void endJournal()
     {
-        foreach (k; fileLeased)
+        static if (!readOnly)
         {
-            auto dir = v.walk("leases/" ~ k);
-            if (!dir.hasError)
-                cast(void) dir.value.unlinkAt(holder);
-            auto top = v.walk("leases");
-            if (!top.hasError)
-                cast(void) top.value.rmdirAt(k); // only when nothing else is left in it
+            foreach (k; fileLeased)
+            {
+                auto dir = writeV().walk("leases/" ~ k);
+                if (!dir.hasError)
+                    cast(void) dir.value.unlinkAt(holder);
+                auto top = writeV().walk("leases");
+                if (!top.hasError)
+                    cast(void) top.value.rmdirAt(k); // only when nothing else is left in it
+            }
+            fileLeased = null;
+            destroy(journal);
+            journaling = false;
+            auto holders = writeV().walk("holders");
+            if (!holders.hasError)
+            {
+                auto ended = writeV().walk("ended");
+                const name = text(holder, ".", journalsEnded++);
+                if (!leased.length || ended.hasError || holders.value.renameAt(holder, ended.value, name).hasError)
+                    cast(void) holders.value.unlinkAt(holder);
+            }
+            leased = null;
+            leasedNow = null;
         }
-        fileLeased = null;
-        destroy(journal);
-        journaling = false;
-        auto holders = v.walk("holders");
-        if (!holders.hasError)
-        {
-            auto ended = v.walk("ended");
-            const name = text(holder, ".", journalsEnded++);
-            if (!leased.length || ended.hasError || holders.value.renameAt(holder, ended.value, name).hasError)
-                cast(void) holders.value.unlinkAt(holder);
-        }
-        leased = null;
-        leasedNow = null;
     }
 
     // Creates this process's journal, `holders/<holder>`, which must not
@@ -2217,19 +2443,24 @@ struct Store(D)
     // every journal of the name before it (BGS4).
     private bool beginJournal(ref D holders)
     {
-        import core.lifetime : move;
-
-        auto j = openJournal(holders, holder);
-        if (j.hasError)
+        static if (readOnly)
             return false;
-        journal = move(j.value);
-        journaling = true;
-        ubyte[8] generation;
-        fillRandomBytes(generation[]);
-        // A journal that takes no byte (a full file system) is the holder
-        // file still; its leases are files (`leaseFile`).
-        cast(void) appendJournal("#" ~ hexOf(generation[]) ~ "\n");
-        return true;
+        else
+        {
+            import core.lifetime : move;
+
+            auto j = openJournal(holders, holder);
+            if (j.hasError)
+                return false;
+            journal = move(j.value);
+            journaling = true;
+            ubyte[8] generation;
+            fillRandomBytes(generation[]);
+            // A journal that takes no byte (a full file system) is the holder
+            // file still; its leases are files (`leaseFile`).
+            cast(void) appendJournal("#" ~ hexOf(generation[]) ~ "\n");
+            return true;
+        }
     }
 
     /*
@@ -2364,42 +2595,45 @@ struct Store(D)
     */
     private void foldJournals()
     {
-        auto ended = v.walk("ended");
-        if (ended.hasError)
-            return;
-        long[string] at = foldedRecency();
-        string[] folded;
-        foreach (name; names("ended"))
+        static if (!readOnly)
         {
-            auto st = ended.value.statAt(name, StatMask.mtime);
-            ubyte[] bytes;
-            if (st.hasError || !readBytes(ended.value, name, bytes))
-                continue;
-            folded ~= name;
-            foreach (k; journalKeys(bytes))
-                if (auto t = k in at)
-                {
-                    if (st.value.mtimeNs > *t)
-                        *t = st.value.mtimeNs;
-                }
-                else
-                    at[k] = st.value.mtimeNs;
+            auto ended = writeV().walk("ended");
+            if (ended.hasError)
+                return;
+            long[string] at = foldedRecency();
+            string[] folded;
+            foreach (name; names("ended"))
+            {
+                auto st = ended.value.statAt(name, StatMask.mtime);
+                ubyte[] bytes;
+                if (st.hasError || !readBytes(ended.value, name, bytes))
+                    continue;
+                folded ~= name;
+                foreach (k; journalKeys(bytes))
+                    if (auto t = k in at)
+                    {
+                        if (st.value.mtimeNs > *t)
+                            *t = st.value.mtimeNs;
+                    }
+                    else
+                        at[k] = st.value.mtimeNs;
+            }
+            // A result leaves the log only once it is known gone.
+            auto results = v.walk("results");
+            if (results.hasError)
+                return;
+            string log;
+            foreach (k, t; at)
+            {
+                auto st = results.value.statAt(k);
+                if (!st.hasError || st.error.kind != ErrorKind.notFound)
+                    log ~= text(t, " ", k, "\n");
+            }
+            if (writeV().writeFileAtomic(recencyLog, log).hasError)
+                return;
+            foreach (name; folded)
+                cast(void) ended.value.unlinkAt(name);
         }
-        // A result leaves the log only once it is known gone.
-        auto results = v.walk("results");
-        if (results.hasError)
-            return;
-        string log;
-        foreach (k, t; at)
-        {
-            auto st = results.value.statAt(k);
-            if (!st.hasError || st.error.kind != ErrorKind.notFound)
-                log ~= text(t, " ", k, "\n");
-        }
-        if (v.writeFileAtomic(recencyLog, log).hasError)
-            return;
-        foreach (name; folded)
-            cast(void) ended.value.unlinkAt(name);
     }
 
 
@@ -2420,8 +2654,10 @@ struct Store(D)
         brokenSeen = true;
         note = "corrupt result " ~ key ~ ": " ~ why;
         discarded ~= note;
-        if (readOnly)
+        static if (readOnly)
             return null;
+        else
+        {
         unpruned();
         // A mark this process already holds (a replacement's) stays its own.
         const held = marking == key;
@@ -2461,6 +2697,7 @@ struct Store(D)
         if (!st.hasError && (st.value.device != seen[0] || st.value.inode != seen[1]))
             lastDiscardMoved = trash.value.renameAt(name, results.value, key).hasError;
         return null;
+        }
     }
 
     // BGS2, BGS6: publishes the staging entry `stage` as `results/<key>`, never
@@ -2484,49 +2721,57 @@ struct Store(D)
     // taken over once.
     private bool lockRepair(string key)
     {
-        import sparkles.base.vfs.types : AtomicDisposition, AtomicMode;
-
-        // Written whole, then linked in without replacing: never empty.
-        enum fresh = AtomicMode(AtomicDisposition.createNew);
-        foreach (attempt; 0 .. 2)
+        static if (readOnly)
+            return false;
+        else
         {
-            auto dir = v.walkAll("leases/" ~ key);
-            if (dir.hasError)
-                return false;
-            auto f = dir.value.writeFileAtomic!fresh(repairLock, holder);
-            if (!f.hasError)
-                return true;
-            if (f.error.kind != ErrorKind.exists)
-                return false;
-            string owner;
-            if (!readAll(dir.value, repairLock, owner) || owner == holder
-                || holderAlive is null || holderAlive(owner))
-                return false;
-            // A dead holder's lock: moved aside by one rename, which only one
-            // taker wins, then removed; the loser tries again.
-            const aside = text(repairLock, "-", holder, "-", staged++);
-            if (!dir.value.renameAt(repairLock, dir.value, aside).hasError)
+            import sparkles.base.vfs.types : AtomicDisposition, AtomicMode;
+
+            // Written whole, then linked in without replacing: never empty.
+            enum fresh = AtomicMode(AtomicDisposition.createNew);
+            foreach (attempt; 0 .. 2)
             {
-                // Another taker's fresh lock, moved by mistake, goes back.
-                string moved;
-                if (readAll(dir.value, aside, moved) && moved != owner)
-                {
-                    cast(void) dir.value.renameNoReplaceAt(aside, dir.value, repairLock);
+                auto dir = writeV().walkAll("leases/" ~ key);
+                if (dir.hasError)
                     return false;
+                auto f = dir.value.writeFileAtomic!fresh(repairLock, holder);
+                if (!f.hasError)
+                    return true;
+                if (f.error.kind != ErrorKind.exists)
+                    return false;
+                string owner;
+                if (!readAll(dir.value, repairLock, owner) || owner == holder
+                    || holderAlive is null || holderAlive(owner))
+                    return false;
+                // A dead holder's lock: moved aside by one rename, which only one
+                // taker wins, then removed; the loser tries again.
+                const aside = text(repairLock, "-", holder, "-", staged++);
+                if (!dir.value.renameAt(repairLock, dir.value, aside).hasError)
+                {
+                    // Another taker's fresh lock, moved by mistake, goes back.
+                    string moved;
+                    if (readAll(dir.value, aside, moved) && moved != owner)
+                    {
+                        cast(void) dir.value.renameNoReplaceAt(aside, dir.value, repairLock);
+                        return false;
+                    }
+                    cast(void) dir.value.unlinkAt(aside);
                 }
-                cast(void) dir.value.unlinkAt(aside);
             }
+            return false;
         }
-        return false;
     }
 
     // Only this process's own lock goes.
     private void unlockRepair(string key)
     {
-        auto dir = v.walk("leases/" ~ key);
-        string owner;
-        if (!dir.hasError && readAll(dir.value, repairLock, owner) && owner == holder)
-            cast(void) dir.value.unlinkAt(repairLock);
+        static if (!readOnly)
+        {
+            auto dir = writeV().walk("leases/" ~ key);
+            string owner;
+            if (!dir.hasError && readAll(dir.value, repairLock, owner) && owner == holder)
+                cast(void) dir.value.unlinkAt(repairLock);
+        }
     }
 
     // The identity of `results/<key>`, its device and inode: which entry
@@ -4244,4 +4489,290 @@ private string[] repeatLines(string s, size_t n) @safe pure
 
         skipTest("the unreadable-output case: permissions do not bind root");
     }
+}
+
+/// A read-only `Store` holds a `Rights.readOnly` handle and leaves the store
+/// directory byte-for-byte unchanged across lookups, `readBlob`, and
+/// explain-style reads, including on corrupt entries.
+@("store.readOnly.leavesDirectoryUnchanged")
+@system unittest
+{
+    import std.algorithm.sorting : sort;
+    import std.file : dirEntries, read, readLink, SpanMode, write;
+    import std.path : buildPath, relativePath;
+    import std.process : environment, thisProcessID;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.base.vfs.handles : ambientAuthority, Dir, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
+    import sparkles.store.probes : ModuleProbe, Probes;
+
+    auto vfs = new BlockingVfs;
+    const tmpDir = environment.get("TMPDIR", "/tmp");
+    auto tmp = openRoot!(Rights.all)(vfs, tmpDir, ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    assert(!tmp.hasError);
+    const name = text("sparkles-store-ro-", thisProcessID);
+    cast(void) tmp.value.removeTree(name);
+    auto top = tmp.value.walkAll(name);
+    assert(!top.hasError);
+    scope (exit)
+        cast(void) tmp.value.removeTree(name);
+    auto build = top.value.walkAll("build");
+    assert(!build.hasError);
+
+    alias RWStore = Store!(Dir!(BlockingVfs, Rights.all));
+    alias ROStore = Store!(Dir!(BlockingVfs, Rights.readOnly));
+    static assert(ROStore.readOnly);
+    static assert(!RWStore.readOnly);
+    static assert(!__traits(compiles, ROStore.open(build.value, "1-1", *cast(ROStore*) null)));
+    static assert(!__traits(compiles, RWStore.openReadOnly(build.value, *cast(RWStore*) null)));
+
+    RWStore rw;
+    assert(RWStore.open(build.value, "1-1", rw));
+    auto out_ = top.value.walkAll("runs/r/out");
+    assert(!out_.hasError);
+
+    const(ResultRecord)* pub(string task, string key, string content)
+    {
+        cast(void) out_.value.removeTree(task);
+        auto dir = out_.value.walkAll(task);
+        assert(!dir.hasError);
+        assert(!dir.value.writeFileAtomic("f", content).hasError);
+        ResultRecord r;
+        r.task = task;
+        r.resultKey = key;
+        r.outputs = [OutputRecord("f", content.length, false, blake3(cast(const(ubyte)[]) content))];
+        return rw.publish(out_.value, task, r, "../../../build/" ~ layoutDir ~ "/results/{}/out");
+    }
+
+    assert(pub("t1", "good-key", "good-bytes") !is null, rw.note);
+    assert(pub("t2", "bad-key", "bad-bytes") !is null, rw.note);
+    Probes p;
+    p.candidates = [".d"];
+    p.roots = ["src"];
+    p.modules = [ModuleProbe("absent", 0, 0)];
+    const probeDigest = p.digest();
+    Manifest m;
+    m.files = [ManifestEntry("main.d", blake3(cast(const(ubyte)[]) "src"))];
+    m.probes = probeDigest;
+    m.block = &p;
+    rw.useManifest("decl-key", m, "good-key", null);
+    rw.recordPreimage("t1", "input main.d\n");
+    assert(rw.putBlob("blob-good", "t-blob", cast(const(ubyte)[]) "hello-blob"), rw.note);
+    assert(rw.putBlob("blob-bad", "t-blob-bad", cast(const(ubyte)[]) "hello-bad"), rw.note);
+    rw.close();
+
+    // Corrupt `bad-key` and `blob-bad` on disk after closing the writable store.
+    const buildRoot = buildPath(tmpDir, name, "build");
+    write(buildPath(buildRoot, layoutDir, "results", "bad-key", "out", "f"), "tampered!");
+    write(buildPath(buildRoot, layoutDir, "results", "blob-bad", "out", "blob"), "tampered!");
+
+    string[] snapshot()
+    {
+        string[] lines;
+        foreach (e; dirEntries(buildRoot, SpanMode.depth, followSymlink: false))
+        {
+            const rel = relativePath(e.name, buildRoot);
+            // A link by its target (its own times say nothing about it), the
+            // rest by modification time too.
+            if (e.isSymlink)
+            {
+                lines ~= text("L ", rel, " -> ", readLink(e.name));
+                continue;
+            }
+            const mtime = e.timeLastModified.stdTime;
+            if (e.isDir)
+                lines ~= text("D ", rel, " ", mtime);
+            else if (e.isFile)
+                lines ~= text("F ", rel, " ", mtime, " ", hexOf(blake3(cast(const(ubyte)[]) read(e.name))));
+        }
+        lines.sort();
+        return lines;
+    }
+
+    const before = snapshot();
+
+    ROStore ro;
+    assert(ROStore.openReadOnly(build.value, ro));
+    ro.hashSample = 1;
+    assert(ro.find("good-key", ["f"]) !is null);
+    assert(ro.find("missing-key") is null);
+    ro.discarded = null;
+    assert(ro.find("bad-key", ["f"]) is null);
+    assert(ro.discarded.length == 1);
+
+    ubyte[] blob;
+    bool corrupt;
+    assert(ro.readBlob("blob-good", blob, corrupt) && !corrupt && cast(string) blob == "hello-blob");
+    assert(!ro.readBlob("blob-bad", blob, corrupt) && corrupt);
+
+    // Explain-style reads and no-op writes on a read-only store.
+    auto list = ro.manifests("decl-key");
+    assert(list.length == 1);
+    ro.useManifest("decl-key", m, "good-key", list);
+    assert(ro.probes(probeDigest) !is null);
+    assert(ro.preimage("t1") == "input main.d\n");
+    assert(ro.publishedRecord("good-key") !is null);
+    Stat st;
+    bool missing;
+    assert(ro.entryStat("results/good-key/out/f", st, missing) && !missing);
+    cast(void) ro.secret();
+    assert(ro.verify(["bad-key"]) == ["bad-key"]);
+    assert(ro.collectGarbage((string) => false) == 0);
+    cast(void) ro.evict(0, 0, (string) => false);
+    // A read-only store holds nothing, so it never claims a lease (BGS4).
+    assert(!ro.lease("good-key") && !ro.leaseAll(["good-key"]));
+    ro.close();
+
+    assert(snapshot() == before, "read-only store modified the store directory");
+
+    // The snapshot sees the writes a read-only store must not make: a file
+    // touched without changing its bytes, and a link pointed elsewhere.
+    import core.time : hours;
+    import std.datetime.systime : Clock;
+    import std.file : remove, setTimes, symlink;
+
+    const stamp = buildPath(buildRoot, layoutDir, "last-used");
+    const later = Clock.currTime + 1.hours;
+    setTimes(stamp, later, later);
+    assert(snapshot() != before, "a touched file must change the snapshot");
+    symlink("a", buildPath(buildRoot, "probe-link"));
+    const withLink = snapshot();
+    remove(buildPath(buildRoot, "probe-link"));
+    symlink("b", buildPath(buildRoot, "probe-link"));
+    assert(snapshot() != withLink, "a link pointed elsewhere must change the snapshot");
+}
+
+@("store.keys.unsafeRejected")
+@system unittest
+{
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.base.vfs.handles : ambientAuthority, Dir, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
+
+    auto vfs = new BlockingVfs;
+    auto tmp = openRoot!(Rights.all)(vfs, environment.get("TMPDIR", "/tmp"), ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    assert(!tmp.hasError);
+    const name = text("sparkles-store-keys-", thisProcessID);
+    cast(void) tmp.value.removeTree(name);
+    auto build = tmp.value.walkAll(name ~ "/build");
+    assert(!build.hasError);
+    scope (exit)
+        cast(void) tmp.value.removeTree(name);
+
+    Store!(Dir!(BlockingVfs, Rights.all)) store;
+    assert(Store!(Dir!(BlockingVfs, Rights.all)).open(build.value, "1-1", store));
+    scope (exit)
+        store.close();
+    // A key starting with `#` would read as a journal's header line, so its
+    // lease would be invisible to eviction (review 1, finding 1).
+    foreach (bad; ["#payload", ".hidden", "a/b", "a\nb", ""])
+    {
+        assert(!store.putBlob(bad, "t", cast(const(ubyte)[]) "x"), bad);
+        assert(!store.lease(bad), bad);
+        assert(!store.leaseAll(["ok-key", bad]), bad);
+        assert(store.find(bad) is null, bad);
+        assert(store.holdAll(["ok-key", bad]) !is null, bad);
+    }
+    assert(store.putBlob("ok-key", "t", cast(const(ubyte)[]) "x"), store.note);
+}
+
+@("store.evict.ownLeasesHold")
+@system unittest
+{
+    import std.process : environment, thisProcessID;
+    import sparkles.base.vfs.handles : ambientAuthority, Dir, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
+
+    auto vfs = new BlockingVfs;
+    auto tmp = openRoot!(Rights.all)(vfs, environment.get("TMPDIR", "/tmp"), ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    assert(!tmp.hasError);
+    const name = text("sparkles-store-own-", thisProcessID);
+    cast(void) tmp.value.removeTree(name);
+    auto build = tmp.value.walkAll(name ~ "/build");
+    assert(!build.hasError);
+    scope (exit)
+        cast(void) tmp.value.removeTree(name);
+
+    alias S = Store!(Dir!(BlockingVfs, Rights.all));
+    S store;
+    assert(S.open(build.value, "1-1", store));
+    scope (exit)
+        store.close();
+    bool dead(string) => false;
+    // `putBlob` leases its key: this process may still hand its path out.
+    assert(store.putBlob("held-key", "t", cast(const(ubyte)[]) "held bytes"), store.note);
+    auto report = store.evict(0, 1UL << 30, &dead);
+    assert(report.leased == ["held-key"] && !report.evicted.length, text(report));
+    ubyte[] bytes;
+    assert(store.readBlob("held-key", bytes) && cast(string) bytes == "held bytes");
+    // Once its leases end, the same eviction moves it.
+    store.releaseLeases();
+    report = store.evict(0, 1UL << 30, &dead);
+    assert(report.evicted == ["held-key"], text(report));
+}
+
+@("store.readOnly.borrowedReadMisses")
+@system unittest
+{
+    import std.file : rename, write;
+    import std.path : buildPath;
+    import std.process : environment, thisProcessID;
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.base.vfs.handles : ambientAuthority, Dir, openRoot;
+    import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, SymlinkPolicy;
+    import sparkles.event_horizon.sys : BlockingVfs;
+
+    auto vfs = new BlockingVfs;
+    const tmpDir = environment.get("TMPDIR", "/tmp");
+    auto tmp = openRoot!(Rights.all)(vfs, tmpDir, ambientAuthority(),
+        ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+    assert(!tmp.hasError);
+    const name = text("sparkles-store-borrow-", thisProcessID);
+    cast(void) tmp.value.removeTree(name);
+    auto build = tmp.value.walkAll(name ~ "/build");
+    assert(!build.hasError);
+    scope (exit)
+        cast(void) tmp.value.removeTree(name);
+
+    alias RW = Store!(Dir!(BlockingVfs, Rights.all));
+    alias RO = Store!(Dir!(BlockingVfs, Rights.readOnly));
+    RW rw;
+    assert(RW.open(build.value, "1-1", rw));
+    assert(rw.putBlob("whole-key", "t", cast(const(ubyte)[]) "whole"), rw.note);
+    assert(rw.putBlob("bad-key", "t", cast(const(ubyte)[]) "bytes"), rw.note);
+    rw.close();
+    const results = buildPath(tmpDir, name, "build", layoutDir, "results");
+    write(buildPath(results, "bad-key", "out", "blob"), "tampered");
+
+    RO ro;
+    assert(RO.openReadOnly(build.value, ro));
+    scope (exit)
+        ro.close();
+    ro.hashSample = 1;
+    // The entry moves away after its record was read: the borrowed read
+    // misses, though everything it read through its handle was whole.
+    int n;
+    ro.evidence = (string path, const(Stat)* st, scope const(ubyte)[] content) {
+        if (path == "results/whole-key/record" && n++ == 0)
+            rename(buildPath(results, "whole-key"), buildPath(results, "..", "trash", "moved-whole"));
+    };
+    assert(ro.find("whole-key", ["blob"]) is null);
+    assert(ro.unsettled && !ro.discarded.length);
+    // A corrupt entry that moves while it is read is a miss too, not a
+    // report of corruption: what was read is not at the key any more.
+    ro.unsettled = false;
+    n = 0;
+    ro.evidence = (string path, const(Stat)* st, scope const(ubyte)[] content) {
+        if (path == "results/bad-key/record" && n++ == 0)
+            rename(buildPath(results, "bad-key"), buildPath(results, "..", "trash", "moved-bad"));
+    };
+    assert(ro.find("bad-key", ["blob"]) is null);
+    assert(ro.unsettled && !ro.discarded.length, text(ro.discarded));
 }
