@@ -35,6 +35,10 @@ enum Rights : ushort
 bool hasRights(Rights have, Rights need) @safe pure nothrow @nogc
     => (have & need) == need;
 
+/// Whether `r` grants no mutating right (only a subset of `Rights.readOnly`).
+bool isReadOnly(Rights r) @safe pure nothrow @nogc
+    => (r & Rights.readOnly) == r;
+
 /**
 Lists a rights value's members, for compile-time diagnostics: a combined value
 prints as `lookup | list` rather than `cast(Rights)3u`.
@@ -63,6 +67,12 @@ string rightsText(Rights r) @safe pure nothrow
     static assert(Rights.readOnly == (Rights.lookup | Rights.list | Rights.stat | Rights.read));
     static assert(hasRights(Rights.all, Rights.readOnly));
     static assert(!hasRights(Rights.readOnly, Rights.remove));
+    static assert(Rights.readOnly.isReadOnly);
+    static assert(Rights.none.isReadOnly);
+    static assert((cast(Rights) (Rights.lookup | Rights.read)).isReadOnly);
+    static assert(!Rights.all.isReadOnly);
+    static assert(!(cast(Rights) (Rights.readOnly | Rights.write)).isReadOnly);
+    static assert(!(cast(Rights) (Rights.readOnly | Rights.createShared)).isReadOnly);
     static assert(rightsText(Rights.readOnly) == "lookup | list | stat | read");
     static assert(rightsText(Rights.none) == "none");
     static assert(rightsText(Rights.all)

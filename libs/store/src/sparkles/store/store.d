@@ -58,7 +58,7 @@ import std.conv : text;
 import std.string : indexOf;
 
 import sparkles.base.io.errors : ErrorKind;
-import sparkles.base.vfs.types : Access, Disposition, EntryKind, hasRights, OpenMode, Rights, Stat, StatMask;
+import sparkles.base.vfs.types : Access, Disposition, EntryKind, isReadOnly, OpenMode, Rights, Stat, StatMask;
 import sparkles.store.probes : parseProbes, Probes;
 
 version (Posix)
@@ -511,7 +511,7 @@ struct Store(D)
 {
     /// True when the store's directory handle is read-only: lookups never write
     /// leases, journals, manifests, or move corrupt entries to `trash/`.
-    enum bool readOnly = (D.rights & (Rights.write | Rights.create | Rights.remove | Rights.rename)) == 0;
+    enum bool readOnly = D.rights.isReadOnly;
 
     private D v;           // `<store>`
     private string holder; // this process's lease name
