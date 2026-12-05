@@ -285,7 +285,8 @@ private Sig run(Ui* ui, int w, scope Node delegate(ref Ui) @safe build, bool cac
 @("review.round2.fuzz.cssInvariants") @safe
 unittest
 {
-    foreach (seed; 0 .. 400)
+    const seed0 = fuzzSeedBase(); // Round 3: `UIQ9_FUZZ_SEED_BASE` runs a fresh range
+    foreach (seed; seed0 .. seed0 + 400)
     {
         auto r = Rng(seed * 104_729 + 7);
         const tree = rndTree(r, 4, -1);
@@ -1017,4 +1018,12 @@ unittest
                 found++;
             }
     assert(found == 1);
+}
+
+/// Round 3: the first fuzz seed (`UIQ9_FUZZ_SEED_BASE`, default 0): a fresh range after a change.
+private int fuzzSeedBase() @trusted
+{
+    import std.process : environment;
+    import std.conv : to;
+    return environment.get("UIQ9_FUZZ_SEED_BASE", "0").to!int;
 }
