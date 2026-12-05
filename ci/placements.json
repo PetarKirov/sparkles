@@ -75,7 +75,7 @@
       "mode": "test",
       "legs": ["parallel"],
       "coverage": false,
-      "shards": 1,
+      "shards": 2,
       "timeoutMinutes": 110,
       "runners": {
         "circleci": "macos",
@@ -100,7 +100,7 @@
       "system": "x86_64-linux",
       "compiler": "ldc2",
       "mode": "sanitize",
-      "shards": 2,
+      "shards": 3,
       "timeoutMinutes": 75,
       "runners": {
         "circleci": "linux",
