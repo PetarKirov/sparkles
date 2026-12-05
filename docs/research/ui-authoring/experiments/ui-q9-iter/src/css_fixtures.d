@@ -134,11 +134,21 @@ FxElem parseHtml(string html) @safe
 
 /// Round 2: the harness lays out in layout units of 1/`S` px (the core's `Ui.layoutScale`): fractional
 /// positions survive nested layout, and only the edges a test reads are rounded to px (the oracle's §5.5).
-enum int S = 64;
+/// Round 3: `UIQ9_LAYOUT_SCALE=1` runs the corpora on whole-px node geometry instead (open question 4's
+/// measurement: which fixtures integer geometry costs); the gates hold at 64 only.
+immutable int S;
+
+shared static this()
+{
+    import std.process : environment;
+    import std.conv : to;
+    S = environment.get("UIQ9_LAYOUT_SCALE", "64").to!int;
+}
 
 /// A px length in layout units (1/`S` px), rounded to the nearest.
 /// Round 2: the current element's font size (layout units), for `em`; `rem` is 16 px.
-private int emUnits = 10 * S;
+private int emUnits; // (10 px: set per thread below, `S` being known at run time)
+static this() { emUnits = 10 * S; }
 /// Round 2: the inherited font's glyph advance, ×10 000 of its size: Ahem's square, or `monospace`'s 0.6021 em
 /// (DejaVu Sans Mono, the browsers' monospace here)
 private int fontAdvance = 10_000;
@@ -1111,7 +1121,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         // layout: it reserves no gutter (every corpus fixture's `auto` axis fits its content)
         if (cx || cy)
             d.scroll = Scroll(x: cx || cy, y: cx || cy);
-        enum bar = 15 * S;
+        const bar = cast(ushort) (15 * S);
         // a vertical bar is on the left in rtl (horizontal) and in vertical-rl, as Chromium and WebKit place it
         // `scrollbar-gutter: stable` reserves the block-axis scrollbar's gutter of any scroll container
         // (css-overflow-4 §4.1): the vertical bar's, or in a vertical writing mode the horizontal one's
