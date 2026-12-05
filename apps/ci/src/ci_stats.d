@@ -28,7 +28,7 @@ import std.string : strip;
 import std.typecons : Nullable, tuple;
 import std.uri : encodeComponent;
 
-import core.time : Duration;
+import core.time : dur, Duration;
 
 import sparkles.base.expected : Expected, ok, err;
 
@@ -246,15 +246,64 @@ string truncateUtf8(string s, size_t maxBytes) @safe pure nothrow
     return s[0 .. cut] ~ "…";
 }
 
+/**
+Whether a failed GET is worth repeating: a 5xx or a transport failure, which
+GitHub's API returns now and then on a large page and serves on a second try.
+A 4xx, a rate limit and a decode error are not: a repeat gets the same answer.
+*/
+bool transientFailure(string error) @safe pure nothrow
+    => error.startsWith("GitHub API HTTP 5") || error.startsWith("HTTP/fetch error");
+
+@("ci_stats.transientFailure")
+@safe pure nothrow unittest
+{
+    assert(transientFailure("GitHub API HTTP 502: Server Error"));
+    assert(transientFailure("GitHub API HTTP 504: Gateway Timeout"));
+    assert(transientFailure("HTTP/fetch error: Couldn't connect to server"));
+    assert(!transientFailure("GitHub API HTTP 404: Not Found"));
+    assert(!transientFailure("GitHub API HTTP 403: x (rate limit resets at 2026-11-30T00:00:00Z)"));
+    assert(!transientFailure("JSON decode error: the response is not JSON"));
+}
+
+/// The pauses before each repeat of a GET that failed transiently.
+immutable Duration[] fetchRetryDelays = [dur!"seconds"(2), dur!"seconds"(8), dur!"seconds"(30)];
+
 /// Production implementation using std.net.curl + wired deserialization.
 /// Supports REST (GET) and GraphQL (POST with JSON body).
 /// Caller must supply Authorization header content if needed (via extraHeaders or separate).
+///
+/// A GET that fails transiently ($(LREF transientFailure)) is repeated after
+/// each of $(LREF fetchRetryDelays); any other method is sent once, since
+/// repeating a write may not be safe.
+Result!T fetchAndDeserializeJson(T)(
+    string url,
+    string method = "GET",
+    string body = null,
+    string[string] extraHeaders = null,
+)
+{
+    import core.thread : Thread;
+
+    auto result = fetchAndDeserializeJsonOnce!T(url, method, body, extraHeaders);
+    if (method != "GET")
+        return result;
+    foreach (delay; fetchRetryDelays)
+    {
+        if (!result.hasError || !transientFailure(result.error))
+            break;
+        Thread.sleep(delay);
+        result = fetchAndDeserializeJsonOnce!T(url, method, body, extraHeaders);
+    }
+    return result;
+}
+
+/// One request, as $(LREF fetchAndDeserializeJson) sends it.
 ///
 /// Uses the low-level `HTTP` + `perform` API rather than the free `get`/`post`
 /// functions: those throw `HTTPStatusException` on any non-2xx status *before*
 /// returning content, which would discard GitHub's explanatory error body.
 /// `perform` only throws on transport-level failures (still handled by the catch).
-Result!T fetchAndDeserializeJson(T)(
+private Result!T fetchAndDeserializeJsonOnce(T)(
     string url,
     string method = "GET",
     string body = null,
