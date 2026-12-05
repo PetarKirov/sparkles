@@ -1115,13 +1115,15 @@ jobs:
       - name: Install dependencies
         run: yarn install --immutable
 
-      # The site build sits just under node's default ~4 GB heap and tips over
-      # it intermittently (the failure is an "Ineffective mark-compacts near
-      # heap limit" abort, not a dead link), so give V8 room rather than
-      # re-running the job until it lands on the right side of the line.
+      # The site build's heap grows with the docs, not with any one page, and
+      # tips over its limit intermittently (the failure is an "Ineffective
+      # mark-compacts near heap limit" abort, not a dead link), so give V8 room
+      # rather than re-running the job until it lands on the right side of the
+      # line. At 2,101 pages the heap kept after GC reached 6.4 GB and peaked at
+      # 7.5 GB, at the old 8 GB limit; the runner has 16 GB.
       - name: Build VitePress site
         env:
-          NODE_OPTIONS: --max-old-space-size=8192
+          NODE_OPTIONS: --max-old-space-size=12288
         run: yarn docs:build
 
   # The single required check. Branch protection and the merge queue gate on
