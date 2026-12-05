@@ -21,7 +21,7 @@ cd docs/research/ui-authoring/experiments/ui-q9-iter
 ./run.sh 'dub test --compiler=ldc2 --skip-registry=all -- -i fixtures'   # the corpora; logs in out/, table in out/oracle-summary.txt
 ```
 
-### Owner's decisions, 2026-11-30
+### Owner's decisions, 2026-11-30 (6 and 7: approved 2026-12-05)
 
 1. **Scope.** A fixture that needs another formatting context (inline
    formatting, floats, multi-column, tables, line-clamp, …) is outside Grid
@@ -83,6 +83,9 @@ cd docs/research/ui-authoring/experiments/ui-q9-iter
    Mono's 0.6021 em). They move to text-layout's TL-M3 measurements once
    those exist (TLD-008). Text _in lines_ in such fonts stays out of scope
    (`dejavu-text`, `dejavu-metrics`, `monospace-text`).
+   _Correction (round 3):_ this was part A's ruling (SCHEMA.md), recorded
+   here as the owner's before the owner had decided it. The owner approved
+   it on 2026-12-05.
 7. **The tier's bias bound is relative** (part A, SCHEMA.md, `c30ce4d13`):
    per axis, `|m| ≤ min(max(0.1, W), W + 0.05)`, where `m` is our mean
    signed error from the median over the edges where the voters are not
@@ -91,6 +94,9 @@ cd docs/research/ui-authoring/experiments/ui-q9-iter
    browser is within that), and never 0.05 px past it. The absolute
    ±0.1 px it replaces was stricter than Chromium (−0.285 px) and Firefox
    (+0.176 px) vertically. `fixtures.engine.utopia` enforces it.
+   _Correction (round 3):_ part A proposed this bound (`c30ce4d13`); it was
+   recorded here as the owner's decision before the owner had made it. The
+   owner approved it on 2026-12-05.
 
 ### Closing round 2: the in-scope tail (current status)
 
@@ -1206,7 +1212,8 @@ afresh.
    of scope. Part A ruled them lone text runs, in scope (SCHEMA.md); they
    pass.
 4. _Answered:_ the bias rule's absolute ±0.1 px. It is relative to the
-   voters' worst bias now, and names the pair case (owner's decision 7).
+   voters' worst bias now, and names the pair case (decision 7: part A's
+   proposal, which the owner approved on 2026-12-05).
 5. (New, minor) `auto-track-sizing-001`'s fixture tree omits the test's
    `html { font: 16px/1 monospace }` size (as the default 16 px), so the
    vote page lays it out at `medium` monospace, 13 px, not the test's
