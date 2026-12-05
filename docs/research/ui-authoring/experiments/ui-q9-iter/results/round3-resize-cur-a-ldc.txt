@@ -1,0 +1,122 @@
+Using saved setting for 'extra-substituters = https://sparkles.cachix.org https://dlang-community.cachix.org https://cache.sparkles.petar-kirov.dev' from ~/.local/share/nix/trusted-settings.json.
+Using saved setting for 'extra-trusted-public-keys = sparkles.cachix.org-1:CPQ+GG8UKQCNUyvCrgZj8p7P+7cYqpjmGAmUPlLwbZc= dlang-community.cachix.org-1:eAX1RqX4PjTDPCAp/TvcZP+DYBco2nJBackkAJ2BsDQ= cache.sparkles.petar-kirov.dev-1:pyBtPO/Mcyi5aJExiz7yfqnj9GLd65djkPwENpLFY00=' from ~/.local/share/nix/trusted-settings.json.
+dub: ci test tests the root recipe's sub-packages, and /home/petar/code/repos/mine/sparkles-ui-q9-r3/docs/research/ui-authoring/experiments/ui-q9-iter-b is none; running the pinned dub (/nix/store/j1wx4jwq9s3p5krpcavznn3awmqbdllb-dub-1.43.0-alpha-5efed36/bin/dub)
+             Generating test runner configuration 'ui-q9-iter-test-unittest' for 'unittest' (library).
+    Starting Performing "bench" build using ldc2 for x86_64.
+  Up-to-date sparkles:metadata ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:reflection ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-attributes ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:base ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:profiling-counters ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-harness ~master: target for configuration [library] is up to date.
+    Building ui-q9-iter ~master: building configuration [ui-q9-iter-test-unittest]
+src/css_fixtures.d(2300,19): Deprecation: using the result of a cast from `immutable(string)` to `string` as an lvalue will become `@system` in a future release
+        st.remove(k);
+                  ^
+     Linking ui-q9-iter-test-unittest
+    Finished To force a rebuild of up-to-date targets, run again with --force
+     Running build/ui-q9-iter-test-unittest -i ui.resize --bench --perf --group-by=case
+--perf: kernel+user; LLC events dropped (would multiplex — NMI watchdog holds a counter?)
+warning: assert-enabled build — benchmark numbers may be meaningless; use an optimized unittest buildType (e.g. dub test -b bench)
+resize sweep: per frame, min-content queries/misses, max-content queries/misses, height queries/misses
+| resize grids depth 2 | cold first frame 360 | 45 / 9 | 35 / 9 | 25 / 6 |
+| resize grids depth 2 | steady 1280 | 39 / 9 | 31 / 9 | 21 / 4 |
+| resize grids depth 2 | 1 px steps 360-1280 | 39 / 9 | 31 / 9 | 21 / 4 |
+| resize grids depth 2 | jumps 360-1280 | 40 / 9 | 32 / 9 | 22 / 4 |
+| resize grids depth 2 | steady 1280, no cache | 162 / 162 | 129 / 129 | 39 / 13 |
+| resize grids depth 2 | 1 px steps, no cache | 162 / 162 | 129 / 129 | 39 / 13 |
+| resize subgrids depth 2 | cold first frame 360 | 29 / 7 | 23 / 7 | 27 / 7 |
+| resize subgrids depth 2 | steady 1280 | 29 / 7 | 23 / 7 | 27 / 7 |
+| resize subgrids depth 2 | 1 px steps 360-1280 | 29 / 7 | 23 / 7 | 27 / 7 |
+| resize subgrids depth 2 | jumps 360-1280 | 29 / 7 | 23 / 7 | 27 / 7 |
+| resize subgrids depth 2 | steady 1280, no cache | 36 / 36 | 27 / 27 | 39 / 13 |
+| resize subgrids depth 2 | 1 px steps, no cache | 36 / 36 | 27 / 27 | 39 / 13 |
+| resize grids depth 4 | cold first frame 360 | 81 / 15 | 63 / 15 | 41 / 10 |
+| resize grids depth 4 | steady 1280 | 69 / 15 | 55 / 15 | 33 / 6 |
+| resize grids depth 4 | 1 px steps 360-1280 | 73 / 15 | 58 / 15 | 36 / 7 |
+| resize grids depth 4 | jumps 360-1280 | 74 / 15 | 58 / 15 | 36 / 8 |
+| resize grids depth 4 | steady 1280, no cache | 936 / 936 | 765 / 765 | 83 / 31 |
+| resize grids depth 4 | 1 px steps, no cache | 936 / 936 | 765 / 765 | 83 / 31 |
+| resize subgrids depth 4 | cold first frame 360 | 57 / 11 | 47 / 11 | 47 / 13 |
+| resize subgrids depth 4 | steady 1280 | 57 / 11 | 47 / 11 | 47 / 13 |
+| resize subgrids depth 4 | 1 px steps 360-1280 | 57 / 11 | 47 / 11 | 47 / 13 |
+| resize subgrids depth 4 | jumps 360-1280 | 57 / 11 | 47 / 11 | 47 / 13 |
+| resize subgrids depth 4 | steady 1280, no cache | 68 / 68 | 53 / 53 | 83 / 31 |
+| resize subgrids depth 4 | 1 px steps, no cache | 68 / 68 | 53 / 53 | 83 / 31 |
+| resize grids depth 6 | cold first frame 360 | 117 / 21 | 91 / 21 | 57 / 14 |
+| resize grids depth 6 | steady 1280 | 102 / 21 | 81 / 21 | 47 / 9 |
+| resize grids depth 6 | 1 px steps 360-1280 | 111 / 21 | 87 / 21 | 53 / 12 |
+| resize grids depth 6 | jumps 360-1280 | 111 / 21 | 87 / 21 | 53 / 12 |
+| resize grids depth 6 | steady 1280, no cache | 4278 / 4278 | 3537 / 3537 | 143 / 57 |
+| resize grids depth 6 | 1 px steps, no cache | 4278 / 4278 | 3537 / 3537 | 143 / 57 |
+| resize subgrids depth 6 | cold first frame 360 | 93 / 15 | 79 / 15 | 67 / 19 |
+| resize subgrids depth 6 | steady 1280 | 93 / 15 | 79 / 15 | 67 / 19 |
+| resize subgrids depth 6 | 1 px steps 360-1280 | 93 / 15 | 79 / 15 | 67 / 19 |
+| resize subgrids depth 6 | jumps 360-1280 | 93 / 15 | 79 / 15 | 67 / 19 |
+| resize subgrids depth 6 | steady 1280, no cache | 108 / 108 | 87 / 87 | 143 / 57 |
+| resize subgrids depth 6 | 1 px steps, no cache | 108 / 108 | 87 / 87 | 143 / 57 |
+╭──╼ benchmark: resize grids depth 2 ╾─┬────────────────┬──────┬──────┬────────────┬─────────┬──────┬─────────┬────────────╮
+│ implementation        │ group  │   n │    median/iter │  min │  max │ instr/iter │ frame/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━━━━━━━━┿━━━━━━━━┿━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ jumps 360-1280        │ resize │ 409 │  12µs ±80.00ns │ 12µs │ 17µs │    210.71k │  83.80k │ 3.08 │   0.26% │          — │
+│ 1 px steps 360-1280   │ resize │ 406 │ 12µs ±104.50ns │ 12µs │ 17µs │    205.96k │  83.10k │ 3.07 │   0.26% │          — │
+│ steady 1280           │ resize │ 410 │  12µs ±41.00ns │ 12µs │ 38µs │    206.07k │  82.69k │ 3.01 │   0.26% │          — │
+│ cold first frame 360  │ resize │ 335 │  15µs ±60.00ns │ 15µs │ 20µs │    248.37k │  67.25k │ 3.05 │   0.25% │          — │
+│ steady 1280, no cache │ resize │ 109 │ 46µs ±119.00ns │ 45µs │ 50µs │    803.11k │  21.72k │ 3.38 │   0.13% │          — │
+│ 1 px steps, no cache  │ resize │ 106 │ 47µs ±180.50ns │ 47µs │ 51µs │    804.94k │  21.30k │ 3.36 │   0.13% │          — │
+╰───────────────────────┴────────┴─────┴────────────────┴──────┴──────┴────────────┴─────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: resize grids depth 4 ╾─┬────────────────┬───────┬───────┬────────────┬─────────┬──────┬─────────┬────────────╮
+│ implementation        │ group  │   n │    median/iter │   min │   max │ instr/iter │ frame/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━━━━━━━━┿━━━━━━━━┿━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ steady 1280           │ resize │ 226 │  21µs ±70.00ns │  20µs │  34µs │    349.69k │  48.40k │ 3.15 │   0.19% │          — │
+│ jumps 360-1280        │ resize │ 223 │      22µs ±1µs │  20µs │  44µs │    371.71k │  46.46k │ 3.18 │   0.20% │          — │
+│ 1 px steps 360-1280   │ resize │ 211 │ 24µs ±130.00ns │  23µs │  27µs │    381.67k │  41.94k │ 3.18 │   0.18% │          — │
+│ cold first frame 360  │ resize │ 201 │  25µs ±90.00ns │  24µs │  31µs │    419.66k │  40.41k │ 3.21 │   0.18% │          — │
+│ steady 1280, no cache │ resize │  32 │     243µs ±2µs │ 239µs │ 248µs │      4.22M │   4.12k │ 3.49 │   0.11% │          — │
+│ 1 px steps, no cache  │ resize │  32 │    252µs ±11µs │ 241µs │ 446µs │      4.23M │   3.97k │ 3.45 │   0.12% │          — │
+╰───────────────────────┴────────┴─────┴────────────────┴───────┴───────┴────────────┴─────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: resize grids depth 6 ╾─┬────────────────┬──────────┬──────────┬────────────┬─────────┬──────┬─────────┬────────────╮
+│ implementation        │ group  │   n │    median/iter │      min │      max │ instr/iter │ frame/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━━━━━━━━┿━━━━━━━━┿━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━━━━━┿━━━━━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ steady 1280           │ resize │ 166 │  30µs ±65.00ns │ 30µs     │ 34µs     │    508.25k │  33.24k │ 3.23 │   0.14% │          — │
+│ jumps 360-1280        │ resize │ 153 │      33µs ±1µs │ 30µs     │ 40µs     │    547.16k │  29.96k │ 3.25 │   0.19% │          — │
+│ 1 px steps 360-1280   │ resize │ 148 │ 34µs ±100.50ns │ 34µs     │ 38µs     │    576.97k │  29.60k │ 3.24 │   0.17% │          — │
+│ cold first frame 360  │ resize │ 142 │ 35µs ±121.00ns │ 35µs     │ 40µs     │    591.12k │  28.38k │ 3.24 │   0.16% │          — │
+│ 1 px steps, no cache  │ resize │  32 │     1.1ms ±3µs │    1.1ms │    1.1ms │     18.61M │ 937     │ 3.53 │   0.11% │          — │
+│ steady 1280, no cache │ resize │  32 │     1.1ms ±5µs │    1.1ms │    1.1ms │     18.62M │ 923     │ 3.48 │   0.11% │          — │
+╰───────────────────────┴────────┴─────┴────────────────┴──────────┴──────────┴────────────┴─────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: resize subgrids depth 2 ╾───────────────┬───────┬───────┬────────────┬─────────┬──────┬─────────┬────────────╮
+│ implementation        │ group  │   n │    median/iter │   min │   max │ instr/iter │ frame/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━━━━━━━━┿━━━━━━━━┿━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ steady 1280           │ resize │ 370 │  13µs ±40.00ns │  13µs │  16µs │    230.02k │  74.10k │ 3.07 │   0.26% │          — │
+│ jumps 360-1280        │ resize │ 369 │  14µs ±41.00ns │  13µs │  18µs │    229.94k │  73.93k │ 3.06 │   0.27% │          — │
+│ 1 px steps 360-1280   │ resize │ 334 │  14µs ±69.50ns │  14µs │ 269µs │    229.94k │  71.04k │ 2.94 │   0.27% │          — │
+│ cold first frame 360  │ resize │ 337 │  15µs ±50.00ns │  15µs │  20µs │    245.89k │  67.94k │ 3.04 │   0.25% │          — │
+│ steady 1280, no cache │ resize │ 231 │  22µs ±60.00ns │  21µs │  24µs │    368.79k │  46.29k │ 3.19 │   0.18% │          — │
+│ 1 px steps, no cache  │ resize │ 231 │  22µs ±70.00ns │  21µs │  27µs │    368.78k │  46.25k │ 3.20 │   0.17% │          — │
+╰───────────────────────┴────────┴─────┴────────────────┴───────┴───────┴────────────┴─────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: resize subgrids depth 4 ╾───────────────┬───────┬───────┬────────────┬─────────┬──────┬─────────┬────────────╮
+│ implementation        │ group  │   n │    median/iter │   min │   max │ instr/iter │ frame/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━━━━━━━━┿━━━━━━━━┿━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ steady 1280           │ resize │ 196 │  26µs ±70.00ns │  25µs │  30µs │    438.62k │  39.18k │ 3.27 │   0.21% │          — │
+│ jumps 360-1280        │ resize │ 195 │  26µs ±90.00ns │  25µs │  30µs │    438.50k │  39.00k │ 3.27 │   0.21% │          — │
+│ 1 px steps 360-1280   │ resize │ 194 │ 26µs ±100.50ns │  25µs │  30µs │    438.58k │  38.96k │ 3.26 │   0.22% │          — │
+│ cold first frame 360  │ resize │ 184 │  27µs ±80.50ns │  27µs │  33µs │    458.27k │  36.92k │ 3.24 │   0.20% │          — │
+│ 1 px steps, no cache  │ resize │ 106 │ 47µs ±156.00ns │  47µs │  52µs │    803.97k │  21.13k │ 3.31 │   0.18% │          — │
+│ steady 1280, no cache │ resize │ 106 │  47µs ±90.00ns │  47µs │  50µs │    803.93k │  21.09k │ 3.31 │   0.18% │          — │
+╰───────────────────────┴────────┴─────┴────────────────┴───────┴───────┴────────────┴─────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: resize subgrids depth 6 ╾───────────────┬───────┬───────┬────────────┬─────────┬──────┬─────────┬────────────╮
+│ implementation        │ group  │   n │    median/iter │   min │   max │ instr/iter │ frame/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━━━━━━━━┿━━━━━━━━┿━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ steady 1280           │ resize │ 129 │  39µs ±71.00ns │  38µs │  42µs │    666.80k │  25.78k │ 3.34 │   0.19% │          — │
+│ 1 px steps 360-1280   │ resize │ 128 │ 39µs ±125.50ns │  39µs │  43µs │    666.71k │  25.62k │ 3.32 │   0.19% │          — │
+│ jumps 360-1280        │ resize │ 127 │ 39µs ±140.00ns │  39µs │  43µs │    666.85k │  25.48k │ 3.30 │   0.19% │          — │
+│ cold first frame 360  │ resize │ 123 │ 40µs ±170.00ns │  40µs │  45µs │    687.32k │  24.71k │ 3.31 │   0.18% │          — │
+│ 1 px steps, no cache  │ resize │  58 │ 83µs ±610.00ns │  82µs │ 135µs │      1.39M │  12.11k │ 3.33 │   0.19% │          — │
+│ steady 1280, no cache │ resize │  60 │ 84µs ±185.00ns │  84µs │  88µs │      1.39M │  11.85k │ 3.27 │   0.20% │          — │
+╰───────────────────────┴────────┴─────┴────────────────┴───────┴───────┴────────────┴─────────┴──────┴─────────┴────────────╯
