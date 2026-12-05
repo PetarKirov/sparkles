@@ -3699,14 +3699,19 @@ struct Ui
         else
         {
             int flow;
+            // Round 3: each child's percentage padding against the inline room (indefinite: 0), as its
+            // arrange resolves it, not as the last context left it (fuzz seed 112304: cache on ≠ off)
+            const bm = basisUndo.length;
             foreach (c; kids[r.kidStart .. r.kidStart + r.childCount])
             {
                 if (nodes[c].floating)
                     continue;
+                setCb(c, room >= int.max / 2 ? -1 : room, true);
                 const b = blockSizeAt(c, room);
                 v = r.dir == Dir.column ? v + b + (flow ? r.gap : 0) : (b > v ? b : v);
                 flow++;
             }
+            unwind(bm, pubUndo.length);
         }
         return clampSize(n, false, v + insB);
     }
