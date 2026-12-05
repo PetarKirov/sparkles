@@ -107,6 +107,27 @@ LayoutReport checkLayout(string fileName, const(char)[] source,
     }
 }
 
+/// Several declarators under one attribute in a function body (`align`,
+/// `extern`, a UDA) are one attributed declaration each, which the frontend's
+/// walk takes (before `dmdserver-dub` `+ls.6` it asserted on them).
+@("unittest_layout.checkLayout.attributedDeclarators")
+@safe unittest
+{
+    const r = checkLayout("m.d", `
+        module m;
+        void f()()
+        {
+            align(16) ubyte[4] a, b;
+            extern (C) int c, d;
+            @(1) int e, g;
+            version (unittest) import std.stdio;
+        }
+    `, (m) => true);
+    assert(r.parsed);
+    assert(r.violations == [LayoutViolation(8, "a `version (unittest)` inside a template")],
+        r.violations.length ? r.violations[0].what : "");
+}
+
 private:
 
 __gshared bool frontendReady;

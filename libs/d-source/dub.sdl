@@ -12,7 +12,7 @@ importPaths "src"
 // The lexer keeps process-wide state, which `sparkles.d_source.dmd_globals`
 // guards for every user in a process.
 dependency "dmd:lexer" repository="git+https://github.com/PetarKirov/dmd.git" \
-    version="e0be436ba491e506552e529a6a10983a436898e5"
+    version="b28d9eb2906b31f0cc195c31e45f40a1504ff1c4"
 
 // No -preview=in / -preview=dip1000 (the repo standard): the dmd.* module
 // interfaces this package imports are not dip1000-clean, as in libs/dmd-fmt

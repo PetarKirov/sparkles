@@ -72,8 +72,6 @@ From this directory. `run.sh` enters the repository's own dev shell.
 ./run.sh 'dub build -c q9-grid    --compiler=ldc2 --skip-registry=all'
 ./run.sh 'dub build -c primitives --compiler=ldc2 --skip-registry=all'
 ./run.sh 'dub build -c q9-iter    --compiler=ldc2 --skip-registry=all'
-# if the build-graph `dub` stops on a DMD frontend assertion (`transitive.d`),
-# add --build-mode=separate to the build and test commands
 
 # interactive
 ./run.sh './build/proto-viewer --page dashboard'          # a window; drag its edge
