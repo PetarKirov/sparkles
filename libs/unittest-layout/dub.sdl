@@ -14,7 +14,7 @@ importPaths "src"
 // `dmd:frontend` until the fork carries it; the visitor is generic over the
 // AST family, so the switch changes no rule.
 dependency "dmd:frontend" repository="git+https://github.com/PetarKirov/dmd.git" \
-    version="e0be436ba491e506552e529a6a10983a436898e5"
+    version="b28d9eb2906b31f0cc195c31e45f40a1504ff1c4"
 // One lock for DMD's process-wide state, shared with the token scans.
 dependency "sparkles:d-source" path="../.."
 

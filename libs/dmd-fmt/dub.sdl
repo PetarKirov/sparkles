@@ -15,7 +15,7 @@ importPaths "src"
 // dmd:frontend — parse-only, never fullSemantic. Same pin as libs/dmd-lsp —
 // see docs/specs/dmd-lsp/ (BLD1/BLD2) for the pin and upgrade procedure.
 dependency "dmd:lexer" repository="git+https://github.com/PetarKirov/dmd.git" \
-    version="e0be436ba491e506552e529a6a10983a436898e5"
+    version="b28d9eb2906b31f0cc195c31e45f40a1504ff1c4"
 // The edit vocabulary (`sparkles.base.text.edits`) the formatter reports in.
 dependency "sparkles:base" path="../.."
 dependency "sparkles:diff" path="../.."
@@ -23,7 +23,7 @@ dependency "sparkles:diff" path="../.."
 // `hjoin` puts them in columns (cases.d). The formatter itself never draws.
 dependency "sparkles:ui" path="../.."
 dependency "dmd:frontend" repository="git+https://github.com/PetarKirov/dmd.git" \
-    version="e0be436ba491e506552e529a6a10983a436898e5"
+    version="b28d9eb2906b31f0cc195c31e45f40a1504ff1c4"
 
 // Deliberately NO -preview=in / -preview=dip1000 (the repo standard): the
 // dmd.* module interfaces this package imports are not dip1000-clean — the

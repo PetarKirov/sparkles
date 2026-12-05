@@ -89,11 +89,11 @@
     "dmd-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1791232312,
-        "narHash": "sha256-5D0CzxIUJ5YZRXhu8XSpISOf3ICIgBLxcAUphBew/I8=",
+        "lastModified": 1796124534,
+        "narHash": "sha256-VUNqQQaZxnf1+q1QIy9J52oogLyq4mRr5Brxa6ZfJgU=",
         "owner": "PetarKirov",
         "repo": "dmd",
-        "rev": "e0be436ba491e506552e529a6a10983a436898e5",
+        "rev": "b28d9eb2906b31f0cc195c31e45f40a1504ff1c4",
         "type": "github"
       },
       "original": {
