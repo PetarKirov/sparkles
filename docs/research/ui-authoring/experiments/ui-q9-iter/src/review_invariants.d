@@ -271,7 +271,8 @@ private Node buildFz(ref Ui ui, const(Fz) f) @safe pure nothrow @nogc
 @("invariants.fuzz.cacheAndAgreement") @safe
 unittest
 {
-    foreach (seed; 0 .. 300)
+    const seed0 = fuzzSeedBase(); // Round 3: `UIQ9_FUZZ_SEED_BASE` runs a fresh range
+    foreach (seed; seed0 .. seed0 + 300)
     {
         auto r = Rng(seed * 7919 + 1);
         const tree = rndTree(r, 4, false, false);
@@ -355,4 +356,12 @@ unittest
     }
     assert(queries[1] <= queries[0] * 9 / 2, format("queries %s", queries));
     assert(micros[1] <= micros[0] * 12 + 2000, format("time %s µs (×4 items)", micros));
+}
+
+/// Round 3: the first fuzz seed (`UIQ9_FUZZ_SEED_BASE`, default 0): a fresh range after a change.
+private int fuzzSeedBase() @trusted
+{
+    import std.process : environment;
+    import std.conv : to;
+    return environment.get("UIQ9_FUZZ_SEED_BASE", "0").to!int;
 }
