@@ -2317,7 +2317,8 @@ private void collectColsInto(scope Placed[] items, int offset, long edgeL, long 
         a.fixedV = fixedIn(it.e, false, ctx);
         a.scroll = ctx.clipsOf(it.e);
         a.placed = direct ? cast(int) idx : -1;
-        const ins = ctx.insetOf(it.e);
+        // Round 3: a container item's padding at the provisional basis, as its intrinsic width reads it
+        const ins = ctx.insetAt(it.e, -1);
         a.inset = cast(long) (ins.l + ins.r) * lu;
         setBox(a, it, false, ctx);
         // Round 2: an orthogonal item in a subgrid whose rows are known: its block size in the room they give
@@ -2547,7 +2548,7 @@ private void collectRowsInto(scope Placed[] items, scope const(int)[] colSize, s
         a.otherW = itemW(it, aw, ctx);
         a.fixedV = fixedIn(it.e, true, ctx, a.otherW);
         a.placed = direct ? cast(int) idx : -1;
-        const ins = ctx.insetOf(it.e);
+        const ins = ctx.insetAt(it.e, a.otherW); // Round 3: a container item's padding at its width, as its height reads it
         a.inset = cast(long) (ins.t + ins.b) * lu;
         setBox(a, it, true, ctx);
         if (a.fixedV < 0 && ctx.orthogonalOf(it.e) && !ctx.aspectOf(it.e).active) // Round 2: an orthogonal item's inline sizes

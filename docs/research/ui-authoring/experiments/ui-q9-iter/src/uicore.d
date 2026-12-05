@@ -630,6 +630,19 @@ struct LayoutCtx
             return Pad(sat16(r.pad.t + r.border), sat16(r.pad.l + r.border), sat16(r.pad.b + r.border), sat16(r.pad.r + r.border));
         return Pad(sat16(r.pad.l + r.border), sat16(r.pad.t + r.border), sat16(r.pad.r + r.border), sat16(r.pad.b + r.border));
     }
+    /// Round 3: `insetOf` with a container `e`'s own lengths (its fluid padding) at border-box width `outerW`
+    /// (−1: provisional), as its own queries read them, not at whatever basis the last context left (a grid
+    /// sizing its columns read a container item's padding as its arrange had committed it: fuzz seed 109215)
+    Pad insetAt(Elem e, int outerW) scope @safe pure nothrow @nogc
+    {
+        if (!ui.nodes[e.n].container || ui.nodes[e.n].basisW == outerW)
+            return insetOf(e);
+        const bm = ui.basisUndo.length;
+        ui.pushBasis(e.n, outerW);
+        const p = insetOf(e);
+        ui.unwind(bm, ui.pubUndo.length);
+        return p;
+    }
     /// Round 1: a length in `e`'s params resolved against `e`'s basis (a
     /// host solving a participant's own tracks).
     int resolveOf(Elem e, in Len l) scope @safe pure nothrow @nogc => ui.resolveLen(e.n, l);
