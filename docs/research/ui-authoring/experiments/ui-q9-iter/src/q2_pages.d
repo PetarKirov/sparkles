@@ -102,8 +102,10 @@ Grid kpiGrid() => Grid(colRepeat: AutoRepeat(RepeatMode.autoFit, 0, kpiRepeat), 
 Node dashboard(ref Ui ui, NamedOnly _ = NamedOnly.init, scope const(Item)[] tools = null,
     scope const(string)[] nav = null, scope const(Field)[] kpis = null, scope const(string)[] events = null)
     => ui.box(layout: Lay(w: Sizing.grow, h: Sizing.grow), custom: ui.layout(dashGridFor(ui.surface.w, ui.surface.backend)), children:
-        ui.box(layout: Lay(dir: Dir.row, gap: 8, w: Sizing.grow), data: area("head"), sem: Sem(role: Role.toolbar),
-            children:
+        // Round 3: the toolbar a spacing step from the heading (8 px read as flush beside a step-3 heading),
+        // centred on it
+        ui.box(layout: Lay(dir: Dir.row, gapL: space(Space.s, Space.m), alignY: Align.center, w: Sizing.grow), data: area("head"),
+            sem: Sem(role: Role.toolbar), children:
             ui.text(text: "Operations", slot: Slot.heading, wrap: Wrap.none, size: step(3)),
             ui.overflowToolbar(items: tools)),
         ui.box(layout: Lay(dir: Dir.column, gapL: space(Space.xs2)), data: area("nav"), sem: Sem(role: Role.list),
@@ -122,7 +124,8 @@ Node dashboardFlow(ref Ui ui, NamedOnly _ = NamedOnly.init, scope const(Item)[] 
     scope const(string)[] nav = null, scope const(Field)[] kpis = null, scope const(string)[] events = null,
     int navW = 160, int sideW = 320, int perRow = 3)
     => ui.box(layout: Lay(dir: Dir.column, w: Sizing.grow, h: Sizing.grow, gapL: space(Space.s, Space.m)), children:
-        ui.box(layout: Lay(dir: Dir.row, gap: 8, w: Sizing.grow), sem: Sem(role: Role.toolbar), children:
+        ui.box(layout: Lay(dir: Dir.row, gapL: space(Space.s, Space.m), alignY: Align.center, w: Sizing.grow),
+            sem: Sem(role: Role.toolbar), children:
             ui.text(text: "Operations", slot: Slot.heading, wrap: Wrap.none, size: step(3)),
             ui.overflowToolbar(items: tools)),
         ui.box(layout: Lay(dir: Dir.row, w: Sizing.grow, h: Sizing.grow, gapL: space(Space.s, Space.l)), children:
@@ -143,9 +146,12 @@ private Node kpiRows(ref Ui ui, scope const(Field)[] kpis, int perRow)
 
 // ── 2b/3b. a form on Grid, fieldsets as subgrids ────────────────────────────
 
-// Round 2: the value track is `minmax(0, 1fr)`: a `1fr` (`minmax(auto, 1fr)`) cannot go below its longest
-// value, so at 360 px the values ran past their fieldsets; now they wrap in what the labels leave
-static immutable Track[2] formCols = [maxContent, minmax(fnPx(0), fnFr())];
+// Round 2: the value track was `minmax(0, 1fr)`: a `1fr` (`minmax(auto, 1fr)`) could not go below its longest
+// value, so at 360 px the values ran past their fieldsets.
+// Round 3: but below its longest word a value broke inside it (the viewer: "Europe/Londo|n"). The labels wrap
+// now, in an `auto` track (min-content to max-content), and a value keeps its longest word whole
+// (`minmax(min-content, 1fr)`): at 360 px the labels give way first, as CSS would lay it out.
+static immutable Track[2] formCols = [autoTrack, minmax(fnMinContent, fnFr())];
 
 Grid formGrid() => Grid(cols: formCols, colGap: space(Space.s), rowGap: space(Space.s));
 /// A fieldset adopts the form's two columns; its rows are its own.
@@ -168,7 +174,7 @@ Node subgridForm(ref Ui ui, NamedOnly _ = NamedOnly.init, scope const(FieldSet)[
             ui.text(text: s.legend, slot: Slot.heading, data: cell(col: 1, colEnd: -1), size: step(1)),
             s.fields.toUi(ui).mapByIndex!(f => ui.fragment(children:
                 ui.box(layout: Lay(w: Sizing.grow), data: cell(col: 1),
-                    children: ui.text(text: f.label, slot: Slot.dim, wrap: Wrap.none)),
+                    children: ui.text(text: f.label, slot: Slot.dim, wrap: Wrap.words)),
                 ui.box(layout: Lay(w: Sizing.grow), data: cell(col: 2),
                     bg: Slot.sunken, children: ui.text(text: f.value, wrap: Wrap.words)))))));
 

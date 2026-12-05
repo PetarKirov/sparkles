@@ -75,7 +75,7 @@ struct OverflowRow
                 x += kids[i].fitW + p.gap;
         }
         kids[n].hidden = shown == n;
-        kids[n].x = inner.w - kids[n].fitW;
+        kids[n].x = x; // Round 3: beside the last item it shows (at the row's end, a wide row left it stranded)
         if (shown == n) // Round 1: a hidden "»" leaves its menu closed (it would reopen on a later narrowing)
             ctx.commitOpen(n, false);
         ctx.setResult(shown);

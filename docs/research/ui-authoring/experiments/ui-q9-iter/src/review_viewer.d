@@ -130,3 +130,80 @@ unittest
         assert(h[0] == h[1], "show space only paints");
     }
 }
+
+/// The first shown text node reading `s`.
+private Node textNode(ref const Ui ui, string s) @safe
+{
+    foreach (i; 0 .. cast(uint) ui.nodeCount)
+        if (ui[Node(i)].kind == Kind.text && ui.shown(Node(i)) && ui.textOf(Node(i)) == s)
+            return Node(i);
+    return Node.init;
+}
+
+/// Round 3: `forms-px-360` broke "Europe/London" inside the word: the value track (`minmax(0, 1fr)`) went
+/// below the value's longest word, and a word that does not fit breaks anywhere. No text of the subgrid form
+/// is laid out narrower than its longest word now (its min-content width): the labels wrap first.
+@("review.viewer.forms.wordsStayWhole") @safe
+unittest
+{
+    foreach (w; [360, 480, 768])
+    {
+        auto ui = new Ui;
+        step(ui, w, 900, Backend.gui, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+            u.subgridForm(sets: formSets[])));
+        string[] bad = overflowing(*ui, w);
+        foreach (i; 0 .. cast(uint) ui.nodeCount)
+        {
+            const n = Node(i);
+            if ((*ui)[n].kind != Kind.text || !ui.shown(n))
+                continue;
+            const minW = ui.minContentWidth(n);
+            if (ui.rectOf(n).w < minW)
+                bad ~= format("%s px: \"%s\" laid out %s wide, its longest word %s", w, ui.textOf(n), ui.rectOf(n).w, minW);
+        }
+        assert(bad.length == 0, format("forms:\n  %-(%s\n  %)", bad));
+    }
+}
+
+/// Round 3: the dashboard's toolbar sat 8 px from its heading, top-aligned against a step-3 heading (it read
+/// as flush). It is a spacing step away (`space(s, m)`: more than 8 px at every width) and centred on it.
+@("review.viewer.dashboard.toolbarClearOfHeading") @safe
+unittest
+{
+    foreach (w; [360, 768, 1280])
+    {
+        auto ui = new Ui;
+        step(ui, w, 900, Backend.gui, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow, h: Sizing.grow), children:
+            u.dashboard(tools: tools, nav: nav, kpis: kpis[], events: events)));
+        const head = ui.rectOf(textNode(*ui, "Operations"));
+        const bar = ui.rectOf(Node((*ui)[ui.find(Role.button, "Copy")].parent)); // the overflow row
+        const gap = bar.x - (head.x + head.w);
+        assert(gap > 8, format("%s px: the toolbar %s px from the heading", w, gap));
+        const dc = (bar.y + bar.h / 2) - (head.y + head.h / 2);
+        assert(dc >= -1 && dc <= 1, format("%s px: toolbar centre %s px off the heading's", w, dc));
+    }
+}
+
+/// Round 3: at 360 px the dashboard's "»" sat at the toolbar's right edge, far from the items it stands for:
+/// it follows the last item shown (one gap after it), and the toolbar's items stay together.
+@("review.viewer.dashboard.moreBesideItems") @safe
+unittest
+{
+    foreach (w; [320, 360]) // (wider, every item fits and "»" hides)
+    {
+        auto ui = new Ui;
+        step(ui, w, 900, Backend.gui, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow, h: Sizing.grow), children:
+            u.dashboard(tools: tools, nav: nav, kpis: kpis[], events: events)));
+        const more = ui.find(Role.button, "»");
+        assert(more != Node.init && ui.shown(more), format("%s px: no »", w));
+        int lastRight = int.min;
+        foreach (t; tools)
+        {
+            const b = ui.find(Role.button, t.label);
+            if (b != Node.init && ui.shown(b) && ui.rectOf(b).x + ui.rectOf(b).w > lastRight)
+                lastRight = ui.rectOf(b).x + ui.rectOf(b).w;
+        }
+        const gap = ui.rectOf(more).x - lastRight;
+        assert(gap >= 0 && gap <= 1, format("%s px: » %s px after the last item shown", w, gap));
+    }
+}

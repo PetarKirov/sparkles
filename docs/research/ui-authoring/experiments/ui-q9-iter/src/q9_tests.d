@@ -105,16 +105,17 @@ unittest
     int focusable;
     ui.focusOrder((Node n) { focusable++; });
     assert(focusable == 4, "hidden buttons leave the Tab order: Copy, Paste, Cut, »");
-    assert(ui.pressTarget(22, 0) == Node.init, "nothing answers where Undo would be");
+    // Round 3: "»" follows the last item shown (it sat at the row's end, 27): Cut ends at 20, a gap, then »
+    assert(ui.pressTarget(25, 0) == Node.init, "nothing answers where Undo would be, past »");
     const more = ui.find(Role.button, "»");
-    assertRect(*ui, more, Rect(27, 0, 3, 1), "»");
+    assertRect(*ui, more, Rect(21, 0, 3, 1), "»");
     // open the menu (the host writes interaction state): exactly the hidden items
     const moreId = (*ui)[more].id;
     ui.store.put(moreId).open = true;
     step(ui, list, 30, 10, b);
     assert(menuShown(*ui) == [false, false, false, true, true, true]);
     const undo = ui.find(Role.menuItem, "Undo");
-    assertRect(*ui, undo, Rect(24, 1, 6, 1), "menu Undo, under » and right-aligned");
+    assertRect(*ui, undo, Rect(18, 1, 6, 1), "menu Undo, under » and right-aligned");
     const findId = (*ui)[ui.find(Role.menuItem, "Find")].id;
     // resize: Undo now fits; the same frame's menu drops it
     step(ui, list, 36, 10, b);
