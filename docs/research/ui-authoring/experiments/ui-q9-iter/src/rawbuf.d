@@ -44,10 +44,13 @@ struct RawBuffer(T)
         return ptr[a .. b];
     }
 
-    void opOpAssign(string op : "~")(T e) @trusted
+    /// Round 3: an lvalue is taken by reference (a node record is ~300 bytes: by value, each
+    /// append copied it twice).
+    void opOpAssign(string op : "~")(auto ref const T e) @trusted
     {
+        debug assert(&e < ptr || &e >= ptr + cap, "RawBuffer: appending one of its own elements by reference");
         grow(len + 1);
-        ptr[len++] = e;
+        ptr[len++] = *cast(T*) &e;
     }
 
     void opOpAssign(string op : "~")(scope const(T)[] es) @trusted
