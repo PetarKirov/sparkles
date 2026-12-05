@@ -58,7 +58,7 @@ struct Lines
         @safe pure nothrow @nogc
     {
         const w = c.boundedW ? c.maxW : intrinsic(p, Intrinsic.maxContent, kids, ctx);
-        // Round 3: under a line budget (`Ui.lineBudgets`) the clamp is the smaller of its own and the budget
+        // Round 3: under a line budget (`LayoutCtx.lineBudget`) the clamp is the smaller of its own and the budget
         const b = ctx.lineBudget;
         if (b == 0)
         {

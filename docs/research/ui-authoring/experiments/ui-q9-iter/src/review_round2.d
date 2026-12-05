@@ -1121,3 +1121,39 @@ unittest
         assert(on.layout == off.layout && on.draw == off.draw, format("w %s: cache on/off differ", w));
     }
 }
+
+/**
+Round 3: the line-budget protocol. A block with `line-clamp: 3` holding a block holding five lines: the
+clamp's lines run on through the nested block, so all three end at the third line — the clamp container
+(asked its height under no budget), the middle block (asked under 3, and arranged under the 3 its parent
+handed it) and the lines themselves (arranged in the height the middle block gave them); the lines after
+the clamp are still laid out (they overflow).
+*/
+@("review.round2.lineBudget.nestedBlocks") @safe
+unittest
+{
+    static immutable Piece[5] ps = [Piece(Piece.Kind.word, false, false, 1), Piece(Piece.Kind.word, true, false, 1),
+        Piece(Piece.Kind.word, true, false, 1), Piece(Piece.Kind.word, true, false, 1), Piece(Piece.Kind.word, true, false, 1)];
+    const lines = Lines(ps[], 10, 10, 8, 2);
+    foreach (cache; [true, false])
+    {
+        auto up = new Ui;
+        ref ui = *up;
+        ui.intrinsicCache = cache;
+        cast(void) ui.frame(Env(), ui.box(layout: Lay(w: Sizing.fixed(10)), custom: ui.layout(Block(false, 3)), children:
+            ui.box(custom: ui.layout(Block()), children:
+                ui.box(custom: ui.layout(lines)))));
+        ui.layOut(100, 100);
+        foreach (n; 0 .. 3)
+            assert(ui.rectOf(Node(n)).h == 30, format("cache %s node %s: %s", cache, n, ui.rectOf(Node(n))));
+        assert(ui.measuredHeight(Node(0), 10) == 30);
+        // without the clamp, all five lines
+        auto up2 = new Ui;
+        ref ui2 = *up2;
+        cast(void) ui2.frame(Env(), ui2.box(layout: Lay(w: Sizing.fixed(10)), custom: ui2.layout(Block()), children:
+            ui2.box(custom: ui2.layout(Block()), children:
+                ui2.box(custom: ui2.layout(lines)))));
+        ui2.layOut(100, 100);
+        assert(ui2.rectOf(Node(0)).h == 50 && ui2.rectOf(Node(2)).h == 50, format("%s", ui2.rectOf(Node(2))));
+    }
+}

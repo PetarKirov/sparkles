@@ -658,6 +658,9 @@ struct Block
     /// Round 2: not a formatting-context root: its first child's top margin (with no top padding or border
     /// between) and its last child's bottom one (with an auto height) collapse through it, out of its box
     bool collapseThrough;
+    /// Round 3: `line-clamp` (its legacy `-webkit-line-clamp`): its height ends after its Nth line, counted
+    /// through its nested blocks in order (css-overflow-4 §4.1; 0: none)
+    int clamp;
     enum rawKids = true;
     enum blockContainer = true; // Round 2
 
@@ -666,7 +669,7 @@ struct Block
     {
         const w = c.boundedW ? c.maxW : intrinsic(p, Intrinsic.maxContent, kids, ctx);
         int base, last = -1;
-        const h = flow(w, -1, ctx, null, base, p.collapseThrough, ctx.wantsLastBaseline ? &last : null);
+        const h = flow(w, -1, ctx, null, base, p.collapseThrough, ctx.wantsLastBaseline ? &last : null, p.clamp);
         return Measured(w, h, base, last);
     }
 
@@ -688,13 +691,19 @@ struct Block
     static void arrange(in Block p, Size inner, scope Child[] kids, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
     {
         int base;
-        cast(void) flow(inner.w, ctx.heightDefinite ? inner.h : -1, ctx, kids, base, p.collapseThrough);
+        cast(void) flow(inner.w, ctx.heightDefinite ? inner.h : -1, ctx, kids, base, p.collapseThrough, null, p.clamp);
     }
 }
 
 private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] kids, out int baseline,
-    bool through = false, scope int* lastBaseline = null) @safe pure nothrow @nogc
+    bool through = false, scope int* lastBaseline = null, int clamp = 0) @safe pure nothrow @nogc
 {
+    // Round 3: a line clamp (its own, or the budget its height was asked under) runs on through its children
+    // in order: each one's height is asked under the lines left, and its content ends after the child that
+    // used the last one (css-overflow-4 §4.1); the children after it are laid out as they are (overflow)
+    const own = ctx.lineBudget;
+    const budget = clamp > 0 && (own < 0 || clamp < own) ? clamp : own;
+    int left = budget, endY = -1, lastBudget = -1;
     const ins = ctx.insetOf(ctx.selfElem);
     const throughT = through && ins.t == 0, throughB = through && ins.b == 0 && ctx.heightOf(ctx.selfElem).mode == SizeMode.fit;
     const n = ctx.countOf(ctx.selfElem);
@@ -743,11 +752,16 @@ private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] 
             x += al && ar ? free / 2 : al ? free : 0;
         const hs = ctx.heightOf(e);
         // a percentage of a definite height (else auto)
+        int used; // Round 3: the lines it used of those left
         const h = hs.mode == SizeMode.fixed ? ctx.clampOf(e, true, hs.value, innerH)
             : hs.mode == SizeMode.percent && innerH >= 0 ? ctx.clampOf(e, true, cast(int) (cast(long) innerH * hs.value / 100), innerH)
-            : ctx.heightForOf(e, w);
+            : left > 0 ? ctx.heightForBudget(e, w, left, used) : ctx.heightForOf(e, w);
         if (kids !is null)
             kids[i].definiteH = hs.mode == SizeMode.fixed || (hs.mode == SizeMode.percent && innerH >= 0);
+        const before = left;
+        if (kids !is null && left > 0)
+            ctx.handBudget(i, left); // (its own arrange ends at the clamp line too)
+        left -= used;
         // collapse with the previous sibling's bottom margin
         const mt = marT(mg);
         if (!first)
@@ -759,11 +773,12 @@ private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] 
             y += mt;
         if (baseline < 0)
             baseline = y + ctx.baselineOf(e, w);
-        if (lastBaseline !is null) // Round 2: the last in-flow child's last baseline (css-align-3 §9.1), asked once below
-        {
+        if (lastBaseline !is null && before != 0) // Round 2: the last in-flow child's last baseline (css-align-3 §9.1), asked once below
+        {                                         // (Round 3: under a clamp, the child holding the clamp line's)
             lastE = e;
             lastY = y;
             lastW = w;
+            lastBudget = before;
         }
         if (kids !is null)
         {
@@ -772,12 +787,18 @@ private int flow(int innerW, int innerH, scope ref LayoutCtx ctx, scope Child[] 
             kids[i].w = w;
             kids[i].h = h;
         }
+        if (before > 0 && left == 0 && endY < 0)
+            endY = y + h;
         y += h + marB(mg);
         prevMB = marB(mg);
         first = false;
     }
+    if (budget >= 0)
+        ctx.linesUsed(budget - (left > 0 ? left : 0));
     if (lastBaseline !is null && lastE.n != uint.max)
-        *lastBaseline = lastY + ctx.lastBaselineOf(lastE, lastW);
+        *lastBaseline = lastY + ctx.lastBaselineBudget(lastE, lastW, lastBudget);
+    if (endY >= 0)
+        return endY;
     return throughB && !first ? y - prevMB : y;
 }
 

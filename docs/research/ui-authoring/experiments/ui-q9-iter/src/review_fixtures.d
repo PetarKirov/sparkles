@@ -299,9 +299,9 @@ immutable size_t[string] inScopeFailCeilings;
 
 shared static this()
 {
-    oracleFloors = ["taffy-grid": 590, "review": 46, "wpt-check-layout": 3406, "wpt-subgrid": 335, "ladybird-subgrid": 33, "fuzz": 3,
+    oracleFloors = ["taffy-grid": 590, "review": 46, "wpt-check-layout": 3408, "wpt-subgrid": 335, "ladybird-subgrid": 33, "fuzz": 3,
         "engine-utopia": 19];
-    inScopeSkipCeilings = ["taffy-grid": 0, "review": 0, "wpt-check-layout": 2, "wpt-subgrid": 0, "ladybird-subgrid": 0, "fuzz": 0,
+    inScopeSkipCeilings = ["taffy-grid": 0, "review": 0, "wpt-check-layout": 0, "wpt-subgrid": 0, "ladybird-subgrid": 0, "fuzz": 0,
         "engine-utopia": 0];
     inScopeFailCeilings = ["taffy-grid": 0, "review": 0, "wpt-check-layout": 0, "wpt-subgrid": 0, "ladybird-subgrid": 0, "fuzz": 0,
         "engine-utopia": 0];

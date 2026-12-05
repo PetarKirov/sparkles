@@ -124,22 +124,6 @@ package ulong mix(ulong a, ulong b) @safe pure nothrow @nogc
     return h ^ (h >> 29);
 }
 
-/// Round 3: `Ui.lineBudgets`' default: `UIQ9_LINE_BUDGETS=1` turns the line-budget protocol on for every `Ui`
-/// (the benchmarks and tests run unchanged under it); off otherwise.
-/// Round 3: the protocol is compiled in only with `version (UiQ9LineBudgets)` (dub `-c unittest-linebudgets`):
-/// switched off at run time it still cost 0.2–3.9 % of a Q9 frame (its tests on every height query).
-version (UiQ9LineBudgets)
-    enum bool lineBudgetsBuilt = true;
-else
-    enum bool lineBudgetsBuilt = false;
-immutable bool lineBudgetsDefault;
-
-shared static this()
-{
-    import std.process : environment;
-    lineBudgetsDefault = environment.get("UIQ9_LINE_BUDGETS", "") == "1";
-}
-
 /// A type's identity for the message check.
 enum ulong typeKey(T) = fnv(T.mangleof);
 
@@ -833,25 +817,49 @@ struct LayoutCtx
     /// Hands participant `e` data for its own layout (subgrid: the resolved
     /// track lines). Changed data invalidates `e`'s subtree caches.
     void publish(Elem e, scope const(int)[] data) scope @safe pure nothrow @nogc => ui.publish(e.n, data);
-    /// Round 3: the line-budget protocol (`Ui.lineBudgets`). `e`'s height at width `w` when at most `budget`
-    /// of its lines count (css-overflow-4 §4.1: a clamp's lines run on through nested blocks), and how many
-    /// it consumed; the budget is part of the query's key. A layout reads the budget its own height query
-    /// runs under (−1: none) and reports the lines it used.
+    /// Round 3: the line-budget protocol (css-overflow-4 §4.1: a line clamp's lines run on through nested
+    /// blocks). `e`'s height at width `w` when at most `budget` (≥ 0) of its lines count, and how many it
+    /// consumed; the budget is part of the query's key. A negative budget is none (a plain `heightForOf`).
     int heightForBudget(Elem e, int w, int budget, out int consumed) scope @safe pure nothrow @nogc
     {
-        if (!ui.lineBudgetsOn)
+        if (budget < 0 || vm || ui.nodes[e.n].env.vertical) // (horizontal block flow only)
         {
             consumed = 0;
             return heightForOf(e, w);
         }
+        ui.consumedNow = 0;
         ui.budgetNow = budget;
         const h = heightForOf(e, w);
-        ui.budgetNow = -1;
+        ui.budgetNow = -1; // (a fixed height asks no query)
         consumed = ui.consumedNow;
         return h;
     }
-    int lineBudget() const scope @safe pure nothrow @nogc => ui.lineBudgetsOn ? ui.budgetSelf : -1;
-    void linesUsed(int n) scope @safe pure nothrow @nogc { if (ui.lineBudgetsOn) ui.consumedSelf = n; }
+    /// Round 3: `e`'s last baseline at width `w` under line budget `budget` (the clamp line's).
+    int lastBaselineBudget(Elem e, int w, int budget) scope @safe pure nothrow @nogc
+    {
+        if (budget < 0 || ui.nodes[e.n].env.vertical || vm)
+            return lastBaselineOf(e, w);
+        ui.budgetNow = budget;
+        const b = lastBaselineOf(e, w);
+        ui.budgetNow = -1;
+        return b;
+    }
+    /// Round 3: the line budget this layout runs under (−1: none): the one its height (or last baseline) was
+    /// asked under, or, arranging, the one its parent's arrange handed it (`handBudget`).
+    int lineBudget() const scope @safe pure nothrow @nogc => ui.budgetNode == self ? ui.budgetSelf : -1;
+    /// Round 3: the lines this layout used of its budget.
+    void linesUsed(int n) scope @safe pure nothrow @nogc
+    {
+        if (ui.budgetNode == self)
+            ui.consumedSelf = n;
+    }
+    /// Round 3: arranging, hands child `i` the line budget its height was asked under, so it ends at the
+    /// clamp line when it lays itself out.
+    void handBudget(size_t i, int budget) scope @safe pure nothrow @nogc
+    {
+        if (budget >= 0)
+            ui.armBudgets ~= Ui.ArmBudget(kidNodes[i], budget);
+    }
 
     /// Round 3: a per-frame memo for a layout's own intermediate results about `e` (Grid: its placement),
     /// keyed by everything they depend on. `memoOf` is valid until the next `memoize`; copy it out.
@@ -1951,15 +1959,13 @@ struct Ui
     // (Round 3: `c`, the lines a height consumed under a line budget, sits in what was padding)
     private static struct QEntry { uint node = none; uint kind; int w; int c; ulong ctx; int v, b; }
     static assert(QEntry.sizeof == 32);
-    // Round 3: the line-budget protocol (`lineBudgets`): the budget the next height query runs under (−1: none),
-    // the one the running height query's own layout reads, and the lines its answer consumed
+    // Round 3: the line-budget protocol (`LayoutCtx.heightForBudget`): the budget the next height or last-baseline
+    // query runs under (−1: none); the node whose layout runs under `budgetSelf` and reports the lines it used
+    // in `consumedSelf`; the lines the last budgeted answer consumed; the budgets arranges handed down
     private int budgetNow = -1, budgetSelf = -1, consumedNow, consumedSelf;
-    /// Round 3: the line-budget protocol (`grid-align-baseline-line-clamp-001.tentative#7`, `#9`): a height
-    /// query carries a line budget in its key and answers the lines it consumed. Off: round 2's protocol.
-    bool lineBudgets;
-    /// Whether it is on (this `Ui`'s switch, or `UIQ9_LINE_BUDGETS=1` for all).
-    pragma(inline, true)
-    bool lineBudgetsOn() const @safe pure nothrow @nogc => lineBudgetsBuilt && (lineBudgets || lineBudgetsDefault);
+    private uint budgetNode = none;
+    package static struct ArmBudget { uint node; int budget; }
+    package RawBuffer!ArmBudget armBudgets;
     private RawBuffer!QEntry qmap;
     private size_t qused;
     // Round 3: layouts' per-frame memos (`LayoutCtx.memo`): a key's bytes in `memoBytes`
@@ -2919,15 +2925,30 @@ struct Ui
             // Round 2: cached as heights are (a grid asks its last item's on every measure: uncached, nested
             // grids measured their subtrees again at every level)
             const cache = intrinsicCache && !r.groupBelow;
-            const key = cache ? ctxKey(n, true) : 0;
+            // Round 3: under a line budget (the clamp line's baseline) the budget is in the key, and the layout reads it
+            const budget = budgetNow;
+            budgetNow = -1;
+            const key = cache ? (budget >= 0 ? mix(ctxKey(n, true), cast(ulong) budget + 2) : ctxKey(n, true)) : 0;
             int v, unused;
             if (cache && qget(n, 3, w, key, v, unused))
                 return v;
             const wl = wantLast;
             wantLast = true;
+            const savedNode = budgetNode, savedBudget = budgetSelf, savedConsumed = consumedSelf;
+            if (budget >= 0)
+            {
+                budgetNode = n;
+                budgetSelf = budget;
+            }
             const m = measureNode(n, Constraints(maxW: innerW));
+            budgetNode = savedNode;
+            budgetSelf = savedBudget;
+            consumedSelf = savedConsumed;
             wantLast = wl;
+            if (m.lastBaseline < 0)
+                budgetNow = budget; // (its height under the same budget)
             v = m.lastBaseline >= 0 ? m.lastBaseline + top : heightFor(n, w);
+            budgetNow = -1;
             if (cache)
                 qput(n, 3, w, key, v, 0);
             return v;
@@ -3385,6 +3406,7 @@ struct Ui
         surfaceH = availH;
         overlayQueue.clear();
         idMapBuilt = false;
+        armBudgets.clear(); // Round 3
         // Round 1: every layOut starts from the built frame, so layOut is repeatable. The query
         // cache is kept: its entries are keyed by their whole context, so the answers close computed
         // while building stay valid (`dropLayoutCache` forgets them: a cold layout).
@@ -4035,28 +4057,59 @@ struct Ui
     /// Height and first baseline (from the top; the bottom edge when it has none).
     private int heightBase(uint n, int w, out int base) @safe pure nothrow @nogc
     {
+        // Round 3: a height asked under a line budget (rare: a line clamp above) takes the protocol's path
+        if (budgetNow >= 0)
+            return heightBaseBudget(n, w, base);
         count(stats.heightQ);
         // Round 1: a leaf (a text: one scan) is cheaper to recompute than to look up
         const leaf = !nodes[n].childCount && nodes[n].ext == none;
         const cache = intrinsicCache && !nodes[n].groupBelow && !leaf;
-        // Round 3: under the line-budget protocol a height answers for the budget it was asked under (in its
-        // key), and its own layout reads it; its children's heights run under none unless it hands one down
-        const budget = lineBudgetsOn ? budgetNow : -1;
-        if (lineBudgetsOn)
-            budgetNow = -1;
-        const key = cache ? (lineBudgetsOn ? mix(ctxKey(n, true), cast(ulong) (budget + 2)) : ctxKey(n, true)) : 0;
+        const key = cache ? ctxKey(n, true) : 0;
+        int h;
+        if (cache && qget(n, 2, w, key, h, base))
+            return h;
+        h = heightRun(n, w, base, leaf);
+        if (cache)
+            qput(n, 2, w, key, h, base);
+        return h;
+    }
+
+    /// Round 3: the line-budget protocol's height: the budget (`budgetNow`) is in the key, node `n`'s own
+    /// layout reads it (`LayoutCtx.lineBudget`), and the lines its answer consumed are cached with it and
+    /// handed back (`consumedNow`).
+    private int heightBaseBudget(uint n, int w, out int base) @safe pure nothrow @nogc
+    {
+        const budget = budgetNow;
+        budgetNow = -1;
+        count(stats.heightQ);
+        const leaf = !nodes[n].childCount && nodes[n].ext == none;
+        const cache = intrinsicCache && !nodes[n].groupBelow && !leaf;
+        const key = cache ? mix(ctxKey(n, true), cast(ulong) budget + 2) : 0;
         int h, used;
         if (cache && qget(n, 2, w, key, h, base, used))
         {
             consumedNow = used;
             return h;
         }
-        const savedBudget = budgetSelf, savedConsumed = consumedSelf;
-        if (lineBudgetsOn)
-        {
-            budgetSelf = budget;
-            consumedSelf = 0;
-        }
+        const savedNode = budgetNode, savedBudget = budgetSelf, savedConsumed = consumedSelf;
+        budgetNode = n;
+        budgetSelf = budget;
+        consumedSelf = 0;
+        h = heightRun(n, w, base, leaf);
+        used = consumedSelf;
+        budgetNode = savedNode;
+        budgetSelf = savedBudget;
+        consumedSelf = savedConsumed;
+        consumedNow = used;
+        if (cache)
+            qput(n, 2, w, key, h, base, used);
+        return h;
+    }
+
+    /// Round 3: a height query's work once its cache missed (both paths above).
+    pragma(inline, true)
+    private int heightRun(uint n, int w, out int base, bool leaf) @safe pure nothrow @nogc
+    {
         if (leaf)
             count(stats.leafC);
         else
@@ -4066,18 +4119,9 @@ struct Ui
             pushBasis(n, w);
         const wl = wantLast; // Round 2: a height never needs a last baseline
         wantLast = false;
-        h = computeHeight(n, w, base);
+        const h = computeHeight(n, w, base);
         wantLast = wl;
         unwind(bm, pm);
-        if (lineBudgetsOn)
-        {
-            budgetSelf = savedBudget;
-            used = consumedSelf;
-            consumedSelf = savedConsumed;
-            consumedNow = used;
-        }
-        if (cache)
-            qput(n, 2, w, key, h, base, used);
         return h;
     }
 
@@ -4492,7 +4536,19 @@ struct Ui
         const mark = scratchStack.mark(); // Q2:scratch
         const bm = basisUndo.length;
         const vert = r.env.vertical; // Round 2: a vertical layout runs logically (inline = vertical)
+        // Round 3: the line budget its parent's arrange handed it (`LayoutCtx.handBudget`), if any
+        const savedNode = budgetNode, savedBudget = budgetSelf;
+        if (armBudgets.length)
+            foreach_reverse (ref a; armBudgets[])
+                if (a.node == n)
+                {
+                    budgetNode = n;
+                    budgetSelf = a.budget;
+                    break;
+                }
         c.arrange(params(c.params, c.paramsLen), vert ? Size(innerH, innerW) : Size(innerW, innerH), childScratch[], ctx);
+        budgetNode = savedNode;
+        budgetSelf = savedBudget;
         if (vert)
             foreach (ref ch; childScratch[])
             {
