@@ -16,7 +16,7 @@ Where Firefox and the spec disagree the expectation follows the spec, from
 */
 module review_fixtures;
 
-import std.algorithm : sort;
+import std.algorithm : map, sort;
 import std.array : array;
 import std.format : format;
 import std.json;
@@ -397,7 +397,8 @@ unittest
     string[] bad;
     size_t approved, found;
     foreach (corpus; oracleFloors.keys.sort)
-        foreach (string f; dirEntries(fixtureDir ~ "oracle/" ~ corpus, "shard-*.jsonl", SpanMode.shallow))
+        // (Round 3: in name order: the directory's order differs between hosts, and so did the log)
+        foreach (f; dirEntries(fixtureDir ~ "oracle/" ~ corpus, "shard-*.jsonl", SpanMode.shallow).map!(e => e.name).array.sort)
         {
             bool header = true;
             foreach (line; readText(f).lineSplitter)
