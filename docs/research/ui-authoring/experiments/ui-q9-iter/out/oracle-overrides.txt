@@ -3,7 +3,6 @@ rejected review/codex_subgrid_empty_edge_padding (vote majority: the vote stands
 pass taffy-grid/grid_absolute_safe_static_outer_cb_tentative (vote disputed, override approved)
 pass taffy-grid/grid_span_13_most_non_flex_with_minmax_indefinite (vote disputed, override approved)
 pass taffy-grid/grid_span_13_most_non_flex_with_minmax_indefinite_hidden (vote disputed, override approved)
-fail wpt-check-layout/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#1 (vote disputed, override proposed):  [1] got [3, 353, 103, 428] want [3, 98, 103, 173] [2] got [103, 3, 203, 393] want [103, 3, 203, 138] [3] got [3, 428, 203, 453] want [3, 138, 203, 163]
 skip wpt-check-layout/css-grid/alignment/grid-align-baseline-multicol-001#2 (vote disputed, override proposed): layout property beyond the subset: column-count
 skip wpt-check-layout/css-grid/alignment/grid-align-baseline-multicol-001#4 (vote disputed, override proposed): layout property beyond the subset: column-count
 skip wpt-check-layout/css-grid/alignment/grid-align-baseline-multicol-002#2 (vote disputed, override proposed): layout property beyond the subset: column-count
@@ -11,5 +10,6 @@ skip wpt-check-layout/css-grid/alignment/grid-align-baseline-multicol-002#3 (vot
 skip wpt-check-layout/css-grid/alignment/grid-align-baseline-multicol-002#4 (vote disputed, override proposed): layout property beyond the subset: column-count
 skip wpt-check-layout/css-grid/alignment/grid-align-baseline-multicol-003#2 (vote disputed, override proposed): layout property beyond the subset: column-count
 skip wpt-check-layout/css-grid/alignment/grid-align-baseline-multicol-003#4 (vote disputed, override proposed): layout property beyond the subset: column-count
+fail wpt-check-layout/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002#1 (vote disputed, override proposed):  [1] got [3, 353, 103, 428] want [3, 98, 103, 173] [2] got [103, 3, 203, 393] want [103, 3, 203, 138] [3] got [3, 428, 203, 453] want [3, 138, 203, 163]
 fail wpt-subgrid/css-grid/subgrid/subgrid-baseline-009 (vote disputed, override proposed):  [27] got [122, 200, 202, 220] want [177, 200, 197, 220] [28] got [15, 300, 95, 320] want [102, 300, 122, 320] [29] got [310, 200, 390, 220] want [357, 200, 377, 220] [30] got [227, 300, 307, 320] want [282, 300, 302, 320] [31] got [510, 200, 590, 220] want [540, 200, 560, 220] [32] got [415, 300, 495, 320] want [465, 300, 485, 320]
 overrides 14 (in the corpora 14), approved 3, approved failing 0
