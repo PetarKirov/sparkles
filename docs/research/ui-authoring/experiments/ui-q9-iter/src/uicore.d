@@ -5194,6 +5194,23 @@ uint digits(int v) @safe pure nothrow @nogc
 
 // ── the element types ───────────────────────────────────────────────────────
 
+/// Round 3: whether `Lay`'s CSS fields (`margin` … `contentBox`, contiguous) are all zero bytes: then it has none
+/// (every one of them defaults to zero). A nonzero byte (a set field, or padding a literal left) falls
+/// through to the field-by-field test, so the answer never differs from it.
+private bool cssFieldsZero(in Lay l) @trusted pure nothrow @nogc
+{
+    enum from = Lay.margin.offsetof, to = Lay.contentBox.offsetof + bool.sizeof;
+    static assert(Lay.init.margin == Margin.init && Lay.init.contentBox == false);
+    const p = cast(const(ubyte)*) &l;
+    ulong acc;
+    size_t i = from;
+    for (; i + 8 <= to; i += 8)
+        acc |= *cast(const(ulong)*) (p + i);
+    for (; i < to; i++)
+        acc |= p[i];
+    return acc == 0;
+}
+
 private NodeRec boxRec(ref Ui ui, Kind kind, in Lay layout, Slot bg, ubyte border, Scroll scroll,
     Floating floating, Sem sem, scope const(char)[] label, MsgRef onPress, LayoutData data) @safe pure nothrow @nogc
 {
@@ -5230,11 +5247,12 @@ private NodeRec boxRec(ref Ui ui, Kind kind, in Lay layout, Slot bg, ubyte borde
     r.msg = onPress;
     r.data = data;
     r.container = layout.container; // Q2:container
-    // Round 2: CSS box properties, out of line (checked field by field: most boxes have none)
-    if (layout.borderBox || layout.margin.any || layout.minW.mode || layout.maxW.mode || layout.minH.mode || layout.maxH.mode
+    // Round 2: CSS box properties, out of line (checked field by field: most boxes have none).
+    // Round 3: first as one block: the CSS fields are contiguous in `Lay` and all zero by default
+    if (!cssFieldsZero(layout) && (layout.borderBox || layout.margin.any || layout.minW.mode || layout.maxW.mode || layout.minH.mode || layout.maxH.mode
         || layout.aspect.active || layout.inset.set || layout.absolute || layout.border != Pad.init || layout.gutter != Pad.init
         || layout.padPctMask || layout.wKey || layout.hKey || layout.staticPos || layout.jSelf || layout.aSelf || layout.jSafe || layout.aSafe
-        || layout.contentBox || layout.minWKey || layout.maxWKey || layout.minHKey || layout.maxHKey)
+        || layout.contentBox || layout.minWKey || layout.maxWKey || layout.minHKey || layout.maxHKey))
     {
         const cb = CssBox(margin: layout.margin, minW: layout.minW, maxW: layout.maxW, minH: layout.minH, maxH: layout.maxH,
             aspect: layout.aspect, inset: layout.inset, border: layout.border, wKey: layout.wKey, hKey: layout.hKey,
