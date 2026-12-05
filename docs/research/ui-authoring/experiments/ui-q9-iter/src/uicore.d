@@ -3227,6 +3227,8 @@ struct Ui
 
     /// Tests: `heightFor` from outside, and whether a node has a custom layout.
     int measuredHeight(Node n, int w) @safe pure nothrow @nogc => heightFor(n.index, w);
+    /// Round 3: tests: node `n`'s min-content width (a text's longest word).
+    int minContentWidth(Node n) @safe pure nothrow @nogc => intrinsicW(n.index, true);
     bool isCustom(Node n) const @safe pure nothrow @nogc => nodes[n.index].ext != none && exts[nodes[n.index].ext].custom.active;
 
     /// Round 1: forget every cached answer (the layout-only bench measures a cold layout).
