@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:dmd-fmt:unittest:parallel","series":"4b38c638f5319b5806d3871d93ba6126d266b971d2cc3dd3645956f162fa7bdf","outcome":"passed","start":277439820700,"end":301599416600,"metrics":{"task.wall":24159595900}}]}
