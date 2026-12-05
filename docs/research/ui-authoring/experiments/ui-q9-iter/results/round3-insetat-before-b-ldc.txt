@@ -1,0 +1,92 @@
+Using saved setting for 'extra-substituters = https://sparkles.cachix.org https://dlang-community.cachix.org https://cache.sparkles.petar-kirov.dev' from ~/.local/share/nix/trusted-settings.json.
+Using saved setting for 'extra-trusted-public-keys = sparkles.cachix.org-1:CPQ+GG8UKQCNUyvCrgZj8p7P+7cYqpjmGAmUPlLwbZc= dlang-community.cachix.org-1:eAX1RqX4PjTDPCAp/TvcZP+DYBco2nJBackkAJ2BsDQ= cache.sparkles.petar-kirov.dev-1:pyBtPO/Mcyi5aJExiz7yfqnj9GLd65djkPwENpLFY00=' from ~/.local/share/nix/trusted-settings.json.
+dub: ci test tests the root recipe's sub-packages, and /home/petar/code/repos/mine/sparkles-ui-q9-r3/docs/research/ui-authoring/experiments/ui-q9-iter is none; running the pinned dub (/nix/store/j1wx4jwq9s3p5krpcavznn3awmqbdllb-dub-1.43.0-alpha-5efed36/bin/dub)
+             Generating test runner configuration 'ui-q9-iter-test-unittest' for 'unittest' (library).
+    Starting Performing "bench" build using ldc2 for x86_64.
+  Up-to-date sparkles:metadata ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:reflection ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-attributes ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:base ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:profiling-counters ~master: target for configuration [library] is up to date.
+  Up-to-date sparkles:test-harness ~master: target for configuration [library] is up to date.
+    Building ui-q9-iter ~master: building configuration [ui-q9-iter-test-unittest]
+src/css_fixtures.d(2300,19): Deprecation: using the result of a cast from `immutable(string)` to `string` as an lvalue will become `@system` in a future release
+        st.remove(k);
+                  ^
+     Linking ui-q9-iter-test-unittest
+    Finished To force a rebuild of up-to-date targets, run again with --force
+     Running build/ui-q9-iter-test-unittest -i ui.q2 --bench --perf --group-by=case
+--perf: kernel+user; LLC events dropped (would multiplex — NMI watchdog holds a counter?)
+warning: assert-enabled build — benchmark numbers may be meaningless; use an optimized unittest buildType (e.g. dub test -b bench)
+╭──╼ benchmark: 1000 lengths ╾───┬──────┬──────────────┬─────┬─────┬────────────┬─────────┬──────┬─────────┬────────────╮
+│ implementation │ group │ nodes │    n │  median/iter │ min │ max │ instr/iter │   len/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━┿━━━━━━━━━━━━━━┿━━━━━┿━━━━━┿━━━━━━━━━━━━┿━━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ fixed          │ q2    │ 1000  │ 3503 │  1µs ±0.00ns │ 1µs │ 4µs │     25.49k │ 702.74M │ 1.79 │   1.27% │          — │
+│ fluid          │ q2    │ 1000  │ 1969 │ 3µs ±10.00ns │ 3µs │ 5µs │     46.56k │ 396.04M │ 2.75 │   0.72% │          — │
+│ token          │ q2    │ 1000  │ 1562 │ 3µs ±11.00ns │ 3µs │ 7µs │     79.37k │ 313.87M │ 2.42 │   0.53% │          — │
+╰────────────────┴───────┴───────┴──────┴──────────────┴─────┴─────┴────────────┴─────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: 12 cards 1280 ╾──┬───────┬─────┬────────────────┬──────┬──────┬────────────┬────────┬──────┬─────────┬────────────╮
+│ implementation         │ group │ nodes │   n │    median/iter │  min │  max │ instr/iter │ node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ plain auto-fit cards   │ q2    │ 38    │ 374 │  13µs ±40.00ns │ 13µs │ 19µs │    256.11k │  2.85M │ 3.48 │   0.17% │          — │
+│ subgrid rows           │ q2    │ 98    │  94 │ 53µs ±195.50ns │ 53µs │ 59µs │    928.32k │  1.84M │ 3.35 │   0.09% │          — │
+│ subgrid rows, no cache │ q2    │ 98    │  67 │ 75µs ±240.00ns │ 75µs │ 81µs │      1.30M │  1.30M │ 3.40 │   0.06% │          — │
+╰────────────────────────┴───────┴───────┴─────┴────────────────┴──────┴──────┴────────────┴────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: 24 fluid cards ╾──────┬───────┬─────┬────────────────┬──────┬──────┬────────────┬────────┬──────┬─────────┬────────────╮
+│ implementation              │ group │ nodes │   n │    median/iter │  min │  max │ instr/iter │ node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ terminal 120 (layout)       │ q2    │ 74    │ 354 │  14µs ±60.00ns │ 14µs │ 18µs │    280.58k │  5.26M │ 3.63 │   0.21% │          — │
+│ terminal 120                │ q2    │ 74    │ 265 │  19µs ±51.00ns │ 19µs │ 23µs │    351.35k │  3.93M │ 3.50 │   0.18% │          — │
+│ gui 1280 (layout)           │ q2    │ 74    │ 257 │  19µs ±50.00ns │ 19µs │ 24µs │    396.10k │  3.81M │ 3.85 │   0.15% │          — │
+│ gui 1280                    │ q2    │ 74    │ 203 │  25µs ±60.00ns │ 24µs │ 31µs │    480.25k │  3.02M │ 3.74 │   0.13% │          — │
+│ gui 1280, no cache (layout) │ q2    │ 74    │ 158 │  32µs ±65.50ns │ 31µs │ 35µs │    647.04k │  2.34M │ 3.97 │   0.13% │          — │
+│ gui 1280, no cache          │ q2    │ 74    │ 129 │ 36µs ±100.00ns │ 36µs │ 58µs │    731.18k │  2.04M │ 3.90 │   0.11% │          — │
+╰─────────────────────────────┴───────┴───────┴─────┴────────────────┴──────┴──────┴────────────┴────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: dashboard 1280 ╾──────┬───────┬─────┬────────────────┬──────┬──────┬────────────┬────────┬──────┬─────────┬────────────╮
+│ implementation              │ group │ nodes │   n │    median/iter │  min │  max │ instr/iter │ node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ rows/columns (layout)       │ q2    │ 78    │ 904 │   5µs ±10.00ns │  5µs │  9µs │    121.03k │ 14.21M │ 3.44 │   0.29% │          — │
+│ rows/columns                │ q2    │ 78    │ 448 │  11µs ±50.00ns │ 11µs │ 15µs │    211.50k │  7.01M │ 3.41 │   0.19% │          — │
+│ grid (layout)               │ q2    │ 74    │ 316 │  16µs ±34.50ns │ 16µs │ 19µs │    306.28k │  4.68M │ 3.58 │   0.14% │          — │
+│ grid, no cache (layout)     │ q2    │ 74    │ 292 │  17µs ±49.00ns │ 17µs │ 21µs │    337.36k │  4.33M │ 3.67 │   0.12% │          — │
+│ grid                        │ q2    │ 74    │ 234 │  21µs ±60.00ns │ 21µs │ 27µs │    395.69k │  3.49M │ 3.52 │   0.11% │          — │
+│ grid, no cache              │ q2    │ 74    │ 220 │  23µs ±89.00ns │ 22µs │ 27µs │    426.92k │  3.26M │ 3.58 │   0.11% │          — │
+╰─────────────────────────────┴───────┴───────┴─────┴────────────────┴──────┴──────┴────────────┴────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: form 1280 ╾───┬───────┬───────┬─────┬────────────────┬──────┬──────┬────────────┬─────────┬──────┬─────────┬────────────╮
+│ implementation              │ group │ nodes │   n │    median/iter │  min │  max │ instr/iter │  node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ size group                  │ q2    │ 58    │ 619 │   8µs ±31.00ns │  8µs │ 12µs │    151.16k │   7.20M │ 3.19 │   0.27% │          — │
+│ subgrid                     │ q2    │ 48    │ 155 │  32µs ±80.00ns │ 32µs │ 38µs │    583.84k │   1.49M │ 3.59 │   0.10% │          — │
+│ subgrid, no cache           │ q2    │ 48    │ 100 │ 50µs ±100.50ns │ 50µs │ 54µs │    918.47k │ 954.68k │ 3.62 │   0.09% │          — │
+╰─────────────────────────────┴───────┴───────┴─────┴────────────────┴──────┴──────┴────────────┴─────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: nested depth 2 ╾──────┬───────┬─────┬────────────────┬──────┬──────┬────────────┬─────────┬──────┬─────────┬────────────╮
+│ implementation              │ group │ nodes │   n │    median/iter │  min │  max │ instr/iter │  node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━┿━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ grids                       │ q2    │ 11    │ 419 │  12µs ±40.00ns │ 12µs │ 16µs │    201.74k │ 925.61k │ 3.05 │   0.26% │          — │
+│ subgrids                    │ q2    │ 11    │ 370 │  13µs ±40.00ns │ 13µs │ 18µs │    225.65k │ 815.06k │ 3.05 │   0.27% │          — │
+│ subgrids, no cache          │ q2    │ 11    │ 223 │  22µs ±80.00ns │ 22µs │ 26µs │    364.87k │ 491.64k │ 3.11 │   0.22% │          — │
+│ grids, no cache             │ q2    │ 11    │ 105 │ 48µs ±150.00ns │ 47µs │ 52µs │    800.04k │ 231.27k │ 3.31 │   0.14% │          — │
+╰─────────────────────────────┴───────┴───────┴─────┴────────────────┴──────┴──────┴────────────┴─────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: nested depth 4 ╾──────┬───────┬─────┬────────────────┬───────┬───────┬────────────┬─────────┬──────┬─────────┬────────────╮
+│ implementation              │ group │ nodes │   n │    median/iter │   min │   max │ instr/iter │  node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ grids                       │ q2    │ 17    │ 235 │  21µs ±69.00ns │  21µs │  25µs │    358.59k │ 801.81k │ 3.20 │   0.18% │          — │
+│ subgrids                    │ q2    │ 17    │ 193 │  26µs ±91.00ns │  26µs │  30µs │    431.79k │ 657.39k │ 3.23 │   0.22% │          — │
+│ subgrids, no cache          │ q2    │ 17    │ 103 │ 49µs ±110.00ns │  48µs │  52µs │    798.05k │ 348.68k │ 3.25 │   0.23% │          — │
+│ grids, no cache             │ q2    │ 17    │  32 │     250µs ±1µs │ 246µs │ 254µs │      4.22M │  67.91k │ 3.41 │   0.10% │          — │
+╰─────────────────────────────┴───────┴───────┴─────┴────────────────┴───────┴───────┴────────────┴─────────┴──────┴─────────┴────────────╯
+
+╭──╼ benchmark: nested depth 6 ╾──────┬───────┬─────┬────────────────┬──────────┬──────────┬────────────┬─────────┬──────┬─────────┬────────────╮
+│ implementation              │ group │ nodes │   n │    median/iter │      min │      max │ instr/iter │  node/s │  IPC │ br-miss │ cache-miss │
+┝━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┿━━━━━━━┿━━━━━━━┿━━━━━┿━━━━━━━━━━━━━━━━┿━━━━━━━━━━┿━━━━━━━━━━┿━━━━━━━━━━━━┿━━━━━━━━━┿━━━━━━┿━━━━━━━━━┿━━━━━━━━━━━━┥
+│ grids                       │ q2    │ 23    │ 149 │ 34µs ±100.00ns │ 33µs     │ 37µs     │    557.41k │ 686.26k │ 3.23 │   0.17% │          — │
+│ subgrids                    │ q2    │ 23    │ 127 │ 39µs ±100.00ns │ 39µs     │ 44µs     │    657.59k │ 584.39k │ 3.30 │   0.22% │          — │
+│ subgrids, no cache          │ q2    │ 23    │  60 │ 84µs ±145.50ns │ 83µs     │ 87µs     │      1.38M │ 275.21k │ 3.33 │   0.25% │          — │
+│ grids, no cache             │ q2    │ 23    │  32 │     1.1ms ±2µs │    1.1ms │    1.1ms │     18.67M │  20.61k │ 3.44 │   0.11% │          — │
+╰─────────────────────────────┴───────┴───────┴─────┴────────────────┴──────────┴──────────┴────────────┴─────────┴──────┴─────────┴────────────╯

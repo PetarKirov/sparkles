@@ -645,12 +645,18 @@ struct LayoutCtx
     /// sizing its columns read a container item's padding as its arrange had committed it: fuzz seed 109215)
     Pad insetAt(Elem e, int outerW) scope @safe pure nothrow @nogc
     {
-        if (!ui.nodes[e.n].container || ui.nodes[e.n].basisW == outerW)
+        if (!ui.nodes[e.n].container || ui.nodes[e.n].basisW == outerW || ui.nodes[e.n].lens == none)
             return insetOf(e);
-        const bm = ui.basisUndo.length;
-        ui.pushBasis(e.n, outerW);
+        // (its padding lengths only: re-basing its whole subtree, twice an item a solve, cost the grid pages
+        // up to 12 %)
+        ref const L = ui.lensTab[ui.nodes[e.n].lens];
+        bool cb(in Len l) => l.isSet && l.basis == Basis.container;
+        if (!cb(L.padX) && !cb(L.padY) && !cb(L.padT) && !cb(L.padB) && !cb(L.padL) && !cb(L.padR))
+            return insetOf(e); // (no padding of its own basis)
+        const savedPad = ui.nodes[e.n].pad;
+        ui.lensPad(ui.nodes[e.n].pad, ui.lensTab[ui.nodes[e.n].lens], outerW >= 0 ? outerW : ui.surface.w);
         const p = insetOf(e);
-        ui.unwind(bm, ui.pubUndo.length);
+        ui.nodes[e.n].pad = savedPad;
         return p;
     }
     /// Round 1: a length in `e`'s params resolved against `e`'s basis (a
@@ -2187,6 +2193,40 @@ struct Ui
 
     /// Writes `rec`'s lengths, resolved against basis node `b`, into its
     /// fields; a text's size and its one-line height too.
+    /// Round 3: the padding lengths of `L` resolved at container basis `cbasis` into `pad` (the sides it does not
+    /// set keep their value); `applyLens`'s, and `LayoutCtx.insetAt`'s at another basis.
+    pragma(inline, true)
+    package void lensPad(ref Pad pad, ref const LenRec L, int cbasis) @safe pure nothrow @nogc
+    {
+        int at(in Len l)
+        {
+            count(stats.lensResolved);
+            return fluid.resolve64(l, l.basis == Basis.container ? cbasis : surface.w, theme);
+        }
+        // Round 1: saturate to [0, 65535]: a negative padding is 0, a huge one does not wrap
+        if (L.padX.isSet)
+            pad.l = pad.r = sat16(roundLu(at(L.padX)));
+        if (L.padY.isSet)
+            pad.t = pad.b = sat16(roundLu(at(L.padY)));
+        // Round 2: a side of its own; a border width (`Len.a == 1`) snaps down to whole units as
+        // browsers draw borders (one unit at least, when not zero)
+        int side(in Len l)
+        {
+            int v = roundLu(at(l));
+            if (l.a == 1 && layoutScale > 1 && v > 0)
+                v = v < layoutScale ? layoutScale : v - v % layoutScale;
+            return v;
+        }
+        if (L.padT.isSet)
+            pad.t = sat16(side(L.padT));
+        if (L.padB.isSet)
+            pad.b = sat16(side(L.padB));
+        if (L.padL.isSet)
+            pad.l = sat16(side(L.padL));
+        if (L.padR.isSet)
+            pad.r = sat16(side(L.padR));
+    }
+
     private void applyLens(ref NodeRec rec, uint b) @safe pure nothrow @nogc
     {
         if (rec.lens == none)
@@ -2203,27 +2243,7 @@ struct Ui
         // Round 1: saturate to [0, 65535]: a negative padding is 0, a huge one does not wrap
         if (L.gap.isSet)
             rec.gap = sat16(roundLu(at(L.gap)));
-        if (L.padX.isSet)
-            rec.pad.l = rec.pad.r = sat16(roundLu(at(L.padX)));
-        if (L.padY.isSet)
-            rec.pad.t = rec.pad.b = sat16(roundLu(at(L.padY)));
-        // Round 2: a side of its own; a border width (`Len.a == 1`) snaps down to whole units as
-        // browsers draw borders (one unit at least, when not zero)
-        int side(in Len l)
-        {
-            int v = roundLu(at(l));
-            if (l.a == 1 && layoutScale > 1 && v > 0)
-                v = v < layoutScale ? layoutScale : v - v % layoutScale;
-            return v;
-        }
-        if (L.padT.isSet)
-            rec.pad.t = sat16(side(L.padT));
-        if (L.padB.isSet)
-            rec.pad.b = sat16(side(L.padB));
-        if (L.padL.isSet)
-            rec.pad.l = sat16(side(L.padL));
-        if (L.padR.isSet)
-            rec.pad.r = sat16(side(L.padR));
+        lensPad(rec.pad, L, basisFor(b));
         if (L.h.isSet)
             rec.hValue = roundLu(at(L.h));
         if (rec.kind == Kind.text && surface.backend == Backend.gui)
