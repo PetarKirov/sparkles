@@ -272,7 +272,7 @@ private Node buildFz(ref Ui ui, const(Fz) f) @safe pure nothrow @nogc
 unittest
 {
     const seed0 = fuzzSeedBase(); // Round 3: `UIQ9_FUZZ_SEED_BASE` runs a fresh range
-    foreach (seed; seed0 .. seed0 + 300)
+    foreach (seed; seed0 .. seed0 + fuzzSeedCount(300))
     {
         auto r = Rng(seed * 7919 + 1);
         const tree = rndTree(r, 4, false, false);
@@ -364,4 +364,41 @@ private int fuzzSeedBase() @trusted
     import std.process : environment;
     import std.conv : to;
     return environment.get("UIQ9_FUZZ_SEED_BASE", "0").to!int;
+}
+
+/// Round 3: how many seeds (`UIQ9_FUZZ_SEEDS`, default `dflt`).
+private int fuzzSeedCount(int dflt) @trusted
+{
+    import std.process : environment;
+    import std.conv : to;
+    return environment.get("UIQ9_FUZZ_SEEDS", dflt.to!string).to!int;
+}
+
+/**
+Round 3: fuzz seed 100208 (round 1's fuzzer, width 61), shrunk. A subgrid that is also a container
+(inline-size containment, a fluid padding of its own basis) inside a grid in a stack. Its host, when
+it sized its columns, read its padding at the basis its last arrange had committed, so the grid
+around it measured one height while the stack arranged it and another once it had been: measure ≠ arrange.
+*/
+@("invariants.fuzz.seed100208.subgridContainerBasis") @safe
+unittest
+{
+    static immutable Track[2] outer = [pct(11), maxContent];
+    static immutable Track[1] inner = [minContent];
+    Build b = (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), sizeScope: true, children:
+        u.box(layout: Lay(dir: Dir.stack, w: Sizing.grow), children:
+            u.box(custom: u.layout(Grid(cols: outer, colGap: Len.px(0), rowGap: Len.px(0), flow: Flow.rowDense)), children:
+                u.box(layout: Lay(w: Sizing.grow(2), container: true, padX: Len.fluid(0, 4, 10, 60, Basis.container)),
+                    custom: u.layout(Grid(colGap: Len.px(0), rowGap: Len.px(0), subCols: true, flow: Flow.columnDense)), children:
+                    u.box(layout: Lay(w: Sizing.grow(2)), custom: u.layout(Grid(cols: inner, colGap: Len.px(0), rowGap: Len.px(1), flow: Flow.column)),
+                        children: u.text(text: "quick a", data: cell(col: 3, row: 2, colSpan: 2, rowSpan: 1)))))));
+    foreach (w; [7, 23, 40, 61])
+    {
+        auto ui = new Ui;
+        const on = run(ui, w, 40, Backend.terminal, b, true);
+        assert(on.violations.length == 0, format("w %s: measure/arrange disagree:\n  %-(%s\n  %)", w, on.violations));
+        auto ui2 = new Ui;
+        const off = run(ui2, w, 40, Backend.terminal, b, false);
+        assert(on.layout == off.layout, format("w %s: cache on/off differ", w));
+    }
 }

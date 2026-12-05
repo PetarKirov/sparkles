@@ -286,7 +286,7 @@ private Sig run(Ui* ui, int w, scope Node delegate(ref Ui) @safe build, bool cac
 unittest
 {
     const seed0 = fuzzSeedBase(); // Round 3: `UIQ9_FUZZ_SEED_BASE` runs a fresh range
-    foreach (seed; seed0 .. seed0 + 400)
+    foreach (seed; seed0 .. seed0 + fuzzSeedCount(400))
     {
         auto r = Rng(seed * 104_729 + 7);
         const tree = rndTree(r, 4, -1);
@@ -1026,4 +1026,12 @@ private int fuzzSeedBase() @trusted
     import std.process : environment;
     import std.conv : to;
     return environment.get("UIQ9_FUZZ_SEED_BASE", "0").to!int;
+}
+
+/// Round 3: how many seeds (`UIQ9_FUZZ_SEEDS`, default `dflt`).
+private int fuzzSeedCount(int dflt) @trusted
+{
+    import std.process : environment;
+    import std.conv : to;
+    return environment.get("UIQ9_FUZZ_SEEDS", dflt.to!string).to!int;
 }

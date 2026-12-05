@@ -2277,6 +2277,11 @@ private void collectColsInto(scope Placed[] items, int offset, long edgeL, long 
             int nc, nr;
             auto subItems = placeSub(*sub, it, true, subR(*sub, sm), nc, nr, ctx);
             ctx.cbOf(it.e, -1); // Round 2: its percentage padding is 0 while our columns are sized (cyclic)
+            // Round 3: and a container's own lengths (its padding, its gap) are read at the provisional basis, its
+            // width being what our columns are deciding (as its intrinsic width reads them). Read as the last
+            // context left them, they were the basis its arrange had committed: a subgrid container measured one
+            // way before its host arranged it and another after (fuzz seed 100208: measure ≠ arrange)
+            ctx.enter(it.e, -1);
             const ins = ctx.insetOf(it.e);
             const ownGap = gapC(*sub, sm).isSet ? max(0, ctx.resolveOf(it.e, gapC(*sub, sm))) : gap;
             const halfDiff = cast(long) (ownGap - gap) * lu / 2; // ±: the subgrid's gap against ours
