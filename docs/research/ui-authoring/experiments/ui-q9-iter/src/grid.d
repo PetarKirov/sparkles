@@ -245,7 +245,10 @@ private enum Cons : ubyte { definite, minContent, maxContent, indefinite }
 /// One grid being solved: its params, its element, what its host gave it.
 private struct Inst
 {
-    Grid p;
+    /// Round 3: the params by pointer (they live in the frame arena; a copy of `Grid` was ~400 bytes, made
+    /// several times per solve)
+    const(Grid)* pp;
+    ref const(Grid) p() const return scope @safe pure nothrow @nogc => *pp;
     Elem self;
     const(int)[] host; // [nc, gapC, (start, size)×nc, nr, gapR, (start, size)×nr], border-box relative
     /// Round 2: the host's line names on the lines it hands us, per axis: for each line, a count then
@@ -254,8 +257,12 @@ private struct Inst
 }
 
 /// Round 2: an `Inst` for a grid with what its host published (positions and inherited names).
-private Inst instOf(const Grid p, Elem self, const(int)[] host) @safe pure nothrow @nogc
-    => Inst(p, self, host, hostNames(host, true), hostNames(host, false));
+private Inst instOf(ref const Grid p, Elem self, const(int)[] host) @safe pure nothrow @nogc
+    => Inst(arenaPtr(p), self, host, hostNames(host, true), hostNames(host, false));
+
+/// Round 3: a layout's params (or a subgrid's, read through `paramsOf`) live in the frame arena, valid all
+/// frame: an `Inst` may hold their address.
+private const(Grid)* arenaPtr(ref const Grid p) @trusted pure nothrow @nogc => &p;
 
 /// Round 2: the name blocks after a publication's positions.
 private const(int)[] hostNames(return scope const(int)[] h, bool cols) @safe pure nothrow @nogc
@@ -663,11 +670,75 @@ rest by the auto-placement cursor, sparse or dense. Afterwards every
 coordinate is shifted so the implicit grid starts at 0: `offCols`/`offRows`
 are the implicit tracks before the explicit grid.
 */
+/**
+Round 3: placement is a function of the grid's params and children (fixed for the frame), the explicit
+grid's size and auto-repeat, the subgridded axes, the line names inherited and the layout asking: a grid solved several
+times a frame (each measure, intrinsic query and arrange; a subgrid inside every one of its host's
+solves) placed its items each time. The placement is memoised per frame under those inputs.
+*/
 private Placed[] place(in Inst inst, int nCols, int nRows, out int outCols, out int outRows, out int offCols,
     out int offRows, bool fixedCols, bool fixedRows, scope ref LayoutCtx ctx, int repAtC = -1, int repNC = 0,
     int repAtR = -1, int repNR = 0) @safe pure nothrow @nogc
 {
-    const p = inst.p;
+    ulong key = mix64(mix64(mix64(cast(uint) nCols, cast(uint) nRows), mix64(cast(uint) (repAtC + 1), cast(uint) repNC)),
+        mix64(mix64(cast(uint) (repAtR + 1), cast(uint) repNR), (fixedCols ? 1 : 0) | (fixedRows ? 2 : 0)));
+    key = mix64(mix64(key, hashInts(inst.inhC)), hashInts(inst.inhR));
+    // (and the layout running: its writing mode and direction orient the accessors placement reads)
+    key = mix64(key, ctx.selfElem.n);
+    if (const m = ctx.memoOf(inst.self, key))
+    {
+        const head = memoHead(m);
+        outCols = head[0];
+        outRows = head[1];
+        offCols = head[2];
+        offRows = head[3];
+        auto pl = ctx.alloc!Placed((m.length - head.sizeof) / Placed.sizeof);
+        memoItems(pl, m);
+        return pl;
+    }
+    auto pl = placeOnce(inst, nCols, nRows, outCols, outRows, offCols, offRows, fixedCols, fixedRows, ctx, repAtC,
+        repNC, repAtR, repNR);
+    const int[4] head = [outCols, outRows, offCols, offRows];
+    ctx.memoize(inst.self, key, asBytes(head[]), asBytes(pl));
+    return pl;
+}
+
+private ulong mix64(ulong a, ulong b) @safe pure nothrow @nogc
+{
+    ulong h = a ^ (b + 0x9e3779b97f4a7c15 + (a << 6) + (a >> 2));
+    h ^= h >> 31;
+    h *= 0xbf58476d1ce4e5b9;
+    return h ^ (h >> 29);
+}
+
+private ulong hashInts(scope const(int)[] a) @safe pure nothrow @nogc
+{
+    ulong h = a.length;
+    foreach (v; a)
+        h = mix64(h, cast(uint) v);
+    return h;
+}
+
+// (a placement's memo: four ints, then the items as bytes; at placement their name slices are still null)
+private int[4] memoHead(scope const(ubyte)[] m) @trusted pure nothrow @nogc
+{
+    int[4] h;
+    (cast(ubyte*) h.ptr)[0 .. h.sizeof] = m[0 .. h.sizeof];
+    return h;
+}
+
+private void memoItems(scope Placed[] pl, scope const(ubyte)[] m) @trusted pure nothrow @nogc
+{
+    (cast(ubyte*) pl.ptr)[0 .. pl.length * Placed.sizeof] = m[int[4].sizeof .. int[4].sizeof + pl.length * Placed.sizeof];
+}
+
+private const(ubyte)[] asBytes(T)(return scope const(T)[] a) @trusted => (cast(const(ubyte)*) a.ptr)[0 .. a.length * T.sizeof];
+
+private Placed[] placeOnce(in Inst inst, int nCols, int nRows, out int outCols, out int outRows, out int offCols,
+    out int offRows, bool fixedCols, bool fixedRows, scope ref LayoutCtx ctx, int repAtC = -1, int repNC = 0,
+    int repAtR = -1, int repNR = 0) @safe pure nothrow @nogc
+{
+    ref const p = inst.p;
     const n = ctx.countOf(inst.self);
     size_t items;
     foreach (i; 0 .. n)
@@ -1620,7 +1691,7 @@ participant's own tracks (`collectRowsInto`).
 private void solve(ref GridOut o, in Inst inst, int availW, Cons colCons, int availH, bool doRows,
     scope ref LayoutCtx ctx, int boundH = -1) @safe pure nothrow @nogc
 {
-    const p = inst.p;
+    ref const p = inst.p;
     const self = inst.self;
     const hc = hostAxis(inst.host, true), hr = hostAxis(inst.host, false);
     // Round 2: rows handed down before they are sized (their count and names: sizes −1) are sized here
@@ -2173,7 +2244,7 @@ private AxisItem[] collectCols(ref GridOut o, in Inst inst, int span, int gap, s
 {
     auto items = o.items;
     const count = 2 * (items.length + deepCount(items, ctx)) + 1;
-    auto out_ = ctx.alloc!AxisItem(count);
+    auto out_ = ctx.allocUninit!AxisItem(count); // Round 3: each slot used is assigned whole (`add`)
     size_t m;
     void add(AxisItem a)
     {
@@ -2269,7 +2340,7 @@ private void collectColsInto(scope Placed[] items, int offset, long edgeL, long 
 private AxisItem[] collectRows(ref GridOut o, in Inst inst, int availW, scope ref LayoutCtx ctx) @safe pure nothrow @nogc
 {
     const count = 2 * (o.items.length + deepCount(o.items, ctx)) + 1;
-    auto out_ = ctx.alloc!AxisItem(count);
+    auto out_ = ctx.allocUninit!AxisItem(count); // Round 3: each slot used is assigned whole (`add`)
     size_t m;
     void add(AxisItem a)
     {
@@ -2398,7 +2469,7 @@ private void collectRowsInto(scope Placed[] items, scope const(int)[] colSize, s
                 fake[3 + 2 * it.rs] = 0;
                 const(int)[] ic, ir;
                 namesFor(sm, null, it.namesR, ic, ir, ctx);
-                const si = Inst(*sub, it.e, withNames(fake, ic, null, ctx), ic, ir);
+                const si = Inst(sub, it.e, withNames(fake, ic, null, ctx), ic, ir);
                 solve(so, si, -1, Cons.maxContent, -1, true, ctx);
                 const n = cast(int) so.rowSize.length;
                 cs = ctx.alloc!int(n);
@@ -2423,7 +2494,7 @@ private void collectRowsInto(scope Placed[] items, scope const(int)[] colSize, s
                 fake[3] = gap;
                 const(int)[] ic, ir; // Round 2: with the names of the rows we hand it
                 namesFor(sm, null, it.namesR, ic, ir, ctx);
-                const si = Inst(*sub, it.e, fake, ic, ir);
+                const si = Inst(sub, it.e, fake, ic, ir);
                 solve(so, si, innerW, Cons.definite, -1, false, ctx);
                 cs = so.colSize;
                 cp = so.colPos;
@@ -3038,7 +3109,7 @@ private const(int)[] withNames(scope const(int)[] d, const(int)[] bc, const(int)
 private const(int)[] nameBlock(in Inst inst, bool cols, int s0, int n, int repAt, int repN, int count,
     scope ref LayoutCtx ctx) @safe pure nothrow @nogc
 {
-    const p = inst.p;
+    ref const p = inst.p;
     const Lines L = linesOf(p, cols, repAt, repN, count, cols ? inst.inhC : inst.inhR);
     const off = 0;
     const names = cols ? p.colNames : p.rowNames;
@@ -3107,7 +3178,7 @@ Round 2: a subgrid's own line names over its `n` tracks: the list before a
 `repeat(auto-fill, [names]…)`, the repeat as many whole times as fit in the
 `n + 1` lines with the list after it, then that list (css-grid-2 §7.2.3).
 */
-private Lines subgridLines(return scope const Grid p, bool cols, int n, return scope const(int)[] inh) @safe pure nothrow @nogc
+private Lines subgridLines(return scope ref const Grid p, bool cols, int n, return scope const(int)[] inh) @safe pure nothrow @nogc
 {
     const pre = cols ? p.colNames : p.rowNames;
     const rep = cols ? p.colRepeat : p.rowRepeat;
@@ -3126,7 +3197,7 @@ private Lines subgridLines(return scope const Grid p, bool cols, int n, return s
 }
 
 /// Round 2: the line names of `p`'s axis: a subgrid's names-only auto-fill repeat is fitted to its span.
-private Lines linesOf(return scope const Grid p, bool cols, int repAt, int repN, int count,
+private Lines linesOf(return scope ref const Grid p, bool cols, int repAt, int repN, int count,
     return scope const(int)[] inh) @safe pure nothrow @nogc
 {
     const rep = cols ? p.colRepeat : p.rowRepeat;
@@ -3212,7 +3283,7 @@ private Placed[] placeSub(ref const Grid sub, ref const Placed it, bool fixC, bo
     const m = subMap(it.e, ctx);
     const(int)[] ic, ir;
     namesFor(m, fixC ? it.namesC : null, fixR ? it.namesR : null, ic, ir, ctx);
-    const si = Inst(sub, it.e, null, ic, ir);
+    const si = Inst(arenaPtr(sub), it.e, null, ic, ir);
     const fc = m.swap ? fixR : fixC, fr = m.swap ? fixC : fixR; // in its axes
     const ar = Areas(sub.areas);
     int raC = -1, rnC, raR = -1, rnR;
@@ -3398,7 +3469,7 @@ private const(int)[] ownRowSizes(ref const Grid sub, ref const Placed it, scope 
     }
     fake[2 + 2 * it.cs] = 0;
     fake[3 + 2 * it.cs] = 0;
-    const si = Inst(sub, it.e, withNames(fake, it.namesC, null, ctx), it.namesC, null);
+    const si = Inst(arenaPtr(sub), it.e, withNames(fake, it.namesC, null, ctx), it.namesC, null);
     GridOut so;
     solve(so, si, -1, Cons.maxContent, h < 0 ? -1 : max(0, h - ins.t - ins.b), true, ctx);
     gapOut = so.rowGap;

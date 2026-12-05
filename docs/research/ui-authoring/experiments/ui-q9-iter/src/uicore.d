@@ -480,6 +480,8 @@ struct LayoutCtx
     private Ui* ui;
     private const(uint)[] kidNodes;
     private uint self = none; // Q9: the box whose layout is running
+    /// Round 3: its writing mode, read once (every logical accessor asked it: two loads and a test each)
+    private bool vmF, vrlF;
 
     /// The height child `i` needs at width `w` (height-for-width, LAY4).
     int heightFor(size_t i, int w) scope @safe pure nothrow @nogc => ui.heightFor(kidNodes[i], w);
@@ -554,6 +556,14 @@ struct LayoutCtx
     /// (Not `scope`-returning: the memory is the core's and outlives the call
     /// by contract — the one `@trusted` promise a layout author relies on.)
     T[] alloc(T)(size_t n) scope @trusted pure nothrow @nogc => (cast(Ui*) ui).scratchStack.alloc!T(n);
+    /// Round 3: the same, not initialised, for plain data the caller assigns whole before reading (a grid's
+    /// axis items: it allocates for the worst case, twice what it fills).
+    T[] allocUninit(T)(size_t n) scope @trusted pure nothrow @nogc
+    {
+        import std.traits : hasIndirections;
+        static assert(!hasIndirections!T, "allocUninit: only for plain data");
+        return (cast(Ui*) ui).scratchStack.alloc!(T, false)(n);
+    }
 
     // Q2:participation: handles, so a host can size its participants' children.
     Elem selfElem() scope @safe pure nothrow @nogc => Elem(self);
@@ -564,8 +574,8 @@ struct LayoutCtx
     LayoutData dataOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].data;
     // Round 2: in a vertical writing mode (`vm`) a layout runs logically: "width" is the inline size
     // (physical height), "height" the block size (physical width); the core transposes its rectangles.
-    private bool vm() const scope @safe pure nothrow @nogc => self != none && ui.nodes[self].env.vertical;
-    private bool vrl() const scope @safe pure nothrow @nogc => self != none && ui.nodes[self].env.vrl;
+    private bool vm() const scope @safe pure nothrow @nogc => vmF;
+    private bool vrl() const scope @safe pure nothrow @nogc => vrlF;
     int minContentOf(Elem e) scope @safe pure nothrow @nogc => !vm ? ui.intrinsicW(e.n, true) : logicalInline(e, true);
     int maxContentOf(Elem e) scope @safe pure nothrow @nogc => !vm ? ui.intrinsicW(e.n, false) : logicalInline(e, false);
     int heightForOf(Elem e, int w) scope @safe pure nothrow @nogc
@@ -784,6 +794,16 @@ struct LayoutCtx
     /// Hands participant `e` data for its own layout (subgrid: the resolved
     /// track lines). Changed data invalidates `e`'s subtree caches.
     void publish(Elem e, scope const(int)[] data) scope @safe pure nothrow @nogc => ui.publish(e.n, data);
+    /// Round 3: a per-frame memo for a layout's own intermediate results about `e` (Grid: its placement),
+    /// keyed by everything they depend on. `memoOf` is valid until the next `memoize`; copy it out.
+    const(ubyte)[] memoOf(Elem e, ulong key) return scope @safe pure nothrow @nogc
+    {
+        auto m = ui.memoGet(e.n, key);
+        ui.count(m is null ? ui.stats.memoMisses : ui.stats.memoHits);
+        return m;
+    }
+    void memoize(Elem e, ulong key, scope const(ubyte)[] data, scope const(ubyte)[] more = null) scope @safe pure nothrow @nogc
+        => ui.memoPut(e.n, key, data, more);
     /// Round 2: whether the measure running was asked for its last baseline (`Measured.lastBaseline`; else it
     /// may leave it −1)
     bool wantsLastBaseline() scope @safe pure nothrow @nogc => ui.wantLast;
@@ -1418,6 +1438,7 @@ struct LayoutStats
     ulong measures, rebases, publishes, invalidations, lensResolved;
     ulong duplicateKeys; // Round 1: sibling keys seen twice this frame (AUT19)
     ulong leafC;         // Round 1: leaf heights computed (uncached: a scan is cheaper than a lookup)
+    ulong memoHits, memoMisses; // Round 3: layouts' per-frame memos (Grid's placement)
 }
 
 /// Q2: the frame's surface, known before the build (so breakpoints and
@@ -1684,7 +1705,7 @@ struct ScratchStack
         bigs.length = m.bigs;
     }
 
-    T[] alloc(T)(size_t n) @trusted pure nothrow @nogc
+    T[] alloc(T, bool initialise = true)(size_t n) @trusted pure nothrow @nogc
     {
         import core.memory : pureMalloc;
         assert(n <= size_t.max / T.sizeof / 2, "scratch request overflows");
@@ -1695,8 +1716,9 @@ struct ScratchStack
             assert(big !is null, "out of memory");
             bigs ~= cast(ubyte*) big;
             auto rb = big[0 .. n];
-            foreach (ref e; rb)
-                e = T.init;
+            static if (initialise)
+                foreach (ref e; rb)
+                    e = T.init;
             return rb;
         }
         if (chunks.length == 0)
@@ -1711,8 +1733,9 @@ struct ScratchStack
         auto p = cast(T*) (chunks[cur] + at);
         at += bytes;
         auto r = p[0 .. n];
-        foreach (ref e; r)
-            e = T.init;
+        static if (initialise)
+            foreach (ref e; r)
+                e = T.init;
         return r;
     }
 }
@@ -1864,6 +1887,11 @@ struct Ui
     private static struct QEntry { uint node = none; uint kind; int w; ulong ctx; int v, b; }
     private RawBuffer!QEntry qmap;
     private size_t qused;
+    // Round 3: layouts' per-frame memos (`LayoutCtx.memo`): a key's bytes in `memoBytes`
+    private static struct MemoEntry { ulong key; uint node = none; uint at, len; }
+    private RawBuffer!MemoEntry memoMap;
+    private RawBuffer!ubyte memoBytes;
+    private size_t memoUsed;
     private RawBuffer!ulong subPub; // XOR of the publication hashes in each subtree
     private static struct BasisUndo { uint node; int w; ubyte kind; } // Round 2: kind 1: a containing-block width (percentage padding); 2: a known height
     private uint knownDepth; // Round 2: known heights pushed (intrinsic answers then depend on them: uncached)
@@ -1953,6 +1981,7 @@ struct Ui
         shapes.frame++;
         qmap.clear();
         qused = 0;
+        dropMemos(); // Round 3
         subPub.clear();
         basisUndo.clear();
         pubUndo.clear();
@@ -2741,7 +2770,7 @@ struct Ui
         foreach (k; kids[r.kidStart .. r.kidStart + r.childCount])
             setCb(k, -1);
         fillChildren(measureScratch[d], n, c.rawKids);
-        auto ctx = LayoutCtx(&this, kids[r.kidStart .. r.kidStart + r.childCount], n);
+        auto ctx = LayoutCtx(&this, kids[r.kidStart .. r.kidStart + r.childCount], n, r.env.vertical, r.env.vrl);
         const v = c.intrinsic(params(c.params, c.paramsLen), which, measureScratch[d][], ctx);
         scratchStack.release(m);
         unwind(bm, pm);
@@ -3180,7 +3209,7 @@ struct Ui
         const bm = basisUndo.length, pm = pubUndo.length;
         const m = scratchStack.mark();
         fillChildren(measureScratch[d], n, c.rawKids);
-        auto ctx = LayoutCtx(&this, kids[r.kidStart .. r.kidStart + r.childCount], n);
+        auto ctx = LayoutCtx(&this, kids[r.kidStart .. r.kidStart + r.childCount], n, r.env.vertical, r.env.vrl);
         const s = c.measure(params(c.params, c.paramsLen), cs, measureScratch[d][], ctx);
         scratchStack.release(m);
         unwind(bm, pm);
@@ -3200,6 +3229,62 @@ struct Ui
     {
         qmap.clear();
         qused = 0;
+        dropMemos(); // Round 3
+    }
+
+    // ── Round 3: a layout's per-frame memo ─────────────────────────────────────
+
+    private void dropMemos() @safe pure nothrow @nogc
+    {
+        memoMap.clear();
+        memoBytes.clear();
+        memoUsed = 0;
+    }
+
+    /// What a layout memoised for node `n` under `key` this frame (null: nothing). Valid until the next
+    /// `memoPut`: a caller copies it out. Off with the query cache (`intrinsicCache`: its ablation
+    /// recomputes everything).
+    package const(ubyte)[] memoGet(uint n, ulong key) const return @safe pure nothrow @nogc
+    {
+        if (!intrinsicCache || memoMap.length == 0)
+            return null;
+        const mask = memoMap.length - 1;
+        for (size_t i = cast(size_t) mix(n, key) & mask; memoMap[i].node != none; i = (i + 1) & mask)
+            if (memoMap[i].node == n && memoMap[i].key == key)
+                return memoBytes[memoMap[i].at .. memoMap[i].at + memoMap[i].len];
+        return null;
+    }
+
+    package void memoPut(uint n, ulong key, scope const(ubyte)[] data, scope const(ubyte)[] more = null) @safe pure nothrow @nogc
+    {
+        if (!intrinsicCache)
+            return;
+        if ((memoUsed + 1) * 2 > memoMap.length)
+        {
+            RawBuffer!MemoEntry old;
+            foreach (ref e; memoMap[])
+                if (e.node != none)
+                    old ~= e;
+            const cap = memoMap.length ? memoMap.length * 2 : 64;
+            memoMap.clear();
+            cast(void) memoMap.extend(cap);
+            foreach (ref e; old[])
+            {
+                const mask = memoMap.length - 1;
+                size_t i = cast(size_t) mix(e.node, e.key) & mask;
+                while (memoMap[i].node != none)
+                    i = (i + 1) & mask;
+                memoMap[i] = e;
+            }
+        }
+        const mask = memoMap.length - 1;
+        size_t i = cast(size_t) mix(n, key) & mask;
+        while (memoMap[i].node != none)
+            i = (i + 1) & mask;
+        memoMap[i] = MemoEntry(key, n, cast(uint) memoBytes.length, cast(uint) (data.length + more.length));
+        memoBytes ~= data;
+        memoBytes ~= more;
+        memoUsed++;
     }
 
     /// Lays out the frame (root = node 0) in `avail` cells.
@@ -4287,7 +4372,7 @@ struct Ui
         ref const r = nodes[n];
         ref const c = exts[r.ext].custom;
         fillChildren(childScratch, n, c.rawKids);
-        auto ctx = LayoutCtx(&this, kids[r.kidStart .. r.kidStart + r.childCount], n);
+        auto ctx = LayoutCtx(&this, kids[r.kidStart .. r.kidStart + r.childCount], n, r.env.vertical, r.env.vrl);
         intsTaken = false;
         const mark = scratchStack.mark(); // Q2:scratch
         const bm = basisUndo.length;

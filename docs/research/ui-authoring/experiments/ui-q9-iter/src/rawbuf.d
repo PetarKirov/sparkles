@@ -56,8 +56,11 @@ struct RawBuffer(T)
     void opOpAssign(string op : "~")(scope const(T)[] es) @trusted
     {
         grow(len + es.length);
-        foreach (i, ref e; es)
-            ptr[len + i] = cast(T) e;
+        if (es.length * T.sizeof <= 32) // short (a label): the loop beats a call
+            foreach (i, ref e; es)
+                ptr[len + i] = cast(T) e;
+        else // Round 3: one block copy (a memo, a long text)
+            ptr[len .. len + es.length] = (cast(T*) es.ptr)[0 .. es.length];
         len += es.length;
     }
 
