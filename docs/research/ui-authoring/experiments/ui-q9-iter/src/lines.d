@@ -58,8 +58,17 @@ struct Lines
         @safe pure nothrow @nogc
     {
         const w = c.boundedW ? c.maxW : intrinsic(p, Intrinsic.maxContent, kids, ctx);
+        // Round 3: under a line budget (`Ui.lineBudgets`) the clamp is the smaller of its own and the budget
+        const b = ctx.lineBudget;
+        if (b == 0)
+        {
+            ctx.linesUsed(0);
+            return Measured(w, 0, -1, -1);
+        }
+        const clamp = b > 0 && (p.clamp <= 0 || b < p.clamp) ? b : p.clamp;
         LineOut o;
-        run(p, w, ctx, null, o);
+        run(p, w, ctx, null, o, clamp);
+        ctx.linesUsed(clamp > 0 && o.count > clamp ? clamp : o.count);
         return Measured(w, o.height, o.first, o.last);
     }
 
@@ -94,7 +103,7 @@ struct Lines
         @safe pure nothrow @nogc
     {
         LineOut o;
-        run(p, inner.w, ctx, kids, o);
+        run(p, inner.w, ctx, kids, o, p.clamp);
         ctx.setResult(o.count); // the line count (the oracle's `lines`)
     }
 }
@@ -147,7 +156,7 @@ private struct Atom
 }
 
 /// Lays the pieces out in lines `room` wide; with `kids`, places the atoms and breaks.
-private void run(in Lines p, int room, scope ref LayoutCtx ctx, scope Child[] kids, out LineOut o)
+private void run(in Lines p, int room, scope ref LayoutCtx ctx, scope Child[] kids, out LineOut o, int clamp)
 {
     const env = ctx.selfEnv();
     const flip = env.vertical && !env.vrl; // vertical-lr: the line-over side is the block end
@@ -237,7 +246,7 @@ private void run(in Lines p, int room, scope ref LayoutCtx ctx, scope Child[] ki
         const bl = y + (flip ? h - base : base);
         if (o.first < 0)
             o.first = bl;
-        if (p.clamp <= 0 || count < p.clamp)
+        if (clamp <= 0 || count < clamp)
         {
             o.last = bl;
             o.height = y + h;

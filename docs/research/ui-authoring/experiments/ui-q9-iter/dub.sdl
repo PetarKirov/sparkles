@@ -24,6 +24,14 @@ configuration "unittest" {
     // in the copied bench (see the lazy demo's NOTES), so plain asserts there.
     dflags "-allinst" platform="dmd"
 }
+// Round 3: the tests and benchmarks with the line-budget protocol compiled in (`UIQ9_LINE_BUDGETS=1` turns it on)
+configuration "unittest-linebudgets" {
+    excludedSourceFiles "src/demo.d"
+    versions "UiQ9LineBudgets"
+    dependency "sparkles:test-runner" path="../../../../.."
+    dflags "-checkaction=context" "-allinst" platform="ldc"
+    dflags "-allinst" platform="dmd"
+}
 configuration "demo" {
     targetType "executable"
     targetName "demo"
