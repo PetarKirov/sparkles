@@ -639,6 +639,7 @@ final class FxD
     bool isGrid;
     Grid grid;
     bool isFlex, isBlock; // Round 2: a flex or block container with element children
+    int blockClamp; // Round 3: a block container's `line-clamp` (`Block.clamp`)
     bool blockThrough;    // Round 2: its children's edge margins collapse through it (`Block.collapseThrough`)
     Flex flex;
     bool none; // Round 2: `display: none`
@@ -1370,8 +1371,7 @@ FxD lower(FxElem e, bool root, int fontPx = 10 * S, bool inFlex = false, bool in
         // Round 2: a block container's inline content beside its blocks goes in anonymous blocks (CSS 2
         // §9.2.1.1); a flex container's runs of text are anonymous flex items (css-flexbox-1 §4)
         auto ks = display == "block" ? withAnonymousBlocks(e) : withAnonymousItems(e);
-        if (clampN) // (Round 2: the count would run on into its blocks' lines)
-            throw new Unsupported("line-clamp through nested blocks");
+        d.blockClamp = clampN; // Round 3: the count runs on into its blocks' lines (the line-budget protocol)
         d.isFlex = display == "flex";
         d.isBlock = display == "block";
         // Round 2: a block in block flow that is no formatting-context root lets its children's margins
@@ -1729,7 +1729,7 @@ private Node buildFx(ref Ui ui, const(FxD) d) @safe pure nothrow @nogc
         return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, custom: ui.layout(d.flex), children:
             d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
     if (d.isBlock)
-        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, custom: ui.layout(Block(d.blockThrough)), children:
+        return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, custom: ui.layout(Block(d.blockThrough, d.blockClamp)), children:
             d.kids.toUi(ui).mapByIndex!(k => buildFx(ui, k)));
     if (d.isLines) // Round 2
         return ui.box(layout: d.lay, scroll: d.scroll, data: d.data, item: item, env: env, border: d.border, custom: ui.layout(d.lines), children:

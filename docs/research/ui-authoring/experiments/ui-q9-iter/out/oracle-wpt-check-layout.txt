@@ -5,9 +5,7 @@ OUT OF SCOPE (block-in-inline+inline-box) skip css-grid/alignment/grid-align-bas
 OUT OF SCOPE (block-in-inline+inline-box) skip css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#12: non-atomic inline box (display inline)
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#13: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#2: disputed without an approved override
-SKIP css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#7: line-clamp through nested blocks
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#8: disputed without an approved override
-SKIP css-grid/alignment/grid-align-baseline-line-clamp-001.tentative#9: line-clamp through nested blocks
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-002.tentative#1: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-002.tentative#2: disputed without an approved override
 DISPUTED css-grid/alignment/grid-align-baseline-line-clamp-002.tentative#3: disputed without an approved override
@@ -95,4 +93,4 @@ OUT OF SCOPE (pseudo-element) fail css-grid/grid-model/grid-item-accepts-first-l
 OUT OF SCOPE (pseudo-element) fail css-grid/grid-model/grid-item-accepts-first-letter-001#2:  [0] got [0, 0, 138, 38] want [0, 0, 138, 200] [1] got [0, 0, 138, 19] want [0, 0, 138, 100] [2] got [0, 19, 138, 38] want [0, 100, 138, 200]
 OUT OF SCOPE (pseudo-element) fail css-grid/grid-model/grid-item-accepts-first-line-001#1:  [0] got [0, 0, 784, 38] want [0, 0, 784, 200] [1] got [0, 0, 784, 19] want [0, 0, 784, 100] [2] got [0, 19, 784, 38] want [0, 100, 784, 200]
 OUT OF SCOPE (pseudo-element) fail css-grid/grid-model/grid-item-accepts-first-line-001#2:  [0] got [0, 0, 138, 38] want [0, 0, 138, 200] [1] got [0, 0, 138, 19] want [0, 0, 138, 100] [2] got [0, 19, 138, 38] want [0, 100, 138, 200]
-pass 3406 fail 0 skip 2 out-of-scope 37 (block-in-inline+inline-box 2, multicol 3, pseudo-element 8, sticky 4, table 20) disputed 58 of 3503
+pass 3408 fail 0 skip 0 out-of-scope 37 (block-in-inline+inline-box 2, multicol 3, pseudo-element 8, sticky 4, table 20) disputed 58 of 3503
