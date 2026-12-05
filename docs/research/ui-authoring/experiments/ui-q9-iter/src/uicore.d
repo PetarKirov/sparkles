@@ -1667,7 +1667,12 @@ package void own(T)(ref FrameStore store, ref T v) @trusted
             return;
         }
         auto mem = cast(M[]) (store.alloc(M.sizeof * v.length)[0 .. M.sizeof * v.length]);
-        (cast(ubyte[]) mem)[] = (cast(const(ubyte)*) v.ptr)[0 .. M.sizeof * v.length];
+        const bytes = M.sizeof * v.length;
+        if (bytes <= 64) // Round 3: most are short (a line name, a track list): a loop, not a library call each
+            foreach (i; 0 .. bytes)
+                (cast(ubyte*) mem.ptr)[i] = (cast(const(ubyte)*) v.ptr)[i];
+        else
+            (cast(ubyte[]) mem)[] = (cast(const(ubyte)*) v.ptr)[0 .. bytes];
         foreach (ref e; mem)
             own(store, e);
         *cast(M[]*) &v = mem;
