@@ -3,7 +3,435 @@
 This is a throwaway prototype built on the UI-Q9 geometry prototype
 (`../ui-q9-geometry/`), by way of `../ui-q9-grid/` (the Q2 work, which round 1
 started from). Q9's notes are kept here as `NOTES-q9.md`. Round 1's brief is
-`BRIEF-round1.md`; round 2's is `BRIEF-round2.md`. Their results are the next two sections.
+`BRIEF-round1.md`; round 2's is `BRIEF-round2.md`; round 3's is `BRIEF-round3.md`. Their
+results are the next three sections, newest first.
+
+## Round 3: closing round 2's performance gaps
+
+Round 3's brief is `BRIEF-round3.md`: close every gap round 2 opened against
+round 1, cut no feature, and explain any gap left. Every corpus stays at
+round 2's counts, `out/` unchanged after each fix, on LDC and DMD.
+
+**Final state (2026-12-05).** Every fuzzer failure on the fresh range is
+fixed at its root with a regression test, and both fuzzers run clean over
+seeds 100000–119999. The line-budget protocol is finished and on by default
+(cost within noise): `#7` and `#9` pass, the in-scope skip ceiling is 0,
+wpt-check-layout 3,408. Nested grids under a resize pay the cached cost, not
+the no-cache one, so that acceptance stands. Q9's pages are at round 1 (−6 …
++2 %); Grid pages stay +12–23 % and subgrids +24–28 %, each the price of a
+round-2 feature (accepted as round 4's input). `Lay`'s size was not changed.
+163 tests on LDC and DMD.
+
+```bash
+cd docs/research/ui-authoring/experiments/ui-q9-iter
+./run.sh 'dub test --compiler=ldc2 --skip-registry=all'   # 163 tests pass (round 2's 152, the viewer's 3, 7 shrunk fuzz cases, 1 line-budget)
+./run.sh 'dub test --compiler=dmd  --skip-registry=all'
+./run.sh 'dub test -b bench --compiler=ldc2 --skip-registry=all -- -i "round1|ui.q2|ui.q9" --bench --perf --group-by=case'
+dub run --single tools/bench_compare.d -- results/round3-end-r1-a-ldc.txt,results/round3-end-r1-b-ldc.txt results/round3-end-a-ldc.txt,results/round3-end-b-ldc.txt
+./run.sh 'dub test -b bench --compiler=ldc2 --skip-registry=all -- -i ui.resize --bench --perf --group-by=case'   # nested grids under a resize
+UIQ9_FUZZ_SEED_BASE=100000 UIQ9_FUZZ_SEEDS=20000 ./run.sh 'dub test --compiler=ldc2 --skip-registry=all -- -i fuzz'   # a fresh fuzz range
+```
+
+### Method
+
+- **Re-baseline, one sitting.** Round 1 (`31770efa4`) and round 2's final
+  tree, built by the same compilers (the round-3 worktree's dev shell), the
+  same benchmark set, twice each, interleaved, on pc2-local (32 cores,
+  shared, load about 1). Round 1 needs `259fa965c`'s benchmark-harness shim
+  (the harness moved to case structs after it); it is cherry-picked for the
+  measurement only. Round 1's own numbers reproduce its recorded ones
+  (toolbar 82.3 k, panels 1.19 M). `tools/bench_compare.d` compares logs,
+  taking each row's minimum over the repeats. Instructions are the measure:
+  two runs of one binary agree to 0.1 %; the logged times are whole µs,
+  too coarse for most rows.
+- **Profiles.** A profiling driver (a git-ignored `src/zz_prof.d`) loops
+  one page's frame, or one phase of it (build, layout with the cache
+  dropped, paint), under `perf stat` and `perf record -e instructions:u`
+  (self cost per symbol and per source line, then frame-pointer call graphs
+  for inclusive cost), round 1 against the current tree, in `-b bench`
+  builds with line tables.
+
+### The gaps, before and after
+
+LDC `-b bench`, instructions per iteration; `r1`: round 1; `r2`: round 2's
+final tree; `r3`: this round's final tree (`ea3eaa329`: the fuzz fixes, the line-budget
+protocol on, the cheaper `insetAt`). `r1` and `r3` re-measured in one sitting at the end
+(`results/round3-end-r1-*`, `results/round3-end-*`); `r2` from the re-baseline
+(`results/round3-base-cur-*`). Earlier r3 trees: `round3-final-*`, `round3-final2-*`.
+
+| case                 | variant               | r1     | r2     | r2 vs r1 | r3     | r3 vs r1 |
+| -------------------- | --------------------- | ------ | ------ | -------- | ------ | -------- |
+| 1 toolbar-30         | A                     | 82.2 k | 92.5 k | +12.4 %  | 83.3 k | +1.4 %   |
+| 10 diagram-200n-400e | A                     | 601 k  | 679 k  | +13.0 %  | 597 k  | −0.7 %   |
+| 1000 lengths         | fixed                 | 25.5 k | 25.5 k | +0.0 %   | 25.5 k | +0.0 %   |
+| 1000 lengths         | fluid                 | 46.6 k | 46.5 k | -0.0 %   | 46.5 k | −0.0 %   |
+| 1000 lengths         | token                 | 79.4 k | 79.4 k | -0.0 %   | 79.4 k | +0.0 %   |
+| 11 form-3x10         | A                     | 169 k  | 214 k  | +26.5 %  | 170 k  | +0.6 %   |
+| 12 cards 1280        | plain auto-fit cards  | 202 k  | 257 k  | +27.4 %  | 232 k  | +14.9 %  |
+| 12 cards 1280        | subgrid rows          | 740 k  | 1.09 M | +47.2 %  | 933 k  | +26.0 %  |
+| 13 cards-100         | A anim                | 454 k  | 522 k  | +15.1 %  | 454 k  | +0.1 %   |
+| 2 tooltips-200       | A                     | 671 k  | 797 k  | +18.8 %  | 678 k  | +1.0 %   |
+| 24 fluid cards       | terminal 120 (layout) | 208 k  | 294 k  | +41.7 %  | 255 k  | +23.1 %  |
+| 24 fluid cards       | gui 1280 (layout)     | 292 k  | 390 k  | +33.6 %  | 347 k  | +19.0 %  |
+| 24 fluid cards       | gui 1280              | 376 k  | 481 k  | +28.0 %  | 432 k  | +14.9 %  |
+| 3 showMore-100       | A                     | 625 k  | 712 k  | +13.8 %  | 626 k  | +0.1 %   |
+| 4 panels-100         | A                     | 1.19 M | 1.39 M | +16.8 %  | 1.19 M | +0.0 %   |
+| 5 autoScroll-100     | A                     | 196 k  | 238 k  | +21.5 %  | 185 k  | −5.8 %   |
+| 6 virtual-1e5        | A                     | 163 k  | 189 k  | +16.4 %  | 166 k  | +1.8 %   |
+| 9 sticky-20x50       | A                     | 1.47 M | 1.79 M | +21.8 %  | 1.44 M | −2.0 %   |
+| dashboard 1280       | rows/columns (layout) | 116 k  | 140 k  | +20.6 %  | 121 k  | +4.6 %   |
+| dashboard 1280       | rows/columns          | 206 k  | 237 k  | +15.2 %  | 212 k  | +2.9 %   |
+| dashboard 1280       | grid (layout)         | 232 k  | 310 k  | +33.7 %  | 282 k  | +21.6 %  |
+| dashboard 1280       | grid                  | 320 k  | 406 k  | +26.9 %  | 372 k  | +16.1 %  |
+| dashboard 1280       | grid, no cache        | 343 k  | 430 k  | +25.4 %  | 403 k  | +17.5 %  |
+| form 1280            | size group            | 147 k  | 182 k  | +24.1 %  | 151 k  | +3.0 %   |
+| form 1280            | subgrid               | 471 k  | 706 k  | +49.9 %  | 587 k  | +24.5 %  |
+| form 1280            | subgrid, no cache     | 616 k  | 888 k  | +44.3 %  | 921 k  | +49.7 %  |
+| nested depth 2       | subgrids              | 181 k  | 281 k  | +54.8 %  | 226 k  | +24.9 %  |
+| nested depth 2       | grids                 | 178 k  | 248 k  | +39.1 %  | 203 k  | +13.7 %  |
+| nested depth 2       | subgrids, no cache    | 243 k  | 379 k  | +55.5 %  | 366 k  | +50.3 %  |
+| nested depth 2       | grids, no cache       | 530 k  | 833 k  | +57.1 %  | 802 k  | +51.4 %  |
+| nested depth 4       | grids                 | 319 k  | 445 k  | +39.5 %  | 360 k  | +12.9 %  |
+| nested depth 4       | subgrids              | 339 k  | 548 k  | +61.6 %  | 433 k  | +27.8 %  |
+| nested depth 4       | subgrids, no cache    | 512 k  | 826 k  | +61.5 %  | 800 k  | +56.3 %  |
+| nested depth 4       | grids, no cache       | 2.03 M | 4.37 M | +115.3 % | 4.24 M | +108.9 % |
+| nested depth 6       | subgrids              | 516 k  | 850 k  | +64.9 %  | 660 k  | +27.9 %  |
+| nested depth 6       | grids                 | 499 k  | 697 k  | +39.6 %  | 560 k  | +12.1 %  |
+| nested depth 6       | subgrids, no cache    | 872 k  | 1.43 M | +64.0 %  | 1.38 M | +58.3 %  |
+| nested depth 6       | grids, no cache       | 5.51 M | 19.3 M | +250.1 % | 18.7 M | +239.7 % |
+
+### Where round 2's extra instructions went
+
+**The flow core (every page).** None of Q9's pages uses CSS box
+properties, yet each paid for them, three ways:
+
+1. _Record copies._ `const r = nodes[n]` copied the whole 296-byte
+   `NodeRec` (256 B in round 1) in every query, paint and arrange helper,
+   and `itemPtr`/`paramsPtr` did so per Grid item; `RawBuffer`'s append and
+   `open`/`leaf`/`container` took the record by value (three copies per
+   node built). Appending was 16 % of the panels page's instructions.
+2. _Inlining lost._ `unwind`, `heightFor` and `flowChildW` grew past LDC's
+   inlining budget with round 2's CSS cases: the column-of-boxes layout ran
+   18 % more instructions with nothing new to do.
+3. _A test per helper per child._ `marginH`/`marginV`/`clampSize`/`setCb`
+   each test `css == none` on their own (twelve tests a child in
+   `arrangeFlow`), `close` four, and `ctxKey` mixed a containing-block
+   width every node has as −1.
+
+The builder's `Lay` grew from 136 to 416 bytes (the CSS fields): a box's
+literal is built and its CSS fields tested at build, about 100
+instructions a box more than round 1 (`boxes`: 696 → 781 a box). That one
+is not closed (below).
+
+**Grid, per phase.** Self cost per function, round 1 → round 2, grouped by
+phase (perf samples; shares of the extra instructions):
+
+| phase                                                                   | dashboard (layout) | subgrid form (frame) | nested grids, depth 6 (frame) |
+| ----------------------------------------------------------------------- | ------------------ | -------------------- | ----------------------------- |
+| placement (`place`, `itemOf`'s record, `resolveLines`/`linesOf`)        | 35 %               | 44 %                 | 35 %                          |
+| contributions (`collect*`, `contrib`, `itemW`/`itemH`)                  | 39 %               | 28 %                 | 26 %                          |
+| §12.1 re-run and its dependency tests (`rows_`, `*RowDependent`)        | 11 %               | 2 %                  | 12 %                          |
+| `solve`'s own setup (gaps, limits, a ~400-byte `Grid` copied per solve) | 9 %                | 1 %                  | 14 %                          |
+| step 3.3's limit sums (`sizeAxis`'s classification)                     | 3 %                | −2 %                 | −3 %                          |
+| the rest (core queries, scratch, copies)                                | 3 %                | 27 %                 | 16 %                          |
+
+The query counts per frame are round 1's (minimum, maximum, height and
+baseline queries match on every page), except the subgrid form's
+min-content queries (23 → 43) and the no-cache case below: the growth is
+per solve, not more solves. Placement dominated because it ran on every
+solve, and a grid solves several times a frame (each measure, intrinsic
+query and arrange; a subgrid's items again inside each ancestor's solve).
+
+### The fixes
+
+Each is a commit with its numbers (`results/round3-fix*-ldc.txt`).
+
+1. **The flow core's per-node CSS tax** (`ae24192f4`). Records by
+   reference (`ref const r = nodes[n]`; `arrangeNode` re-reads its record
+   after a deferred build, the one thing that appends to the node table
+   during layout, and recurses by index because `kids` may move); `NodeRec`
+   by reference through `open`/`leaf`/`container` and `RawBuffer`'s append;
+   `unwind`'s empty case, `heightFor`'s no-CSS case and `flowChildW` inline
+   again; **open question 2, decided: a per-node bit**, `kidsCss` (a child
+   has CSS), set at close, makes `arrangeFlow` and `flowChildW` templates
+   whose no-CSS instance is round 1's loop; `close` tests a child once; the
+   relative-offset pass joins the placed pass; `ctxKey` mixes the
+   containing block only for a node with CSS. A hot/cold `NodeRec` split was
+   not needed: taking the record by reference removed the copies the split
+   would have shrunk. Q9 pages +12–27 % → +0.5–3.9 %.
+2. **Placement once a frame** (`bef146760`). Placement is a function of
+   the params and children (fixed for the frame), the explicit grid's size
+   and auto-repeat, the subgridded axes, the inherited line names and the
+   asking layout's orientation; it is memoised per frame under those
+   (`LayoutCtx.memoOf`/`memoize`, a core-owned table dropped with the query
+   cache and off with it, so the no-cache ablation still recomputes all).
+   `Inst` holds the params by pointer; `LayoutCtx` reads its writing mode
+   once; axis items are not initialised before being assigned. Subgrid
+   form 680 → 556 k, nested grids depth 6 683 → 550 k.
+3. **A subgrid's placement shared across askers** (`2e937d0a8`): keyed by
+   the asker's orientation, not identity (39 → 18 misses a frame at depth
+   6); params ownership copies short arrays with a loop. Nested subgrids
+   depth 6 733 → 648 k.
+4. `test(ui-q9-iter): log the spec overrides in shard order` (`4c5dd13ea`):
+   the directory order differed between hosts, so `out/oracle-overrides.txt`
+   reordered on pc2-local and hid real changes in the diff that checks each
+   fix. (It caught one: the first memo key left out the asker's writing
+   mode, and `subgrid-baseline-009`'s disputed override failed differently.)
+
+### Owner's decisions on the round-3 report, 2026-12-05, and what was done
+
+1. **Fix the fuzzer failures at their root, each with a regression test;
+   fuzz a fresh range clean.** Done: both fuzzers run clean over seeds
+   100000–119999 (20,000 seeds each; round 1's at five widths a seed, round
+   2's at three). Seven failures, six causes, each its own commit with a
+   test that failed before and passes after:
+   - 100208 (round 1's, `c4f182ef6`): a subgrid container's padding read at
+     the basis its last arrange committed (in "Invariants" below).
+   - 109215 (round 1's, `e3c373dc7`): **the same class, another site, not
+     the subgrid path** — a grid floors a spanning item's minimum
+     contribution by its padding and read a container item's fluid padding
+     without entering it (`LayoutCtx.insetAt`: the provisional basis for
+     columns, its width for rows). The subgrid in the shrunk tree only
+     triggers the second measure.
+   - 108181 (round 2's, `ed0fa95eb`): a fit-width column's
+     close-time height left a child's percentage margin at 0 and was trusted
+     at every width above its fit (`fitStable` now off for such a parent).
+   - 112304 (round 2's, `6bcc31ff3`): a vertical box's block size read its
+     children's percentage padding as the last context left it (now resolved
+     against the inline room and undone).
+   - 117267, 117843 (round 2's, `b14ecc4f4`): a vertical line box sized a
+     horizontal atom's width without its percentage padding (`pctPadW`): a
+     text −1 wide.
+   - 117105 (round 1's, `15fcf5032`): a size group read a member sized by its
+     container (a fluid text size) at whatever basis the container last had;
+     now at the container's provisional basis. Its test runs the seed's tree
+     as generated (a hand-shrunk tree did not reproduce it).
+
+   Four of the six are one class: **a length that depends on a context
+   (container basis, containing block) read outside the context that
+   resolves it**. Round 4's input: make such reads go through one accessor
+   that takes the context, instead of fields that hold the last one.
+
+2. **One more speed pass; the size-group form; re-measure.**
+   - `93296fcc2`: `boxRec` tests `Lay`'s 24 CSS fields as one block of
+     bytes first (contiguous, all zero by default; any nonzero byte falls
+     through to the field tests, so no answer changes). 100 boxes build
+     76.2 → 72.4 k (round 1 69.6 k), panels 1.211 → 1.195 M (round 1
+     1.196 M). The same test on the length fields gained nothing. Shrinking
+     `Lay` itself (a side record for the CSS fields) changes the authoring
+     API (`Lay(margin: …)` throughout the harness): not done.
+   - `6cb45728f`: below 480 px (48 cells) the size-group form stacks each
+     label over its value (`review.viewer.groupForm.wordsStayWhole`, which
+     failed before: "ada@example.org" 110 px wide for a 120 px word).
+   - No further per-item Grid win was taken: the profile's remaining
+     per-item costs are the features listed under "Gaps left open".
+3. **The no-cache nested-grid growth: accepted** (2026-12-05), and
+   confirmed by the resize sweep below: real frames, resized or not, pay the
+   cached cost.
+4. **Finish the line-budget protocol: done**, on by default (its section
+   below): `#7`, `#9` pass, the in-scope skip ceiling is 0, cost within
+   noise.
+5. **`Lay` size (optional): not attempted, measured only.** The build's
+   remaining +28 instructions a box is the caller materialising the 416-byte
+   `Lay` literal (`in Lay` passes it by reference; the CSS block is zeroed
+   and then tested as one block in `boxRec`). Every way to avoid it without
+   changing the authoring surface keeps the fields inside `Lay` (named
+   struct-literal arguments `Lay(margin: …)` need fields; a constructor with
+   named parameters still builds the whole struct; out-of-line storage needs
+   an allocation the `@nogc pure` builder cannot make), so it would move the
+   cost, not remove it. Recommendation for round 4: `Lay(css: CssLay(…))`
+   or a `box(css: …)` parameter, a one-time change to the harness's literals.
+
+### Gaps left open, with their causes
+
+Closed (final table): the lengths (±0 %); six Q9 pages at or below round 1
+(auto-scroll −5.8 %, sticky −2.0 %, diagram −0.7 %, panels ±0.0 %, show-more
++0.1 %, cards +0.1 %). Within 2 % but above noise (two runs agree to 0.1 %):
+form +0.6 %, tooltips +1.0 %, toolbar +1.4 %, virtual list +1.8 %. Within
+5 %: the size-group form (+3.0 %) and the rows/columns dashboard (+2.9 %,
++4.6 % layout only); their remainder is the build's, first below. Not closed,
+each the price of a round-2 feature (accepted by the owner on 2026-12-05 as
+round 4's input):
+
+- **Build, +28 instructions a box** (the `boxes` microcase: 696 → 724 a box
+  after `93296fcc2`, 781 before it; texts are at round 1). `Lay` is 416
+  bytes (136 in round 1): every box literal initialises the CSS fields
+  (their 24 tests now cost one block compare). This is the toolbar's and the
+  virtual list's remaining 1–2 %, and the rows/columns dashboard's. Round 4: a hot/cold split, or the CSS fields
+  out of `Lay` (`Lay(css: …)`), which changes the authoring API.
+- **Grid pages, +12–23 %** (dashboard +16 %, cards +15 %, fluid cards
+  +15 % a frame, nested grids +12–14 %). 2–4 points of it are new in this
+  round's final tree: the fuzz fix for seed 109215 reads a container item's
+  fluid padding at the right basis on every solve (`e3c373dc7`, made cheaper
+  in `ea3eaa329`, 256 → 232 k on the cards; round 3's earlier tree, which
+  read it wrong, was 225 k). The rest: per item and per solve, round 2's features (margins, min
+  sizes, aspect ratios, insets and gutters read per item in contributions;
+  §12.1's row-dependency tests on every solve; baselines in both axes; the
+  explicit grid's line names in placement misses) cost what the profile
+  shows above; placement is no longer the largest share. Round 4: Grid in
+  core (one record read per item instead of an accessor call per property).
+- **Subgrids, +24–28 %** (form, nested subgrids, subgrid cards +26 %): the
+  above, plus line-name inheritance (`nameBlock`, `withNames`, the names
+  in the publication) and the publication copy (`fromHost`, round 2's
+  fix for a dangling slice) on every measure and arrange. The subgrid
+  form's page also does more since the viewer fix (its labels wrap in an
+  `auto` track: 531 → 579 k); without that it is +13 %. Round 4: a narrow
+  per-axis subgrid record.
+- **No cache, nested, ×1.5–3.4**: open question 3 below; real frames,
+  resized or not, do not pay it (the resize sweep below).
+
+### Open questions 2–4, decided
+
+2. **"Has CSS" bit or hot/cold split:** a per-parent bit (`kidsCss`) and
+   records by reference (fix 1). The split is not needed for speed; it
+   would still shrink the build (below) and is left to round 4.
+3. **Limited contributions and the no-cache blow-up:** no reuse. With the
+   cache on, every minimum is cached and the nested cases are linear in
+   depth. Without it, §12.5.2's limited contribution is floored by the
+   minimum contribution, which asks the item's min-content size (round 1
+   skipped that floor: a bug), and every query is answered afresh, so each
+   level asks its child twice: min-content queries at depth 4 and 6 went
+   360 → 936 and 924 → 4,278 (round 1 → round 3), max-content 485 → 765 and
+   1,400 → 3,537. Reusing a minimum across those queries is a cache, which is
+   what the no-cache ablation turns off. The ablation's cost is the
+   spec-correct floor's. **Accepted by the owner on 2026-12-05.**
+4. **Integer or 1/64 px node geometry: 1/64.** `UIQ9_LAYOUT_SCALE=1` runs
+   the corpora on whole-px geometry: it loses 22 fixtures (all 19 of
+   `engine-utopia`, `grid_percent_items_nested_moderate`, `grid-gap-001`,
+   `orthogonal-writing-mode-001#3`). Laying out and checking the 590
+   taffy-grid fixtures costs 6.204 G instructions at 1/64 against 6.193 G at
+   whole px (+0.17 %, `results/round3-geometry-scale-ldc.txt`): layout does
+   the same integer arithmetic in finer units, and only the edges read are
+   rounded. Recommendation: fractional (1/64) node geometry everywhere, the
+   pages' lengths in layout units, edges rounded where geometry leaves
+   layout (round 2's AUT40 wording).
+
+### Nested grids under a resize: real frames pay the cached cost (2026-12-05)
+
+The owner asked whether the accepted no-cache growth (open question 3)
+reaches real frames. `ui.resize` (`src/resize_bench.d`, `0067f5c48`) lays
+the nested pages out (gui, 900 high) at a width that changes every frame —
+1 px steps over 360–1280 px, and 16 jumps across that range — with the
+cache on, against a frame repeated at 1280, a cold first frame (a fresh
+`Ui`) and the cache off, and prints each frame's queries and misses. Round 1
+(`31770efa4` with the bench shim `259fa965c`) against this tree, LDC
+`-b bench`, same sitting on pc2-local, two runs each, agreeing to 0.1 %
+(`results/round3-resize-*`); instructions per frame:
+
+| page              | steady 1280           | 1 px steps            | jumps                 | cold                  | no cache                 |
+| ----------------- | --------------------- | --------------------- | --------------------- | --------------------- | ------------------------ |
+| grids, depth 2    | 182 k → 206 k (+13 %) | 183 k → 206 k (+13 %) | 187 k → 211 k (+13 %) | 220 k → 248 k (+13 %) | 532 k → 805 k (+51 %)    |
+| grids, depth 4    | 311 k → 350 k (+13 %) | 336 k → 382 k (+14 %) | 331 k → 372 k (+12 %) | 373 k → 420 k (+12 %) | 2.03 M → 4.23 M (+108 %) |
+| grids, depth 6    | 453 k → 508 k (+12 %) | 515 k → 577 k (+12 %) | 489 k → 547 k (+12 %) | 526 k → 591 k (+12 %) | 5.47 M → 18.6 M (+240 %) |
+| subgrids, depth 2 | 185 k → 230 k (+24 %) | 185 k → 230 k (+24 %) | 185 k → 230 k (+24 %) | 197 k → 246 k (+25 %) | 247 k → 369 k (+49 %)    |
+| subgrids, depth 4 | 346 k → 439 k (+27 %) | 346 k → 439 k (+27 %) | 346 k → 439 k (+27 %) | 359 k → 458 k (+28 %) | 519 k → 804 k (+55 %)    |
+| subgrids, depth 6 | 525 k → 667 k (+27 %) | 525 k → 667 k (+27 %) | 525 k → 667 k (+27 %) | 540 k → 687 k (+27 %) | 882 k → 1.39 M (+58 %)   |
+
+Misses per frame (min-content queries / misses), depth-6 grids: round 1
+76–91 / 21, this tree 102–117 / 21, cache on, every row; cache off 924 / 924
+and 4,278 / 4,278. **Verdict: the acceptance stands.** A resized frame
+misses exactly as often as a repeated one, because the query cache lives for
+one frame (`Ui.reset` drops it, in round 1 as now): nothing a steady frame
+keeps can be invalidated by a width change. Resize frames cost the cached
+figures (+12–14 % grids, +24–28 % subgrids, the same gaps as "Gaps left
+open"); the no-cache growth appears only with the cache switched off. No fix
+needed; a cache kept across frames (round 4's choice, not built) would make
+the key's width matter.
+
+### The line-budget protocol (in-scope skips `#7`, `#9`): finished, on by default
+
+`grid-align-baseline-line-clamp-001.tentative#7` and `#9` pass:
+wpt-check-layout 3,406 → 3,408, its in-scope skip ceiling 2 → 0 (floor
+raised to 3,408) (`e13049c8e`). The protocol (css-overflow-4 §4.1: a line
+clamp's lines run on through nested blocks):
+
+- **Heights.** `LayoutCtx.heightForBudget(e, w, budget, consumed)`: the
+  budget is in the query's key, the answer records the lines it consumed
+  (`QEntry.c`), and the layout of `e` reads its budget (`lineBudget`) and
+  reports what it used (`linesUsed`). `Lines` clamps at the smaller of its
+  own clamp and the budget.
+- **Blocks.** `Block` has a `clamp` (the harness sets it from
+  `-webkit-line-clamp` instead of skipping); its flow asks each child's
+  height under the lines left (its own clamp, or the budget its own height
+  was asked under) and its content ends after the child that used the last
+  line; the children after it are laid out as they are (overflow).
+- **Last baselines.** The kind-3 query carries the budget in its key and
+  runs the layout under it (`lastBaselineBudget`: the clamp line's).
+- **Arrange.** A block hands each child the budget its height was asked
+  under (`LayoutCtx.handBudget`, a per-frame side table, empty unless a
+  clamp ran); the core arranges that child under it, so a nested block ends
+  at the clamp line when it lays itself out
+  (`review.round2.lineBudget.nestedBlocks`: clamp → block → five lines, all
+  three 30 high; without the hand-down the lines were 50).
+
+**Cost.** A budget now belongs to the node it was asked for (`budgetNode`),
+so a query under no budget does nothing new: one test of `budgetNow` per
+height query; the budgeted path (key mix, save and restore) is out of line.
+LDC `-b bench`, two runs each, interleaved, against the tree before
+(`results/round3-lb-base-*` against `round3-lb-on-*`): every case −1.4 % …
++0.2 % (the logs' +0.8 % rows are 3-digit rounding of 1.18 M against
+1.19 M; the base's own two runs differ as much). **Within noise on every
+page, so it is on by default**; the compile-time switch, `UIQ9_LINE_BUDGETS`
+and `-c unittest-linebudgets` are gone. (The prototype in `a21d7d940` cost
++0.0 … +5.5 %, median +1.6 %: it mixed the budget into every height's key and
+saved and restored its state on every query.)
+
+### The viewer's three flaws
+
+Fixed, each with a test (`9eadc8feb`), the viewer resynced and its shots
+retaken (`8904df5d7`):
+
+- `forms-px-360` broke "Europe/London" inside the word: the subgrid form's
+  value track went below the value's longest word. The labels wrap in an
+  `auto` track and a value keeps its longest word (`minmax(min-content,
+1fr)`) (`review.viewer.forms.wordsStayWhole`). The `Sizing.group` form
+  below it broke "ada@example.org" at 360 px: a size group cannot let its
+  labels shrink, a reason to prefer subgrid there. Below 480 px it now
+  stacks each label over its value (`6cb45728f`). Cost: the page
+  does more (labels wrap), subgrid form 531 → 581 k a frame.
+- The dashboard's toolbar sat 8 px from a step-3 heading, top-aligned: a
+  spacing step (`space(s, m)`) and centred
+  (`review.viewer.dashboard.toolbarClearOfHeading`).
+- At 360 px the "»" sat at the toolbar's right edge: `OverflowRow` puts it
+  one gap after the last item shown (`review.viewer.dashboard.moreBesideItems`;
+  `q9.A.1`'s oracle moves with it).
+
+### Invariants
+
+- Corpora at round 2's counts or better after every commit: taffy-grid 590,
+  review 46, **wpt-check-layout 3,408 with 0 in-scope skips** (3,406 and 2
+  until the line-budget protocol; floor raised, ceiling lowered),
+  wpt-subgrid 335, ladybird-subgrid 33, fuzz 3, engine-utopia 19. `out/`
+  unchanged by every fix; the line-budget commit changes it only by the two
+  fixtures now passing. The font tier's bias is unchanged (−0.025 px
+  horizontal, +0.029 px vertical).
+- 163 tests pass on LDC and DMD (round 2's 152, the viewer's 3, seven fuzz
+  regressions, the line-budget hand-down). Cache on equals cache off,
+  measure equals arrange, edges abut, tracks plus gaps equal the content
+  box, frame-owned params, `fragment`'s order: the invariant tests and both
+  fuzzers pass on their default seeds and on 100000–119999.
+- The fuzz regressions: `invariants.fuzz.seed100208.subgridContainerBasis`,
+  `invariants.fuzz.seed109215`,
+  `invariants.fuzz.seed117105.groupMemberInContainer`,
+  `review.round2.fuzz.seed108181.percentMarginNotStable`,
+  `review.round2.fuzz.seed112304`,
+  `review.round2.fuzz.seed117267.orthogonalAtomPadding` (117843 is the same
+  case). Each failed before its fix.
+
+### Round 4's inputs observed here
+
+- **Grid in core** would remove the placement memo's indirection and the
+  per-item accessor calls (`LayoutCtx` reads a record per property:
+  `widthOf`, `heightOf`, `marginOf`, `aspectOf`, … each a load of
+  `nodes[e.n]`); contributions were 26–39 % of Grid's growth.
+- **A narrow per-axis subgrid record**: subgrids pay for line names in
+  placement (`linesOf`, `resolveLines`, `nameBlock`) and for the
+  publication copy (`fromHost`) on every measure and arrange.
+- **A hot/cold `NodeRec`** would shrink the build's 300-byte record and
+  the 416-byte `Lay` literal (the build's remaining gap).
+- **`RawBuffer`'s bounds assertions** are 13 % of a column layout's
+  instructions (live in `-b bench`, as in round 1); kept.
+- **Bounded layout-time materialisation**: untouched.
 
 ## Round 2: full CSS Grid Level 2 and subgrid compliance (part B)
 
