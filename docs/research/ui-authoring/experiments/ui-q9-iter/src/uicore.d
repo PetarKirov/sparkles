@@ -2681,7 +2681,20 @@ struct Ui
         foreach (ref p; parts[])
             if (p.host == host && p.kind == sizeGroupKind && p.key == key && shown(Node(p.node))) // Round 1: hidden members do not count
             {
-                const c = contentW(p.node, false);
+                // Round 3: a member's lengths at its container's provisional basis, as an intrinsic width reads a
+                // container's own: read at whatever basis the last context left, the group was one width while its
+                // members were arranged and another after (fuzz seed 117105: a text sized by its container)
+                const b = nodes[p.node].basisNode;
+                int c;
+                if (b != none && b < nodes.length && nodes[b].basisW != -1)
+                {
+                    const bm = basisUndo.length;
+                    pushBasis(b, -1);
+                    c = contentW(p.node, false);
+                    unwind(bm, pubUndo.length);
+                }
+                else
+                    c = contentW(p.node, false);
                 if (c > w)
                     w = c;
             }

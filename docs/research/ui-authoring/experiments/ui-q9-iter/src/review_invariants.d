@@ -431,3 +431,27 @@ unittest
         assert(on.layout == off.layout, format("w %s: cache on/off differ", w));
     }
 }
+
+/**
+Round 3: fuzz seed 117105 (round 1's fuzzer, gui, width 200), as generated (a hand-shrunk tree did not
+reproduce it: it needs the cache's and the group's state as this tree leaves them). A size group one of
+whose members is a text sized by its container (a fluid size of the container's basis), under nested
+stacks: the group's width read that member at whatever basis its container had last been given, so a
+stack holding the group measured 1,004 high after layout where its arrange had given it 984.
+*/
+@("invariants.fuzz.seed117105.groupMemberInContainer") @safe
+unittest
+{
+    auto r = Rng(117_105 * 7919 + 1);
+    const tree = rndTree(r, 4, false, false);
+    Build b = (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), sizeScope: true, children: buildFz(u, tree));
+    foreach (w; [200, 900])
+    {
+        auto ui = new Ui;
+        const on = run(ui, w, 900, Backend.gui, b, true);
+        assert(on.violations.length == 0, format("w %s: measure/arrange disagree:\n  %-(%s\n  %)", w, on.violations));
+        auto ui2 = new Ui;
+        const off = run(ui2, w, 900, Backend.gui, b, false);
+        assert(on.layout == off.layout && on.draw == off.draw, format("w %s: cache on/off differ", w));
+    }
+}
