@@ -1062,3 +1062,31 @@ unittest
         assert(on.layout == off.layout && on.draw == off.draw, format("w %s: cache on/off differ", w));
     }
 }
+
+/**
+Round 3: fuzz seed 112304 (round 2's CSS fuzzer, width 40), shrunk: cache on ≠ off. A grid item (a row,
+self-aligned) holding a vertical box over a box with a percentage right padding and a text.
+*/
+@("review.round2.fuzz.seed112304") @safe
+unittest
+{
+    static immutable Track[1] cols = [autoTrack];
+    Lay inner = Lay(borderBox: true, padPctMask: Margin.R, padPct: Pad(1, 7, 8, 3));
+    const item = GridItem(GridLine.init, GridLine(0, "a"), GridLine(2, null, true), GridLine(2), GA.selfEnd, GA.center, false, true);
+    Node delegate(ref Ui) @safe b = (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+        u.box(layout: Lay(borderBox: true), custom: u.layout(Grid(cols: cols)), children:
+            u.box(layout: Lay(dir: Dir.row, borderBox: true), item: u.itemData(item), children:
+                u.box(layout: Lay(borderBox: true), env: EnvOverride(true, Env(vertical: true)), children:
+                    u.box(layout: inner, children: u.text(text: "bb fox quick dddd", wrap: Wrap.words))))));
+    foreach (w; [40, 160, 700])
+    {
+        auto ui = new Ui;
+        const on = run(ui, w, b, true);
+        assert(on.violations.length == 0, format("w %s: measure/arrange disagree:\n  %-(%s\n  %)", w, on.violations));
+        auto ui2 = new Ui;
+        const off = run(ui2, w, b, false);
+        assert(on.layout == off.layout && on.draw == off.draw, format("w %s: cache on/off differ", w));
+        const again = run(ui, w, b, true);
+        assert(again.layout == on.layout, format("w %s: not deterministic", w));
+    }
+}
