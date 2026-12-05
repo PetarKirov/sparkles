@@ -48,7 +48,6 @@ set -euo pipefail
 
 default_packages=(
   wsi
-  metadata
   reflection
   base
   wired

@@ -388,6 +388,37 @@ models parse, format help, resolve string-imported help paths such as
 - help generation and string-import path resolution walk the children of
   either model.
 
+## Algebraic option traits and `argv` canonicalization
+
+`sparkles.core_cli.args` also exposes an idempotent quotient map
+$\pi: \text{argv} \to \text{argv} / {\sim}$ (`canonicalizeArgv`) driven by the
+same `@Option` declarations and by runtime `ArgvSchema` descriptors:
+
+- **Dialect (`FlagDialect`):** `posix` (short-flag cluster expansion `-abc` $\equiv$
+  `-a -b -c`, `--long=val` $\equiv$ `--long val`) or `singleDashLong`
+  (LLVM/DMD-style multi-character single-dash options such as `-lib`, `-preview=in`,
+  and prefix-attached flags such as `-Ipath`, `-L-Ldir`, `-L-lfoo`, with no
+  short-flag clustering).
+- **Algebra (`FlagAlgebra`):** every `FlagSpec` (and `@Option` UDA) carries one
+  algebraic class:
+  1. `commutative`: deduplicated, lexicographically sorted set (`x · y ≡ y · x`, `x · x ≡ x`).
+  2. `lastWins`: right-zero semigroup retaining only the final occurrence per
+     canonical option or shared `overrideGroup` (e.g. `-O0 -O2 ≡ -O2`).
+  3. `firstWinsOrdered`: left-absorptive ordered sequence preserving relative
+     order of first occurrences (`x · y · x ≡ x · y`, e.g. search paths `-I`, `-J`, `-L-L`).
+  4. `ordered`: free monoid preserving exact order and duplicates (e.g. `-L-l`,
+     positional operands, and unrecognized passthrough tokens).
+  5. `ignored`: omitted from the canonical normal form (only for explicitly
+     marked non-output flags).
+- **Single source of truth (`argvSchemaOf!T` + runtime `ArgvSchema`):**
+  `argvSchemaOf!T` reflects a `@Command` struct's `@Option` UDAs into a runtime
+  `ArgvSchema`, which callers can also construct or extend at run time for
+  third-party tools (`ldc2`, `dmd`, `git`, etc.).
+- **Soundness fallback:** unknown flags, response files (`@file`), variadic
+  list options, and `--` act as soundness barriers (everything from that token
+  onward is emitted verbatim); unknown tools return their raw `argv` unchanged.
+  Canonicalization is idempotent: $\pi(\pi(x)) = \pi(x)$.
+
 ## Open questions
 
 - None.

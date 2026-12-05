@@ -1,22 +1,24 @@
-name "metadata"
-description "Dependency-free passive metadata UDAs shared by Sparkles libraries"
+name "store"
+description "Content-addressed local store over the capability VFS: atomic publication, lease journals, corruption quarantine, and LRU eviction"
 authors "Petar Kirov"
 copyright "Copyright © 2026, Petar Kirov"
 license "BSL-1.0"
 
-targetPath "../../build"
-targetType "library"
+targetPath "build"
 
-sourcePaths "src"
 importPaths "src"
 
 dflags "-preview=in" "-preview=dip1000"
+
+dependency "sparkles:base" path="../.."
 
 configuration "library" {
     targetType "library"
 }
 
 configuration "unittest" {
+    dependency "sparkles:event-horizon-sys" path="../.."
+    dependency "sparkles:test-runner" path="../.."
     dflags "-checkaction=context" "-allinst"
 }
 

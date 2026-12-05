@@ -42,6 +42,4 @@ it. The [project credits](./index.md) cover every application.
 
 <!-- @include: ./parts/expected.md -->
 
-<!-- @include: ./parts/optional.md -->
-
 <!-- @include: ./parts/during.md -->

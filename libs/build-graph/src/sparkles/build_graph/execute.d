@@ -1023,6 +1023,11 @@ measurement directories through the VFS (BGF1), runs the test-root
 generator in process, and runs every process through the task DAG's
 process driver, keeping its output in `<out>/output.log` (BGA7).
 */
+// The one place a lookup picks its store: `explain` reads the read-only
+// one, every other run the one it opened writable. Module-level, so the
+// lambda passed in keeps only its caller's context.
+private auto withStore(alias fn)(ref ActionDriver d) => d.layout.explain ? fn(d.roStore) : fn(d.store);
+
 struct ActionDriver
 {
     import sparkles.base.vfs.handles : Dir;
@@ -1036,10 +1041,12 @@ struct ActionDriver
     private ProcessDriver* process;
     private BlockingVfs* vfs;
     private Dir!(BlockingVfs, Rights.all) cacheRoot; // with a store: holds `build/` and the run
+    private Dir!(BlockingVfs, Rights.readOnly) roCacheRoot; // `explain`: read-only cache root
     private Dir!(BlockingVfs, Rights.all) run_;
     private Dir!(BlockingVfs, Rights.readOnly) worktree;
     private Dir!(BlockingVfs, Rights.readOnly) system; // absolute paths a manifest names
     private Store!(Dir!(BlockingVfs, Rights.all)) store;
+    private Store!(Dir!(BlockingVfs, Rights.readOnly)) roStore;
     private bool stored;
     private const(Action)*[string] planned;
     private TaskId[string] ownId; // in a run across worktrees: each node's id as its part planned it
@@ -1107,7 +1114,33 @@ struct ActionDriver
                 (ref const ProcessAction p) { concreteProcess[own.text] = ProcessAction(p.argv.dup, p.envDelta.dup, p.cwd); },
                 (ref const _) {});
         }
-        if (layout.cache.length && layout.runDirectory.startsWith(layout.cache ~ "/"))
+        if (layout.explain)
+        {
+            // BGS8: explain is strictly read-only — create no run directory,
+            // write no CACHEDIR.TAG, open no writable lease journal.
+            if (layout.cache.length)
+            {
+                auto top = openRoot!(Rights.readOnly)(vfs, layout.cache, ambientAuthority(),
+                    ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject));
+                if (!top.hasError)
+                {
+                    roCacheRoot = move(top.value);
+                    auto build = roCacheRoot.walk("build");
+                    stored = !build.hasError && (() @trusted => Store!(Dir!(BlockingVfs, Rights.readOnly)).openReadOnly(
+                        build.value, roStore))();
+                    if (stored)
+                    {
+                        roStore.hashSample = 0;
+                        roStore.holderAlive = &holderRuns;
+                    }
+                }
+            }
+            auto root = openRoot!(Rights.readOnly)(vfs, "/", ambientAuthority(),
+                ResolvePolicy(SymlinkPolicy.beneath, DotDotPolicy.reject, crossMounts: true));
+            if (!root.hasError)
+                system = move(root.value);
+        }
+        else if (layout.cache.length && layout.runDirectory.startsWith(layout.cache ~ "/"))
         {
             // A run reads its producers' outputs through the links into the
             // store that publication leaves, all beneath the cache.
@@ -1201,7 +1234,7 @@ struct ActionDriver
                 if (auto a = task in planned)
                     cast(void) unlinkEarly((**a).id);
         linkedEarly = null;
-        if (stored)
+        if (stored && !layout.explain)
         {
             if (!clean)
                 spoil("the run did not end cleanly");
@@ -2083,19 +2116,25 @@ struct ActionDriver
             return TaskOutcome(Failed(FailureReason.contract));
         }
         bool conservative;
-        store.brokenSeen = false;
+        roStore.brokenSeen = false;
         const hit = lookup(*a, declared, conservative);
-        const broken = store.brokenSeen;
-        foreach (d; store.discarded)
-            corrupt ~= " (" ~ d ~ ", moved to trash/)";
-        store.discarded = null;
+        const broken = roStore.brokenSeen;
+        foreach (d; roStore.discarded)
+            corrupt ~= " (" ~ d ~ (roStore.readOnly ? ", would move to trash/)" : ", moved to trash/)");
+        roStore.discarded = null;
         if (hit !is null)
-            if (adopt(task, *hit))
-            {
-                say(text("hit: result ", hit.resultKey, hit.status ? text(", a failure with status ", hit.status,
-                    conservative ? " keyed conservatively (BGK6)" : "", ", replayed") : ""));
-                return TaskOutcome(Succeeded());
-            }
+        {
+            say(text("hit: result ", hit.resultKey, hit.status ? text(", a failure with status ", hit.status,
+                conservative ? " keyed conservatively (BGK6)" : "", ", replayed") : ""));
+            if (hit.status != 0)
+                return TaskOutcome(Failed(FailureReason.exitStatus));
+            const outRel = relativeToRun(layout.outOf(task));
+            if (outRel.startsWith("out/"))
+                explainedResultKey[outRel[4 .. $]] = hit.resultKey;
+            outputsDigestOf[id] = hit.outputsDigest;
+            noteLibraries(task, *hit);
+            return TaskOutcome(Succeeded());
+        }
         // As a run would serve it: a success, and not for a broken entry.
         auto r = broken ? null : recordedResult(*a, declared);
         if (r !is null && r.status == 0)
@@ -2204,10 +2243,10 @@ struct ActionDriver
         if (!isProcess)
             return null;
         if (!withManifest(a))
-            return store.record(declared);
-        foreach (ref m; store.manifests(declared))
+            return withStore!((ref s) => s.record(declared))(this);
+        foreach (ref m; withStore!((ref s) => s.manifests(declared))(this))
             if (holds(m))
-                if (auto r = store.record(resultKey(declared, m)))
+                if (auto r = withStore!((ref s) => s.record(resultKey(declared, m)))(this))
                     return r;
         return null;
     }
@@ -2824,7 +2863,9 @@ struct ActionDriver
                     import sparkles.base.hash.blake3 : blake3Keyed;
 
                     return "env " ~ name ~ "=" ~ (redacted
-                        ? "redacted:" ~ hexOf(blake3Keyed(store.secret, cast(const(ubyte)[]) value)) : value) ~ "\n";
+                        ? "redacted:" ~ hexOf(blake3Keyed(
+                            withStore!((ref s) => s.secret)(this),
+                            cast(const(ubyte)[]) value)) : value) ~ "\n";
                 }
                 // BGA4: the environment the action runs with, as
                 // `executionNodes` gives it, each value naming a producer's
@@ -2901,7 +2942,7 @@ struct ActionDriver
     {
         string declaredMiss()
         {
-            const older = store.preimage(a.id.text);
+            const older = withStore!((ref s) => s.preimage(a.id.text))(this);
             if (older is null)
                 return "no preimage is recorded for the task";
             const differing = preimageDifferences(older, preimage);
@@ -2909,7 +2950,7 @@ struct ActionDriver
         }
         if (!withManifest(a))
             return ["declared", declaredMiss()];
-        const list = store.manifests(declared);
+        const list = withStore!((ref s) => s.manifests(declared))(this);
         if (!list.length)
             return ["declared", declaredMiss()];
         foreach (ref m; list)
@@ -2930,7 +2971,7 @@ struct ActionDriver
                 return ["manifest", path ~ " appeared"];
         if (list[0].probes.length)
         {
-            const block = store.probes(list[0].probes);
+            const block = withStore!((ref s) => s.probes(list[0].probes))(this);
             if (block is null)
                 return ["manifest", "its probe block " ~ list[0].probes ~ " is gone"];
             string appeared;
@@ -3175,9 +3216,17 @@ struct ActionDriver
             try
             {
                 foreach (t; parseJSON(described)["targets"].array)
-                    foreach (p; t["buildSettings"]["importPaths"].array
-                            ~ (withSources && "sourceFiles" in t["buildSettings"].objectNoRef
-                                ? t["buildSettings"]["sourceFiles"].array : null))
+                {
+                    import std.json : JSONValue;
+
+                    auto bs = t["buildSettings"];
+                    JSONValue[] entries;
+                    if (auto ip = "importPaths" in bs.objectNoRef)
+                        entries ~= ip.array;
+                    if (withSources)
+                        if (auto sf = "sourceFiles" in bs.objectNoRef)
+                            entries ~= sf.array;
+                    foreach (p; entries)
                         if (p.type == JSONType.string && outside !is null && !p.str.startsWith("$ROOT/")
                                 && !p.str.startsWith("/nix/store/"))
                             *outside = true;
@@ -3189,6 +3238,7 @@ struct ActionDriver
                             if (!dirs.canFind(d))
                                 dirs ~= d;
                         }
+                }
             }
             catch (JSONException)
                 continue;
@@ -3343,22 +3393,23 @@ struct ActionDriver
             if (!o.tree)
                 required ~= o.path;
         if (!withManifest(a))
-            return store.find(declared, required);
-        auto list = store.manifests(declared);
+            return withStore!((ref s) => s.find(declared, required))(this);
+        auto list = withStore!((ref s) => s.manifests(declared))(this);
         foreach (ref m; list)
             if (holds(m))
             {
                 const key = resultKey(declared, m);
-                if (auto r = store.find(key, required))
+                if (auto r = withStore!((ref s) => s.find(key, required))(this))
                 {
-                    store.useManifest(declared, m, key, list);
+                    withStore!((ref s) => s.useManifest(declared, m, key, list))(this);
                     return r;
                 }
             }
         // A failure published without a manifest (BGA9), under the
         // conservative key of the roots it searched.
         const conservativeKey = failureKey(a, declared);
-        if (auto r = conservativeKey.length ? store.find(conservativeKey) : null)
+        if (auto r = conservativeKey.length
+                ? withStore!((ref s) => s.find(conservativeKey))(this) : null)
             if (r.status != 0)
             {
                 conservative = true;
@@ -3425,7 +3476,8 @@ struct ActionDriver
         // search the same roots, share it.
         if (auto known = m.probes in blockHolds)
             return *known;
-        const block = m.block !is null ? m.block : store.probes(m.probes);
+        const block = m.block !is null ? m.block
+            : withStore!((ref s) => s.probes(m.probes))(this);
         bool stable;
         const held = block !is null && probesHold(*block, stable);
         // A block with a lookup the run's own actions may change is decided
@@ -3723,6 +3775,34 @@ struct ActionDriver
         return !parent.value.symlinkAt(baseNameOf(name), linkTo(name).replace("{}", key)).hasError;
     }
 
+    private string[string] explainedResultKey; // idPath(producer) -> resultKey for read-only explain
+
+    // Maps a `$RUN`-relative path (`out/<idPath>[/<subpath>]`) to the producer's
+    // stored result directory beneath `cacheRoot` during read-only `explain`.
+    private bool explainStorePath(string runRel, out string storeRel) const @safe pure
+    {
+        import sparkles.store.store : layoutDir;
+
+        if (!runRel.startsWith("out/"))
+            return false;
+        const tail = runRel[4 .. $];
+        string bestKey;
+        string bestResult;
+        foreach (k, rk; explainedResultKey)
+        {
+            if (k.length > bestKey.length && (tail == k || tail.startsWith(k ~ "/")))
+            {
+                bestKey = k;
+                bestResult = rk;
+            }
+        }
+        if (!bestKey.length)
+            return false;
+        const sub = tail.length > bestKey.length ? tail[bestKey.length .. $] : "";
+        storeRel = "build/" ~ layoutDir ~ "/results/" ~ bestResult ~ "/out" ~ sub;
+        return true;
+    }
+
     private bool[string] madeParents; // the run directory's link parents made this run
 
     // The regular files beneath `id`'s output directory, its `output.log`
@@ -3982,8 +4062,14 @@ struct ActionDriver
         ubyte[] bytes;
         bool read;
         if (path.startsWith("$RUN/"))
-            // Through the cache's root: a producer's link climbs above the run.
-            read = readBytes(cacheRoot, inCache(path[5 .. $]), bytes);
+        {
+            string storeRel;
+            if (layout.explain && explainStorePath(path[5 .. $], storeRel))
+                read = readBytes(roCacheRoot, storeRel, bytes);
+            else
+                // Through the cache's root: a producer's link climbs above the run.
+                read = readBytes(cacheRoot, inCache(path[5 .. $]), bytes);
+        }
         else if (path.startsWith("/"))
             read = readBytes(system, path[1 .. $], bytes);
         else
@@ -4063,7 +4149,10 @@ struct ActionDriver
             // A producer's output, which its recorded result must hold (BGS12).
             if (!path.startsWith("$RUN/out/"))
                 spoil("a lookup asks for " ~ path);
-            const found = !statPath(cacheRoot, inCache(path[5 .. $])).hasError;
+            string storeRel;
+            const found = (layout.explain && explainStorePath(path[5 .. $], storeRel))
+                ? !statPath(roCacheRoot, storeRel).hasError
+                : !statPath(cacheRoot, inCache(path[5 .. $])).hasError;
             if (path.startsWith("$RUN/out/") && recording)
                 runProbes ~= RunProbe(path, found);
             return found;

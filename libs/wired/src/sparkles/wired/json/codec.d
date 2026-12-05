@@ -22,7 +22,16 @@ import std.traits : isFloatingPoint, isIntegral, isSomeChar, OriginalType,
 import std.typecons : Nullable, Ternary;
 
 import sparkles.base.expected : Expected, ok, err;
-import optional : Optional, some;
+version (Have_optional)
+{
+    import optional : Optional, some;
+}
+else
+{
+    private struct _WiredDisabledOptional(T) {}
+    private alias Optional = _WiredDisabledOptional;
+    private _WiredDisabledOptional!T some(T)(auto ref T) { assert(0); }
+}
 
 import sparkles.wired.policy;
 import sparkles.wired.schema : NodeKind;
@@ -2308,14 +2317,18 @@ version (unittest)
     assert(fromJSON!T2(`{"x":"nope"}`).hasError);
 
     // whenDefault on an Optional field compares by emptiness and contents.
-    static struct O
+    version (Have_optional)
     {
-        @WireOptional(WireSkip.whenDefault) Optional!string tag;
+        static struct O
+        {
+            @WireOptional(WireSkip.whenDefault) Optional!string tag;
+        }
+        assert(jsonText(O.init) == "{}"); // empty == default → omitted
+        assert(jsonText(O(some("x"))) == `{"tag":"x"}`);
     }
-    assert(jsonText(O.init) == "{}"); // empty == default → omitted
-    assert(jsonText(O(some("x"))) == `{"tag":"x"}`);
 }
 
+version (Have_optional)
 @("wired.json.optional")
 @safe unittest
 {
@@ -2481,7 +2494,10 @@ version (unittest)
     assert(fromJSON!byte(`128`).hasError); // out of range
     assert(fromJSON!double(`0.1`).value == 0.1);
     assert(fromJSON!(Nullable!int)(`null`).value.isNull);
-    assert(fromJSON!(Optional!int)(`7`).value.front == 7);
+    version (Have_optional)
+        assert(fromJSON!(Optional!int)(`7`).value.front == 7);
+    else
+        static assert(false, "libs/wired/dub.selections.json must pin `optional` so optional integration tests run");
     assert(fromJSON!Ternary(`null`).value == Ternary.unknown);
     assert(fromJSON!(int[string])(`{"b":2,"a":1}`).value == ["a": 1, "b": 2]);
     assert(fromJSON!(SumType!(int, string))(`"x"`).hasValue);
@@ -2517,7 +2533,7 @@ version (unittest)
     {
         int[string] counts;
         Ternary flag;
-        Optional!string note;
+        Nullable!string note;
     }
 
     Mixed m;

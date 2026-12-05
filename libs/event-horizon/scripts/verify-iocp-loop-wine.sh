@@ -29,7 +29,6 @@ win32-ldc2 -preview=in -preview=dip1000 -g -i \
   -I"$repo/libs/event-horizon/src" \
   -I"$repo/libs/event-horizon-sys/src" \
   -I"$repo/libs/base/src" \
-  -I"$repo/libs/metadata/src" \
   -I"$repo/libs/reflection/src" \
   -I"$repo/libs/test-runner/src" \
   -I"$exp_src" \

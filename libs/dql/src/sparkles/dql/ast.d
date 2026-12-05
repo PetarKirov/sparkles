@@ -6,10 +6,18 @@ import std.sumtype : SumType, match;
 
 import sparkles.base.buffer : UniqueBuffer;
 import sparkles.base.text.span : TextSpan;
-import sparkles.fuzzy.glob : GlobProgram;
-import sparkles.fuzzy.query : QueryStorage;
 
 @safe:
+
+/// A unit symbol and its exact rational scale (`num / den`) relative to a
+/// field type's stored unit (e.g. `MiB` on a byte field is `1048576 / 1`;
+/// `MiB` on a kibibyte field is `1048576 / 1024`).
+struct DqlUnitDef
+{
+    string symbol;
+    ulong num = 1;
+    ulong den = 1;
+}
 
 /// Relational and equality operators supported by DQL.
 enum DqlOp : ubyte

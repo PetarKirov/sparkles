@@ -22,10 +22,9 @@ dependency "sparkles:text-buffer" path="../.."
 // The single-source effect transforms (`effect_shaders.d`) are written
 // against the shader vocabulary, and run on the CPU through it.
 dependency "sparkles:shaders" path="../.."
-dependency "sparkles:metadata" path="../.."
-// The property tree's leaf classification dispatches on the shared
-// reflection kernel, so "is this a leaf" has one answer across the toolkit,
-// the text writers, and query engines.
+// The property tree's leaf classification and passive metadata UDAs dispatch on
+// the shared reflection kernel, so "is this a leaf" has one answer across the
+// toolkit, the text writers, and query engines.
 dependency "sparkles:reflection" path="../.."
 // A REAL edge, not import-only: DMD speculatively emits TypeInfo
 // for structs of merely-IMPORTED modules into the importing object, and the

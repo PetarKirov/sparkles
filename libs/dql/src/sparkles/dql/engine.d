@@ -4,11 +4,15 @@ import core.lifetime : move;
 import sparkles.base.expected : Expected, err, ok;
 import sparkles.base.buffer : HeapBuffer, Storage;
 import sparkles.base.text.span : TextSpan;
-import sparkles.base.unique : Unique, makeUnique;
 import sparkles.dql.ast;
-import sparkles.fuzzy.glob : GlobMatchWorkspace, GlobProgram;
-import sparkles.fuzzy.match : MatcherWorkspace;
-import sparkles.fuzzy.query : QueryStorage;
+version (DqlNoFuzzy) {}
+else
+{
+    import sparkles.base.unique : Unique, makeUnique;
+    import sparkles.fuzzy.glob : GlobMatchWorkspace, GlobProgram;
+    import sparkles.fuzzy.match : MatcherWorkspace;
+    import sparkles.fuzzy.query : QueryStorage;
+}
 
 @safe:
 
@@ -41,8 +45,12 @@ geometrically with the current pool; no source arena is allocated per query.
 struct DqlEngine
 {
     HeapBuffer!(char, Storage.unique) stringPool;
-    HeapBuffer!(GlobProgram!(), Storage.unique) globPrograms;
-    HeapBuffer!(QueryStorage!(), Storage.unique) fuzzyQueries;
+    version (DqlNoFuzzy) {}
+    else
+    {
+        HeapBuffer!(GlobProgram!(), Storage.unique) globPrograms;
+        HeapBuffer!(QueryStorage!(), Storage.unique) fuzzyQueries;
+    }
     HeapBuffer!(RegexHolder, Storage.unique) regexHolders;
 
     /// Interns `str` into `stringPool`, returning its `TextSpan` handle.
@@ -52,16 +60,20 @@ struct DqlEngine
             return TextSpan.of(0, 0);
 
         const uint start = cast(uint) stringPool.length;
-        if (fuzzyQueries.length && str.length > stringPool.capacity - stringPool.length)
+        version (DqlNoFuzzy) {}
+        else
         {
-            // Do not realloc storage borrowed by an already-compiled query.
-            HeapBuffer!(char, Storage.unique) replacement;
-            replacement.reserve(stringPool.length + str.length);
-            replacement ~= stringPool[];
-            // Retired pools are genuine copyable owners; toShared transfers
-            // the old block without allocation, leaving the hot pool unique.
-            _retiredStringPools ~= stringPool.toShared();
-            move(replacement, stringPool);
+            if (fuzzyQueries.length && str.length > stringPool.capacity - stringPool.length)
+            {
+                // Do not realloc storage borrowed by an already-compiled query.
+                HeapBuffer!(char, Storage.unique) replacement;
+                replacement.reserve(stringPool.length + str.length);
+                replacement ~= stringPool[];
+                // Retired pools are genuine copyable owners; toShared transfers
+                // the old block without allocation, leaving the hot pool unique.
+                _retiredStringPools ~= stringPool.toShared();
+                move(replacement, stringPool);
+            }
         }
         stringPool ~= str;
         return TextSpan.of(start, cast(uint)(start + str.length));
@@ -78,20 +90,24 @@ struct DqlEngine
         return stringPool[][span.startOffset .. end];
     }
 
-    /// Registers a compiled `GlobProgram` and returns its handle index.
-    uint registerGlob(GlobProgram!() prog) @safe pure nothrow @nogc
+    version (DqlNoFuzzy) {}
+    else
     {
-        const uint idx = cast(uint) globPrograms.length;
-        globPrograms ~= prog;
-        return idx;
-    }
+        /// Registers a compiled `GlobProgram` and returns its handle index.
+        uint registerGlob(GlobProgram!() prog) @safe pure nothrow @nogc
+        {
+            const uint idx = cast(uint) globPrograms.length;
+            globPrograms ~= prog;
+            return idx;
+        }
 
-    /// Registers a parsed `QueryStorage` and returns its handle index.
-    uint registerFuzzy(QueryStorage!() q) @safe pure nothrow @nogc
-    {
-        const uint idx = cast(uint) fuzzyQueries.length;
-        fuzzyQueries ~= q;
-        return idx;
+        /// Registers a parsed `QueryStorage` and returns its handle index.
+        uint registerFuzzy(QueryStorage!() q) @safe pure nothrow @nogc
+        {
+            const uint idx = cast(uint) fuzzyQueries.length;
+            fuzzyQueries ~= q;
+            return idx;
+        }
     }
 
     /// Registers a compiled `RegexHolder` and returns its handle index.
@@ -102,39 +118,47 @@ struct DqlEngine
         return idx;
     }
 
-    /// Glob NFA scratch, allocated on first use.
-    ref GlobMatchWorkspace!() globWorkspace() return @safe pure nothrow @nogc
+    version (DqlNoFuzzy) {}
+    else
     {
-        ensureGlobWorkspace();
-        return _globWorkspace.get;
-    }
+        /// Glob NFA scratch, allocated on first use.
+        ref GlobMatchWorkspace!() globWorkspace() return @safe pure nothrow @nogc
+        {
+            ensureGlobWorkspace();
+            return _globWorkspace.get;
+        }
 
-    /// Fuzzy parsing, glob compilation, and matching scratch, allocated once.
-    ref MatcherWorkspace!() matcherWorkspace() return @safe pure nothrow @nogc
-    {
-        ensureMatcherWorkspace();
-        return _matcherWorkspace.get;
+        /// Fuzzy parsing, glob compilation, and matching scratch, allocated once.
+        ref MatcherWorkspace!() matcherWorkspace() return @safe pure nothrow @nogc
+        {
+            ensureMatcherWorkspace();
+            return _matcherWorkspace.get;
+        }
     }
 
 private:
-    HeapBuffer!(HeapBuffer!char, Storage.unique) _retiredStringPools;
-    Unique!(GlobMatchWorkspace!()) _globWorkspace;
-    Unique!(MatcherWorkspace!()) _matcherWorkspace;
-
-    // Unique.opAssign is not `scope` (it swaps), so it cannot run inside a
-    // `return`-ref method where `this` is `scope`. These helpers are void.
-    void ensureGlobWorkspace() @safe pure nothrow @nogc
+    version (DqlNoFuzzy) {}
+    else
     {
-        if (_globWorkspace.empty)
-            _globWorkspace = makeUnique!(GlobMatchWorkspace!())();
-        assert(!_globWorkspace.empty, "DqlEngine: workspace allocation failed");
-    }
+        HeapBuffer!(HeapBuffer!char, Storage.unique) _retiredStringPools;
+        Unique!(GlobMatchWorkspace!()) _globWorkspace;
+        Unique!(MatcherWorkspace!()) _matcherWorkspace;
 
-    void ensureMatcherWorkspace() @safe pure nothrow @nogc
-    {
-        if (_matcherWorkspace.empty)
-            _matcherWorkspace = makeUnique!(MatcherWorkspace!())();
-        assert(!_matcherWorkspace.empty, "DqlEngine: workspace allocation failed");
+        // Unique.opAssign is not `scope` (it swaps), so it cannot run inside a
+        // `return`-ref method where `this` is `scope`. These helpers are void.
+        void ensureGlobWorkspace() @safe pure nothrow @nogc
+        {
+            if (_globWorkspace.empty)
+                _globWorkspace = makeUnique!(GlobMatchWorkspace!())();
+            assert(!_globWorkspace.empty, "DqlEngine: workspace allocation failed");
+        }
+
+        void ensureMatcherWorkspace() @safe pure nothrow @nogc
+        {
+            if (_matcherWorkspace.empty)
+                _matcherWorkspace = makeUnique!(MatcherWorkspace!())();
+            assert(!_matcherWorkspace.empty, "DqlEngine: workspace allocation failed");
+        }
     }
 }
 
@@ -151,11 +175,14 @@ unittest
     auto span = engine.intern("alpha");
     assert(engine.textOf(span) == "alpha");
 
-    auto glob = &engine.globWorkspace();
-    auto matcher = &engine.matcherWorkspace();
-    const engineAddr = (() @trusted => cast(size_t) &engine)();
-    const globAddr = (() @trusted => cast(size_t) glob)();
-    const matcherAddr = (() @trusted => cast(size_t) matcher)();
-    assert(globAddr < engineAddr || globAddr >= engineAddr + DqlEngine.sizeof);
-    assert(matcherAddr < engineAddr || matcherAddr >= engineAddr + DqlEngine.sizeof);
+    version (DqlNoFuzzy) {} else
+    {
+        auto glob = &engine.globWorkspace();
+        auto matcher = &engine.matcherWorkspace();
+        const engineAddr = (() @trusted => cast(size_t) &engine)();
+        const globAddr = (() @trusted => cast(size_t) glob)();
+        const matcherAddr = (() @trusted => cast(size_t) matcher)();
+        assert(globAddr < engineAddr || globAddr >= engineAddr + DqlEngine.sizeof);
+        assert(matcherAddr < engineAddr || matcherAddr >= engineAddr + DqlEngine.sizeof);
+    }
 }

@@ -32,7 +32,6 @@ includes=(
   -I"$eh"
   -I"$repo/libs/event-horizon-sys/src"
   -I"$repo/libs/base/src"
-  -I"$repo/libs/metadata/src"
   -I"$repo/libs/reflection/src"
   -I"$repo/libs/test-runner/src"
   -I"$repo/libs/test-runner-impl/src"

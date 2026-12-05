@@ -193,6 +193,7 @@ struct Ci
     mixin addSubCommand!BuildCommand;
     mixin addSubCommand!TestCommand;
     mixin addSubCommand!RunCommand;
+    mixin addSubCommand!GraphCommand;
     mixin addSubCommand!PlacementsCommand;
     mixin addSubCommand!ExamplesCommand;
     mixin addSubCommand!CheckCommand;
@@ -354,6 +355,14 @@ enum Sanitizer
     address, /// AddressSanitizer (LDC on Linux)
 }
 
+/// `ci [build|test|run] --dry-run[=explain]`: plan-only or read-only store explanation.
+enum DryRunMode : ubyte
+{
+    off,     /// execute normally
+    plan,    /// plan and print the build graph; run and write nothing
+    explain, /// plan and check the store read-only; print hit/miss verdicts and reasons
+}
+
 @(Command("test",
     shortDescription: "Build and test the repository's packages",
     description: "Builds each selected package's tests on the build graph, against the shared store, and "
@@ -488,9 +497,10 @@ struct TestCommand
     string[] requireCached;
 
     @(Option(`dry-run`,
-        description: "Plan and print the graph: its tasks, claims and edges. Runs nothing and "
-        ~ "writes nothing."))
-    bool dryRun;
+        description: "Plan and print the graph without running or writing anything. "
+        ~ "Use --dry-run (or --dry-run=plan) for plan-only, or --dry-run=explain to also "
+        ~ "check the store read-only and print cache hit/miss reasons."))
+    DryRunMode dryRun;
 
     @(Argument("package", optional: true,
         description: "The package to test, as dub test takes it: :<name>, sparkles:<name> or its directory, "
@@ -580,7 +590,7 @@ struct TestCommand
 
             environment["DC"] = dc;
         }
-        return onHost!(() => contained!(() => runTestCommand(cmd))(containment, dryRun))(host);
+        return onHost!(() => contained!(() => runTestCommand(cmd))(containment, dryRun != DryRunMode.off))(host);
     }
 
     /// The combination of options this command cannot run, or `null`.
@@ -641,14 +651,15 @@ struct TestCommand
         // CIC1: the common execution options.
         if (jobs.length && !parseCapacity(jobs))
             return "--jobs takes a positive capacity";
-        if (dryRun && interlaced)
+        const isDry = dryRun != DryRunMode.off;
+        if (isDry && interlaced)
             return "--dry-run has no task output to interlace";
-        if (dryRun && output == TestOutput.live)
+        if (isDry && output == TestOutput.live)
             return "--dry-run runs nothing to draw live";
-        if (traceAdmission.length && (dryRun || slow || specialModes != SpecialModes.off || watch))
+        if (traceAdmission.length && (isDry || slow || specialModes != SpecialModes.off || watch))
             return "--trace-admission traces a run on the build graph: the ordinary or sanitized tests or "
                 ~ "--build-only";
-        if ((dryRun || interlaced || jobs.length) && (slow || specialModes != SpecialModes.off || watch))
+        if ((isDry || interlaced || jobs.length) && (slow || specialModes != SpecialModes.off || watch))
             return "--jobs, --interlaced and --dry-run run on the build graph: the ordinary or sanitized "
                 ~ "tests or --build-only";
         if (legs != TestLegs.auto_ && (sanitize != Sanitizer.off || slow || specialModes != SpecialModes.off))
@@ -730,16 +741,16 @@ unittest
     assert(TestCommand(jobs: "0").conflict == "--jobs takes a positive capacity");
     assert(TestCommand(jobs: "-2").conflict == "--jobs takes a positive capacity");
     assert(TestCommand(jobs: "4").conflict is null);
-    assert(TestCommand(dryRun: true, interlaced: true).conflict == "--dry-run has no task output to interlace");
+    assert(TestCommand(dryRun: DryRunMode.plan, interlaced: true).conflict == "--dry-run has no task output to interlace");
     assert(TestCommand(slow: true, traceAdmission: "t.jsonl").conflict !is null);
     assert(TestCommand(buildOnly: true, traceAdmission: "t.jsonl").conflict is null);
-    assert(TestCommand(dryRun: true, output: TestOutput.live).conflict !is null);
+    assert(TestCommand(dryRun: DryRunMode.plan, output: TestOutput.live).conflict !is null);
     assert(TestCommand(slow: true, output: TestOutput.plain).conflict !is null);
     assert(TestCommand(output: TestOutput.live, timeline: false).conflict is null);
     assert(TestCommand(legs: TestLegs.both, sanitize: Sanitizer.address).conflict !is null);
     assert(TestCommand(legs: TestLegs.serial, slow: true).conflict !is null);
     assert(TestCommand(legs: TestLegs.both).conflict is null);
-    assert(TestCommand(dryRun: true, buildOnly: true).conflict is null);
+    assert(TestCommand(dryRun: DryRunMode.explain, buildOnly: true).conflict is null);
     assert(TestCommand(slow: true, interlaced: true).conflict !is null);
     // §4: focused selection runs on the graph, without a placement.
     assert(TestCommand(since: "HEAD~1", dependents: true).conflict is null);
@@ -836,6 +847,12 @@ struct PackageOptions
         ~ "live, lines, or plain (the build graph's ordered transcript: on stdout for ci build, on stderr for "
         ~ "ci run, whose stdout is its program's)."))
     TestOutput output;
+
+    @(Option(`dry-run`,
+        description: "Plan and print the build graph without building or writing anything. "
+        ~ "Use --dry-run (or --dry-run=plan) for plan-only, or --dry-run=explain to also "
+        ~ "check the store read-only and print cache hit/miss reasons."))
+    DryRunMode dryRun;
 }
 
 @(Command("build",
@@ -893,7 +910,101 @@ private RunExpected!void runPackage(const string[] operands, const PackageOption
     return runPackageCommand(PackageInvocation(operand: named.length ? named[0] : null,
         configuration: options.configuration, buildType: options.buildType, compiler: options.compiler, run: run,
         arguments: arguments.dup, jobs: options.jobs.length ? parseCapacity(options.jobs) : 0, output: options.output,
-        tempBuild: options.tempBuild));
+        tempBuild: options.tempBuild, dryRun: options.dryRun));
+}
+
+// === ci graph ===
+
+import commands.graph : GraphQueryOptions, PlanFor, runGraphDepsCommand, runGraphPlanCommand;
+import graph_render : GraphFormat;
+
+/// Options shared by `ci graph deps` and `ci graph plan`.
+struct GraphSharedOptions
+{
+    @(Option(`c|config`, placeholder: "CONFIGURATION",
+        description: "Configuration to resolve or plan (default: package's default configuration)."))
+    string configuration;
+
+    @(Option(`b|build`, placeholder: "TYPE",
+        description: "Build type (default: $DFLAGS if set, else debug)."))
+    string buildType;
+
+    @(Option(`compiler`, placeholder: "DC",
+        description: "Compiler toolchain (ldc2 or dmd; default: $DC, else ldc2)."))
+    string compiler;
+
+    @(Option(`why`, placeholder: "PKG",
+        description: "Show only paths from the root(s) leading to nodes matching PKG."))
+    string why;
+
+    @(Option(`reverse|dependents`,
+        description: "Invert edges to show downstream dependents instead of prerequisites."))
+    bool reverse;
+
+    @(Option(`duplicates`,
+        description: "Show only paths to packages appearing under more than one configuration or variant."))
+    bool duplicates;
+
+    @(Option(`depth`, placeholder: "N",
+        description: "Maximum tree depth for --format=tree (0 = unlimited)."))
+    size_t depth;
+
+    @(Option(`format`,
+        description: "Visualization mode: auto (tree for deps/--why, layers for plan), tree, layers, "
+        ~ "critical, dot, mermaid, json, or tui."))
+    GraphFormat format;
+}
+
+@(Command("graph",
+    shortDescription: "Inspect package dependency closures and planned build DAGs without building",
+    description: "Shows either the resolved dub package dependency graph (ci graph deps) or the "
+    ~ "lowered build action DAG with read-only cache verdicts and timings (ci graph plan). "
+    ~ "Runs no build actions and writes nothing.",
+))
+struct GraphCommand
+{
+    @(Command("deps",
+        shortDescription: "Inspect resolved package dependencies and configurations",
+    ))
+    struct Deps
+    {
+        @(Argument("target", optional: true,
+            description: "Package to inspect (:<name>, sparkles:<name>, path, or file.d). Default: whole workspace."))
+        string target;
+
+        @(Flatten) GraphSharedOptions shared_;
+
+        RunExpected!void run() => runGraphDepsCommand(GraphQueryOptions(
+            target: target, configuration: shared_.configuration, buildType: shared_.buildType,
+            compiler: shared_.compiler, why: shared_.why, reverse: shared_.reverse,
+            duplicates: shared_.duplicates, depth: shared_.depth, format: shared_.format));
+    }
+
+    @(Command("plan",
+        shortDescription: "Inspect the lowered build action DAG, cache verdicts, and critical path",
+    ))
+    struct Plan
+    {
+        @(Argument("target", optional: true,
+            description: "Package to plan (:<name>, sparkles:<name>, path, or file.d). Default: cwd's package (or workspace for --for=test)."))
+        string target;
+
+        @(Option(`for`,
+            description: "Lifecycle to plan for: build (default), test, or run."))
+        PlanFor for_;
+
+        @(Option(`only-misses`,
+            description: "Prune fully-cached subtrees to show only actions that would run and their ancestors."))
+        bool onlyMisses;
+
+        @(Flatten) GraphSharedOptions shared_;
+
+        RunExpected!void run() => runGraphPlanCommand(GraphQueryOptions(
+            target: target, configuration: shared_.configuration, buildType: shared_.buildType,
+            compiler: shared_.compiler, why: shared_.why, reverse: shared_.reverse,
+            duplicates: shared_.duplicates, onlyMisses: onlyMisses, depth: shared_.depth,
+            format: shared_.format, planFor: for_));
+    }
 }
 
 // === ci placements ===
@@ -1929,6 +2040,77 @@ struct PerfCommand
 
 // === Entry ===
 
+/// Rewrites bare `--dry-run` (before `--`) on `build`/`test`/`run` subcommands
+/// into `--dry-run=plan` so both `--dry-run` and `--dry-run=explain` parse cleanly.
+string[] normalizeDryRunArgs(const string[] args) @safe pure nothrow
+{
+    import std.algorithm.searching : startsWith;
+
+    // Global options that take a separate value argument.
+    static bool isGlobalValueOpt(string a) @safe pure nothrow @nogc
+        => a == "--cache-dir" || a == "--log-level" || a == "-L" || a == "--root";
+
+    // Subcommand options on build/test/run that take a separate value argument.
+    static bool isSubcmdValueOpt(string a) @safe pure nothrow @nogc
+        => a == "-c" || a == "--config" || a == "-b" || a == "--build"
+        || a == "--compiler" || a == "-j" || a == "--jobs"
+        || a == "--output" || a == "--into" || a == "--from"
+        || a == "--host" || a == "--sanitize" || a == "--require-cached"
+        || a == "--cache-dir" || a == "--log-level" || a == "-L" || a == "--root";
+
+    // Find the first non-option subcommand token (skipping global flags and their values).
+    string subcmd;
+    size_t subcmdIdx = size_t.max;
+    for (size_t i = 1; i < args.length; ++i)
+    {
+        const a = args[i];
+        if (a == "--")
+            break;
+        if (isGlobalValueOpt(a))
+        {
+            ++i; // skip separate option value
+            continue;
+        }
+        if (!a.startsWith("-"))
+        {
+            subcmd = a;
+            subcmdIdx = i;
+            break;
+        }
+    }
+    if (subcmd != "build" && subcmd != "test" && subcmd != "run")
+        return args.dup;
+
+    string[] outArgs;
+    outArgs.reserve(args.length);
+    bool pastDashes;
+    bool skipNextValue;
+    foreach (i, a; args)
+    {
+        if (i == 0 || i <= subcmdIdx || pastDashes)
+        {
+            outArgs ~= a;
+            continue;
+        }
+        if (skipNextValue)
+        {
+            skipNextValue = false;
+            outArgs ~= a;
+            continue;
+        }
+        if (a == "--")
+        {
+            pastDashes = true;
+            outArgs ~= a;
+            continue;
+        }
+        if (isSubcmdValueOpt(a))
+            skipNextValue = true;
+        outArgs ~= (a == "--dry-run") ? "--dry-run=plan" : a;
+    }
+    return outArgs;
+}
+
 /// `ci`'s `main`: parse the command line and run the command it names.
 int ciMain(string[] args)
 {
@@ -1936,7 +2118,8 @@ int ciMain(string[] args)
     // breadcrumb; `--log-level` applies once the options are in.
     installConsole(LogLevel.info);
     programArgs = args;
-    return runCli!Ci(args, (ref parsed) {
+    auto normalized = normalizeDryRunArgs(args);
+    return runCli!Ci(normalized, (ref parsed) {
         setCacheHome(parsed.value.global.cacheDir);
         if (parsed.value.global.logLevel != LogLevel.info)
             applyLogLevel(parsed.value.global.logLevel);
@@ -1976,6 +2159,18 @@ int ciMain(string[] args)
     assert(parseCli!Ci(["ci", "test", "--no-coverage", "--from", "base"]));
     assert(parseCli!Ci(["ci", "commits", "build-each", "--packages", "hue"]));
     assert(parseCli!Ci(["ci", "perf", "record", "t", "--", "sh", "-c", "exit 0"]));
+    // `--dry-run` normalization for build/test/run and `ci graph` subcommands.
+    assert(normalizeDryRunArgs(["ci", "build", ":base", "--dry-run"])
+        == ["ci", "build", ":base", "--dry-run=plan"]);
+    assert(normalizeDryRunArgs(["ci", "build", ":base", "--dry-run=explain"])
+        == ["ci", "build", ":base", "--dry-run=explain"]);
+    assert(normalizeDryRunArgs(["ci", "run", ":hue", "--dry-run", "--", "--dry-run"])
+        == ["ci", "run", ":hue", "--dry-run=plan", "--", "--dry-run"]);
+    assert(normalizeDryRunArgs(["ci", "--dry-run"]) == ["ci", "--dry-run"]);
+    assert(parseCli!Ci(normalizeDryRunArgs(["ci", "build", ":base", "--dry-run"])));
+    assert(parseCli!Ci(["ci", "build", ":base", "--dry-run=explain"]));
+    assert(parseCli!Ci(["ci", "graph", "deps", ":base", "--why", "reflection", "--format=tree"]));
+    assert(parseCli!Ci(["ci", "graph", "plan", ":base", "--for=test", "--only-misses", "--format=critical"]));
 }
 
 /// `args` as a trace may show them: the value of every credential option
@@ -2024,4 +2219,14 @@ string[] redactedArguments(const string[] args) @safe pure nothrow
     assert(redactedArguments(["stats", "--g=ghp_x"]) == ["stats", "--g=<token>"]);
     assert(redactedArguments(["test", "--from", "base"]) == ["test", "--from", "base"]);
     assert(redactedArguments(["perf", "record", "t", "--", "cc", "-g", "x.c"]) == ["perf", "record", "t", "--", "cc", "-g", "x.c"]);
+}
+
+@("cli.normalizeDryRunArgs.shortLOption")
+@safe unittest
+{
+    // `-L <level>` takes a value argument and must not be mistaken for a bare flag.
+    assert(normalizeDryRunArgs(["ci", "-L", "debug", "build", "--dry-run", ":math"])
+        == ["ci", "-L", "debug", "build", "--dry-run=plan", ":math"]);
+    assert(normalizeDryRunArgs(["ci", "build", "-L", "debug", "--dry-run", ":math"])
+        == ["ci", "build", "-L", "debug", "--dry-run=plan", ":math"]);
 }

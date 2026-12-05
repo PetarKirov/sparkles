@@ -892,6 +892,106 @@ struct FieldPolicy
     }
 }
 
+/// Compile-time guard invoked for non-value/function/`WireMatch`/type UDAs
+/// attached to an aggregate, field, or enum. Rejects bare factory templates
+/// (`@WireOptional`, `@WireName`, …), uncalled format-instantiated factories
+/// (`@WireOptional!Json`, …), bare or type-only `*Attr`/`WireMatchPolicy`
+/// structs (`@WireOptionalAttr`, `@(WireOptionalAttr!AnyFormat)`), bare
+/// template-only structs (`@WireConvert`, `@WireAs`, `@WireCheck`), bare or
+/// value `@WireMatch` / `@WireMatch()` / `@(WireMatch.first)` /
+/// `@(WireMatch.exactlyOne)`, and `@WireStrict` on non-struct sites.
+private template rejectBareWireUda(alias uda, string site, bool allowStrict)
+{
+    static if (is(typeof(uda) == void))
+    {
+        static if (!allowStrict)
+            static assert(!__traits(isSame, uda, WireStrict),
+                "wired: " ~ site ~ ": @WireStrict only applies to struct types");
+        static assert(!__traits(isSame, uda, WireOptional),
+            "wired: " ~ site ~ ": use @WireOptional() instead of bare @WireOptional");
+        static assert(!__traits(isSame, uda, WireName),
+            "wired: " ~ site ~ ": use @WireName(\"...\") instead of bare @WireName");
+        static assert(!__traits(isSame, uda, WireCase),
+            "wired: " ~ site ~ ": use @WireCase(...) instead of bare @WireCase");
+        static assert(!__traits(isSame, uda, WireRepr),
+            "wired: " ~ site ~ ": use @WireRepr(...) instead of bare @WireRepr");
+        static assert(!__traits(isSame, uda, WireAlias),
+            "wired: " ~ site ~ ": use @WireAlias(\"...\") instead of bare @WireAlias");
+        static assert(!__traits(isSame, uda, WireDefault),
+            "wired: " ~ site ~ ": use @WireDefault(...) instead of bare @WireDefault");
+        static assert(!__traits(isSame, uda, WireConvert),
+            "wired: " ~ site ~ ": use @WireConvert!(toWire, fromWire) instead of bare @WireConvert");
+        static assert(!__traits(isSame, uda, WireAs),
+            "wired: " ~ site ~ ": use @WireAs!Adapter instead of bare @WireAs");
+        static assert(!__traits(isSame, uda, WireCheck),
+            "wired: " ~ site ~ ": use @WireCheck!predicate instead of bare @WireCheck");
+        static assert(!__traits(isSame, uda, WireMatch.first),
+            "wired: " ~ site ~ ": use @(WireMatch.first!()) instead of bare @(WireMatch.first)");
+        static assert(!__traits(isSame, uda, WireMatch.exactlyOne),
+            "wired: " ~ site ~ ": use @(WireMatch.exactlyOne!()) instead of bare @(WireMatch.exactlyOne)");
+        static assert(!__traits(isSame, uda, WireOptionalAttr),
+            "wired: " ~ site ~ ": use @WireOptional() instead of bare @WireOptionalAttr");
+        static assert(!__traits(isSame, uda, WireNameAttr),
+            "wired: " ~ site ~ ": use @WireName(\"...\") instead of bare @WireNameAttr");
+        static assert(!__traits(isSame, uda, WireCaseAttr),
+            "wired: " ~ site ~ ": use @WireCase(...) instead of bare @WireCaseAttr");
+        static assert(!__traits(isSame, uda, WireReprAttr),
+            "wired: " ~ site ~ ": use @WireRepr(...) instead of bare @WireReprAttr");
+        static assert(!__traits(isSame, uda, WireAliasAttr),
+            "wired: " ~ site ~ ": use @WireAlias(\"...\") instead of bare @WireAliasAttr");
+        static assert(!__traits(isSame, uda, WireDefaultAttr),
+            "wired: " ~ site ~ ": use @WireDefault(...) instead of bare @WireDefaultAttr");
+        static assert(!__traits(isSame, uda, WireMatchPolicy),
+            "wired: " ~ site ~ ": use @(WireMatch.first!()) or @(WireMatch.exactlyOne!()) instead of bare @WireMatchPolicy");
+    }
+    else static if (is(typeof(uda) == function))
+    {
+        static if (__traits(compiles, TemplateOf!uda))
+        {
+            static assert(!__traits(isSame, TemplateOf!uda, WireOptional),
+                "wired: " ~ site ~ ": use @WireOptional!Format() instead of uncalled @WireOptional!Format");
+            static assert(!__traits(isSame, TemplateOf!uda, WireName),
+                "wired: " ~ site ~ ": use @WireName!Format(\"...\") instead of uncalled @WireName!Format");
+            static assert(!__traits(isSame, TemplateOf!uda, WireCase),
+                "wired: " ~ site ~ ": use @WireCase!Format(...) instead of uncalled @WireCase!Format");
+            static assert(!__traits(isSame, TemplateOf!uda, WireRepr),
+                "wired: " ~ site ~ ": use @WireRepr!Format(...) instead of uncalled @WireRepr!Format");
+            static assert(!__traits(isSame, TemplateOf!uda, WireAlias),
+                "wired: " ~ site ~ ": use @WireAlias!Format(\"...\") instead of uncalled @WireAlias!Format");
+        }
+    }
+    else static if (is(uda == WireMatch) || is(typeof(uda) == WireMatch))
+    {
+        static assert(false,
+            "wired: " ~ site ~ ": use @(WireMatch.first!()) or @(WireMatch.exactlyOne!()) instead of @WireMatch");
+    }
+    else static if (is(uda))
+    {
+        static if (__traits(compiles, TemplateOf!uda))
+        {
+            static if (!allowStrict)
+                static assert(!__traits(isSame, TemplateOf!uda, WireStrict),
+                    "wired: " ~ site ~ ": @WireStrict only applies to struct types");
+            static assert(!__traits(isSame, TemplateOf!uda, WireOptionalAttr),
+                "wired: " ~ site ~ ": use @WireOptional!Format() instead of type @(WireOptionalAttr!Format)");
+            static assert(!__traits(isSame, TemplateOf!uda, WireNameAttr),
+                "wired: " ~ site ~ ": use @WireName!Format(\"...\") instead of type @(WireNameAttr!Format)");
+            static assert(!__traits(isSame, TemplateOf!uda, WireCaseAttr),
+                "wired: " ~ site ~ ": use @WireCase!Format(...) instead of type @(WireCaseAttr!Format)");
+            static assert(!__traits(isSame, TemplateOf!uda, WireReprAttr),
+                "wired: " ~ site ~ ": use @WireRepr!Format(...) instead of type @(WireReprAttr!Format)");
+            static assert(!__traits(isSame, TemplateOf!uda, WireAliasAttr),
+                "wired: " ~ site ~ ": use @WireAlias!Format(\"...\") instead of type @(WireAliasAttr!Format)");
+            static assert(!__traits(isSame, TemplateOf!uda, WireDefaultAttr),
+                "wired: " ~ site ~ ": use @WireDefault(...) instead of type @(WireDefaultAttr!...)");
+            static assert(!__traits(isSame, TemplateOf!uda, WireMatchPolicy),
+                "wired: " ~ site ~ ": use @(WireMatch.first!Format) instead of type @(WireMatchPolicy!Format)");
+        }
+    }
+
+    enum bool rejectBareWireUda = true;
+}
+
 /// Declaration-only policy seeds for aggregate `T` under format `F`, resolved in one
 /// compile-time pass: one entry per field of `T.tupleof`, excluding the hidden
 /// context pointer of a nested struct. Exact-`F` attributes win over `AnyFormat`
@@ -911,6 +1011,13 @@ if (is(T == struct))
         CaseStyle aggStyle = CaseStyle.original;
         static foreach (uda; __traits(getAttributes, T))
         {
+            static if ((is(typeof(uda) == void) && !__traits(isSame, uda, WireStrict))
+                || is(typeof(uda) == function)
+                || is(uda == WireMatch)
+                || is(typeof(uda) == WireMatch)
+                || is(uda))
+                static assert(rejectBareWireUda!(uda, T.stringof, true));
+
             static if (is(typeof(uda) == WireCaseAttr!F))
             {
                 if (uda.target == WireTarget.all && aggTier < 2)
@@ -942,6 +1049,14 @@ if (is(T == struct))
 
             static foreach (uda; __traits(getAttributes, T.tupleof[i]))
             {{
+                static if (is(typeof(uda) == void)
+                    || is(typeof(uda) == function)
+                    || is(uda == WireMatch)
+                    || is(typeof(uda) == WireMatch)
+                    || is(uda))
+                    static assert(rejectBareWireUda!(uda,
+                        T.stringof ~ "." ~ __traits(identifier, T.tupleof[i]), false));
+
                 static if (is(typeof(uda) == WireAliasAttr!F)
                     || is(typeof(uda) == WireAliasAttr!AnyFormat))
                     p.aliases ~= uda.key;
@@ -1064,8 +1179,30 @@ if (is(T == struct))
 /// in declaration order: an explicit `@WireName!F` wins, then `@WireName!Any`,
 /// else the identifier recased (§5.1, §6). The shared rule of
 /// $(REF enumNames, sparkles,base,text,wire_names), which also enforces §5.5's
-/// uniqueness at compile time.
-alias wireNames(F, E, CaseStyle style) = enumNames!(F, E, style);
+/// uniqueness at compile time, plus the bare-`@Wire*` guard on `E` and its
+/// members.
+template wireNames(F, E, CaseStyle style)
+if (is(E == enum))
+{
+    static foreach (uda; __traits(getAttributes, E))
+        static if (is(typeof(uda) == void)
+            || is(typeof(uda) == function)
+            || is(uda == WireMatch)
+            || is(typeof(uda) == WireMatch)
+            || is(uda))
+            static assert(rejectBareWireUda!(uda, E.stringof, false));
+
+    static foreach (m; __traits(allMembers, E))
+        static foreach (uda; __traits(getAttributes, __traits(getMember, E, m)))
+            static if (is(typeof(uda) == void)
+                || is(typeof(uda) == function)
+                || is(uda == WireMatch)
+                || is(typeof(uda) == WireMatch)
+                || is(uda))
+                static assert(rejectBareWireUda!(uda, E.stringof ~ "." ~ m, false));
+
+    alias wireNames = enumNames!(F, E, style);
+}
 
 // One aggregate exercising every FieldPolicy component at once: renamed,
 // slot-targeted, optional, match-tuned, and plain fields side by side.
@@ -1148,4 +1285,141 @@ alias wireNames(F, E, CaseStyle style) = enumNames!(F, E, style);
     static assert(__traits(isNested, Nested));
     static assert(fieldPolicies!(Json, Nested).length == 1);
     static assert(fieldPolicies!(Json, Nested)[0].key == "visibleField");
+}
+
+// Bare `@Wire*` factory templates and uncalled `@Wire*!Format` instantiations
+// fail at compile time instead of being silently ignored; unrelated user
+// template/function UDAs and bare `@WireStrict` remain accepted.
+@("wired.policy.rejectBareWireUda")
+@safe pure unittest
+{
+    struct Json
+    {
+    }
+
+    static struct BareOpt { @WireOptional int a; }
+    static struct BareOptFmt { @WireOptional!Json int a; }
+    static struct BareOptAttr { @WireOptionalAttr int a; }
+    static struct TypeOptAttr { @(WireOptionalAttr!AnyFormat) int a; }
+    static struct BareName { @WireName int a; }
+    static struct BareCase { @WireCase int a; }
+    static struct BareRepr { @WireRepr int a; }
+    static struct BareAlias { @WireAlias int a; }
+    static struct BareDefault { @WireDefault int a; }
+    static struct BareConvert { @WireConvert int a; }
+    static struct BareAs { @WireAs int a; }
+    static struct BareCheck { @WireCheck int a; }
+    static struct BareMatch { @WireMatch int a; }
+    static struct ValueMatch { @WireMatch() int a; }
+    static struct BareMatchFirst { @(WireMatch.first) int a; }
+    static struct BareMatchExact { @(WireMatch.exactlyOne) int a; }
+    static struct FieldStrict { @WireStrict int a; }
+    static struct FieldStrictFmt { @WireStrict!Json int a; }
+    @WireCase static struct BareAggCase { int a; }
+    // These 5 `@Wire*!Json` forms were already rejected before this guard when
+    // `wired` inspected them; kept here as regression coverage alongside `@WireOptional!Json`.
+    static struct BareNameFmt { @WireName!Json int a; }
+    static struct BareCaseFmt { @WireCase!Json int a; }
+    static struct BareReprFmt { @WireRepr!Json int a; }
+    static struct BareAliasFmt { @WireAlias!Json int a; }
+    @WireCase!Json static struct BareAggCaseFmt { int a; }
+
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareOpt)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareOptFmt)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareOptAttr)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, TypeOptAttr)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareName)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareNameFmt)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareCase)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareCaseFmt)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareRepr)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareReprFmt)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareAlias)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareAliasFmt)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareDefault)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareConvert)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareAs)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareCheck)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareMatch)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, ValueMatch)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareMatchFirst)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareMatchExact)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, FieldStrict)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, FieldStrictFmt)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareAggCase)));
+    static assert(!__traits(compiles, fieldPolicies!(Json, BareAggCaseFmt)));
+
+    // Enums and enum members: bare `@Wire*` attributes fail at compile time too.
+    enum BareEnumMemberName { @WireName fooBar }
+    enum BareEnumMemberAlias { @WireAlias fooBar }
+    @WireCase enum BareEnumCase { fooBar }
+    @WireRepr enum BareEnumRepr { fooBar }
+    @WireStrict enum BareEnumStrict { fooBar }
+
+    static assert(!__traits(compiles, wireNames!(Json, BareEnumMemberName, CaseStyle.original)));
+    static assert(!__traits(compiles, wireNames!(Json, BareEnumMemberAlias, CaseStyle.original)));
+    static assert(!__traits(compiles, wireNames!(Json, BareEnumCase, CaseStyle.original)));
+    static assert(!__traits(compiles, wireNames!(Json, BareEnumRepr, CaseStyle.original)));
+    static assert(!__traits(compiles, wireNames!(Json, BareEnumStrict, CaseStyle.original)));
+
+    // Positive controls: valid calls, bare @WireStrict on structs, and user template/function UDAs.
+    template UserTag(T = int) {}
+    static void userFn() {}
+
+    @WireStrict
+    @UserTag
+    @userFn
+    static struct Valid
+    {
+        @WireOptional() @UserTag @userFn int a;
+        @WireOptional!Json() int b;
+    }
+
+    static assert(fieldPolicies!(Json, Valid).length == 2);
+    static assert(fieldPolicies!(Json, Valid)[0].optional);
+    static assert(fieldPolicies!(Json, Valid)[1].optional);
+
+    @WireCase(CaseStyle.snakeCase)
+    @UserTag
+    enum ValidEnum
+    {
+        @WireName("x") @UserTag @userFn fooBar,
+        bazQux,
+    }
+
+    static assert(wireNames!(Json, ValidEnum, resolveCaseStyle!(Json, ValidEnum))
+        == ["x", "baz_qux"]);
+
+    // Multiple type UDAs on the same struct, enum, or enum members must compile
+    // without symbol collisions in the `static foreach` guard.
+    struct FmtA {}
+    struct FmtB {}
+    static bool alwaysOk(T)(in T) => true;
+    static struct DummyAdapter
+    {
+        static int toWire(F, T)(T) => 0;
+        static T fromWire(F, T)(int) => T.init;
+    }
+
+    @(WireStrict!FmtA)
+    @(WireStrict!FmtB)
+    static struct MultiStrictStruct { int a; }
+    static assert(fieldPolicies!(Json, MultiStrictStruct).length == 1);
+
+    @(WireCheck!alwaysOk)
+    @(WireCheck!(alwaysOk, "msg"))
+    enum MultiCheckEnum { a }
+    static assert(wireNames!(Json, MultiCheckEnum, CaseStyle.original) == ["a"]);
+
+    enum MultiMemberCheckEnum
+    {
+        @(WireCheck!alwaysOk) a,
+        @(WireCheck!alwaysOk) b,
+    }
+    static assert(wireNames!(Json, MultiMemberCheckEnum, CaseStyle.original) == ["a", "b"]);
+
+    @(WireAs!(DummyAdapter, FmtA))
+    @(WireAs!(DummyAdapter, FmtB))
+    enum MultiAsEnum { a }
+    static assert(wireNames!(Json, MultiAsEnum, CaseStyle.original) == ["a"]);
 }
