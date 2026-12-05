@@ -672,7 +672,7 @@ are the implicit tracks before the explicit grid.
 */
 /**
 Round 3: placement is a function of the grid's params and children (fixed for the frame), the explicit
-grid's size and auto-repeat, the subgridded axes, the line names inherited and the layout asking: a grid solved several
+grid's size and auto-repeat, the subgridded axes, the line names inherited and the asking layout's writing mode and direction: a grid solved several
 times a frame (each measure, intrinsic query and arrange; a subgrid inside every one of its host's
 solves) placed its items each time. The placement is memoised per frame under those inputs.
 */
@@ -683,8 +683,10 @@ private Placed[] place(in Inst inst, int nCols, int nRows, out int outCols, out 
     ulong key = mix64(mix64(mix64(cast(uint) nCols, cast(uint) nRows), mix64(cast(uint) (repAtC + 1), cast(uint) repNC)),
         mix64(mix64(cast(uint) (repAtR + 1), cast(uint) repNR), (fixedCols ? 1 : 0) | (fixedRows ? 2 : 0)));
     key = mix64(mix64(key, hashInts(inst.inhC)), hashInts(inst.inhR));
-    // (and the layout running: its writing mode and direction orient the accessors placement reads)
-    key = mix64(key, ctx.selfElem.n);
+    // (and the layout running: its writing mode and direction orient the accessors placement reads, not
+    // which layout it is: a subgrid placed for its host and for itself, at every level of a nesting, shares one)
+    const se = ctx.selfEnv();
+    key = mix64(key, (se.vertical ? 1 : 0) | (se.vrl ? 2 : 0) | (se.rtl ? 4 : 0));
     if (const m = ctx.memoOf(inst.self, key))
     {
         const head = memoHead(m);
