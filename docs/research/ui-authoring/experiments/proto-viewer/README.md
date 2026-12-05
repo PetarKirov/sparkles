@@ -336,7 +336,12 @@ at free sizes`):
 [`out/iter/`](out/iter/) holds the same pages on `q9-iter` (round 2), and
 `golden-toolbar-grid-700.png`: the hand-made golden matches it too (4 of 4).
 
-`adapters/q9iter/core/` is synced with round 2's final `../ui-q9-iter/src`
+Round 3 resynced it (`ea3eaa329`, round 3's final code: the viewer's fixes, the fuzz fixes and the
+line-budget protocol) and retook the shots that changed: `forms-px-360` (the subgrid form keeps
+"Europe/London" whole, and the `Sizing.group` form below it stacks each label over its value below
+480 px, so "ada@example.org" stays whole too), `dashboard-px-*` (the toolbar a spacing step from the
+heading, centred on it, its "»" beside its items) and `toolbar-grid-px-*` ("»" beside the items).
+Before that, `adapters/q9iter/core/` was synced with round 2's final `../ui-q9-iter/src`
 (`45f598fdb`, after the baselines, atomic inline lines, line-clamp and the font
 tier). The shots were regenerated from that core and came out byte-identical to
 the ones taken mid-way through round 2: the rest of the round changed none of
