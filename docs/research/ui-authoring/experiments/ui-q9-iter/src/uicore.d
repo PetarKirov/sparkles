@@ -580,7 +580,7 @@ struct LayoutCtx
     {
         if (cb < 0 || ui.nodes[e.n].css == none)
             return 0;
-        const b = ui.cssTab[ui.nodes[e.n].css];
+        ref const b = ui.cssTab[ui.nodes[e.n].css];
         int side(ubyte bit, ushort pct) => b.padPctMask & bit ? cast(int) (cast(long) cb * pct / 100) : 0;
         return side(Margin.T, b.padPct.t) + side(Margin.B, b.padPct.b);
     }
@@ -613,7 +613,7 @@ struct LayoutCtx
     /// Padding plus border on each side.
     Pad insetOf(Elem e) scope @safe pure nothrow @nogc
     {
-        const r = ui.nodes[e.n];
+        ref const r = ui.nodes[e.n];
         if (vm && vrl) // Round 2: logical (inline start = top, block start = right in vertical-rl)
             return Pad(sat16(r.pad.t + r.border), sat16(r.pad.r + r.border), sat16(r.pad.b + r.border), sat16(r.pad.l + r.border));
         if (vm) // Round 2: logical (inline start = top, block start = left)
@@ -636,12 +636,12 @@ struct LayoutCtx
     /// width); −1: indefinite.
     int pctBaseOf(Elem e, bool height) scope @safe pure nothrow @nogc
     {
-        const r = ui.nodes[e.n];
+        ref const r = ui.nodes[e.n];
         if (r.parent == none)
             return height ? -1 : r.cbW;
         if (height)
             return ui.knownHeight(r.parent);
-        const p = ui.nodes[r.parent];
+        ref const p = ui.nodes[r.parent];
         return r.cbW >= 0 ? r.cbW : p.wMode == SizeMode.fixed
             ? ui.clampSize(r.parent, false, p.wValue, -1, -1, false) - p.pad.l - p.pad.r - 2 * p.border : -1;
     }
@@ -649,7 +649,7 @@ struct LayoutCtx
     /// content, in a parallel writing mode, and no scroll container): else it is synthesised from an edge.
     bool ownBaselineOf(Elem e) scope @safe pure nothrow @nogc
     {
-        const r = ui.nodes[e.n];
+        ref const r = ui.nodes[e.n];
         if (r.env.vertical != ui.nodes[self].env.vertical || (r.css != none && (r.clipX || r.clipY)))
             return false;
         if (r.kind == Kind.text)
@@ -715,7 +715,7 @@ struct LayoutCtx
     {
         if (cb < 0 || ui.nodes[e.n].css == none)
             return 0;
-        const b = ui.cssTab[ui.nodes[e.n].css];
+        ref const b = ui.cssTab[ui.nodes[e.n].css];
         int side(ubyte bit, ushort pct) => b.padPctMask & bit ? cast(int) (cast(long) cb * pct / 100) : 0;
         return vm ? 0 : side(Margin.L, b.padPct.l) + side(Margin.R, b.padPct.r); // (vm: `logicalInline` adds it)
     }
@@ -730,7 +730,7 @@ struct LayoutCtx
     /// Round 2: `e`'s min-/max-content width when its border-box height is `h`.
     int intrinsicAtHeight(Elem e, bool min, int h) scope @safe pure nothrow @nogc
     {
-        const r = ui.nodes[e.n];
+        ref const r = ui.nodes[e.n];
         return ui.intrinsicWAtHeight(e.n, min, h - r.pad.t - r.pad.b - 2 * r.border);
     }
     /// Round 2: `e` is an orthogonal flow here (its writing mode's inline axis is not ours).
@@ -767,7 +767,7 @@ struct LayoutCtx
     /// (this grid's content-box coordinates).
     void hoist(Elem d, Rect rel) scope @safe pure nothrow @nogc => ui.setHoistCb(self, d.n, rel);
     /// Whether `e` is out of flow (absolutely positioned: its parent's layout places it).
-    bool absoluteOf(Elem e) scope @safe pure nothrow @nogc => ui.cssOf(e.n).absolute;
+    bool absoluteOf(Elem e) scope @safe pure nothrow @nogc => ui.nodes[e.n].css != none && ui.cssTab[ui.nodes[e.n].css].absolute;
 
     /// Whether `e` joined `host` (it declared `hostKind` = host's kind and `host` is its nearest such ancestor).
     bool participantOf(Elem e, Elem host) scope @safe pure nothrow @nogc => ui.nodes[e.n].host == host.n;
@@ -1389,6 +1389,8 @@ struct NodeRec
     bool heightDep;      // it or a descendant has an aspect ratio and a percentage height (its width may follow a height)
     int relCbW = -1, relCbH = -1; // Round 2: the box its relative offsets' percentages resolve against (a grid area), −1: the parent's content box
     bool definiteH;      // its parent's layout made its height definite (`Child.definiteH`)
+    // Round 3
+    bool kidsCss;        // a child has CSS box properties (`css`): else its flow loops skip their margin and clamp tests
 }
 
 /// Q2:len: an element's lengths, kept until layout resolves them.
@@ -1976,7 +1978,7 @@ struct Ui
     /// (never a width) to the nearest unit, half up: what components and painters see stays integer.
     Rect rectOf(Node n) const @safe pure nothrow @nogc
     {
-        const r = nodes[n.index];
+        ref const r = nodes[n.index];
         if (layoutScale <= 1)
             return Rect(r.x, r.y, r.w, r.h);
         int e(int v) => cast(int) ((cast(long) v + layoutScale / 2 + (cast(long) layoutScale << 32)) / layoutScale
@@ -2079,7 +2081,7 @@ struct Ui
     {
         if (rec.lens == none)
             return;
-        const L = lensTab[rec.lens];
+        ref const L = lensTab[rec.lens];
         int at(in Len l)
         {
             count(stats.lensResolved);
@@ -2284,7 +2286,7 @@ struct Ui
     private void applyCb(uint c, int cbW) @safe pure nothrow @nogc
     {
         ref r = nodes[c];
-        const b = cssTab[r.css];
+        ref const b = cssTab[r.css];
         r.cbW = cbW;
         ushort side(ubyte bit, ushort base, ushort pct) => b.padPctMask & bit
             ? sat16(cbW < 0 ? base : base + cast(long) cbW * pct / 100) : base;
@@ -2308,7 +2310,15 @@ struct Ui
     }
 
     /// Round 1: undoes the contexts and speculative publications above the marks.
+    /// Round 3: the common case (nothing to undo) inline; round 2's kinds made the loop too big to inline.
+    pragma(inline, true)
     private void unwind(size_t basisMark, size_t pubMark) @safe pure nothrow @nogc
+    {
+        if (basisUndo.length > basisMark || pubUndo.length > pubMark)
+            unwindSlow(basisMark, pubMark);
+    }
+
+    private void unwindSlow(size_t basisMark, size_t pubMark) @safe pure nothrow @nogc
     {
         while (basisUndo.length > basisMark)
         {
@@ -2338,8 +2348,13 @@ struct Ui
     /// basis width of its container (none for a container's height: the
     /// query sets it) and what was published into its subtree.
     private ulong ctxKey(uint n, bool height) const @safe pure nothrow @nogc
-        => mix(mix(height && nodes[n].container || !nodes[n].provisional ? 0 : cast(ulong) (basisWidth(n) + 2),
-            n < subPub.length ? subPub[n] : 0), cast(ulong) (nodes[n].cbW + 2)); // Round 2: its percentage padding's basis // a subtree with no container length does not depend on a basis
+    {
+        // a subtree with no container length does not depend on a basis
+        const k = mix(height && nodes[n].container || !nodes[n].provisional ? 0 : cast(ulong) (basisWidth(n) + 2),
+            n < subPub.length ? subPub[n] : 0);
+        // Round 2: its percentage padding's basis (Round 3: only a node with CSS has one: its `cbW` is −1 else)
+        return nodes[n].css == none ? k : mix(k, cast(ulong) (nodes[n].cbW + 2));
+    }
 
     private static size_t qslot(uint n, uint kind, int w, ulong ctx) @safe pure nothrow @nogc
         => cast(size_t) mix(mix(n, kind + (cast(ulong) cast(uint) w << 8)), ctx);
@@ -2450,7 +2465,7 @@ struct Ui
     /// Round 2: node `n`'s item record if its kind is `kind`.
     package const(void)* itemPtr(uint n, ulong kind) const @trusted pure nothrow @nogc
     {
-        const r = nodes[n];
+        ref const r = nodes[n];
         if (r.ext == none || !exts[r.ext].item.isSet || exts[r.ext].item.kind != kind)
             return null;
         return &arena[exts[r.ext].item.params];
@@ -2459,7 +2474,7 @@ struct Ui
     /// The layout params of node `n` if its layout's kind is `kind`.
     package const(void)* paramsPtr(uint n, ulong kind) const @trusted pure nothrow @nogc
     {
-        const r = nodes[n];
+        ref const r = nodes[n];
         if (r.ext == none || exts[r.ext].custom.kind != kind)
             return null;
         return &arena[exts[r.ext].custom.params];
@@ -2563,7 +2578,7 @@ struct Ui
     /// The width node `c` takes as a flow child at `fit` (and `group`).
     package int fitWOf(uint c) @safe pure nothrow @nogc
     {
-        const k = nodes[c];
+        ref const k = nodes[c];
         if (k.wMode == SizeMode.group)
             return groupsByTable ? groupMax[k.wValue & 15] : groupWidth(c);
         if (!q2Dispatch)
@@ -2595,7 +2610,7 @@ struct Ui
     */
     package bool hostSizedH(uint n) const @safe pure nothrow @nogc
     {
-        const r = nodes[n];
+        ref const r = nodes[n];
         if (r.host == none || r.host != r.parent || r.ext == none)
             return false;
         const s = exts[r.ext].custom.hostSized;
@@ -2608,7 +2623,7 @@ struct Ui
             count(stats.minQ);
         else
             count(stats.maxQ);
-        const r = nodes[n];
+        ref const r = nodes[n];
         const cache = intrinsicCache && !r.groupBelow && r.wMode != SizeMode.group && knownDepth == 0;
         const key = cache ? ctxKey(n, false) : 0;
         int v, b;
@@ -2656,7 +2671,7 @@ struct Ui
     /// The content's min-/max-content width, whatever the node's own sizing.
     private int contentW(uint n, bool min) @safe pure nothrow @nogc
     {
-        const r = nodes[n];
+        ref const r = nodes[n];
         const inset = r.pad.l + r.pad.r + 2 * r.border;
         if (r.container) // inline-size containment: as if empty
         {
@@ -2681,7 +2696,7 @@ struct Ui
         }
         if (r.ext != none && exts[r.ext].custom.active)
         {
-            const c = exts[r.ext].custom;
+            ref const c = exts[r.ext].custom;
             if (c.intrinsic !is null)
                 return runIntrinsic(n, min ? Intrinsic.minContent : Intrinsic.maxContent) + inset;
             if (c.measure !is null)
@@ -2714,8 +2729,8 @@ struct Ui
             return nodes[n].fitW;
         }
         count(stats.measures);
-        const r = nodes[n];
-        const c = exts[r.ext].custom;
+        ref const r = nodes[n];
+        ref const c = exts[r.ext].custom;
         const d = measureDepth++;
         specDepth++;
         const bm = basisUndo.length, pm = pubUndo.length;
@@ -2832,7 +2847,7 @@ struct Ui
     }
 
     pragma(inline, true)
-    package uint open(NodeRec rec, EnvOverride over, bool disabled) @safe pure nothrow @nogc
+    package uint open(ref NodeRec rec, EnvOverride over, bool disabled) @safe pure nothrow @nogc
     {
         ulong id;
         prepare(rec); // Q2
@@ -2863,21 +2878,24 @@ struct Ui
         foreach (ref c; run)
         {
             kids ~= c.node;
-            const k = nodes[c.node];
+            ref const k = nodes[c.node];
             if (k.provisional) // Q2: a provisional fit below makes this one provisional
                 rec.provisional = true;
             if (k.groupBelow || k.wMode == SizeMode.group) // Round 1
                 rec.groupBelow = true;
             if (k.heightDep) // Round 2
                 rec.heightDep = true;
+            if (k.css != none) // Round 3
+                rec.kidsCss = true;
             if (c.floating)
                 continue;
             if (!k.fitStable && (k.hMode != SizeMode.fixed || k.css != none)) // Round 2: a fixed height may clamp
                 kidsStable = false;
             flow++;
             // Round 2: a child's outer size (its margins; a percentage is 0 until layout)
-            const mh = marginH(c.node, -1), mv = marginV(c.node, -1);
-            const cw = clampSize(c.node, false, c.w), chh = clampSize(c.node, true, c.h); // its min/max apply
+            const css = k.css != none; // Round 3: one test, not four
+            const mh = css ? marginH(c.node, -1) : 0, mv = css ? marginV(c.node, -1) : 0;
+            const cw = css ? clampSize(c.node, false, c.w) : c.w, chh = css ? clampSize(c.node, true, c.h) : c.h; // its min/max apply
             const a = horizontal ? cw + mh : chh + mv;
             const b = horizontal ? chh + mv : cw + mh;
             if (overlay)
@@ -3006,7 +3024,7 @@ struct Ui
     }
 
     /// A container: open, evaluate each child slot in order, close.
-    package Node container(NodeRec rec, EnvOverride over, bool disabled,
+    package Node container(ref NodeRec rec, EnvOverride over, bool disabled,
         scope ChildFn[] children) @safe pure nothrow @nogc
     {
         const saved = currentEnv;
@@ -3019,7 +3037,7 @@ struct Ui
 
     /// A leaf with its own content size.
     pragma(inline, true)
-    package Node leaf(NodeRec rec, uint w, uint h) @safe pure nothrow @nogc
+    package Node leaf(ref NodeRec rec, uint w, uint h) @safe pure nothrow @nogc
     {
         prepare(rec); // Q2
         if (rec.kind == Kind.text && surface.backend == Backend.gui) // Q2: measured at its size
@@ -3128,10 +3146,10 @@ struct Ui
     private void fillChildren(ref RawBuffer!Child into, uint n, bool raw = false) @safe pure nothrow @nogc
     {
         into.clear();
-        const r = nodes[n];
+        ref const r = nodes[n];
         foreach (c; kids[r.kidStart .. r.kidStart + r.childCount])
         {
-            const k = nodes[c];
+            ref const k = nodes[c];
             // Q2: a lazy child's fit is a query (unless the layout queries itself)
             const fw = k.provisional && !raw && q2Dispatch ? fitWOf(c) : k.fitW;
             // Round 1: only where the fit width means something (a grow child's is 0: measuring it there
@@ -3153,8 +3171,8 @@ struct Ui
             return Measured(nodes[n].fitW, nodes[n].fitH);
         }
         count(stats.measures);
-        const r = nodes[n];
-        const c = exts[r.ext].custom;
+        ref const r = nodes[n];
+        ref const c = exts[r.ext].custom;
         const d = measureDepth++;
         if (d + 1 > maxMeasureDepth)
             maxMeasureDepth = d + 1;
@@ -3301,7 +3319,18 @@ struct Ui
     /// question computed once; a container's width is this query's context.
     package int heightFor(uint n, int w) @safe pure nothrow @nogc
     {
-        const r = nodes[n];
+        ref const r = nodes[n];
+        if (r.css != none || r.env.vertical) // Round 3: the CSS and writing-mode cases out of line
+            return heightForSlow(n, w);
+        if (r.hMode == SizeMode.fixed)
+            return r.hValue;
+        int b;
+        return heightBase(n, w, b);
+    }
+
+    private int heightForSlow(uint n, int w) @safe pure nothrow @nogc
+    {
+        ref const r = nodes[n];
         if (r.env.vertical && r.parent != none && !nodes[r.parent].env.vertical)
             return verticalHeight(n, w);
         if (r.css == none)
@@ -3338,7 +3367,7 @@ struct Ui
     /// Round 2: node `n`'s padding box, absolute.
     private Rect paddingBox(uint n) const @safe pure nothrow @nogc
     {
-        const r = nodes[n];
+        ref const r = nodes[n];
         const pb = r.css != none ? cssTab[r.css].border : Pad.init;
         return Rect(r.x + r.border + pb.l, r.y + r.border + pb.t, r.w - 2 * r.border - pb.l - pb.r, r.h - 2 * r.border - pb.t - pb.b);
     }
@@ -3511,6 +3540,36 @@ struct Ui
     package int marginT(uint n, int cbW) const @safe pure nothrow @nogc
         => nodes[n].css == none ? 0 : (cssTab[nodes[n].css].margin.autos & Margin.T ? 0 : cssTab[nodes[n].css].margin.resolved(cbW).t);
 
+    // Round 3: the same, compiled out where a parent knows none of its children has CSS (`kidsCss`)
+    pragma(inline, true)
+    private int marginAx(bool css, bool vertical)(uint c, int cbW) const @safe pure nothrow @nogc
+    {
+        static if (!css)
+            return 0;
+        else static if (vertical)
+            return marginV(c, cbW);
+        else
+            return marginH(c, cbW);
+    }
+    pragma(inline, true)
+    private int marginSide(bool css, bool left)(uint c, int cbW) const @safe pure nothrow @nogc
+    {
+        static if (!css)
+            return 0;
+        else static if (left)
+            return marginL(c, cbW);
+        else
+            return marginT(c, cbW);
+    }
+    pragma(inline, true)
+    private int clampT(bool css)(uint n, bool height, int v, int cb = -1, int w = -1) @safe pure nothrow @nogc
+    {
+        static if (!css)
+            return v;
+        else
+            return clampSize(n, height, v, cb, w);
+    }
+
     // ── Round 2: vertical writing modes (an orthogonal flow inside a horizontal parent) ─────────
     // A layout measures logically (`measure`: inline size in, block size out); for a vertical node
     // the core reads its inline size as its height and its block size as its width.
@@ -3648,7 +3707,7 @@ struct Ui
     /// (`pushKnownH`), or a fixed height; −1: unknown.
     private int knownHeight(uint p) @safe pure nothrow @nogc
     {
-        const r = nodes[p];
+        ref const r = nodes[p];
         // a grid's items resolve percentages against their grid areas (the grid pushes those itself)
         if (r.ext != none && exts[r.ext].custom.placesAbsolute)
             return -1;
@@ -3715,8 +3774,8 @@ struct Ui
 
     private int clampSlow(uint n, bool height, int v, int cb, int w, bool keys) @safe pure nothrow @nogc
     {
-        const r = nodes[n];
-        const b = cssTab[r.css];
+        ref const r = nodes[n];
+        ref const b = cssTab[r.css];
         // Round 2: a percentage min/max height resolves against the parent's known or fixed height
         if (height && cb < 0 && r.parent != none && (b.maxH.mode == SizeMode.percent || b.minH.mode == SizeMode.percent))
             cb = knownHeight(r.parent);
@@ -3758,10 +3817,10 @@ struct Ui
     package int limitSize(uint n, bool height, bool isMax, int cb, int dflt, int w = -1, bool keys = true)
         @safe pure nothrow @nogc
     {
-        const r = nodes[n];
+        ref const r = nodes[n];
         if (r.css == none)
             return dflt;
-        const b = cssTab[r.css];
+        ref const b = cssTab[r.css];
         if (const key = height ? (isMax ? b.maxHKey : b.minHKey) : (isMax ? b.maxWKey : b.minWKey))
         {
             if (!keys || r.env.vertical) // (a vertical box's keywords: not lowered)
@@ -3825,15 +3884,22 @@ struct Ui
     /// Round 1: the width a core flow box `p` gives child `c` from inner
     /// width `innerW` — the one rule `arrangeFlow`/`arrangeOverlay` and the
     /// height queries share, so measure and arrange agree.
+    /// Round 3: a child without CSS box properties takes round 1's rule (no margins, clamps or padding basis).
+    pragma(inline, true)
     private int flowChildW(uint p, uint c, int innerW) @safe pure nothrow @nogc
+        => nodes[c].css == none ? flowChildWT!false(p, c, innerW) : flowChildWT!true(p, c, innerW);
+
+    pragma(inline, true) // Round 3: as round 1 had it (the CSS calls grew it past the inliner's budget)
+    private int flowChildWT(bool css)(uint p, uint c, int innerW) @safe pure nothrow @nogc
     {
-        setCb(c, innerW); // Round 2: its percentage padding
-        const r = nodes[p];
-        const k = nodes[c];
-        int w = clampSize(c, false, resolve(k.wMode, k.wValue, fitWOf(c), innerW), innerW);
-        const room = innerW - marginH(c, innerW); // Round 2: less its margins
+        static if (css)
+            setCb(c, innerW); // Round 2: its percentage padding
+        ref const r = nodes[p];
+        ref const k = nodes[c];
+        int w = clampT!css(c, false, resolve(k.wMode, k.wValue, fitWOf(c), innerW), innerW);
+        const room = innerW - marginAx!(css, false)(c, innerW); // Round 2: less its margins
         if (r.dir == Dir.column && (k.wMode == SizeMode.fit || k.wMode == SizeMode.group) && w > room && !r.clipX)
-            w = clampSize(c, false, room, innerW);
+            w = clampT!css(c, false, room, innerW);
         return w;
     }
 
@@ -3896,7 +3962,7 @@ struct Ui
     /// `arrangeFlow` gives them (fit, then the leftover to grow, integer-exact), the tallest.
     private int rowHeight(uint n, int innerW) @safe pure nothrow @nogc
     {
-        const r = nodes[n];
+        ref const r = nodes[n];
         const ks = kids[r.kidStart .. r.kidStart + r.childCount];
         int used, weight, flow;
         foreach (c; ks)
@@ -3945,20 +4011,23 @@ struct Ui
     {
         if (nodes[n].container) // Q2:container: resolve its lengths at the width it got
             rebase(n, nodes[n].w);
-        const r = nodes[n];
-        if (r.childCount == 0 && r.ext == none)
+        if (nodes[n].childCount == 0 && nodes[n].ext == none)
         {
             nodes[n].arranged = true;
             return;
         }
+        if (nodes[n].ext != none && exts[nodes[n].ext].build !is null)
+        {
+            ref const b = nodes[n];
+            buildDeferred(n, Size(b.w - b.pad.l - b.pad.r - 2 * b.border, b.h - b.pad.t - b.pad.b - 2 * b.border)); // mechanism (b'): build during layout
+        }
+        // Round 3: by reference from here on (a copy of the record cost ~40 instructions a node): only a
+        // deferred build (above) appends to the node table, and this node's children arrange last
+        ref const r = nodes[n];
         const ox = r.x + r.pad.l + r.border, oy = r.y + r.pad.t + r.border;
         const innerW = r.w - r.pad.l - r.pad.r - 2 * r.border;
         const innerH = r.h - r.pad.t - r.pad.b - 2 * r.border;
-        const ks = kids[r.kidStart .. r.kidStart + r.childCount];
-
-        if (r.ext != none && exts[r.ext].build !is null)
-            buildDeferred(n, Size(innerW, innerH)); // mechanism (b'): build during layout
-        const ks2 = kids[nodes[n].kidStart .. nodes[n].kidStart + nodes[n].childCount];
+        const ks2 = kids[r.kidStart .. r.kidStart + r.childCount];
 
         // Round 2: a definite height below which a width follows a height (an aspect ratio under a
         // percentage chain) is known to the intrinsic queries its layout asks
@@ -3995,7 +4064,7 @@ struct Ui
                 // the containing block: the nearest positioned ancestor's padding box, or (hoisted through
                 // static boxes) the grid area an ancestor grid gave it; a static parent's content box is the
                 // static-position rectangle (css-grid-2 §10.2)
-                const kb = cssTab[k.css];
+                ref const kb = cssTab[k.css];
                 Rect cb;
                 if (pStatic && kb.hoistSet)
                     cb = kb.hoistCb;
@@ -4023,24 +4092,12 @@ struct Ui
                 + (k.attachX == Align.end ? baseW - k.w : k.attachX == Align.center ? (baseW - k.w) / 2 : 0);
             k.y = (k.floatTo == FloatTo.root ? 0 : r.y) + k.floatY;
         }
-        // Round 2: CSS `position: relative` offsets move an in-flow child after its parent placed it
-        // (left wins over right, top over bottom; percentages of the content box)
+        // Q9:laidout: every in-flow child's rectangle is now final (Round 3: one pass with the relative offsets)
         foreach (c; ks2)
         {
             ref k = nodes[c];
-            if (k.floating || k.css == none || cssTab[k.css].absolute || !cssTab[k.css].inset.set)
-                continue;
-            const ins = cssTab[k.css].inset;
-            int pv(int v, ubyte bit, int len) => ins.pcts & bit ? cast(int) (cast(long) len * v / 100) : v;
-            const cw = k.relCbW >= 0 ? k.relCbW : innerW, ch = k.relCbH >= 0 ? k.relCbH : innerH;
-            k.relCbW = k.relCbH = -1;
-            k.x += ins.set & Margin.L ? pv(ins.l, Margin.L, cw) : ins.set & Margin.R ? -pv(ins.r, Margin.R, cw) : 0;
-            k.y += ins.set & Margin.T ? pv(ins.t, Margin.T, ch) : ins.set & Margin.B ? -pv(ins.b, Margin.B, ch) : 0;
-        }
-        // Q9:laidout: every in-flow child's rectangle is now final
-        foreach (c; ks2)
-        {
-            ref k = nodes[c];
+            if (!k.floating && k.css != none)
+                relativeOffset(k, innerW, innerH);
             if (k.overlay)
                 continue;
             k.placed = true;
@@ -4053,15 +4110,38 @@ struct Ui
         nodes[n].arranged = true; // Round 1: what it published (setResult) is final
         if (nodes[n].hidden) // Round 1: its layout hid it (`hideSelf`)
             return;
-        foreach (c; ks2)
+        // (by index: a child's deferred build appends to `kids`, which may move; `r` is not read again)
+        const kidStart = r.kidStart, kidCount = r.childCount;
+        foreach (i; 0 .. kidCount)
+        {
+            const c = kids[kidStart + i];
             if (!nodes[c].hidden && !nodes[c].overlay) // Q9:hide, Q9:overlay
                 arrangeNode(c);
-        cast(void) ks;
+        }
     }
 
-    private void arrangeFlow(uint n, int ox, int oy, int innerW, int innerH) @safe pure nothrow @nogc
+    /// Round 2: CSS `position: relative` offsets move in-flow child `k` after its parent placed it (left
+    /// wins over right, top over bottom; percentages of the content box, or of the grid area it was given).
+    private void relativeOffset(ref NodeRec k, int innerW, int innerH) @safe pure nothrow @nogc
     {
-        const r = nodes[n];
+        if (cssTab[k.css].absolute || !cssTab[k.css].inset.set)
+            return;
+        const ins = cssTab[k.css].inset;
+        int pv(int v, ubyte bit, int len) => ins.pcts & bit ? cast(int) (cast(long) len * v / 100) : v;
+        const cw = k.relCbW >= 0 ? k.relCbW : innerW, ch = k.relCbH >= 0 ? k.relCbH : innerH;
+        k.relCbW = k.relCbH = -1;
+        k.x += ins.set & Margin.L ? pv(ins.l, Margin.L, cw) : ins.set & Margin.R ? -pv(ins.r, Margin.R, cw) : 0;
+        k.y += ins.set & Margin.T ? pv(ins.t, Margin.T, ch) : ins.set & Margin.B ? -pv(ins.b, Margin.B, ch) : 0;
+    }
+
+    /// Round 3: one body, two instances: a box none of whose children has CSS box properties (`kidsCss`)
+    /// runs round 1's loops, without a margin, clamp or containing-block test per child and helper.
+    private void arrangeFlow(uint n, int ox, int oy, int innerW, int innerH) @safe pure nothrow @nogc
+        => nodes[n].kidsCss ? arrangeFlowT!true(n, ox, oy, innerW, innerH) : arrangeFlowT!false(n, ox, oy, innerW, innerH);
+
+    private void arrangeFlowT(bool css)(uint n, int ox, int oy, int innerW, int innerH) @safe pure nothrow @nogc
+    {
+        ref const r = nodes[n];
         const row = r.dir == Dir.row;
         const ks = kids[r.kidStart .. r.kidStart + r.childCount];
         const main = row ? innerW : innerH;
@@ -4069,9 +4149,10 @@ struct Ui
         const scrollMain = row ? r.clipX : r.clipY;
         // widths first (height may depend on width), main-axis sizes, grow weights
         int used, weight, flow;
-        foreach (c; ks)
-            if (!nodes[c].floating)
-                setCb(c, innerW); // Round 2: percentage padding against our content box
+        static if (css)
+            foreach (c; ks)
+                if (!nodes[c].floating)
+                    setCb(c, innerW); // Round 2: percentage padding against our content box
         foreach (c; ks)
         {
             ref k = nodes[c];
@@ -4086,20 +4167,20 @@ struct Ui
                     k.w = 0;
                 }
                 else
-                    k.w = clampSize(c, false, resolve(k.wMode, k.wValue, fitWOf(c), innerW), innerW);
-                used += k.w + marginH(c, innerW); // Round 2: its outer size
+                    k.w = clampT!css(c, false, resolve(k.wMode, k.wValue, fitWOf(c), innerW), innerW);
+                used += k.w + marginAx!(css, false)(c, innerW); // Round 2: its outer size
             }
             else
             {
-                k.w = flowChildW(n, c, innerW);
+                k.w = flowChildWT!css(n, c, innerW);
                 if (k.hMode == SizeMode.grow)
                 {
                     weight += k.hValue > 0 ? k.hValue : 1;
                     k.h = 0;
                 }
                 else
-                    k.h = contentHeight(n, c) ? heightFor(c, k.w) : clampSize(c, true, resolve(k.hMode, k.hValue, k.fitH, innerH), nodes[n].hMode != SizeMode.fit || nodes[n].definiteH ? innerH : -1, k.w);
-                used += k.h + marginV(c, innerW);
+                    k.h = contentHeight(n, c) ? heightFor(c, k.w) : clampT!css(c, true, resolve(k.hMode, k.hValue, k.fitH, innerH), nodes[n].hMode != SizeMode.fit || nodes[n].definiteH ? innerH : -1, k.w);
+                used += k.h + marginAx!(css, true)(c, innerW);
             }
         }
         if (flow > 1)
@@ -4145,24 +4226,24 @@ struct Ui
                 continue;
             // cross axis
             if (row)
-                k.h = contentHeight(n, c) ? heightFor(c, k.w) : clampSize(c, true, resolve(k.hMode, k.hValue, k.fitH, innerH), nodes[n].hMode != SizeMode.fit || nodes[n].definiteH ? innerH : -1, k.w);
-            const ksize = row ? k.h + marginV(c, innerW) : k.w + marginH(c, innerW); // Round 2: outer
+                k.h = contentHeight(n, c) ? heightFor(c, k.w) : clampT!css(c, true, resolve(k.hMode, k.hValue, k.fitH, innerH), nodes[n].hMode != SizeMode.fit || nodes[n].definiteH ? innerH : -1, k.w);
+            const ksize = row ? k.h + marginAx!(css, true)(c, innerW) : k.w + marginAx!(css, false)(c, innerW); // Round 2: outer
             const crossAlign = row ? r.alignY : r.alignX;
             const slack = cross - ksize;
             const off = slack <= 0 ? 0 : crossAlign == Align.center ? slack / 2
                 : crossAlign == Align.end ? slack : 0;
-            const ml = marginL(c, innerW), mt = marginT(c, innerW);
+            const ml = marginSide!(css, true)(c, innerW), mt = marginSide!(css, false)(c, innerW);
             if (row)
             {
-                k.x = r.revMain ? ox + innerW - at - (marginH(c, innerW) - ml) - k.w + r.scrollX : ox + at + ml - r.scrollX;
+                k.x = r.revMain ? ox + innerW - at - (marginAx!(css, false)(c, innerW) - ml) - k.w + r.scrollX : ox + at + ml - r.scrollX;
                 k.y = oy + off + mt;
-                at += k.w + marginH(c, innerW) + r.gap;
+                at += k.w + marginAx!(css, false)(c, innerW) + r.gap;
             }
             else
             {
                 k.x = ox + off + ml;
                 k.y = oy + at + mt - r.scrollY;
-                at += k.h + marginV(c, innerW) + r.gap;
+                at += k.h + marginAx!(css, true)(c, innerW) + r.gap;
             }
         }
         extent = flow ? at - r.gap : 0;
@@ -4178,7 +4259,7 @@ struct Ui
     /// `stack` (aligned overlay) and `anchor` (mechanism d) children.
     private void arrangeOverlay(uint n, int ox, int oy, int innerW, int innerH) @safe pure nothrow @nogc
     {
-        const r = nodes[n];
+        ref const r = nodes[n];
         foreach (c; kids[r.kidStart .. r.kidStart + r.childCount])
         {
             ref k = nodes[c];
@@ -4203,8 +4284,8 @@ struct Ui
     /// Mechanism (a): the layout's `arrange` places the children.
     private void arrangeCustom(uint n, int ox, int oy, int innerW, int innerH) @safe pure nothrow @nogc
     {
-        const r = nodes[n];
-        const c = exts[r.ext].custom;
+        ref const r = nodes[n];
+        ref const c = exts[r.ext].custom;
         fillChildren(childScratch, n, c.rawKids);
         auto ctx = LayoutCtx(&this, kids[r.kidStart .. r.kidStart + r.childCount], n);
         intsTaken = false;
@@ -4274,8 +4355,13 @@ struct Ui
         const run = pending[o.pendingBase .. pending.length];
         nodes[n].kidStart = cast(uint) kids.length;
         nodes[n].childCount = cast(uint) run.length;
+        nodes[n].kidsCss = false;
         foreach (ref p; run)
+        {
             kids ~= p.node;
+            if (nodes[p.node].css != none) // Round 3
+                nodes[n].kidsCss = true;
+        }
         pending.length = o.pendingBase;
         currentEnv = saved;
     }
@@ -4417,7 +4503,7 @@ struct Ui
         const n = nodeById(id);
         if (n == none || !nodes[n].placed)
             return LaidOut.init;
-        const r = nodes[n];
+        ref const r = nodes[n];
         return LaidOut(true, Rect(r.x, r.y, r.w, r.h), r.hidden, r.truncated, r.result, r.arranged);
     }
 
@@ -4529,7 +4615,7 @@ struct Ui
     private void zOrdered(uint n, scope void delegate(uint) @safe pure nothrow @nogc visit, bool reverse) const
         @safe pure nothrow @nogc
     {
-        const r = nodes[n];
+        ref const r = nodes[n];
         const ks = kids[r.kidStart .. r.kidStart + r.childCount];
         int lo = int.max, hi = int.min;
         foreach (c; ks)
@@ -4597,7 +4683,7 @@ struct Ui
 
     private void paintNode(uint n, ref DrawList list, int now) @safe pure nothrow @nogc
     {
-        const r = nodes[n];
+        ref const r = nodes[n];
         const opStart = list.length; // Q9:anim
         const rect = Rect(r.x, r.y, r.w, r.h);
         if (r.paintBg)
@@ -4686,7 +4772,7 @@ struct Ui
 
     private uint hitFrom(uint n, int px, int py) const @safe pure nothrow @nogc
     {
-        const r = nodes[n];
+        ref const r = nodes[n];
         const rect = r.presented ? Rect(r.presX, r.presY, r.presW, r.presH) : Rect(r.x, r.y, r.w, r.h);
         const dx = r.presented ? r.presX - r.x : 0, dy = r.presented ? r.presY - r.y : 0;
         const inside = rect.contains(px, py);
@@ -4857,7 +4943,7 @@ struct Ui
 
     private void dumpFrom(W)(uint n, uint depth, scope W write) const
     {
-        const r = nodes[n];
+        ref const r = nodes[n];
         UniqueBuffer!(char, 200) line;
         line.writeText(i"$(r.kind.enumMemberName)");
         if (r.kind == Kind.box)
