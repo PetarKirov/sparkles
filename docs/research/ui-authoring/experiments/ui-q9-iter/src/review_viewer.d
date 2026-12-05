@@ -207,3 +207,28 @@ unittest
         assert(gap >= 0 && gap <= 1, format("%s px: » %s px after the last item shown", w, gap));
     }
 }
+
+/// Round 3: the `Sizing.group` form broke "ada@example.org" at 360 px: a size group's labels keep their
+/// max-content width, so the value beside them got less than its longest word. Below `formNarrow` its fields
+/// stack (label over value); no text is narrower than its longest word, nothing overflows.
+@("review.viewer.groupForm.wordsStayWhole") @safe
+unittest
+{
+    foreach (w; [360, 479, 480, 768])
+    {
+        auto ui = new Ui;
+        step(ui, w, 900, Backend.gui, (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+            u.groupForm(sets: formSets[])));
+        string[] bad = overflowing(*ui, w);
+        foreach (i; 0 .. cast(uint) ui.nodeCount)
+        {
+            const n = Node(i);
+            if ((*ui)[n].kind != Kind.text || !ui.shown(n))
+                continue;
+            if (ui.rectOf(n).w < ui.minContentWidth(n))
+                bad ~= format("%s px: \"%s\" laid out %s wide, its longest word %s", w, ui.textOf(n), ui.rectOf(n).w,
+                    ui.minContentWidth(n));
+        }
+        assert(bad.length == 0, format("group form:\n  %-(%s\n  %)", bad));
+    }
+}

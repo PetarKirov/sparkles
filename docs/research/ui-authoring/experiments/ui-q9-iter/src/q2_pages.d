@@ -180,8 +180,10 @@ Node subgridForm(ref Ui ui, NamedOnly _ = NamedOnly.init, scope const(FieldSet)[
 
 /// The same form with `Sizing.group` (Q9's mechanism, now a participation
 /// in the form's size scope): label column aligned, no grid.
+/// Round 3: below `formNarrow` each field stacks its label over its value: a size group cannot let its
+/// labels shrink, so at 360 px the values were narrower than their longest word ("ada@example.org").
 Node groupForm(ref Ui ui, NamedOnly _ = NamedOnly.init, scope const(FieldSet)[] sets = null)
-    => ui.box(layout: Lay(dir: Dir.column, w: Sizing.grow, gapL: space(Space.s)), sizeScope: true, children:
+    => ui.surface.w < (ui.surface.backend == Backend.gui ? formNarrow : formNarrowCells) ? groupFormStacked(ui, sets) : ui.box(layout: Lay(dir: Dir.column, w: Sizing.grow, gapL: space(Space.s)), sizeScope: true, children:
         sets.toUi(ui).mapByIndex!(s => ui.box(layout: Lay(dir: Dir.column, w: Sizing.grow, padX: space(Space.s),
             padY: space(Space.xs), gapL: space(Space.xs)), border: 1, sem: Sem(role: Role.group), children:
             ui.text(text: s.legend, slot: Slot.heading, size: step(1)),
@@ -253,3 +255,16 @@ Node nestedGrids(ref Ui ui, int depth, bool sub = false, bool top = true)
         ui.text(text: "label", wrap: Wrap.none),
         ui.text(text: "some wrapping words here", wrap: Wrap.words),
         depth > 0 ? nestedGrids(ui, depth - 1, sub, false) : ui.text(text: "leaf"));
+
+/// Round 3: the width below which the size-group form stacks its fields (px; cells on a terminal).
+enum int formNarrow = 480, formNarrowCells = 48;
+
+private Node groupFormStacked(ref Ui ui, scope const(FieldSet)[] sets)
+    => ui.box(layout: Lay(dir: Dir.column, w: Sizing.grow, gapL: space(Space.s)), sizeScope: true, children:
+        sets.toUi(ui).mapByIndex!(s => ui.box(layout: Lay(dir: Dir.column, w: Sizing.grow, padX: space(Space.s),
+            padY: space(Space.xs), gapL: space(Space.xs)), border: 1, sem: Sem(role: Role.group), children:
+            ui.text(text: s.legend, slot: Slot.heading, size: step(1)),
+            s.fields.toUi(ui).mapByIndex!(f => ui.box(layout: Lay(dir: Dir.column, w: Sizing.grow), children:
+                ui.text(text: f.label, slot: Slot.dim, wrap: Wrap.words),
+                ui.box(layout: Lay(w: Sizing.grow), bg: Slot.sunken, children:
+                    ui.text(text: f.value, wrap: Wrap.words)))))));
