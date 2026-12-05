@@ -1090,3 +1090,34 @@ unittest
         assert(again.layout == on.layout, format("w %s: not deterministic", w));
     }
 }
+
+/**
+Round 3: fuzz seed 117267 (round 2's CSS fuzzer, width 40), shrunk: a negative rectangle. A vertical line box
+holding a horizontal atom with a percentage left padding: its text got a width of −1.
+*/
+@("review.round2.fuzz.seed117267.orthogonalAtomPadding") @safe
+unittest
+{
+    static immutable Piece[8] ps = [Piece(Piece.Kind.word, true, false, 2, 0), Piece(Piece.Kind.word, true, false, 1, 0),
+        Piece(Piece.Kind.atom, true, true, 0, 2), Piece(Piece.Kind.word, false, false, 4, 0), Piece(Piece.Kind.word, true, false, 1, 0),
+        Piece(Piece.Kind.atom, true, true, 1, 2), Piece(Piece.Kind.atom, true, true, 2, 1), Piece(Piece.Kind.atom, false, true, 3, -1)];
+    const lines = Lines(ps[], 2, 2, 2, 1, 5, 0);
+    const pctL = Lay(borderBox: true, padPctMask: Margin.L, padPct: Pad(9, 7, 0, 7));
+    Node delegate(ref Ui) @safe b = (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+        u.box(layout: Lay(borderBox: true), env: EnvOverride(true, Env(vertical: true)), children:
+            u.box(layout: Lay(borderBox: true), custom: u.layout(lines), children:
+                u.box(layout: pctL, env: EnvOverride(true, Env()), children: u.text(text: "q", wrap: Wrap.words)),
+                u.box(layout: Lay(borderBox: true), children: u.text(text: "d", wrap: Wrap.words)),
+                u.box(layout: Lay(borderBox: true), children: u.text(text: "b", wrap: Wrap.words)),
+                u.box(layout: Lay(borderBox: true), children: u.text(text: "f", wrap: Wrap.words)))));
+    foreach (w; [40, 160, 700])
+    {
+        auto ui = new Ui;
+        const on = run(ui, w, b, true);
+        assert(on.finite, format("w %s: a rectangle is negative or unbounded", w));
+        assert(on.violations.length == 0, format("w %s: measure/arrange disagree:\n  %-(%s\n  %)", w, on.violations));
+        auto ui2 = new Ui;
+        const off = run(ui2, w, b, false);
+        assert(on.layout == off.layout && on.draw == off.draw, format("w %s: cache on/off differ", w));
+    }
+}

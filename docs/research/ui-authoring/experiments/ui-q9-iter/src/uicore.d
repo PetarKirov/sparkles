@@ -580,12 +580,22 @@ struct LayoutCtx
     int maxContentOf(Elem e) scope @safe pure nothrow @nogc => !vm ? ui.intrinsicW(e.n, false) : logicalInline(e, false);
     int heightForOf(Elem e, int w) scope @safe pure nothrow @nogc
         => !vm ? ui.heightFor(e.n, w) : ui.nodes[e.n].env.vertical ? ui.blockSizeAt(e.n, w)
-            : ui.intrinsicW(e.n, false); // (an orthogonal horizontal child: its width, max-content in an indefinite room)
+            : ui.intrinsicW(e.n, false) + pctPadW(e, ui.nodes[e.n].cbW); // (an orthogonal horizontal child: its width,
+            // max-content in an indefinite room; Round 3: plus its percentage padding at its containing block as now
+            // set, as its arrange resolves it: fuzz seed 117267, a text −1 wide)
     // (Round 2: a vertical box's percentage padding at its containing block as it is now set: 0 while it is
     // indefinite, the area's once a grid places it)
     private int logicalInline(Elem e, bool min) scope @safe pure nothrow @nogc
         => ui.nodes[e.n].env.vertical ? (ui.nodes[e.n].hMode == SizeMode.fixed ? ui.clampSize(e.n, true, ui.nodes[e.n].hValue)
             : ui.clampSize(e.n, true, ui.inlineSize(e.n, min) + pctPadH(e, ui.nodes[e.n].cbW))) : ui.heightFor(e.n, ui.intrinsicW(e.n, min));
+    private int pctPadW(Elem e, int cb) scope @safe pure nothrow @nogc // Round 3: ditto, left and right
+    {
+        if (cb < 0 || ui.nodes[e.n].css == none)
+            return 0;
+        ref const b = ui.cssTab[ui.nodes[e.n].css];
+        int side(ubyte bit, ushort pct) => b.padPctMask & bit ? cast(int) (cast(long) cb * pct / 100) : 0;
+        return side(Margin.L, b.padPct.l) + side(Margin.R, b.padPct.r);
+    }
     private int pctPadH(Elem e, int cb) scope @safe pure nothrow @nogc
     {
         if (cb < 0 || ui.nodes[e.n].css == none)
