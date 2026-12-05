@@ -2928,6 +2928,10 @@ struct Ui
             flow++;
             // Round 2: a child's outer size (its margins; a percentage is 0 until layout)
             const css = k.css != none; // Round 3: one test, not four
+            // Round 3: so a percentage margin makes this box's close-time height no answer at any width (it
+            // resolves against the width layout gives; fuzz seed 108181)
+            if (css && cssTab[k.css].margin.pcts)
+                kidsStable = false;
             const mh = css ? marginH(c.node, -1) : 0, mv = css ? marginV(c.node, -1) : 0;
             const cw = css ? clampSize(c.node, false, c.w) : c.w, chh = css ? clampSize(c.node, true, c.h) : c.h; // its min/max apply
             const a = horizontal ? cw + mh : chh + mv;

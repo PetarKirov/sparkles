@@ -418,9 +418,12 @@ void shrinkSeed(int seed, int w) @system
             foreach (i; 0 .. f.kids.length)
             {
                 auto save = f.kids;
-                f.kids = f.kids[0 .. i] ~ f.kids[i + 1 .. $];
-                if (fails()) { changed = true; break; }
-                f.kids = save;
+                if (f.kind != 5) // a line box's pieces index its children
+                {
+                    f.kids = f.kids[0 .. i] ~ f.kids[i + 1 .. $];
+                    if (fails()) { changed = true; break; }
+                    f.kids = save;
+                }
                 // hoist a grandchild
                 auto k = save[i];
                 foreach (j; 0 .. k.kids.length)
@@ -515,7 +518,7 @@ void shrinkSeed(int seed, int w) @system
             f.kind == 2 ? format(" cols=%s rows=%s flow=%s gaps=%s/%s/%s jc=%s ai=%s names=%s autoCols=%s",
                 f.g.cols, f.g.rows, f.g.flow, f.g.colGap, f.g.rowGap, f.g.colGapPct, f.g.justifyContent, f.g.alignItems,
                 f.g.colNames, f.g.autoColList) : "",
-            f.kind == 3 ? format(" flex=%s", f.f) : "");
+            f.kind == 3 ? format(" flex=%s", f.f) : "", f.kind == 5 ? format(" lines=%s", f.lines) : "");
         foreach (k; f.kids)
             show(k, d + 1);
     }
@@ -1034,4 +1037,28 @@ private int fuzzSeedCount(int dflt) @trusted
     import std.process : environment;
     import std.conv : to;
     return environment.get("UIQ9_FUZZ_SEEDS", dflt.to!string).to!int;
+}
+
+/**
+Round 3: fuzz seed 108181 (round 2's CSS fuzzer, width 40), shrunk. A fit-width column holding a box with
+percentage margins. At close a percentage margin is indefinite (0), so the column's close-time height left
+the 5 % bottom margin out, and the column, taken as stable at any width above its fit, answered that
+height in layout, where the margin resolves against its width: content 4 in an inner height of 3.
+*/
+@("review.round2.fuzz.seed108181.percentMarginNotStable") @safe
+unittest
+{
+    Node delegate(ref Ui) @safe b = (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), children:
+        u.box(layout: Lay(borderBox: true), children:
+            u.box(layout: Lay(pad: Pad(2, 0, 1, 2), borderBox: true, margin: Margin(0, 0, 3, 5, 0, Margin.L | Margin.T | Margin.B)),
+                children: u.text(text: "bb dddd the ccc", wrap: Wrap.words))));
+    foreach (w; [40, 160, 700])
+    {
+        auto ui = new Ui;
+        const on = run(ui, w, b, true);
+        assert(on.violations.length == 0, format("w %s: measure/arrange disagree:\n  %-(%s\n  %)", w, on.violations));
+        auto ui2 = new Ui;
+        const off = run(ui2, w, b, false);
+        assert(on.layout == off.layout && on.draw == off.draw, format("w %s: cache on/off differ", w));
+    }
 }
