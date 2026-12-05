@@ -402,3 +402,32 @@ unittest
         assert(on.layout == off.layout, format("w %s: cache on/off differ", w));
     }
 }
+
+/**
+Round 3: fuzz seed 109215 (round 1's fuzzer, width 61), shrunk. A grid (`auto`, `2.4fr`) holding a row of
+wrapping texts and, across both columns, a container grid with a fluid padding of its own basis, holding a
+text and an empty row subgrid: measure ≠ arrange.
+*/
+@("invariants.fuzz.seed109215") @safe
+unittest
+{
+    static immutable Track[2] outer = [autoTrack, fr(240)];
+    Build b = (ref Ui u) => u.box(layout: Lay(w: Sizing.grow), sizeScope: true, children:
+        u.box(children:
+            u.box(custom: u.layout(Grid(cols: outer, colGap: Len.px(0), rowGap: Len.px(0))), children:
+                u.box(layout: Lay(dir: Dir.row), children:
+                    u.text(text: "dddd"), u.text(text: "ffffff ggggggggg the ffffff ffffff"), u.text(text: "ffffff eeeee fox fox")),
+                u.box(layout: Lay(container: true, padX: Len.fluid(0, 4, 10, 60, Basis.container)), data: cell(col: 2, colSpan: 2),
+                    custom: u.layout(Grid(colGap: Len.px(0), rowGap: Len.px(0))), children:
+                    u.text(text: "dddd"),
+                    u.box(custom: u.layout(Grid(colGap: Len.px(0), rowGap: Len.px(0), subRows: true)))))));
+    foreach (w; [7, 23, 40, 61])
+    {
+        auto ui = new Ui;
+        const on = run(ui, w, 40, Backend.terminal, b, true);
+        assert(on.violations.length == 0, format("w %s: measure/arrange disagree:\n  %-(%s\n  %)", w, on.violations));
+        auto ui2 = new Ui;
+        const off = run(ui2, w, 40, Backend.terminal, b, false);
+        assert(on.layout == off.layout, format("w %s: cache on/off differ", w));
+    }
+}
