@@ -979,6 +979,10 @@ limit below the scope's, caps it), or, unbounded, 85 % of the host's memory,
 in both cases less `ci`'s
 reserve: the larger of its resident set at the start and 2 GiB, which covers
 what it grows to over a run of every package, never more than half the limit.
+The reserve is a floor, not a bound: `ci`'s own memory is charged to the cgroup
+it runs in, so what bounds its growth past the reserve is the memory available
+read from that charge, which the budget follows and an idle executor's first
+action waits for (both below).
 Below the cap, the budget is bounded each time the executor asks the gate (every
 admission pass, and at least every 250 ms while actions run; the memory
 available is read on every ask, the file systems and the pressure at most
