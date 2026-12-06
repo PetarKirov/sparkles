@@ -166,6 +166,10 @@ in
             # must survive unchanged, including whitespace, BOMs and EOFs.
             # gen_unicode_tables authenticates every input before parsing.
             "^libs/base/tools/unicode/"
+            # Narinfo files as caches served them and `nix path-info --json`
+            # as Nix printed it: the narinfo parser's oracle, byte for byte
+            # (`References: ` ends in a space when a path has none).
+            "^libs/build-primitives/test/data/narinfo/"
             # `tree-sitter generate` owns the fileset grammar's parser:
             # `parser.c`, its headers and the JSON beside them are regenerated
             # from `grammar.js`, never edited.
