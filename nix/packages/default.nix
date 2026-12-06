@@ -280,6 +280,9 @@
             "apps/ci/src/derivation_pin_set.d"
             "apps/ci/src/derivation_pin_cachix.d"
             "libs/core-cli/src"
+            # `derivation_pin_set` names narinfo URLs by a parsed store path.
+            "libs/build-primitives/src/sparkles/build_primitives/content_addressing/store_path.d"
+            "libs/build-primitives/src/sparkles/build_primitives/content_addressing/nix_base32.d"
           ]
           ++ config.legacyPackages.sparklesSources.libsClosure [ "base" ]
         );
@@ -300,6 +303,7 @@
             -Ilibs/reflection/src \
             -Ilibs/core-cli/src \
             -Ilibs/test-attributes/src \
+            -Ilibs/build-primitives/src \
             -L-lcurl \
             -of=toolchain-pin-check \
             apps/ci/tools/check-pin-cache.d
