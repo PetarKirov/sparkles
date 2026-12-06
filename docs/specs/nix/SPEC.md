@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: draft
 owner: sparkles:nix
 ---
 
@@ -10,79 +10,87 @@ owner: sparkles:nix
 `sparkles:nix` embeds the Nix evaluator in D programs. Through it a program
 opens a Nix store, evaluates Nix expressions and flakes, builds derivations,
 and reads the results back as typed D values, all in-process rather than by
-running the Nix command-line tool and parsing its output. It binds Nix's
-stable C API in two layers: a raw layer generated from the C headers
-themselves, so it cannot drift from the Nix it links against, and a
-memory-safe layer that owns every handle, releases it exactly once, and
-returns each ordinary failure as a value instead of throwing it.
+running the Nix command-line tool and parsing its output. It binds Nix's C
+API in two layers: a raw layer compiled from the C headers themselves, so it
+cannot drift from the Nix it links against, and a memory-safe layer that owns
+every handle and returns each ordinary failure as a value. Linked against
+Determinate Nix, whose evaluator is thread-safe, it lets several threads
+evaluate in one evaluator at once, and forces many attributes in one call
+with each failure kept to its own attribute.
 
 ## Introduction
 
 Tools that work with Nix need the values a Nix expression produces: the
 outputs of a [flake](https://nix.dev/manual/nix/latest/command-ref/new-cli/nix3-flake),
-a package's version, a store path to build. The usual route runs the `nix`
-command and parses its JSON output. That costs a process and a fresh
-evaluation per question, forces everything it prints, and reports errors as
-text on standard error. Nix also ships a
-[C API](https://nix.dev/manual/nix/latest/c-api) for embedding its evaluator
-in-process, and the Rust
+a package's version, the derivation of every output a build planner may
+schedule. The usual route runs the `nix` command and parses its JSON output.
+That costs a process and a fresh evaluation per question, forces everything
+it prints, and reports errors as text on standard error. A planner that needs
+the derivation paths of several hundred outputs for three systems pays it
+again on every run: one `nix eval` of Sparkles' CI targets took 38 seconds
+([CPD12](../ci/pipeline/decisions.md#cpd12-evaluate-on-determinate-nix-in-process-in-parallel)).
+Nix also ships a [C API](https://nix.dev/manual/nix/latest/c-api) for
+embedding its evaluator, and the Rust
 [`nix-bindings-rust`](https://github.com/nixops4/nix-bindings-rust)
 workspace, on which nixops4 and devenv build, shows that real tools can rely
 on it.
 
-The C API is not usable as-is from safe code. Each call reports failure
-through a separate error context rather than its return value. Each handle
-must be released by hand, some exactly once and some by reference count.
-Strings arrive through callbacks. The evaluator runs its own
-[Boehm garbage collector](https://www.hboehm.info/gc/), which scans only the
-threads it has registered, yet the C API offers no way to register a thread.
-A binding that leaves these rules implicit makes every caller rediscover
-them as lost errors, leaks, double frees, and collector crashes on the wrong
-thread.
+The C API is not usable as-is from safe code, and not at all from several
+threads. Each call reports failure through a separate error context rather
+than its return value; each handle must be released by hand; strings arrive
+through callbacks. The evaluator allocates on its own
+[Boehm garbage collector](https://www.hboehm.info/gc/), which scans and
+stops only the threads registered with it, yet the C API has no call that
+registers a thread. Upstream Nix's evaluator is single-threaded in any case.
+[Determinate Nix](https://github.com/DeterminateSystems/nix-src), a
+distribution of Nix with the same C API, runs one evaluator on many threads
+(its `eval-cores` setting). Each evaluator copies such settings from the
+ambient configuration when it is built, and Determinate's C API has no call
+that sets one for a single evaluator.
 
-The library follows the split `nix-bindings-rust` draws between raw and safe
-crates, collapsed into one package. The raw layer is
-[ImportC](../../guidelines/importc-c-libraries.md) compiling the real Nix
-headers, so every C declaration is callable from D with exactly the layout
-of the installed Nix; it adds nothing. Calls that need a newer Nix than the
-linked one are compiled out by a build-time version check. The wrapper layer
-above the raw one turns each convention of the C API into a D one. The
-error context becomes a returned result carrying both code and message,
-manual release becomes handles that free their resource exactly once,
-string callbacks become D output ranges, and the collector's thread rule
-becomes an explicit single-thread contract. Ordinary failures, such as a
-bad expression or a missing attribute, are results; a broken C contract is
-an assertion. A small facade over the wrapper layer bundles initialization,
-a store, and an evaluator for programs that only want to evaluate an
-expression.
+The library collapses `nix-bindings-rust`'s split between raw and safe
+crates into one package. The raw layer is
+[ImportC](../../guidelines/importc-c-libraries.md) compiling the installed
+Nix headers, so every C declaration is callable from D with exactly the
+layout of the linked Nix. The wrapper layer turns each C convention into a
+D one: the error context becomes a returned result, manual release becomes
+handles that free their resource exactly once, string callbacks become
+output ranges. It fills what the C API leaves out: a guard that registers a
+thread by calling the collector's own registration functions, found in
+the `libgc` Nix loaded; settings passed to one evaluator's builder; and a helper that forces many attributes of one
+value, on several threads when the linked Nix allows it, returning one
+result per attribute. The library links Determinate Nix by default and
+upstream Nix in a second, equally tested configuration. Only Determinate
+lets several threads evaluate at once; which Nix a process loaded is
+observable at run time.
 
-Evaluation is confined to one thread. The thread that initializes Nix
-performs all evaluation, which includes forcing a lazy value and extracting
-its contents; other threads may only hold, copy, and release value handles.
-Multi-threaded evaluation, which needs a direct binding to the Boehm
-collector, is out of scope, as are Nix functions implemented by D
-callbacks, Nix's external values (opaque host objects inside Nix values), a
-persistent evaluation cache such as devenv's, and package or SBOM models
-built on top of the store. The wrapper layer allocates on D's
-garbage-collected heap, because an evaluator that runs its own collector
-cannot be allocation-free; only a few string sinks avoid it. Callers who
-need an unbound part of the C API may use the raw layer directly, outside
-the wrapper's safety guarantees.
+The library binds Nix; it does not change it. Parallelism inside one
+evaluation (`eval-cores`, `builtins.parallel`) is Determinate's, enabled
+through its settings; the library adds threads of its own only for the
+many-attribute helper and lets callers add theirs. It does not make upstream
+Nix's evaluator thread-safe, cache evaluations across runs (the CI pipeline's
+[CPD13](../ci/pipeline/decisions.md#cpd13-an-evaluation-cache-keyed-on-traced-reads)
+does that in a Nix fork), implement Nix functions with D callbacks, or model
+packages and SBOMs. The three additions to the C API that would make its own
+workarounds unnecessary are drafted in [C API proposals](./c-api-proposals.md).
+The wrapper layer allocates on D's garbage-collected heap, because an
+evaluator that runs its own collector cannot be allocation-free.
 
-§1 restates the two layers and their rules as the contract at a glance, §2
-lays out the modules, and §3 the raw bindings. §4 and §5 define error
-handling and string bridging, and §6 the library lifecycle, settings, and
-the normative threading and collector model. §7–§10 specify the store,
-evaluation, values, and flakes, and §11 the facade. §12 collects the safety
-conventions, §13 the example application, and §14 the non-goals. Delivery
-order and risks live in [PLAN.md](./PLAN.md), and the binding workflow in
+§1 restates the layers and rules as the contract at a glance, §2 lays out the
+modules, and §3 the raw bindings and the two Nixes they link. §4 and §5 define
+error handling and string bridging, and §6 the library lifecycle, settings,
+and the threading and collector model. §7–§10 specify the store, evaluation,
+values (including §9.8, forcing many attributes) and flakes, §11 the facade,
+§12 the safety conventions, §13 the example application and §14 the
+non-goals. Delivery order, milestones and the evidence for each requirement
+live in [PLAN.md](./PLAN.md); the binding workflow in
 [Integrating C Libraries](../../guidelines/importc-c-libraries.md).
 
 ## 1. Overview
 
 `sparkles:nix` lets D programs **embed the Nix evaluator**: open a store,
 evaluate Nix expressions and flakes, and extract typed values — by binding
-Nix's stable C API (`libnixutil-c`, `libnixstore-c`, `libnixexpr-c`,
+Nix's C API (`libnixutil-c`, `libnixstore-c`, `libnixexpr-c`,
 `libnixfetchers-c`, `libnixflake-c`, `libnixmain-c`).
 
 It has two layers, in the same spirit as `nix-bindings-rust`'s `*-sys` +
@@ -111,8 +119,9 @@ Core rules:
 - Resource handles (`Store`, `StorePath`, `EvalState`, `Value`, the flake
   types) are RAII structs that free/decref exactly once. Shared handles are
   reference-counted; value handles participate in Nix's GC refcount.
-- The C API has **no thread-registration entry point**; the library is
-  therefore **single-eval-thread** by contract (§6.3).
+- A thread touches Nix values only while registered with Nix's collector
+  (§6.3). Several registered threads evaluate in one `EvalState` at once
+  only when the linked Nix evaluates in parallel (Determinate Nix).
 
 A consumer who only wants to evaluate an expression touches four names:
 
@@ -142,16 +151,19 @@ per layer.
 | `sparkles.nix.c`       | Raw ImportC bindings (generated by compiling `c.c`) — `import sparkles.nix.c;` for the raw ABI                     |
 | `sparkles.nix.error`   | `NixErrCode`, `NixError`, `NixResult!T`, `NixContext`, `checkCall`                                                 |
 | `sparkles.nix.strings` | `nix_get_string_callback` ↔ output-range bridge (`StringSink`, `collectString`)                                    |
-| `sparkles.nix.library` | `initNix`, `nixVersion`, `getSetting`/`setSetting`, the `GcThreadGuard` stub (§6.3)                                |
+| `sparkles.nix.library` | `initNix`, `nixVersion`, `parallelEvaluation`, `getSetting`/`setSetting`                                           |
+| `sparkles.nix.gc`      | `GcThreadGuard`, `isGcRegisteredThread`: thread registration with Nix's collector (§6.3)                           |
 | `sparkles.nix.store`   | `Store`, `StorePath`                                                                                               |
 | `sparkles.nix.eval`    | `EvalState`, `EvalStateBuilder`; the `require*`/`mk*`/`call*` value operations (they need a state)                 |
 | `sparkles.nix.value`   | `ValueType`, `Value` (refcounted handle), the `package`-visible adopt/retain factories                             |
+| `sparkles.nix.force`   | `forceAttrPaths`, `ForceTarget`, `ForceOptions`, `ForcedAttr`: many attributes at once (§9.8)                      |
 | `sparkles.nix.flake`   | `FetchersSettings`, `FlakeSettings`, `FlakeReference`, `FlakeReferenceParseFlags`, `FlakeLockFlags`, `LockedFlake` |
 
 Module-dependency direction matches the C layering and the Rust crates:
-`error`/`strings` are the base; `library` and `store` build on them;
-`value` is standalone (just the handle); `eval` depends on `store` + `value`;
-`flake` depends on `eval`. `package.d` re-exports all and adds `NixSession`.
+`error`/`strings` are the base; `library` and `store` build on them; `gc`
+builds on `library`; `value` is standalone (just the handle); `eval` depends
+on `store` + `value`; `force` and `flake` depend on `eval`. `package.d`
+re-exports all and adds `NixSession`.
 
 `libs/nix/src/sparkles/nix/c.c` is the ImportC shim; it includes the whole
 public C surface (the flake header transitively pulls in fetchers/store/util/
@@ -181,13 +193,12 @@ expr; value + external + main are included explicitly):
   ImportC (the [`sourceLibrary` gotcha](../../guidelines/importc-c-libraries.md#the-sourcelibrary-gotcha-read-this)).
 - `dub.sdl` lists the link libraries by their **pkg-config package names**
   (which match the `.pc` files, so dub resolves both `--cflags` and
-  `--libs`): `libs "nix-util-c" "nix-store-c" "nix-expr-c"
-"nix-fetchers-c" "nix-flake-c" "nix-main-c"`. Each `.pc` `Libs:` field
-  emits the real link flag (`-lnixstorec`, …); transitive deps come via the
-  `.pc` `Requires:` field.
+  `--libs`), per configuration (§3.1). Each `.pc` `Libs:` field emits the
+  real link flag (`-lnixstorec`, …); transitive deps come via the `.pc`
+  `Requires:` field.
 - ImportC enum members are enum-scoped in D: write `nix_err.NIX_OK`,
   `ValueType.NIX_TYPE_INT`. The wrapper layer defines clean D enums
-  (`NixErrCode`, `NixValueType`) so consumers never touch the raw names.
+  (`NixErrCode`, `ValueType`) so consumers never touch the raw names.
 - Function-like and non-trivial macros do not import: `NIX_VALUE_CALL`
   (variadic) and `NIX_DEPRECATED` are re-expressed in D (the former as
   `EvalState.callMulti`, the latter ignored — bind `nix_value`, not the
@@ -201,11 +212,41 @@ expr; value + external + main are included explicitly):
 Consumers needing an unbound corner of the API can `import sparkles.nix.c;`
 and call the raw symbols directly; this is supported but unsafe.
 
-> **Known ImportC risk.** `nix_api_value.h` declares the deprecated `Value`
-> alias with a raw, unguarded C23 attribute
-> (`[[deprecated("use nix_value instead")]] typedef nix_value Value;`).
-> The build must parse this; if a given LDC/DMD ImportC rejects `[[…]]`
-> attribute syntax, the shim/derivation strips it. See PLAN.md.
+LDC's ImportC rejects the C23 attribute on the deprecated `Value` alias
+(`[[deprecated("use nix_value instead")]] typedef nix_value Value;`), so the
+headers the shells provide have every `[[…]]` attribute stripped
+(`nix/shells/nix-c-api.nix`).
+
+### 3.1 The two Nixes
+
+**NX1: Determinate Nix by default.** The `library` and `unittest`
+configurations **must** link the C API of Determinate Nix, at the release
+the flake input `determinate-nix-src` pins, through the `.pc` names
+`nix-util-c` … `nix-main-c`.
+
+**NX2: Upstream Nix as a tested second.** The `upstream` and
+`unittest-upstream` configurations **must** link upstream Nix's C API
+(nixpkgs' `nixVersions.latest`) through the same names with an `-upstream`
+suffix (`nix-expr-c-upstream`, …), and define the version identifier
+`SparklesNixUpstream`. Every library test that holds for both Nixes **must**
+run in both test configurations, and CI **must** run both.
+
+_Rationale:_ upstream Nix is what most hosts have and what the C API is
+specified against; Determinate's is a superset whose parallel evaluator the
+library relies on. Testing both keeps the library from depending on
+Determinate where it does not mean to.
+
+**NX3: One Nix per process, the configured one.** A process **must** load
+exactly one Nix's libraries. Each test configuration **must** check, at run
+time, that the Nix it loaded is the one it names
+(`parallelEvaluation` is true exactly when `SparklesNixUpstream` is not
+defined).
+
+_Rationale:_ both Nixes name their libraries `libnix*c.so` and Determinate's
+`libnixexpr` needs its own patched collector, so whichever directory a link
+searches first wins, silently. The development shells therefore provide both
+only through their `.pc` files, never as packages whose library directories
+every link searches first.
 
 ## 4. Error handling
 
@@ -220,9 +261,13 @@ enum NixErrCode : int
     ok          =  0,   /// NIX_OK
     unknown     = -1,   /// NIX_ERR_UNKNOWN — non-nix C++ exception
     overflow    = -2,   /// NIX_ERR_OVERFLOW
-    key         = -3,   /// NIX_ERR_KEY — unknown setting / missing attr / OOB index
+    key         = -3,   /// NIX_ERR_KEY — unknown setting / out-of-bounds index
     nixError    = -4,   /// NIX_ERR_NIX_ERROR — a nix::Error (eval/build failure)
     recoverable = -5,   /// NIX_ERR_RECOVERABLE — transient primop failure
+
+    // Wrapper-synthetic codes (positive, never returned by the C API):
+    typeMismatch = 1,   /// a value had a type other than the one requested
+    unsupported  = 2,   /// the linked Nix lacks what the operation needs
 }
 
 /// A captured Nix error: the code plus a copy of the borrowed message
@@ -240,6 +285,11 @@ struct NixError
 alias NixResult(T) = Expected!(T, NixError);
 ```
 
+A missing attribute is reported by Nix as an evaluation error
+(`NixErrCode.nixError`, message "attribute … missing"), not as `key`;
+`requireAttrOpt` (§9.4) tells absence apart by `nix_get_attr_byname`'s own
+code.
+
 The two construction helpers (cf. `parseOk`/`parseErr` in `versions`):
 
 ```d
@@ -250,8 +300,8 @@ NixResult!void nixOk();                 // success, no payload
 
 `NixContext` is the RAII wrapper over `nix_c_context*` plus the call helper.
 A context carries no meaningful state between calls (every C function clears
-it on entry and `checkCall` clears it on error), so it is reused — each
-`Store`/`EvalState` caches one to avoid per-call allocation.
+it on entry and `checkCall` clears it on error). The wrapper operations
+create one per call, so no context is ever shared between threads.
 
 ```d
 struct NixContext               // move-only
@@ -314,22 +364,38 @@ yields the empty string; the sink is written exactly once. The `@nogc`
 
 ```d
 /// Idempotent, process-global, run-once. Chains nix_libutil_init →
-/// nix_libstore_init → nix_libexpr_init (which initializes the Boehm GC and
-/// registers the calling thread). Caches a value-type NixError so repeat
-/// calls return the same result cheaply. Must run before opening a Store or
-/// building an EvalState.
+/// nix_libstore_init → nix_libexpr_init (which initializes the Boehm GC,
+/// allows thread registration and registers the calling thread). Caches a
+/// value-type NixError so repeat calls return the same result cheaply.
+/// Must run before opening a Store or building an EvalState.
 NixResult!void initNix();
 
-/// The linked libnix version (`nix_version_get`), e.g. "2.35.0".
+/// The linked libnix version (`nix_version_get`), e.g. "2.35.6". Determinate
+/// Nix reports the upstream version it is based on.
 string nixVersion();
+
+/// Whether the loaded Nix evaluates one EvalState on several threads at once.
+bool parallelEvaluation();
 ```
+
+**NX4: Parallel evaluation is detected, not assumed.** `parallelEvaluation`
+**must** return true exactly when the loaded `libnixstore` exports
+Determinate Nix's version string (`nix::determinateNixVersion`), and
+**must not** require `initNix`.
+
+_Rationale:_ the C API has no capability query, and the version both Nixes
+report through `nix_version_get` is the upstream one. The exported string is
+what `nix --version` prints as "Determinate Nix".
 
 ### 6.2 Settings
 
-Nix's settings are process-global mutable state with no internal locking,
-so `getSetting`/`setSetting` are guarded by a library mutex and are intended
-for single-threaded startup configuration (e.g. enabling experimental
-features before building an `EvalState`).
+Nix has two kinds of settings. Process-global ones (`experimental-features`,
+store and fetcher defaults) live in Nix's global configuration, mutable with
+no internal locking: `getSetting`/`setSetting` are serialized by a library
+mutex and meant for start-up configuration. Evaluator settings
+(`eval-cores`, `pure-eval`, `restrict-eval`, …) are copied into each
+`EvalState` when it is built and **ignore** `setSetting`: Nix's global copy
+is never read by an evaluator the C API builds.
 
 ```d
 NixResult!void   setSetting(in char[] key, in char[] value);   // nix_setting_set
@@ -337,32 +403,87 @@ NixResult!string getSetting(in char[] key);                    // nix_setting_ge
 
 /// Enabling flakes is the common case (an experimental feature):
 ///   setSetting("experimental-features", "flakes");
+
+/// One evaluator's settings (§8):
+///   EvalStateBuilder.create(store).setting("eval-cores", "0").build();
 ```
 
-### 6.3 Threading & GC model (normative constraint)
+**NX5: Per-evaluator settings.** `EvalStateBuilder.setting(key, value)`
+**must** apply `key = value` to the evaluator that builder builds and to no
+other, overriding the ambient value, with later calls for one key winning.
+With a Nix that has `nix_eval_state_builder_set_setting` (upstream 2.36 and
+later; `perStateSettingSetter`, decided from the compiled headers), it
+**must** use it, and an unknown key **must** fail `build` with `key`.
+Otherwise it **must** pass the settings through `NIX_CONFIG` while
+`nix_eval_state_builder_load` reads the ambient configuration, restoring
+`NIX_CONFIG` before `build` returns; a key or value containing a newline, or
+a key containing `=`, **must** fail `build` with `key`, and settings with
+`loadAmbientSettings(false)` **must** fail it with `unsupported`.
 
-The Nix C API exposes **no thread-registration function**. `initNix`
-(via `nix::initGC()`) calls `GC_allow_register_threads()` and registers
-the calling thread, but there is no public way to register _another_
-thread for Boehm GC stack scanning.
+_Rationale:_ `NIX_CONFIG` is the one channel Determinate 3.24's C API reads
+into a builder. Changing the environment races a concurrent `getenv` on
+another thread, so evaluators that need settings are built before such
+threads start; [C API proposal 3](./c-api-proposals.md#proposal-3-per-evaluator-settings-in-determinate-nix)
+removes the workaround.
 
-**Contract:** call `initNix` and perform **all** evaluation (build the
-`EvalState`, evaluate, force, and extract every `Value`) on a **single
-thread** — the same one that called `initNix`. This matches how nixops4 and
-devenv operate (a dedicated, large-stack evaluation thread). Sharing one
-`EvalState` across threads, or evaluating on a thread the Nix GC never saw,
-is undefined.
+### 6.3 Threading & GC model
 
-`GcThreadGuard` is declared as a no-op placeholder returning success on the
-init thread, with its multi-thread implementation (binding Boehm GC's
-`<gc/gc.h>` directly, as Rust's `bdwgc-sys` does) listed as future work in
-PLAN.md. Refcount operations (`nix_value_incref/decref`) _are_ thread-safe
-(the C side uses a concurrent map), so passing `Value` handles between
-threads is safe; only _evaluation_ is thread-confined.
+Nix allocates every value on a Boehm–Demers–Weiser collector. The collector
+scans the stacks and registers of the threads registered with it, and stops
+exactly those threads while it collects. A thread it does not know may hold
+the only reference to a value it then frees, or keep mutating the heap while
+it marks. `initNix` registers the thread that calls it and allows further
+registration (`GC_allow_register_threads`); the C API offers nothing more.
 
-Recommended for deep expressions: run evaluation on a thread with a large
-stack (nixops4/devenv use 64 MiB) — an application concern the library
-documents but does not impose.
+**NX6: A registered thread for every value.** A thread **must** be
+registered with Nix's collector while it evaluates, forces, reads, creates or
+releases values in memory the collector scans. The thread that called
+`initNix` is registered for the life of the process; any other thread
+registers by holding a `GcThreadGuard`.
+
+**NX7: The thread guard.** `GcThreadGuard.enter()` **must** register the
+calling thread with the collector the loaded `libnixexpr` uses, with the
+stack base the collector computes for it (`GC_get_stack_base`), unless the
+thread is registered already. The guard **must** unregister the thread on
+destruction exactly when it registered it (`ownsRegistration`), so guards
+nest and the `initNix` thread keeps its registration. A guard that cannot
+register (no Boehm collector, a collector without threads) **must** say why
+through `status`, own nothing, and leave the thread unregistered. The guard
+is move-only and is destroyed on the thread that made it.
+
+_Rationale:_ the collector's functions (`GC_get_stack_base`,
+`GC_register_my_thread`, `GC_unregister_my_thread`,
+`GC_thread_is_registered`) are found at run time in the process's global
+symbol scope, not linked: the collector that answers is then the one
+`libnixexpr` loaded. Linking `-lgc` could add a second copy of `libgc`,
+and Determinate's `libnixexpr` needs its own patched one.
+`GC_allow_register_threads` is not called: `initNix` already did, on the
+thread that initialized the collector, as the collector requires.
+
+**NX8: Parallel evaluation in one evaluator.** With a Nix for which
+`parallelEvaluation` is true, any number of registered threads **may** force
+and read values of one `EvalState` at once; a thunk one thread is forcing is
+awaited by another, not forced twice. With upstream Nix, at most one thread
+**must** evaluate in an `EvalState` at any time, and the caller **must**
+order those evaluations (a mutex, or handing the state between threads).
+
+**NX9: Handles across threads.** `Value` copy and destruction
+(`nix_value_incref`/`decref`) **may** run on any registered thread; the
+reference count is the collector root that keeps a value alive while only
+D memory, which the collector does not scan, refers to it. An `EvalState`
+handle **must not** be copied concurrently from several threads (its count
+is not atomic): threads share one by reference.
+
+**NX10: Two collectors.** While threads of the library's own run, D garbage
+collection **must** be disabled. D's collector and Nix's each stop the
+world with signals whose handlers block the other's, so a collection of each
+at once deadlocks. A caller that runs its own registered threads **should**
+do the same, unless it knows that none of them allocates on D's heap while
+another collects.
+
+Deep Nix expressions recurse deeply. Evaluation threads **should** have
+large stacks; the library's own have 64 MiB, the size nixops4 and devenv
+use.
 
 ## 7. Store
 
@@ -404,22 +525,20 @@ struct StorePath               // single-owner; deep-clones on copy via nix_stor
 Derivation handling (`nix_derivation_*`), closure queries
 (`nix_store_get_fs_closure`), and `copyClosure` are part of the C surface
 and exposed thinly when needed; the core deliverable is store-open +
-parse/valid/realise (§ PLAN M2). Methods gated on a newer Nix
-(`storeDir` ≥ 2.26, `realise`/derivations ≥ 2.33) are guarded by a
-build-time version check (§12).
+parse/valid/realise.
 
 ## 8. Evaluation
 
-`EvalState` is a reference-counted handle holding the C `EvalState*`, the
-`Store` (kept alive), and a cached `NixContext`. It is built through a
-fluent builder.
+`EvalState` is a reference-counted handle holding the C `EvalState*` and the
+`Store` (kept alive). It is built through a fluent builder.
 
 ```d
 struct EvalStateBuilder
 {
-    static NixResult!EvalStateBuilder create(Store store);   // nix_eval_state_builder_new
+    static EvalStateBuilder create(Store store);                // nix_eval_state_builder_new
     ref EvalStateBuilder lookupPath(scope const(char[])[] entries) return;  // NIX_PATH entries
     ref EvalStateBuilder loadAmbientSettings(bool on = true) return;        // nix.conf/env
+    ref EvalStateBuilder setting(in char[] key, in char[] value) return;    // one evaluator's (NX5)
     ref EvalStateBuilder flakes(ref FlakeSettings settings) return;         // see §10
     NixResult!EvalState build();                              // nix_eval_state_build (+ _load, _set_lookup_path)
 }
@@ -434,6 +553,12 @@ struct EvalState
     NixResult!Value eval(in char[] expr, in char[] path = "<string>");  // nix_expr_eval_from_string
 }
 ```
+
+The builder is move-only, so `create` returns it directly and records any
+failure, which `build` returns. With Determinate Nix, an evaluator built with
+`eval-cores` other than 1 runs that many evaluation threads of its own
+(0: one per core, at most 32); they parallelize work inside one evaluation,
+such as `builtins.parallel` and the instantiation of a derivation's inputs.
 
 Value **operations** that require the state (forcing, list/attr access,
 construction, calls) are methods on `EvalState` (§9), matching the C API
@@ -463,7 +588,7 @@ struct Value
 
 enum ValueType   // clean mirror of the C ValueType (NIX_TYPE_*)
 {
-    thunk, int_, float_, bool_, string_, path, null_,
+    thunk, integer, float_, boolean, string_, path, null_,
     attrs, list, function_, external, failed,
 }
 ```
@@ -525,9 +650,6 @@ NixResult!Value mkList(scope Value[] items);        // via ListBuilder
 NixResult!Value mkAttrs(scope Tuple!(string, Value)[] entries);  // via BindingsBuilder
 ```
 
-`ListBuilder` / `BindingsBuilder` are exposed as move-only RAII structs for
-incremental construction; `mkList`/`mkAttrs` are the convenience wrappers.
-
 ### 9.6 Application
 
 ```d
@@ -537,9 +659,7 @@ NixResult!Value applyLazy(in Value fn, in Value arg);   // nix_init_apply (thunk
 ```
 
 PrimOps (`nix_alloc_primop`/`nix_init_primop`) — building Nix functions
-from D delegates — are a powerful but advanced facility (nixops4 uses them
-for dependency injection). They are **future work** (§ PLAN), not part of
-the initial surface.
+from D delegates — are out of scope (§14).
 
 ### 9.7 Realised strings
 
@@ -550,6 +670,58 @@ struct RealisedString { string text; StorePath[] paths; }
 /// Copies everything out then frees the C handle.
 NixResult!RealisedString realiseString(in Value v, bool importFromDerivation = false);
 ```
+
+### 9.8 Forcing many attributes
+
+A build planner asks one evaluator for a few attributes, usually `drvPath`,
+of each of hundreds of outputs, some of them listed under an attribute set
+(the pipeline's `"members": "entries"`,
+[CIP8](../ci/pipeline/SPEC.md#_4-nix-targets)). It needs every answer that
+exists even when some attributes fail, and it wants them from several
+threads.
+
+```d
+enum Members { none, entries }
+struct ForceTarget  { const(string)[] path; Members members; }
+struct ForceOptions { const(string)[] leaves = ["drvPath"]; uint threads = 1; size_t stackSize = 64 MiB; }
+struct ForcedAttr   { string[] path; NixResult!string value; }
+
+ForcedAttr[] forceAttrPaths(ref EvalState es, in Value root,
+                            scope const ForceTarget[] targets, ForceOptions options = ForceOptions.init);
+```
+
+A target is an attribute path below `root`. With `Members.none` it is one
+_output_; with `Members.entries`, each attribute of its `entries` attribute
+set is one, named `path ~ "entries" ~ name`. Each _leaf_ of an output is an
+attribute forced to a string (its context dropped); with no leaves the output
+itself is forced to weak head normal form and reported as the empty string.
+
+**NX11: One result per leaf, in a fixed order.** `forceAttrPaths` **must**
+return one `ForcedAttr` per output and leaf, whose `path` is the output's
+path followed by the leaf: targets in the given order, a target's `entries`
+outputs in name order, an output's leaves in the given order. The results,
+and their order, **must not** depend on `threads`.
+
+**NX12: Errors stay with their attribute.** A target that cannot be reached
+**must** count as one output at its path, and a target whose `entries`
+cannot be listed as one output at its path and `"entries"`; every leaf of
+such an output, and of an output that fails to evaluate, **must** carry that
+output's error. A leaf that fails, or is not a string (`typeMismatch`),
+**must** fail alone. No failure **may** stop the evaluation of another
+target.
+
+**NX13: Threads.** With `parallelEvaluation` true, `forceAttrPaths` **must**
+use `threads` threads (0: one per item, at most 32), each registered with a
+`GcThreadGuard` and running the work of both phases, reaching targets and
+forcing leaves; a thread that fails to register **must** take no work, and
+the calling thread **must** finish what is left. With upstream Nix it
+**must** run everything on the calling thread. The calling thread **must**
+be registered (NX6), and D collections are disabled while the threads run
+(NX10).
+
+_Rationale:_ the work items are independent attribute paths, so distributing
+them over threads needs nothing from Nix but NX8. Determinate's own
+`eval-cores` threads parallelize inside each item; the two compose.
 
 ## 10. Flakes
 
@@ -618,7 +790,7 @@ struct NixSession
     // … etc.
 
     ref EvalState evalState() return;   // escape hatch to the full API
-    ref Store     store() return;
+    Store         store();
 }
 ```
 
@@ -640,11 +812,12 @@ struct NixSession
   [Expected idioms](../../guidelines/idioms/expected/index.md).
 - **Named arguments / fluent builders** per the repo style; move-only RAII
   structs use `@disable this(this)`; refcounted handles incref on copy.
-- **Version gating**: the linked Nix version is probed at build time (from
-  pkg-config, via the Nix flake) and surfaced as a D `version` identifier
-  (e.g. `-version=Nix_2_33`); version-specific declarations are guarded with
-  `version (Nix_2_33) { … }`, analogous to Rust's `nix_at_least` cfg.
-  Reuse `sparkles:versions` SemVer for any version comparison logic.
+- **Capabilities by introspection**: a C function only some Nix versions
+  have is detected from the headers ImportC compiled
+  (`is(typeof(&nc.nix_eval_state_builder_set_setting))`), so the decision
+  always matches the linked library; a property no header shows, such as a
+  thread-safe evaluator, is detected at run time (NX4). Configuration-level
+  facts use the version identifier of NX2.
 
 ## 13. Example application
 
@@ -663,17 +836,24 @@ null/list/attrs), exercising `requireList`/`attrNames`/`requireAttr`. The
 recursive renderer is the centerpiece of the demo and doubles as an
 integration test of the extraction API.
 
-## 14. Non-goals (initial release)
+## 14. Non-goals
 
-- Multi-threaded evaluation / a real Boehm-GC thread guard (needs binding
-  `<gc/gc.h>`; §6.3).
+- Making upstream Nix's evaluator thread-safe, or a parallel evaluator of
+  the library's own: parallel evaluation is Determinate Nix's (NX8).
+- Thread registration with a Nix built without the Boehm collector, or on
+  Windows (`GcThreadGuard` reports `unsupported`).
 - Building Nix functions from D delegates (PrimOps; §9.6).
 - External values (`nix_api_external.h` vtable), XML/JSON external printers.
-- A store/eval cache layer (devenv-style SQLite memoization).
+- An evaluation cache across runs (devenv-style memoization, or the CI
+  pipeline's traced-read cache of
+  [CPD13](../ci/pipeline/decisions.md#cpd13-an-evaluation-cache-keyed-on-traced-reads)).
 - pURL/SBOM-style higher abstractions — out of scope for a binding library.
+- Filing the [C API proposals](./c-api-proposals.md) is the owner's step;
+  the library works without them.
 
 ---
 
-→ [PLAN.md](./PLAN.md) — delivery milestones and workflow orchestration
+→ [PLAN.md](./PLAN.md) — delivery milestones and evidence
+→ [C API proposals](./c-api-proposals.md) — thread registration, parallel deep force, per-evaluator settings
 → [Integrating C Libraries (ImportC)](../../guidelines/importc-c-libraries.md) — the binding workflow
 → [Expected Error Handling Idioms](../../guidelines/idioms/expected/index.md) — `NixResult` patterns

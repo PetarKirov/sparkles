@@ -13,13 +13,14 @@ milestone ends green: it compiles, `dub test :nix` passes, and the consumer
 
 ## 1. Milestone overview
 
-| #      | Deliverable                                                                                      | Depends on  |
-| ------ | ------------------------------------------------------------------------------------------------ | ----------- |
-| **M0** | Nix flake input + devshell wiring + `libs/nix` skeleton + ImportC shim that compiles & links     | —           |
-| **M1** | Error/context/string foundation: `NixError`, `NixResult`, `NixContext`, `checkCall`, string sink | M0          |
-| **M2** | Lifecycle + store + evaluation + value extraction/creation + `NixSession` (the core)             | M1          |
-| **M3** | Flake support (`FlakeSettings`/`FetchersSettings`/`FlakeReference`/lock/outputs)                 | M2          |
-| **M4** | `apps/nix-eval` example + README runnable example + docs                                         | M2 (M3 opt) |
+| #      | Deliverable                                                                                        | Depends on  |
+| ------ | -------------------------------------------------------------------------------------------------- | ----------- |
+| **M0** | Nix flake input + devshell wiring + `libs/nix` skeleton + ImportC shim that compiles & links       | —           |
+| **M1** | Error/context/string foundation: `NixError`, `NixResult`, `NixContext`, `checkCall`, string sink   | M0          |
+| **M2** | Lifecycle + store + evaluation + value extraction/creation + `NixSession` (the core)               | M1          |
+| **M3** | Flake support (`FlakeSettings`/`FetchersSettings`/`FlakeReference`/lock/outputs)                   | M2          |
+| **M4** | `apps/nix-eval` example + README runnable example + docs                                           | M2 (M3 opt) |
+| **M5** | Determinate Nix by default, upstream tested; thread guard, per-evaluator settings, many attributes | M2          |
 
 M0 de-risks the whole effort (does ImportC parse the headers? does
 pkg-config feed the include path?). M2 is the bulk. M3 layers on M2. M4 is
@@ -136,6 +137,46 @@ state, parse `path:<dir>#frag`, lock (virtual mode), get `outputs`, select +
 3. Per-library docs stub under `docs/libs/nix/` (Diátaxis) is encouraged but
    may follow.
 
+### M5 — Determinate Nix and many threads
+
+Obligations NX1–NX13 of the [specification](./SPEC.md); the CI pipeline's
+milestone [P13](../ci/pipeline/PLAN.md#p13-sparkles-nix-on-determinate)
+(decisions CPD12, CPD14, CPD19). Status: implemented on branch
+`p13-nix-determinate`, awaiting review.
+
+1. **Flake and shells.** The `determinate-nix-src` input (a release tag,
+   following Sparkles' nixpkgs) and `legacyPackages.nixCApi` with one
+   prefix of headers and `.pc` files per Nix; upstream's `.pc` names carry
+   `-upstream`. The libraries are not shell packages (NX3). Determinate's
+   six C libraries are pin targets (TC24).
+2. **Configurations.** `library`/`unittest` on Determinate,
+   `upstream`/`unittest-upstream` on upstream with `SparklesNixUpstream`;
+   the platform job tests the latter.
+3. **Bindings.** `GcThreadGuard`, `parallelEvaluation`,
+   `EvalStateBuilder.setting`, `forceAttrPaths`.
+4. **Specification.** SPEC rewritten for multi-threaded evaluation; the
+   [C API proposals](./c-api-proposals.md) drafted, not filed.
+
+**Accept:** `dub test :nix` and `dub test :nix -c unittest-upstream` pass
+with LDC and DMD in the `ci` shell; a test forces 100 attributes from 4
+registered threads on one evaluator.
+
+| ID   | Status   | Evidence                                                                                                                        |
+| ---- | -------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| NX1  | verified | `nix.library.parallelEvaluation.matchesConfiguration` (`unittest`)                                                              |
+| NX2  | verified | `nix.library.parallelEvaluation.matchesConfiguration` (`unittest-upstream`); every other test runs in both                      |
+| NX3  | verified | `nix.library.parallelEvaluation.matchesConfiguration` — a run-time check, which caught `ci test` linking the wrong Nix          |
+| NX4  | verified | `nix.library.parallelEvaluation.matchesConfiguration`                                                                           |
+| NX5  | partial  | `nix.eval.builder.setting.perState` — the `NIX_CONFIG` path only; neither linked Nix has the builder setter                     |
+| NX6  | partial  | `nix.gc.GcThreadGuard.otherThread`, `nix.force.registeredThreads.hundredAttrsFourThreads` — no test shows an unregistered fault |
+| NX7  | verified | `nix.gc.GcThreadGuard.initThread`, `nix.gc.GcThreadGuard.otherThread`                                                           |
+| NX8  | partial  | `nix.force.registeredThreads.hundredAttrsFourThreads` — Determinate only, 30 runs green with ~37 collections each; no TSan run  |
+| NX9  | partial  | `nix.force.registeredThreads.hundredAttrsFourThreads` — values released on worker threads                                       |
+| NX10 | partial  | `forceAttrPaths` disables D collections; no test provokes both collectors at once                                               |
+| NX11 | verified | `nix.force.forceAttrPaths.oneThread`, `nix.force.forceAttrPaths.fourThreads`, `nix.force.forceAttrPaths.entriesAndMissing`      |
+| NX12 | verified | `nix.force.forceAttrPaths.entriesAndMissing`, `nix.force.forceAttrPaths.fourThreads`                                            |
+| NX13 | partial  | `nix.force.forceAttrPaths.fourThreads` — the fallback for a thread that fails to register is not exercised                      |
+
 ## 3. Verification checklist
 
 - [ ] `dub test :nix` green; the unset-`NIX_CFLAGS_COMPILE` rebuild still
@@ -163,8 +204,16 @@ reviewing each layer's tests before moving up the stack.
 - **`github:NixOS/nix` version drift** — the flake input may resolve to a
   Nix whose C API differs slightly from the 2.35-dev headers read during
   design. Pin via `flake.lock`; gate newer calls with `version (Nix_2_x)`.
-- **Single-thread constraint** — accepted for v1 (SPEC §6.3). A real
-  `GcThreadGuard` (binding `<gc/gc.h>`, pkg-config `bdw-gc`, `-lgc`) is the
-  first post-v1 extension if multi-threaded eval is needed.
+- **Threads** — `GcThreadGuard` binds the collector through the global
+  symbol scope rather than `<gc/gc.h>` and `-lgc`, so it can never load a
+  second `libgc` (SPEC NX7). Determinate's evaluator is thread-safe by its
+  authors' design, not by a proof; NX8's evidence is a stress test, and a
+  ThreadSanitizer run over it is open.
+- **Determinate in CI** — its libraries build from source on Sparkles'
+  nixpkgs (about 3 minutes of dependencies and 4.5 of Nix on 32 cores) and
+  stay cached only as pins (TC24). The macOS and aarch64 builds are
+  untested here. The input carries a Meson workaround
+  (`nix/shells/nix-c-api.nix`) that a newer Determinate release may make
+  unnecessary.
 - **`@nogc` lean vs. reality** — the wrapper layer is GC-using by design
   (SPEC §12); `@nogc` sink overloads are provided where they matter.
