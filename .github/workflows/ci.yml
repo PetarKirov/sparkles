@@ -151,6 +151,16 @@ jobs:
           echo "args=--evaluator native --nix-eval $(nix build --no-link --print-out-paths .#nix-eval)/bin/nix-eval" \
             >> "$GITHUB_OUTPUT"
 
+      # CPD13: the previous evaluations and what each read; an evaluation
+      # group is reused when nothing it read has changed.
+      - name: Restore the evaluation cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/sparkles/pipeline-eval
+          key: pipeline-eval-${{ github.sha }}
+          restore-keys: |
+            pipeline-eval-
+
       - name: Plan the jobs
         id: plan
         env:
