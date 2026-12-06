@@ -1,0 +1,222 @@
+From a8f30b52f4a5d9cb666f09d6491f6040ad55fb31 Mon Sep 17 00:00:00 2001
+From: Petar Kirov <petar.p.kirov@gmail.com>
+Date: Sun, 6 Dec 2026 18:45:59 +0200
+Subject: [PATCH] libutil: tell a hook of every source read an evaluation makes
+
+A client that caches an evaluation's results must know what the evaluation
+read. Every read through a SourcePath, and every path copied to the store,
+is told to a process-wide hook, which the C API installs as
+nix_set_source_read_hook.
+---
+ src/libfetchers/fetch-to-store.cc           | 23 ++++++++++++++++++++-
+ src/libutil-c/nix_api_util.cc               |  9 ++++++++
+ src/libutil-c/nix_api_util.h                | 20 ++++++++++++++++++
+ src/libutil/include/nix/util/source-path.hh | 20 ++++++++++++++++++
+ src/libutil/source-path.cc                  | 23 +++++++++++++++++++++
+ 5 files changed, 94 insertions(+), 1 deletion(-)
+
+diff --git a/src/libfetchers/fetch-to-store.cc b/src/libfetchers/fetch-to-store.cc
+index 07938d183..09f85ebed 100644
+--- a/src/libfetchers/fetch-to-store.cc
++++ b/src/libfetchers/fetch-to-store.cc
+@@ -56,6 +56,12 @@ std::pair<StorePath, Hash> fetchToStore2(
+     PathFilter * filter,
+     RepairFlag repair)
+ {
++    /* A copy without a filter depends on the whole subtree; a filtered one
++       is told to the read hook path by path, below. */
++    if (!filter)
++        noteSourceRead("tree", path);
++    else
++        noteSourceRead("readdir", path);
+     auto srcToStoreKey = std::make_tuple(path.accessor->number, path.path, method.raw, std::string(name));
+ 
+     if (!filter) {
+@@ -108,7 +114,22 @@ std::pair<StorePath, Hash> fetchToStore2(
+         }),
+         fmt(mode == FetchMode::DryRun ? "hashing '%s'" : "copying '%s' to the store", path));
+ 
+-    auto filter2 = filter ? *filter : defaultPathFilter;
++    PathFilter filter2 = filter ? *filter : defaultPathFilter;
++    if (filter) {
++        /* Tell the read hook what the filter admits: each file it copies,
++           and each directory as a listing, so that a new file the filter
++           would admit changes what was read. */
++        auto inner = filter2;
++        filter2 = [inner, accessor = path.accessor](const std::string & p) {
++            bool keep = inner(p);
++            if (keep) {
++                SourcePath sp{accessor, CanonPath(p)};
++                auto st = accessor->maybeLstat(sp.path);
++                noteSourceRead(st && st->type == SourceAccessor::tDirectory ? "readdir" : "file", sp);
++            }
++            return keep;
++        };
++    }
+ 
+     auto [storePath, hash] =
+         mode == FetchMode::DryRun
+diff --git a/src/libutil-c/nix_api_util.cc b/src/libutil-c/nix_api_util.cc
+index a3fe7614d..a417b8452 100644
+--- a/src/libutil-c/nix_api_util.cc
++++ b/src/libutil-c/nix_api_util.cc
+@@ -1,4 +1,5 @@
+ #include "nix_api_util.h"
++#include "nix/util/source-path.hh"
+ #include "nix/util/config-global.hh"
+ #include "nix/util/error.hh"
+ #include "nix/util/logging.hh"
+@@ -182,6 +183,14 @@ nix_err nix_setting_set(nix_c_context * context, const char * key, const char *
+     }
+ }
+ 
++nix_err nix_set_source_read_hook(nix_c_context * context, nix_source_read_hook hook, void * userdata)
++{
++    if (context)
++        context->last_err_code = NIX_OK;
++    nix::setSourceReadHook(hook, userdata);
++    return NIX_OK;
++}
++
+ nix_err nix_libutil_init(nix_c_context * context)
+ {
+     if (context)
+diff --git a/src/libutil-c/nix_api_util.h b/src/libutil-c/nix_api_util.h
+index 1e0abf817..5f3bd89fd 100644
+--- a/src/libutil-c/nix_api_util.h
++++ b/src/libutil-c/nix_api_util.h
+@@ -203,6 +203,26 @@ void nix_c_context_free(nix_c_context * context);
+  */
+ nix_err nix_libutil_init(nix_c_context * context);
+ 
++/**
++ * @brief A function told of every source read an evaluation makes.
++ *
++ * `op` is "file", "lstat", "exists", "readdir", "readlink" or "tree" (a path
++ * copied to the store whole); `path` is the path as Nix shows it. It may be
++ * called from several threads at once. (A Sparkles patch: pipeline CPD13.)
++ */
++typedef void (*nix_source_read_hook)(const char * op, const char * path, void * userdata);
++
++/**
++ * @brief Install `hook` for every later read in this process, or remove it
++ * with NULL.
++ *
++ * @param[out] context Optional, stores error information
++ * @param[in] hook The function to call, or NULL
++ * @param[in] userdata Passed to every call
++ * @return NIX_OK
++ */
++nix_err nix_set_source_read_hook(nix_c_context * context, nix_source_read_hook hook, void * userdata);
++
+ /** @defgroup settings Nix configuration settings
+  *  @{
+  */
+diff --git a/src/libutil/include/nix/util/source-path.hh b/src/libutil/include/nix/util/source-path.hh
+index 5d52f0966..1c8694def 100644
+--- a/src/libutil/include/nix/util/source-path.hh
++++ b/src/libutil/include/nix/util/source-path.hh
+@@ -12,6 +12,25 @@
+ 
+ namespace nix {
+ 
++struct SourcePath;
++
++/**
++ * A function told of every read made through a `SourcePath`, and of every
++ * path copied to the store, so a client can record what an evaluation
++ * depended on. `op` is one of "file", "lstat", "exists", "readdir",
++ * "readlink" and "tree" (a whole subtree copied to the store); `path` is the
++ * path as `SourcePath::to_string` shows it.
++ *
++ * Process-wide; the hook may be called from several threads at once.
++ */
++typedef void (*SourceReadHook)(const char * op, const char * path, void * userdata);
++
++/** Install `hook` (or none, with nullptr) for every later read. */
++void setSourceReadHook(SourceReadHook hook, void * userdata);
++
++/** Tell the installed hook, if any, that `path` was read as `op`. */
++void noteSourceRead(const char * op, const SourcePath & path);
++
+ /**
+  * An abstraction for accessing source files during
+  * evaluation. Currently, it's just a wrapper around `CanonPath` that
+@@ -45,6 +64,7 @@ struct SourcePath
+ 
+     void readFile(Sink & sink, fun<void(uint64_t)> sizeCallback = [](uint64_t size) {}) const
+     {
++        noteSourceRead("file", *this);
+         return accessor->readFile(path, sink, sizeCallback);
+     }
+ 
+diff --git a/src/libutil/source-path.cc b/src/libutil/source-path.cc
+index 2f1f1096b..8e25ffd0b 100644
+--- a/src/libutil/source-path.cc
++++ b/src/libutil/source-path.cc
+@@ -1,7 +1,24 @@
+ #include "nix/util/source-path.hh"
+ 
++#include <atomic>
++
+ namespace nix {
+ 
++static std::atomic<SourceReadHook> sourceReadHook{nullptr};
++static std::atomic<void *> sourceReadHookData{nullptr};
++
++void setSourceReadHook(SourceReadHook hook, void * userdata)
++{
++    sourceReadHookData.store(userdata, std::memory_order_relaxed);
++    sourceReadHook.store(hook, std::memory_order_release);
++}
++
++void noteSourceRead(const char * op, const SourcePath & path)
++{
++    if (auto hook = sourceReadHook.load(std::memory_order_acquire))
++        hook(op, path.to_string().c_str(), sourceReadHookData.load(std::memory_order_relaxed));
++}
++
+ std::string_view SourcePath::baseName() const
+ {
+     return path.baseName().value_or("source");
+@@ -16,31 +33,37 @@ SourcePath SourcePath::parent() const
+ 
+ std::string SourcePath::readFile() const
+ {
++    noteSourceRead("file", *this);
+     return accessor->readFile(path);
+ }
+ 
+ bool SourcePath::pathExists() const
+ {
++    noteSourceRead("exists", *this);
+     return accessor->pathExists(path);
+ }
+ 
+ SourceAccessor::Stat SourcePath::lstat() const
+ {
++    noteSourceRead("lstat", *this);
+     return accessor->lstat(path);
+ }
+ 
+ std::optional<SourceAccessor::Stat> SourcePath::maybeLstat() const
+ {
++    noteSourceRead("lstat", *this);
+     return accessor->maybeLstat(path);
+ }
+ 
+ SourceAccessor::DirEntries SourcePath::readDirectory() const
+ {
++    noteSourceRead("readdir", *this);
+     return accessor->readDirectory(path);
+ }
+ 
+ std::string SourcePath::readLink() const
+ {
++    noteSourceRead("readlink", *this);
+     return accessor->readLink(path);
+ }
+ 
+-- 
+2.56.0
+

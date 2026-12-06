@@ -60,7 +60,7 @@
             ${lib.concatMapStrings (n: ''
               cp -r --no-preserve=mode ${cLibs.${n}.dev}/include/. $out/include/
               for pc in ${cLibs.${n}.dev}/lib/pkgconfig/*.pc; do
-                sed -E -e "s|${cLibs.${n}.dev}|$out|g" ${renames} "$pc" \
+                sed -E -e "s|${lib.escapeRegex "${cLibs.${n}.dev}"}|$out|g" ${renames} "$pc" \
                   > "$out/lib/pkgconfig/$(basename "$pc" .pc)${suffix}.pc"
               done
             '') cLibNames}
@@ -83,15 +83,21 @@
       # from the build directory `build` as `../build/build-log.cc`, is
       # shortened to `build/build-log.cc` and not found (observed with
       # Determinate 3.24.5). Each component configures in `meson-build`.
+      #
+      # Patched with the source read hook (nix/patches/, pipeline CPD13):
+      # every read an evaluation makes is told to the client, which keys
+      # the CI planner's evaluation cache on them. The patch is Sparkles'
+      # carried change on Determinate Nix, managed like the toolchain
+      # forks' (docs/specs/toolchain/upstreaming.md).
       determinateComponents =
-        (pkgs.extend inputs.determinate-nix-src.overlays.internal).nixComponents2.overrideScope
-          (
-            _: prev: {
-              mesonComponentOverrides = lib.composeExtensions prev.mesonComponentOverrides (
-                _: _: { mesonBuildDir = "meson-build"; }
-              );
-            }
-          );
+        ((pkgs.extend inputs.determinate-nix-src.overlays.internal).nixComponents2.overrideScope (
+          _: prev: {
+            mesonComponentOverrides = lib.composeExtensions prev.mesonComponentOverrides (
+              _: _: { mesonBuildDir = "meson-build"; }
+            );
+          }
+        )).appendPatches
+          [ ../patches/determinate-source-read-hook.patch ];
 
       determinate = mkNixCApi {
         name = "determinate";
