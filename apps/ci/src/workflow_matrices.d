@@ -46,10 +46,14 @@ matrix between its markers, or each CircleCI `parallelism` line. `error`
 says what is missing (a marker, a job `p` does not list).
 */
 /// ditto; `platformCount` counts GitHub's generated blocks, `jobsSeen` names
-/// the CircleCI jobs whose `parallelism` line it wrote.
+/// the CircleCI jobs whose `parallelism` line it wrote, and `systemsSeen` the
+/// systems GitHub's blocks were written for (empty for an unfiltered block).
 string regenerate(string yaml, const Placements p, out string error, out size_t platformCount,
-    out string[] jobsSeen) @safe
+    out string[] jobsSeen, out string[] systemsSeen) @safe
 {
+    import std.algorithm.iteration : filter;
+    import std.array : array;
+
     string[] lines = yaml.split("\n");
     string[] result;
     size_t platformBlocks;
@@ -61,14 +65,26 @@ string regenerate(string yaml, const Placements p, out string error, out size_t 
         const trimmed = line.strip;
         if (line.startsWith("  ") && !line.startsWith("   ") && trimmed.endsWith(":") && !trimmed.startsWith("#"))
             job = trimmed[0 .. $ - 1];
-        if (trimmed == platformBegin)
+        // `# ci placements: platform` writes every leg into job `platform`;
+        // `# ci placements: platform <system>` writes that system's legs into
+        // job `platform-<system>`.
+        if (trimmed == platformBegin || trimmed.startsWith(platformBegin ~ " "))
         {
-            if (job != "platform")
+            const system = trimmed[platformBegin.length .. $].strip;
+            const expectedJob = system.length ? "platform-" ~ system : "platform";
+            if (job != expectedJob)
             {
-                error = text("`", platformBegin, "` sits in job ", job, ", not platform");
+                error = text("`", trimmed, "` sits in job ", job, ", not ", expectedJob);
+                return yaml;
+            }
+            if (system.length && systemsSeen.canFind(system))
+            {
+                error = text("GitHub's platform matrix for ", system, " has its markers twice");
                 return yaml;
             }
             ++platformBlocks;
+            if (system.length)
+                systemsSeen ~= system;
             result ~= line;
             const indent = line[0 .. line.length - line.stripLeft.length];
             size_t end = i + 1;
@@ -76,15 +92,17 @@ string regenerate(string yaml, const Placements p, out string error, out size_t 
                 ++end;
             if (end == lines.length)
             {
-                error = text("`", platformBegin, "` has no `", platformEnd, "` after it");
+                error = text("`", trimmed, "` has no `", platformEnd, "` after it");
                 return yaml;
             }
-            if (!p.platforms.length)
+            const legs = p.platforms.filter!(l => !system.length || l.system == system).array;
+            if (!legs.length)
             {
-                error = "ci/pipeline.json lists no platforms for GitHub's platform job";
+                error = system.length ? text("ci/pipeline.json lists no platform leg for ", system)
+                    : "ci/pipeline.json lists no platforms for GitHub's platform job";
                 return yaml;
             }
-            foreach (l; platformMatrix(p.platforms, indent).lineSplitter)
+            foreach (l; platformMatrix(legs, indent).lineSplitter)
                 result ~= l;
             result ~= lines[end];
             i = end;
@@ -123,7 +141,7 @@ string regenerate(string yaml, const Placements p, out string error, out size_t 
         }
         result ~= line;
     }
-    if (platformBlocks > 1)
+    if (platformBlocks > 1 && systemsSeen.length != platformBlocks)
         error = "GitHub's platform matrix has its markers twice";
     platformCount = platformBlocks;
     foreach (name, _; seenJobs)
@@ -135,8 +153,8 @@ string regenerate(string yaml, const Placements p, out string error, out size_t 
 string regenerate(string yaml, const Placements p, out string error) @safe
 {
     size_t blocks;
-    string[] jobs;
-    return regenerate(yaml, p, error, blocks, jobs);
+    string[] jobs, systems;
+    return regenerate(yaml, p, error, blocks, jobs, systems);
 }
 
 @("workflow_matrices.regenerate.platformAndParallelism")
@@ -166,6 +184,21 @@ string regenerate(string yaml, const Placements p, out string error) @safe
     assert(why.canFind("has no"));
     cast(void) regenerate("  test:\n        # ci placements: platform\n", p, why);
     assert(why.canFind("not platform"), why);
+
+    // Per-system blocks, in jobs named after their system.
+    const split = "  platform-x86_64-linux:\n      matrix:\n        # ci placements: platform x86_64-linux\n"
+        ~ "        # ci placements: end\n  platform-x86_64-windows:\n      matrix:\n"
+        ~ "        # ci placements: platform x86_64-windows\n        # ci placements: end\n";
+    const perSystem = regenerate(split, p, why);
+    assert(!why.length, why);
+    assert(perSystem.canFind("platform-x86_64-linux:\n      matrix:\n        # ci placements: platform x86_64-linux\n"
+        ~ "        include:\n          - runner: ubuntu-latest\n            system: x86_64-linux\n"
+        ~ "            DC: ldc2\n            timeout: 75\n        # ci placements: end\n"), perSystem);
+    assert(!perSystem.canFind("windows-latest\n            system: x86_64-windows\n            DC: ldc2\n"
+        ~ "            timeout: 40\n        # ci placements: end\n  platform-x86_64-windows") , perSystem);
+    cast(void) regenerate("  platform:\n        # ci placements: platform x86_64-linux\n        # ci placements: end\n",
+        p, why);
+    assert(why.canFind("not platform-x86_64-linux"), why);
 }
 
 /// The files `regenerate` would change beneath `root`, each with its new
@@ -188,12 +221,19 @@ string[2][] drift(string root, const Placements p, out string error)
         }
         const before = readText(path);
         size_t blocks;
-        string[] jobs;
-        const after = regenerate(before, p, error, blocks, jobs);
+        string[] jobs, systems;
+        const after = regenerate(before, p, error, blocks, jobs, systems);
         // Every generated part is where it belongs, once: a marker lost or
-        // misspelt is drift, not a pass.
-        if (!error.length && rel == githubWorkflow && blocks != 1)
-            error = "the platform matrix's markers are missing";
+        // misspelt is drift, not a pass. Per-system blocks must cover every leg.
+        if (!error.length && rel == githubWorkflow)
+        {
+            if (blocks == 0)
+                error = "the platform matrix's markers are missing";
+            else if (systems.length)
+                foreach (l; p.platforms)
+                    if (!systems.canFind(l.system))
+                        error = text("no `", platformBegin, " ", l.system, "` block for the ", l.system, " leg");
+        }
         if (!error.length && rel == circleciConfig)
             foreach (job; p.circleciParallelism.keys.sort)
                 if (!jobs.canFind(job))
@@ -306,8 +346,8 @@ RunExpected!void runFixWorkflowMatrices(bool dryRun)
     cast(void) regenerate("jobs:\n  test-macos:\n    parallelism: 2 # ci placements: test-linux\n", p, why);
     assert(why.canFind("sits in job test-macos"), why);
     size_t blocks;
-    string[] jobs;
+    string[] jobs, systems;
     cast(void) regenerate("jobs:\n  test-linux:\n    parallelism: 2 # ci placements: test-linux\n", p, why, blocks,
-        jobs);
+        jobs, systems);
     assert(!why.length && jobs == ["test-linux"] && blocks == 0, "test-macos is not seen, which drift reports");
 }

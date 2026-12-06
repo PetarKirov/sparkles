@@ -376,10 +376,10 @@ unittest
 GitHub's `build` matrix: one row per build job, or one no-op row when there
 is nothing to build (CIP13), so the job runs and says so.
 */
-string githubBuildMatrix(in Plan plan, string noopRunner) @safe
+string githubBuildMatrix(in Plan plan, string noopRunner, string system = null) @safe
 {
     JSONValue[] include;
-    foreach (job; plan.groupJobs(buildGroup))
+    foreach (job; plan.groupJobs(buildGroup).filter!(j => !system.length || j.system == system))
         include ~= JSONValue([
             "id": JSONValue(job.id),
             "system": JSONValue(job.system),
@@ -393,7 +393,7 @@ string githubBuildMatrix(in Plan plan, string noopRunner) @safe
     if (include.length == 0)
         include ~= JSONValue([
             "id": JSONValue("nothing to build"),
-            "system": JSONValue(""),
+            "system": JSONValue(system),
             "runner": JSONValue(noopRunner),
             "timeout": JSONValue(10),
             "items": JSONValue(""),
@@ -412,6 +412,27 @@ unittest
     const empty = parseJSON(githubBuildMatrix(Plan.init, "ubuntu-latest"));
     assert((() @trusted => empty["include"].array.length)() == 1);
     assert(empty["include"][0]["noop"].type == JSONType.true_);
+}
+
+/// `matrix`'s rows of `system` (a provider matrix with an `include` list).
+string matrixOfSystem(string matrix, string system) @safe
+{
+    auto root = parseJSON(matrix);
+    JSONValue[] kept;
+    foreach (row; (() @trusted => root["include"].array)())
+        if (row["system"].str == system)
+            kept ~= row;
+    JSONValue result = ["include": JSONValue(kept)];
+    return result.toString(JSONOptions.doNotEscapeSlashes);
+}
+
+///
+@("pipelinePlan.matrixOfSystem.filters")
+@safe
+unittest
+{
+    assert(matrixOfSystem(`{"include":[{"system":"a","x":1},{"system":"b","x":2}]}`, "b")
+        == `{"include":[{"system":"b","x":2}]}`);
 }
 
 /// The plan as a table for a terminal: its jobs, then what it left out.
@@ -640,7 +661,12 @@ Expected!(Plan, string) makePlan(string repoRoot, in PlanRequest request, out st
     // The placements' shards, as `ci placements list` renders them (CIC14).
     placementLines = "tip=" ~ tip ~ "\n";
     foreach (m; ["test", "sanitize", "extracted"])
-        placementLines ~= "matrix-" ~ m ~ "=" ~ placementMatrix(config, request.provider, null, m) ~ "\n";
+    {
+        const matrix = placementMatrix(config, request.provider, null, m);
+        placementLines ~= "matrix-" ~ m ~ "=" ~ matrix ~ "\n";
+        foreach (b; config.builders)
+            placementLines ~= "matrix-" ~ m ~ "-" ~ b.system ~ "=" ~ matrixOfSystem(matrix, b.system) ~ "\n";
+    }
     foreach (p; config.placements)
         foreach (k; 1 .. p.shards + 1)
             if (auto runner = request.provider in p.runners)
@@ -671,11 +697,161 @@ auto runPipelinePlan(in PlanRequest request)
     if (request.githubOutput.length)
     {
         string noopRunner = "ubuntu-latest";
-        append(request.githubOutput, placementLines
-            ~ "matrix-build=" ~ githubBuildMatrix(plan, noopRunner) ~ "\n"
-            ~ "can-push=" ~ (plan.canPush ? "true" : "false") ~ "\n");
+        string lines = placementLines ~ "matrix-build=" ~ githubBuildMatrix(plan, noopRunner) ~ "\n"
+            ~ "can-push=" ~ (plan.canPush ? "true" : "false") ~ "\n";
+        import placements_run : loadPlacements;
+
+        foreach (b; loadPlacements(repoRoot).value.builders)
+            lines ~= "matrix-build-" ~ b.system ~ "=" ~ githubBuildMatrix(plan, b.runners.get(request.provider,
+                noopRunner), b.system) ~ "\n";
+        append(request.githubOutput, lines);
     }
     if (request.local || !request.output.length && !request.githubOutput.length)
         stdout.write(planTable(plan));
+    return ranOk();
+}
+
+// === Reproducibility across systems (CIP24) ===
+
+/**
+The `nix eval` expression giving the out path of each of `attrs` under
+`packages.<system>` for every one of `systems`: `{ "<attr>" = { "<system>" = "<path>"; }; }`.
+*/
+string outPathsExpression(string flakeRef, in string[] attrs, in string[] systems) @safe pure
+{
+    string e = "let f = builtins.getFlake " ~ nixString(flakeRef) ~ "; in {\n";
+    foreach (a; attrs)
+    {
+        e ~= "  " ~ nixString(a) ~ " = {";
+        foreach (sys; systems)
+            e ~= " " ~ nixString(sys) ~ " = f.packages." ~ attrComponent(sys) ~ "." ~ attrComponent(a) ~ ".outPath;";
+        e ~= " };\n";
+    }
+    return e ~ "}\n";
+}
+
+///
+@("pipelinePlan.outPathsExpression.shape")
+@safe pure
+unittest
+{
+    assert(outPathsExpression("git+file:///r", ["ui-shaders"], ["x86_64-linux", "aarch64-darwin"])
+        == "let f = builtins.getFlake \"git+file:///r\"; in {\n  \"ui-shaders\" = { \"x86_64-linux\" = "
+        ~ "f.packages.x86_64-linux.ui-shaders.outPath; \"aarch64-darwin\" = f.packages.aarch64-darwin.ui-shaders.outPath; };\n}\n");
+}
+
+/**
+Which of `attrs` differ between systems, given each one's NAR hash per
+system (`hashes[attr][system]`): a line per differing attribute naming each
+system's hash, and a line per hash that is missing. Empty when all agree.
+*/
+string[] disagreements(in string[] attrs, in string[] systems, in string[string][string] hashes) @safe pure
+{
+    string[] lines;
+    foreach (a; attrs)
+    {
+        string first;
+        bool differs;
+        string detail;
+        foreach (sys; systems)
+        {
+            const h = a in hashes ? hashes[a].get(sys, null) : null;
+            if (h is null)
+            {
+                lines ~= format("%s on %s: no narinfo in the cache", a, sys);
+                continue;
+            }
+            detail ~= format(" %s=%s", sys, h);
+            if (first is null)
+                first = h;
+            else if (h != first)
+                differs = true;
+        }
+        if (differs)
+            lines ~= a ~ " differs:" ~ detail;
+    }
+    return lines;
+}
+
+///
+@("pipelinePlan.disagreements.namesEach")
+@safe pure
+unittest
+{
+    const string[string][string] same = ["s": ["a": "h1", "b": "h1"]];
+    assert(disagreements(["s"], ["a", "b"], same).length == 0);
+    const string[string][string] diff = ["s": ["a": "h1", "b": "h2"], "t": ["a": "h3"]];
+    assert(disagreements(["s", "t"], ["a", "b"], diff) == ["s differs: a=h1 b=h2", "t on b: no narinfo in the cache"]);
+}
+
+/**
+`ci pipeline compare`: the NAR hash of each of `attrs` on every one of
+`systems`, as the configuration's first default cache reports it, must be
+the same on every system (pipeline CIP24). Nothing is downloaded.
+*/
+auto runPipelineCompare(in string[] attrs, in string[] systems)
+{
+    import std.net.curl : HTTP;
+    import std.stdio : writeln;
+    import sparkles.build_primitives.content_addressing.narinfo : parseNarInfo;
+    import sparkles.core_cli.args : failRun, ranOk;
+    import sparkles.core_cli.process_utils : runCaptured;
+    import commands.files : detectRepoRoot;
+    import placements_run : loadPlacements;
+
+    const repoRoot = detectRepoRoot();
+    if (repoRoot is null)
+        return failRun("Could not detect repository root");
+    auto loaded = loadPlacements(repoRoot);
+    if (loaded.hasError)
+        return failRun(loaded.error);
+    const config = loaded.value;
+    if (!config.defaultCaches.length)
+        return failRun("ci/pipeline.json names no default cache to read NAR hashes from");
+    const cache = config.caches.filter!(c => c.id == config.defaultCaches[0]).front;
+
+    const evaluated = runCaptured(evalArgs(outPathsExpression("git+file://" ~ repoRoot, attrs, systems)),
+        workDir: repoRoot);
+    if (!evaluated.succeeded)
+        return failRun("evaluating the out paths failed: " ~ lastErrorLine(evaluated.stderr));
+    JSONValue paths;
+    try
+        paths = parseJSON(evaluated.stdout);
+    catch (JSONException e)
+        return failRun("the out paths are not JSON: " ~ e.msg);
+
+    string[string][string] hashes;
+    foreach (a; attrs)
+        foreach (sys; systems)
+        {
+            const outPath = (() @trusted => paths[a][sys].str)();
+            const url = narinfoUrl(cache.url, outPath);
+            string text;
+            try
+            {
+                auto http = HTTP(url);
+                http.addRequestHeader("User-Agent", "sparkles-ci-pipeline-compare");
+                ubyte[] received;
+                http.onReceive = (ubyte[] data) { received ~= data; return data.length; };
+                http.perform();
+                if (http.statusLine.code != 200)
+                    continue;
+                text = cast(string) received.idup;
+            }
+            catch (Exception e)
+                return failRun(format("asking %s for %s failed: %s", cache.id, url, e.msg));
+            auto info = parseNarInfo(text);
+            if (info.hasError)
+                return failRun(format("%s's narinfo for %s on %s: %s", cache.id, a, sys, info.error));
+            import std.array : appender;
+
+            auto w = appender!string;
+            info.value.narHash.toString(w);
+            hashes[a][sys] = w[];
+            writeln(format("%s %s %s", a, sys, w[]));
+        }
+    const lines = disagreements(attrs, systems, hashes);
+    if (lines.length)
+        return failRun("the outputs differ between systems or are not cached:\n  " ~ lines.join("\n  "));
     return ranOk();
 }

@@ -311,6 +311,30 @@ struct PipelineCommand
                 local: p == "local"));
         }
     }
+
+    @(Command("compare",
+        shortDescription: "Check that outputs are the same bytes on every system, from the cache's NAR hashes (CIP24)",
+        description: "Evaluates packages.<system>.<attr> for each attribute and system, reads each output's "
+        ~ "narinfo from ci/pipeline.json's first default cache, and fails naming every attribute whose NAR "
+        ~ "hash differs between systems or that the cache does not hold.",
+    ))
+    struct Compare
+    {
+        @(Option(`attr`, description: "An attribute of packages.<system>; repeat for several."))
+        string[] attrs;
+
+        @(Option(`system`, description: "A system to compare; repeat for several."))
+        string[] systems;
+
+        RunExpected!void run()
+        {
+            import pipeline_plan : runPipelineCompare;
+
+            if (attrs.length == 0 || systems.length < 2)
+                return failRun("compare needs at least one --attr and two --system", 2);
+            return runPipelineCompare(attrs, systems);
+        }
+    }
 }
 
 // === ci test ===
