@@ -75,7 +75,7 @@ Status: met.
 
 CIC14's data path on the current test modes, with the slice of the
 observability plan that
-[OD21](../../build-primitives/observability/decisions.md#od21-test-wall-times-reach-the-history-before-the-build-graph-accepted)
+[OD21](../../ci/observability/decisions.md#od21-test-wall-times-reach-the-history-before-the-build-graph-accepted)
 names:
 
 - **Records:** `--test`, `ci test --sanitize address` and `ci test --special-modes all` write a run
@@ -453,7 +453,7 @@ as §5.7 asks.
   manifests each lookup reads, and the cutoff rate, split by whether an edit
   moved lines and by whether it changed a module's interface or only a body.
   The definitions belong to the build-primitives observability specification
-  (`docs/specs/build-primitives/observability/`). The results led to
+  (`docs/specs/ci/observability/`). The results led to
   interface cutoff (D35, E8), and decide one open build-graph question: a
   planning memo past about one second of no-op planning (D37).
 - Shards recompile common libraries until a binary cache shares results

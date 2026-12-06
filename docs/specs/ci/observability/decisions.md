@@ -26,7 +26,7 @@ Event Horizon and the test runner. Where does its contract live?
 - One specification that owns the metric set, the records, the history and the
   gate, with each consumer linking to it for its obligations.
 
-**Choice.** One specification in `docs/specs/build-primitives/observability/`.
+**Choice.** One specification in `docs/specs/ci/observability/`.
 The task-DAG, build-graph, `apps/ci` and test-runner specifications reference
 it, and each requirement family names its owning package (SPEC §2).
 
@@ -177,7 +177,7 @@ without the shim, as the harness does.
 
 **Choice.** A directory of their own (OBD12). The build store evicts by size
 and holds content-addressed results only
-([BGS5](../build-graph/SPEC.md#_6-the-shared-store)), and history must not be
+([BGS5](../../build-primitives/build-graph/SPEC.md#_6-the-shared-store)), and history must not be
 evicted to make room for objects. The run directory holds task directories,
 which are removed after reporting.
 
@@ -438,7 +438,7 @@ lists in `ci.yml` (PR `#737`), packed from one run's log. CircleCI would need
 a second copy, the lists drift as packages change, and nothing records how a
 package's time moves. The toolchain's build plan grew a parallel data file
 (`nix/pin-build-costs.json`). `ci pipeline`'s placements
-([CIC14](../../ci/task-dag/SPEC.md#_1-3-ci-pipeline)) pack shards from recorded
+([CIC14](../../ci/pipeline/SPEC.md#_11-the-ci-pipeline-command)) pack shards from recorded
 `task.wall`, but they wait for `apps/ci` M7 and this specification's O2 and
 O5. Should the data path come first?
 
@@ -469,7 +469,7 @@ a subset of O2 and O5, and changes no requirement:
   (OBH7), `ci perf show`, `history` and the gate stay with O2, O5 and O6.
 - **Use:** placements, and the toolchain's build plan, read the median
   `task.wall` of a task's last five records on its placement
-  ([CIC14](../../ci/task-dag/SPEC.md#_1-3-ci-pipeline)). The
+  ([CIC14](../../ci/pipeline/SPEC.md#_11-the-ci-pipeline-command)). The
   build-cost data file goes.
 
 **Prerequisites from the owner.** A CI signing key in a deployment environment

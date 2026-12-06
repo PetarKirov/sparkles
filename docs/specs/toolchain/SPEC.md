@@ -312,7 +312,7 @@ completed. An output CI does not build **must** be reported with the command
 that builds and pushes it from a developer host. An output's cost **must** be
 the median of its recorded builds, the `pin-build:<pin>` tasks of the run
 records on `refs/perf/data`
-([OD21](../build-primitives/observability/decisions.md#od21-test-wall-times-reach-the-history-before-the-build-graph-accepted)),
+([OD21](../ci/observability/decisions.md#od21-test-wall-times-reach-the-history-before-the-build-graph-accepted)),
 and the budget is data in the repository (`ci/placements.json`).
 
 _Rationale:_ The aim is that no pull request waits on a person for what CI

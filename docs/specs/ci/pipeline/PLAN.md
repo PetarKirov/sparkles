@@ -18,7 +18,7 @@ is measured on its own runs (P12) before it merges.
 
 | Milestone | Obligations                            | Status      |
 | --------- | -------------------------------------- | ----------- |
-| P1        | CPD2                                   | not started |
+| P1        | CPD2                                   | done        |
 | P2        | CIP11 prerequisite                     | not started |
 | P3        | CIP17                                  | not started |
 | P4        | CPD15                                  | not started |
@@ -34,7 +34,7 @@ is measured on its own runs (P12) before it merges.
 
 ### P1: One specification area
 
-Move `docs/specs/build-primitives/observability/` to
+Move `docs/specs/ci/observability/` to
 `docs/specs/ci/observability/`, and task DAG §1.3 (CIC13 to CIC15) into this
 specification, keeping every requirement ID. Update every link, the sidebar
 and `docs/specs/evidence-backlog.txt`; leave a link in each old place.
