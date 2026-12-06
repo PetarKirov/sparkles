@@ -201,6 +201,35 @@ string regenerate(string yaml, const Placements p, out string error) @safe
     assert(why.canFind("not platform-x86_64-linux"), why);
 }
 
+/**
+The jobs of a planned workflow whose job-level `if:` names the triggering
+event (pipeline CIP12): a called workflow sees its caller's event, so such a
+guard can make a run report green having built nothing. One line per job.
+*/
+string[] eventGuards(string yaml) @safe
+{
+    string[] found;
+    string job;
+    foreach (line; yaml.lineSplitter)
+    {
+        const trimmed = line.strip;
+        if (line.startsWith("  ") && !line.startsWith("   ") && trimmed.endsWith(":") && !trimmed.startsWith("#"))
+            job = trimmed[0 .. $ - 1];
+        else if (line.startsWith("    if:") && trimmed.indexOf("github.event_name") >= 0)
+            found ~= text("job ", job, " is guarded on the event: ", trimmed);
+    }
+    return found;
+}
+
+///
+@("workflow_matrices.eventGuards.jobLevelOnly")
+@safe unittest
+{
+    const yaml = "jobs:\n  a:\n    if: github.event_name == 'pull_request'\n  b:\n    steps:\n"
+        ~ "      - if: github.event_name == 'push'\n  c:\n    if: needs.plan.outputs.any == 'true'\n";
+    assert(eventGuards(yaml) == ["job a is guarded on the event: if: github.event_name == 'pull_request'"]);
+}
+
 /// The files `regenerate` would change beneath `root`, each with its new
 /// text; `error` says why it could not tell.
 string[2][] drift(string root, const Placements p, out string error)
@@ -227,7 +256,10 @@ string[2][] drift(string root, const Placements p, out string error)
         // misspelt is drift, not a pass. Per-system blocks must cover every leg.
         if (!error.length && rel == githubWorkflow)
         {
-            if (blocks == 0)
+            const guards = eventGuards(before);
+            if (guards.length)
+                error = guards.join("; ");
+            else if (blocks == 0)
                 error = "the platform matrix's markers are missing";
             else if (systems.length)
                 foreach (l; p.platforms)
