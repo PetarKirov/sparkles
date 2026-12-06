@@ -175,8 +175,13 @@ ci host-run --mem 6G --name wired -- dub test :wired
 ci host-run --mem 10G -- ci test --build-only --from base   # ci then admits within the slice too
 ```
 
+Turns are strictly first come, first served: a small request never passes a
+large one waiting before it, so a large request cannot starve.
+
 A `ci` run inside the slice admits its actions by the room the slice leaves,
-not only its own scope's. With home-manager, the same limits can be declared
+not only its own scope's; under `ci host-run` it adopts the scope and limits
+each action, and a `ci` started directly makes its own scope in the slice
+whenever the slice exists (`--no-agents-slice` declines). With home-manager, the same limits can be declared
 as `systemd.user.slices.sparkles-agents.Slice = { MemoryMax = "18G";
 MemoryHigh = "17G"; MemorySwapMax = "0"; };`.
 
