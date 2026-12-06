@@ -983,6 +983,21 @@ holds unbounded; under the floor it cancels, naming the file system and its
 free space. The run reports each file system's free space at its start and its
 end. On other systems a run admits by tokens and its thread budget alone, each test leg unmeasured.
 
+A heavy command that is not a `ci` run (a `nix build`, a `dub test`, a
+review agent) shares the same slice through
+`ci host-run --mem <size> [--name <n>] -- <command>`: it waits, first come first served with every other
+`host-run` (a ticket in a queue file under `$XDG_RUNTIME_DIR`, rewritten under
+`flock`, the entries of processes gone dropped), until the slice
+`sparkles-agents.slice` leaves its request — the slice's `memory.high`, where
+lower, else its `memory.max`, less its charge, crediting as above, at most
+the host's `MemAvailable` — beyond what the commands started before it asked
+for and their scopes do not charge yet, each reserved until its scope's
+`memory.current` reaches its request or 30 seconds pass. It says why it
+waits every 30 seconds, then runs the command in a transient scope of the
+slice with its request as `MemoryMax` and `MemorySwapMax=0`, and exits with
+its status. A request larger than the slice is refused; a slice with no limit
+is reported with the `systemctl --user set-property` line that sets one.
+
 ### 5.9 Maintenance commands
 
 **CIC10: Slow-test listing.** `ci slow-tests list` **must** print the `@slow` tests
