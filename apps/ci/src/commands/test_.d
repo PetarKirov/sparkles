@@ -226,7 +226,7 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
         auto loaded = loadPlacements(repoRoot);
         const p = loaded.hasError ? null : loaded.value.find(where.placement);
         if (p is null)
-            return failRun(text(i"$(loaded.hasError ? loaded.error : "ci/placements.json has no placement " ~ where.placement)"));
+            return failRun(text(i"$(loaded.hasError ? loaded.error : "ci/pipeline.json has no placement " ~ where.placement)"));
         placementSerial = p.serialLeg;
         placementParallel = p.parallelLeg;
         if (coverage && !p.coverage)

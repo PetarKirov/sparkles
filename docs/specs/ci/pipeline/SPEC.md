@@ -131,8 +131,10 @@ a configured threshold for at least a configured time (§7).
 `ci/pipeline.json` in Sparkles, whose first members are
 `"schema": "sparkles.ci.pipeline"` and an integer `"version"`. It holds:
 
-- `platforms`: each system's runner classes per provider, its runner limits
-  (cores, memory, the maximum parallel Nix builds) and its timeout;
+- `platforms`: the legs of the platform checks, each a system, a compiler, a
+  runner and a timeout;
+- `builders`: each system's runner per provider, the most build jobs a run
+  starts for it, Nix's parallel builds within one, and its timeout;
 - `placements`: the test placements of
   [CIC14](#_11-the-ci-pipeline-command);
 - `caches`: each cache's id, narinfo base URL and push method;
@@ -195,7 +197,8 @@ unreachable cache costs a build, never a wrong skip.
 
 **CIP8: Members.** A target **may** declare `"members": "entries"`, which
 plans each value of the attribute's `entries` attribute set as its own
-output, or `"members": "recurse"`, which plans every derivation reachable
+output; `"members": "attrs"`, which plans each value of the attribute set
+itself; or `"members": "recurse"`, which plans every derivation reachable
 through attribute sets that set `recurseForDerivations`. Without `members`, a
 target is one output. Nothing is expanded implicitly.
 
@@ -205,12 +208,15 @@ job pushes each derivation as it completes to every required cache that
 lacks it. An output that one required cache holds and another lacks is copied
 between them by that job, not rebuilt. No other job pushes it.
 
-**CIP10: Packing.** Missing outputs **must** be packed into build jobs longest
-first by the median of their recorded build durations on `refs/perf/data`,
-against the configuration's per-job budget. An output with no record weighs
-the default weight. An output whose own cost exceeds the budget, and an output
-whose closure needs one that does, is left out as `over budget` (CIP6). A
-build job respects its runner's maximum parallel builds.
+**CIP10: Packing.** Missing outputs of one system **must** be packed into
+that system's build jobs by the median of their recorded build durations on
+`refs/perf/data`; an output with no record weighs the default weight. An
+output whose own weight exceeds the per-job budget is left out as `over
+budget` (CIP6). The number of jobs is the remaining total weight divided by
+the budget, rounded up, at least one and at most the builder's
+`maxBuildJobs`; outputs go longest first onto the least-loaded job, as
+placements' shards do. A build job runs at most the builder's
+`maxParallelBuilds` Nix builds at once.
 
 **CIP11: Pure evaluation.** The plan **must** evaluate targets with
 import-from-derivation disabled. A target that fails to evaluate, for that or

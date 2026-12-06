@@ -1,5 +1,5 @@
 /**
-The CI providers' job matrices written from `ci/placements.json` (ci
+The CI providers' job matrices written from `ci/pipeline.json` (ci
 task-DAG M13): GitHub's `platform` job's legs, and each CircleCI job's
 `parallelism`. `ci fix workflow-matrices` writes them; `ci check
 workflow-matrices` fails when a workflow says otherwise.
@@ -81,7 +81,7 @@ string regenerate(string yaml, const Placements p, out string error, out size_t 
             }
             if (!p.platforms.length)
             {
-                error = "ci/placements.json lists no platforms for GitHub's platform job";
+                error = "ci/pipeline.json lists no platforms for GitHub's platform job";
                 return yaml;
             }
             foreach (l; platformMatrix(p.platforms, indent).lineSplitter)
@@ -114,7 +114,7 @@ string regenerate(string yaml, const Placements p, out string error, out size_t 
             const nodes = named in p.circleciParallelism;
             if (nodes is null)
             {
-                error = text("ci/placements.json gives no CircleCI parallelism for ", named);
+                error = text("ci/pipeline.json gives no CircleCI parallelism for ", named);
                 return yaml;
             }
             const indent = line[0 .. line.length - line.stripLeft.length];
@@ -212,7 +212,7 @@ string[2][] drift(string root, const Placements p, out string error)
 import sparkles.core_cli.args : failRun, ranOk, RunExpected;
 
 /// `ci check workflow-matrices`: fails naming each workflow whose generated
-/// matrix differs from `ci/placements.json`.
+/// matrix differs from `ci/pipeline.json`.
 RunExpected!void runCheckWorkflowMatrices()
 {
     import commands.files : detectRepoRoot;
@@ -232,16 +232,16 @@ RunExpected!void runCheckWorkflowMatrices()
     foreach (c; changed)
     {
         const file = c[0];
-        error(i"$(file): its matrix is not the one ci/placements.json gives; run `ci fix workflow-matrices`");
+        error(i"$(file): its matrix is not the one ci/pipeline.json gives; run `ci fix workflow-matrices`");
     }
     if (changed.length)
-        return failRun(text(changed.length, " workflow(s) drifted from ci/placements.json"));
-    info(i"{green ✓} The workflows' matrices are ci/placements.json's.");
+        return failRun(text(changed.length, " workflow(s) drifted from ci/pipeline.json"));
+    info(i"{green ✓} The workflows' matrices are ci/pipeline.json's.");
     return ranOk();
 }
 
 /// `ci fix workflow-matrices`: writes each drifted workflow's matrices from
-/// `ci/placements.json`, whole (§5.6); nothing under `dryRun`.
+/// `ci/pipeline.json`, whole (§5.6); nothing under `dryRun`.
 RunExpected!void runFixWorkflowMatrices(bool dryRun)
 {
     import commands.check : writeAtomically;
@@ -272,11 +272,11 @@ RunExpected!void runFixWorkflowMatrices(bool dryRun)
         }
     }
     if (!changed.length)
-        info(i"{green ✓} The workflows' matrices are already ci/placements.json's.");
+        info(i"{green ✓} The workflows' matrices are already ci/pipeline.json's.");
     return ranOk();
 }
 
-/// The repository's workflows are ci/placements.json's: a matrix edited by
+/// The repository's workflows are ci/pipeline.json's: a matrix edited by
 /// hand, or a placements edit not written out, fails `ci test` too.
 @("workflow_matrices.repository.noDrift")
 @system unittest
