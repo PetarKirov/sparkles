@@ -375,7 +375,14 @@ A claim above the budget runs alone: it starts only when no node is charged,
 and nothing else is charged while it runs, a claim of zero included.
 With nothing charged, the first node waiting for its claim is charged whatever its memory,
 subject to the gate (TDM19), so a wrong prediction costs time and never stalls
-the run. A running node holds the larger of its charge at its start and the
+the run; but while its charge, at most the budget, exceeds the gate's
+`available`, the memory the host and the bounding cgroups actually leave,
+read from their charge, it waits, for at most the hold bound since it began
+to wait, and a smaller node that fits may start meanwhile. The budget's
+estimates count only the charged nodes, so without this a claim above the
+budget, or one beside what else the cgroups hold (the runner, a wrapper,
+another run in a slice they share), started into memory that was not there.
+A running node holds the larger of its charge at its start and the
 largest resident set it has reported (`TaskUsage`), at most the budget, so a
 node that outgrows its prediction keeps later ones waiting rather than sharing
 memory it already uses. A node's charge at its start is the larger of its
