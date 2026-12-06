@@ -57,8 +57,12 @@ permissions:
 
 # A runner is disposable and runs nothing else: `ci` takes no systemd scope of
 # its own here (CIC22), so a job keeps the memory it had before containment.
+#
+# A kept plan a job takes is checked against one made afresh, without the store's
+# summaries and answers, so a bad one fools neither (build-graph BGP6).
 env:
   SPARKLES_CI_MEMORY_MAX: none
+  SPARKLES_CI_PLAN_SHADOW: independent
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
@@ -387,21 +391,17 @@ jobs:
           xvfb-run -a dub run --compiler=ldc2 --root=docs/research/window-system-integration/os-apis/x11/example
           dub run --compiler=ldc2 --root=docs/research/window-system-integration/os-apis/wayland/example
           # Interactive GUI probe — compile only; running it would sit in a
-          # window loop until the job timed out. The pinned dub, not `ci`: the
-          # build graph refuses its `raylib-d` range, which admits no locked
-          # version (build graph PLAN E7).
-          SPARKLES_DUB_PASSTHROUGH=1 dub build --single --compiler=ldc2 \
+          # window loop until the job timed out.
+          dub build --single --compiler=ldc2 \
             docs/research/window-system-integration/cursor-shapes/cursor-shapes.d
 
       # Per-feature windowing demos (os-apis/<platform>/examples/{scaffold,fXX-*}).
       # Demos exit after a bounded run when WSI_AUTO_EXIT=1 and print `SKIP:` +
       # exit 0 when a host capability is missing — a missing capability must never
-      # red the build. X11 demos run under Xvfb; Wayland demos under a headless
-      # weston instance. The pinned dub, not `ci`: the build graph refuses the
-      # Wayland demos' `generate.sh` pre-generate step (BGG7), and several X11
-      # demos include headers their recipes do not name (Xrender.h, Xge.h),
-      # which dub finds through the shell's compiler wrapper and the graph's
-      # hermetic ImportC step does not (build graph PLAN E7).
+      # red the build. X11 demos run under Xvfb, each through the shell's `dub`,
+      # as `ci run <dir>` (CIC30); Wayland demos under a headless weston
+      # instance, on the pinned dub: the build graph refuses their
+      # `generate.sh` pre-generate step (BGG7, build graph PLAN E7).
       - name: Build & run OS-API windowing demos (X11 + Wayland)
         if: matrix.system == 'x86_64-linux' && matrix.DC == 'ldc2'
         env:
@@ -411,7 +411,7 @@ jobs:
           for d in "$base"/x11/examples/*/; do
             [ -f "$d/dub.sdl" ] || continue
             echo "::group::x11 $d"
-            SPARKLES_DUB_PASSTHROUGH=1 xvfb-run -a dub run --compiler=ldc2 --root="$d"
+            xvfb-run -a dub run --compiler=ldc2 --root="$d"
             echo "::endgroup::"
           done
           if ls -d "$base"/wayland/examples/*/ >/dev/null 2>&1; then
@@ -701,7 +701,8 @@ jobs:
   # library every application links rebuilds about 25 of them, 2–6 minutes
   # each, which in one job reached its 90-minute cap (runs 46196983118,
   # 46214175315 and 46293237357; their reruns passed on what the first had
-  # pushed). That run's derivations add up to 22–30 minutes a shard. The
+  # pushed). The derivations their logs show
+  # add up to 22–30 minutes a shard, a lower bound: the cap cut the logs off. The
   # `examples` shard holds every example and what is run and hashed after
   # the build, so those steps run on that shard alone.
   nix-build:
@@ -1310,7 +1311,8 @@ jobs:
     # the shell 1.5–8.5, `ci test` 1, the TLA+ model 4, the three `ci run`
     # oracles 4. `ci test` took 11 minutes, and more than 21 in the run that
     # hit this cap (46293237357), while every Ubuntu runner hashed its
-    # /usr/local/lib into LDC's toolchain identity.
+    # /usr/local/lib into LDC's toolchain identity (the likely cause: inferred,
+    # not checked on a runner).
     timeout-minutes: 30
     steps:
       - name: Checkout

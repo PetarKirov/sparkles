@@ -85,7 +85,7 @@ Expected!(T, JsonError) readJSONFile(T)(string path)
 
     string text;
     try
-        text = readText(path);
+        text = sharingRetried!(() => readText(path));
     catch (Exception e)
     {
         JsonError fe;
@@ -105,6 +105,39 @@ Expected!(T, JsonError) readJSONFile(T)(string path)
     return r;
 }
 
+// How many staging names `writeJSONFile` has taken, whatever it is instantiated with.
+private shared uint stagingNames;
+
+// Runs `op`, a file operation. On Windows a file that another handle holds
+// open without the sharing `op` needs (a reader, while a writer renames over
+// it, or a rename, while another reads it) refuses `op` with access denied or
+// a sharing violation until that handle closes, so `op` is repeated for a
+// short while (about two seconds); POSIX has no such refusal. Any other
+// failure throws at once.
+private auto sharingRetried(alias op)()
+{
+    version (Windows)
+    {
+        import core.sys.windows.winerror : ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION;
+        import core.thread : Thread;
+        import core.time : msecs;
+        import std.file : FileException;
+
+        foreach (attempt; 0 .. 200)
+        {
+            try
+                return op();
+            catch (FileException e)
+            {
+                if (e.errno != ERROR_ACCESS_DENIED && e.errno != ERROR_SHARING_VIOLATION)
+                    throw e;
+            }
+            () @trusted { Thread.sleep(attempt < 20 ? 1.msecs : 10.msecs); }();
+        }
+    }
+    return op();
+}
+
 /// Encodes `value` and writes it to `path` atomically (temp file in the
 /// same directory + rename) with a trailing newline, creating missing
 /// parent directories — without throwing (§4.1). `opts` and `keyLess`
@@ -116,8 +149,11 @@ Expected!(void, JsonError) writeJSONFile(
     JsonWriteOptions opts = JsonWriteOptions(pretty: true),
     alias keyLess = lexicalLess, T)(const T value, string path)
 {
-    import std.file : mkdirRecurse, rename, write;
+    import core.atomic : atomicOp;
+    import std.conv : text;
+    import std.file : exists, mkdirRecurse, remove, rename, write;
     import std.path : dirName;
+    import std.process : thisProcessID;
 
     // Staged whole, then written in one go — the buffer dies with the call,
     // so it spills to its own heap block rather than the GC.
@@ -149,11 +185,16 @@ Expected!(void, JsonError) writeJSONFile(
     catch (Exception e)
         return err!void(ioError(e.msg));
 
-    const tmp = path ~ ".wired-tmp";
+    // A name of this call's own, beside the file: two writers of one path
+    // must not share it, or one could rename what the other is writing.
+    const tmp = text(path, ".wired-", thisProcessID, "-", atomicOp!"+="(stagingNames, 1), ".tmp");
     try
     {
+        scope (failure)
+            if (exists(tmp))
+                remove(tmp);
         write(tmp, buf[]);
-        rename(tmp, path);
+        sharingRetried!(() => rename(tmp, path));
     }
     catch (Exception e)
         return err!void(ioError(e.msg));
@@ -337,6 +378,48 @@ Expected!(T, JsonError) fromJSON(T)(scope JsonValue view)
     if (r.failed)
         return err!T(decodeFailure);
     return ok!JsonError(r.value);
+}
+
+/// Writers of one path at once: every read of it finds a whole document, no
+/// write fails, and no staging file is left.
+@("wired.json.writeJSONFile.concurrentWriters")
+@system unittest
+{
+    import core.atomic : atomicLoad, atomicOp;
+    import core.thread : Thread;
+    import std.conv : text;
+    import std.file : dirEntries, mkdirRecurse, rmdirRecurse, SpanMode, tempDir;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import std.range : walkLength;
+
+    // Each writer's own type: the staging names are shared by every instance.
+    static struct Doc { int[] numbers; }
+    static struct Other { int[] numbers; }
+    auto other = Other(new int[](2000));
+    const dir = buildPath(tempDir, text("wired-concurrent-", thisProcessID));
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    const path = buildPath(dir, "doc.json");
+    auto doc = Doc(new int[](2000));
+    // Every instance takes its names from the one counter.
+    const taken = stagingNames.atomicLoad;
+    assert(!writeJSONFile(doc, path).hasError && !writeJSONFile(other, path).hasError);
+    assert(stagingNames.atomicLoad >= taken + 2);
+    shared uint failed;
+    Thread[] threads;
+    foreach (_; 0 .. 4)
+        threads ~= new Thread({
+            foreach (_; 0 .. 100)
+                if (writeJSONFile(doc, path).hasError || writeJSONFile(other, path).hasError
+                    || readJSONFile!Doc(path).hasError)
+                    failed.atomicOp!"+="(1);
+        }).start();
+    foreach (t; threads)
+        t.join();
+    assert(failed.atomicLoad == 0, text(failed.atomicLoad));
+    assert(dirEntries(dir, SpanMode.shallow).walkLength == 1);
 }
 
 /// Shared aliases/defaults/checks and opt-in presence use one policy vocabulary.

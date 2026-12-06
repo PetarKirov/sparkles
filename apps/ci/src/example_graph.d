@@ -25,6 +25,7 @@ import std.algorithm.searching : canFind, countUntil, endsWith, startsWith;
 import std.conv : text;
 import std.path : baseName, buildPath, relativePath;
 
+import graph_driver : RunOptions;
 import sparkles.test_runner.attributes : serial;
 
 /// One example to build and, unless `buildOnly`, run.
@@ -35,6 +36,10 @@ struct ExampleJob
     string[] runArgs; ///
     bool buildOnly;   /// `// ci: build-only`: built, never run
     bool runAlways;   /// run on every request, never reused (CIC31)
+    /// What is wrong with the output of a run that succeeded, reused or not;
+    /// null when nothing is. A node of its own judges it, so a wrong output
+    /// fails the graph, and fail-fast with it.
+    string delegate(string output) verify;
 }
 
 /// What became of one example.
@@ -203,8 +208,30 @@ builds against this tree, as the graph does.
 */
 string extractedExamplePath(string root, string name, string code)
 {
-    import std.digest.sha : sha256Of, toHexString;
     import std.file : exists, mkdirRecurse, readText, write;
+    import std.path : dirName;
+
+    const e = extractedExample(root, name, code);
+    if (!exists(e.file) || readText(e.file) != e.text)
+    {
+        mkdirRecurse(e.file.dirName);
+        write(e.file, e.text);
+    }
+    return e.file;
+}
+
+/// Where $(LREF extractedExamplePath) puts an example, and what it writes
+/// there.
+struct ExtractedExample
+{
+    string file; ///
+    string text; ///
+}
+
+/// ditto, writing nothing
+ExtractedExample extractedExample(string root, string name, string code)
+{
+    import std.digest.sha : sha256Of, toHexString;
     import std.array : appender;
 
     import std.ascii : LetterCase;
@@ -215,12 +242,7 @@ string extractedExamplePath(string root, string name, string code)
     const file = buildPath(dir, name ~ ".d");
     auto written = appender!string;
     writeInTreeDeps(written, code, root, dir);
-    if (!exists(file) || readText(file) != written[])
-    {
-        mkdirRecurse(dir);
-        write(file, written[]);
-    }
-    return file;
+    return ExtractedExample(file, written[]);
 }
 
 /**
@@ -243,7 +265,7 @@ final class ExamplePlan
     string root;              /// the worktree every example runs in
     private string[string] ambient; // the environment the runs start from
     private string environmentDigest, machineDigest;
-    private string[] runTask, reportTask;
+    private string[] runTask, reportTask, verifyTask;
     private size_t[string] jobOfTask;
     private string[string] linkOf;
     private string[size_t] outputOf; // by job, written by the handlers
@@ -266,6 +288,7 @@ final class ExamplePlan
         machineDigest = digestOfFields([machine]);
         runTask = new string[jobs.length];
         reportTask = new string[jobs.length];
+        verifyTask = new string[jobs.length];
     }
 
     /// The single-file packages to plan, each once.
@@ -288,6 +311,7 @@ final class ExamplePlan
         typeof(return) h;
         h["example:run"] = (ref TaskContext!Sched ctx, const ref InProcessAction a) => runExample(ctx, a);
         h["example:report"] = (ref TaskContext!Sched ctx, const ref InProcessAction a) => reportExample(ctx, a);
+        h["example:verify"] = (ref TaskContext!Sched ctx, const ref InProcessAction a) => verifyExample(ctx, a);
         return h;
     }
 
@@ -323,6 +347,18 @@ final class ExamplePlan
         import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, TaskEdge, taskId;
 
         bool[string] taken;
+        // Judges job `i`'s output once `after`, its last task, left it.
+        void verified(size_t i, string after, size_t variant)
+        {
+            if (jobs[i].verify is null)
+                return;
+            const verify = taskId("example", "verify", text(i), segmentOf(jobs[i].file.baseName)).value;
+            verifyTask[i] = verify.text;
+            p.graph.actions ~= Action(ActionKind.test, verify, variant,
+                TaskAction(InProcessAction("example:verify", [text(i)])), null, 1);
+            p.graph.edges ~= TaskEdge(taskId(after.split(":")).value, verify, EdgeCondition.onSuccess,
+                EdgeReason.packageDependency);
+        }
         foreach (i, ref j; jobs)
         {
             const base = segmentOf(j.file.baseName);
@@ -335,6 +371,7 @@ final class ExamplePlan
                     null, 1);
                 runTask[i] = id.text;
                 jobOfTask[id.text] = i;
+                verified(i, id.text, size_t.max);
                 continue;
             }
             const link = j.file in p.singleFileLinks;
@@ -372,6 +409,7 @@ final class ExamplePlan
                     EdgeReason.packageDependency);
                 runTask[i] = always.text;
                 jobOfTask[always.text] = i;
+                verified(i, always.text, variant);
                 continue;
             }
             // A generator's kind: keyed, published when it succeeds, and
@@ -388,6 +426,7 @@ final class ExamplePlan
             runTask[i] = run.text;
             reportTask[i] = id.text;
             jobOfTask[run.text] = i;
+            verified(i, id.text, variant);
         }
     }
 
@@ -395,6 +434,9 @@ final class ExamplePlan
     ExampleOutcome[] outcomes(ref const GraphRun g)
     {
         auto result = new ExampleOutcome[jobs.length];
+        string[] lines;
+        string[][string] before;
+        size_t[][string] linesOf;
         // The transcript names a task by its label (`link base:example
         // 4a0065`), not its id.
         static string labelOf(string id) => shortLabel(taskId(id.split(":")).value);
@@ -413,15 +455,49 @@ final class ExamplePlan
                     foreach (line; g.log.lineSplitter)
                         if (line.startsWith(labelOf(reportTask[i]) ~ ": "))
                             output ~= line ~ "\n";
-                result[i] = ExampleOutcome(reported || (!reportTask[i].length
-                    && g.stats.succeeded.get(runTask[i], false)), output, reported && !ran);
+                bool success = reported || (!reportTask[i].length && g.stats.succeeded.get(runTask[i], false));
+                // Its verifier must have judged it: a match or a mismatch,
+                // which presenting it tells apart. One that never ran, as
+                // fail-fast cancels it, is no pass.
+                if (success && verifyTask[i].length)
+                {
+                    const judged = g.stats.outcomes.get(verifyTask[i], OutcomeKind.cancelled);
+                    success = judged == OutcomeKind.succeeded || judged == OutcomeKind.failed;
+                    if (!success)
+                        output ~= text(labelOf(verifyTask[i]), ": ", judged, ": its output was not verified\n");
+                }
+                result[i] = ExampleOutcome(success, output, reported && !ran);
                 continue;
             }
             // Not run: its build failed (or, build-only, it built). The
             // build's diagnostics are the lines its own actions wrote.
             const link = linkOf.get(j.file, null);
-            // Executed or reused, the reporter says it succeeded.
-            const built = link.length && g.log.lineSplitter.canFind(labelOf(link) ~ ": succeeded");
+            // Executed or reused, its outcome says whether it succeeded.
+            const built = link.length && g.stats.outcomes.get(link, OutcomeKind.failed) == OutcomeKind.succeeded;
+            // A build-only example that built has nothing more to say.
+            if (j.buildOnly && built)
+            {
+                result[i] = ExampleOutcome(true);
+                continue;
+            }
+            // The run's lines and edges, gathered once, for a failure alone.
+            if (lines is null)
+            {
+                lines = g.log.lineSplitter.array;
+                // By the label each line is of: `[<label> <stream>] <text>`, or
+                // `<label>: <outcome>` unless it succeeded.
+                foreach (at, line; lines)
+                    if (line.startsWith("[") && line.indexOf("] ") > 0)
+                    {
+                        const head = line[1 .. line.indexOf("] ")];
+                        if (head.canFind(' '))
+                            linesOf[head[0 .. head.lastIndexOf(' ')]] ~= at;
+                    }
+                    else if (line.indexOf(": ") > 0 && !line[line.indexOf(": ") .. $].startsWith(": succeeded"))
+                        linesOf[line[0 .. line.indexOf(": ")]] ~= at;
+                foreach (ref e; g.plan.graph.edges)
+                    before[e.dependent.text] ~= e.prerequisite.text;
+            }
             // The lines of every action the link needs, and how each ended:
             // a dependency's failure, a cancellation or a timeout says why.
             string diagnostics;
@@ -431,35 +507,26 @@ final class ExamplePlan
                 // From the farthest task the example has, so a report or a
                 // run that fail-fast cancelled says so.
                 bool[string] needed = [reportTask[i].length ? reportTask[i] : runTask[i].length ? runTask[i] : link: true];
-                for (bool grew = true; grew;)
+                for (string[] stack = needed.keys; stack.length;)
                 {
-                    grew = false;
-                    foreach (ref e; g.plan.graph.edges)
-                        if (e.dependent.text in needed && e.prerequisite.text !in needed)
+                    const at = stack[$ - 1];
+                    stack = stack[0 .. $ - 1];
+                    foreach (prior; before.get(at, null))
+                        if (prior !in needed)
                         {
-                            needed[e.prerequisite.text] = true;
-                            grew = true;
+                            needed[prior] = true;
+                            stack ~= prior;
                         }
                 }
-                string[] labels;
+                bool[size_t] mine; // the lines, once though labels may be shared
                 foreach (id, _; needed)
-                    labels ~= labelOf(id);
-                foreach (line; g.log.lineSplitter)
-                    foreach (label; labels)
-                    {
-                        // `[<label> <stream>] <text>`: an action's own line.
-                        if (line.startsWith("[" ~ label ~ " ") && line.indexOf("] ") > 0)
-                        {
-                            diagnostics ~= line[line.indexOf("] ") + 2 .. $] ~ "\n";
-                            break;
-                        }
-                        // `<label>: <outcome>`, unless it succeeded.
-                        if (line.startsWith(label ~ ": ") && !line[label.length .. $].startsWith(": succeeded"))
-                        {
-                            diagnostics ~= line ~ "\n";
-                            break;
-                        }
-                    }
+                    foreach (at; linesOf.get(labelOf(id), null))
+                        mine[at] = true;
+                foreach (at; mine.keys.sort)
+                {
+                    const line = lines[at];
+                    diagnostics ~= (line.startsWith("[") ? line[line.indexOf("] ") + 2 .. $] : line) ~ "\n";
+                }
             }
             // Cancelled by fail-fast: the task that failed first, and its lines.
             if (diagnostics.canFind("cancelled"))
@@ -528,6 +595,21 @@ final class ExamplePlan
         return outcome;
     }
 
+    /// `example:verify`: job `arguments[0]`'s output, as its run or the store
+    /// left it, against what is expected of it.
+    private TaskOutcome verifyExample(ref TaskContext!Sched ctx, const ref InProcessAction action)
+    {
+        import std.conv : to;
+        import sparkles.build_primitives.task.model : Failed, FailureReason, OutputStream, Succeeded;
+
+        const job = action.arguments[0].to!size_t;
+        const wrong = jobs[job].verify(outputOf[job]);
+        if (!wrong.length)
+            return TaskOutcome(Succeeded());
+        ctx.output(OutputStream.stderr, wrong);
+        return TaskOutcome(Failed(FailureReason.exitStatus, 1));
+    }
+
     /// `example:report`: records the output a run left, executed or reused,
     /// as job `arguments[0]`'s.
     private TaskOutcome reportExample(ref TaskContext!Sched ctx, const ref InProcessAction action)
@@ -571,18 +653,9 @@ ExampleOutcome[] runExamplesOnGraph(string root, string cache, const ExampleJob[
     o.into = buildPath(cache, "runs", text("ci-examples-", Clock.currTime.toUnixTime, "-", thisProcessID, "-",
         atomicOp!"+="(made, 1)));
     o.cache = cache;
-    o.singleFiles = plan.files;
     o.failFast = failFast;
     o.jobs = capacity;
-    foreach (name, handler; plan.handlers)
-        o.handlers[name] = handler;
-    // M9, CIC31: an example's run is keyed on its program and the
-    // arguments, variables and machine its action names, so an unchanged
-    // one reuses its verdict. What the program reads as it runs (the
-    // worktree, the tools on `PATH`, the network, the clock) is not
-    // declared: an example that reads any of it is `run-always`. The
-    // report is a test, never looked up.
-    o.keyedHandlers = ["example:run"];
+    addExamples(o, plan);
     o.adjustPlan = (ref Planned p) { plan.contribute(p); };
     auto g = runGraph(root, null, o);
     if (log !is null)
@@ -597,11 +670,33 @@ ExampleOutcome[] runExamplesOnGraph(string root, string cache, const ExampleJob[
     return plan.outcomes(g);
 }
 
-import std.array : join, split;
-import std.string : indexOf, lineSplitter, strip;
+/**
+Adds `plan`'s examples to the run `o` asks for, beside whatever else it
+plans (M9; `ci pipeline`'s one graph, M12): their single-file packages, the
+handlers of their runs and reports, and the runs' keys. The caller's
+`adjustPlan` adds their actions with `plan.contribute`, and reads what
+became of them with `plan.outcomes`.
+*/
+void addExamples(ref RunOptions o, ExamplePlan plan)
+{
+    o.singleFiles ~= plan.files;
+    foreach (name, handler; plan.handlers)
+        o.handlers[name] = handler;
+    // M9, CIC31: an example's run is keyed on its program and the
+    // arguments, variables and machine its action names, so an unchanged
+    // one reuses its verdict. What the program reads as it runs (the
+    // worktree, the tools on `PATH`, the network, the clock) is not
+    // declared: an example that reads any of it is `run-always`. The
+    // report is a test, never looked up.
+    o.keyedHandlers ~= "example:run";
+}
+
+import std.array : array, join, split;
+import std.algorithm.sorting : sort;
+import std.string : indexOf, lastIndexOf, lineSplitter, strip;
 import std.sumtype : match;
 
-import sparkles.build_primitives.task.model : taskId;
+import sparkles.build_primitives.task.model : OutcomeKind, taskId;
 import sparkles.build_graph.actions : shortLabel;
 
 /**
@@ -735,6 +830,13 @@ private auto runProgram(Ctx)(ref Ctx ctx, const string[] argv, const string[] en
     assert(args.canFind("--cwd=/r") && args.canFind("--time-limit=5000ms"));
     assert(argsOf(report) == ["0", "$IN(" ~ run.id.text ~ ")/output"]);
 
+    // A verified example's verifier waits for that report, which reads back
+    // a reused run's output as a fresh one's.
+    ExamplePlan judgedPlan;
+    auto judged = planOf(["PATH": "/bin"], "m", [ExampleJob("/r/a.d", "a.d", verify: (string o) => cast(string) null)], judgedPlan);
+    assert(judged.graph.edges.canFind!(e => e.prerequisite.text == "example:0:a.d"
+        && e.dependent.text == "example:verify:0:a.d"), text(judged.graph.edges));
+
     // Moved down its file, the example keeps its key's arguments and id.
     ExamplePlan second;
     auto q = planOf(["PATH": "/bin"], "m", [ExampleJob("/r/b.mjs", "b"), ExampleJob("/r/a.d", "a.d", ["--x"])], second);
@@ -794,4 +896,42 @@ unittest
     }
     else
         return skipTest("oom_score_adj is Linux's");
+}
+
+/// An example's output is judged by a node after the task that left it, a
+/// run's or its reuse's report: a wrong one fails the graph, not only what
+/// is printed after it. A build-only example that built is a success by its
+/// link's outcome, whatever the transcript says beside it.
+@("example_graph.ExamplePlan.verifyAndBuildOnly")
+@system unittest
+{
+    import graph_driver : GraphRun, Planned;
+    import one_node : runOneAction;
+    import sparkles.build_primitives.task.model : OutcomeKind, TaskOutcome, kindOf;
+
+    auto plan = new ExamplePlan([ExampleJob("/w/a.mjs", "a", verify: (string o) => o == "right" ? null : "wrong"),
+        ExampleJob("/w/b.d", "b", buildOnly: true)], Duration.zero, "/w", null, "m");
+    Planned p;
+    plan.contribute(p);
+    assert(p.graph.actions.length == 2 && p.graph.actions[1].id.text == "example:verify:0:a.mjs");
+    assert(p.graph.edges.length == 1 && p.graph.edges[0].prerequisite.text == "example:0:a.mjs");
+    auto judge = plan.handlers["example:verify"];
+    plan.outputOf[0] = "right";
+    assert(kindOf(runOneAction("example:verify", ["0"], judge)) == OutcomeKind.succeeded);
+    // The example's run passed, and its verifier was cancelled: no pass.
+    GraphRun cancelled;
+    cancelled.stats.succeeded["example:0:a.mjs"] = true;
+    cancelled.stats.outcomes["example:verify:0:a.mjs"] = OutcomeKind.cancelled;
+    assert(!plan.outcomes(cancelled)[0].success);
+    cancelled.stats.outcomes["example:verify:0:a.mjs"] = OutcomeKind.succeeded;
+    assert(plan.outcomes(cancelled)[0].success);
+    plan.outputOf[0] = "other";
+    assert(kindOf(runOneAction("example:verify", ["0"], judge)) == OutcomeKind.failed);
+
+    plan.linkOf["/w/b.d"] = "link:b:application:ldc:abc";
+    GraphRun g;
+    g.log = "link b:application abc: succeeded (1.2s)\n";
+    assert(!plan.outcomes(g)[1].success, "by its outcome, not a line");
+    g.stats.outcomes["link:b:application:ldc:abc"] = OutcomeKind.succeeded;
+    assert(plan.outcomes(g)[1].success);
 }

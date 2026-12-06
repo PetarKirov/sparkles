@@ -204,7 +204,7 @@ The aggregate Nix build job allows 90 minutes on macOS. On x86-64 Linux it
 builds in four shards (`legacyPackages.<system>.allDesktopShards`,
 `nix/packages/all.nix`), each on its own runner with 60 minutes: building one
 derivation at a time, a rebuild of every application in one job reached 90
-minutes, of which each shard's share is 22–30. The `examples` shard holds every
+minutes, of which each shard's share is at least 22–30 (the logs end at that cap). The `examples` shard holds every
 example, so it alone runs and hashes them after its build. The macOS leg of run `37375104839` hit its previous 40-minute cap while
 still compiling desktop applications after cold dependency builds.
 `with-cache.sh` publishes completed paths throughout the build, but the

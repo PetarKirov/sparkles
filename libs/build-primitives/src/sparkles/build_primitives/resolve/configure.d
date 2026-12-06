@@ -20,9 +20,11 @@ import std.algorithm.sorting : sort;
 import std.array : array, join;
 import std.conv : text;
 import std.path : extension;
+import std.traits : FieldNameTuple, isAssociativeArray;
 import sparkles.build_primitives.resolve.paths : isAbsolutePath, normalizedPath;
 
 import sparkles.build_primitives.resolve.tree : ResolveTree;
+import sparkles.build_primitives.workspace.discovery : ReadEntry;
 import sparkles.build_primitives.workspace.discovery : ReadSet;
 import sparkles.build_primitives.resolve.platform : BuildPlatform, matchesSpecification;
 import sparkles.build_primitives.resolve.project : InTreeSources, Package, Project, RegistrySources, loadSingleFileProject,
@@ -88,6 +90,10 @@ struct ResolveRequest
     makes. Resolution reads no other environment.
     */
     string[string] environment;
+    /// Whether to leave out the hidden edges (BGR8), which finding reads every
+    /// recipe the worktree declares: a planner, which builds nothing from
+    /// them, asks for none.
+    bool withoutHiddenEdges;
 }
 
 /// The process's environment variables, for `ResolveRequest.environment`.
@@ -238,17 +244,194 @@ private void configurationOnlyVersions(Package p, string configuration, const Bu
     debugVersions = own.debugVersions.filter!(v => !top.debugVersions.canFind(v)).array;
 }
 
-private Resolution resolveOrThrow(ref const ResolveRequest request, ResolveTree tree) @safe
+// `hiddenEdges` per package, recipe and locations, for one tree at a time.
+private Memo!(HiddenEdge[])[string] hiddenMemo;
+private ResolveTree hiddenMemoTree;
+private Memo!(PackageLocation[])[string] declaredMemo;
+private Memo!BuildSettings[string] settingsMemo;
+
+// A value made once per tree, with what making it read, which each later
+// use notes again (a resolution's own read set holds it).
+private struct Memo(T)
 {
-    RegistrySources registry;
-    foreach (name, dir; request.registry)
-        registry[name] = dir;
+    T value;
+    const(ReadEntry)[] reads;
+}
+
+// `make`'s value, made through `tree` once per key of `memo`.
+private T memoized(T)(ref Memo!T[string] memo, string key, ResolveTree tree, scope T delegate() @safe make) @safe
+{
+    if (auto known = key in memo)
+    {
+        tree.replay(known.reads);
+        return known.value;
+    }
+    T value;
+    const reads = tree.recorded(() { value = make(); });
+    // `recorded` holds the reads apart from any recording around it.
+    tree.replay(reads.entries);
+    memo[key] = Memo!T(value, reads.entries);
+    return value;
+}
+
+// What a request loads, whatever its build type.
+private struct LoadedRequest
+{
+    string key;
+    Project project;
+    TestRoot testRoot;
+    string configuration;
+    string[string] configurations;
+    Package[] dependentsFirst, childrenFirst;
+    // The root's settings, and the hidden edges, once asked for, with what
+    // making each read.
+    bool rootRead, hiddenRead;
+    BuildSettings rootRaw;
+    HiddenEdge[] hidden;
+    const(ReadEntry)[] rootReads, hiddenReads;
+}
+
+private Memo!LoadedRequest loadedLast; // of `hiddenMemoTree`
+
+/// What names `request` among all others: every field of it.
+string requestKey(ref const ResolveRequest request) @safe
+    => loadKey(request) ~ "buildType\0" ~ request.buildType;
+
+// Every field of `request` but its build type.
+private string loadKey(ref const ResolveRequest request) @safe
+{
+    string s;
+    static foreach (i, name; FieldNameTuple!ResolveRequest)
+        static if (!__traits(isSame, ResolveRequest.tupleof[i], ResolveRequest.buildType))
+        {{
+            alias T = typeof(request.tupleof[i]);
+            s ~= name ~ "\0";
+            static if (isAssociativeArray!T)
+            {
+                foreach (k; request.tupleof[i].keys.sort.release)
+                    s ~= text(k, "\1", request.tupleof[i][k], "\1");
+            }
+            else
+                s ~= text(request.tupleof[i]);
+            s ~= "\0";
+        }}
+    return s;
+}
+
+// Loads `request`'s project and selects every package's configuration.
+private LoadedRequest loadRequest(ref const ResolveRequest request, ResolveTree tree, RegistrySources registry) @safe
+{
+    import sparkles.build_primitives.plan_profile : planSpanBegin, planSpanEnd;
+
     InTreeSources inTree;
     foreach (name, dir; request.inTree)
         inTree[name] = dir;
-    auto project = request.singleFile.length
+    LoadedRequest r;
+    r.project = request.singleFile.length
         ? loadSingleFileProject(request.singleFile, tree, registry, inTree)
         : loadProject(request.directory, request.subPackage, tree, registry, inTree);
+    auto project = r.project;
+    const platform = request.platform;
+    r.configuration = request.configuration;
+    if (request.testRoot)
+    {
+        r.testRoot = addTestRunnerConfiguration(project, platform, request.configuration);
+        r.configuration = r.testRoot.configuration;
+    }
+    if (r.configuration.length == 0)
+        r.configuration = defaultConfiguration(project, platform);
+    if (r.configuration.length && project.root.configuration(r.configuration) is null)
+        fail(text("`", project.root.name, "` has no configuration `", r.configuration, "`"));
+    // A configuration asked for must suit the platform: its sources are another
+    // platform's otherwise.
+    if (request.configuration.length && !request.testRoot
+        && !project.root.configuration(r.configuration).matchesPlatform(platform))
+        fail(text("the configuration `", r.configuration, "` of `", project.root.name, "` is not for ",
+            platform.config.length ? platform.config : platform.platform.join("-")));
+    const spanCfg = planSpanBegin("r.configurations");
+    r.configurations = packageConfigurations(project, platform, r.configuration);
+    planSpanEnd(spanCfg);
+    r.dependentsFirst = project.topological(false, r.configurations);
+    r.childrenFirst = project.topological(true, r.configurations);
+    foreach (p; r.dependentsFirst)
+        checkToolchain(p, platform, request.dubVersion);
+    return r;
+}
+
+// The hidden edges of every package `loaded` reaches (BGR8).
+private HiddenEdge[] hiddenEdgesOf(ref LoadedRequest loaded, RegistrySources registry, ResolveTree tree) @safe
+{
+    HiddenEdge[] found;
+    auto project = loaded.project;
+    // Every package directory the request's tree declares, and the
+    // registry's, own their files; a reach into one needs a dependency.
+    // Every package declared is loaded to list them: once per tree and set of
+    // recipes (the worktree's, a single file's), not once per request.
+    string recipes;
+    foreach (path; project.recipePaths)
+        recipes ~= path ~ "\0";
+    auto locations = memoized(declaredMemo, recipes, tree, () {
+        PackageLocation[] all;
+        foreach (p; project.allDeclared)
+            all ~= PackageLocation(p.name, p.directory);
+        return all;
+    }).dup;
+    foreach (name, directory; registry)
+        locations ~= PackageLocation(name, directory.directory);
+    // Each package's reaches depend on its recipe and these locations alone:
+    // found once per tree, though planning resolves a package many times.
+    string where;
+    foreach (ref l; locations)
+        where ~= l.name ~ "\0" ~ l.directory ~ "\0";
+    {
+        // Its digest: a long text in every package's key is hashed for each.
+        import sparkles.base.hash.blake3 : blake3;
+
+        const digest = blake3(cast(const(ubyte)[]) where);
+        where = (() @trusted => cast(string) digest[].idup)();
+    }
+    foreach (p; loaded.dependentsFirst)
+    {
+        string key = p.name ~ "\0" ~ p.recipe ~ "\0" ~ p.directory ~ "\0";
+        foreach (ref c; p.configurations)
+            key ~= c.name ~ "\0" ~ c.copiedFrom ~ "\0";
+        key ~= "\1" ~ where;
+        found ~= memoized(hiddenMemo, key, tree, () => hiddenEdges(p, locations, tree));
+    }
+    return found;
+}
+
+private Resolution resolveOrThrow(ref const ResolveRequest request, ResolveTree tree) @safe
+{
+    import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
+    const spanLoad = planSpanBegin("r.loadProject");
+    RegistrySources registry;
+    foreach (name, dir; request.registry)
+        registry[name] = dir;
+    if (hiddenMemoTree !is tree)
+    {
+        hiddenMemo = null;
+        declaredMemo = null;
+        settingsMemo = null;
+        loadedLast = Memo!LoadedRequest.init;
+        hiddenMemoTree = tree;
+    }
+    // A package's test root is asked for under several build types, one after
+    // another: what does not depend on the build type is made once.
+    const key = loadKey(request);
+    if (loadedLast.value.project !is null && loadedLast.value.key == key)
+        tree.replay(loadedLast.reads);
+    else
+    {
+        LoadedRequest made;
+        const reads = tree.recorded(() { made = loadRequest(request, tree, registry); });
+        tree.replay(reads.entries);
+        made.key = key;
+        loadedLast = Memo!LoadedRequest(made, reads.entries);
+    }
+    auto loaded = &loadedLast.value;
+    auto project = loaded.project;
+    planSpanEnd(spanLoad);
     const platform = request.platform;
 
     Resolution resolution;
@@ -256,37 +439,40 @@ private Resolution resolveOrThrow(ref const ResolveRequest request, ResolveTree 
     resolution.buildType = request.buildType;
     resolution.platform = request.platform.dup;
     resolution.inheritance = request.inheritance;
-
-    string configuration = request.configuration;
-    if (request.testRoot)
-    {
-        resolution.testRoot = addTestRunnerConfiguration(project, platform, request.configuration);
-        configuration = resolution.testRoot.configuration;
-    }
-    if (configuration.length == 0)
-        configuration = defaultConfiguration(project, platform);
-    if (configuration.length && project.root.configuration(configuration) is null)
-        fail(text("`", project.root.name, "` has no configuration `", configuration, "`"));
-    // A configuration asked for must suit the platform: its sources are another
-    // platform's otherwise.
-    if (request.configuration.length && !request.testRoot
-        && !project.root.configuration(configuration).matchesPlatform(platform))
-        fail(text("the configuration `", configuration, "` of `", project.root.name, "` is not for ",
-            platform.config.length ? platform.config : platform.platform.join("-")));
+    resolution.testRoot = loaded.testRoot;
+    const configuration = loaded.configuration;
     resolution.configuration = configuration;
 
-    auto configurations = packageConfigurations(project, platform, configuration);
+    auto configurations = loaded.configurations.dup;
     resolution.configurations = configurations;
-    foreach (p; project.topological(false, configurations))
-        checkToolchain(p, platform, request.dubVersion);
 
     auto variables = Variables(project, request, tree, configurations);
 
+    const spanBs = planSpanBegin("r.buildSettings");
+    const platformKey = text(platform);
     TargetInfo[string] targets;
-    foreach (p; project.topological(true, configurations))
+    foreach (p; loaded.childrenFirst)
     {
         const c = configurations[p.name];
-        auto raw = p.buildSettings(platform, c, tree);
+        // A dependency's settings depend on its recipe, the platform and its
+        // configuration alone: made once per tree, though many requests reach it.
+        BuildSettings raw;
+        if (p is project.root)
+        {
+            if (!loaded.rootRead)
+            {
+                const reads = tree.recorded(() { loaded.rootRaw = p.buildSettings(platform, c, tree); });
+                loaded.rootReads = reads.entries;
+                loaded.rootRead = true;
+            }
+            tree.replay(loaded.rootReads);
+            raw = loaded.rootRaw.dup;
+        }
+        else
+        {
+            const settingsKey = p.name ~ "\0" ~ p.recipe ~ "\0" ~ p.directory ~ "\0" ~ c ~ "\0" ~ platformKey;
+            raw = memoized(settingsMemo, settingsKey, tree, () => p.buildSettings(platform, c, tree)).dup;
+        }
         BuildSettings processed;
         processVars(processed, p, raw, variables, true);
         auto ti = TargetInfo(p, [p], c, processed);
@@ -296,7 +482,11 @@ private Resolution resolveOrThrow(ref const ResolveRequest request, ResolveTree 
         targets[p.name] = ti;
     }
 
+    planSpanEnd(spanBs);
+    const spanCp = planSpanBegin("r.configurePackages");
     configurePackages(project, targets, request, variables);
+    planSpanEnd(spanCp);
+    const spanBt = planSpanBegin("r.buildTypes+targets");
 
     foreach (ref ti; targets.byValue)
     {
@@ -304,7 +494,7 @@ private Resolution resolveOrThrow(ref const ResolveRequest request, ResolveTree 
         enforceBuildRequirements(ti.settings);
     }
 
-    foreach (p; project.topological(false, configurations))
+    foreach (p; loaded.dependentsFirst)
         if (auto ti = p.name in targets)
             resolution.targets ~= ResolvedTarget(p.name, ti.configuration, p.directory,
                 ti.packages.map!(q => q.name).array, ti.dependencies, ti.linkDependencies,
@@ -312,15 +502,18 @@ private Resolution resolveOrThrow(ref const ResolveRequest request, ResolveTree 
                 ti.configurationVersions, ti.configurationDebugVersions);
     resolution.environmentInputs = variables.environmentInputs.sort.release;
 
-    // Every package directory the request's tree declares, and the
-    // registry's, own their files; a reach into one needs a dependency.
-    PackageLocation[] locations;
-    foreach (p; project.allDeclared)
-        locations ~= PackageLocation(p.name, p.directory);
-    foreach (name, directory; registry)
-        locations ~= PackageLocation(name, directory.directory);
-    foreach (p; project.topological(false, configurations))
-        resolution.hiddenEdges ~= hiddenEdges(p, locations, tree);
+    planSpanEnd(spanBt);
+    auto spanHe = PlanSpan("r.hiddenEdges");
+    if (request.withoutHiddenEdges)
+        return resolution;
+    if (!loaded.hiddenRead)
+    {
+        const reads = tree.recorded(() { loaded.hidden = hiddenEdgesOf(*loaded, registry, tree); });
+        loaded.hiddenReads = reads.entries;
+        loaded.hiddenRead = true;
+    }
+    tree.replay(loaded.hiddenReads);
+    resolution.hiddenEdges = loaded.hidden.dup;
     return resolution;
 }
 
@@ -1545,4 +1738,35 @@ importPaths "$LIB_PACKAGE_DIR/extra"
     assert(listingOf(again.value, "/r/util/source/", "*.d").digest != before.digest);
     assert(!app.value.target("r:app").settings.sourceFiles.canFind("/r/util/source/extra.d"));
     assert(again.value.target("r:app").settings.sourceFiles.canFind("/r/util/source/extra.d"));
+}
+
+@("build_primitives.resolve.configure.resolve.configurationInheritsTheTargetType")
+@safe unittest
+{
+    // A configuration that names no target type takes its package's, as
+    // dub's does: `sparkles:editor`'s `application` is an executable though
+    // another configuration is a library (build-graph E7).
+    auto files = [
+        "/e/dub.sdl": "name \"e\"\ntargetType \"executable\"\n"
+            ~ "configuration \"application\" {\n}\n"
+            ~ "configuration \"unittest\" {\n    targetType \"library\"\n}\n",
+        "/e/source/app.d": "void main() {}\n",
+    ];
+    auto tree = memoryTree(files);
+    auto app = resolve(ResolveRequest(directory: "/e", configuration: "application", platform: linuxLdc), tree);
+    assert(app.hasValue, app.hasError ? app.error.message : null);
+    assert(app.value.targets[0].settings.targetType == TargetType.executable);
+    auto lib = resolve(ResolveRequest(directory: "/e", configuration: "unittest", platform: linuxLdc), tree);
+    assert(lib.hasValue, lib.hasError ? lib.error.message : null);
+    assert(lib.value.targets[0].settings.targetType == TargetType.staticLibrary);
+
+    // A single-file package's top level becomes an executable only after its
+    // configurations took the recipe's type, so one that names none stays a
+    // library, as dub reads it.
+    files["/s/one.d"] = "#!/usr/bin/env dub\n/+ dub.sdl:\n    name \"one\"\n    configuration \"plain\" {\n    }\n+/\n"
+        ~ "void main() {}\n";
+    tree = memoryTree(files);
+    auto one = resolve(ResolveRequest(singleFile: "/s/one.d", configuration: "plain", platform: linuxLdc), tree);
+    assert(one.hasValue, one.hasError ? one.error.message : null);
+    assert(one.value.targets[0].settings.targetType == TargetType.staticLibrary);
 }

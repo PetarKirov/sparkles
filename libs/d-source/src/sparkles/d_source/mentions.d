@@ -285,10 +285,56 @@ Params:
 */
 IsVersionUse[] isVersionUses(const ScannedSource s, scope bool delegate(const(char)[] module_) @safe reexports)
     @safe
+    => isVersionUses(s.imports, s.moduleName, s.declaresIsVersion, isVersionCandidates(s), reexports);
+
+/**
+A place in a file that names `isVersion` if an import makes it
+`sparkles.base.meta`'s: an identifier followed by `!`, outside `unittest`
+blocks, that is `isVersion` itself, bare or after a qualifier, or the local
+name a selective import gives `isVersion`. Which of them resolve depends on
+other modules ($(LREF isVersionUses)); the candidates depend on the file
+alone, so they stand for its tokens in a summary kept without them.
+*/
+struct IsVersionCandidate
+{
+    IsVersionUse use;  /// what it is, if it resolves
+    string name;       /// the identifier before the `!`
+    bool qualified;    /// whether a qualifier comes before it
+    string qualifier;  /// the dotted name before `.isVersion`
+}
+
+/// ditto
+IsVersionCandidate[] isVersionCandidates(const ScannedSource s) @safe
+{
+    bool[string] names = ["isVersion": true];
+    foreach (ref imp; s.imports)
+        foreach (b; imp.bindings)
+            if (b.name == "isVersion")
+                names[b.alias_] = true;
+    IsVersionCandidate[] found;
+    const ts = s.tokens;
+    foreach (i, t; ts)
+    {
+        if (t.kind != TokenKind.identifier || i + 1 >= ts.length || !(ts[i + 1] == "!"))
+            continue;
+        if (insideAny(s.unittestBlocks, i))
+            continue;
+        if (i >= 2 && ts[i - 1] == "." && t.text == "isVersion")
+            found ~= IsVersionCandidate(argumentOf(ts, i + 2, t.line), t.text.idup, true, qualifierBefore(ts, i));
+        else if (!(i > 0 && ts[i - 1] == ".") && (t.text in names) !is null)
+            found ~= IsVersionCandidate(argumentOf(ts, i + 2, t.line), t.text.idup, false, null);
+    }
+    return found;
+}
+
+/// The uses among a file's candidates, given its imports, module name and
+/// whether it declares an `isVersion` of its own.
+IsVersionUse[] isVersionUses(const ImportDecl[] imports, string moduleName, bool declaresIsVersion,
+    const IsVersionCandidate[] candidates, scope bool delegate(const(char)[] module_) @safe reexports) @safe
 {
     bool[string] unqualified;
     bool[string] qualifiers;
-    foreach (ref imp; s.imports)
+    foreach (ref imp; imports)
     {
         if (!reexports(imp.module_))
             continue;
@@ -304,30 +350,17 @@ IsVersionUse[] isVersionUses(const ScannedSource s, scope bool delegate(const(ch
         else
         {
             qualifiers[imp.module_] = true;
-            if (!imp.static_ && !s.declaresIsVersion)
+            if (!imp.static_ && !declaresIsVersion)
                 unqualified["isVersion"] = true;
         }
     }
-    if (reexports(s.moduleName) && s.moduleName.length)
-        qualifiers[s.moduleName] = true;
+    if (reexports(moduleName) && moduleName.length)
+        qualifiers[moduleName] = true;
 
     IsVersionUse[] uses;
-    const ts = s.tokens;
-    foreach (i, t; ts)
-    {
-        if (t.kind != TokenKind.identifier || i + 1 >= ts.length || !(ts[i + 1] == "!"))
-            continue;
-        if (insideAny(s.unittestBlocks, i))
-            continue;
-        bool resolves;
-        if (i >= 2 && ts[i - 1] == "." && t.text == "isVersion")
-            resolves = (qualifierBefore(ts, i) in qualifiers) !is null;
-        else if (!(i > 0 && ts[i - 1] == "."))
-            resolves = (t.text in unqualified) !is null;
-        if (!resolves)
-            continue;
-        uses ~= argumentOf(ts, i + 2, t.line);
-    }
+    foreach (ref c; candidates)
+        if (c.qualified ? (c.qualifier in qualifiers) !is null : (c.name in unqualified) !is null)
+            uses ~= c.use;
     return uses;
 }
 

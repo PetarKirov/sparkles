@@ -135,7 +135,6 @@ void transition(ref DeviceCommands device, VkCommandBuffer commands, VkImage ima
 
 version (unittest)
 {
-    import sparkles.test_runner.skip : skipTest;
     import sparkles.ui_vulkan.resources : GpuBuffer, GpuImage;
     import sparkles.vulkan_wsi.testing : HeadlessSession, readbackEnabled,
         readbackSkipReason, succeeded;
@@ -144,6 +143,10 @@ version (unittest)
 @("ui_vulkan.upload.anImageReadsBackAsUploaded")
 @system unittest
 {
+    // Here, not at module scope: the library does not depend on the runner
+    // (build-graph BGV4).
+    import sparkles.test_runner.skip : skipTest;
+
     // V1's gate: an image uploaded through the staging path, a patch staged
     // over it in the same frame, and the image read back byte for byte, with
     // the validation layer listening.

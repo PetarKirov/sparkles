@@ -1,7 +1,4 @@
-# Spec evidence that resolves nowhere, as of when `ci check spec-evidence`
-# became a gate. Each line is `file id token`, and the list may only shrink:
-# fix a row (cite what satisfies it, or give an undelivered one its true
-# status) and delete its line. A new unresolved citation fails the check,
-# and so does a line here that resolves now. After a batch of fixes,
-# `ci fix spec-evidence-backlog` rewrites it; a
-# line that rewrite ADDS is a new stale citation, to fix instead.
+# Spec evidence that resolved nowhere when `ci check spec-evidence` became a
+# gate. The list may only shrink, and it is empty: a line here excuses nothing
+# and fails the check. Fix a row instead (cite what satisfies it, or give an
+# undelivered one its true status). `ci fix spec-evidence-backlog` empties it.

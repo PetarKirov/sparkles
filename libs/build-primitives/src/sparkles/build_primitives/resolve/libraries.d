@@ -26,6 +26,7 @@ import std.array : split;
 
 import sparkles.build_primitives.resolve.platform : BuildPlatform;
 import sparkles.build_primitives.resolve.settings : BuildSettings, TargetType;
+import sparkles.build_primitives.workspace.discovery : EnvironmentSource;
 
 /// The `pkg-config` queries library resolution makes.
 interface PkgConfigDriver
@@ -277,6 +278,9 @@ final class SystemPkgConfig : PkgConfigDriver
 {
     private string executable;
     private string[string] overrides; // variables each run sets over the process's
+    /// Set when a query could not start the program: its answer says nothing
+    /// about the program, and must not be kept.
+    bool spawnFailed;
 
     /// `executable`, or `$PKG_CONFIG`, in the process's environment; with
     /// `overrides`, in an environment of them alone: another host's search
@@ -372,6 +376,35 @@ final class SystemPkgConfig : PkgConfigDriver
         return r.status == 0;
     }
 
+    /// How many queries of this process got no answer: `pkg-config` could not
+    /// be started, or was killed. A plan made meanwhile rests on answers that
+    /// are not its, and is not kept.
+    static shared size_t unanswered;
+
+    // Whether the program is there to be started.
+    private static bool present(string executable) @safe nothrow
+    {
+        import std.algorithm.searching : any, canFind;
+        import std.file : exists;
+        import std.algorithm.iteration : splitter;
+        import std.path : buildPath, pathSeparator;
+        import std.process : environment;
+
+        try
+            return executable.canFind('/') ? exists(executable)
+                : environment.get("PATH", "").splitter(pathSeparator).any!(d => d.length && exists(buildPath(d, executable)));
+        catch (Exception)
+            return true;
+    }
+
+    private void failed() @safe nothrow @nogc
+    {
+        import core.atomic : atomicOp;
+
+        spawnFailed = true;
+        atomicOp!"+="(unanswered, 1);
+    }
+
     private auto run(const string[] arguments, const string[string] env = null) @safe
     {
         import std.process : Config, execute;
@@ -382,10 +415,22 @@ final class SystemPkgConfig : PkgConfigDriver
             string[string] all = overrides.dup;
             foreach (name, value; env)
                 all[name] = value;
-            return execute([executable] ~ arguments, all, overrides is null ? Config.none : Config.newEnv);
+            auto r = execute([executable] ~ arguments, all, overrides is null ? Config.none : Config.newEnv);
+            // Killed by a signal (itself, or beneath a shell wrapper, which
+            // reports 128 and the signal), or never run by that wrapper: no answer.
+            if (r.status < 0 || r.status >= 126)
+                failed();
+            return r;
         }
         catch (Exception e)
+        {
+            // One that is not there answers as it will next time; a store path's
+            // absence is no answer, as what rests on it is not asked again.
+            spawnFailed = true;
+            if (present(executable) || executable.startsWith("/nix/store/"))
+                failed();
             return Tuple!(int, "status", string, "output")(-1, e.msg);
+        }
     }
 }
 
@@ -507,8 +552,8 @@ final class RecordingPkgConfig : PkgConfigDriver
                 foreach (v; variables)
                 {
                     auto value = v in environment;
-                    tree.noteEnvironment(label.length ? label ~ ":" ~ v : v, value ? *value : null,
-                        value !is null);
+                    tree.noteEnvironment(label.length ? label ~ ":" ~ v : v, value ? *value : null, value !is null,
+                        label.length ? EnvironmentSource.table : EnvironmentSource.process);
                 }
             Answer a;
             a.ok = query(a.output);
@@ -550,7 +595,9 @@ unittest
     const both = tree.reads.entries;
     assert(both.canFind!(e => e.kind == ReadKind.query && e.names == "--libs z"));
     assert(both.canFind!(e => e.kind == ReadKind.query && e.names == "h: --libs z"));
-    assert(both.canFind!(e => e.kind == ReadKind.environment && e.path == "h:PKG_CONFIG_LIBDIR" && e.found));
+    assert(both.canFind!(e => e.kind == ReadKind.environment && e.path == "h:PKG_CONFIG_LIBDIR" && e.found
+        && e.names == EnvironmentSource.table));
+    assert(both.canFind!(e => e.path == "PKG_CONFIG_PATH" && e.names == EnvironmentSource.process));
 }
 
 /// A driver over fixed answers: `.pc` names to their `--libs` and `--cflags`.

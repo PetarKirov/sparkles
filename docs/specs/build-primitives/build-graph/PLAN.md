@@ -605,6 +605,35 @@ Stages, each measured as it lands:
     facts (15 ms) and links (11 ms); and the executor's own cost for 678
     tasks, about 15 ms, with the process's exit after the summary about 15 ms.
 
+12. **A fresh plan that reads, resolves and scans each thing once** (D37,
+    BGP3, BGP4). Any edit planned afresh: `ci test --dry-run` with no kept
+    plan took 8.6–8.7 s on a 32-core host under other work (6–10 s by its
+    load; the median of three runs, not interleaved with the runs after the
+    change). Its time went to 141 `pkg-config` executions forked from a 1 GiB process, `ReadSet.put` (a linear walk
+    and a whole copy per entry; never isolated, at most about 1.4 s), a tree
+    that walked every path component by component on every lookup, each
+    request loading every declared package and every dependency's settings
+    again, and lexing and parsing every scanned file. Each is now done once
+    per plan, and what depends only on a file's bytes (its scan summary, its
+    layout verdict) or on the Nix store (`pkg-config`'s answers) is kept in
+    the store across runs. Medians of seven, whole commands, on pc2 (32 cores)
+    and an M4 Max: a fresh plan 8.98 s to 0.87 s, and 8.83 s to 0.76 s,
+    with this `ci`'s scan summaries and `pkg-config` answers in the store. A
+    rebuilt `ci` has none of its own at first: an earlier build of this work took
+    3.1–3.2 s without them. A no-op `--build-only` 0.14 s to 0.15 s, and 4.2 s to 0.13 s,
+    once macOS answers absence from listings and keeps its toolchain identity.
+    After an edit to `libs/versions` with every compile in the store: a body
+    0.44 s and 0.45 s (9.5 s and 12 s before), an import or a version mention
+    0.42 s and 0.48 s, a string import 0.32 s and 0.37 s, a new file 1.05 s and
+    0.98 s, a deleted one 1.05 s and 0.94 s, a recipe's version 0.95 s and 0.88 s,
+    its dependency 0.77 s and 0.55 s; after an edit to a package two others
+    use, 0.25 s and 0.27 s. The bar of 0.2 s after an edit is not met. Left, for
+    an edit that replans in part: 35 of 179 requests resolved again (180 ms),
+    variants and their reached files (260 ms), actions and rendering (75 ms),
+    and the run. The run after any library edit looks up its 70 to 110
+    changed actions one after another (100 to 150 ms), builds their keys
+    (47 ms), checks the record (30 to 65 ms) and keeps it again (25 to 40 ms).
+
 Gate:
 
 - Oracle `bgp2`: a second request with nothing changed takes the kept plan,
@@ -615,6 +644,11 @@ Gate:
   dry run keeps no plan.
 - A warm `ci test --build-only` of every package on pc2-local within 200 ms,
   its phases recorded here at each stage.
+
+The gate is met at `a1488d9f1`, where #792 landed: on pc2-local, oracle
+`bgp2`'s 9 steps pass, and a fully warm `ci test --build-only` of every
+package, `.#ci` over one cache, takes 148 ms, median of 7 (139–174 ms); #792
+measured 161 ms, alternating with the `main` it was based on.
 
 ## E7: dub retired
 
@@ -648,9 +682,8 @@ replacement:
    unchanged.
 
 Order: the package commands first, then single-file packages, then the
-forwarding `dub`, which waits for E6's warm path: every forwarded invocation
-pays `ci`'s warm cost, so it must be within E6's bound before habits move onto
-it.
+forwarding `dub`, after E6's warm path: every forwarded invocation pays `ci`'s
+warm cost, which E6 bounds.
 
 Gate:
 
@@ -705,14 +738,13 @@ unittest-portable`, `versions -b bench` and `terminal -c unittest-raylib`
   probe, the C driver's `-print-file-name`): every build action is a store
   hit; it takes 75 s, the examples' own runs. Of the
   391 tracked files with a dub shebang and an inline recipe, `ci build`
-  builds 371; of the other 20, 19 fail under `dub build --single` too (other
+  builds 372; the other 19 fail under `dub build --single` too (other
   platforms' examples, stale tools, a deliberately broken demo, test
-  fixtures), and `cursor-shapes.d` is refused because its `raylib-d` range
-  admits no locked version. The workflows run
+  fixtures). The workflows run
   `prepare-event-horizon-comparisons.d` through `ci run`. Oracle 5 step 5
   runs: an example built twice from empty stores gives every compile the
   same result key.
-- **The forwarding `dub`: delivered; E6's bound still open.** The
+- **The forwarding `dub`: delivered.** The
   `mkSparklesShell` shells' `dub` (default, full, ci, ui-research; the
   Android and Win32 cross shells keep the pinned dub) is `apps/dub-forward`
   (ci CIC30): `dub build|test|run` of a package of a sparkles checkout,
@@ -733,8 +765,9 @@ unittest-portable`, `versions -b bench` and `terminal -c unittest-raylib`
   and the shebang example start no pinned dub, and a second run of each
   starts no compile or link (their summaries: compile 0 ran, link 0 ran). A warm `dub test :versions`
   takes 0.24 to 0.27 s, a warm `ci test :versions --no-coverage` 0.23 to
-  0.26 s, five runs each: the forwarding costs one exec. Forwarding waits on E6's bound: the warm run
-  it pays is above the 200 ms E6 sets.
+  0.26 s, five runs each: the forwarding costs one exec. With E6's warm path the forwarded run is
+  within its bound: on pc2-local a warm `dub test :versions` takes 144 ms,
+  median of 7 (#792).
   A Markdown fence with a `/+ dub.json:` recipe is an example as an SDL one
   is (none is tracked yet). The workflow steps in the `ci` shell run `ci`:
   the terminal's raylib arm (oracle 2) and base.sync's portable parker,
@@ -743,21 +776,118 @@ unittest-portable`, `versions -b bench` and `terminal -c unittest-raylib`
   as `ci run` through the shell's `dub` (the X11 and the Wayland example agree with dub under Xvfb and a
   headless weston), and the gen-text-svg hook runs `ci run --temp-build`,
   writing the committed SVG byte for byte.
-- **Remaining:** the requests beyond the representative set in
-  `--only=2-configured-all`; the steps on hosts with no `ci`, which keep
+- **The matrix:** oracle E7's step 8 (`--only=e7-all`) reads the requests from
+  the recipes (and the terminal's `release` build) and compares each with dub's. Totals, each kind counted apart:
+
+  | Kind                                             | LDC builds | LDC tests | DMD tests |
+  | ------------------------------------------------ | ---------- | --------- | --------- |
+  | match                                            | 186        | 286       | 168       |
+  | same build, behaviour not compared               | 45         | none      | none      |
+  | no tests to compare                              | none       | 21        | 10        |
+  | neither tool builds it, for a listed reason      | 137        | none      | none      |
+  | fail: dub builds or tests it, the graph does not | 19         | 1         | 1         |
+  | total                                            | 387        | 308       | 179       |
+
+  No pair of failing runs was left uncompared and none failed under dub alone.
+  In 7 of the matching LDC tests, under `bench*` build types, both tools fail
+  the same tests. The failures are 18 Wayland demos, the `dub-sdlang` binding
+  and `profiling -c unittest-tracy`. Of the 137, 58 are source libraries, 38
+  other platforms' demos, 16 Android's and 9 WebAssembly's configurations (E5
+  builds those for their hosts), 10 GPU device builds, 3 deliberate compile
+  errors, 2 want Clay's `clay.h` (pinned as the `clay-src` flake input) and 1
+  libdecor (`nixpkgs#libdecor`). A windowing demo without a display ends at
+  once, so its run proves no behaviour. The test comparison runs each binary's
+  own runner; through `ci test`'s runner, 81 of the 82 packages that print
+  totals pass and fail as many tests as under `dub test` (LDC), and
+  `font-oracle` fewer by its 5 `@slow` tests.
+
+- **Speed, median of 7 on pc2-local:** from an empty store `ci` is faster in
+  all seven sampled requests, `ci build :ui-app -c tui -b checked` 27.0 s
+  against dub's 52.7 s, since a build makes only what its artifact needs
+  (CIC24). With nothing changed, `versions -b bench-static` is a tie (+0.4 ms
+  over 41 alternating pairs) and `font -c engine-unittest` is 55 ms of 10.3 s
+  slower (15 pairs); the other five are faster. `ci test --build-only` takes
+  144 ms.
+- **Remaining:** what the graph does not yet do:
+  `ci test` of the five benchmark suites outside the root recipe
+  (`libs/base/bench/blake3` and `utf`, `libs/event-horizon/bench/suite`,
+  `libs/tui/bench/render`, `libs/wired/bench/runtime`); `profiling -c unittest-tracy`, whose recipe reads `$SPARKLES_TRACY_PREFIX`, where CIC26
+  resolves tests without the shell's variables; the `dub-sdlang` binding,
+  whose sources lie beneath none of the graph's roots; the Wayland demos'
+  `generate.sh` (BGG7); what the matrix does not walk: the single-file packages, `-c` with another
+  test build type, and builds with DMD; the 55 ms
+  above; and the steps on hosts with no `ci`, which keep
   dub: the Windows legs (`ci/test-windows.sh`, the portable parker, the
   Win32 smoke and OS-API demos; no Nix there) and the FreeBSD VM's
   base.sync suite; on dub (`SPARKLES_DUB_PASSTHROUGH=1 dub` or
   `$SPARKLES_REAL_DUB`), the GPU read-backs, whose tests build their probes
   with `dub run`, which a `ci test` leg does not let a test start, the
   cloud-environment job's `dub test :base`, which checks the packages
-  `dub add-local` registered, `cursor-shapes.d` (in `ci/run-all.sh` too),
-  whose `raylib-d` range the graph refuses, and the OS-API demo loops: the graph
-  refuses the Wayland demos' `generate.sh` pre-generate step (BGG7), and the
-  X11 demos f08 to f11 include headers their recipes do not name (`Xrender.h`,
-  `Xge.h`), which dub finds through the shell's compiler wrapper and the
-  graph's hermetic ImportC step does not (the other 13 X11 demos agree); and the Nix backend's own builds,
+  `dub add-local` registered; and the Nix backend's own builds,
   until E4.
+
+## E8: Interface cutoff
+
+An edit inside a function body that a dependent compile never reads stops at
+the compile of the module's own package (BGK10,
+[D35](./decisions.md#d35-interface-cutoff-through-unread-bodies-proposed)).
+Before this milestone, ci's M12 measured every edit to one module of
+`sparkles:base` rerunning 159 compiles, whether or not it reached anything a
+dependent reads.
+
+1. **The compiler's listing.** The LDC fork's `--makedeps-bodies` (UL25)
+   lists the bodies each compile parsed but never read, and names the
+   parser's generated identifiers by location.
+2. **Masked manifests.** A compile's manifest keys each imported module by its
+   masked text (`sparkles.d_source.bodies`), checked by planning's DMD parser
+   (`sparkles.unittest_layout.body_parse`); a lookup masks the file as it
+   now is. Store layout v7, manifest format 5.
+
+Gate:
+
+- Oracle 25: each kind of edit builds alike warm and cold, in every result
+  key, output, verdict and diagnostic, and reruns the test's compile exactly
+  when it reaches what that compile reads. Oracles 3, 9, 16 (1–5), 17 and
+  21 pass, and the `:build-graph` and `:ci` suites.
+- On pc2-local, median of 7: a body-only edit in `sparkles:base` and in a
+  package near the leaves, compiles run and wall time, against the build
+  before this milestone; a warm no-op `ci test --build-only` within 200 ms;
+  a cold build within 5 % of the one before.
+
+Progress: the listing, the masked manifests and the parse check are in, and
+`ci` asks for the listing when the compiler has it. Oracle 25's 20 steps
+pass, on pc2-local and on a development host, as do oracles 3, 9, 16 (1–5),
+17 and 21 (step 3), and the `:build-graph`, `:ci`, `:d-source` and
+`:unittest-layout` suites. The same toolchain with and without the cutoff
+(`SPARKLES_CI_INTERFACE_CUTOFF=0`), `ci test :ui --build-only` on an idle
+32-core development host:
+
+| Run, median of 7 (cold: of 3)                                                | Without            | With                                               |
+| ---------------------------------------------------------------------------- | ------------------ | -------------------------------------------------- |
+| cold                                                                         | 30.6 s             | 31.3 s (+2 %)                                      |
+| a line of a unittest's body in `base.text.writers`                           | 7 compiles, 25.6 s | 2 compiles, 8.7 s (5 reused through unread bodies) |
+| warm no-op, the whole repository (751 actions; without: the build before E8) | 269 ms             | 218 ms                                             |
+
+The two compiles left are `sparkles:base`'s own library variants.
+
+On pc2-local (32 cores, shared with other runs), the whole repository (751
+actions), against the build before E8 (its own toolchain and `ci`):
+
+| `ci test --build-only`                         | Before E8                       | E8                                                     |
+| ---------------------------------------------- | ------------------------------- | ------------------------------------------------------ |
+| a body of `sparkles:base`, median of 7         | 159 compiles, 211 s (202–233)   | 20 compiles (139 through unread bodies), 97 s (79–101) |
+| a body of `sparkles:dsv`, median of 7          | 6 compiles, 58.8 s (57.3–60.8)  | 6 compiles, 59.4 s (58.0–62.7)                         |
+| warm no-op, `ci`'s total, median of 7 in a row | 175 ms (154–182; the first 638) | 160 ms (144–174; the first 600)                        |
+| cold, wall, median of 5, in rotation           | 266 s (242–303)                 | 271 s (236–311), +2.0 %                                |
+| cold, processor time, median of 5              | 2181 s                          | 2145 s, −1.7 %                                         |
+
+With the cutoff off, E8's toolchain and `ci` built cold in 289 s (264–310),
+so the cold differences are within the host's noise. The `dsv` edit gains
+nothing: three of its compiles are its own package's, and the three test
+roots that import it (`doc-view`, `hue`, `terminal`) ran again. `doc-view`'s
+keys on every file under its import roots, because C sources lie on them
+(BGK2), before its manifest is looked at. The 20 compiles left after the
+`base` edit are seven of `base`'s own and 13 of packages that import C code.
 
 ## Progress
 
@@ -770,5 +900,6 @@ unittest-portable`, `versions -b bench` and `terminal -c unittest-raylib`
 | E3        | done        |
 | E4        | not started |
 | E5        | done        |
-| E6        | in progress |
+| E6        | done        |
 | E7        | in progress |
+| E8        | in progress |

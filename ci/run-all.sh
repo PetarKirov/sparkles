@@ -261,8 +261,7 @@ if [ "$skip_examples" -eq 0 ] && [ "$(uname -s)" = "Linux" ]; then
       ci_notice "Skipping X11 OS-API example (neither xvfb-run nor DISPLAY available)"
     fi
     dub run --compiler=ldc2 --root=docs/research/window-system-integration/os-apis/wayland/example
-    # On dub itself: the build graph refuses its raylib-d range (build graph PLAN E7).
-    SPARKLES_DUB_PASSTHROUGH=1 dub build --single --compiler=ldc2 \
+    dub build --single --compiler=ldc2 \
       docs/research/window-system-integration/cursor-shapes/cursor-shapes.d
   }
 

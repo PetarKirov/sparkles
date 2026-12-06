@@ -402,11 +402,55 @@ system or another architecture are `Skipped(platform)` under the local
 backend. Under the [Nix backend](../../build-primitives/build-graph/SPEC.md#_10-the-nix-backend)
 they run on remote builders of that system.
 
+Nothing runs after the graph. A single check is one node, and a check over
+many files is its parts and its report (CIC2). Each example is its build,
+its run and its report (CIC8, CIC31), and a verified Markdown example is also
+a node that compares its output with its file, whether its run was fresh or
+reused. The extracted modes and the `@slow`
+tests are legs of the packages' test binaries, and the determinism check
+(CIC13) is one node. The `@slow` tests run from each package's plain test
+binary. Where that binary is a coverage attempt's fallback (CIC7), the
+package's plain tests become the fallback in its place, so the plain build
+runs whatever the attempt does.
+
+**CIC32: A check never holds the scheduler.** In `ci pipeline`'s graph, a
+check's body and each part of a check over many files **must** run on a
+worker of a blocking pool while their task waits. On the scheduler's thread,
+a body that blocks holds every other task of the graph until it returns,
+including the end of a process that exited meanwhile. Only a pool that
+cannot be made, or whose queue is full, leaves a body to run there, rather
+than not at all. An `Exception` a body or a part throws is the check's
+failure, with its message. An `Error` fails its task as task-DAG TDM22 has
+it. A report, which prints what its parts found, runs on the scheduler's thread
+once every part has ended.
+
+**CIC33: A job passes only over passes.** `ci pipeline` **must** report a job
+`passed` only when every test, check and example it planned ended passing:
+
+- **A test leg** passes when one of its tests succeeded or ended degraded:
+  the coverage attempt's, or, once the attempt's build failed, its plain
+  fallback's (CIC7).
+- **No pass:** a test that a failed build blocked, that fail-fast cancelled,
+  or that the run never reached. The same holds for a check or an example
+  that never ended.
+- **A job with nothing planned** fails when it should have had something to
+  run: tests for the selected packages, an extracted-mode or slow leg for a
+  package whose test cannot be found, or a determinism check with nothing to
+  sample. Slow tests are skipped only when none of the selected packages has
+  any.
+
 **CIC13: The determinism check runs on every run.** Every CI run **must** run
 the build graph's cold, unshared check
 ([BGS9](../../build-primitives/build-graph/SPEC.md#_6-the-shared-store)) over a
 sample of the actions its builds ran or reused, once they have finished.
-`ci pipeline` plans it as a task of its graph. A workflow that splits its builds
+`ci pipeline` plans it as a task of its graph. The task waits for every action
+it may sample, writes a record of its own run, draws the sample, and runs
+`ci cache verify --rerun` over both in a process of its own, within the task's
+weighted units. Another run never replaces that record. It may sample the actions that
+the plain and sanitized tests need whatever a coverage attempt does, all of
+which a re-plan of that record needs too. A coverage fallback's chain is not
+among them, and neither is an action that only an extracted-mode leg, a slow
+leg or an example needs. A workflow that splits its builds
 across jobs runs `ci cache verify --rerun --determinism-sample N` in a job
 that shares their store, or in each job over that job's actions.
 
@@ -421,9 +465,15 @@ that shares their store, or in each job over that job's actions.
   executed an action. Each sampled action's result is compared with a fresh
   execution that bypasses its own lookup and publishes only to the check's
   private store.
+- **Compared, not only run:** a sampled action counts as checked only when it
+  was compared with the very result its run used. One that ran again with
+  nothing to compare, as when its inputs changed meanwhile, was not checked,
+  and fails the check.
 
 A difference fails the task as an authoritative failure, naming the action
-and what differed, and removes the suspect result from the store. The
+and what differed, and removes the suspect result from the store. While the
+run that checks still leases that result, the removal waits for the run's end.
+The report never says that a result still published was removed. The
 determinism-check task itself is never skipped by a stored result, a shared
 verdict ([BGX4](../../build-primitives/build-graph/SPEC.md#_9-test-actions-and-result-reuse))
 or any other memo of an earlier run.
@@ -1090,7 +1140,8 @@ that variable is set, `debug` otherwise), with the compiler `--compiler` names
 (the toolchain table's `ldc2` or `dmd`, else `$DC`), and execute it against
 the shared store; the request reads the process's environment, as dub does,
 and a plan kept for it is stale once a variable it read, or found unset,
-changes. The artifact, the root's binary or a library's archive, **must**
+changes. It **must** execute only the actions the artifact needs: a library's
+archive builds none of its dependencies' archives, as dub builds none. The artifact, the root's binary or a library's archive, **must**
 land where dub writes it: the recipe's `targetPath`, else the package's
 directory. A single-file package's lands there only when its recipe names a
 `targetPath` other than its own directory, and otherwise stays in the run

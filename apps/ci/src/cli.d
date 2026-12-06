@@ -1188,9 +1188,9 @@ struct CheckCommand
 
     @(Command("spec-evidence",
         shortDescription: "Check that every symbol a spec's evidence column cites resolves",
-        description: "Citations listed in docs/specs/evidence-backlog.txt are reported, not "
-        ~ "failed; a new unresolved citation fails, and so does a listed one that now resolves "
-        ~ "(`ci fix spec-evidence-backlog` rewrites the list).",
+        description: "A citation that resolves nowhere fails, and so do a line in "
+        ~ "docs/specs/evidence-backlog.txt, which may only shrink and is empty, and a tracked file "
+        ~ "that cannot be read.",
     ))
     struct SpecEvidence
     {
@@ -1325,11 +1325,11 @@ struct FixCommand
     }
 
     @(Command("spec-evidence-backlog",
-        shortDescription: "Rewrite docs/specs/evidence-backlog.txt to the citations that resolve nowhere now",
+        shortDescription: "Empty docs/specs/evidence-backlog.txt, which may only shrink",
     ))
     struct SpecEvidenceBacklog
     {
-        @(Option(`dry-run`, description: "Report what the backlog would hold; write nothing."))
+        @(Option(`dry-run`, description: "Report how many lines would go; write nothing."))
         bool dryRun;
 
         RunExpected!void run() => runOneNode("fix-spec-evidence-backlog", TaskKind.rewrite,
@@ -1693,18 +1693,31 @@ struct CacheCommand
         @(Option(`task`, description: "With --rerun: check these tasks instead of the sample."))
         string[] tasks;
 
+        @(Option(`jobs`, description: "With --rerun: the weighted units its actions run in at once (default: one per processor)."))
+        string jobs;
+
+        @(Option(`record`, description: "With --rerun: the run to re-plan, a record of its own in place of the cache's last one."))
+        string record;
+
+        @(Option(`suspects`, description: "With --rerun: a file for the keys of differing results that a live lease kept."))
+        string suspects;
+
         RunExpected!void run()
         {
             import graph_driver : rerunCheck;
 
             if (!rerun)
-                return determinismSample.length || tasks.length
-                    ? failRun("--determinism-sample and --task need --rerun", 2) : storeCommand("verify");
+                return determinismSample.length || tasks.length || jobs.length || record.length || suspects.length
+                    ? failRun("--determinism-sample, --task, --jobs, --record and --suspects need --rerun", 2) : storeCommand("verify");
             const n = determinismSample.length ? parseCapacity(determinismSample) : 4;
             if (!n)
                 return failRun("--determinism-sample takes a positive count", 2);
             auto writer = stdoutWriter();
-            const status = rerunCheck(detectRepoRoot(), storeDirectory(), n, tasks, writer);
+            const capacity = jobs.length ? parseCapacity(jobs) : 0;
+            if (jobs.length && !capacity)
+                return failRun("--jobs takes a positive count", 2);
+            const status = rerunCheck(detectRepoRoot(), storeDirectory(), n, tasks, writer, capacity, record,
+                suspects);
             return status == 0 ? ranOk() : failRun("ci cache verify --rerun found a difference", status);
         }
     }

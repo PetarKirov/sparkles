@@ -228,8 +228,13 @@ compile archive link`.
   `ci cache verify --rerun` passes, and a second worktree builds all 405
   tasks under `--require-cached compile archive link`, compiling nothing.
 
-Open: a CI run with the determinism check, which this branch's pull request
-gives.
+- **The determinism check in CI:** #792's last CI run
+  ([46488271591](https://github.com/PetarKirov/sparkles/actions/runs/46488271591)) ran `ci cache verify --rerun` after each of its six `ci test` jobs
+  (x86_64-linux with LDC in two shards and with DMD, aarch64-linux in two
+  shards, aarch64-darwin); each re-executed 8 actions and found none that
+  differed.
+- **The runner core:** the test runner's P1 slices 1–6, which M7b waits on,
+  are implemented ([its plan](../../test-runner/PLAN.md#p1--the-out-of-process-runner)).
 
 ## M8: Coverage, sanitizers, slow tests and special modes
 
@@ -356,9 +361,29 @@ its batch by its action, not its text
 (`one_node.runFileNodes.dispatchByAction`). `ci stats` stays one node: only
 its outcome changed (degraded, M11). The
 fixtures run each graph beside the single node the pipeline runs
-(`ci.check.referenceLinks.fixture`, `ci.check.blobPaths.fixture`). Open:
-parity fixtures for the other checks and for `ci fix
-spec-evidence-backlog`.
+(`ci.check.referenceLinks.fixture`, `ci.check.blobPaths.fixture`).
+
+The other documentation commands have fixtures too. Each runs the command's
+body as `ci` does, as a one-node graph with `ci`'s console, over a fixture
+repository. Each pins what the command prints, its transcript and its exit
+status (`command_fixture`):
+
+- `ci check spec-evidence`: a stray citation fails it, and so does each way of
+  hiding one: a name left in a comment or in the check's own test data, a Nix
+  name whose binding is gone, a row with an escaped pipe, a hyphenated package,
+  an unreadable file (`ci.check.specEvidence.missingTargets`). One fixture runs
+  `ci` as a process and checks its exit status and both output streams
+  (`ci.check.specEvidence.process`).
+- `ci fix spec-evidence-backlog`: the list is empty and may only shrink, so a
+  line excuses nothing, and the fix drops it. `--dry-run` writes nothing.
+- `ci check sidebar`, `ci check glossary` and `ci check credits`.
+- `ci docs fences-audit`: the graph prints what the single node prints.
+- `ci check wasm-modules`: the refusal without its modules. The comparison
+  needs modules built for WASI and `node`, so CI's `WebAssembly modules` job
+  runs it (TCM9).
+
+The hooks keep their invocations; the lint job's `prek run --all-files` runs
+them over the whole tree.
 
 ## M11: Statistics, commit checks and maintenance commands
 
@@ -428,9 +453,9 @@ as §5.7 asks.
   manifests each lookup reads, and the cutoff rate, split by whether an edit
   moved lines and by whether it changed a module's interface or only a body.
   The definitions belong to the build-primitives observability specification
-  (`docs/specs/build-primitives/observability/`). The results decide two open
-  build-graph questions: a planning memo past about one second of no-op
-  planning (D37), and interface cutoff (D35).
+  (`docs/specs/build-primitives/observability/`). The results led to
+  interface cutoff (D35, E8), and decide one open build-graph question: a
+  planning memo past about one second of no-op planning (D37).
 - Shards recompile common libraries until a binary cache shares results
   (build graph D41); the measurement records what that costs.
 
@@ -439,11 +464,43 @@ Each route of the dub path above still runs, and nothing else starts dub.
 Forced cancellation leaves no child process or live-region control residue.
 Default non-TTY output is stable across a randomized completion stress run.
 
-Progress: `ci pipeline` runs the tests, the sanitized tests (LDC on Linux),
-the extracted modes, the checks and commit scopes as one build graph run,
-which `--dry-run` prints, then the examples, the slow tests and the
-determinism check as graphs of their own, and reports
-every `ci.yml` job, ran or skipped with its reason (`apps/ci/src/pipeline.d`).
+Progress: `ci pipeline` runs every job it runs as one build graph run, which
+`--dry-run` prints whole: the tests, the sanitized tests (LDC on Linux),
+the extracted modes and the slow tests as legs of the test binaries, the
+checks and commit scopes, the standalone and Markdown examples, and the
+determinism check. It reports every `ci.yml` job, ran or skipped with its
+reason (`apps/ci/src/pipeline.d`). A check's body and each part of a check
+over many files run on a blocking pool's worker (CIC32): on the
+scheduler's thread a body that blocks held a process's end until it
+returned (`one_node.runOffScheduler.theSchedulerRunsOn`). `ci check
+vcs-urls` and `ci check reference-links` are their parts and report in the
+graph (`one_node.FileCheck`), not a graph nested in a node. The slow tests
+run from the plain test binary, whose tests become the coverage attempt's
+fallback in place of its build (`pipeline.slowLegs.thePlainBinaryAlways`).
+An extracted-mode leg is cloned for each variant, so the fallback's runs
+when the attempt's build fails, its coverage listings kept out of the
+worktree (`pipeline.specialLegs.perVariant`). The determinism check waits
+for the actions it may sample, which leave out a fallback's chain and the
+cloned legs' (`pipeline.determinismCandidates.notTheFallback`), reads their
+keys as the run fills them (`build_graph.execute.watchStats.keysBeforeTheEnd`)
+and runs `ci cache verify --rerun` beside the tests. A job's verdict counts
+every leg it planned: a test a build blocked is no pass, and a coverage
+attempt's fallback passes its leg (`pipeline.legsPassed.blockedIsNoPass`,
+CIC33). On pc2, warm, seven interleaved pairs
+against the pipeline that ran the examples, the slow tests and the determinism
+check after its graph, the one graph took a median of 416 s against 593 s (395
+to 482 s against 531 to 747 s), five of them against an older main. Every one
+of those runs failed, on both sides: `check-pin-cache` needs credentials pc2
+lacks, and the comparison examples need clones it lacks. Standalone, on pc2,
+21 runs each: `ci check vcs-urls` takes 698 ms, against 716 ms before and
+1,773 ms as a single node, and `ci check reference-links` 187 ms, against
+193 ms and 781 ms. `ci test --build-only` takes 294 ms on both sides.
+
+A sanitized test root's object is the same in every run, so the determinism
+check may sample one: its generated root module, which lies in the run
+directory, is the first source LDC is given (build graph BGA5), and the path
+AddressSanitizer stores is the last emitted one's, a source in the tree.
+
 The dub path keeps each route: the watch rounds plan `dub test` legs as
 tasks (`watch_round.d`), `ci commits build-each` builds a package planning
 refuses with dub (`each_commit.refusedUnit.byNameAndHost`), and the
@@ -469,8 +526,9 @@ The measurements, on a 32-core host against a cache of its own, `ci test
 Every edit reran the compile of each package that imports the module (159),
 whether or not its interface changed: no compile is cut off, and only links
 are, when the objects they read come out the same (89 of 90 after the body
-edit). That is what interface cutoff (build graph D35) would save, about
-158 compiles of a body-only edit. No-op planning takes 0.12 s, under the
+edit). Interface cutoff (build graph D35, BGK10, E8) stops an edit between
+a body's first line and its last that keeps their number at the module's
+own compiles. No-op planning takes 0.12 s, under the
 second past which D37 asks for a planning memo, but any edit plans afresh
 (about 10 s). Of the 416 compiles and 176 links planned, 330 compiles and
 90 links are needed (the cold run ran 313 of the compiles and reused the
@@ -536,10 +594,10 @@ passes `--since`.
 | M3        | Prerequisite gate                 | done        |
 | M3a       | Placements before the build graph | done        |
 | M7a       | Canonical command line            | done        |
-| M7b       | `ci test` on the build graph      | in progress |
+| M7b       | `ci test` on the build graph      | done        |
 | M8        | Coverage and special modes        | done        |
 | M9        | Examples                          | done        |
-| M10       | Docs commands                     | in progress |
+| M10       | Docs commands                     | done        |
 | M11       | Stats, commits, maintenance       | done        |
 | M12       | `ci pipeline`, beside dub         | in progress |
 | M13       | Consumer migration                | done        |

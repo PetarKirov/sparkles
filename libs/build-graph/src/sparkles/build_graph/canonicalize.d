@@ -79,7 +79,7 @@ ArgvSchema ldc2Schema() @safe pure
 
     // LDC `--makedeps*=<file>` flags are last-wins and do not consume a space-separated
     // next token (bare `--makedeps` prints to stdout and acts as a soundness barrier).
-    foreach (md; ["--makedeps", "--makedeps-probes", "--makedeps-absent", "--makedeps-digests"])
+    foreach (md; ["--makedeps", "--makedeps-probes", "--makedeps-absent", "--makedeps-digests", "--makedeps-bodies"])
         s.addFlag(FlagSpec(canonicalName: md, aliases: [md[1 .. $]], takesValue: true,
             separateValue: false, valueSeparator: "=", algebra: FlagAlgebra.lastWins));
 
@@ -339,10 +339,11 @@ string[] canonicalizeDFlags(string vendor, const string[] dflags) @safe
         "-makedeps-probes=p1", "--makedeps-probes=p2",
         "--makedeps-absent=ab1", "--makedeps-absent=ab2",
         "--makedeps-digests=d1", "--makedeps-digests=d2",
+        "-makedeps-bodies=b1", "--makedeps-bodies=b2",
         "-preview=in", "-preview=in", "a.d",
     ]) == [
         "ldc2", "-preview=in",
-        "--makedeps=b", "--makedeps-absent=ab2", "--makedeps-digests=d2", "--makedeps-probes=p2",
+        "--makedeps=b", "--makedeps-absent=ab2", "--makedeps-bodies=b2", "--makedeps-digests=d2", "--makedeps-probes=p2",
         "a.d",
     ]);
     // Bare `--makedeps` (prints to stdout) acts as a barrier.

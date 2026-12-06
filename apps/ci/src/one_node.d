@@ -204,70 +204,175 @@ RunExpected!void fileNodesResult(string name, const RunExpected!void[] items, bo
     assert(fileNodesResult("c", [ok], true, failRun("r"), 1).error.message == "r");
 }
 
-/// A one-node run whose plain transcript goes to `writer`; with `items`,
-/// part nodes before it ($(LREF runFileNodes)).
-private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpected!void delegate() body,
-    ref W writer, const string[] items = null, RunExpected!void delegate(size_t) part = null)
+import sparkles.build_primitives.task.executor : TaskContext;
+import sparkles.build_primitives.task.model : TaskOutcome;
+import sparkles.event_horizon.blocking_pool : BlockingPool;
+
+/**
+What a body run by $(LREF runOffScheduler) returned, or what it threw.
+*/
+struct OffScheduler
 {
+    RunExpected!void result; /// the body's, when it returned
+    /// What it threw that was no `Exception` (an `Error`): its type, source
+    /// position and message; null when it returned or threw an `Exception`.
+    string thrown;
+    bool cancelled; /// the task was asked to stop before the body started
+}
+
+/**
+Runs `body` on a worker of `pool` while the calling task's fiber is parked,
+so the scheduler goes on admitting, spawning and reaping the run's other
+tasks meanwhile (ci pipeline, M12): a body run on the scheduler's own
+thread holds every other task until it returns
+(`one_node.runOffScheduler.theSchedulerRunsOn`). Without a pool, or with
+its queue full, the body runs here. What it throws, an `Error` included, is
+caught where it runs: an `Exception` is the body's failure, with its
+message; anything else, an `Error`, is returned as `thrown`, so the caller
+can end its task failed with a notice naming it (task-DAG TDM22). The
+body runs on another thread: it must not read this thread's module state.
+*/
+OffScheduler runOffScheduler(ref TaskContext!Sched ctx, BlockingPool* pool, RunExpected!void delegate() body)
+{
+    import core.stdc.errno : ECANCELED;
     import std.conv : text;
-    import sparkles.build_primitives.task.action : InProcessAction, TaskAction;
-    import sparkles.build_primitives.task.executor : ExecutorOptions, runGraph, TaskContext;
-    import sparkles.build_primitives.task.graph : TaskGraphBuilder;
-    import sparkles.build_primitives.task.model : Degraded, EdgeCondition, EdgeReason, Failed, FailurePolicy,
-        FailureReason, OutputPolicy, PresentationKey, ResourceClaim, Skipped, SkipReason, Succeeded, TaskEdge, TaskNode,
-        TaskOutcome, taskId;
-    import sparkles.build_primitives.task.process : EventChannel, MonotonicClock, ProcessDriver,
-        ProcessDriverOptions;
-    import sparkles.build_primitives.task.reporter : consumeEvents;
-    import sparkles.build_primitives.task.reporter_plain : PlainOptions, PlainReporter;
-    import sparkles.ci_provider : CiLog, systemEnvironment;
-    import sparkles.event_horizon.blocking_pool : BlockingPool;
-    import sparkles.event_horizon.loop : LoopConfig;
-    import sparkles.event_horizon.sched : Sched, SchedOptions;
-    import sparkles.event_horizon.scope_ : withScope;
 
-    const id = taskId(text(kind), name).value;
-    TaskGraphBuilder builder;
-    builder.add(TaskNode(id: id, kind: kind, label: name, order: PresentationKey(0, name, 0, 0),
-        resources: ResourceClaim(jobsWeight: 1), action: TaskAction(InProcessAction("one-node", [name])),
-        failurePolicy: FailurePolicy.authoritative, outputPolicy: OutputPolicy.replay));
-    const ranges = partRanges(items.length, maxParts);
-    foreach (k, range; ranges)
+    static struct Call
     {
-        const partId = taskId(text(kind), name, text(k + 1)).value;
-        const label = range[1] - range[0] == 1 ? items[range[0]]
-            : text(items[range[0]], " … ", items[range[1] - 1]);
-        // A part is told its batch by its own action (`one-node-part`), never
-        // by its text: no item or name can be taken for another's.
-        builder.add(TaskNode(id: partId, kind: kind, label: label, order: PresentationKey(0, name, 0, cast(uint) (k + 1)),
-            resources: ResourceClaim(jobsWeight: 1), action: TaskAction(InProcessAction("one-node-part", [text(k)])),
-            failurePolicy: FailurePolicy.authoritative, outputPolicy: OutputPolicy.replay));
-        builder.add(TaskEdge(partId, id, EdgeCondition.onCompletion, EdgeReason.reduction));
+        RunExpected!void delegate() body;
+        OffScheduler result;
     }
-    auto built = builder.build();
-    if (built.hasError)
-        return failRun("cannot plan " ~ name, 2);
-    auto graph = built.value;
-
-    // A batch, as a worker runs it: each of its items' results by index, so
-    // no two workers write one.
-    static struct Batch
+    static void run(void* context) nothrow
     {
-        RunExpected!void delegate(size_t) part;
-        size_t from, to;
-        RunExpected!void[] results;
-    }
-    static void runBatch(void* context) nothrow
-    {
-        auto b = cast(Batch*) context;
-        foreach (i; b.from .. b.to)
+        auto c = cast(Call*) context;
+        try
+            c.result.result = c.body();
+        catch (Exception e)
+        {
+            // A check's failure, as on the scheduler's thread.
+            try
+                c.result.result = failRun(e.msg);
+            catch (Throwable)
+                c.result.thrown = "an exception whose message could not be read";
+        }
+        catch (Throwable e)
         {
             try
-                b.results[i] = b.part(i);
+                c.result.thrown = text(typeid(e).name, " at ", e.file, ":", e.line, ": ", e.msg);
+            catch (Throwable)
+                c.result.thrown = "a throwable whose message could not be read";
+        }
+    }
+    auto c = new Call(body, OffScheduler(failRun("the body did not run", 2)));
+    if (pool !is null)
+    {
+        const ran = (() @trusted => pool.run(*ctx.exec, &run, cast(void*) c))();
+        if (!ran.hasError)
+            return c.result;
+        if (ran.error.code == ECANCELED)
+        {
+            c.result.cancelled = true;
+            return c.result;
+        }
+    }
+    // Run here instead, unless the task was asked to stop meanwhile.
+    if (ctx.cancelRequested())
+    {
+        c.result.cancelled = true;
+        return c.result;
+    }
+    run(cast(void*) c);
+    return c.result;
+}
+
+/**
+The outcome a check's node ends with for `r`, the check's result: success,
+degraded when `degraded` (TDM11), a skip on a platform that cannot run it,
+or a failure with its exit status.
+*/
+TaskOutcome checkOutcome(const RunExpected!void r, bool degraded = false,
+    DegradedReason reason = DegradedReason.init)
+{
+    import sparkles.build_primitives.task.model : Degraded, Failed, FailureReason, Skipped, SkipReason, Succeeded;
+
+    return !r.hasError ? (degraded ? TaskOutcome(Degraded(reason)) : TaskOutcome(Succeeded()))
+        : r.error.skipped ? TaskOutcome(Skipped(SkipReason.platform))
+        : TaskOutcome(Failed(FailureReason.exitStatus, r.error.exitCode));
+}
+
+/**
+The parts and the report of a check over many items (CIC2), apart from the
+graph that runs them: $(LREF runFileNodes) runs them as a graph of their
+own, and `ci pipeline` as nodes of its one graph (M12). The items split, in
+order, into at most $(LREF maxParts) contiguous batches ($(LREF ranges));
+$(LREF runPart) runs one batch, keeping each item's result by its index, so
+parts run at once on several threads; $(LREF runReport) runs the report,
+unless an item failed; and $(LREF result) is the check's.
+*/
+final class FileCheck
+{
+    string name;           ///
+    TaskKind kind;         ///
+    const(string)[] items; ///
+    private RunExpected!void delegate(size_t) part;
+    private RunExpected!void delegate() report;
+    private RunExpected!void[] results; // each item's, by index
+    private string[] thrown; // by part: the `Error` an item threw, its type, position and message
+    private bool reportRan;
+    private RunExpected!void reportResult;
+
+    ///
+    this(string name, TaskKind kind, const string[] items, RunExpected!void delegate(size_t) part,
+        RunExpected!void delegate() report)
+    {
+        import std.conv : text;
+
+        this.name = name;
+        this.kind = kind;
+        this.items = items;
+        this.part = part;
+        this.report = report;
+        results = new RunExpected!void[](items.length);
+        thrown = new string[](ranges().length);
+        foreach (n, ref r; results)
+            r = failRun(text(name, ": ", items[n], " did not run"), 2);
+        reportResult = ranOk();
+    }
+
+    /// The `[from, to)` item ranges of the parts ($(LREF partRanges)).
+    size_t[2][] ranges() const => partRanges(items.length, maxParts);
+
+    /// Part `k`'s label: its item, or its first and last.
+    string partLabel(size_t k) const
+    {
+        import std.conv : text;
+
+        const range = ranges()[k];
+        return range[1] - range[0] == 1 ? items[range[0]] : text(items[range[0]], " … ", items[range[1] - 1]);
+    }
+
+    /**
+    Runs part `k`'s items, on whatever thread calls it: each item's result,
+    or a failure naming what it threw, by its index. An `Error` also stops
+    the part, which ends as task-DAG TDM22 has it ($(LREF partOutcome)).
+    */
+    void runPart(size_t k) nothrow
+    {
+        import std.conv : text;
+
+        size_t[2] range;
+        try
+            range = ranges()[k];
+        catch (Throwable)
+            return; // its items' "did not run" results stand
+        foreach (i; range[0] .. range[1])
+        {
+            try
+                results[i] = part(i);
             catch (Exception e)
             {
                 try
-                    b.results[i] = failRun(e.msg);
+                    results[i] = failRun(e.msg);
                 catch (Throwable)
                 {
                     // Its "did not run" result stands.
@@ -276,24 +381,147 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
             catch (Throwable e)
             {
                 try
-                    b.results[i] = failRun(text(typeid(e).name, ": ", e.msg));
+                {
+                    thrown[k] = text(typeid(e).name, " at ", e.file, ":", e.line, ": ", e.msg);
+                    results[i] = failRun(thrown[k]);
+                }
                 catch (Throwable)
                 {
-                    // Its "did not run" result stands.
+                    thrown[k] = "an Error whose message could not be read";
                 }
+                return; // the rest of its items did not run
             }
         }
     }
-    static struct Job
+
+    /// What an item of part `k` threw that was no `Exception`, an `Error`
+    /// (its type, source position and message); null when none did.
+    string thrownIn(size_t k) const => thrown[k];
+
+    /// How part `k` ended, once $(LREF runPart) ran it: failed as its first
+    /// failed item, skipped when every item was, else succeeded. A part an
+    /// `Error` stopped fails its contract (task-DAG TDM22): its task writes
+    /// $(LREF thrownIn) as a notice.
+    TaskOutcome partOutcome(size_t k) const
     {
-        RunExpected!void delegate() body;
-        RunExpected!void result;
-        bool reportRan;
-        RunExpected!void[] results; // each item's, by index
+        import sparkles.build_primitives.task.model : Failed, FailureReason, Skipped, SkipReason, Succeeded;
+
+        if (thrown[k].length)
+            return TaskOutcome(Failed(FailureReason.contract));
+        const range = ranges()[k];
+        bool failed, allSkipped = true;
+        int status = 1;
+        foreach (ref r; results[range[0] .. range[1]])
+        {
+            allSkipped &= r.hasError && r.error.skipped;
+            if (r.hasError && !r.error.skipped && !failed)
+            {
+                failed = true;
+                status = r.error.exitCode;
+            }
+        }
+        return failed ? TaskOutcome(Failed(FailureReason.exitStatus, status))
+            : allSkipped ? TaskOutcome(Skipped(SkipReason.platform)) : TaskOutcome(Succeeded());
     }
-    auto job = new Job(body, ranOk(), false, new RunExpected!void[](items.length));
-    foreach (n, ref r; job.results)
-        r = failRun(text(name, ": ", items[n], " did not run"), 2);
+
+    /**
+    The report, once every part ended: the first failed item's result,
+    printing nothing over the items that passed, as the single node, stopped
+    by the failure, printed nothing; else the report's. Run, whatever it
+    throws: an `Error` leaves its result failed (TDM22).
+    */
+    RunExpected!void runReport()
+    {
+        reportRan = true;
+        reportResult = failRun(name ~ ": its report threw", 1);
+        RunExpected!void result;
+        foreach (ref r; results)
+            if (r.hasError && !r.error.skipped && !result.hasError)
+                result = r;
+        if (!result.hasError)
+        {
+            try
+                result = report();
+            catch (Exception e)
+                result = failRun(e.msg);
+        }
+        reportResult = result;
+        return result;
+    }
+
+    /// Whether the report ran.
+    bool reported() const => reportRan;
+
+    /// The check's result, `exitCode` being its run's ($(LREF fileNodesResult)).
+    RunExpected!void result(int exitCode)
+        => fileNodesResult(name, results, reportRan, reportResult, exitCode);
+}
+
+/**
+How the node of `check`'s part `k` ends once it ran, or, `cancelled`, was
+stopped before it started: cancelled, or as $(LREF FileCheck.partOutcome)
+has it, writing what stopped it as a notice (task-DAG TDM22).
+*/
+TaskOutcome partNodeOutcome(ref TaskContext!Sched ctx, FileCheck check, size_t k, bool cancelled)
+{
+    import sparkles.build_primitives.task.model : CancelReason, Cancelled;
+
+    if (cancelled)
+        return TaskOutcome(Cancelled(CancelReason.interrupted));
+    if (check.thrownIn(k).length)
+        ctx.notice(check.thrownIn(k));
+    return check.partOutcome(k);
+}
+
+/// A one-node run whose plain transcript goes to `writer`; with `items`,
+/// part nodes before it ($(LREF runFileNodes)).
+private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpected!void delegate() body,
+    ref W writer, const string[] items = null, RunExpected!void delegate(size_t) part = null)
+{
+    return runFileCheckInto(new FileCheck(name, kind, items, part, body), writer);
+}
+
+/// `check` as a graph of its own, its parts and its report, its plain
+/// transcript to `writer` ($(LREF runFileNodes)); its result.
+RunExpected!void runFileCheckInto(W)(FileCheck check, ref W writer)
+{
+    import std.conv : text;
+    import sparkles.build_primitives.task.action : InProcessAction, TaskAction;
+    import sparkles.build_primitives.task.executor : ExecutorOptions, runGraph;
+    import sparkles.build_primitives.task.graph : TaskGraphBuilder;
+    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, FailurePolicy, OutputPolicy,
+        PresentationKey, ResourceClaim, TaskEdge, TaskNode, taskId;
+    import sparkles.build_primitives.task.process : EventChannel, MonotonicClock, ProcessDriver,
+        ProcessDriverOptions;
+    import sparkles.build_primitives.task.reporter : consumeEvents;
+    import sparkles.build_primitives.task.reporter_plain : PlainOptions, PlainReporter;
+    import sparkles.ci_provider : CiLog, systemEnvironment;
+    import sparkles.event_horizon.loop : LoopConfig;
+    import sparkles.event_horizon.sched : SchedOptions;
+    import sparkles.event_horizon.scope_ : withScope;
+
+    const name = check.name, kind = check.kind;
+    const id = taskId(text(kind), name).value;
+    TaskGraphBuilder builder;
+    builder.add(TaskNode(id: id, kind: kind, label: name, order: PresentationKey(0, name, 0, 0),
+        resources: ResourceClaim(jobsWeight: 1), action: TaskAction(InProcessAction("one-node", [name])),
+        failurePolicy: FailurePolicy.authoritative, outputPolicy: OutputPolicy.replay));
+    const ranges = check.ranges();
+    foreach (k, range; ranges)
+    {
+        const partId = taskId(text(kind), name, text(k + 1)).value;
+        // A part is told its batch by its own action (`one-node-part`), never
+        // by its text: no item or name can be taken for another's.
+        builder.add(TaskNode(id: partId, kind: kind, label: check.partLabel(k),
+            order: PresentationKey(0, name, 0, cast(uint) (k + 1)), resources: ResourceClaim(jobsWeight: 1),
+            action: TaskAction(InProcessAction("one-node-part", [text(k)])),
+            failurePolicy: FailurePolicy.authoritative, outputPolicy: OutputPolicy.replay));
+        builder.add(TaskEdge(partId, id, EdgeCondition.onCompletion, EdgeReason.reduction));
+    }
+    auto built = builder.build();
+    if (built.hasError)
+        return failRun("cannot plan " ~ name, 2);
+    auto graph = built.value;
 
     Sched s;
     if (Sched.create(s, SchedOptions(), LoopConfig()).hasError)
@@ -313,61 +541,27 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
         if (pooled)
             cast(void) pool.shutdown();
     auto driver = ProcessDriver(ProcessDriverOptions.init, 1 + ranges.length);
-    // The body runs on this thread, the scheduler's: its module state is
-    // thread-local, and a pool's worker would see it empty. A one-node graph
-    // has nothing else to schedule while it blocks.
+    // The report runs on this thread, the scheduler's: its module state is
+    // thread-local (`running`, `degraded`), and a pool's worker would see it
+    // empty. A one-node graph has nothing else to schedule while it blocks.
     driver.register("one-node", (ref TaskContext!Sched ctx, const ref InProcessAction a) {
         running = ctx.exec;
         scope (exit)
             running = null;
         degraded = false;
-        // Ran, whatever it throws: an `Error` fails it (TDM22).
-        job.reportRan = true;
-        job.result = failRun(name ~ ": its report threw", 1);
-        RunExpected!void result;
-        // A part that failed is the run's result, and the report prints
-        // nothing over the parts that passed, as the single node, stopped by
-        // the failure, printed nothing.
-        foreach (ref r; job.results)
-            if (r.hasError && !r.error.skipped && !result.hasError)
-                result = r;
-        if (!result.hasError)
-        {
-            try
-                result = job.body();
-            catch (Exception e)
-                result = failRun(e.msg);
-        }
-        job.result = result;
+        const result = check.runReport();
         // A skip is a degraded environment, which this host cannot run.
-        return !result.hasError ? (degraded ? TaskOutcome(Degraded(degradedReason)) : TaskOutcome(Succeeded()))
-            : result.error.skipped ? TaskOutcome(Skipped(SkipReason.platform))
-            : TaskOutcome(Failed(FailureReason.exitStatus, result.error.exitCode));
+        return checkOutcome(result, degraded, degradedReason);
     });
     driver.register("one-node-part", (ref TaskContext!Sched ctx, const ref InProcessAction a) {
         import std.conv : to;
 
-        const range = ranges[a.arguments[0].to!size_t];
-        auto batch = new Batch(part, range[0], range[1], job.results);
-        // Without a pool, or with its queue full, the batch runs here.
-        if (!pooled || (() @trusted => pool.run(*ctx.exec, &runBatch, cast(void*) batch))().hasError)
-            runBatch(cast(void*) batch);
-        bool failed, allSkipped = true;
-        int status = 1;
-        foreach (ref r; job.results[range[0] .. range[1]])
-        {
-            allSkipped &= r.hasError && r.error.skipped;
-            if (r.hasError && !r.error.skipped && !failed)
-            {
-                failed = true;
-                status = r.error.exitCode;
-            }
-        }
-        return failed ? TaskOutcome(Failed(FailureReason.exitStatus, status))
-            : allSkipped ? TaskOutcome(Skipped(SkipReason.platform)) : TaskOutcome(Succeeded());
+        const k = a.arguments[0].to!size_t;
+        const ran = runOffScheduler(ctx, pooled ? &pool : null, () { check.runPart(k); return ranOk(); });
+        return partNodeOutcome(ctx, check, k, ran.cancelled);
     });
     auto reporter = PlainReporter!(W)(&writer, &graph,
-        PlainOptions(timings: true, ci: CiLog.detect(&systemEnvironment), quietSuccess: items.length > 0));
+        PlainOptions(timings: true, ci: CiLog.detect(&systemEnvironment), quietSuccess: check.items.length > 0));
     auto sink = new EventChannel;
     MonotonicClock clock;
     int exitCode;
@@ -381,8 +575,9 @@ private RunExpected!void runOneNodeInto(W)(string name, TaskKind kind, RunExpect
     });
     if (ran.hasError)
         return failRun("the executor failed: " ~ text(ran.error), 2);
-    return fileNodesResult(name, job.results, job.reportRan, job.result, exitCode);
+    return check.result(exitCode);
 }
+
 
 /// Parts, then the report: each item runs exactly once, on a worker, the
 /// report after them all on the scheduler's thread, and a failed item's
@@ -560,6 +755,29 @@ version (unittest)
     assert(!degradedRun(DegradedReason.partialPopulation).hasError, "outside a body, a plain success");
 }
 
+/// An `Error` a part throws fails its part's contract with a notice naming
+/// it, its type, source position and message (task-DAG TDM22), and the
+/// run with it; the report, which would print over the parts that passed,
+/// does not run.
+@("one_node.runFileNodes.anErrorFailsItsPartsContract")
+@system unittest
+{
+    import std.array : appender;
+    import std.algorithm.searching : canFind;
+
+    bool reported;
+    auto transcript = appender!string;
+    const failed = runFileNodesInto("parts", TaskKind.scan, ["a.md", "b.md"], (size_t n) {
+        assert(n != 1, "b.md broke an invariant");
+        return ranOk();
+    }, () { reported = true; return ranOk(); }, transcript);
+    assert(failed.hasError && failed.error.message.canFind("core.exception.AssertError at apps/ci/src/one_node.d:")
+        && failed.error.message.canFind(": b.md broke an invariant"), failed.error.message);
+    assert(!reported);
+    assert(transcript[].canFind("[b.md notice] core.exception.AssertError at ")
+        && transcript[].canFind("b.md: failed: contract"), transcript[]);
+}
+
 /// A part that throws fails the run with its message, and the report, which
 /// would print over the parts that passed, does not run; nor does a report
 /// whose `Error` fails its node read as one that never ran.
@@ -583,4 +801,92 @@ version (unittest)
     const threw = runFileNodesInto("parts", TaskKind.scan, ["a.md"], (size_t n) => ranOk(),
         () { assert(!broken, "a broken report"); return ranOk(); }, again);
     assert(threw.hasError && threw.error.message == "parts: its report threw", threw.error.message);
+}
+
+/**
+A body that blocks holds up every other task of its run while it runs on the
+scheduler's thread: a process started beside it ends, as the run sees it,
+only once the body has returned, though the process itself exited long
+before. Run off the scheduler ($(LREF runOffScheduler)), the process ends
+while the body still runs. So `ci pipeline`'s checks run off it.
+*/
+@("one_node.runOffScheduler.theSchedulerRunsOn")
+@system unittest
+{
+    import core.thread : Thread;
+    import core.atomic : atomicLoad, atomicStore;
+    import core.time : MonoTime, msecs, seconds;
+    import std.conv : text;
+    import std.sumtype : match;
+    import sparkles.build_primitives.task.action : InProcessAction, ProcessAction, TaskAction;
+    import sparkles.build_primitives.task.executor : ExecutorOptions, runGraph;
+    import sparkles.build_primitives.task.graph : TaskGraphBuilder;
+    import sparkles.build_primitives.task.model : kindOf, OutcomeKind, PresentationKey, ResourceClaim, Succeeded,
+        TaskFinished, TaskNode, taskId;
+    import sparkles.build_primitives.task.process : EventChannel, MonotonicClock, ProcessDriver,
+        ProcessDriverOptions;
+    import sparkles.event_horizon.loop : LoopConfig;
+    import sparkles.event_horizon.sched : SchedOptions;
+    import sparkles.event_horizon.scope_ : withScope;
+
+    foreach (pooled; [false, true])
+    {
+        TaskGraphBuilder builder;
+        builder.add(TaskNode(id: taskId("test", "body").value, kind: TaskKind.test, label: "body",
+            order: PresentationKey(0, "body", 0, 0), resources: ResourceClaim(jobsWeight: 1),
+            action: TaskAction(InProcessAction("body", null))));
+        const process = taskId("test", "process").value;
+        builder.add(TaskNode(id: process, kind: TaskKind.test, label: "process",
+            order: PresentationKey(0, "process", 0, 0), resources: ResourceClaim(jobsWeight: 1),
+            action: TaskAction(ProcessAction(argv: ["sh", "-c", "sleep 0.1"]))));
+        auto graph = builder.build().value;
+        Sched s;
+        if (Sched.create(s, SchedOptions(stackSize: 256 * 1024), LoopConfig()).hasError)
+        {
+            import sparkles.test_runner.skip : skipTest;
+
+            skipTest("no Event Horizon backend here");
+        }
+        BlockingPool pool;
+        assert(!BlockingPool.create(pool, 1).hasError);
+        scope (exit)
+            cast(void) pool.shutdown();
+        auto driver = ProcessDriver(ProcessDriverOptions.init, 2);
+        // Whether the process ended, as the run saw it, with success.
+        shared bool processEnded, seenByBody;
+        driver.register("body", (ref TaskContext!Sched ctx, const ref InProcessAction a) {
+            auto blocking = () {
+                // Blocks until the process ended: for a second where it cannot
+                // be seen to, and as long as a loaded host needs where it can.
+                const until = MonoTime.currTime + (pooled ? 60.seconds : 1.seconds);
+                while (!atomicLoad(processEnded) && MonoTime.currTime < until)
+                    Thread.sleep(5.msecs);
+                atomicStore(seenByBody, atomicLoad(processEnded));
+                return ranOk();
+            };
+            return checkOutcome(pooled ? runOffScheduler(ctx, &pool, blocking).result : blocking());
+        });
+        auto sink = new EventChannel;
+        MonotonicClock clock;
+        TaskOutcome[] outcomes;
+        auto ran = s.run(() {
+            cast(void) withScope!((ref sc) {
+                sc.spawn(() {
+                    for (auto e = sink.take(s); !e.hasError; e = sink.take(s))
+                        e.value.payload.match!((ref const TaskFinished f) {
+                            if (graph[f.task].id == process && kindOf(f.outcome) == OutcomeKind.succeeded)
+                                atomicStore(processEnded, true);
+                        }, (ref const _) {});
+                });
+                outcomes = runGraph(s, clock, graph, driver, *sink, ExecutorOptions(capacity: 2)).outcomes;
+                sink.close();
+            })(s);
+        });
+        assert(!ran.hasError);
+        foreach (ref o; outcomes)
+            assert(o.match!((ref const Succeeded _) => true, (ref const _) => false), text(o));
+        assert(atomicLoad(processEnded), "the process ran and succeeded");
+        assert(atomicLoad(seenByBody) == pooled, pooled ? "off the scheduler, the process ends while the body runs"
+            : "on the scheduler's thread, the body holds the process's end");
+    }
 }

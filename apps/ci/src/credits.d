@@ -774,12 +774,14 @@ CreditsReport checkCredits(scope FileReader read, in string[string] parts,
 
 version (unittest)
 {
+    // A build whose credits a fixture checks: `checkCredits`' tests' and
+    // `ci check credits`' parity fixture's (`commands.check`).
     private enum fixtureLock = `{"dependencies": {"bolts": {}}}`;
     private enum fixtureFonts = "cp ${pkgs.dejavu_fonts}/share/fonts/truetype/$f $out/\n";
     private enum fixtureApk = `"${config.packages.raylib-android}/lib/${abi}/libraylib.a"`;
     private enum fixtureAssets = "cp -rL ${fonts.fontBundle}/fonts $out/fonts\n";
 
-    private string[string] fixtureTree() @safe pure
+    string[string] fixtureTree() @safe pure
     {
         return [
             dubLockPath: fixtureLock,
@@ -797,7 +799,7 @@ version (unittest)
         ];
     }
 
-    private string fixturePart(string name, string source, string ships) @safe pure
+    string fixturePart(string name, string source, string ships) @safe pure
     {
         return "### " ~ name ~ "\n\n| Field | Value |\n| - | - |\n"
             ~ "| Version source | " ~ source ~ " |\n| Licence | `MIT` |\n"
@@ -805,7 +807,7 @@ version (unittest)
             ~ "<!-- @include: ../licenses/" ~ name ~ "/LICENSE -->\n";
     }
 
-    private string[string] fixtureParts() @safe
+    string[string] fixtureParts() @safe
     {
         return [
             "bolts": fixturePart("bolts", "dub package `bolts`", ""),
@@ -814,7 +816,7 @@ version (unittest)
         ];
     }
 
-    private enum allParts = "<!-- @include: ./parts/bolts.md -->\n"
+    enum allParts = "<!-- @include: ./parts/bolts.md -->\n"
         ~ "<!-- @include: ./parts/dejavu.md -->\n<!-- @include: ./parts/raylib.md -->\n";
 }
 

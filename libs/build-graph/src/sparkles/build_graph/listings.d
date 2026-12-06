@@ -16,9 +16,12 @@ listing that fails part-way, a directory that can be searched but not read)
 answers `unknown`, and the caller then asks the file system for the path
 itself.
 
-Only Linux's file systems are taken to compare names byte for byte. On
-macOS and Windows, where the default file systems fold case and Windows
-paths have their own separators, every answer is `unknown`.
+Only Linux's file systems are taken to compare names byte for byte. macOS's
+may fold case and normalize Unicode, so there a listing answers only for an
+ASCII name, only beneath the worktree, and only from a directory whose every
+entry is ASCII: an entry of that name is there, one that differs only in case
+is `unknown`, and without either the name is absent. On Windows, whose paths
+have their own separators and short names, every answer is `unknown`.
 */
 module sparkles.build_graph.listings;
 
@@ -79,6 +82,9 @@ struct DirectoryListings(D)
         bool vouched;           // whether `listedAt` is a clock reading
         bool ctimeSettable;
         bool[string] names;
+        // macOS: whether every name is ASCII, and the names in lower case.
+        bool ascii;
+        bool[string] folded;
         EntryKind[string] kinds; // each name's kind as the listing gave it (BGS12)
         ulong generation;       // unique to each listing this instance made
         ulong parentGeneration; // the parent's, when this entry was validated
@@ -113,13 +119,13 @@ struct DirectoryListings(D)
     */
     Presence of(ref D root, string dir, string name, ListingClock clock, string rootName = null)
     {
-        version (linux)
+        static if (listingsAnswer)
         {
             Entry e;
             final switch (current(root, rootName, dir, clock, e))
             {
             case State.current:
-                return name in e.names ? Presence.present : Presence.absent;
+                return isIn(e, name);
             case State.missing:
                 return Presence.absent;
             case State.unknown:
@@ -185,8 +191,28 @@ struct DirectoryListings(D)
         }
     }
 
+    // Whether `name` is an entry of `e`.
+    private static Presence isIn(const Entry e, string name) @safe
+    {
+        if (name in e.names)
+            return Presence.present;
+        version (OSX)
+            return lookupFolded(e.ascii, e.folded, name);
+        else
+            return Presence.absent;
+    }
+
     private State current(ref D root, string rootName, string dir, ListingClock clock, out Entry e)
     {
+        // macOS's root holds names no listing shows (`/.vol`, `/.nofollow`).
+        // And a file's named forks lie beneath it (`a/..namedfork/rsrc`).
+        version (OSX)
+        {
+            import std.algorithm.searching : canFind, startsWith;
+
+            if (rootName == "/" || dir.startsWith("..") || dir.canFind("/.."))
+                return State.unknown;
+        }
         const key = rootName ~ "\0" ~ dir;
         if (auto seen = key in checked)
         {
@@ -219,8 +245,9 @@ struct DirectoryListings(D)
         const p = current(root, rootName, parentDir, clock, parent);
         if (p != State.current)
             return answer(p);
-        if (base !in parent.names)
-            return answer(State.missing);
+        const there = isIn(parent, base);
+        if (there != Presence.present)
+            return answer(there == Presence.absent ? State.missing : State.unknown);
         auto have = key in cache;
         e = have !is null ? *have : null;
         if (e !is null && e.held && e.parentGeneration == parent.generation)
@@ -231,7 +258,11 @@ struct DirectoryListings(D)
         if (opened.hasError)
         {
             const k = opened.error.kind;
-            return answer(k == ErrorKind.notFound || k == ErrorKind.notADirectory ? State.missing : State.unknown);
+            // As its parent lists it: no directory, so nothing lies beneath it.
+            // One that is gone, or was a directory, changed since: no answer.
+            const listed = parent.kinds.get(base, EntryKind.unknown);
+            return answer(k == ErrorKind.notADirectory && listed != EntryKind.directory && listed != EntryKind.symlink
+                && listed != EntryKind.unknown ? State.missing : State.unknown);
         }
         if (e is null)
         {
@@ -350,10 +381,68 @@ struct DirectoryListings(D)
         e.vouched = clock.known && s.device == clock.device;
         e.listedAt = clock.nowNs;
         e.names = names;
+        version (OSX)
+        {
+            e.ascii = true;
+            e.folded = null;
+            foreach (n, _; names)
+            {
+                e.ascii = e.ascii && isAscii(n);
+                e.folded[lowered(n)] = true;
+            }
+        }
         e.kinds = kinds;
         e.generation = ++nextGeneration;
         return true;
     }
+}
+
+// Whether listings answer on this platform at all.
+version (linux)
+    private enum listingsAnswer = true;
+else version (OSX)
+    private enum listingsAnswer = true;
+else
+    private enum listingsAnswer = false;
+
+private bool isAscii(scope const(char)[] s) @safe pure nothrow @nogc
+{
+    foreach (c; s)
+        if (c >= 0x80)
+            return false;
+    return true;
+}
+
+private string lowered(string s) @safe pure nothrow
+{
+    auto r = s.dup;
+    foreach (ref c; r)
+        if (c >= 'A' && c <= 'Z')
+            c += 'a' - 'A';
+    return (() @trusted => cast(string) r)(); // its only reference
+}
+
+// Whether `name`, which no entry spells exactly, is absent on a file system
+// that may fold case and normalize Unicode: `folded` the entries in lower
+// case, `ascii` whether each is ASCII.
+private Presence lookupFolded(bool ascii, const bool[string] folded, string name) @safe pure nothrow
+{
+    // `..namedfork` is a name of every file's, listed nowhere.
+    if (!ascii || !isAscii(name) || name.length >= 2 && name[0 .. 2] == "..")
+        return Presence.unknown;
+    return lowered(name) in folded ? Presence.unknown : Presence.absent;
+}
+
+/// On a file system that may fold case, only a name no entry could be is absent.
+@("build_graph.listings.lookupFolded")
+@safe unittest
+{
+    const bool[string] folded = ["readme.md": true, "a.d": true];
+    assert(lookupFolded(true, folded, "b.d") == Presence.absent);
+    assert(lookupFolded(true, folded, "README.MD") == Presence.unknown);
+    assert(lookupFolded(true, folded, "\u212A.d") == Presence.unknown, "the Kelvin sign folds to k");
+    assert(lookupFolded(false, folded, "b.d") == Presence.unknown, "an entry may fold to it");
+    assert(lookupFolded(true, folded, "..namedfork") == Presence.unknown);
 }
 
 // ── the process's budget of kept handles, shared by every instance: a run
@@ -423,7 +512,7 @@ private void give() @safe nothrow @nogc
     import sparkles.base.vfs.types : DotDotPolicy, ResolvePolicy, Rights, SymlinkPolicy;
     import sparkles.test_runner.skip : skipTest;
 
-    version (linux)
+    static if (listingsAnswer)
     {
         enum long s = 1_000_000_000L;
         auto vfs = new MemVfs(new MemNode[64], new ubyte[4096]);
@@ -449,11 +538,15 @@ private void give() @safe nothrow @nogc
         assert(l.of(root.value, "a/missing/deeper", "y.d", clock) == Presence.absent);
         assert(vfs.count(OpKind.openAt) == 0 && vfs.count(OpKind.readDir) == 0, "a current listing is reused");
 
-        // A directory's names at once, as `of` reads them one at a time.
-        const(bool)[string] names;
-        assert(l.listing(root.value, "a/b", clock, null, names) == Presence.present);
-        assert("x.d" in names && "y.d" !in names);
-        assert(l.listing(root.value, "a/missing", clock, null, names) == Presence.absent);
+        // A directory's names at once, as `of` reads them one at a time: on Linux
+        // alone, where a name is spelled one way.
+        version (linux)
+        {
+            const(bool)[string] names;
+            assert(l.listing(root.value, "a/b", clock, null, names) == Presence.present);
+            assert("x.d" in names && "y.d" !in names);
+            assert(l.listing(root.value, "a/missing", clock, null, names) == Presence.absent);
+        }
 
         // A directory replaced by a rename, at a time after the clock: listed anew.
         vfs.clockNs = 200 * s;
@@ -495,7 +588,7 @@ private void give() @safe nothrow @nogc
         }
     }
     else
-        skipTest("listings answer only on Linux");
+        skipTest("listings do not answer on this platform");
 }
 
 /// On a real file system: a file created in a listed directory and in a
@@ -514,7 +607,7 @@ private void give() @safe nothrow @nogc
     import sparkles.event_horizon.sys : BlockingVfs;
     import sparkles.test_runner.skip : skipTest;
 
-    version (linux)
+    static if (listingsAnswer)
     {
         const top = buildPath(tempDir, text("sparkles-listings-", thisProcessID));
         mkdirRecurse(buildPath(top, "a"));
@@ -552,5 +645,5 @@ private void give() @safe nothrow @nogc
         assert(l.of(root.value, "s", "x.di", clock) == Presence.unknown);
     }
     else
-        skipTest("listings answer only on Linux");
+        skipTest("listings do not answer on this platform");
 }

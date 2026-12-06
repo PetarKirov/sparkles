@@ -169,6 +169,10 @@ struct Tools
     /// BGK2): the roots and where each lookup resolved, the compact form of
     /// the absent candidates, written instead of their expanded list.
     bool probesOutput;
+    /// Whether it also lists the function bodies a compile parsed but never
+    /// read in each module it imported (`--makedeps-bodies`, BGK10), which
+    /// its manifest keys those modules without.
+    bool bodiesOutput;
     /// The compiler's configuration file, passed explicitly (`-conf=`, BGT1);
     /// empty leaves the compiler to find its own.
     string config;
@@ -205,7 +209,7 @@ struct Tools
     Tools of(string config) const @safe pure nothrow
     {
         auto t = Tools(compiler, archiver, cc, linker, fail, deviceCompiler, shaderTools.dup, dependencyOutput,
-            probesOutput, this.config, prefixMaps.dup, testLimit, actionLimit, testLegs.dup, libraryPath.dup);
+            probesOutput, bodiesOutput, this.config, prefixMaps.dup, testLimit, actionLimit, testLegs.dup, libraryPath.dup);
         foreach (pkg, more; testArguments)
             t.testArguments[pkg] = more.dup;
         if (auto h = config in hosts)
@@ -218,6 +222,7 @@ struct Tools
             t.prefixMaps = h.prefixMaps.dup;
             t.dependencyOutput = h.dependencyOutput;
             t.probesOutput = h.probesOutput;
+            t.bodiesOutput = h.bodiesOutput;
             t.triple = h.triple;
             t.libraryPath = null;
         }
@@ -245,6 +250,7 @@ struct HostTools
     string[] prefixMaps; /// as `Tools.prefixMaps`, for this compiler's paths
     bool dependencyOutput; /// as `Tools.dependencyOutput`
     bool probesOutput;     /// as `Tools.probesOutput`
+    bool bodiesOutput;     /// as `Tools.bodiesOutput`
     string identity; /// its toolchain identity (BGT1), which its actions' keys cover (BGH7)
 }
 
@@ -347,11 +353,14 @@ PlanExpected!(ActionGraph, ActionError) planActions(ref const VariantPlan plan,
         return a.id;
     }
 
+    bool[string] edgesMade;
     void edge(TaskId from, TaskId to)
     {
-        foreach (e; g.edges)
-            if (e.prerequisite == from && e.dependent == to)
-                return;
+        // Once each, and there are thousands: by their ids, not by a scan.
+        const pair = from.text ~ "\0" ~ to.text;
+        if (pair in edgesMade)
+            return;
+        edgesMade[pair] = true;
         g.edges ~= TaskEdge(from, to, EdgeCondition.onSuccess, EdgeReason.packageDependency);
     }
 
@@ -908,6 +917,12 @@ string[] compileArgv(ref const Variant v, string root, const Tools build, TaskId
         argv ~= ["--makedeps=$MEASURE/deps",
             tools.probesOutput ? "--makedeps-probes=$MEASURE/probes" : "--makedeps-absent=$MEASURE/absent",
             "--makedeps-digests=$MEASURE/digests"];
+    // BGK10: the bodies of its imported modules it never read; not under
+    // another identifier table than the one the masking's lexer and parse
+    // check read with.
+    if (ldc && tools.dependencyOutput && tools.bodiesOutput
+            && !s.dflags.canFind!(f => f.startsWith("-identifiers") || f.startsWith("--identifiers")))
+        argv ~= "--makedeps-bodies=$MEASURE/bodies";
     if (tools.config.length)
         argv ~= "-conf=" ~ tools.config;
     // BGA5: the root maps to `.` in what the outputs record. DMD spells the
@@ -946,16 +961,22 @@ string[] compileArgv(ref const Variant v, string root, const Tools build, TaskId
         argv ~= (ldc ? "-d-version=" : "-version=") ~ id;
     foreach (id; s.debugVersions)
         argv ~= (ldc ? "-d-debug=" : "-debug=") ~ id;
+    // The generated module lies in its producer's output directory, which the
+    // run chooses: mapped to a fixed name, as the root is.
+    if (!generatedRoot.empty)
+        argv ~= prefixMap ~ "$IN(" ~ generatedRoot.text ~ ")=generated";
+    // LDC names the LLVM module of a single object after the last source it
+    // emits code for (it emits them in reverse), and no prefix map reaches
+    // that name, which AddressSanitizer and ThinLTO store in the object. So
+    // the generated module goes first there: it names the object only when
+    // LDC emits host code for no other source.
+    if (!generatedRoot.empty && ldc)
+        argv ~= inputPath(generatedRoot, "dub_test_root.d");
     foreach (f; s.sourceFiles)
         if (!isLinkerInput(f))
             argv ~= relative(f, root);
-    if (!generatedRoot.empty)
-    {
-        // The generated module lies in its producer's output directory,
-        // which the run chooses: mapped to a fixed name, as the root is.
-        argv ~= prefixMap ~ "$IN(" ~ generatedRoot.text ~ ")=generated";
+    if (!generatedRoot.empty && !ldc)
         argv ~= inputPath(generatedRoot, "dub_test_root.d");
-    }
     return canonicalizeToolArgv(argv, v.toolchain.vendor);
 }
 
@@ -1489,6 +1510,77 @@ version (unittest)
     }
 }
 
+/// BGA5: a test root's object is the same from two run directories, though
+/// its generated module lies in them: plain, and where the compiler stores the
+/// LLVM module's name (AddressSanitizer, ThinLTO).
+@("build_graph.actions.compileArgv.objectsNameNoRunDirectory")
+@system unittest
+{
+    import std.algorithm.iteration : map, splitter;
+    import std.array : array;
+    import std.file : exists, mkdirRecurse, read, rmdirRecurse, tempDir, write;
+    import std.path : buildPath, dirName;
+    import std.process : Config, environment, execute, thisProcessID;
+    import std.string : representation;
+    import sparkles.build_graph.execute : RunLayout, expand;
+    import sparkles.test_runner.skip : skipTest;
+
+    string ldc;
+    foreach (dir; environment.get("PATH", "").splitter(':'))
+        if (dir.length && exists(buildPath(dir, "ldc2")))
+        {
+            ldc = buildPath(dir, "ldc2");
+            break;
+        }
+    if (!ldc.length)
+        return skipTest("no ldc2 on PATH");
+
+    const top = buildPath(tempDir, text("run-directory-objects-", thisProcessID));
+    scope (exit)
+        if (exists(top))
+            rmdirRecurse(top);
+    const root = buildPath(top, "r");
+    foreach (name, source; [
+        "t1/source/t1.d": "module t1;\n__gshared int[4] table = [1, 2, 3, 4];\n"
+            ~ "int at(int i) { assert(i != 7, __FILE__); return table[i]; }\nunittest { assert(at(1) == 2); }\n",
+        "mid/source/mid.d": "module mid;\n", "leaf/source/leaf.d": "module leaf;\n"])
+    {
+        mkdirRecurse(dirName(buildPath(root, name)));
+        write(buildPath(root, name), source);
+    }
+
+    foreach (flags; [[], ["-fsanitize=address"], ["-flto=thin"], ["-g", "-cov"], ["-fsanitize=address", "-g", "-cov"]])
+    {
+        const g = graphWith([[":t1", "unittest"]], null, Tools(compiler: ldc), null, ["linux", "posix"], "ldc",
+            [RequestProfile(flags.dup)]);
+        immutable(ubyte)[][2] objects;
+        foreach (k, run; ["run-1111", "run-2222"])
+        {
+            const layout = RunLayout(root, buildPath(top, run));
+            foreach (ref a; g.actions)
+                if (a.kind == ActionKind.generate)
+                {
+                    mkdirRecurse(layout.outOf(a.id));
+                    write(buildPath(layout.outOf(a.id), "dub_test_root.d"),
+                        "module dub_test_root;\nstatic import t1;\n__gshared int[3] own = [1, 2, 3];\n"
+                        ~ "void main() { assert(own[0] == 1, __FILE__); }\n");
+                }
+            foreach (ref a; g.actions)
+                if (a.kind == ActionKind.compile && a.id.text.canFind("test-root"))
+                {
+                    const argv = a.action.match!((ref const ProcessAction p) => p.argv.dup, (_) => string[].init);
+                    assert(argv.canFind!(x => x.endsWith("/dub_test_root.d")), text(argv));
+                    mkdirRecurse(layout.outOf(a.id));
+                    const r = execute(argv.map!(x => expand(x, layout, a.id)).array, null, Config.none, size_t.max, root);
+                    assert(r.status == 0, r.output);
+                    objects[k] = cast(immutable(ubyte)[]) read(buildPath(layout.outOf(a.id), a.outputs[0].path));
+                }
+        }
+        assert(objects[0].length && objects[0] == objects[1], text("the objects differ under ", flags));
+        assert(!objects[0].canFind("run-1111".representation), text("the object names its run under ", flags));
+    }
+}
+
 /// BGK2: a compile asks for the search probes exactly when its compiler writes
 /// them, the expanded list otherwise, and another host's tools carry their
 /// own answer.
@@ -1516,6 +1608,32 @@ version (unittest)
     build.hosts["wasm32-unknown-wasip1"] = HostTools(compiler: "/w/ldc2", dependencyOutput: true, probesOutput: false);
     assert(build.of("wasm32-unknown-wasip1").probesOutput == false && build.of("wasm32-unknown-wasip1").dependencyOutput);
     assert(build.of("x86_64-unknown-linux-gnu").probesOutput, "the build platform keeps its own");
+}
+
+/// BGK10: a compile asks for the bodies it never read exactly when its compiler
+/// lists them, beside its dependency output.
+@("build_graph.actions.compileArgv.bodiesWhenTheCompilerListsThem")
+@safe unittest
+{
+    foreach (bodies; [false, true])
+    {
+        Tools tools;
+        tools.dependencyOutput = tools.probesOutput = true;
+        tools.bodiesOutput = bodies;
+        const g = graphWith([[":t1", "unittest"]], null, tools, null, ["linux", "posix"], "ldc");
+        size_t compiles;
+        foreach (ref a; g.actions)
+            if (a.kind == ActionKind.compile)
+                a.action.match!((ref const ProcessAction p) {
+                    ++compiles;
+                    assert(p.argv.canFind("--makedeps-bodies=$MEASURE/bodies") == bodies, text(p.argv));
+                }, (_) {});
+        assert(compiles);
+    }
+    Tools build;
+    build.dependencyOutput = build.bodiesOutput = true;
+    build.hosts["wasm32-unknown-wasip1"] = HostTools(compiler: "/w/ldc2", dependencyOutput: true);
+    assert(!build.of("wasm32-unknown-wasip1").bodiesOutput && build.of("x86_64-unknown-linux-gnu").bodiesOutput);
 }
 
 @("build_graph.actions.linkArgv.darwinNamesObjectsFromTheRun")

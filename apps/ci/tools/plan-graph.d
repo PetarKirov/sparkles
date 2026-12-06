@@ -540,7 +540,8 @@ EditResult editSample(string root, ref const Planned p)
         return EditResult("git ls-files failed: " ~ listed.output);
     bool[string] wasRead;
     foreach (e; p.reads.entries)
-        if (e.kind == ReadKind.file)
+        // A scanned D file is read for its summary (BGP5).
+        if (e.kind == ReadKind.file || e.kind == ReadKind.summary)
             wasRead[e.path] = true;
 
     string[] dFiles, recipes, others;
