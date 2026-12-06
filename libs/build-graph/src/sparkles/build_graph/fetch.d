@@ -22,6 +22,8 @@ import std.algorithm.searching : startsWith;
 import std.conv : text;
 
 import sparkles.base.vfs.types : EntryKind, StatMask;
+import sparkles.build_primitives.content_addressing.nix_base32 : parseNix32, toNix32;
+import sparkles.build_primitives.content_addressing.nix_hash : parseNixHash;
 import sparkles.build_primitives.resolve.registry : LockedPackage;
 
 /// What fetching needs of the network, by absolute paths (BGR4).
@@ -40,68 +42,22 @@ struct Fetcher
     bool delegate(string name, string version_, string archive, string destination) place;
 }
 
-/// Nix's base-32 alphabet: digits and letters, without `e`, `o`, `u` and `t`.
-private enum nixAlphabet = "0123456789abcdfghijklmnpqrsvwxyz";
-
-/// A SHA-256 digest in Nix's base 32, as lockfiles and `nix-hash` write it.
-string nixBase32(const ubyte[32] digest) @safe pure nothrow
-{
-    enum length = (32 * 8 - 1) / 5 + 1; // 52
-    char[length] s;
-    foreach (k; 0 .. length)
-    {
-        const n = length - 1 - k;
-        const b = n * 5, i = b / 8, j = b % 8;
-        uint c = digest[i] >> j;
-        if (i + 1 < 32)
-            c |= digest[i + 1] << (8 - j);
-        s[k] = nixAlphabet[c & 0x1f];
-    }
-    return s[].idup;
-}
-
-/// Parses a SHA-256 digest in Nix's base 32; false if it is not one.
-bool parseNixBase32(scope const(char)[] s, out ubyte[32] digest) @safe pure nothrow @nogc
-{
-    enum length = 52;
-    if (s.length != length)
-        return false;
-    foreach (k, ch; s)
-    {
-        int c = -1;
-        foreach (v, a; nixAlphabet)
-            if (a == ch)
-                c = cast(int) v;
-        if (c < 0)
-            return false;
-        const n = length - 1 - k;
-        const b = n * 5, i = b / 8, j = b % 8;
-        digest[i] |= cast(ubyte)(c << j);
-        if (i + 1 < 32)
-            digest[i + 1] |= cast(ubyte)(c >> (8 - j));
-        else if (c >> (8 - j))
-            return false; // bits beyond the digest
-    }
-    return true;
-}
-
 /// A lockfile's SHA-256, in Nix's base 32 or as an SRI hash (`sha256-<base64>`).
-bool parseLockHash(scope const(char)[] s, out ubyte[32] digest) @safe pure
+bool parseLockHash(scope const(char)[] s, out ubyte[32] digest) @safe pure nothrow @nogc
 {
-    import std.base64 : Base64, Base64Exception;
-
-    if (!s.startsWith("sha256-"))
-        return parseNixBase32(s, digest);
-    try
+    if (s.length < 7 || s[0 .. 7] != "sha256-")
     {
-        const bytes = Base64.decode(s["sha256-".length .. $]);
-        if (bytes.length != 32)
+        auto nix32 = parseNix32!32(s);
+        if (nix32.hasError)
             return false;
-        digest[] = bytes[];
+        digest = nix32.value;
         return true;
     }
-    catch (Base64Exception)
+    auto sri = parseNixHash(s);
+    if (sri.hasError)
         return false;
+    digest = sri.value.digest[0 .. 32];
+    return true;
 }
 
 /**
@@ -247,7 +203,7 @@ string fetchLockedSources(D)(const LockedPackage[] packages, ref D sources, stri
             if (!narDigest(tree.value, digest))
                 return text("`", p.name, "`: cannot read the checkout");
             if (digest != expected)
-                return text("`", p.name, "` ", p.version_, ": the checkout's NAR hash is ", nixBase32(digest),
+                return text("`", p.name, "` ", p.version_, ": the checkout's NAR hash is ", toNix32(digest)[],
                     ", the lock pins ", p.sha256);
         }
         else
@@ -260,7 +216,7 @@ string fetchLockedSources(D)(const LockedPackage[] packages, ref D sources, stri
                 return text("`", p.name, "`: the download is missing");
             const digest = sha256Of(archive);
             if (digest != expected)
-                return text("`", p.name, "` ", p.version_, ": the archive's SHA-256 is ", nixBase32(digest),
+                return text("`", p.name, "` ", p.version_, ": the archive's SHA-256 is ", toNix32(digest)[],
                     ", the lock pins ", p.sha256);
             if (fetcher.place !is null)
             {
@@ -351,20 +307,6 @@ private string unpack(D)(scope const(ubyte)[] archive, ref D dir, string name)
     return null;
 }
 
-/// Nix's base 32, both ways, on the digest `nix-hash` prints for `hello\n`.
-@("build_graph.fetch.nixBase32")
-@safe pure unittest
-{
-    import std.digest.sha : sha256Of;
-
-    const digest = sha256Of("hello\n");
-    assert(nixBase32(digest) == "00xyyr3fi8l6hb839bv3f7yb86yjv7xi1cgh1xnhipym4asvb4aq");
-    ubyte[32] back;
-    assert(parseNixBase32("00xyyr3fi8l6hb839bv3f7yb86yjv7xi1cgh1xnhipym4asvb4aq", back) && back == digest);
-    assert(!parseNixBase32("00xyyr3fi8l6hb839bv3f7yb86yjv7xi1cgh1xnhipym4asvb4ae", back)); // `e` is not in it
-    assert(!parseNixBase32("short", back));
-}
-
 /// A lock's hash in either spelling.
 @("build_graph.fetch.parseLockHash")
 @safe pure unittest
@@ -376,4 +318,7 @@ private string unpack(D)(scope const(ubyte)[] archive, ref D dir, string name)
     assert(parseLockHash("sha256-WJG1tSLV3whtD/CxEPvZ0hu0/HFjrzTQgoai6Eb2vgM=", b));
     assert(a == b && a == sha256Of("hello\n"));
     assert(!parseLockHash("sha256-short", a));
+    assert(!parseLockHash("00xyyr3fi8l6hb839bv3f7yb86yjv7xi1cgh1xnhipym4asvb4ae", a), "`e` is not Nix base 32");
+    assert(!parseLockHash("short", a));
+    assert(!parseLockHash("sha1-qvTGHdzF6KLavt4PO0gs2a6pQ00=", a), "a lock pins a SHA-256");
 }
