@@ -7,21 +7,42 @@ targetPath "build"
 
 dflags "-preview=in" "-preview=dip1000"
 
-// pkg-config package names (they match the installed .pc files), so dub
-// resolves both --cflags (the ImportC include path) and --libs (the real
-// -lnix*c link flags, via each .pc's Libs:/Requires: fields).
-libs "nix-util-c" "nix-store-c" "nix-expr-c" "nix-fetchers-c" "nix-flake-c" "nix-main-c"
-
 dependency "sparkles:base" path="../.."
+
+// Which Nix: the `libs` are pkg-config package names (they match the .pc
+// files), so dub resolves both --cflags (the ImportC include path) and
+// --libs (the real -lnix*c link flags, via each .pc's Libs:/Requires:
+// fields). The default configurations link Determinate Nix; the `upstream`
+// ones link upstream Nix, whose .pc files the shells provide with an
+// `-upstream` suffix (nix/shells/nix-c-api.nix, SPEC §3).
 
 configuration "library" {
     // sourceLibrary so dub's pkg-config --cflags reach the ImportC compile of
     // c.c — see docs/guidelines/importc-c-libraries.md (the sourceLibrary gotcha).
     targetType "sourceLibrary"
+    libs "nix-util-c" "nix-store-c" "nix-expr-c" "nix-fetchers-c" "nix-flake-c" "nix-main-c"
+    dependency "sparkles:core-cli" path="../.."
+}
+
+configuration "upstream" {
+    targetType "sourceLibrary"
+    libs "nix-util-c-upstream" "nix-store-c-upstream" "nix-expr-c-upstream" "nix-fetchers-c-upstream" "nix-flake-c-upstream" "nix-main-c-upstream"
+    versions "SparklesNixUpstream"
     dependency "sparkles:core-cli" path="../.."
 }
 
 configuration "unittest" {
+    libs "nix-util-c" "nix-store-c" "nix-expr-c" "nix-fetchers-c" "nix-flake-c" "nix-main-c"
+    dependency "sparkles:test-runner" path="../.."
+    dependency "sparkles:core-cli" path="../.."
+    dependency "sparkles:test-utils" path="../.."
+
+    dflags "-checkaction=context" "-allinst"
+}
+
+configuration "unittest-upstream" {
+    libs "nix-util-c-upstream" "nix-store-c-upstream" "nix-expr-c-upstream" "nix-fetchers-c-upstream" "nix-flake-c-upstream" "nix-main-c-upstream"
+    versions "SparklesNixUpstream"
     dependency "sparkles:test-runner" path="../.."
     dependency "sparkles:core-cli" path="../.."
     dependency "sparkles:test-utils" path="../.."
