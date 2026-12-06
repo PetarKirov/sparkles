@@ -177,7 +177,8 @@
       "name": "android",
       "attr": "packages.{system}.all-android",
       "systems": ["x86_64-linux"],
-      "members": "entries"
+      "members": "entries",
+      "evalGroup": "android"
     },
     {
       "name": "static-apps",

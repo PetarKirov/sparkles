@@ -487,6 +487,51 @@ unittest
     assert((() @trusted => ts[0]["path"].array.map!(p => p.str).array)() == ["packages", "x86_64-linux", "all-desktop"]);
 }
 
+/// `program`'s real path: a store path pins the evaluator and its Nix build.
+private string realProgram(string program) @trusted
+{
+    import std.file : exists, readLink, isSymlink;
+    import std.path : absolutePath, buildPath;
+    import std.process : environment;
+
+    string found = program;
+    if (program.indexOf('/') < 0)
+        foreach (dir; environment.get("PATH", "").splitColon)
+            if (exists(buildPath(dir, program)))
+            {
+                found = buildPath(dir, program);
+                break;
+            }
+    try
+    {
+        import core.sys.posix.stdlib : realpath;
+        import core.stdc.stdlib : free;
+        import std.string : fromStringz, toStringz;
+
+        auto resolved = realpath(found.toStringz, null);
+        if (resolved is null)
+            return found;
+        scope (exit) free(resolved);
+        return resolved.fromStringz.idup;
+    }
+    catch (Exception)
+        return found;
+}
+
+private string[] splitColon(string s) @safe pure
+{
+    import std.array : split;
+
+    return s.split(":");
+}
+
+private void infoLine(string text) @trusted
+{
+    import std.stdio : stderr;
+
+    stderr.writeln("info: ", text);
+}
+
 /// Which evaluator the plan uses (pipeline CPD12).
 enum Evaluator : ubyte
 {
@@ -509,13 +554,55 @@ Expected!(NixOutput[], string) evaluateTargets(string repoRoot, in NixTarget[] t
     const flakeRef = "git+file://" ~ repoRoot;
     if (evaluator == Evaluator.native && !targets.canFind!(t => t.members == Members.recurse))
     {
-        const specPath = buildPath(tempDir, format("sparkles-plan-spec-%d.json", thisProcessID));
-        write(specPath, nativeSpec(flakeRef, targets));
-        scope (exit) remove(specPath);
-        const native = runCaptured([nixEval, "--targets", specPath], workDir: repoRoot);
-        if (native.succeeded)
-            return parseEvaluation(native.stdout, targets);
-        return err!(NixOutput[])("Nix targets failed to evaluate:\n  " ~ native.stderr);
+        import std.file : exists, readText;
+        import sparkles.core_cli.process_utils : isInPath;
+        import eval_cache : cacheKey, classifyReads, lookup, readTracked, store;
+
+        // CPD13: each evaluation group is evaluated, and cached, on its own;
+        // a group is reused when nothing it read has changed.
+        const lockPath = buildPath(repoRoot, "flake.lock");
+        const lock = exists(lockPath) ? readText(lockPath) : "";
+        const program = realProgram(nixEval);
+        string[] groups;
+        foreach (t; targets)
+            if (!groups.canFind(t.evalGroup))
+                groups ~= t.evalGroup;
+        groups.sort();
+        NixOutput[] all;
+        foreach (group; groups)
+        {
+            const members = targets.filter!(t => t.evalGroup == group).array;
+            const spec = nativeSpec(flakeRef, members);
+            const key = cacheKey(program, spec, lock);
+            string evaluation = lookup(key, repoRoot);
+            if (evaluation !is null)
+                infoLine("evaluation group " ~ group ~ " is reused: nothing it read has changed");
+            else
+            {
+                const tracked = readTracked(repoRoot);
+                const specPath = buildPath(tempDir, format("sparkles-plan-spec-%d-%s.json", thisProcessID, group));
+                const readsPath = specPath ~ ".reads";
+                write(specPath, spec);
+                scope (exit)
+                {
+                    remove(specPath);
+                    if (exists(readsPath))
+                        remove(readsPath);
+                }
+                const native = runCaptured([nixEval, "--targets", specPath, "--reads", readsPath], workDir: repoRoot);
+                if (!native.succeeded)
+                    return err!(NixOutput[])("Nix targets failed to evaluate:\n  " ~ native.stderr);
+                if (exists(readsPath))
+                    store(key, tracked, classifyReads(readText(readsPath), repoRoot), native.stdout);
+                evaluation = native.stdout;
+            }
+            auto outputs = parseEvaluation(evaluation, members);
+            if (outputs.hasError)
+                return outputs;
+            all ~= outputs.value;
+        }
+        all.sort!((a, b) => a.system < b.system || (a.system == b.system && a.item < b.item));
+        return ok(all);
     }
     const all = runCaptured(evalArgs(evalExpression(flakeRef, targets)), workDir: repoRoot);
     if (all.succeeded)

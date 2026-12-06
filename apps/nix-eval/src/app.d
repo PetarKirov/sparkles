@@ -41,7 +41,11 @@ int main(string[] args)
         {
             if (++i >= args.length)
                 return usage(2);
-            return runTargets(args[i]);
+            const spec = args[i];
+            string reads;
+            if (i + 2 < args.length && args[i + 1] == "--reads")
+                reads = args[i + 2];
+            return runTargets(spec, reads);
         }
         else if (arg == "-I" || arg == "--include")
         {
@@ -99,7 +103,8 @@ private int usage(int code)
     sink("options:");
     sink("  -f, --flake                 lock and evaluate a flake reference");
     sink("  --targets <spec.json>       the CI pipeline's Nix targets: each output's drv and out paths,");
-    sink("                              evaluated in parallel (pipeline P14)");
+    sink("                              evaluated in parallel (pipeline P14); `--reads FILE`");
+    sink("                              after it records what the evaluation read (CPD13)");
     sink("  -I, --include <path>        add a path to the Nix search path (<...>)");
     sink("  -s, --store <uri>           store URI (default: dummy:// for expr, \"\" for flake)");
     sink("  -h, --help                  display this help and exit");
@@ -360,7 +365,7 @@ command-line backend gives it. Evaluation is pure of import-from-derivation
 and runs on every core Determinate Nix offers. Every attribute that fails is
 named on stderr, after the others were evaluated, and the exit status is 1.
 */
-private int runTargets(string specPath)
+private int runTargets(string specPath, string readsPath = null)
 {
     import std.file : readText;
     import std.json : JSONValue, parseJSON;
@@ -437,10 +442,37 @@ private int runTargets(string specPath)
     if (outputs.hasError)
         return fail("could not evaluate flake outputs", outputs.error);
 
+    // What the evaluation reads, from here on: locking copied the flake to
+    // the store, which `flake.lock` and the source's own reads stand for.
+    string selfPath;
+    if (readsPath.length)
+    {
+        auto self = es.requireAttr(outputs.value, "outPath");
+        if (!self.hasError)
+        {
+            auto text = es.requireString(self.value);
+            if (!text.hasError)
+                selfPath = text.value;
+        }
+        if (!selfPath.length || !startTracingSourceReads())
+            readsPath = null;
+    }
+
     ForceTarget[] targets;
     foreach (t; specs)
         targets ~= ForceTarget(t.path, t.members);
     auto results = forceAttrPaths(es, outputs.value, targets, ForceOptions(["drvPath", "outPath"], 0));
+
+    // `self <store path>`, then `<op> <path>` per read, tab-separated.
+    if (readsPath.length)
+    {
+        import std.file : fileWrite = write;
+
+        string lines = "self\t" ~ selfPath ~ "\n";
+        foreach (r; stopTracingSourceReads())
+            lines ~= r.op ~ "\t" ~ r.path ~ "\n";
+        fileWrite(readsPath, lines);
+    }
 
     // Results come target by target, member by member, a leaf at a time.
     JSONValue root = JSONValue(string[string].init);
