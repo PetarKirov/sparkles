@@ -931,7 +931,13 @@ pipeline`, `ci commits build-each` and the example commands **must** run in a
 transient user scope with the memory controller delegated to them
 (`systemd-run --user --scope -p Delegate=yes`), with `MemoryMax` at 85 % of
 total memory, or as `--memory-max` (falling back to
-`$SPARKLES_CI_MEMORY_MAX`) sets: a byte count, a percentage, or `none`. `ci`
+`$SPARKLES_CI_MEMORY_MAX`) sets: a byte count, a percentage, or `none`. When
+the agents' shared slice exists (the cgroup of `sparkles-agents.slice` is
+present beneath `ci`'s user manager), the scope goes into it (its `Slice`
+property, `systemd-run --slice=sparkles-agents.slice`), so the run admits
+within what every agent's commands share (CIC23); `--no-agents-slice` or
+`SPARKLES_CI_NO_AGENTS_SLICE=1` declines it, and without the slice the
+scope goes where the user manager puts any. `ci`
 **must** ask the user manager for the scope itself (`StartTransientUnit` with
 the properties `systemd-run` sends, its process named as the request's
 sender, PID 0, which the manager resolves), as `systemd-run` reaches it: over
@@ -956,8 +962,8 @@ back. `ci` raises its own `oom_score_adj` to 900, so everything it starts
 inherits at least that, and every supervised action (a build action, a test
 worker, an example) runs at 1000: a shortage takes the run's actions first,
 then `ci`, and an out-of-memory kill at the scope's limit takes nothing outside
-the run. A `ci` in a scope it or a parent `ci` made, or in a cgroup its caller
-already limits, enters no other. Where no scope can be made (no systemd user
+the run. A `ci` in a scope it, a parent `ci` or `ci host-run` (CIC23) made, or
+in a cgroup its caller already limits, enters no other. Where no scope can be made (no systemd user
 manager, a container, `none`, total memory unknown), the command **must** run
 unconfined and say so. A dry run enters no scope and writes no cgroup. The
 repository's own CI sets `none`: a runner is disposable and runs nothing else,
@@ -965,12 +971,18 @@ and 85 % of a runner's memory is less than its jobs had before containment.
 
 **CIC23: A run fits its memory and its disks.** On Linux a run **must** admit
 its actions by memory (task-DAG TDM18), under a budget that follows the host.
-Its cap, computed once, is the `memory.max` of the cgroup that bounds it — the
-nearest of its own and its ancestors below the user manager with one: its
-scope (CIC22), a caller's limited cgroup, or the run a parent `ci` started it
-in — or, unbounded, 85 % of the host's memory, in both cases less `ci`'s
+Its cap, computed once, is the smallest `memory.max` of the cgroup that bounds
+it — the nearest of its own and its ancestors below the user manager with one:
+its scope (CIC22), a caller's limited cgroup, or the run a parent `ci` started
+it in — and that cgroup's ancestors (a slice several agents' runs share, with a
+limit below the scope's, caps it), or, unbounded, 85 % of the host's memory,
+in both cases less `ci`'s
 reserve: the larger of its resident set at the start and 2 GiB, which covers
 what it grows to over a run of every package, never more than half the limit.
+The reserve is a floor, not a bound: `ci`'s own memory is charged to the cgroup
+it runs in, so what bounds its growth past the reserve is the memory available
+read from that charge, which the budget follows and an idle executor's first
+action waits for (both below).
 Below the cap, the budget is bounded each time the executor asks the gate (every
 admission pass, and at least every 250 ms while actions run; the memory
 available is read on every ask, the file systems and the pressure at most
@@ -1042,10 +1054,16 @@ a margin, a fifth of the cap, at least 4 GiB and at most half the cap,
 and whatever the pressure while it is under half the margin: pressure with
 memory to spare is reclaim, not a shortage, and holds nothing, and the
 pressure's ten-second average lags a fast allocation. The memory available is
-the host's `MemAvailable` and, under a bounding cgroup, at most its limit less
-its charge (`memory.current`), crediting only its inactive page cache and
-reclaimable slab; none when that cgroup's counters cannot be read. Both are
-heuristics: neither stops what already runs. It watches the file systems the run writes: the
+the host's `MemAvailable` and at most the least that the bounding cgroup (else
+`ci`'s own) or any of its ancestors with a limit leaves: its limit less its
+charge (`memory.current`), crediting only its inactive page cache and
+reclaimable slab; none when a limited cgroup's counters cannot be read. So a
+run in a slice other runs share waits for room in the slice, whatever its
+own scope leaves. The gate hands the executor this memory too: with no action
+charged, the first one waits while its charge exceeds it, for at most the
+bounded hold's 30 seconds (task-DAG TDM18), so a claim the budget's
+estimates allow does not start into memory `ci` itself, a wrapper, or another
+run already holds. Both are heuristics: neither stops what already runs. It watches the file systems the run writes: the
 store's, the run directory's and the temporary directory's, each at its
 deepest existing directory and told apart by device. Each has a reserve, the
 smaller of 5 GiB and 10 % of its size, and a floor of half that. Under the
@@ -1055,6 +1073,29 @@ bytes (build graph BGS5) on a thread of its own, at most every 30 seconds, and
 holds unbounded; under the floor it cancels, naming the file system and its
 free space. The run reports each file system's free space at its start and its
 end. On other systems a run admits by tokens and its thread budget alone, each test leg unmeasured.
+
+A heavy command that is not a `ci` run (a `nix build`, a `dub test`, a
+review agent) shares the same slice through `ci host-run --mem <size> [--name
+<n>] -- <command>`: it waits, first come first served with every other
+`host-run` (a ticket in a queue file under `$XDG_RUNTIME_DIR`, rewritten under
+`flock`, the entries of processes gone dropped), until the slice
+`sparkles-agents.slice` leaves its request — the slice's `memory.high`, where
+lower, else its `memory.max`, less its charge, crediting as above, at most
+the host's `MemAvailable` — beyond what the commands started before it asked
+for and their scopes do not charge yet, each reserved until its scope's
+`memory.current` reaches its request or 30 seconds pass. It says why it
+waits every 30 seconds, then runs the command in a transient scope of the
+slice with its request as `MemoryMax` and `MemorySwapMax=0`, and exits with
+its status. A request larger than the slice is refused; a slice with no limit
+is reported with the `systemctl --user set-property` line that sets one. The
+scope is made as `ci` makes its own (CIC22): delegated, its name in
+`$SPARKLES_CI_SCOPE`, so a `ci` the command starts in it adopts it as its own
+and limits each action (task-DAG TDM20), killing an action at its limit
+rather than the scope at the request. The processes that started that `ci`
+(a shell, `dub`) join it in its leaf, as the scope's children get no
+controllers while a process stays in the scope. A `ci` that finds the named
+scope above its own cgroup (another `ci` there adopted it) runs in it
+unaccounted, and one outside it ignores the stale name.
 
 ### 5.9 Maintenance commands
 

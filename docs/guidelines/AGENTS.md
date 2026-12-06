@@ -156,6 +156,35 @@ outputs instead; their tests **skip** when unset.
 Ask `pkg-config` (`pkg-config --cflags raylib`, `pkg-config --libs vulkan`).
 Searching `/nix/store` directly is slow and finds stale or unrelated packages.
 
+### Heavy commands share one memory slice
+
+On a workstation where several agents build at once, every heavy command runs
+in `sparkles-agents.slice`, whose limit all of them share. Set it up once per
+user session (persisted under `~/.config/systemd/user.control/`, no root):
+
+```bash
+systemctl --user set-property sparkles-agents.slice MemoryMax=18G MemoryHigh=17G MemorySwapMax=0
+```
+
+Then run a heavy command through `ci host-run`, which waits its turn until the
+slice has room for what it asks, and runs it in a scope of the slice limited
+to that ([CIC23](../specs/ci/task-dag/SPEC.md)):
+
+```bash
+ci host-run --mem 6G --name wired -- dub test :wired
+ci host-run --mem 10G -- ci test --build-only --from base   # ci then admits within the slice too
+```
+
+Turns are strictly first come, first served: a small request never passes a
+large one waiting before it, so a large request cannot starve.
+
+A `ci` run inside the slice admits its actions by the room the slice leaves,
+not only its own scope's; under `ci host-run` it adopts the scope and limits
+each action, and a `ci` started directly makes its own scope in the slice
+whenever the slice exists (`--no-agents-slice` declines). With home-manager, the same limits can be declared
+as `systemd.user.slices.sparkles-agents.Slice = { MemoryMax = "18G";
+MemoryHigh = "17G"; MemorySwapMax = "0"; };`.
+
 ### GUI apps: the native arm by default, raylib by name
 
 Every windowed application (`hue`, `terminal`, `ui-gallery`, `diagram`, `text-lab`) builds

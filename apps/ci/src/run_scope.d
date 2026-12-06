@@ -157,6 +157,47 @@ ScopeState scopeState(string value) @safe pure nothrow @nogc
     assert(scopeState("sparkles-ci-42-1a2b+adopted") == ScopeState.adopted);
 }
 
+/// Where a process in the cgroup `own` stands to the scope `unit` names
+/// (`.scope` left out).
+enum ScopeRelation
+{
+    own,       /// it is in the scope itself
+    beneath,   /// in a cgroup beneath it: another `ci` adopted it first
+    elsewhere, /// outside it: a stale name
+}
+
+/// ditto
+ScopeRelation scopeRelation(string own, string unit) @safe pure nothrow @nogc
+{
+    if (!unit.length || !own.length)
+        return ScopeRelation.elsewhere;
+    // `/<unit>.scope` as the last component, or followed by a `/`.
+    foreach (i; 0 .. own.length)
+        if (own[i] == '/' && own.length >= i + 1 + unit.length + ".scope".length
+            && own[i + 1 .. i + 1 + unit.length] == unit
+            && own[i + 1 + unit.length .. i + 1 + unit.length + ".scope".length] == ".scope")
+        {
+            const end = i + 1 + unit.length + ".scope".length;
+            if (end == own.length)
+                return ScopeRelation.own;
+            if (own[end] == '/')
+                return ScopeRelation.beneath;
+        }
+    return ScopeRelation.elsewhere;
+}
+
+///
+@("run_scope.scopeRelation")
+@safe pure nothrow @nogc unittest
+{
+    enum s = "/user.slice/u@1.service/sparkles.slice/sparkles-agents.slice/host-run-dub-42.scope";
+    assert(scopeRelation(s, "host-run-dub-42") == ScopeRelation.own, "host-run's scope, ci at its root");
+    assert(scopeRelation(s ~ "/supervisor", "host-run-dub-42") == ScopeRelation.beneath, "adopted by another ci");
+    assert(scopeRelation(s, "host-run-dub-4") == ScopeRelation.elsewhere, "a prefix is no match");
+    assert(scopeRelation("/user.slice/app.slice/other.scope", "host-run-dub-42") == ScopeRelation.elsewhere);
+    assert(scopeRelation(s, "") == ScopeRelation.elsewhere && scopeRelation("", "x") == ScopeRelation.elsewhere);
+}
+
 /// A cgroup's `memory.max` as every size `ci` shows is written (`writeBytes`:
 /// `51.5GiB`); what is not a byte count, as it is.
 string limitText(string memoryMax) @safe pure
@@ -192,9 +233,17 @@ a memory-limited one and the host can make one: asked for over the bus
 the bus refuses, through `systemd-run`, re-executing this `ci` in it, and then
 it does not return. Returns why the command runs as it does: unconfined, or in
 the caller's limited cgroup; null when the scope is its own, for
-$(LREF adoptScope).
+$(LREF adoptScope). A scope it makes goes into `slice` when one is named (the
+agents' shared slice, `host_run.agentsSliceOf`), else where the user manager
+puts it.
+
+A scope `$SPARKLES_CI_SCOPE` names is this `ci`'s own only while this process
+is in it: one `ci host-run` made for it (CIC23) as `ci` makes its own, or the
+one this `ci` re-executed itself in. Beneath it (another `ci` there adopted
+it first) the run is that scope's, unaccounted; elsewhere, the variable is
+stale and ignored.
 */
-string enterScope(scope const string[] args, MemoryLimits limits, out bool unresolved) @system
+string enterScope(scope const string[] args, MemoryLimits limits, out bool unresolved, string slice = null) @system
 {
     import core.sys.posix.unistd : execv, getpid;
     import std.conv : text;
@@ -206,7 +255,19 @@ string enterScope(scope const string[] args, MemoryLimits limits, out bool unres
     final switch (scopeState(environment.get(scopeVariable, "")))
     {
     case ScopeState.entered:
-        return null;
+        const named = environment.get(scopeVariable, "");
+        final switch (scopeRelation(cgroupOf(0), named))
+        {
+        case ScopeRelation.own:
+            return null;
+        case ScopeRelation.beneath:
+            environment[scopeVariable] = named ~ adoptedSuffix;
+            return "in the scope " ~ named ~ ", which another ci there adopted";
+        case ScopeRelation.elsewhere:
+            environment.remove(scopeVariable);
+            break;
+        }
+        break;
     case ScopeState.adopted:
         return "in the scope " ~ environment.get(scopeVariable, "")[0 .. $ - adoptedSuffix.length]
             ~ " its parent ci made";
@@ -221,7 +282,7 @@ string enterScope(scope const string[] args, MemoryLimits limits, out bool unres
     // The user manager asked over its bus first: it makes the scope with this
     // process in it, which neither a probe nor a re-execution then costs.
     string why;
-    final switch (requestScope(unit, limits.max, 0, unitDescription(args), why))
+    final switch (requestScope(unit, limits.max, 0, unitDescription(args), why, slice))
     {
     case ScopeRequest.made:
         environment[scopeVariable] = unit;
@@ -239,7 +300,8 @@ string enterScope(scope const string[] args, MemoryLimits limits, out bool unres
     // --expand-environment=no: systemd-run otherwise expands `$VAR` in the
     // command it starts, which would change the arguments ci was given.
     string[] common = [systemdRun, "--user", "--scope", "--quiet", "--collect", "--no-ask-password",
-        "--expand-environment=no", "-p", "Delegate=yes", "-p", text("MemoryMax=", limits.max)];
+        "--expand-environment=no", "-p", "Delegate=yes", "-p", text("MemoryMax=", limits.max)]
+        ~ (slice.length ? ["--slice=" ~ slice] : null);
     // Probe with every option the real run takes, so a user manager that
     // refuses one of them (none, a container, a CI runner without a user
     // session, an older systemd) leaves the command running, unconfined.
@@ -289,7 +351,8 @@ The calling process is named by PID 0, which the manager resolves to the
 connection's sender, so no PID crosses a namespace. `why` says what went wrong
 when the scope was not made.
 */
-ScopeRequest requestScope(string unit, ulong memoryMax, uint pid, string description, out string why) @system
+ScopeRequest requestScope(string unit, ulong memoryMax, uint pid, string description, out string why,
+    string slice = null) @system
 {
     import core.time : msecs, seconds;
     import std.process : environment;
@@ -319,13 +382,13 @@ ScopeRequest requestScope(string unit, ulong memoryMax, uint pid, string descrip
             return ScopeRequest.refused;
         }
     }
-    return requestScopeOn(c, peer, unit, memoryMax, pid, description, MonoTime.currTime + 10.seconds, why);
+    return requestScopeOn(c, peer, unit, memoryMax, pid, description, MonoTime.currTime + 10.seconds, why, slice);
 }
 
 // `requestScope` over the connection `c`, to the manager itself (`peer`) or
 // through a bus, every send and wait by `deadline`.
 private ScopeRequest requestScopeOn(ref Connection c, bool peer, string unit, ulong memoryMax, uint pid,
-    string description, MonoTime deadline, out string why) @system
+    string description, MonoTime deadline, out string why, string slice = null) @system
 {
     import sparkles.dbus.message : Header, MessageType, Parsed;
     import sparkles.dbus.wire : Writer;
@@ -375,7 +438,7 @@ private ScopeRequest requestScopeOn(ref Connection c, bool peer, string unit, ul
         return ScopeRequest.refused;
     }
     Writer body;
-    scopeRequestBody(body, name, memoryMax, pid, description);
+    scopeRequestBody(body, name, memoryMax, pid, description, slice);
     const sent = c.send(Header(type: MessageType.methodCall, destination: peer ? null : manager,
         path: "/org/freedesktop/systemd1", iface: "org.freedesktop.systemd1.Manager", member: "StartTransientUnit",
         signature: "ssa(sv)a(sa(sv))"), body.data, left);
@@ -479,9 +542,10 @@ string unitDescription(scope const string[] args) @safe pure
 /**
 The body of `StartTransientUnit` (signature `ssa(sv)a(sa(sv))`) for the scope
 `name` holding the process `pid`: what `systemd-run --user --scope --collect
--p Delegate=yes -p MemoryMax=<memoryMax>` sends, the job mode `fail`.
+-p Delegate=yes -p MemoryMax=<memoryMax> [--slice=<slice>]` sends, the job
+mode `fail`.
 */
-void scopeRequestBody(W)(ref W b, string name, ulong memoryMax, uint pid, string description)
+void scopeRequestBody(W)(ref W b, string name, ulong memoryMax, uint pid, string description, string slice = null)
 {
     b.str(name);
     b.str("fail");
@@ -500,6 +564,11 @@ void scopeRequestBody(W)(ref W b, string name, ulong memoryMax, uint pid, string
     b.boolean(true);
     property("MemoryMax", "t");
     b.u64(memoryMax);
+    if (slice.length)
+    {
+        property("Slice", "s");
+        b.str(slice);
+    }
     property("PIDs", "au");
     const pids = b.beginArray(4);
     b.u32(pid);
@@ -544,6 +613,38 @@ void scopeRequestBody(W)(ref W b, string name, ulong memoryMax, uint pid, string
     assert(keys == ["Description", "CollectMode", "Delegate", "MemoryMax", "PIDs"]);
     const auxiliary = r.beginArray(8);
     assert(!r.more(auxiliary) && r.atEnd && !r.failed);
+
+    // In the agents' slice: `Slice` names it, as `systemd-run --slice` does.
+    Writer s;
+    scopeRequestBody(s, "sparkles-ci-1-2.scope", 1UL << 33, 42, "ci test", "sparkles-agents.slice");
+    auto rs = Reader(s.data);
+    assert(rs.str() == "sparkles-ci-1-2.scope" && rs.str() == "fail");
+    bool sliced;
+    const sEnd = rs.beginArray(8);
+    while (rs.more(sEnd))
+    {
+        rs.beginStruct();
+        const key = rs.str().idup;
+        const signature = rs.variant().idup;
+        if (key == "Slice")
+        {
+            assert(signature == "s" && rs.str() == "sparkles-agents.slice");
+            sliced = true;
+        }
+        else if (signature == "s")
+            cast(void) rs.str();
+        else if (signature == "b")
+            cast(void) rs.boolean();
+        else if (signature == "t")
+            cast(void) rs.u64();
+        else
+        {
+            const pids = rs.beginArray(4);
+            while (rs.more(pids))
+                cast(void) rs.u32();
+        }
+    }
+    assert(sliced && !rs.failed);
 }
 
 // The process `pid`'s cgroup (0: this one's), from `/proc`, in the unified
@@ -726,6 +827,46 @@ __gshared string adoptedCgroup;
 /// Whether the adopted cgroup's children have the memory and pids
 /// controllers, so each action is accounted and can have a limit (CIC23).
 __gshared bool actionsAccounted;
+// Moves every other process of the cgroup `own` (this one's) into its leaf
+// (`sparkles.event_horizon.cgroup.supervisorLeaf`), made if missing, a few
+// passes over `cgroup.procs` against processes forked meanwhile; this one
+// `delegateRuns` moves itself, from `own`. What cannot be moved stays, and
+// `delegateRuns` then reports the controllers it got.
+private void gatherIntoLeaf(string own) @system
+{
+    import core.sys.posix.unistd : getpid;
+    import std.conv : text;
+    import std.file : mkdir, readText, write;
+    import std.string : lineSplitter, strip;
+    import sparkles.event_horizon.cgroup : supervisorLeaf;
+
+    if (!own.length)
+        return;
+    const dir = "/sys/fs/cgroup" ~ own;
+    const self = text(getpid());
+    try
+        mkdir(dir ~ "/" ~ supervisorLeaf);
+    catch (Exception)
+    {
+    }
+    foreach (_; 0 .. 4)
+    {
+        string procs;
+        try
+            procs = readText(dir ~ "/cgroup.procs");
+        catch (Exception)
+            return;
+        if (procs.strip == self)
+            return;
+        foreach (pid; procs.lineSplitter)
+            if (pid.strip != self)
+                try
+                    write(dir ~ "/" ~ supervisorLeaf ~ "/cgroup.procs", pid.strip);
+                catch (Exception)
+                {
+                }
+    }
+}
 
 /**
 Inside the scope this `ci` entered: moves it into a leaf of the scope, so
@@ -750,6 +891,10 @@ string adoptScope() @system
     if (scopeState(name) != ScopeState.entered)
         return null;
     environment[scopeVariable] = name ~ adoptedSuffix;
+    // A scope `ci host-run` made may hold the processes that started this
+    // `ci` (a shell, `dub`): the scope's children get no controllers while
+    // any process stays in it, so they join `ci` in its leaf.
+    gatherIntoLeaf(cgroupOf(0));
     SharedBuffer!(char, 256) parent;
     const failed = delegateRuns(parent);
     adoptedCgroup = parent[].idup;
