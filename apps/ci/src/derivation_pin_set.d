@@ -10,16 +10,16 @@ the set and talks to Cachix, then hands the answers to these functions.
 module derivation_pin_set;
 
 import std.algorithm.iteration : filter, map;
-import std.algorithm.searching : all, canFind, endsWith, startsWith;
+import std.algorithm.searching : canFind, endsWith, startsWith;
 import std.algorithm.sorting : sort;
 import std.array : array, join;
 import std.format : format;
 import std.json : JSONException, JSONType, JSONValue, parseJSON;
-import std.string : representation;
 
 import sparkles.base.expected : Expected, err, ok;
 
 import sparkles.base.text.writers : formatted, writeBytes;
+import sparkles.build_primitives.content_addressing.store_path : parseStorePathPrefix;
 
 /// The hosts whose pin set the cache holds, in expansion order (TC21).
 immutable string[] pinSystems = ["x86_64-linux", "aarch64-darwin", "aarch64-linux"];
@@ -303,24 +303,17 @@ unittest
         "an entry pinned for a system the set leaves it out of is stale");
 }
 
-/// Nix's base-32 alphabet (no `e`, `o`, `t`, `u`).
-private enum nixBase32 = "0123456789abcdfghijklmnpqrsvwxyz";
-
 /**
 `<cacheUri>/<hash>.narinfo` for `storePath`, the URL a substituter asks; it
 exists exactly when the cache holds the path. `cacheUri` has no trailing `/`.
 */
 Expected!(string, string) narinfoUrl(string cacheUri, string storePath) @safe pure
 {
-    enum prefix = "/nix/store/";
-    enum hashLength = 32;
-    if (!storePath.startsWith(prefix))
+    auto prefix = parseStorePathPrefix(storePath);
+    if (prefix.hasError)
         return err!string("not a store path: " ~ storePath);
-    const base = storePath[prefix.length .. $];
-    if (base.length <= hashLength || base[hashLength] != '-'
-        || !base[0 .. hashLength].representation.all!(c => nixBase32.canFind(c)))
-        return err!string("not a store path: " ~ storePath);
-    return ok(cacheUri ~ "/" ~ base[0 .. hashLength] ~ ".narinfo");
+    const string hash = prefix.value.storePath.hashPart[].idup;
+    return ok(cacheUri ~ "/" ~ hash ~ ".narinfo");
 }
 
 @("pinSet.narinfoUrl.hashOnly")
