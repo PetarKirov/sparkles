@@ -845,7 +845,7 @@ Panel[] selection(const ref SiteData d) @safe
     foreach (k; counts.keys.sort!((a, b) => counts[a] > counts[b] || (counts[a] == counts[b] && a < b)))
         t.cells ~= [Cell(k), Cell(counts[k].to!string, true, "", counts[k] / cast(double) most, Colors.neutral)];
     t.note = "Any file outside a package and the docs reaches every package. Many cannot change a test's result "
-        ~ "(.gitignore, lychee.toml, ci/placements.json): telling them apart is what would make selection pay.";
+        ~ "(.gitignore, lychee.toml, ci/pipeline.json): telling them apart is what would make selection pay.";
     Panel s = Panel(Kind.scatter, "Cost against the size of the change", "one point per pull request");
     s.xLabel = "files changed (square-root scale)";
     s.yLabel = "runner minutes";

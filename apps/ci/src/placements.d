@@ -2,7 +2,7 @@
 Placements: where CI runs a test mode, in how many shards, and which packages
 each shard runs (CIC14, before `ci pipeline`: PLAN M3a).
 
-`ci/placements.json` declares each placement. A placement's shards are packed
+`ci/pipeline.json` declares each placement. A placement's shards are packed
 longest first by the median `task.wall` of each package's last five recorded
 runs on that placement, read from `refs/perf/data` (OD21). A package with no
 record takes the median of the placement's recorded packages, so a new one is
@@ -32,7 +32,7 @@ enum PlacementMode : ubyte
     extracted, /// `ci test --special-modes all`; tasks `test:<package>:betterc|wasm:<leg>`
 }
 
-/// One placement of `ci/placements.json`.
+/// One placement of `ci/pipeline.json`.
 struct Placement
 {
     string name; /// `x86_64-linux-ldc2`: also the `placement` fact of its records
@@ -65,7 +65,68 @@ struct PlatformLeg
     uint timeoutMinutes;   ///
 }
 
-/// The placements file.
+
+/// A binary cache the pipeline asks for narinfo and pushes to (pipeline CIP1, CIP7).
+struct CacheSpec
+{
+    string id; /// The name targets require it by: `r2`.
+    string url; /// Its narinfo base URL, with no trailing slash.
+    string push; /// How a build job pushes to it: `r2`, `cachix`, or empty for read-only.
+}
+
+/// How a Nix target is planned: as one output, or member by member (CIP8).
+enum Members : ubyte
+{
+    none, /// The attribute is one output.
+    entries, /// Each value of the attribute's `entries` set (a `linkFarm`).
+    attrs, /// Each value of the attribute set itself.
+    recurse, /// Every derivation reachable through sets with `recurseForDerivations`.
+}
+
+/// A flake attribute CI must have built (pipeline §4).
+struct NixTarget
+{
+    string name; /// Unique: names the target in plans, records and costs.
+    string attr; /// Its flake attribute path, `{system}` standing for the system.
+    string[] systems; ///
+    Members members; ///
+    string[] caches; /// The caches it requires; empty means the configuration's default.
+
+    /// The attribute path for `system`.
+    string attrFor(string system) const @safe pure
+    {
+        import std.array : replace;
+
+        return attr.replace("{system}", system);
+    }
+}
+
+/// Where a system's build jobs run, and what one may do (pipeline CIP1, CIP10).
+struct Builder
+{
+    string system; ///
+    string[string] runners; /// Runner label per CI provider.
+    uint maxBuildJobs = 4; /// The most build jobs a run starts for this system.
+    uint maxParallelBuilds = 1; /// Nix's `--max-jobs` in a build job.
+    uint timeoutMinutes = 90; ///
+}
+
+/// The per-job build budget and the weight of an unrecorded build (CIP10).
+struct Budgets
+{
+    uint buildJobMinutes = 45; ///
+    uint defaultBuildMinutes = 5; ///
+}
+
+/// The thresholds of an under-utilization finding (CIP22).
+struct Utilization
+{
+    uint minStepMinutes = 5; ///
+    uint minCpuPercent = 50; ///
+    uint maxIdlePercent = 50; ///
+}
+
+/// The pipeline configuration, `ci/pipeline.json` (pipeline CIP1).
 struct Placements
 {
     Placement[] placements;
@@ -76,6 +137,25 @@ struct Placements
     /// The minutes a toolchain pin build may take in a CI job before the build
     /// plan leaves it to a developer host (toolchain TC23).
     uint pinBuildBudgetMinutes = 300;
+    CacheSpec[] caches; ///
+    string[] defaultCaches; /// The caches a target requires when it names none.
+    NixTarget[] nixTargets; ///
+    Builder[] builders; ///
+    Budgets budgets; ///
+    Utilization utilization; ///
+
+    /// The builder of `system`, or null.
+    const(Builder)* builderOf(string system) const @safe pure nothrow
+    {
+        foreach (ref b; builders)
+            if (b.system == system)
+                return &b;
+        return null;
+    }
+
+    /// The caches `target` requires.
+    const(string)[] requiredCaches(const NixTarget target) const @safe pure nothrow =>
+        target.caches.length ? target.caches : defaultCaches;
 
     /// The placement called `name`, or null.
     const(Placement)* find(string name) const @safe pure nothrow
@@ -102,7 +182,7 @@ private PlacementMode modeOf(string text, out bool known) @safe pure nothrow @no
 }
 
 /**
-`ci/placements.json`: `{"schema": "sparkles.ci.placements", "version": 1,
+`ci/pipeline.json`: `{"schema": "sparkles.ci.pipeline", "version": 1,
 "placements": [ … ]}`. Every member of a placement is required, names are
 unique, and a shard count is between 1 and 16.
 */
@@ -114,8 +194,8 @@ Expected!(Placements, string) parsePlacements(string json) @safe
     catch (JSONException e)
         return err!Placements("the placements are not JSON: " ~ e.msg);
     if (root.type != JSONType.object || "schema" !in root || root["schema"].type != JSONType.string
-        || root["schema"].str != "sparkles.ci.placements")
-        return err!Placements(`the placements file needs "schema": "sparkles.ci.placements"`);
+        || root["schema"].str != "sparkles.ci.pipeline")
+        return err!Placements(`the placements file needs "schema": "sparkles.ci.pipeline"`);
     if ("version" !in root || root["version"].type != JSONType.integer || root["version"].integer != 1)
         return err!Placements("the placements file's version must be 1");
     if ("placements" !in root || root["placements"].type != JSONType.array)
@@ -231,9 +311,184 @@ Expected!(Placements, string) parsePlacements(string json) @safe
             parsed.circleciParallelism[job] = cast(uint) nodes.integer;
         }
     }
+    if (auto failure = parsePipelineSections(root, parsed))
+        return err!Placements(failure);
     if (parsed.placements.length == 0)
         return err!Placements("the placements file declares no placement");
     return ok(parsed);
+}
+
+/// The sections beside the placements: caches, builders, Nix targets,
+/// budgets and utilization. Null on success, else what is wrong.
+private string parsePipelineSections(const JSONValue root, ref Placements parsed) @trusted
+{
+    static bool str(const JSONValue v, string key) => key in v && v[key].type == JSONType.string
+        && v[key].str.length > 0;
+    static long count(const JSONValue v, string key, long fallback, out bool bad)
+    {
+        if (key !in v)
+            return fallback;
+        if (v[key].type != JSONType.integer || v[key].integer <= 0)
+        {
+            bad = true;
+            return fallback;
+        }
+        return v[key].integer;
+    }
+    static string[] strings(const JSONValue v, out bool bad)
+    {
+        string[] r;
+        if (v.type != JSONType.array)
+        {
+            bad = true;
+            return r;
+        }
+        foreach (x; v.array)
+        {
+            if (x.type != JSONType.string || x.str.length == 0)
+            {
+                bad = true;
+                return r;
+            }
+            r ~= x.str;
+        }
+        return r;
+    }
+
+    if ("caches" in root)
+    {
+        if (root["caches"].type != JSONType.array)
+            return "caches is not an array";
+        foreach (c; root["caches"].array)
+        {
+            if (c.type != JSONType.object || !str(c, "id") || !str(c, "url"))
+                return "a cache needs an id and a url";
+            if (parsed.caches.canFind!(x => x.id == c["id"].str))
+                return "two caches are called " ~ c["id"].str;
+            const url = c["url"].str;
+            if (!url.startsWith("https://") && !url.startsWith("http://") || url[$ - 1] == '/')
+                return "cache " ~ c["id"].str ~ "'s url must be http(s) with no trailing slash";
+            parsed.caches ~= CacheSpec(c["id"].str, url, str(c, "push") ? c["push"].str : null);
+        }
+    }
+    bool bad;
+    if ("defaultCaches" in root)
+    {
+        parsed.defaultCaches = strings(root["defaultCaches"], bad);
+        if (bad)
+            return "defaultCaches must be a list of cache ids";
+    }
+    foreach (id; parsed.defaultCaches)
+        if (!parsed.caches.canFind!(c => c.id == id))
+            return "defaultCaches names an unknown cache " ~ id;
+
+    if ("builders" in root)
+    {
+        if (root["builders"].type != JSONType.array)
+            return "builders is not an array";
+        foreach (b; root["builders"].array)
+        {
+            if (b.type != JSONType.object || !str(b, "system"))
+                return "a builder needs a system";
+            Builder builder;
+            builder.system = b["system"].str;
+            if (parsed.builderOf(builder.system) !is null)
+                return "two builders for " ~ builder.system;
+            if ("runners" !in b || b["runners"].type != JSONType.object)
+                return "builder " ~ builder.system ~ " has no runners";
+            foreach (provider, label; b["runners"].object)
+            {
+                if (label.type != JSONType.string || label.str.length == 0)
+                    return "builder " ~ builder.system ~ "'s " ~ provider ~ " runner is not a label";
+                builder.runners[provider] = label.str;
+            }
+            builder.maxBuildJobs = cast(uint) count(b, "maxBuildJobs", builder.maxBuildJobs, bad);
+            builder.maxParallelBuilds = cast(uint) count(b, "maxParallelBuilds", builder.maxParallelBuilds, bad);
+            builder.timeoutMinutes = cast(uint) count(b, "timeoutMinutes", builder.timeoutMinutes, bad);
+            if (bad || builder.timeoutMinutes > 360 || builder.maxBuildJobs > 16)
+                return "builder " ~ builder.system
+                    ~ " needs positive limits: maxBuildJobs at most 16, timeoutMinutes at most 360";
+            parsed.builders ~= builder;
+        }
+    }
+
+    if ("nixTargets" in root)
+    {
+        if (root["nixTargets"].type != JSONType.array)
+            return "nixTargets is not an array";
+        foreach (t; root["nixTargets"].array)
+        {
+            if (t.type != JSONType.object || !str(t, "name") || !str(t, "attr"))
+                return "a Nix target needs a name and an attr";
+            NixTarget target;
+            target.name = t["name"].str;
+            target.attr = t["attr"].str;
+            if (parsed.nixTargets.canFind!(x => x.name == target.name))
+                return "two Nix targets are called " ~ target.name;
+            foreach (c; target.attr)
+                if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+                        || c == '-' || c == '_' || c == '.' || c == '{' || c == '}'))
+                    return "Nix target " ~ target.name ~ "'s attr may hold only attribute names";
+            if ("systems" !in t)
+                return "Nix target " ~ target.name ~ " names no systems";
+            target.systems = strings(t["systems"], bad);
+            if (bad || target.systems.length == 0)
+                return "Nix target " ~ target.name ~ "'s systems must be a non-empty list";
+            foreach (system; target.systems)
+                if (parsed.builderOf(system) is null)
+                    return "Nix target " ~ target.name ~ " needs a builder for " ~ system;
+            if ("members" in t)
+            {
+                if (t["members"].type != JSONType.string)
+                    return "Nix target " ~ target.name ~ "'s members must be a string";
+                switch (t["members"].str)
+                {
+                    case "entries": target.members = Members.entries; break;
+                    case "attrs": target.members = Members.attrs; break;
+                    case "recurse": target.members = Members.recurse; break;
+                    default:
+                        return "Nix target " ~ target.name ~ " has unknown members " ~ t["members"].str
+                            ~ "; members are entries, attrs and recurse";
+                }
+            }
+            if ("caches" in t)
+            {
+                target.caches = strings(t["caches"], bad);
+                if (bad)
+                    return "Nix target " ~ target.name ~ "'s caches must be a list of cache ids";
+            }
+            foreach (id; target.caches.length ? target.caches : parsed.defaultCaches)
+                if (!parsed.caches.canFind!(c => c.id == id))
+                    return "Nix target " ~ target.name ~ " requires an unknown cache " ~ id;
+            if ((target.caches.length ? target.caches : parsed.defaultCaches).length == 0)
+                return "Nix target " ~ target.name ~ " requires no cache, and there is no default";
+            parsed.nixTargets ~= target;
+        }
+    }
+
+    if ("budgets" in root)
+    {
+        const b = root["budgets"];
+        if (b.type != JSONType.object)
+            return "budgets is not an object";
+        parsed.budgets.buildJobMinutes = cast(uint) count(b, "buildJobMinutes", parsed.budgets.buildJobMinutes, bad);
+        parsed.budgets.defaultBuildMinutes = cast(uint) count(b, "defaultBuildMinutes",
+            parsed.budgets.defaultBuildMinutes, bad);
+        if (bad || parsed.budgets.buildJobMinutes >= 360)
+            return "budgets must be positive minutes, buildJobMinutes below 360";
+    }
+    if ("utilization" in root)
+    {
+        const u = root["utilization"];
+        if (u.type != JSONType.object)
+            return "utilization is not an object";
+        parsed.utilization.minStepMinutes = cast(uint) count(u, "minStepMinutes", parsed.utilization.minStepMinutes, bad);
+        parsed.utilization.minCpuPercent = cast(uint) count(u, "minCpuPercent", parsed.utilization.minCpuPercent, bad);
+        parsed.utilization.maxIdlePercent = cast(uint) count(u, "maxIdlePercent", parsed.utilization.maxIdlePercent, bad);
+        if (bad || parsed.utilization.minCpuPercent > 100 || parsed.utilization.maxIdlePercent > 100)
+            return "utilization's thresholds must be positive, the percentages at most 100";
+    }
+    return null;
 }
 
 @("placements.parsePlacements.strict")
@@ -242,34 +497,68 @@ unittest
 {
     enum one = `{"name":"x86_64-linux-ldc2","system":"x86_64-linux","compiler":"ldc2","mode":"test",`
         ~ `"shards":2,"timeoutMinutes":120,"runners":{"github":"ubuntu-latest"}}`;
-    const parsed = parsePlacements(`{"schema":"sparkles.ci.placements","version":1,"placements":[` ~ one ~ `]}`);
+    const parsed = parsePlacements(`{"schema":"sparkles.ci.pipeline","version":1,"placements":[` ~ one ~ `]}`);
     assert(parsed.hasValue);
     const p = parsed.value.find("x86_64-linux-ldc2");
     assert(p !is null && p.shards == 2 && p.mode == PlacementMode.test);
     assert(p.runners["github"] == "ubuntu-latest");
 
     assert(parsePlacements(`{"schema":"other","version":1,"placements":[]}`).hasError);
-    assert(parsePlacements(`{"schema":"sparkles.ci.placements","version":2,"placements":[]}`).hasError);
-    assert(parsePlacements(`{"schema":"sparkles.ci.placements","version":1,"placements":[]}`).hasError,
+    assert(parsePlacements(`{"schema":"sparkles.ci.pipeline","version":2,"placements":[]}`).hasError);
+    assert(parsePlacements(`{"schema":"sparkles.ci.pipeline","version":1,"placements":[]}`).hasError,
         "no placement");
-    assert(parsePlacements(`{"schema":"sparkles.ci.placements","version":1,"placements":[`
+    assert(parsePlacements(`{"schema":"sparkles.ci.pipeline","version":1,"placements":[`
         ~ one ~ "," ~ one ~ `]}`).hasError, "duplicate names");
     import std.array : replace;
 
-    assert(parsePlacements(`{"schema":"sparkles.ci.placements","version":1,"placements":[`
+    assert(parsePlacements(`{"schema":"sparkles.ci.pipeline","version":1,"placements":[`
         ~ one.replace(`"shards":2`, `"shards":17`) ~ `]}`).hasError);
-    assert(parsePlacements(`{"schema":"sparkles.ci.placements","version":1,"placements":[`
+    assert(parsePlacements(`{"schema":"sparkles.ci.pipeline","version":1,"placements":[`
         ~ one.replace(`"mode":"test"`, `"mode":"bench"`) ~ `]}`).hasError);
 
     // Legs and coverage: the parallel leg alone and no coverage unless asked.
     assert(!p.serialLeg && p.parallelLeg && !p.coverage);
-    const both = parsePlacements(`{"schema":"sparkles.ci.placements","version":1,"placements":[`
+    const both = parsePlacements(`{"schema":"sparkles.ci.pipeline","version":1,"placements":[`
         ~ one.replace(`"shards":2`, `"shards":2,"legs":["serial","parallel"],"coverage":true`) ~ `]}`);
     assert(both.hasValue && both.value.placements[0].serialLeg && both.value.placements[0].coverage);
-    assert(parsePlacements(`{"schema":"sparkles.ci.placements","version":1,"placements":[`
+    assert(parsePlacements(`{"schema":"sparkles.ci.pipeline","version":1,"placements":[`
         ~ one.replace(`"shards":2`, `"shards":2,"legs":["fast"]`) ~ `]}`).hasError);
-    assert(parsePlacements(`{"schema":"sparkles.ci.placements","version":1,"placements":[`
+    assert(parsePlacements(`{"schema":"sparkles.ci.pipeline","version":1,"placements":[`
         ~ one.replace(`"shards":2`, `"shards":2,"legs":[]`) ~ `]}`).hasError);
+}
+
+@("placements.parsePlacements.pipelineSections")
+@safe
+unittest
+{
+    import std.array : replace;
+
+    enum one = `{"name":"p","system":"x86_64-linux","compiler":"ldc2","mode":"test",`
+        ~ `"shards":1,"timeoutMinutes":60,"runners":{"github":"ubuntu-latest"}}`;
+    enum base = `{"schema":"sparkles.ci.pipeline","version":1,"placements":[` ~ one ~ `],`
+        ~ `"caches":[{"id":"r2","url":"https://r2.example","push":"r2"},{"id":"cx","url":"https://cx.example"}],`
+        ~ `"defaultCaches":["r2"],`
+        ~ `"builders":[{"system":"x86_64-linux","runners":{"github":"ubuntu-latest"},"maxBuildJobs":3}],`
+        ~ `"nixTargets":[{"name":"desktop","attr":"packages.{system}.all-desktop","systems":["x86_64-linux"],`
+        ~ `"members":"entries"},{"name":"lint","attr":"checks.{system}.lint","systems":["x86_64-linux"],`
+        ~ `"caches":["r2","cx"]}],"budgets":{"buildJobMinutes":40},"utilization":{"minCpuPercent":40}}`;
+    const parsed = parsePlacements(base);
+    assert(parsed.hasValue, parsed.hasError ? parsed.error : "");
+    const c = parsed.value;
+    assert(c.caches.length == 2 && c.caches[1].push is null);
+    assert(c.nixTargets[0].members == Members.entries && c.nixTargets[0].attrFor("aarch64-darwin")
+        == "packages.aarch64-darwin.all-desktop");
+    assert(c.requiredCaches(c.nixTargets[0]) == ["r2"] && c.requiredCaches(c.nixTargets[1]) == ["r2", "cx"]);
+    assert(c.builderOf("x86_64-linux").maxBuildJobs == 3 && c.builderOf("x86_64-linux").maxParallelBuilds == 1);
+    assert(c.budgets.buildJobMinutes == 40 && c.budgets.defaultBuildMinutes == 5);
+    assert(c.utilization.minCpuPercent == 40 && c.utilization.minStepMinutes == 5);
+
+    assert(parsePlacements(base.replace(`"caches":["r2","cx"]`, `"caches":["nope"]`)).hasError, "unknown cache");
+    assert(parsePlacements(base.replace(`"members":"entries"`, `"members":"all"`)).hasError);
+    assert(parsePlacements(base.replace(`"systems":["x86_64-linux"],"members"`,
+        `"systems":["aarch64-linux"],"members"`)).hasError, "no builder for the system");
+    assert(parsePlacements(base.replace(`https://r2.example`, `https://r2.example/`)).hasError);
+    assert(parsePlacements(base.replace(`packages.{system}`, `packages.{system} ; x`)).hasError);
 }
 
 /// How many of a package's most recent records its weight takes.

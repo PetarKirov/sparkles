@@ -89,7 +89,7 @@ names:
   `refs/perf/data` (OBH3–OBH5), signed with the CI key (OBH8). `ci perf push`
   publishes local records, and `ci perf import-github-run RUN` builds records
   from an earlier run's job logs, to seed the history.
-- **Placements:** one data file, `ci/placements.json`, declares each placement:
+- **Placements:** one data file, `ci/pipeline.json`, declares each placement:
   its system, compiler, mode, legs, coverage, runners per provider, shard count and time
   limit. `ci placements list` prints them with their shards as JSON, and sets
   it as a job output.
@@ -118,7 +118,7 @@ Progress: delivered. The landings of #742 and #743 appended their records
 packed from the 15 records at `311256477`.
 Run records (`perf_record`, `perf_run`), the signed history (`perf_history`),
 publishing (`perf_publish`: `ci perf append`, `ci perf push`,
-`ci perf import`), `ci/placements.json` with `ci placements list`
+`ci perf import`), `ci/pipeline.json` with `ci placements list`
 and `--shard`, the workflows (`ci.yml`'s `placements`, `test` and `platform`
 jobs, `main-checks.yml`'s `perf-append`, CircleCI's parallelism) and the
 toolchain's recorded costs (`ci cache pin-costs`).
@@ -580,7 +580,7 @@ graph, its `--json` shape and its outcomes in the common reporter's terms:
 complete, degraded with `degradations[]`, or failed. The workflows' matrices
 come from the placements: GitHub's test, sanitizer and extracted jobs take
 theirs from `ci placements list` at run time, and GitHub's `platform` legs
-and each CircleCI job's `parallelism` are written from `ci/placements.json`
+and each CircleCI job's `parallelism` are written from `ci/pipeline.json`
 by `ci fix workflow-matrices`, which `ci check workflow-matrices` (a
 pre-commit hook, and `workflow_matrices.repository.noDrift` in `ci test`)
 holds them to: each marker present once, in the job it names. No workflow

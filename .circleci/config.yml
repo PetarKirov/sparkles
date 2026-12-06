@@ -209,7 +209,7 @@ jobs:
         type: enum
         enum: [ldc2, dmd]
     executor: linux
-    # Shards of the placement (ci/placements.json), packed from refs/perf/data by
+    # Shards of the placement (ci/pipeline.json), packed from refs/perf/data by
     # `ci`: every node reads the same history commit, found from HEAD's committer
     # time, so no package list lives here (CIC14, apps/ci PLAN M3a).
     parallelism: 2 # ci placements: test-linux
@@ -272,7 +272,7 @@ jobs:
 
   test-macos:
     executor: macos
-    # Shards of the placement (ci/placements.json), packed from refs/perf/data by
+    # Shards of the placement (ci/pipeline.json), packed from refs/perf/data by
     # `ci`: every node reads the same history commit, found from HEAD's committer
     # time, so no package list lives here (CIC14, apps/ci PLAN M3a).
     parallelism: 2 # ci placements: test-macos
@@ -342,7 +342,7 @@ jobs:
   # GitHub Actions `sanitize` job). One `-t N` leg on 4 MiB workers.
   sanitize-tests:
     executor: linux
-    # Shards of the placement (ci/placements.json), packed from refs/perf/data by
+    # Shards of the placement (ci/pipeline.json), packed from refs/perf/data by
     # `ci`: every node reads the same history commit, found from HEAD's committer
     # time, so no package list lives here (CIC14, apps/ci PLAN M3a).
     parallelism: 2 # ci placements: sanitize-tests

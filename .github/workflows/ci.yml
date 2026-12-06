@@ -72,7 +72,7 @@ concurrency:
 
 jobs:
   # The test shards come from data, not from this file (CIC14, apps/ci PLAN
-  # M3a). `ci/placements.json` declares each placement: its system, compiler,
+  # M3a). `ci/pipeline.json` declares each placement: its system, compiler,
   # test mode, shard count and runner. `ci placements list` turns that into
   # one matrix per mode, and names the `refs/perf/data` commit every shard
   # packs from. Each shard then runs `ci test --placement P --shard K/N`,
@@ -178,7 +178,7 @@ jobs:
   # left out, is that script's business; the Nix-only steps below are keyed off
   # it by `runner.os`.
   #
-  # The legs are ci/placements.json's `platforms`: edit them there and run
+  # The legs are ci/pipeline.json's `platforms`: edit them there and run
   # `ci fix workflow-matrices` (`ci check workflow-matrices` fails otherwise).
   platform:
     name: platform (${{ matrix.system }}, ${{ matrix.DC }})
@@ -625,7 +625,7 @@ jobs:
   # every package at 43.6m and was cancelled at 45m.
   # Main's runs take 48-59m; run 42395259454 (PR #719) was still testing,
   # nothing failed, when its 60m cap cancelled it: it now has 75m.
-  # Its shards come from `ci/placements.json`, packed like the test job's.
+  # Its shards come from `ci/pipeline.json`, packed like the test job's.
   sanitize:
     name: Sanitizers (ASan, stackovf) (${{ matrix.shard }})
     needs: placements
@@ -1414,7 +1414,7 @@ jobs:
   # apps/ci/src/derivation_pin_build.d). One Cachix serves is left to the
   # gate's mirror step, which copies it. Of the rest, each one whose recorded
   # build cost (its median recorded build on refs/perf/data, against the
-  # budget in ci/placements.json) fits a job, or that has no
+  # budget in ci/pipeline.json) fits a job, or that has no
   # recorded cost, is built by `pin-build` on a runner of its system; one over
   # budget, and one whose closure needs it, is reported with the command that
   # builds it on a developer host. A pull request that leaves the toolchain

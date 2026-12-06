@@ -420,7 +420,7 @@ When R2 lacks a toolchain output — a pull request moved the lock and no one
 built it yet — `pin-plan` plans it before the gate runs
 (`toolchain-pin-check --plan`, TCD13). One Cachix serves is copied by the
 mirror step. Each other missing output whose recorded cost fits the budget in
-`ci/placements.json`, or that has no recorded cost, is built by `pin-build` on
+`ci/pipeline.json`, or that has no recorded cost, is built by `pin-build` on
 a runner of its system, through `with-cache.sh`, so it reaches R2 as it
 finishes. One over the budget, and one that needs it, is reported with the
 `toolchain-pin.d` command that builds it on a developer host. Each build is
