@@ -368,15 +368,15 @@ median.
 
 ## 10. Ownership
 
-| Obligation                                                                 | Owner                                                  |
-| -------------------------------------------------------------------------- | ------------------------------------------------------ |
-| The task model, freshness, outcomes, skip reasons                          | `sparkles:build-primitives` task DAG                   |
-| Partitioning a graph into placements, shards and jobs; the plan document   | `sparkles:build-primitives`, a `task` partition module |
-| Nix base-32, narinfo and store-path parsing                                | `sparkles:build-primitives`, content addressing        |
-| Evaluating Nix targets and the Nix-target task driver                      | `sparkles:nix`                                         |
-| Rendering a plan for a provider; provider outputs and summaries            | `sparkles:ci-provider`                                 |
-| The commands, the configuration of this repository, the utilization report | `apps/ci`                                              |
-| Run records, pull request records and their metrics                        | [observability](../../ci/observability/SPEC.md)        |
+| Obligation                                                                 | Owner                                                     |
+| -------------------------------------------------------------------------- | --------------------------------------------------------- |
+| The task model, freshness, outcomes, skip reasons                          | `sparkles:build-primitives` task DAG                      |
+| Partitioning a graph into placements, shards and jobs; the plan document   | `sparkles:build-primitives`, a `task` partition module    |
+| Nix base-32, narinfo and store-path parsing                                | `sparkles:build-primitives`, content addressing           |
+| Evaluating Nix targets in process, and the Nix-target task driver          | `sparkles:nix`; through the `nix` command line, `apps/ci` |
+| Rendering a plan for a provider; provider outputs and summaries            | `sparkles:ci-provider`                                    |
+| The commands, the configuration of this repository, the utilization report | `apps/ci`                                                 |
+| Run records, pull request records and their metrics                        | [observability](../../ci/observability/SPEC.md)           |
 
 `sparkles:build-primitives` depends on no third-party library, so the Nix
 driver that links Nix lives in `sparkles:nix`, and a repository without Nix
