@@ -233,7 +233,9 @@ a memory-limited one and the host can make one: asked for over the bus
 the bus refuses, through `systemd-run`, re-executing this `ci` in it, and then
 it does not return. Returns why the command runs as it does: unconfined, or in
 the caller's limited cgroup; null when the scope is its own, for
-$(LREF adoptScope).
+$(LREF adoptScope). A scope it makes goes into `slice` when one is named (the
+agents' shared slice, `host_run.agentsSliceOf`), else where the user manager
+puts it.
 
 A scope `$SPARKLES_CI_SCOPE` names is this `ci`'s own only while this process
 is in it: one `ci host-run` made for it (CIC23) as `ci` makes its own, or the
@@ -241,7 +243,7 @@ one this `ci` re-executed itself in. Beneath it (another `ci` there adopted
 it first) the run is that scope's, unaccounted; elsewhere, the variable is
 stale and ignored.
 */
-string enterScope(scope const string[] args, MemoryLimits limits, out bool unresolved) @system
+string enterScope(scope const string[] args, MemoryLimits limits, out bool unresolved, string slice = null) @system
 {
     import core.sys.posix.unistd : execv, getpid;
     import std.conv : text;
@@ -280,7 +282,7 @@ string enterScope(scope const string[] args, MemoryLimits limits, out bool unres
     // The user manager asked over its bus first: it makes the scope with this
     // process in it, which neither a probe nor a re-execution then costs.
     string why;
-    final switch (requestScope(unit, limits.max, 0, unitDescription(args), why))
+    final switch (requestScope(unit, limits.max, 0, unitDescription(args), why, slice))
     {
     case ScopeRequest.made:
         environment[scopeVariable] = unit;
@@ -298,7 +300,8 @@ string enterScope(scope const string[] args, MemoryLimits limits, out bool unres
     // --expand-environment=no: systemd-run otherwise expands `$VAR` in the
     // command it starts, which would change the arguments ci was given.
     string[] common = [systemdRun, "--user", "--scope", "--quiet", "--collect", "--no-ask-password",
-        "--expand-environment=no", "-p", "Delegate=yes", "-p", text("MemoryMax=", limits.max)];
+        "--expand-environment=no", "-p", "Delegate=yes", "-p", text("MemoryMax=", limits.max)]
+        ~ (slice.length ? ["--slice=" ~ slice] : null);
     // Probe with every option the real run takes, so a user manager that
     // refuses one of them (none, a container, a CI runner without a user
     // session, an older systemd) leaves the command running, unconfined.
@@ -348,7 +351,8 @@ The calling process is named by PID 0, which the manager resolves to the
 connection's sender, so no PID crosses a namespace. `why` says what went wrong
 when the scope was not made.
 */
-ScopeRequest requestScope(string unit, ulong memoryMax, uint pid, string description, out string why) @system
+ScopeRequest requestScope(string unit, ulong memoryMax, uint pid, string description, out string why,
+    string slice = null) @system
 {
     import core.time : msecs, seconds;
     import std.process : environment;
@@ -378,13 +382,13 @@ ScopeRequest requestScope(string unit, ulong memoryMax, uint pid, string descrip
             return ScopeRequest.refused;
         }
     }
-    return requestScopeOn(c, peer, unit, memoryMax, pid, description, MonoTime.currTime + 10.seconds, why);
+    return requestScopeOn(c, peer, unit, memoryMax, pid, description, MonoTime.currTime + 10.seconds, why, slice);
 }
 
 // `requestScope` over the connection `c`, to the manager itself (`peer`) or
 // through a bus, every send and wait by `deadline`.
 private ScopeRequest requestScopeOn(ref Connection c, bool peer, string unit, ulong memoryMax, uint pid,
-    string description, MonoTime deadline, out string why) @system
+    string description, MonoTime deadline, out string why, string slice = null) @system
 {
     import sparkles.dbus.message : Header, MessageType, Parsed;
     import sparkles.dbus.wire : Writer;
@@ -434,7 +438,7 @@ private ScopeRequest requestScopeOn(ref Connection c, bool peer, string unit, ul
         return ScopeRequest.refused;
     }
     Writer body;
-    scopeRequestBody(body, name, memoryMax, pid, description);
+    scopeRequestBody(body, name, memoryMax, pid, description, slice);
     const sent = c.send(Header(type: MessageType.methodCall, destination: peer ? null : manager,
         path: "/org/freedesktop/systemd1", iface: "org.freedesktop.systemd1.Manager", member: "StartTransientUnit",
         signature: "ssa(sv)a(sa(sv))"), body.data, left);
@@ -538,9 +542,10 @@ string unitDescription(scope const string[] args) @safe pure
 /**
 The body of `StartTransientUnit` (signature `ssa(sv)a(sa(sv))`) for the scope
 `name` holding the process `pid`: what `systemd-run --user --scope --collect
--p Delegate=yes -p MemoryMax=<memoryMax>` sends, the job mode `fail`.
+-p Delegate=yes -p MemoryMax=<memoryMax> [--slice=<slice>]` sends, the job
+mode `fail`.
 */
-void scopeRequestBody(W)(ref W b, string name, ulong memoryMax, uint pid, string description)
+void scopeRequestBody(W)(ref W b, string name, ulong memoryMax, uint pid, string description, string slice = null)
 {
     b.str(name);
     b.str("fail");
@@ -559,6 +564,11 @@ void scopeRequestBody(W)(ref W b, string name, ulong memoryMax, uint pid, string
     b.boolean(true);
     property("MemoryMax", "t");
     b.u64(memoryMax);
+    if (slice.length)
+    {
+        property("Slice", "s");
+        b.str(slice);
+    }
     property("PIDs", "au");
     const pids = b.beginArray(4);
     b.u32(pid);
@@ -604,6 +614,37 @@ void scopeRequestBody(W)(ref W b, string name, ulong memoryMax, uint pid, string
     const auxiliary = r.beginArray(8);
     assert(!r.more(auxiliary) && r.atEnd && !r.failed);
 
+    // In the agents' slice: `Slice` names it, as `systemd-run --slice` does.
+    Writer s;
+    scopeRequestBody(s, "sparkles-ci-1-2.scope", 1UL << 33, 42, "ci test", "sparkles-agents.slice");
+    auto rs = Reader(s.data);
+    assert(rs.str() == "sparkles-ci-1-2.scope" && rs.str() == "fail");
+    bool sliced;
+    const sEnd = rs.beginArray(8);
+    while (rs.more(sEnd))
+    {
+        rs.beginStruct();
+        const key = rs.str().idup;
+        const signature = rs.variant().idup;
+        if (key == "Slice")
+        {
+            assert(signature == "s" && rs.str() == "sparkles-agents.slice");
+            sliced = true;
+        }
+        else if (signature == "s")
+            cast(void) rs.str();
+        else if (signature == "b")
+            cast(void) rs.boolean();
+        else if (signature == "t")
+            cast(void) rs.u64();
+        else
+        {
+            const pids = rs.beginArray(4);
+            while (rs.more(pids))
+                cast(void) rs.u32();
+        }
+    }
+    assert(sliced && !rs.failed);
 }
 
 // The process `pid`'s cgroup (0: this one's), from `/proc`, in the unified
