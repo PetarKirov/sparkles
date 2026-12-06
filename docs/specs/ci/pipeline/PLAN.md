@@ -24,7 +24,7 @@ is measured on its own runs (P12) before it merges.
 | P4        | CPD15                                  | done        |
 | P5        | CIP1, CIP2, CIP4 to CIP8, CIP10, CIP11 | done        |
 | P6        | CIP3, CIP13                            | done        |
-| P7        | CIP9, CIP12, CIP14 to CIP19, CIP24     | not started |
+| P7        | CIP9, CIP12, CIP14 to CIP19, CIP24     | done        |
 | P8        | CIP20 to CIP23                         | not started |
 | P9        | CIP26                                  | not started |
 | P10       | CIP25                                  | not started |
