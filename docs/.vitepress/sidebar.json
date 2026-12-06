@@ -1396,6 +1396,22 @@
             "link": "/specs/ci/stats/PLAN"
           },
           {
+            "text": "Pipeline specification",
+            "link": "/specs/ci/pipeline/SPEC"
+          },
+          {
+            "text": "Pipeline delivery plan",
+            "link": "/specs/ci/pipeline/PLAN"
+          },
+          {
+            "text": "Pipeline testing",
+            "link": "/specs/ci/pipeline/testing"
+          },
+          {
+            "text": "Pipeline decisions",
+            "link": "/specs/ci/pipeline/decisions"
+          },
+          {
             "text": "Commands specification",
             "link": "/specs/ci/task-dag/SPEC"
           },
