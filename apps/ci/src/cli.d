@@ -122,6 +122,12 @@ struct ContainmentOptions
         ~ "total memory, or none to run unconfined. Default: 85% of total memory. "
         ~ "Linux under systemd only."))
     string memoryMax;
+
+    @(Option(`no-agents-slice`,
+        description: "Make the scope where the user manager puts any, not in sparkles-agents.slice, "
+        ~ "the slice every agent's heavy command shares, which a scope goes into whenever it exists. "
+        ~ "Also: SPARKLES_CI_NO_AGENTS_SLICE=1."))
+    bool noAgentsSlice;
 }
 
 /// The program's command line as `ciMain` received it, for the Linux re-exec.
@@ -146,8 +152,21 @@ private RunExpected!void contained(alias run)(in ContainmentOptions containment,
         import run_scope : adoptScope, enterScope, preferRunForOom;
         import sparkles.base.logger : info;
 
+        import host_run : agentsSliceOf;
+        import run_resources : unifiedCgroupOf;
+        import std.file : readText;
+        import std.process : environment;
+
+        // CIC23: the agents' shared slice, when it exists and is not declined.
+        string slice;
+        if (!containment.noAgentsSlice && environment.get("SPARKLES_CI_NO_AGENTS_SLICE", "") != "1")
+            try
+                slice = agentsSliceOf("/sys/fs/cgroup", unifiedCgroupOf(readText("/proc/self/cgroup")));
+            catch (Exception)
+            {
+            }
         bool unresolved;
-        if (const why = enterScope(programArgs, limits.value, unresolved))
+        if (const why = enterScope(programArgs, limits.value, unresolved, slice))
         {
             // CIC22: no action starts where a late move could leave it outside.
             if (unresolved)

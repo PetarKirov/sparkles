@@ -850,7 +850,13 @@ pipeline`, `ci commits build-each` and the example commands **must** run in a
 transient user scope with the memory controller delegated to them
 (`systemd-run --user --scope -p Delegate=yes`), with `MemoryMax` at 85 % of
 total memory, or as `--memory-max` (falling back to
-`$SPARKLES_CI_MEMORY_MAX`) sets: a byte count, a percentage, or `none`. `ci`
+`$SPARKLES_CI_MEMORY_MAX`) sets: a byte count, a percentage, or `none`. When
+the agents' shared slice exists (the cgroup of `sparkles-agents.slice` is
+present beneath `ci`'s user manager), the scope goes into it (its `Slice`
+property, `systemd-run --slice=sparkles-agents.slice`), so the run admits
+within what every agent's commands share (CIC23); `--no-agents-slice` or
+`SPARKLES_CI_NO_AGENTS_SLICE=1` declines it, and without the slice the
+scope goes where the user manager puts any. `ci`
 **must** ask the user manager for the scope itself (`StartTransientUnit` with
 the properties `systemd-run` sends, its process named as the request's
 sender, PID 0, which the manager resolves), as `systemd-run` reaches it: over

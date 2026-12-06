@@ -310,6 +310,43 @@ string[string] scopeEnvironment(string unit) @safe pure
     assert(scopeEnvironment("host-run-dub-1") == ["SPARKLES_CI_SCOPE": "host-run-dub-1"]);
 }
 
+/**
+The slice a `ci` makes its own scope in (CIC23): the agents' slice, when its
+cgroup exists beneath the user manager of the cgroup `own` in the hierarchy
+mounted at `root`, so every agent's run shares its limit; else null, and
+the user manager puts the scope where it puts any.
+*/
+string agentsSliceOf(string root, string own) @safe
+{
+    import std.file : exists, isDir;
+
+    const manager = userManagerOf(own);
+    if (!manager.length)
+        return null;
+    const dir = root ~ manager ~ "/" ~ sliceCgroupPath(agentsSlice);
+    return (() @trusted => exists(dir) && isDir(dir))() ? agentsSlice : null;
+}
+
+/// The detection reads the hierarchy as it is: a slice directory present
+/// beneath the user manager is used, an absent one, or no user manager, is not.
+@("host_run.agentsSliceOf")
+@system unittest
+{
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    const root = buildPath(tempDir, text("ci-agents-slice-", thisProcessID));
+    scope (exit)
+        rmdirRecurse(root);
+    enum manager = "/user.slice/user-1000.slice/user@1000.service";
+    enum own = manager ~ "/app.slice/app-ghostty-1.scope";
+    mkdirRecurse(root ~ manager ~ "/app.slice/app-ghostty-1.scope");
+    assert(agentsSliceOf(root, own) is null, "no slice: the manager's default");
+    mkdirRecurse(root ~ manager ~ "/sparkles.slice/sparkles-agents.slice");
+    assert(agentsSliceOf(root, own) == agentsSlice);
+    assert(agentsSliceOf(root, "/system.slice/sshd.service") is null, "no user manager");
+}
 
 version (linux):
 
