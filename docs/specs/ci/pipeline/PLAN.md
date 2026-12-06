@@ -27,7 +27,7 @@ is measured on its own runs (P12) before it merges.
 | P7        | CIP9, CIP12, CIP14 to CIP19, CIP24     | done        |
 | P8        | CIP20 to CIP23                         | not started |
 | P9        | CIP26                                  | not started |
-| P10       | CIP25                                  | not started |
+| P10       | CIP25                                  | done        |
 | P11       | slow tests in shards (CIP6)            | not started |
 | P12       | CIP27                                  | not started |
 | P13       | CPD12, CPD14                           | not started |
