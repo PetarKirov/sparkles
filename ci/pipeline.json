@@ -1,0 +1,258 @@
+{
+  "schema": "sparkles.ci.pipeline",
+  "version": 1,
+  "pinBuildBudgetMinutes": 300,
+  "platforms": [
+    {
+      "system": "x86_64-linux",
+      "compiler": "ldc2",
+      "runner": "ubuntu-latest",
+      "timeoutMinutes": 75
+    },
+    {
+      "system": "x86_64-linux",
+      "compiler": "dmd",
+      "runner": "ubuntu-latest",
+      "timeoutMinutes": 60
+    },
+    {
+      "system": "aarch64-darwin",
+      "compiler": "ldc2",
+      "runner": "macos-latest",
+      "timeoutMinutes": 60
+    },
+    {
+      "system": "aarch64-linux",
+      "compiler": "ldc2",
+      "runner": "ubuntu-24.04-arm",
+      "timeoutMinutes": 60
+    },
+    {
+      "system": "x86_64-windows",
+      "compiler": "ldc2",
+      "runner": "windows-latest",
+      "timeoutMinutes": 40
+    }
+  ],
+  "circleciParallelism": {
+    "test-linux": 2,
+    "test-macos": 2,
+    "sanitize-tests": 2
+  },
+  "placements": [
+    {
+      "name": "x86_64-linux-ldc2",
+      "system": "x86_64-linux",
+      "compiler": "ldc2",
+      "mode": "test",
+      "legs": ["serial", "parallel"],
+      "coverage": true,
+      "shards": 2,
+      "timeoutMinutes": 120,
+      "runners": {
+        "circleci": "linux",
+        "github": "ubuntu-latest"
+      },
+      "slow": true
+    },
+    {
+      "name": "x86_64-linux-dmd",
+      "system": "x86_64-linux",
+      "compiler": "dmd",
+      "mode": "test",
+      "legs": ["parallel"],
+      "coverage": false,
+      "shards": 1,
+      "timeoutMinutes": 75,
+      "runners": {
+        "circleci": "linux",
+        "github": "ubuntu-latest"
+      },
+      "slow": true
+    },
+    {
+      "name": "aarch64-darwin-ldc2",
+      "system": "aarch64-darwin",
+      "compiler": "ldc2",
+      "mode": "test",
+      "legs": ["parallel"],
+      "coverage": false,
+      "shards": 2,
+      "timeoutMinutes": 110,
+      "runners": {
+        "circleci": "macos",
+        "github": "macos-latest"
+      },
+      "slow": true
+    },
+    {
+      "name": "aarch64-linux-ldc2",
+      "system": "aarch64-linux",
+      "compiler": "ldc2",
+      "mode": "test",
+      "legs": ["parallel"],
+      "coverage": false,
+      "shards": 2,
+      "timeoutMinutes": 120,
+      "runners": {
+        "github": "ubuntu-24.04-arm"
+      },
+      "slow": true
+    },
+    {
+      "name": "x86_64-linux-sanitize",
+      "system": "x86_64-linux",
+      "compiler": "ldc2",
+      "mode": "sanitize",
+      "shards": 3,
+      "timeoutMinutes": 75,
+      "runners": {
+        "circleci": "linux",
+        "github": "ubuntu-latest"
+      }
+    },
+    {
+      "name": "x86_64-linux-extracted",
+      "system": "x86_64-linux",
+      "compiler": "ldc2",
+      "mode": "extracted",
+      "shards": 1,
+      "timeoutMinutes": 30,
+      "runners": {
+        "circleci": "linux",
+        "github": "ubuntu-latest"
+      }
+    }
+  ],
+  "caches": [
+    {
+      "id": "r2",
+      "url": "https://cache.sparkles.petar-kirov.dev",
+      "push": "r2"
+    },
+    {
+      "id": "cachix",
+      "url": "https://sparkles.cachix.org",
+      "push": "cachix"
+    }
+  ],
+  "defaultCaches": ["r2"],
+  "builders": [
+    {
+      "system": "x86_64-linux",
+      "runners": {
+        "github": "ubuntu-latest"
+      },
+      "maxBuildJobs": 6,
+      "maxParallelBuilds": 1,
+      "timeoutMinutes": 90
+    },
+    {
+      "system": "aarch64-linux",
+      "runners": {
+        "github": "ubuntu-24.04-arm"
+      },
+      "maxBuildJobs": 2,
+      "maxParallelBuilds": 1,
+      "timeoutMinutes": 90
+    },
+    {
+      "system": "aarch64-darwin",
+      "runners": {
+        "github": "macos-latest"
+      },
+      "maxBuildJobs": 4,
+      "maxParallelBuilds": 2,
+      "timeoutMinutes": 90
+    }
+  ],
+  "nixTargets": [
+    {
+      "name": "desktop",
+      "attr": "packages.{system}.all-desktop",
+      "systems": ["x86_64-linux", "aarch64-darwin"],
+      "members": "entries"
+    },
+    {
+      "name": "android",
+      "attr": "packages.{system}.all-android",
+      "systems": ["x86_64-linux"],
+      "members": "entries"
+    },
+    {
+      "name": "static-apps",
+      "attr": "legacyPackages.{system}.staticAppChecks",
+      "systems": ["x86_64-linux", "aarch64-linux"],
+      "members": "attrs"
+    },
+    {
+      "name": "text-conformance",
+      "attr": "checks.{system}.text-conformance",
+      "systems": ["x86_64-linux"]
+    },
+    {
+      "name": "wasm-modules",
+      "attr": "checks.{system}.wasm-modules",
+      "systems": ["x86_64-linux", "aarch64-linux"]
+    },
+    {
+      "name": "npm-wired",
+      "attr": "checks.{system}.npm-wired",
+      "systems": ["x86_64-linux", "aarch64-linux"]
+    },
+    {
+      "name": "text-wasm",
+      "attr": "packages.{system}.text-wasm",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "table-wasm",
+      "attr": "packages.{system}.table-wasm",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "wired-wasm",
+      "attr": "packages.{system}.wired-wasm",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "dub-manifest-nix-wasm",
+      "attr": "packages.{system}.dub-manifest-nix-wasm",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "ui-shaders",
+      "attr": "packages.{system}.ui-shaders",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "vulkan-wsi-shaders",
+      "attr": "packages.{system}.vulkan-wsi-shaders",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "text-wasm-emulator",
+      "attr": "checks.{system}.text-wasm-emulator",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "table-wasm-emulator",
+      "attr": "checks.{system}.table-wasm-emulator",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "wired-wasm-emulator",
+      "attr": "checks.{system}.wired-wasm-emulator",
+      "systems": ["aarch64-linux"]
+    }
+  ],
+  "budgets": {
+    "buildJobMinutes": 45,
+    "defaultBuildMinutes": 5
+  },
+  "utilization": {
+    "minStepMinutes": 5,
+    "minCpuPercent": 50,
+    "maxIdlePercent": 50
+  }
+}

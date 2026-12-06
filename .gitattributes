@@ -1,0 +1,3 @@
+# The narinfo fixtures are compared byte for byte with what the caches
+# served, so no checkout may rewrite their line endings.
+libs/build-primitives/test/data/narinfo/** -text

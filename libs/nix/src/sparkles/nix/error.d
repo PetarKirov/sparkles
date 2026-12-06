@@ -26,6 +26,7 @@ enum NixErrCode : int
 
     // Wrapper-synthetic codes (positive, never returned by the C API):
     typeMismatch = 1,   /// a value had a type other than the one requested
+    unsupported  = 2,   /// the linked Nix lacks what the operation needs
 }
 
 /// A captured Nix error: the $(LREF NixErrCode) plus a copy of the message.
@@ -56,7 +57,7 @@ alias NixResult(T) = Expected!(T, NixError);
 NixResult!T nixOk(T)(T value) => ok!NixError(value);
 
 /// ditto — success with no payload (`NixResult!void`).
-NixResult!void nixOk() => ok!NixError();
+NixResult!void nixOk() @safe => ok!NixError();
 
 /// Constructs a failed $(LREF NixResult)`!T` carrying `error`.
 NixResult!T nixErr(T)(NixError error) => err!T(error);

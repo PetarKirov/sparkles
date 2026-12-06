@@ -42,7 +42,7 @@ let
     "docs/public/badges/merged-green.json"
     # Each placement reads name first, and its `legs` are a short array the
     # two formatters disagree on (CIC14, OD22).
-    "ci/placements.json"
+    "ci/pipeline.json"
   ];
 
   filesToExcludeRegex =
@@ -166,6 +166,10 @@ in
             # must survive unchanged, including whitespace, BOMs and EOFs.
             # gen_unicode_tables authenticates every input before parsing.
             "^libs/base/tools/unicode/"
+            # Narinfo files as caches served them and `nix path-info --json`
+            # as Nix printed it: the narinfo parser's oracle, byte for byte
+            # (`References: ` ends in a space when a path has none).
+            "^libs/build-primitives/test/data/narinfo/"
             # `tree-sitter generate` owns the fileset grammar's parser:
             # `parser.c`, its headers and the JSON beside them are regenerated
             # from `grammar.js`, never edited.
@@ -457,7 +461,7 @@ in
                 require_serial = true;
               };
 
-              # The workflows' job matrices are ci/placements.json's (apps/ci
+              # The workflows' job matrices are ci/pipeline.json's (apps/ci
               # check workflow-matrices, ci task-DAG M13): GitHub's platform
               # legs and CircleCI's parallelism, written by `ci fix
               # workflow-matrices`.

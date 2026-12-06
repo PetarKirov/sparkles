@@ -1,0 +1,860 @@
+/++
+`ci pipeline plan` (pipeline SPEC §3–§5): the provider-neutral plan of a CI
+run. It packs the placements' shards from the history, evaluates the Nix
+targets of `ci/pipeline.json` on every system, asks each required cache for
+every output's narinfo, and packs the missing outputs into build jobs by
+their recorded build durations. Every output the plan leaves out is listed
+with its reason.
+
+The pure half (the evaluation expression, its parse, the assembly of the
+plan and its renderings) is tested here; the impure half runs Nix, asks the
+caches and reads the history.
+
+The evaluation backend is Determinate Nix's command line, one process for
+every system with `eval-cores = 0` (pipeline CPD12). An upstream Nix ignores
+the setting and evaluates on one thread.
++/
+module pipeline_plan;
+
+import std.algorithm.iteration : filter, map;
+import std.algorithm.searching : all, canFind;
+import std.algorithm.sorting : sort;
+import std.array : array, join, replace;
+import std.conv : to;
+import std.format : format;
+import std.json : JSONException, JSONOptions, JSONType, JSONValue, parseJSON;
+import std.string : indexOf;
+
+import sparkles.base.expected : Expected, err, ok;
+import sparkles.build_primitives.task.partition : BudgetPacking, Plan, PlanJob, PlanSkip, SkipReason,
+    packByBudget, toJson, unrecorded, wireName;
+
+import placements : Builder, Members, NixTarget, Placements;
+
+/// One output of a Nix target on one system.
+struct NixOutput
+{
+    string target; /// The target's name.
+    string system; ///
+    string member; /// The member's name; empty for a target that is one output.
+    string installable; /// What `nix build` takes: `.#<attribute path>`.
+    string outPath; ///
+    string drvPath; ///
+
+    /// The item id the plan, the costs and the records name it by.
+    string item() const @safe pure nothrow => member.length ? target ~ "/" ~ member : target;
+}
+
+/// `name` as one component of a Nix attribute path, quoted when it must be.
+string attrComponent(string name) @safe pure
+{
+    bool plain = name.length > 0 && !(name[0] >= '0' && name[0] <= '9') && name[0] != '-';
+    foreach (c; name)
+        plain &= c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+            || c == '-' || c == '\'';
+    return plain ? name : `"` ~ name.replace(`\`, `\\`).replace(`"`, `\"`).replace("$", `\$`) ~ `"`;
+}
+
+///
+@("pipelinePlan.attrComponent.quotes")
+@safe pure
+unittest
+{
+    assert(attrComponent("all-desktop") == "all-desktop");
+    assert(attrComponent("x86_64-linux") == "x86_64-linux");
+    assert(attrComponent("hello.world") == `"hello.world"`);
+    assert(attrComponent("2d") == `"2d"`);
+}
+
+/// A dotted attribute path from configuration, each component quoted as needed.
+string attrPath(string dotted) @safe pure =>
+    dotted.indexOf('.') < 0 ? attrComponent(dotted) : dotted.splitDots.map!attrComponent.join(".");
+
+private string[] splitDots(string s) @safe pure
+{
+    import std.array : split;
+
+    return s.split(".");
+}
+
+/**
+The Nix expression that evaluates every target of `targets` on every one of
+its systems: `{ "<system>" = { "<target>" = { "<member>" = { out; drv; }; }; }; }`,
+a target that is one output holding the member `""`.
+*/
+string evalExpression(string flakeRef, in NixTarget[] targets) @safe pure
+{
+    string[] systems;
+    foreach (t; targets)
+        foreach (s; t.systems)
+            if (!systems.canFind(s))
+                systems ~= s;
+    systems.sort();
+    string body = "let f = builtins.getFlake " ~ nixString(flakeRef) ~ ";\n"
+        ~ "  pick = d: { out = d.outPath; drv = d.drvPath; };\n"
+        ~ "  isDrv = v: builtins.isAttrs v && (v.type or null) == \"derivation\";\n"
+        ~ "  drvs = s: builtins.mapAttrs (_: pick) (builtins.removeAttrs s "
+        ~ "(builtins.filter (n: !isDrv s.${n}) (builtins.attrNames s)));\n"
+        ~ "  walk = p: v: if isDrv v then { ${p} = pick v; } else if builtins.isAttrs v "
+        ~ "&& (v.recurseForDerivations or false) then builtins.foldl' (a: n: a // walk "
+        ~ "(if p == \"\" then n else p + \".\" + n) v.${n}) {} (builtins.attrNames v) else {};\n"
+        ~ "in {\n";
+    foreach (system; systems)
+    {
+        body ~= "  " ~ nixString(system) ~ " = {\n";
+        foreach (t; targets)
+        {
+            if (!t.systems.canFind(system))
+                continue;
+            const value = "f." ~ attrPath(t.attrFor(system));
+            final switch (t.members)
+            {
+                case Members.none: body ~= "    " ~ nixString(t.name) ~ " = { \"\" = pick " ~ value ~ "; };\n"; break;
+                case Members.entries: body ~= "    " ~ nixString(t.name) ~ " = drvs " ~ value ~ ".entries;\n"; break;
+                case Members.attrs: body ~= "    " ~ nixString(t.name) ~ " = drvs " ~ value ~ ";\n"; break;
+                case Members.recurse: body ~= "    " ~ nixString(t.name) ~ " = walk \"\" " ~ value ~ ";\n"; break;
+            }
+        }
+        body ~= "  };\n";
+    }
+    return body ~ "}\n";
+}
+
+private string nixString(string s) @safe pure =>
+    `"` ~ s.replace(`\`, `\\`).replace(`"`, `\"`).replace("${", `\${`) ~ `"`;
+
+/// The `nix eval` arguments that evaluate `expression` purely, in parallel where the Nix can.
+string[] evalArgs(string expression) @safe pure nothrow => [
+    "nix", "eval", "--json", "--impure",
+    "--option", "allow-import-from-derivation", "false",
+    "--option", "eval-cores", "0",
+    "--expr", expression,
+];
+
+/**
+The outputs in `nix eval`'s answer to $(LREF evalExpression), sorted by
+system, target and member.
+*/
+Expected!(NixOutput[], string) parseEvaluation(string json, in NixTarget[] targets) @safe
+{
+    JSONValue root;
+    try
+        root = parseJSON(json);
+    catch (JSONException e)
+        return err!(NixOutput[])("the evaluation is not JSON: " ~ e.msg);
+    if (root.type != JSONType.object)
+        return err!(NixOutput[])("the evaluation is not an object");
+    NixOutput[] outputs;
+    foreach (system, perTarget; (() @trusted => root.object)())
+    {
+        if (perTarget.type != JSONType.object)
+            return err!(NixOutput[])("the evaluation of " ~ system ~ " is not an object");
+        foreach (name, members; (() @trusted => perTarget.object)())
+        {
+            auto found = targets.filter!(t => t.name == name);
+            if (found.empty)
+                return err!(NixOutput[])("the evaluation names an unknown target " ~ name);
+            const t = found.front;
+            if (members.type != JSONType.object)
+                return err!(NixOutput[])(format("%s on %s did not evaluate to a set", name, system));
+            foreach (member, paths; (() @trusted => members.object)())
+            {
+                if (paths.type != JSONType.object || "out" !in paths || paths["out"].type != JSONType.string
+                        || "drv" !in paths || paths["drv"].type != JSONType.string)
+                    return err!(NixOutput[])(format("%s/%s on %s has no out and drv paths", name, member, system));
+                const base = ".#" ~ attrPath(t.attrFor(system));
+                string installable;
+                final switch (t.members)
+                {
+                    case Members.none: installable = base; break;
+                    case Members.entries: installable = base ~ ".entries." ~ attrComponent(member); break;
+                    case Members.attrs: installable = base ~ "." ~ attrComponent(member); break;
+                    case Members.recurse: installable = base ~ "." ~ attrPath(member); break;
+                }
+                outputs ~= NixOutput(name, system, member, installable, paths["out"].str, paths["drv"].str);
+            }
+        }
+    }
+    outputs.sort!((a, b) => a.system < b.system || (a.system == b.system && a.item < b.item));
+    return ok(outputs);
+}
+
+version (unittest) private NixTarget[] testTargets() @safe pure => [
+    NixTarget("desktop", "packages.{system}.all-desktop", ["x86_64-linux", "aarch64-darwin"], Members.entries),
+    NixTarget("text", "checks.{system}.text-conformance", ["x86_64-linux"], Members.none),
+    NixTarget("static", "legacyPackages.{system}.staticAppChecks", ["x86_64-linux"], Members.attrs, ["r2", "cx"]),
+];
+
+@("pipelinePlan.evalExpression.everySystem")
+@safe pure
+unittest
+{
+    const e = evalExpression("git+file:///repo", testTargets);
+    assert(e.indexOf(`builtins.getFlake "git+file:///repo"`) > 0);
+    assert(e.indexOf(`"aarch64-darwin" = {` ~ "\n" ~ `    "desktop" = drvs f.packages.aarch64-darwin.all-desktop.entries;`) > 0);
+    assert(e.indexOf(`"text" = { "" = pick f.checks.x86_64-linux.text-conformance; };`) > 0);
+    assert(e.indexOf(`"static" = drvs f.legacyPackages.x86_64-linux.staticAppChecks;`) > 0);
+    assert(e.indexOf(`"aarch64-darwin" = {`) < e.indexOf(`"x86_64-linux" = {`), "systems in order");
+}
+
+@("pipelinePlan.parseEvaluation.installables")
+@safe
+unittest
+{
+    enum json = `{"x86_64-linux":{"desktop":{"hue":{"out":"/nix/store/aaa-hue","drv":"/nix/store/aaa-hue.drv"},`
+        ~ `"a.b":{"out":"/nix/store/bbb-ab","drv":"/nix/store/bbb.drv"}},`
+        ~ `"text":{"":{"out":"/nix/store/ccc-text","drv":"/nix/store/ccc.drv"}}}}`;
+    const outs = parseEvaluation(json, testTargets);
+    assert(outs.hasValue, outs.hasError ? outs.error : "");
+    assert(outs.value.map!(o => o.item).array == ["desktop/a.b", "desktop/hue", "text"]);
+    assert(outs.value[0].installable == `.#packages.x86_64-linux.all-desktop.entries."a.b"`);
+    assert(outs.value[2].installable == ".#checks.x86_64-linux.text-conformance");
+    assert(parseEvaluation(`{"x86_64-linux":{"nope":{}}}`, testTargets).hasError);
+    assert(parseEvaluation(`{"x86_64-linux":{"text":{"":{"out":"/x"}}}}`, testTargets).hasError);
+}
+
+/// The narinfo URL of `outPath` in the cache at `cacheUrl`, or null when it is not a store path.
+string narinfoUrl(string cacheUrl, string outPath) @safe pure
+{
+    import sparkles.build_primitives.content_addressing.store_path : parseStorePath;
+
+    auto parsed = parseStorePath(outPath);
+    return parsed.hasValue ? cacheUrl ~ "/" ~ parsed.value.hashPart.idup ~ ".narinfo" : null;
+}
+
+///
+@("pipelinePlan.narinfoUrl.hashPart")
+@safe pure
+unittest
+{
+    assert(narinfoUrl("https://c.example", "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-hue-1.0")
+        == "https://c.example/0123456789abcdfghijklmnpqrsvwxyz.narinfo");
+    assert(narinfoUrl("https://c.example", "/tmp/x") is null);
+}
+
+/// What the plan knows of one output: which required caches hold it.
+struct CacheState
+{
+    string[] holding; /// The required caches that answered with its narinfo.
+    string[] missing; /// The required caches that lack it, or could not be asked.
+}
+
+/// The inputs of a plan beyond the configuration.
+struct PlanInputs
+{
+    string historyTip; ///
+    bool canPush; ///
+    NixOutput[] outputs; ///
+    CacheState[] states; /// One per output.
+    ulong[string] buildCosts; /// Recorded build durations, in nanoseconds, by `<system>:<item>`.
+    string[] degradations; ///
+}
+
+/// The job group of the Nix build jobs.
+enum buildGroup = "build";
+
+/**
+Assemble the plan's Nix build jobs and skips (CIP6, CIP7, CIP10): an output
+every required cache holds is skipped as `cached`; the rest of each system
+is packed into that system's build jobs, an output over budget skipped with
+the command that builds it.
+*/
+Plan planBuilds(const ref Placements config, const ref PlanInputs inputs, string provider) @safe
+{
+    Plan plan;
+    plan.historyTip = inputs.historyTip;
+    plan.canPush = inputs.canPush;
+    plan.degradations = inputs.degradations.dup;
+    const budget = ulong(config.budgets.buildJobMinutes) * 60_000_000_000;
+    const fallback = ulong(config.budgets.defaultBuildMinutes) * 60_000_000_000;
+
+    string[] systems;
+    foreach (o; inputs.outputs)
+        if (!systems.canFind(o.system))
+            systems ~= o.system;
+    systems.sort();
+    foreach (system; systems)
+    {
+        const builder = config.builderOf(system);
+        string[] missing;
+        ulong[string] weights;
+        string[string] installableOf;
+        foreach (i, o; inputs.outputs)
+        {
+            if (o.system != system)
+                continue;
+            if (inputs.states[i].missing.length == 0)
+            {
+                plan.skipped ~= PlanSkip(o.item, system, SkipReason.cached, inputs.states[i].holding.join(" "));
+                continue;
+            }
+            missing ~= o.item;
+            installableOf[o.item] = o.installable;
+            weights[o.item] = inputs.buildCosts.get(system ~ ":" ~ o.item, unrecorded);
+        }
+        if (missing.length == 0)
+            continue;
+        if (builder is null)
+        {
+            foreach (item; missing)
+                plan.skipped ~= PlanSkip(item, system, SkipReason.platform, "no builder for " ~ system);
+            continue;
+        }
+        const packing = packByBudget(missing, weights, budget, fallback, builder.maxBuildJobs);
+        foreach (item; packing.overBudget)
+            plan.skipped ~= PlanSkip(item, system, SkipReason.overBudget,
+                format("%d min, over the %d min budget; build and push it from a developer host: "
+                    ~ "ci/with-cache.sh nix build %s", weights[item] / 60_000_000_000,
+                    config.budgets.buildJobMinutes, installableOf[item]));
+        foreach (k, items; packing.jobs)
+        {
+            PlanJob job;
+            job.group = buildGroup;
+            job.id = format("%s %d", system, k + 1);
+            job.system = system;
+            job.runner = builder.runners.get(provider, null);
+            job.timeoutMinutes = builder.timeoutMinutes;
+            job.items = items.dup;
+            job.facts = [
+                "installables": items.map!(item => installableOf[item]).join(" "),
+                "maxParallelBuilds": builder.maxParallelBuilds.to!string,
+            ];
+            plan.jobs ~= job;
+        }
+    }
+    return plan;
+}
+
+version (unittest) private Placements testConfig() @safe
+{
+    Placements c;
+    c.builders = [
+        Builder("x86_64-linux", ["github": "ubuntu-latest"], 2, 1, 90),
+        Builder("aarch64-darwin", ["github": "macos-latest"], 1, 2, 90),
+    ];
+    c.budgets.buildJobMinutes = 30;
+    c.budgets.defaultBuildMinutes = 10;
+    return c;
+}
+
+@("pipelinePlan.planBuilds.cachedMissingOverBudget")
+@safe
+unittest
+{
+    PlanInputs inputs;
+    inputs.historyTip = "tip";
+    inputs.canPush = true;
+    inputs.outputs = [
+        NixOutput("desktop", "aarch64-darwin", "hue", ".#d.hue", "/nix/store/a", "/a.drv"),
+        NixOutput("desktop", "x86_64-linux", "fsx", ".#x.fsx", "/nix/store/b", "/b.drv"),
+        NixOutput("desktop", "x86_64-linux", "hue", ".#x.hue", "/nix/store/c", "/c.drv"),
+        NixOutput("desktop", "x86_64-linux", "llvm", ".#x.llvm", "/nix/store/d", "/d.drv"),
+        NixOutput("text", "x86_64-linux", null, ".#t", "/nix/store/e", "/e.drv"),
+    ];
+    inputs.states = [
+        CacheState(["r2"], null), CacheState(null, ["r2"]), CacheState(null, ["r2"]),
+        CacheState(null, ["r2"]), CacheState(["r2"], ["cx"]),
+    ];
+    inputs.buildCosts = ["x86_64-linux:desktop/llvm": 200 * 60_000_000_000UL,
+        "x86_64-linux:desktop/hue": 25 * 60_000_000_000UL];
+    const config = testConfig;
+    const plan = planBuilds(config, inputs, "github");
+
+    // hue 25 + fsx 10 (the default) + text 10 = 45 min → 2 jobs of a 30 min budget.
+    assert(plan.jobs.length == 2);
+    assert(plan.jobs[0].items == ["desktop/hue"] && plan.jobs[0].runner == "ubuntu-latest");
+    assert(plan.jobs[1].items == ["desktop/fsx", "text"]);
+    assert(plan.jobs[1].facts["installables"] == ".#x.fsx .#t", "one cache lacking it is enough to build");
+    assert(plan.skipped.length == 2);
+    assert(plan.skipped[0].item == "desktop/hue" && plan.skipped[0].reason == SkipReason.cached
+        && plan.skipped[0].detail == "r2");
+    assert(plan.skipped[1].item == "desktop/llvm" && plan.skipped[1].reason == SkipReason.overBudget);
+    assert(plan.skipped[1].detail.indexOf("ci/with-cache.sh nix build .#x.llvm") > 0);
+}
+
+/**
+GitHub's `build` matrix: one row per build job, or one no-op row when there
+is nothing to build (CIP13), so the job runs and says so.
+*/
+string githubBuildMatrix(in Plan plan, string noopRunner, string system = null) @safe
+{
+    JSONValue[] include;
+    foreach (job; plan.groupJobs(buildGroup).filter!(j => !system.length || j.system == system))
+        include ~= JSONValue([
+            "id": JSONValue(job.id),
+            "system": JSONValue(job.system),
+            "runner": JSONValue(job.runner),
+            "timeout": JSONValue(job.timeoutMinutes),
+            "items": JSONValue(job.items.join(" ")),
+            "installables": JSONValue(job.facts.get("installables", "")),
+            "maxParallelBuilds": JSONValue(job.facts.get("maxParallelBuilds", "1")),
+            "noop": JSONValue(false),
+        ]);
+    if (include.length == 0)
+        include ~= JSONValue([
+            "id": JSONValue("nothing to build"),
+            "system": JSONValue(system),
+            "runner": JSONValue(noopRunner),
+            "timeout": JSONValue(10),
+            "items": JSONValue(""),
+            "installables": JSONValue(""),
+            "maxParallelBuilds": JSONValue("1"),
+            "noop": JSONValue(true),
+        ]);
+    JSONValue matrix = ["include": JSONValue(include)];
+    return matrix.toString(JSONOptions.doNotEscapeSlashes);
+}
+
+@("pipelinePlan.githubBuildMatrix.noopRow")
+@safe
+unittest
+{
+    const empty = parseJSON(githubBuildMatrix(Plan.init, "ubuntu-latest"));
+    assert((() @trusted => empty["include"].array.length)() == 1);
+    assert(empty["include"][0]["noop"].type == JSONType.true_);
+}
+
+/// `matrix`'s rows of `system` (a provider matrix with an `include` list).
+string matrixOfSystem(string matrix, string system) @safe
+{
+    auto root = parseJSON(matrix);
+    JSONValue[] kept;
+    foreach (row; (() @trusted => root["include"].array)())
+        if (row["system"].str == system)
+            kept ~= row;
+    JSONValue result = ["include": JSONValue(kept)];
+    return result.toString(JSONOptions.doNotEscapeSlashes);
+}
+
+///
+@("pipelinePlan.matrixOfSystem.filters")
+@safe
+unittest
+{
+    assert(matrixOfSystem(`{"include":[{"system":"a","x":1},{"system":"b","x":2}]}`, "b")
+        == `{"include":[{"system":"b","x":2}]}`);
+}
+
+/// The plan as a table for a terminal: its jobs, then what it left out.
+string planTable(in Plan plan) @safe
+{
+    string text = format("Plan at refs/perf/data %s%s\n", plan.historyTip.length ? plan.historyTip[0 .. 12] : "(none)",
+        plan.canPush ? "" : " · no cache credentials: nothing is pushed");
+    foreach (job; plan.jobs)
+        text ~= format("  %-10s %-24s %-18s %3d min  %s\n", job.group, job.id, job.runner, job.timeoutMinutes,
+            job.items.join(" "));
+    foreach (s; plan.skipped)
+        text ~= format("  skipped    %-24s %-14s %-12s %s\n", s.item, s.system, wireName(s.reason), s.detail);
+    foreach (d; plan.degradations)
+        text ~= "  degraded   " ~ d ~ "\n";
+    return text;
+}
+
+// === The impure half ===
+
+/**
+Evaluate every Nix target. On a failure, each target of each system is
+evaluated alone, so the error names every attribute that failed (CIP11).
+*/
+Expected!(NixOutput[], string) evaluateTargets(string repoRoot, in NixTarget[] targets) @trusted
+{
+    import sparkles.core_cli.process_utils : runCaptured;
+
+    const flakeRef = "git+file://" ~ repoRoot;
+    const all = runCaptured(evalArgs(evalExpression(flakeRef, targets)), workDir: repoRoot);
+    if (all.succeeded)
+        return parseEvaluation(all.stdout, targets);
+    string[] failures;
+    foreach (t; targets)
+        foreach (system; t.systems)
+        {
+            NixTarget one = NixTarget(t.name, t.attr, [system], t.members, t.caches.dup);
+            const r = runCaptured(evalArgs(evalExpression(flakeRef, [one])), workDir: repoRoot);
+            if (!r.succeeded)
+                failures ~= format("%s (%s) on %s: %s", t.name, t.attrFor(system), system, lastErrorLine(r.stderr));
+        }
+    if (failures.length == 0)
+        failures ~= "the evaluation failed: " ~ lastErrorLine(all.stderr);
+    return err!(NixOutput[])("Nix targets failed to evaluate:\n  " ~ failures.join("\n  "));
+}
+
+private string lastErrorLine(string stderr) @safe pure
+{
+    import std.string : lineSplitter, strip;
+
+    string last;
+    foreach (line; stderr.lineSplitter)
+        if (line.strip.length && line.indexOf("warning:") < 0)
+            last = line.strip;
+    return last;
+}
+
+/**
+Which required caches hold each output (CIP7): one narinfo request per
+output and cache, over one connection per cache, repeated after 2 and 8
+seconds on a transport error or a 5xx. A cache that still cannot answer
+counts as lacking the output, and is reported once as a degradation.
+*/
+CacheState[] askCaches(const ref Placements config, const NixOutput[] outputs, ref string[] degradations) @trusted
+{
+    import core.time : seconds;
+    import std.net.curl : HTTP;
+    import core.thread : Thread;
+
+    auto states = new CacheState[](outputs.length);
+    foreach (cache; config.caches)
+    {
+        auto http = HTTP();
+        http.method = HTTP.Method.head;
+        http.addRequestHeader("User-Agent", "sparkles-ci-pipeline-plan");
+        http.onReceive = (ubyte[] data) => data.length;
+        bool reported;
+        foreach (i, o; outputs)
+        {
+            const target = config.nixTargets.filter!(t => t.name == o.target).front;
+            if (!config.requiredCaches(target).canFind(cache.id))
+                continue;
+            int status = -1;
+            string failure;
+            foreach (attempt; 0 .. 3)
+            {
+                if (attempt)
+                    Thread.sleep(attempt == 1 ? 2.seconds : 8.seconds);
+                const url = narinfoUrl(cache.url, o.outPath);
+                if (url is null)
+                {
+                    failure = "not a store path: " ~ o.outPath;
+                    break;
+                }
+                try
+                {
+                    http.url = url;
+                    http.perform();
+                    status = http.statusLine.code;
+                    if (status < 500)
+                        break;
+                    failure = format("HTTP %d", status);
+                }
+                catch (Exception e)
+                {
+                    status = -1;
+                    failure = e.msg;
+                }
+            }
+            if (status >= 200 && status < 300)
+                states[i].holding ~= cache.id;
+            else
+            {
+                states[i].missing ~= cache.id;
+                if ((status < 0 || status >= 500) && !reported)
+                {
+                    degradations ~= format("cache %s could not be asked (%s): its outputs are planned as missing",
+                        cache.id, failure);
+                    reported = true;
+                }
+            }
+        }
+    }
+    return states;
+}
+
+/// The placement a Nix build job of `system` records its builds under.
+string nixBuildPlacement(string system) @safe pure nothrow => "nix-build-" ~ system;
+
+/// The task id a build job records an output's build as.
+string nixBuildTask(string item) @safe pure nothrow => "nix-build:" ~ item;
+
+/**
+Each output's recorded build duration, the median of its last five
+`nix-build:<item>` tasks on its system's build placement, keyed by
+`<system>:<item>`.
+*/
+ulong[string] nixBuildCosts(string repoRoot, string historyRemote, string tip, in string[] systems,
+    ref string[] degradations) @trusted
+{
+    import std.path : buildPath;
+    import perf_history : canonicalRemote, historyCacheDir, openHistory, placementWallTimes;
+    import placements : median, weightWindow;
+
+    ulong[string] costs;
+    if (!tip.length)
+        return costs;
+    const from = historyRemote.length ? historyRemote : canonicalRemote;
+    auto history = openHistory(historyCacheDir(from), from, buildPath(repoRoot, "nix", "perf-data-signers"));
+    if (history.hasError)
+    {
+        degradations ~= history.error;
+        return costs;
+    }
+    foreach (system; systems)
+    {
+        string[] ignored;
+        ulong[][string] samples;
+        foreach (record; placementWallTimes(history.value, tip, nixBuildPlacement(system), 50, ignored))
+            foreach (id, wall; record)
+                if (id.length > "nix-build:".length && id[0 .. "nix-build:".length] == "nix-build:")
+                {
+                    const item = id["nix-build:".length .. $];
+                    if (samples.get(item, null).length < weightWindow)
+                        samples[item] ~= wall;
+                }
+        foreach (item, walls; samples)
+            costs[system ~ ":" ~ item] = median(walls);
+    }
+    return costs;
+}
+
+/// What `ci pipeline plan` was asked.
+struct PlanRequest
+{
+    string provider; ///
+    string output; /// Where to write the plan's JSON; empty for none.
+    string githubOutput; /// The step's `$GITHUB_OUTPUT`, or empty.
+    string historyRemote; ///
+    bool canPush; /// Whether the run holds credentials for the required caches.
+    bool local; /// Print the plan as a table.
+    string table; /// Also write the table to this file; empty for none.
+}
+
+/// `ci pipeline plan`.
+Expected!(Plan, string) makePlan(string repoRoot, in PlanRequest request, out string placementLines) @trusted
+{
+    import std.path : buildPath;
+    import perf_history : canonicalRemote, historyCacheDir, historyTip, openHistory;
+    import placements_run : loadPlacements, placementMatrix;
+
+    auto loaded = loadPlacements(repoRoot);
+    if (loaded.hasError)
+        return err!Plan(loaded.error);
+    const config = loaded.value;
+
+    string[] degradations;
+    string tip;
+    const from = request.historyRemote.length ? request.historyRemote : canonicalRemote;
+    auto history = openHistory(historyCacheDir(from), from, buildPath(repoRoot, "nix", "perf-data-signers"));
+    if (history.hasError)
+        degradations ~= history.error;
+    else
+    {
+        degradations ~= history.value.degradations;
+        tip = historyTip(history.value, null, long.max);
+    }
+
+    PlanInputs inputs;
+    inputs.historyTip = tip;
+    inputs.canPush = request.canPush;
+    if (config.nixTargets.length)
+    {
+        auto outputs = evaluateTargets(repoRoot, config.nixTargets);
+        if (outputs.hasError)
+            return err!Plan(outputs.error);
+        inputs.outputs = outputs.value;
+        inputs.states = askCaches(config, inputs.outputs, degradations);
+        string[] systems;
+        foreach (o; inputs.outputs)
+            if (!systems.canFind(o.system))
+                systems ~= o.system;
+        inputs.buildCosts = nixBuildCosts(repoRoot, request.historyRemote, tip, systems, degradations);
+    }
+    inputs.degradations = degradations;
+    auto plan = planBuilds(config, inputs, request.provider);
+
+    // The placements' shards, as `ci placements list` renders them (CIC14).
+    placementLines = "tip=" ~ tip ~ "\n";
+    foreach (m; ["test", "sanitize", "extracted"])
+    {
+        const matrix = placementMatrix(config, request.provider, null, m);
+        placementLines ~= "matrix-" ~ m ~ "=" ~ matrix ~ "\n";
+        foreach (b; config.builders)
+            placementLines ~= "matrix-" ~ m ~ "-" ~ b.system ~ "=" ~ matrixOfSystem(matrix, b.system) ~ "\n";
+    }
+    foreach (p; config.placements)
+        foreach (k; 1 .. p.shards + 1)
+            if (auto runner = request.provider in p.runners)
+                plan.jobs ~= PlanJob(p.mode.to!string, format("%s %d/%d", p.name, k, p.shards), p.system, *runner,
+                    p.timeoutMinutes, null, ["placement": p.name, "compiler": p.compiler]);
+    return ok(plan);
+}
+
+/// `ci pipeline plan`: write the plan, render it for the provider, print it.
+auto runPipelinePlan(in PlanRequest request)
+{
+    import std.file : append, write;
+    import std.stdio : stdout;
+    import sparkles.core_cli.args : failRun, ranOk;
+    import commands.files : detectRepoRoot;
+
+    const repoRoot = detectRepoRoot();
+    if (repoRoot is null)
+        return failRun("Could not detect repository root");
+    string placementLines;
+    auto made = makePlan(repoRoot, request, placementLines);
+    if (made.hasError)
+        return failRun(made.error);
+    const plan = made.value;
+    const json = toJson(plan);
+    if (request.output.length)
+        write(request.output, json ~ "\n");
+    if (request.table.length)
+        write(request.table, planTable(plan));
+    if (request.githubOutput.length)
+    {
+        string noopRunner = "ubuntu-latest";
+        string lines = placementLines ~ "matrix-build=" ~ githubBuildMatrix(plan, noopRunner) ~ "\n"
+            ~ "can-push=" ~ (plan.canPush ? "true" : "false") ~ "\n";
+        import placements_run : loadPlacements;
+
+        foreach (b; loadPlacements(repoRoot).value.builders)
+            lines ~= "matrix-build-" ~ b.system ~ "=" ~ githubBuildMatrix(plan, b.runners.get(request.provider,
+                noopRunner), b.system) ~ "\n";
+        append(request.githubOutput, lines);
+    }
+    if (request.local || !request.output.length && !request.githubOutput.length)
+        stdout.write(planTable(plan));
+    return ranOk();
+}
+
+// === Reproducibility across systems (CIP24) ===
+
+/**
+The `nix eval` expression giving the out path of each of `attrs` under
+`packages.<system>` for every one of `systems`: `{ "<attr>" = { "<system>" = "<path>"; }; }`.
+*/
+string outPathsExpression(string flakeRef, in string[] attrs, in string[] systems) @safe pure
+{
+    string e = "let f = builtins.getFlake " ~ nixString(flakeRef) ~ "; in {\n";
+    foreach (a; attrs)
+    {
+        e ~= "  " ~ nixString(a) ~ " = {";
+        foreach (sys; systems)
+            e ~= " " ~ nixString(sys) ~ " = f.packages." ~ attrComponent(sys) ~ "." ~ attrComponent(a) ~ ".outPath;";
+        e ~= " };\n";
+    }
+    return e ~ "}\n";
+}
+
+///
+@("pipelinePlan.outPathsExpression.shape")
+@safe pure
+unittest
+{
+    assert(outPathsExpression("git+file:///r", ["ui-shaders"], ["x86_64-linux", "aarch64-darwin"])
+        == "let f = builtins.getFlake \"git+file:///r\"; in {\n  \"ui-shaders\" = { \"x86_64-linux\" = "
+        ~ "f.packages.x86_64-linux.ui-shaders.outPath; \"aarch64-darwin\" = f.packages.aarch64-darwin.ui-shaders.outPath; };\n}\n");
+}
+
+/**
+Which of `attrs` differ between systems, given each one's NAR hash per
+system (`hashes[attr][system]`): a line per differing attribute naming each
+system's hash, and a line per hash that is missing. Empty when all agree.
+*/
+string[] disagreements(in string[] attrs, in string[] systems, in string[string][string] hashes) @safe pure
+{
+    string[] lines;
+    foreach (a; attrs)
+    {
+        string first;
+        bool differs;
+        string detail;
+        foreach (sys; systems)
+        {
+            const h = a in hashes ? hashes[a].get(sys, null) : null;
+            if (h is null)
+            {
+                lines ~= format("%s on %s: no narinfo in the cache", a, sys);
+                continue;
+            }
+            detail ~= format(" %s=%s", sys, h);
+            if (first is null)
+                first = h;
+            else if (h != first)
+                differs = true;
+        }
+        if (differs)
+            lines ~= a ~ " differs:" ~ detail;
+    }
+    return lines;
+}
+
+///
+@("pipelinePlan.disagreements.namesEach")
+@safe pure
+unittest
+{
+    const string[string][string] same = ["s": ["a": "h1", "b": "h1"]];
+    assert(disagreements(["s"], ["a", "b"], same).length == 0);
+    const string[string][string] diff = ["s": ["a": "h1", "b": "h2"], "t": ["a": "h3"]];
+    assert(disagreements(["s", "t"], ["a", "b"], diff) == ["s differs: a=h1 b=h2", "t on b: no narinfo in the cache"]);
+}
+
+/**
+`ci pipeline compare`: the NAR hash of each of `attrs` on every one of
+`systems`, as the configuration's first default cache reports it, must be
+the same on every system (pipeline CIP24). Nothing is downloaded.
+*/
+auto runPipelineCompare(in string[] attrs, in string[] systems)
+{
+    import std.net.curl : HTTP;
+    import std.stdio : writeln;
+    import sparkles.build_primitives.content_addressing.narinfo : parseNarInfo;
+    import sparkles.core_cli.args : failRun, ranOk;
+    import sparkles.core_cli.process_utils : runCaptured;
+    import commands.files : detectRepoRoot;
+    import placements_run : loadPlacements;
+
+    const repoRoot = detectRepoRoot();
+    if (repoRoot is null)
+        return failRun("Could not detect repository root");
+    auto loaded = loadPlacements(repoRoot);
+    if (loaded.hasError)
+        return failRun(loaded.error);
+    const config = loaded.value;
+    if (!config.defaultCaches.length)
+        return failRun("ci/pipeline.json names no default cache to read NAR hashes from");
+    const cache = config.caches.filter!(c => c.id == config.defaultCaches[0]).front;
+
+    const evaluated = runCaptured(evalArgs(outPathsExpression("git+file://" ~ repoRoot, attrs, systems)),
+        workDir: repoRoot);
+    if (!evaluated.succeeded)
+        return failRun("evaluating the out paths failed: " ~ lastErrorLine(evaluated.stderr));
+    JSONValue paths;
+    try
+        paths = parseJSON(evaluated.stdout);
+    catch (JSONException e)
+        return failRun("the out paths are not JSON: " ~ e.msg);
+
+    string[string][string] hashes;
+    foreach (a; attrs)
+        foreach (sys; systems)
+        {
+            const outPath = (() @trusted => paths[a][sys].str)();
+            const url = narinfoUrl(cache.url, outPath);
+            string text;
+            try
+            {
+                auto http = HTTP(url);
+                http.addRequestHeader("User-Agent", "sparkles-ci-pipeline-compare");
+                ubyte[] received;
+                http.onReceive = (ubyte[] data) { received ~= data; return data.length; };
+                http.perform();
+                if (http.statusLine.code != 200)
+                    continue;
+                text = cast(string) received.idup;
+            }
+            catch (Exception e)
+                return failRun(format("asking %s for %s failed: %s", cache.id, url, e.msg));
+            auto info = parseNarInfo(text);
+            if (info.hasError)
+                return failRun(format("%s's narinfo for %s on %s: %s", cache.id, a, sys, info.error));
+            import std.array : appender;
+
+            auto w = appender!string;
+            info.value.narHash.toString(w);
+            hashes[a][sys] = w[];
+            writeln(format("%s %s %s", a, sys, w[]));
+        }
+    const lines = disagreements(attrs, systems, hashes);
+    if (lines.length)
+        return failRun("the outputs differ between systems or are not cached:\n  " ~ lines.join("\n  "));
+    return ranOk();
+}

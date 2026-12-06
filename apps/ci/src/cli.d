@@ -212,62 +212,172 @@ struct Ci
 // === ci pipeline ===
 
 @(Command("pipeline",
-    shortDescription: "Every CI job's work, on the build graph's shared store (§1.3)",
-    description: "Runs the tests (the placement's legs and coverage), the sanitized tests (LDC on "
-    ~ "Linux), the extracted modes, the repository's checks and commit scopes as one build graph run, "
-    ~ "then the examples, the slow tests and the determinism check, and reports each CI job: ran, or "
-    ~ "skipped and why. With --placement, only that placement's mode runs.",
+    shortDescription: "Plan CI's jobs, or run every CI job's work on one machine (pipeline §3, §11)",
 ))
 struct PipelineCommand
 {
-    @(Option(`placement`, description: "Run only this placement of ci/placements.json: its mode, legs and coverage."))
-    string placement;
-
-    @(Option(`shard`, description: "With --placement: which of its shards this run is, as K/N."))
-    string shard;
-
-    @(Option(`history-tip`, description: "With --shard: the refs/perf/data commit to pack from."))
-    string historyTip;
-
-    @(Option(`from`, description: "Only these packages, by name."))
-    string[] from;
-
-    @(Option(`F|fail-fast`, description: "Stop at the first failure."))
-    bool failFast;
-
-    @(Option(`jobs`, description: "The weighted capacity running tasks may claim at once."))
-    string jobs;
-
-    @(Option(`interlaced`, description: "Stream each task's lines as they arrive."))
-    bool interlaced;
-
-    @(Option(`determinism-sample`,
-        description: "How many compiles, and how many other actions, the determinism check re-executes (default 4)."))
-    string determinismSample;
-
-    @(Option(`dry-run`, description: "Print the build graph's plan, its sanitized tests included, and run nothing."))
-    bool dryRun;
-
-    @(Flatten) HistoryOptions history;
-    @(Flatten) ContainmentOptions containment;
-
-    RunExpected!void run()
+    @(Command("run", isDefault: true,
+        shortDescription: "Every CI job's work, on the build graph's shared store (pipeline §11)",
+        description: "Runs the tests (the placement's legs and coverage), the sanitized tests (LDC on "
+        ~ "Linux), the extracted modes, the repository's checks and commit scopes as one build graph run, "
+        ~ "then the examples, the slow tests and the determinism check, and reports each CI job: ran, or "
+        ~ "skipped and why. With --placement, only that placement's mode runs.",
+    ))
+    struct Run
     {
-        import pipeline : PipelineRequest, runPipeline;
+        @(Option(`placement`, description: "Run only this placement of ci/pipeline.json: its mode, legs and coverage."))
+        string placement;
 
-        if (shard.length && !placement.length)
-            return failRun("--shard needs --placement", 2);
-        if (dryRun && interlaced)
-            return failRun("--dry-run prints a plan, which --interlaced has no lines to stream", 2);
-        if (jobs.length && !parseCapacity(jobs))
-            return failRun("--jobs takes a positive capacity", 2);
-        if (determinismSample.length && !parseCapacity(determinismSample))
-            return failRun("--determinism-sample takes a positive count", 2);
-        return contained!(() => runPipeline(PipelineRequest(placement: placement, shard: shard,
-            historyTip: historyTip, historyRemote: history.historyRemote, from: from, failFast: failFast,
-            jobs: jobs.length ? parseCapacity(jobs) : 0, interlaced: interlaced,
-            determinismSample: determinismSample.length ? parseCapacity(determinismSample) : 4,
-            dryRun: dryRun)))(containment, dryRun);
+        @(Option(`shard`, description: "With --placement: which of its shards this run is, as K/N."))
+        string shard;
+
+        @(Option(`history-tip`, description: "With --shard: the refs/perf/data commit to pack from."))
+        string historyTip;
+
+        @(Option(`from`, description: "Only these packages, by name."))
+        string[] from;
+
+        @(Option(`F|fail-fast`, description: "Stop at the first failure."))
+        bool failFast;
+
+        @(Option(`jobs`, description: "The weighted capacity running tasks may claim at once."))
+        string jobs;
+
+        @(Option(`interlaced`, description: "Stream each task's lines as they arrive."))
+        bool interlaced;
+
+        @(Option(`determinism-sample`,
+            description: "How many compiles, and how many other actions, the determinism check re-executes (default 4)."))
+        string determinismSample;
+
+        @(Option(`dry-run`, description: "Print the build graph's plan, its sanitized tests included, and run nothing."))
+        bool dryRun;
+
+        @(Flatten) HistoryOptions history;
+        @(Flatten) ContainmentOptions containment;
+
+        RunExpected!void run()
+        {
+            import pipeline : PipelineRequest, runPipeline;
+
+            if (shard.length && !placement.length)
+                return failRun("--shard needs --placement", 2);
+            if (dryRun && interlaced)
+                return failRun("--dry-run prints a plan, which --interlaced has no lines to stream", 2);
+            if (jobs.length && !parseCapacity(jobs))
+                return failRun("--jobs takes a positive capacity", 2);
+            if (determinismSample.length && !parseCapacity(determinismSample))
+                return failRun("--determinism-sample takes a positive count", 2);
+            return contained!(() => runPipeline(PipelineRequest(placement: placement, shard: shard,
+                historyTip: historyTip, historyRemote: history.historyRemote, from: from, failFast: failFast,
+                jobs: jobs.length ? parseCapacity(jobs) : 0, interlaced: interlaced,
+                determinismSample: determinismSample.length ? parseCapacity(determinismSample) : 4,
+                dryRun: dryRun)))(containment, dryRun);
+        }
+}
+
+    @(Command("plan",
+        shortDescription: "The plan of a CI run: its jobs, and every job it leaves out and why (pipeline §3)",
+        description: "Evaluates ci/pipeline.json's Nix targets, asks the required caches for each output, packs "
+        ~ "the missing ones and the placements' shards into jobs from refs/perf/data, and writes the plan. "
+        ~ "--provider github also sets each matrix as an output of the step.",
+    ))
+    struct Plan
+    {
+        @(Option(`provider`, description: "github, circleci or local (default: github under GitHub Actions, else local)."))
+        string provider;
+
+        @(Option(`output`, description: "Write the plan's JSON to this file."))
+        string output;
+
+        @(Option(`github-output`, description: "Append the matrices to this file, the step's $GITHUB_OUTPUT."))
+        string githubOutput;
+
+        @(Option(`can-push`, description: "The run holds credentials for the required caches (CIP19)."))
+        bool canPush;
+
+        @(Option(`table`, description: "Also write the plan as a table to this file, for a report."))
+        string table;
+
+        @(Flatten) HistoryOptions history;
+
+        RunExpected!void run()
+        {
+            import std.process : environment;
+            import pipeline_plan : PlanRequest, runPipelinePlan;
+
+            string p = provider.length ? provider : environment.get("GITHUB_ACTIONS") == "true" ? "github" : "local";
+            if (!["github", "circleci", "local"].canFind(p))
+                return failRun("--provider takes github, circleci or local", 2);
+            return runPipelinePlan(PlanRequest(provider: p == "local" ? "github" : p, output: output,
+                githubOutput: githubOutput, historyRemote: history.historyRemote, canPush: canPush,
+                local: p == "local", table: table));
+        }
+    }
+
+    @(Command("utilization",
+        shortDescription: "How busy each step of a CI run kept its runner, and the under-used steps (pipeline §7)",
+        description: "Joins the sampler files under --samples with the steps of the run's attempt, as the "
+        ~ "GitHub API reports them (GITHUB_TOKEN), and reports each step's CPU and memory use and every "
+        ~ "under-utilization finding, to the step summary and to --output.",
+    ))
+    struct Utilization
+    {
+        @(Option(`samples`, description: "The directory holding the jobs' *.samples files."))
+        string samples;
+
+        @(Option(`repo`, description: "owner/repo (default: $GITHUB_REPOSITORY)."))
+        string repo;
+
+        @(Option(`run-id`, description: "The workflow run (default: $GITHUB_RUN_ID)."))
+        string runId;
+
+        @(Option(`attempt`, description: "The run's attempt (default: $GITHUB_RUN_ATTEMPT, else 1)."))
+        string attempt;
+
+        @(Option(`output`, description: "Also write the Markdown report to this file."))
+        string output;
+
+        RunExpected!void run()
+        {
+            import std.conv : ConvException, to;
+            import std.process : environment;
+            import utilization : runUtilization;
+
+            const r = repo.length ? repo : environment.get("GITHUB_REPOSITORY", "");
+            const id = runId.length ? runId : environment.get("GITHUB_RUN_ID", "");
+            const at = attempt.length ? attempt : environment.get("GITHUB_RUN_ATTEMPT", "1");
+            if (!samples.length || !r.length || !id.length)
+                return failRun("utilization needs --samples, a repository and a run id", 2);
+            try
+                return runUtilization(samples, r, id.to!long, at.to!long, output);
+            catch (ConvException)
+                return failRun("--run-id and --attempt take numbers", 2);
+        }
+    }
+
+    @(Command("compare",
+        shortDescription: "Check that outputs are the same bytes on every system, from the cache's NAR hashes (CIP24)",
+        description: "Evaluates packages.<system>.<attr> for each attribute and system, reads each output's "
+        ~ "narinfo from ci/pipeline.json's first default cache, and fails naming every attribute whose NAR "
+        ~ "hash differs between systems or that the cache does not hold.",
+    ))
+    struct Compare
+    {
+        @(Option(`attr`, description: "An attribute of packages.<system>; repeat for several."))
+        string[] attrs;
+
+        @(Option(`system`, description: "A system to compare; repeat for several."))
+        string[] systems;
+
+        RunExpected!void run()
+        {
+            import pipeline_plan : runPipelineCompare;
+
+            if (attrs.length == 0 || systems.length < 2)
+                return failRun("compare needs at least one --attr and two --system", 2);
+            return runPipelineCompare(attrs, systems);
+        }
     }
 }
 
@@ -433,7 +543,7 @@ struct TestCommand
     bool watch;
 
     @(Option(`placement`,
-        description: "The placement of ci/placements.json this run belongs to: its legs and "
+        description: "The placement of ci/pipeline.json this run belongs to: its legs and "
         ~ "coverage choose what runs, and its run record names it."))
     string placement;
 
@@ -1009,12 +1119,12 @@ struct GraphCommand
 
 // === ci placements ===
 
-@(Command("placements", shortDescription: "The placements of ci/placements.json (CIC14)"))
+@(Command("placements", shortDescription: "The placements of ci/pipeline.json (CIC14)"))
 struct PlacementsCommand
 {
     @(Command("list",
         shortDescription: "Print the placements' shards as a CI provider's matrix",
-        description: "Prints ci/placements.json's shards as a CI provider's matrix, with the "
+        description: "Prints ci/pipeline.json's shards as a CI provider's matrix, with the "
         ~ "refs/perf/data commit every shard reads. With --github-output, also sets them as the "
         ~ "step's outputs.",
     ))
@@ -1208,9 +1318,9 @@ struct CheckCommand
     }
 
     @(Command("workflow-matrices",
-        shortDescription: "Check that the workflows' job matrices are ci/placements.json's",
+        shortDescription: "Check that the workflows' job matrices are ci/pipeline.json's",
         description: "GitHub's platform matrix and each CircleCI job's parallelism are written from "
-        ~ "ci/placements.json by `ci fix workflow-matrices`; this fails naming a workflow that says otherwise.",
+        ~ "ci/pipeline.json by `ci fix workflow-matrices`; this fails naming a workflow that says otherwise.",
     ))
     struct WorkflowMatrices
     {
@@ -1300,7 +1410,7 @@ struct CheckCommand
 struct FixCommand
 {
     @(Command("workflow-matrices",
-        shortDescription: "Write the workflows' job matrices from ci/placements.json",
+        shortDescription: "Write the workflows' job matrices from ci/pipeline.json",
     ))
     struct WorkflowMatrices
     {
@@ -1806,7 +1916,7 @@ struct CacheCommand
     @(Command("pin-costs",
         shortDescription: "Write the toolchain build plan's cost file (TC23)",
         description: "Each pin's median recorded build time on refs/perf/data, and "
-        ~ "ci/placements.json's budget.",
+        ~ "ci/pipeline.json's budget.",
     ))
     struct PinCosts
     {

@@ -72,9 +72,10 @@ in
         cargo = toolchain;
       };
 
-      lock = (pkgs.callPackage ../../../libs/iroh-send/package.nix { }).lock;
+      # The desktop package's committed lock and patch step, so both build
+      # the same tree.
+      inherit (pkgs.callPackage ../../../libs/iroh-send/package.nix { }) lock postPatch;
       cargoDeps = rustPlatform.importCargoLock { lockFile = lock; };
-      bridge = ../../../libs/iroh-send/rust;
 
       # Rust's spelling of each ABI's target.
       rustTarget = {
@@ -88,17 +89,11 @@ in
         {
           pname = "sparkles-iroh-send-android";
           inherit (pkgs.sendme) version src;
-          inherit cargoDeps;
+          inherit cargoDeps postPatch;
           nativeBuildInputs = [
             rustPlatform.cargoSetupHook
             toolchain
           ];
-
-          postPatch = ''
-            cp ${bridge}/sparkles_iroh_send.rs ${bridge}/sparkles_iroh_receive.rs ${bridge}/iroh_collection.rs src/
-            cat ${bridge}/targets.toml >> Cargo.toml
-            cp ${lock} Cargo.lock
-          '';
 
           # Every shipped library 16 KB-aligned (`pageAlignFlags`).
           RUSTFLAGS = "-C link-arg=${ndk.pageAlignFlags}";

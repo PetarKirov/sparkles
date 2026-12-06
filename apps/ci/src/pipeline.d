@@ -132,7 +132,7 @@ RunExpected!void runPipeline(in PipelineRequest r)
         auto loaded = loadPlacements(root);
         const p = loaded.hasError ? null : loaded.value.find(r.placement);
         if (p is null)
-            return failRun(loaded.hasError ? loaded.error : "ci/placements.json has no placement " ~ r.placement);
+            return failRun(loaded.hasError ? loaded.error : "ci/pipeline.json has no placement " ~ r.placement);
         mode = text(p.mode);
         serialLeg = p.serialLeg;
         parallelLeg = p.parallelLeg;
@@ -482,7 +482,7 @@ RunExpected!void runPipeline(in PipelineRequest r)
         "pin-plan", "pin-build", "pin-cache", "ci"];
     foreach (job; ciJobs)
         if (!verdicts.any!(v => v.job == job))
-            skip(job, job == "placements" ? "CI's planning job: the pipeline reads ci/placements.json itself"
+            skip(job, job == "placements" ? "CI's planning job: the pipeline reads ci/pipeline.json itself"
                 : job == "ci" ? "the jobs' aggregate: this report"
                 : job == "slow-tests-list" ? "the slow tests' matrix: slow-tests runs them"
                 : "placement " ~ r.placement);

@@ -149,7 +149,7 @@ condition.
 
 **Method:** run one fixture compile through the store in each state, with
 every input file older than the digest cache's two-second window
-([BGK5](../build-graph/SPEC.md#_5-keys-and-the-input-manifest)), and check
+([BGK5](../../build-primitives/build-graph/SPEC.md#_5-keys-and-the-input-manifest)), and check
 `cache.outcome` and `cache.miss-reason`.
 
 **Falsifying scenarios:** a cold store, `no-entry`; a result evicted while its

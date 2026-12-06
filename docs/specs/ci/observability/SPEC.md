@@ -46,10 +46,10 @@ This specification makes measurement part of the machinery that already runs
 the work. A _run_ is one `ci` command executing a graph of _tasks_; a task
 whose work is one tool invocation is an _action_: a compile, an archive, a
 link, a generator that writes source files, or a test binary's run. The
-[task DAG](../task-dag/SPEC.md) executes tasks, and each process it starts
+[task DAG](../../build-primitives/task-dag/SPEC.md) executes tasks, and each process it starts
 runs under [Event Horizon](../../event-horizon/SPEC.md#_13-5-supervised-runs-m19)'s
 supervision, which accounts for the whole process tree. The
-[build graph](../build-graph/SPEC.md) turns builds into actions and reuses
+[build graph](../../build-primitives/build-graph/SPEC.md) turns builds into actions and reuses
 their results from a content-addressed store; it reports each lookup's
 outcome and asks the compiler and linker for compact summaries of their own
 work. The [test runner](../../test-runner/SPEC.md)'s core reports each test.
@@ -255,7 +255,7 @@ run, and **must not** fail the action.
 
 **OBA4: Queue wait.** `task.queue` **must** be measured from the executor's
 `TaskReady` event to its `TaskStarted` event for the same task, on the
-executor's clock ([TDM12](../task-dag/SPEC.md#_3-5-events)).
+executor's clock ([TDM12](../../build-primitives/task-dag/SPEC.md#_3-5-events)).
 
 **OBA5: The measurement table.** The executor **must** own one fixed-size
 measurement block per planned task, filled from the task's observation when
@@ -266,7 +266,7 @@ instances, **must** be written to the action's measurement directory (OBD8)
 and collected into the record when the run ends.
 
 _Rationale:_ events hold no pointers
-([T7](../task-dag/decisions.md#t7-events-hold-no-pointers)), and a
+([T7](../../build-primitives/task-dag/decisions.md#t7-events-hold-no-pointers)), and a
 measurement block in every event would enlarge every event. Live reporters
 need only the running tasks' memory and CPU, which `TaskUsage` already carries.
 
@@ -321,7 +321,7 @@ series without stall times on both sides is never marked.
 
 **OBA7: Cache outcome.** Every build-graph action **must** record
 `cache.outcome`: `hit`, `miss`, `uncacheable` (a test whose result may not be
-reused, [BGX3](../build-graph/SPEC.md#_9-test-actions-and-result-reuse)) or
+reused, [BGX3](../../build-primitives/build-graph/SPEC.md#_9-test-actions-and-result-reuse)) or
 `unpublished` (a miss whose result was not published, such as a failed
 action).
 
@@ -329,7 +329,7 @@ action).
 of this list that applies:
 
 1. `corrupt`: a manifest of its declared key matches, and its result failed
-   the digest check ([BGS6](../build-graph/SPEC.md#_6-the-shared-store));
+   the digest check ([BGS6](../../build-primitives/build-graph/SPEC.md#_6-the-shared-store));
 2. `evicted`: a manifest matches and its result is missing; or the declared
    key has no manifest and is in the eviction journal (OBA9);
 3. `input-changed`: the declared key has manifests and none matches, and the
@@ -339,7 +339,7 @@ of this list that applies:
 4. `absent-appeared`: as `input-changed`, but the most recently used manifest
    differs only in an absent candidate that now exists, which the record names;
 5. `conservative`: the action is keyed by whole roots
-   ([BGK6](../build-graph/SPEC.md#_5-keys-and-the-input-manifest));
+   ([BGK6](../../build-primitives/build-graph/SPEC.md#_5-keys-and-the-input-manifest));
 6. `no-entry`: anything else.
 
 **OBA9: The eviction journal.** The store **must** keep a journal of the
@@ -425,9 +425,9 @@ that a hit and a miss replay the same diagnostics.
 
 **OBC5: Sources from the manifest.** The module and source-size metrics
 **must** come from the compile's input manifest
-([BGK2](../build-graph/SPEC.md#_5-keys-and-the-input-manifest)). Lines **must**
+([BGK2](../../build-primitives/build-graph/SPEC.md#_5-keys-and-the-input-manifest)). Lines **must**
 be counted while digesting, and the digest cache
-([BGK5](../build-graph/SPEC.md#_5-keys-and-the-input-manifest)) **must** keep
+([BGK5](../../build-primitives/build-graph/SPEC.md#_5-keys-and-the-input-manifest)) **must** keep
 each file's line count beside its digest, so that a cached digest still yields
 its lines.
 
@@ -595,7 +595,7 @@ results it evicted, by count and bytes.
 metrics:
 
 - **Toolchain:** the toolchain identity digest
-  ([BGT1](../build-graph/SPEC.md#_8-toolchain-identity)), and the compiler's
+  ([BGT1](../../build-primitives/build-graph/SPEC.md#_8-toolchain-identity)), and the compiler's
   and linker's vendor and version;
 - **Source:** the commit, whether the tree was dirty, and, for CI runs only,
   the branch name or pull request number;
@@ -605,7 +605,7 @@ metrics:
   governor, whether it runs under a hypervisor, the load average at start, the
   cgroup tier, and `perf_event_paranoid`;
 - **Run:** the command and its options, normalized like an action's argument
-  vector ([BGA6](../build-graph/SPEC.md#_4-the-action-graph)), the families
+  vector ([BGA6](../../build-primitives/build-graph/SPEC.md#_4-the-action-graph)), the families
   enabled, the capacity, the backend, and in CI the provider and the runner
   labels that OBP3 allows.
 
@@ -755,8 +755,8 @@ It is a name, never an ordering input.
 
 **OBD2: Series keys.** Each task in a record **must** carry a
 [series key](../../../glossary.md#series-key): the SHA-256 of its `TaskId`
-([TDM1](../task-dag/SPEC.md#_3-1-task-nodes)) and, for a build-graph action, of
-its variant key ([BGV1](../build-graph/SPEC.md#_3-variants)) with the
+([TDM1](../../build-primitives/task-dag/SPEC.md#_3-1-task-nodes)) and, for a build-graph action, of
+its variant key ([BGV1](../../build-primitives/build-graph/SPEC.md#_3-variants)) with the
 toolchain identity replaced by the compiler's vendor. A task id **must not**
 itself embed a toolchain identity or a result key. A build-graph action's task
 id **must** have the form `<kind>:<package>:<role>:<vendor>:<d>`, where
@@ -807,21 +807,21 @@ as a compile's summary and the analyses of its outputs, **must**:
 
 - be written into a measurement directory beside the action's output
   directory, which argument normalization replaces by a placeholder of its own
-  ([BGA6](../build-graph/SPEC.md#_4-the-action-graph)), so its path does not
+  ([BGA6](../../build-primitives/build-graph/SPEC.md#_4-the-action-graph)), so its path does not
   enter the key;
-- not be declared outputs ([BGA3](../build-graph/SPEC.md#_4-the-action-graph)),
+- not be declared outputs ([BGA3](../../build-primitives/build-graph/SPEC.md#_4-the-action-graph)),
   nor be read by any dependent action;
 - be stored with the result as metadata, like its diagnostics
-  ([BGA7](../build-graph/SPEC.md#_4-the-action-graph));
+  ([BGA7](../../build-primitives/build-graph/SPEC.md#_4-the-action-graph));
 - under the Nix backend, be a separate derivation output that the backends'
-  agreement ([BGN5](../build-graph/SPEC.md#_10-the-nix-backend)) does not
+  agreement ([BGN5](../../build-primitives/build-graph/SPEC.md#_10-the-nix-backend)) does not
   compare, so that content addressing still stops at an unchanged object.
 
 **OBD9: A hit's stored measurements.** A hit **must** record its own
 measurements, such as `task.wall` for the lookup, and, in a separate `stored`
 member, the measurements stored with the result it reused and the run
 identifier of the run that produced it. A test skipped by a shared verdict
-([BGX4](../build-graph/SPEC.md#_9-test-actions-and-result-reuse)) records, in
+([BGX4](../../build-primitives/build-graph/SPEC.md#_9-test-actions-and-result-reuse)) records, in
 the same member, the run identifier of the run that published the verdict.
 Stored measurements **must not** enter a comparison or a history series unless
 asked for.
@@ -1074,7 +1074,7 @@ nothing, and its report says so.
 **OBG4: The noise model.** Each series' noise **must** be estimated, separately
 for each gate metric and from that metric's samples, from executions with
 equal inputs. An action's **input key** is its result key for
-a compile and its declared key ([BGK1](../build-graph/SPEC.md#_5-keys-and-the-input-manifest))
+a compile and its declared key ([BGK1](../../build-primitives/build-graph/SPEC.md#_5-keys-and-the-input-manifest))
 otherwise. From the series' history with head's comparability key:
 
 1. group the measured samples that OBG1 admits by input key, and order each group by run
@@ -1120,7 +1120,7 @@ exit status zero.
 **OBG7: Exit statuses.** `ci perf compare --gate` **must** exit 1 when any
 gated series regresses, and 0 otherwise. A selector that matches no record, or
 an unreadable record, is a planning failure with exit status 1
-([TDC5](../task-dag/SPEC.md#_5-structured-cancellation-and-fail-fast)) and a
+([TDC5](../../build-primitives/task-dag/SPEC.md#_5-structured-cancellation-and-fail-fast)) and a
 message naming it. An improvement beyond the threshold is reported, never
 gated.
 
@@ -1154,7 +1154,7 @@ ambiguous, or matches nothing, is an error naming the candidates.
 job metrics, and a table of its tasks in presentation order, with wall time,
 CPU time, stall times, peak memory, instructions and cache outcome, and each
 value's quality marker. `--task` filters by the task-DAG selector forms
-([TDS4](../task-dag/SPEC.md#_2-2-from)) applied to task ids.
+([TDS4](../../build-primitives/task-dag/SPEC.md#_2-2-from)) applied to task ids.
 
 **OBQ3: `compare`.** `ci perf compare` **must** print the comparison's gate
 metric, or the reason it has none (OBG10), and one row per series of either
@@ -1177,7 +1177,7 @@ other command fetches lazily what it needs (OBH9).
 
 **OBQ6: Machine output.** `--json FILE` **must** write one JSON document with
 the content of the human report, in the vocabulary's ids and units
-([TDO5](../task-dag/SPEC.md#_7-5-machine-output)).
+([TDO5](../../build-primitives/task-dag/SPEC.md#_7-5-machine-output)).
 
 **OBQ7: A small closure.** `ci perf` **must** work in `.#ci-minimal`, needing
 only git and network access.
@@ -1196,14 +1196,14 @@ history, as the run importer does.
 run's wall time, CPU time, critical path, parallel efficiency, hit count and
 largest task memory, and the five tasks with the longest wall time. These
 lines are timings, which the plain transcript omits when timings are off
-([TDO3](../task-dag/SPEC.md#_7-3-non-tty-default)).
+([TDO3](../../build-primitives/task-dag/SPEC.md#_7-3-non-tty-default)).
 
 **OBU2: TTY summaries.** The TTY reporter **must** show the same summary as a
 table after the live region ends, and each running task's CPU time and memory
-as `TaskUsage` events arrive ([TDO2](../task-dag/SPEC.md#_7-2-interactive-tty)).
+as `TaskUsage` events arrive ([TDO2](../../build-primitives/task-dag/SPEC.md#_7-2-interactive-tty)).
 
 **OBU3: CI provider summaries.** Under a provider with a step summary
-([TDO6](../task-dag/SPEC.md#_7-6-ci-provider-integration)), the reporter
+([TDO6](../../build-primitives/task-dag/SPEC.md#_7-6-ci-provider-integration)), the reporter
 **must** write the summary of OBU1 as a Markdown table with the ten slowest
 tasks, and, when a comparison ran, its gate metric, its regressions and the
 count of ungated series by reason.

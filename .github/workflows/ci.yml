@@ -3,8 +3,10 @@ name: CI
 on:
   # The rebuild path. When a merge lands a tree no pull request built (the base
   # moved under it), `main-checks.yml` calls this workflow as a reusable one, so
+
   # the jobs below run inside that push's own run and their checks land on the
   # pushed commit. Calling rather than dispatching is deliberate: a workflow's
+
   # `GITHUB_TOKEN` cannot reliably trigger a `workflow_dispatch`, and a dispatch
   # would race the branch tip rather than naming the commit it is judging.
   workflow_call:
@@ -21,34 +23,33 @@ on:
         required: false
       NIX_R2_SIGNING_KEY:
         required: false
+      # The documentation preview; the rebuild path deploys none.
+      CLOUDFLARE_API_TOKEN:
+        required: false
 
   # Manual runs against any ref.
   workflow_dispatch:
 
-  # Merge queues. Enabling one is a repository setting, not a workflow change:
-  # the queue builds its own ref from the pull requests it batches and runs this
-  # workflow against it, which is the *only* run that ever sees the combined
-  # result. See the note below on why that matters here.
+  # Merge queues: the queue's run is the only one that sees the batched result.
   merge_group:
 
   # Run this workflow for all PRs:
   pull_request:
 
-# Every job below runs on every event above, and none of them carries an `if:`
-# guard. That is deliberate, and it is the property to preserve when editing:
+# The jobs come from a plan (docs/specs/ci/pipeline/SPEC.md). The `plan` job
+# evaluates `ci/pipeline.json`'s Nix targets, asks the R2 cache for each
+# output, packs the missing ones and the placements' test shards into jobs,
+# and every other job takes its matrix from the plan's outputs.
 #
-#   * A merge-queue run that skipped the matrix would gate merges on nothing —
-#     testing the batched result is the entire purpose of a queue. The guards
-#     that used to sit here (`event_name != 'merge_group'`, and before that
-#     `== 'pull_request'`) would have made adopting one silently vacuous.
-#   * A *called* workflow reports the caller's event, so on `main-checks.yml`'s
-#     rebuild path `github.event_name` is `push`. A job gated to `pull_request`
-#     would make that rebuild report green having built nothing.
+# Jobs are chosen from data, never from the event (CIP12): a called workflow
+# sees its caller's `push` event, and a merge-queue run is the only run that
+# tests a batch, so a guard on `github.event_name` could make a run report
+# green having built nothing. A job may be conditional on a plan output; the
+# `CI` job then fails any planned job that did not succeed (CIP14).
 #
-# The guards existed for the `push`-to-`main` and `schedule` triggers this
-# workflow no longer has: `main-checks.yml` owns the default branch and
-# `link-check.yml` owns the nightly sweep. Nothing reaching this file now wants
-# less than the full matrix, so gate on the trigger list, not on `if:`.
+# Each system has a bootstrap job that starts with the run and makes sure the
+# CI tool and its development shell are in R2 before that system's jobs start
+# (CIP15), so no job builds them a second time.
 
 # Least privilege by default: no job here writes to the repository. The R2
 # cache push authenticates with its own keys, not GITHUB_TOKEN.
@@ -66,59 +67,322 @@ env:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
+
   # Superseded PR pushes are worth cancelling; a dispatched rebuild of `main` is
   # not — it is the only thing standing behind that commit's checks.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The test shards come from data, not from this file (CIC14, apps/ci PLAN
-  # M3a). `ci/placements.json` declares each placement: its system, compiler,
-  # test mode, shard count and runner. `ci placements list` turns that into
-  # one matrix per mode, and names the `refs/perf/data` commit every shard
-  # packs from. Each shard then runs `ci test --placement P --shard K/N`,
-  # which packs the placement's packages longest first by the median wall time
-  # of their last five recorded runs (observability OD21), so no workflow
-  # names a package and a package added to dub.sdl is tested without editing
-  # one. Each shard uploads its run record; `main-checks.yml` appends the
-  # records of the run that validated `main`'s tree to the history.
-  placements:
-    name: Plan the test shards
+  # The plan (pipeline §3–§6). It runs the API-only CI tool, which it builds and
+  # pushes itself when R2 lacks it (CIP16), on Determinate Nix, whose
+
+  # `eval-cores` evaluates the targets of all three systems in parallel
+  # (CPD12). Beside the plan it runs the checks that only read the tree, and
+
+  # the toolchain's build plan and cache gate (TC23).
+  plan:
+    name: Plan the run
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
     outputs:
-      test: ${{ steps.plan.outputs.matrix-test }}
-      sanitize: ${{ steps.plan.outputs.matrix-sanitize }}
-      extracted: ${{ steps.plan.outputs.matrix-extracted }}
       tip: ${{ steps.plan.outputs.tip }}
+      can-push: ${{ steps.plan.outputs.can-push }}
+      matrix-test-x86_64-linux: ${{ steps.plan.outputs.matrix-test-x86_64-linux }}
+      matrix-test-aarch64-linux: ${{ steps.plan.outputs.matrix-test-aarch64-linux }}
+      matrix-test-aarch64-darwin: ${{ steps.plan.outputs.matrix-test-aarch64-darwin }}
+      matrix-sanitize-x86_64-linux: ${{ steps.plan.outputs.matrix-sanitize-x86_64-linux }}
+      matrix-extracted-x86_64-linux: ${{ steps.plan.outputs.matrix-extracted-x86_64-linux }}
+      matrix-build-x86_64-linux: ${{ steps.plan.outputs.matrix-build-x86_64-linux }}
+      matrix-build-aarch64-linux: ${{ steps.plan.outputs.matrix-build-aarch64-linux }}
+      matrix-build-aarch64-darwin: ${{ steps.plan.outputs.matrix-build-aarch64-darwin }}
+      pin-matrix: ${{ steps.pins.outputs.matrix }}
+      pin-any: ${{ steps.pins.outputs.any }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-
-      - name: List the placements and their history
-        id: plan
-        run: nix run .#ci-minimal -- placements list --github-output "$GITHUB_OUTPUT"
-
-  test:
-    name: test (${{ matrix.placement }}, ${{ matrix.shard }})
-    needs: placements
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.placements.outputs.test) }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.timeout }}
-    steps:
-      - name: Checkout
+      - &checkout
+        name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
+      # CIP20: every Linux and macOS job samples its runner from its second step on.
+      - &sampler-start
+        name: Start the sampler
+        run: ci/sampler.sh start "$RUNNER_TEMP/runner.samples"
+
+      - name: Install Determinate Nix
+        uses: DeterminateSystems/determinate-nix-action@v3
+
+      - &setup-nix
+        name: Setup Nix
+        uses: ./.github/actions/setup-nix
+        with:
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
+          substituters: ${{ vars.SUBSTITUTERS }}
+
+      - name: Build and push the CI tool
+        env: &r2-env
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
+        run: ci/with-cache.sh nix build --no-link --print-build-logs .#ci-minimal
+
+      - name: Plan the jobs
+        id: plan
+        env:
+          CAN_PUSH: ${{ secrets.R2_ACCESS_KEY_ID != '' }}
+        run: |
+          args=()
+          [ "$CAN_PUSH" = true ] && args+=(--can-push)
+          nix run .#ci-minimal -- pipeline plan --provider github --github-output "$GITHUB_OUTPUT" \
+            --output "$RUNNER_TEMP/plan.json" --table "$RUNNER_TEMP/plan.txt" "${args[@]}"
+
+      - name: Upload the plan
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: pipeline-plan
+          path: |
+            ${{ runner.temp }}/plan.json
+            ${{ runner.temp }}/plan.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # CIP26: the plan on the pull request as soon as there is one; the
+      # report job replaces it with the jobs' results. A run that cannot
+      # write to the pull request (a fork's) keeps it in the step summary.
+      - name: Post the plan to the pull request
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "### CI plan"
+            echo
+            echo "The plan of [run $GITHUB_RUN_ID]($RUN_URL); its report replaces this comment once every job has finished."
+            echo
+            echo '```text'
+            cat "$RUNNER_TEMP/plan.txt"
+            echo '```'
+          } > "$RUNNER_TEMP/comment.md"
+          cat "$RUNNER_TEMP/comment.md" >> "$GITHUB_STEP_SUMMARY"
+          ci/pr-comment.sh ci-pipeline "$(cat "$RUNNER_TEMP/comment.md")" \
+            || echo "::warning::the plan could not be posted to the pull request; it is in the step summary"
+
+      # The `@slow` tests run in the test shards' parallel legs (placements'
+      # `slow`); the scan fails on a slow test without a name, or on none.
+      - name: Scan the sources for @slow tests
+        run: nix run .#ci-minimal -- slow-tests list
+
+      # Every symbol a spec's evidence column cites must exist in the tree; the
+      # pre-commit hook of the same name can be skipped, this cannot.
+      - name: Every cited symbol resolves
+        run: nix run .#ci-minimal -- check spec-evidence
+
+      - name: Every shipped component is credited
+        run: nix run .#ci-minimal -- check credits
+
+      # TC23: the toolchain outputs R2 lacks, planned onto `pin-build` by their
+      # recorded build cost; a pull request that leaves the toolchain alone
+      # plans nothing, at one HEAD request per output.
+      - name: Plan the builds of missing toolchain outputs
+        id: pins
+        run: |
+          nix run .#ci-minimal -- cache pin-costs "$RUNNER_TEMP/pin-costs.json"
+          nix run .#toolchain-pin-check -- --plan --costs "$RUNNER_TEMP/pin-costs.json" \
+            --github-output "$GITHUB_OUTPUT"
+
+      # With nothing to build, the gate runs here rather than in a job that
+      # waits on an empty `pin-build`: mirror into R2 what Cachix holds and R2
+      # lacks, then require every pinned output in R2.
+      - name: Mirror the toolchain into the R2 cache
+        if: steps.pins.outputs.any != 'true'
+        env: *r2-env
+        run: ci/push-pin-set-r2.sh
+
+      - name: Every pinned toolchain output is in the cache
+        if: steps.pins.outputs.any != 'true'
+        run: nix run .#toolchain-pin-check
+
+      # Stopped first: a file still growing uploads with a digest mismatch.
+      - &sampler-stop
+        name: Stop the sampler
+        if: always()
+        run: ci/sampler.sh stop
+
+      - &sampler-upload
+        name: Upload the samples
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: samples-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/runner.samples
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # CIP15: one per system, started with the run.
+  bootstrap-x86_64-linux:
+    name: Bootstrap (x86_64-linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps: &bootstrap-steps
+      - *checkout
+      - *sampler-start
+      - *setup-nix
+      - name: Cache the CI tool and its development shell
+        env: *r2-env
+        run: ci/bootstrap.sh "$(nix eval --impure --raw --expr builtins.currentSystem)"
+
+      - *sampler-stop
+      - *sampler-upload
+
+  bootstrap-aarch64-linux:
+    name: Bootstrap (aarch64-linux)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps: *bootstrap-steps
+
+  bootstrap-aarch64-darwin:
+    name: Bootstrap (aarch64-darwin)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps: *bootstrap-steps
+
+  # The Nix outputs R2 lacks, packed into jobs by their recorded build time
+  # (CIP9, CIP10). Each output's build is recorded as `nix-build:<item>`, the
+
+  # cost the next plan packs by, and pushed to R2 derivation by derivation, so
+  # a job that hits its limit keeps what it finished. A system with nothing to
+
+  # build runs one no-op row (CIP13).
+  build-x86_64-linux:
+    name: build (x86_64-linux, ${{ matrix.id }})
+    needs: [plan, bootstrap-x86_64-linux]
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix-build-x86_64-linux) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps: &build-steps
+      - name: Nothing to build
+        if: matrix.noop
+        run: echo "Every planned output of this system is in the cache."
+
+      - name: Checkout
+        if: ${{ !matrix.noop }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Start the sampler
+        if: ${{ !matrix.noop }}
+        run: ci/sampler.sh start "$RUNNER_TEMP/runner.samples"
+
       - name: Setup Nix
+        if: ${{ !matrix.noop }}
+        uses: ./.github/actions/setup-nix
+        with:
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
+          substituters: ${{ vars.SUBSTITUTERS }}
+
+      - name: Build & push the planned outputs
+        if: ${{ !matrix.noop }}
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
+          INSTALLABLES: ${{ matrix.installables }}
+          ITEMS: ${{ matrix.items }}
+          MAX_JOBS: ${{ matrix.maxParallelBuilds }}
+        run: |
+          read -ra installables <<< "$INSTALLABLES"
+          read -ra items <<< "$ITEMS"
+          system=$(nix eval --impure --raw --expr builtins.currentSystem)
+          : > "$RUNNER_TEMP/built"
+          status=0
+          for i in "${!installables[@]}"; do
+            nix run .#ci-minimal -- perf record "nix-build:${items[$i]}" --placement "nix-build-$system" -- \
+              ci/with-cache.sh nix build --no-link --print-build-logs --max-jobs "$MAX_JOBS" \
+              "${installables[$i]}" || status=1
+            nix build --no-link --print-out-paths "${installables[$i]}" >> "$RUNNER_TEMP/built" 2>/dev/null || true
+          done
+          exit $status
+
+      # Roots what this job built in the R2 cache's garbage collection.
+      - name: Record the build as an R2 cache root
+        if: ${{ !matrix.noop && !cancelled() }}
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
+          JOB_ID: ${{ matrix.id }}
+        run: xargs ci/gc-root.sh "build-${JOB_ID// /-}" < "$RUNNER_TEMP/built"
+
+      # Even after a timeout: a build that hit its limit still recorded the
+      # outputs it finished, and the next plan packs by them.
+      - name: Upload the build records
+        if: ${{ always() && !matrix.noop }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-records-build-${{ matrix.system }}-${{ strategy.job-index }}
+          path: ~/.cache/sparkles/perf/runs
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - *sampler-stop
+      - *sampler-upload
+
+  build-aarch64-linux:
+    name: build (aarch64-linux, ${{ matrix.id }})
+    needs: [plan, bootstrap-aarch64-linux]
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix-build-aarch64-linux) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps: *build-steps
+
+  build-aarch64-darwin:
+    name: build (aarch64-darwin, ${{ matrix.id }})
+    needs: [plan, bootstrap-aarch64-darwin]
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix-build-aarch64-darwin) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps: *build-steps
+
+  # The test shards (CIC14): each runs `ci test --placement P --shard K/N`,
+  # packed from the history commit the plan read, then re-executes a sample
+
+  # of its builds into a private store (CIC13).
+  test-x86_64-linux:
+    name: test (${{ matrix.placement }}, ${{ matrix.shard }})
+    needs: [plan, bootstrap-x86_64-linux]
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix-test-x86_64-linux) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps: &test-steps
+      - *checkout
+      - *sampler-start
+
+      - &setup-nix-ci
+        name: Setup Nix
         uses: ./.github/actions/setup-nix
         with:
           cachix-cache: ${{ vars.CACHIX_CACHE }}
@@ -127,7 +391,8 @@ jobs:
           substituters: ${{ vars.SUBSTITUTERS }}
           devshell: ci
 
-      - name: Cache DUB packages
+      - &cache-dub
+        name: Cache DUB packages
         uses: actions/cache@v6
         with:
           path: |
@@ -142,50 +407,139 @@ jobs:
       - name: Test the shard's packages
         run: ci test --fail-fast --interlaced --placement "$PLACEMENT" --shard "$SHARD" --history-tip "$TIP"
         env:
-          # The compiler the placement tests with; both are on PATH via the
-          # `ci` dev shell, and `ci` itself embeds dmd.
           DC: ${{ matrix.compiler }}
           PLACEMENT: ${{ matrix.placement }}
           SHARD: ${{ matrix.shard }}
-          TIP: ${{ needs.placements.outputs.tip }}
+          TIP: ${{ needs.plan.outputs.tip }}
 
-      # CIC13: every run re-executes a sample of the actions its builds ran
-      # or reused, into a private store; a difference fails the job.
       - name: Check a sample of the shard's builds for determinism
         run: ci cache verify --rerun
         env:
           DC: ${{ matrix.compiler }}
 
-      - name: Upload the run record
+      - &upload-records
+        name: Upload the run record
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: perf-records-test-${{ strategy.job-index }}
+          name: perf-records-${{ github.job }}-${{ strategy.job-index }}
           path: ~/.cache/sparkles/perf/runs
           if-no-files-found: ignore
           retention-days: 30
 
-  # Everything a test leg's first shard used to run beside its tests, one job
-  # per system: flake checks, the configuration-specific test builds, the
-  # examples, the GPU read-backs and the windowing demos, and Windows' own
-  # suite, which runs without Nix through ci/test-windows.sh.
-  #
-  # Native Windows is the host the `sparkles:wsi` Win32 backend had only ever
-  # been certified on through Wine. There is no Nix on the hosted runner, so
-  # that leg takes its toolchain from setup-dlang and runs the suite through
-  # ci/test-windows.sh instead of the `ci` helper (whose closure needs
-  # tree-sitter via pkg-config). Which packages it covers, and why the rest are
-  # left out, is that script's business; the Nix-only steps below are keyed off
-  # it by `runner.os`.
-  #
-  # The legs are ci/placements.json's `platforms`: edit them there and run
-  # `ci fix workflow-matrices` (`ci check workflow-matrices` fails otherwise).
-  platform:
+      - *sampler-stop
+      - *sampler-upload
+
+  test-aarch64-linux:
+    name: test (${{ matrix.placement }}, ${{ matrix.shard }})
+    needs: [plan, bootstrap-aarch64-linux]
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix-test-aarch64-linux) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps: *test-steps
+
+  test-aarch64-darwin:
+    name: test (${{ matrix.placement }}, ${{ matrix.shard }})
+    needs: [plan, bootstrap-aarch64-darwin]
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix-test-aarch64-darwin) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps: *test-steps
+
+  # AddressSanitizer + LDC stack-overflow sanitizer, Linux LDC only: nixpkgs
+  # LDC has no ASan runtime on Darwin, and LDC rejects UBSan for D. Every
+
+  # package is rebuilt with ASan, one compile at a time: two ASan test-root
+  # compiles at once ran the 16 GiB runner out of memory.
+  sanitize:
+    name: Sanitizers (ASan, stackovf) (${{ matrix.shard }})
+    needs: [plan, bootstrap-x86_64-linux]
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix-sanitize-x86_64-linux) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps:
+      - *checkout
+      - *sampler-start
+      - *setup-nix-ci
+
+      # Its own key family: dub hashes `$DFLAGS` into every build id, so an
+      # ASan build shares nothing with a plain one.
+      - name: Cache DUB packages
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.dub
+            ~/.local/share/dub
+          key: x86_64-linux-asan-dub-${{ hashFiles('**/dub.sdl', '**/dub.selections.json') }}
+          restore-keys: |
+            x86_64-linux-asan-dub-
+
+      - name: Run tests under ASan
+        run: ci test --sanitize address --fail-fast --interlaced --placement "$PLACEMENT" --shard "$SHARD" --history-tip "$TIP"
+        env:
+          DC: ldc2
+          SPARKLES_CI_JOBS: '1'
+          PLACEMENT: ${{ matrix.placement }}
+          SHARD: ${{ matrix.shard }}
+          TIP: ${{ needs.plan.outputs.tip }}
+
+      - *upload-records
+
+      - *sampler-stop
+      - *sampler-upload
+
+  # The test runner's extracted-test modes, which `ci test` does not cover: a
+  # @betterC test is extracted, compiled without druntime and run; `--wasm`
+
+  # cross-compiles. `--special-modes all` turns a missing toolchain's skip
+  # into a failure.
+  extracted-tests:
+    name: Extracted test modes (--better-c, --wasm)
+    needs: [plan, bootstrap-x86_64-linux]
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix-extracted-x86_64-linux) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps:
+      - *checkout
+      - *sampler-start
+      - *setup-nix-ci
+      - *cache-dub
+      - name: Run --better-c and --wasm for every sub-package that uses them
+        run: ci test --special-modes all --fail-fast --placement "$PLACEMENT"
+        env:
+          DC: ldc2
+          PLACEMENT: ${{ matrix.placement }}
+      - *upload-records
+
+      - *sampler-stop
+      - *sampler-upload
+
+  # What a test leg used to run beside its tests, one job per system: flake
+  # checks, the configuration-specific test builds, the examples, the GPU
+
+  # read-backs and the windowing demos — programs that run, which no cache can
+  # vouch for (CPD7). The legs are ci/pipeline.json's `platforms`: edit them
+
+  # there and run `ci fix workflow-matrices`.
+  platform-x86_64-linux:
     name: platform (${{ matrix.system }}, ${{ matrix.DC }})
+    needs: bootstrap-x86_64-linux
     strategy:
       fail-fast: false
       matrix:
-        # ci placements: platform
+        # ci placements: platform x86_64-linux
         include:
           - runner: ubuntu-latest
             system: x86_64-linux
@@ -195,198 +549,60 @@ jobs:
             system: x86_64-linux
             DC: dmd
             timeout: 60
-          - runner: macos-latest
-            system: aarch64-darwin
-            DC: ldc2
-            timeout: 60
-          - runner: ubuntu-24.04-arm
-            system: aarch64-linux
-            DC: ldc2
-            timeout: 60
-          - runner: windows-latest
-            system: x86_64-windows
-            DC: ldc2
-            timeout: 40
         # ci placements: end
     runs-on: ${{ matrix.runner }}
-    # Budget the entire job, including a cold toolchain build and cleanup:
-    # in run 43782517554 these steps took 28m on x86_64 LDC, 19m on DMD, 8m on
-    # macOS and 4m on aarch64 Linux, besides a setup of 3 to 10m. The test
-    # legs' history of caps, which these replace, is in git.
     timeout-minutes: ${{ matrix.timeout }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
+      - *checkout
+      - *sampler-start
+      - *setup-nix-ci
+      - *cache-dub
 
-      - name: Setup Nix
-        if: runner.os != 'Windows'
-        uses: ./.github/actions/setup-nix
-        with:
-          cachix-cache: ${{ vars.CACHIX_CACHE }}
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-          devshell: ci
-
-      # The Windows leg's toolchain (LDC plus the dub it bundles). Pinned to the
-      # flake's LDC so every leg agrees on the compiler; ci/install-ldc-windows.sh
-      # carries the same version for CircleCI.
-      - name: Install D (LDC)
-        if: runner.os == 'Windows'
-        uses: dlang-community/setup-dlang@v2
-        with:
-          compiler: ldc-1.42.0
-
-      - name: Cache DUB packages
-        if: runner.os != 'Windows'
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.dub
-            ~/.local/share/dub
-          # Keyed by system, not runner.os: that is "Linux" for x86_64 and
-          # arm64 alike, and two legs sharing one cache corrupt it for each other.
-          key: ${{ matrix.system }}-dub-${{ hashFiles('**/dub.sdl', '**/dub.selections.json') }}
-          restore-keys: |
-            ${{ matrix.system }}-dub-
-
-      # dub keeps its package store under %LOCALAPPDATA% on Windows, and the
-      # cache action does not accept a per-OS path list, hence the second step.
-      - name: Cache DUB packages (Windows)
-        if: runner.os == 'Windows'
-        uses: actions/cache@v6
-        with:
-          path: ~/AppData/Local/dub
-          key: ${{ matrix.system }}-dub-${{ hashFiles('**/dub.sdl', '**/dub.selections.json') }}
-          restore-keys: |
-            ${{ matrix.system }}-dub-
-
-      - name: Run flake checks
-        if: matrix.system != 'aarch64-linux' && runner.os != 'Windows'
+      - &flake-check
+        name: Run flake checks
         run: nix flake check
 
-      # sparkles:shaders SHT3 on its third platform: the Nix build job, which
-      # hashes `ui-shaders` on x86_64 Linux and macOS, has no aarch64 Linux
-      # runner, so this leg hashes it there for `shader-reproducibility`. It
-      # runs before the tests, so a failing test cannot drop the platform.
-      - name: Hash the generated shaders
-        if: matrix.system == 'aarch64-linux'
-        run: |
-          for p in ui-shaders vulkan-wsi-shaders; do
-            out="$(nix build --no-link --print-out-paths ".#$p")"
-            ls -A "$out"
-            echo "$p $(nix hash path --type sha256 "$out")"
-          done | tee "shaders-${{ runner.os }}-${{ runner.arch }}.hash"
-
-      - name: Upload the generated shaders' hash
-        if: matrix.system == 'aarch64-linux'
-        uses: actions/upload-artifact@v7
-        with:
-          name: shaders-${{ runner.os }}-${{ runner.arch }}
-          path: shaders-${{ runner.os }}-${{ runner.arch }}.hash
-
-      # The WebAssembly modules on their third build host (toolchain spec
-      # TCM2, TC21): this leg skips `nix flake check`, so it builds the
-      # modules' tests itself (the agreement under node, the emulator, the
-      # npm package), then hashes the modules for `wasm-reproducibility`.
-      - name: Test and hash the WebAssembly modules
-        if: matrix.system == 'aarch64-linux'
-        run: |
-          nix build -L --no-link .#checks.aarch64-linux.{wasm-modules,npm-wired,text-wasm-emulator,table-wasm-emulator,wired-wasm-emulator}
-          for p in text-wasm table-wasm wired-wasm dub-manifest-nix-wasm; do
-            out="$(nix build --no-link --print-out-paths ".#$p")"
-            ls -A "$out"
-            echo "$p $(nix hash path --type sha256 "$out")"
-          done | tee "wasm-${{ runner.os }}-${{ runner.arch }}.hash"
-
-      - name: Upload the WebAssembly modules' hash
-        if: matrix.system == 'aarch64-linux'
-        uses: actions/upload-artifact@v7
-        with:
-          name: wasm-${{ runner.os }}-${{ runner.arch }}
-          path: wasm-${{ runner.os }}-${{ runner.arch }}.hash
-
-      - name: The terminal on the raylib arm
-        if: runner.os == 'Linux'
+      - &raylib-terminal
+        name: The terminal on the raylib arm
         run: ci test :terminal --compiler=${{ matrix.DC }} -c unittest-raylib --no-coverage
 
-      # `ci test` without the `ci` helper: `dub test` per allowlisted
-      # sub-package, `-t 1` then `-t 0`, under Git Bash so the script shares
-      # ci/lib/common.sh with CircleCI's bash.exe.
-      - name: Build and test with dub (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: ci/test-windows.sh
-        env:
-          DC: ${{ matrix.DC }}
-
-      # sparkles.base.sync's portable thread parker binds its OS's condition
-      # variable itself, so each OS builds it (DS24); the `sync` job covers
-      # x86-64 Linux. `dub`, not `ci`: Windows has no `ci` (no Nix), so dub runs
-      # it there, and on macOS the shell's dub hands it to `ci test` (CIC30).
-      - name: base.sync with the portable parker
-        if: (runner.os == 'macOS' || runner.os == 'Windows')
-        shell: bash
-        run: dub test :base --compiler=${{ matrix.DC }} -c unittest-portable -- -i 'sync\.'
-
-      # Oracle 9, base.sync's litmus tests, optimized: on arm64 every
-      # deliberately weakened primitive must show a stale read. `dub test`'s
-      # unoptimized build cannot, so this is the oracle.
-      - name: base.sync litmus tests
-        if: runner.arch == 'ARM64'
-        run: ci run libs/base/tools/check-sync-litmus.d
+      # `sparkles:nix` on its second Nix: `ci test` runs the default
+      # configuration, on Determinate Nix (nix SPEC §3).
+      - &nix-upstream
+        name: sparkles:nix on upstream Nix
+        run: ci test :nix --compiler=${{ matrix.DC }} -c unittest-upstream --no-coverage
 
       - name: Build and run examples
-        if: matrix.system != 'aarch64-linux' && runner.os != 'Windows'
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            ci run apps/ci/tools/prepare-event-horizon-comparisons.d -b checked
-          fi
+          ci run apps/ci/tools/prepare-event-horizon-comparisons.d -b checked
           ci examples standalone --fail-fast
 
-      # sparkles:shaders' agreement evidence (SHV7, SHF4): a probe unit compiled
-      # by shader-compile runs on Mesa's software rasterizer under Xvfb, and its
-      # results are read back against the host's, for the GLSL 3.30 and the
-      # GLSL ES 1.00 output alike. The runner is not NixOS, so
-      # the Nix-built raylib is pointed at the flake's Mesa explicitly. Opted
-      # into, the test fails rather than skips when it cannot run.
+      # sparkles:shaders' agreement evidence (SHV7, SHF4): a probe unit run on
+      # Mesa's software rasterizer under Xvfb, read back against the host's.
       - name: Read back generated shaders on a GL driver
-        if: matrix.system == 'x86_64-linux' && matrix.DC == 'ldc2'
+        if: matrix.DC == 'ldc2'
         run: |
           mesa="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa)"
           export LIBGL_DRIVERS_PATH="$mesa/lib/dri"
           export LD_LIBRARY_PATH="$mesa/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          # On dub itself: the test builds its probes with `dub run`, which a
-          # `ci test` leg does not let a test start (no dub tool declared).
           SPARKLES_DUB_PASSTHROUGH=1 SPARKLES_GPU_READBACK=1 xvfb-run -a dub test :ui-raylib -- -i shader_readback
 
-      # sparkles:shaders M6: the triangle's D shaders, compiled to SPIR-V by
-      # shader-compile, drawn offscreen by Mesa's software Vulkan driver
-      # (lavapipe) at three aspects, and read back against the host's
-      # evaluation of the same vertex function, with the Khronos validation
-      # layer loaded and no message allowed. Opted into, the test fails rather
-      # than skips when it cannot run.
+      # sparkles:shaders M6: the triangle drawn offscreen by lavapipe with the
+      # Khronos validation layer loaded, read back against the host's.
       - name: Read back the triangle on a Vulkan driver
-        if: matrix.system == 'x86_64-linux' && matrix.DC == 'ldc2'
+        if: matrix.DC == 'ldc2'
         run: |
           mesa="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa)"
           layers="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#vulkan-validation-layers)"
           export VK_DRIVER_FILES="$mesa/share/vulkan/icd.d/lvp_icd.x86_64.json"
           export VK_LAYER_PATH="$layers/share/vulkan/explicit_layer.d"
-          # On dub itself, as the GL read-back above: the test runs `dub run`.
           SPARKLES_DUB_PASSTHROUGH=1 SPARKLES_VULKAN_READBACK=1 dub test :vulkan-wsi -- -i triangle_readback
 
-      # OS-API research examples (docs/research/.../os-apis). These are multi-file
-      # packages; the shell's `dub run --root=<dir>` runs each as `ci run <dir>`
-      # (CIC30).
-      # dub packages (ImportC), not single-file, so they are outside `ci
-      # ci examples standalone`; build/run the Linux ones here in the devshell. X11 opens a
-      # real window under xvfb; Wayland has no compositor in CI so it prints SKIP and
-      # exits 0. (macOS/iOS/Android are verified out of band — see the surveys.)
+      # OS-API research examples: multi-file packages, outside `ci examples
+      # standalone`. X11 opens a real window under xvfb; Wayland has no
+      # compositor here, so it prints SKIP and exits 0.
       - name: Build & run OS-API windowing examples (X11 + Wayland)
-        if: matrix.system == 'x86_64-linux' && matrix.DC == 'ldc2'
+        if: matrix.DC == 'ldc2'
         run: |
           xvfb-run -a dub run --compiler=ldc2 --root=docs/research/window-system-integration/os-apis/x11/example
           dub run --compiler=ldc2 --root=docs/research/window-system-integration/os-apis/wayland/example
@@ -395,15 +611,14 @@ jobs:
           dub build --single --compiler=ldc2 \
             docs/research/window-system-integration/cursor-shapes/cursor-shapes.d
 
-      # Per-feature windowing demos (os-apis/<platform>/examples/{scaffold,fXX-*}).
-      # Demos exit after a bounded run when WSI_AUTO_EXIT=1 and print `SKIP:` +
-      # exit 0 when a host capability is missing — a missing capability must never
-      # red the build. X11 demos run under Xvfb, each through the shell's `dub`,
-      # as `ci run <dir>` (CIC30); Wayland demos under a headless weston
-      # instance, on the pinned dub: the build graph refuses their
-      # `generate.sh` pre-generate step (BGG7, build graph PLAN E7).
+      # Per-feature windowing demos: a bounded run with WSI_AUTO_EXIT=1, and
+      # `SKIP:` plus exit 0 when a host capability is missing. X11 demos run
+      # under Xvfb, each through the shell's `dub`, as `ci run <dir>` (CIC30);
+      # Wayland demos under a headless weston instance, on the pinned dub: the
+      # build graph refuses their `generate.sh` pre-generate step (BGG7, build
+      # graph PLAN E7).
       - name: Build & run OS-API windowing demos (X11 + Wayland)
-        if: matrix.system == 'x86_64-linux' && matrix.DC == 'ldc2'
+        if: matrix.DC == 'ldc2'
         env:
           WSI_AUTO_EXIT: 1
         run: |
@@ -428,30 +643,131 @@ jobs:
             kill "$weston_pid"
           fi
 
-      # The native half of what libs/wsi/scripts/verify-win32-wine.sh certifies
-      # under Wine: the shared WSI conformance suite through the Win32 driver,
-      # on a real User32 and IOCP. Wine is a compatibility lane, not native
-      # evidence — its monitors are fixed at 96 DPI and its modal loops depend
-      # on which display driver loaded — which is why the spec's comparison.md
-      # carried "native Windows CI" as an owed column. Counts are pinned as in
-      # every other lane, so a driver that skipped everything cannot pass. The
-      # IMM32 preedit phase is the one thing this host cannot show: the runner's
-      # US layout has no IME UI, so the driver sees the result-string commit but
-      # no preedit, and says so — the preedit evidence stays with the Wine lane.
+      - *sampler-stop
+      - *sampler-upload
+
+  platform-aarch64-linux:
+    name: platform (${{ matrix.system }}, ${{ matrix.DC }})
+    needs: bootstrap-aarch64-linux
+    strategy:
+      fail-fast: false
+      matrix:
+        # ci placements: platform aarch64-linux
+        include:
+          - runner: ubuntu-24.04-arm
+            system: aarch64-linux
+            DC: ldc2
+            timeout: 60
+        # ci placements: end
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps:
+      - *checkout
+      - *sampler-start
+      - *setup-nix-ci
+      - *cache-dub
+      - *nix-upstream
+      - *raylib-terminal
+
+      # Oracle 9, base.sync's litmus tests, optimized: on arm64 every
+      # deliberately weakened primitive must show a stale read.
+      - &litmus
+        name: base.sync litmus tests
+        run: ci run libs/base/tools/check-sync-litmus.d
+
+      - *sampler-stop
+      - *sampler-upload
+
+  platform-aarch64-darwin:
+    name: platform (${{ matrix.system }}, ${{ matrix.DC }})
+    needs: bootstrap-aarch64-darwin
+    strategy:
+      fail-fast: false
+      matrix:
+        # ci placements: platform aarch64-darwin
+        include:
+          - runner: macos-latest
+            system: aarch64-darwin
+            DC: ldc2
+            timeout: 60
+        # ci placements: end
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps:
+      - *checkout
+      - *sampler-start
+      - *setup-nix-ci
+      - *cache-dub
+      - *nix-upstream
+      - *flake-check
+
+      # The portable thread parker binds its OS's condition variable, so each
+      # OS builds it (DS24).
+      - name: base.sync with the portable parker
+        run: dub test :base --compiler=${{ matrix.DC }} -c unittest-portable -- -i 'sync\.'
+
+      - *litmus
+
+      - name: Build and run examples
+        run: ci examples standalone --fail-fast
+
+      - *sampler-stop
+      - *sampler-upload
+
+  # Native Windows, without Nix: the toolchain from setup-dlang and the suite
+  # through ci/test-windows.sh. It needs no bootstrap.
+  platform-x86_64-windows:
+    name: platform (${{ matrix.system }}, ${{ matrix.DC }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # ci placements: platform x86_64-windows
+        include:
+          - runner: windows-latest
+            system: x86_64-windows
+            DC: ldc2
+            timeout: 40
+        # ci placements: end
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps:
+      - *checkout
+
+      # Pinned to the flake's LDC so every leg agrees on the compiler;
+      # ci/install-ldc-windows.sh carries the same version for CircleCI.
+      - name: Install D (LDC)
+        uses: dlang-community/setup-dlang@v2
+        with:
+          compiler: ldc-1.42.0
+
+      - name: Cache DUB packages (Windows)
+        uses: actions/cache@v6
+        with:
+          path: ~/AppData/Local/dub
+          key: ${{ matrix.system }}-dub-${{ hashFiles('**/dub.sdl', '**/dub.selections.json') }}
+          restore-keys: |
+            ${{ matrix.system }}-dub-
+
+      - name: Build and test with dub (Windows)
+        shell: bash
+        run: ci/test-windows.sh
+        env:
+          DC: ${{ matrix.DC }}
+
+      - name: base.sync with the portable parker
+        shell: bash
+        run: dub test :base --compiler=${{ matrix.DC }} -c unittest-portable -- -i 'sync\.'
+
+      # The WSI conformance suite through the Win32 driver on a real User32
+      # and IOCP; counts are pinned, so a driver that skipped everything fails.
       - name: Build & run the sparkles:wsi Win32 conformance driver
-        if: runner.os == 'Windows'
         shell: bash
         run: |
           dub run --single --compiler=ldc2 libs/wsi/examples/win32-hosted-smoke.d | tee smoke.log
           grep -q '^ok: Win32 WSI conformance (18 checked, 4 skipped)' smoke.log
           grep -q '^ok: Win32 text commit' smoke.log
 
-      # The Win32 counterpart of the X11/Wayland OS-API steps above: the research
-      # example and the per-feature demos, on druntime's core.sys.windows alone.
-      # WSI_AUTO_EXIT bounds each demo's run; the interactive parts are exercised
-      # by hand and under Wine locally (see the manual-run queue).
       - name: Build & run OS-API windowing example and demos (Win32)
-        if: runner.os == 'Windows'
         shell: bash
         env:
           WSI_AUTO_EXIT: 1
@@ -467,516 +783,40 @@ jobs:
             echo "::endgroup::"
           done
 
-  # The `@slow` unittests (sparkles:test-runner's marker for tests that take
-  # minutes, such as the font oracle's corpus sweeps). `ci test` leaves them
-  # out (`--skip-slow`), and they run here instead: one job per `test` leg,
-  # so the sweeps run beside the suite rather than adding their minutes to
-  # every leg of it. Before this, `:font-oracle` alone took ~35 of the
-  # aarch64-linux leg's 120 minutes and pushed macOS past its 90.
-  #
-  # One job per leg, not per test: the slow tests live in two packages
-  # (`:font-oracle`'s five, `:build-graph`'s one), so per-test jobs built the
-  # same package once per test, and 20–24 jobs per pull request paid the dev
-  # shell's setup each and held runners the test shards queued behind
-  # (refs/perf/data, PRs 782–795: a median 15–18 minutes of queue for the
-  # shards).
-  #
-  # `ci slow-tests list` scans the sources, beside these jobs rather than
-  # before them, and fails if the scan finds no slow test. Each job checks
-  # that its package's test binary lists the same slow tests as the scan, so
-  # a test the scan misses fails here instead of going unrun.
-  slow-tests-list:
-    name: List the slow tests
+  # Toolchain TCM2 and sparkles:shaders SHT3: the WebAssembly modules and the
+  # generated shaders are the same bytes on every build host. Compared by the
+
+  # NAR hash each system's output has in R2 (CIP24), so nothing is downloaded;
+  # the build jobs put every system's outputs there.
+  reproducibility:
+    name: Outputs agree across systems
+    needs: [build-x86_64-linux, build-aarch64-linux, build-aarch64-darwin]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-          use-nix-cache: false
-
-      - name: Scan the sources for @slow tests
-        run: nix run .#ci-minimal -- slow-tests list
-
-  slow-tests:
-    name: slow (${{ matrix.leg.system }}, ${{ matrix.leg.DC }})
-    strategy:
-      fail-fast: false
-      matrix:
-        # The `test` job's Nix legs. Windows is left out as it is from
-        # `ci test`: ci/test-windows.sh runs its own package list.
-        leg:
-          - { runner: ubuntu-latest, system: x86_64-linux, DC: ldc2 }
-          - { runner: ubuntu-latest, system: x86_64-linux, DC: dmd }
-          - { runner: macos-latest, system: aarch64-darwin, DC: ldc2 }
-          - { runner: ubuntu-24.04-arm, system: aarch64-linux, DC: ldc2 }
-    runs-on: ${{ matrix.leg.runner }}
-    # The dev shell, one build of each package with slow tests, and the tests:
-    # up to ~15 and ~3 minutes on the slowest legs, measured per test.
-    timeout-minutes: 60
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      # The dev shell comes from the binary caches: `nix-build` pushes it to R2
-      # as part of `.#all-desktop`. Like every job here, no GHA `/nix` cache
-      # (setup-nix's `use-nix-cache` is off): the binary caches serve the store.
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cachix-cache: ${{ vars.CACHIX_CACHE }}
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-          devshell: ci
-          use-nix-cache: false
-
-      # Restore only, from the `test` legs' key, for the same reason.
-      - name: Restore DUB packages
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.dub
-            ~/.local/share/dub
-          key: ${{ matrix.leg.system }}-dub-${{ hashFiles('**/dub.sdl', '**/dub.selections.json') }}
-          restore-keys: |
-            ${{ matrix.leg.system }}-dub-
-
-      - name: Run the slow tests
-        run: ci test --slow
-        env:
-          DC: ${{ matrix.leg.DC }}
-
-  # The test runner's extracted-test modes. `ci test` does not cover these: a
-  # @betterC test runs as an ordinary unittest there, and only `--better-c`
-  # additionally extracts it, compiles it without druntime, and runs the
-  # result — so a break in the extraction, the -betterC codegen, or the wasm32
-  # cross-compile is invisible to `dub test`.
-  #
-  # One job rather than a matrix leg: `--wasm` needs LDC specifically (it is
-  # -mtriple/llvm_trap based), so a dmd leg could only skip. Linux-only for
-  # now — the hosted macOS runner is the flaky/slow one, and these modes
-  # exercise the compiler far more than the host.
-  extracted-tests:
-    name: Extracted test modes (--better-c, --wasm)
-    needs: placements
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.placements.outputs.extracted) }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.timeout }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cachix-cache: ${{ vars.CACHIX_CACHE }}
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-          devshell: ci
-
-      - name: Cache DUB packages
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.dub
-            ~/.local/share/dub
-          key: ${{ runner.os }}-dub-${{ hashFiles('**/dub.sdl', '**/dub.selections.json') }}
-          restore-keys: |
-            ${{ runner.os }}-dub-
-
-      # Both modes normally *skip* when their toolchain is missing, which is
-      # right on a contributor's machine and exactly wrong here. `ci
-      # ci test --special-modes all` passes the runner's `--require-toolchain`, turning
-      # any such skip into a failure — without it a missing wasm-ld would
-      # leave this job green having run nothing.
-      - name: Run --better-c and --wasm for every sub-package that uses them
-        run: ci test --special-modes all --fail-fast --placement "$PLACEMENT"
-        env:
-          DC: ldc2
-          PLACEMENT: ${{ matrix.placement }}
-
-      - name: Upload the run record
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: perf-records-extracted-${{ strategy.job-index }}
-          path: ~/.cache/sparkles/perf/runs
-          if-no-files-found: ignore
-          retention-days: 30
-
-  # AddressSanitizer + LDC stack-overflow sanitizer. Linux LDC only: nixpkgs
-  # LDC links gcc libasan on Linux and has no ASan runtime dylib on Darwin.
-  # No UBSan: LDC rejects `-fsanitize=undefined` for D, and `-Xcc` never
-  # reaches ImportC codegen (docs/research/sanitizers/ubsan.md). One `-t N`
-  # leg on 4 MiB workers (the stack watermark is off under ASan).
-  # Every package is rebuilt with ASan; a 30m cap cancelled mid-package
-  # the same way the test job's old 20m cap did, and run 39361822480 passed
-  # every package at 43.6m and was cancelled at 45m.
-  # Main's runs take 48-59m; run 42395259454 (PR #719) was still testing,
-  # nothing failed, when its 60m cap cancelled it: it now has 75m.
-  # Its shards come from `ci/placements.json`, packed like the test job's.
-  sanitize:
-    name: Sanitizers (ASan, stackovf) (${{ matrix.shard }})
-    needs: placements
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.placements.outputs.sanitize) }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.timeout }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          # No history needed: dub's `git describe` version only names the
-          # in-tree build dir, which never hits the cache across checkouts.
-          fetch-depth: 1
-
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cachix-cache: ${{ vars.CACHIX_CACHE }}
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-          devshell: ci
-
-      # Its own key family. dub hashes `$DFLAGS` into every build id, so an
-      # ASan build shares nothing with a plain one; falling back to the test
-      # job's `x86_64-linux-dub-` cache would only restore dead weight, and
-      # saving the union back would let the test job restore ours in turn
-      # (its prefix matches `x86_64-linux-dub-*`) — doubling both caches in
-      # an Actions cache already at its quota. `asan-dub` matches neither.
-      - name: Cache DUB packages
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.dub
-            ~/.local/share/dub
-          key: x86_64-linux-asan-dub-${{ hashFiles('**/dub.sdl', '**/dub.selections.json') }}
-          restore-keys: |
-            x86_64-linux-asan-dub-
-
-      - name: Run tests under ASan
-        run: ci test --sanitize address --fail-fast --interlaced --placement "$PLACEMENT" --shard "$SHARD" --history-tip "$TIP"
-        env:
-          DC: ldc2
-          # Two ASan test-root compiles at once (`terminal`'s, `ui`'s) ran
-          # this 16 GiB runner out of memory: one compile at a time. A compile
-          # weighs one token, so the capacity is one.
-          SPARKLES_CI_JOBS: '1'
-          PLACEMENT: ${{ matrix.placement }}
-          SHARD: ${{ matrix.shard }}
-          TIP: ${{ needs.placements.outputs.tip }}
-
-      - name: Upload the run record
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: perf-records-sanitize-${{ strategy.job-index }}
-          path: ~/.cache/sparkles/perf/runs
-          if-no-files-found: ignore
-          retention-days: 30
-
-  # Build the Nix outputs and push them to the binary cache, once per system
-  # (the derivations are compiler-agnostic — they always build with ldc — so
-  # this is independent of the `test` job's DC matrix). `.#all-desktop` is the
-  # aggregate defined in nix/packages/all.nix: the full dev shell, every
-  # desktop package, and every standalone example. The Android closure builds
-  # in its own `nix-build-android` job below.
-  #
-  # macOS builds the aggregate in one job. x86_64 Linux builds it in four
-  # shards (`allDesktopShards`, nix/packages/all.nix), on runners of their own
-  # and in parallel: it builds one derivation at a time, and a change to a
-  # library every application links rebuilds about 25 of them, 2–6 minutes
-  # each, which in one job reached its 90-minute cap (runs 46196983118,
-  # 46214175315 and 46293237357; their reruns passed on what the first had
-  # pushed). The derivations their logs show
-  # add up to 22–30 minutes a shard, a lower bound: the cap cut the logs off. The
-  # `examples` shard holds every example and what is run and hashed after
-  # the build, so those steps run on that shard alone.
-  nix-build:
-    name: Nix build & push (${{ matrix.runner }}${{ matrix.shard != 'all' && format(', {0}', matrix.shard) || '' }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-latest
-            shard: tools
-            attr: legacyPackages.x86_64-linux.allDesktopShards.tools
-            timeout: 60
-          - runner: ubuntu-latest
-            shard: gui-1
-            attr: legacyPackages.x86_64-linux.allDesktopShards.gui-1
-            timeout: 60
-          - runner: ubuntu-latest
-            shard: gui-2
-            attr: legacyPackages.x86_64-linux.allDesktopShards.gui-2
-            timeout: 60
-          - runner: ubuntu-latest
-            shard: examples
-            attr: legacyPackages.x86_64-linux.allDesktopShards.examples
-            timeout: 60
-          # The macOS cold aggregate in run 37375104839 was still compiling
-          # desktop applications at its 40m cap; allow the remaining closure
-          # and example run.
-          - runner: macos-latest
-            shard: all
-            attr: all-desktop
-            timeout: 90
-    runs-on: ${{ matrix.runner }}
-    # A leg builds its whole closure; normally 2-4m from cache, but
-    # a cold rebuild needs real margin: a change to a shared library rebuilds
-    # every application, which took 26m on x86_64 in run 41293450019. The
-    # toolchain itself is pinned in Cachix (nix/pin-targets.nix, TC24), so
-    # no run compiles LLVM or the LDC fork.
-    # `with-cache.sh` pushes each path as it completes, so even a run that
-    # hits this cap leaves progress in the cache for the next one.
-    # A Linux shard's 60m is twice its cold build; the setup is 2-3m more.
-    timeout-minutes: ${{ matrix.timeout }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cachix-cache: ${{ vars.CACHIX_CACHE }}
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-
-      # `with-cache.sh` pushes each path as it is built, so a failure in the
-      # step below still leaves this build's outputs in the cache.
-      # On Linux, one derivation at a time, as the Android closure below: with
-      # every app built on both arms, the default parallelism ran the runner out
-      # of memory mid-build, cancelled with no failed step (PR #719's runs
-      # 42404867685 and 42413552229, while terminal and hue-raylib compiled).
-      - name: Build & push the dev shells, the packages and the examples
-        env:
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
-        run: ci/with-cache.sh nix build --print-build-logs ${{ matrix.runner == 'ubuntu-latest' && '--max-jobs 1' || '' }} '.#${{ matrix.attr }}'
-
-      # Roots the build in the R2 cache's garbage collection (ci/gc-root.sh).
-      - name: Record the build as an R2 cache root
-        env:
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
-        run: ci/gc-root.sh ${{ matrix.shard == 'all' && 'all-desktop' || format('all-desktop-{0}', matrix.shard) }}
-
-      - name: Run all runnable examples
-        if: matrix.shard == 'all' || matrix.shard == 'examples'
-        run: nix run .#run-all-examples
-
-      # sparkles:shaders SHT3: the same sources and toolchain must generate the
-      # same GLSL and SPIR-V on every platform. Each runner records the content
-      # hash of its `ui-shaders` and `vulkan-wsi-shaders` (names, bytes, modes),
-      # and `shader-reproducibility` compares them.
-      - name: Hash the generated shaders
-        if: matrix.shard == 'all' || matrix.shard == 'examples'
+      - *checkout
+      - *sampler-start
+      - *setup-nix
+      - name: The WebAssembly modules and the generated shaders agree
         run: |
-          for p in ui-shaders vulkan-wsi-shaders; do
-            out="$(nix build --no-link --print-out-paths ".#$p")"
-            ls -A "$out"
-            echo "$p $(nix hash path --type sha256 "$out")"
-          done | tee "shaders-${{ runner.os }}-${{ runner.arch }}.hash"
+          nix run .#ci-minimal -- pipeline compare \
+            --attr text-wasm --attr table-wasm --attr wired-wasm --attr dub-manifest-nix-wasm \
+            --attr ui-shaders --attr vulkan-wsi-shaders \
+            --system x86_64-linux --system aarch64-linux --system aarch64-darwin
 
-      - name: Upload the generated shaders' hash
-        if: matrix.shard == 'all' || matrix.shard == 'examples'
-        uses: actions/upload-artifact@v7
-        with:
-          name: shaders-${{ runner.os }}-${{ runner.arch }}
-          path: shaders-${{ runner.os }}-${{ runner.arch }}.hash
-
-      # Toolchain spec TCM2: the WebAssembly modules are the same bytes on
-      # every build host. `wasm-reproducibility` compares the hashes.
-      - name: Hash the WebAssembly modules
-        if: matrix.shard == 'all' || matrix.shard == 'examples'
-        run: |
-          for p in text-wasm table-wasm wired-wasm dub-manifest-nix-wasm; do
-            out="$(nix build --no-link --print-out-paths ".#$p")"
-            ls -A "$out"
-            echo "$p $(nix hash path --type sha256 "$out")"
-          done | tee "wasm-${{ runner.os }}-${{ runner.arch }}.hash"
-
-      - name: Upload the WebAssembly modules' hash
-        if: matrix.shard == 'all' || matrix.shard == 'examples'
-        uses: actions/upload-artifact@v7
-        with:
-          name: wasm-${{ runner.os }}-${{ runner.arch }}
-          path: wasm-${{ runner.os }}-${{ runner.arch }}.hash
-
-  wasm-reproducibility:
-    name: WebAssembly modules agree across build hosts
-    # The Nix build job hashes x86_64 Linux and aarch64 macOS; the aarch64
-    # Linux test leg hashes the third.
-    needs: [nix-build, platform]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download every host's hash
-        uses: actions/download-artifact@v8
-        with:
-          pattern: wasm-*
-          merge-multiple: true
-
-      - name: Compare
-        run: |
-          for f in wasm-*.hash; do echo "$f:"; cat "$f"; done
-          hashes=(wasm-*.hash)
-          [ "${#hashes[@]}" -eq 3 ] || { echo "::error::${#hashes[@]} build hosts reported, not 3"; exit 1; }
-          [ "$(for f in wasm-*.hash; do sha256sum < "$f"; done | sort -u | wc -l)" -eq 1 ] || { echo "::error::the WebAssembly modules differ between build hosts (TCM2)"; exit 1; }
-
-  shader-reproducibility:
-    name: Generated shaders agree across platforms
-    # The Nix build job hashes x86_64 Linux and aarch64 macOS; the aarch64
-    # Linux test leg hashes the third (`SHT4`'s platforms).
-    needs: [nix-build, platform]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download every platform's hash
-        uses: actions/download-artifact@v8
-        with:
-          pattern: shaders-*
-          merge-multiple: true
-
-      - name: Compare
-        run: |
-          for f in shaders-*.hash; do echo "$f:"; cat "$f"; done
-          hashes=(shaders-*.hash)
-          [ "${#hashes[@]}" -eq 3 ] || { echo "::error::${#hashes[@]} platforms reported, not 3"; exit 1; }
-          [ "$(for f in shaders-*.hash; do sha256sum < "$f"; done | sort -u | wc -l)" -eq 1 ] || { echo "::error::the generated shaders differ between platforms (SHT3)"; exit 1; }
-
-  # The Android APK pipeline (nix/packages/android/): builds `.#all-android`
-  # — the repo-embedded hue APK, whose dependency chain covers the entire
-  # cross closure (dual-ABI druntimes via dlang.nix's ldc-android, the
-  # raylib/tree-sitter/libghostty-vt cross builds, every grammar parser, the
-  # Maple font build, and the aapt2/zipalign/apksigner assembly). Built on
-  # Linux only, to keep the cross closure off the macOS runners; the same
-  # outputs exist on aarch64-darwin (nix/packages/android/host.nix), where the
-  # macOS leg's `nix flake check` evaluates every one of them. The unfree Android SDK
-  # licence is accepted inside the scoped nixpkgs import
-  # (nix/packages/android/sdk.nix) — no env flags needed here.
-  nix-build-android:
-    name: Nix build & push (Android APK)
-    runs-on: ubuntu-latest
-    # From a warm cache this is minutes; a cold cache rebuilds the cross
-    # druntimes and the Maple font pipeline — give it real headroom.
-    timeout-minutes: 90
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cachix-cache: ${{ vars.CACHIX_CACHE }}
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-          # This store's 8 GiB compressed archive exhausted the runner while
-          # restoring it (run 42023216277). with-cache.sh already preserves
-          # each completed output, including progress from interrupted runs.
-          use-nix-cache: false
-
-      # One derivation at a time: the compiler peaks at 9.4 GiB building
-      # `libhue-android` and at 7.1 GiB building the terminal's raylib library
-      # (`libterminal-raylib-android`), and the runner has 16. Built together, as the default parallelism does, they ran
-      # the runner out of memory, and the job was cancelled mid-build with no
-      # failed step (runs 39334458752 and 39400408038, three and two times).
-      - name: Build & push the Android APK closure
-        env:
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
-        run: ci/with-cache.sh nix build --print-build-logs --max-jobs 1 .#all-android
-
-      - name: Record the build as an R2 cache root
-        env:
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
-        run: ci/gc-root.sh all-android
-
-  # Toolchain spec TC20: terminal and hue as self-contained programs under the
-  # all-LLVM runtime profile (nix/packages/static-apps.nix), their checks and
-  # their test suites, on both Linux architectures. Not flake `checks`: the
-  # `test` legs' `nix flake check` would rebuild both programs and run both
-  # suites under Xvfb on every source change.
-  static-apps:
-    name: Static apps (TC20, ${{ matrix.system }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { runner: ubuntu-latest, system: x86_64-linux }
-          - { runner: ubuntu-24.04-arm, system: aarch64-linux }
-    runs-on: ${{ matrix.runner }}
-    # The bundled C and C++ libraries and the profile-built grammars come
-    # from the cache; a cold cache compiles them (OpenSSL's tests are the
-    # longest part) before the two programs and their suites.
-    timeout-minutes: 90
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cachix-cache: ${{ vars.CACHIX_CACHE }}
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-
-      # `with-cache.sh` pushes each path as it completes, so a run that fails
-      # or hits the cap still leaves its progress in the cache. One build at a
-      # time: each of the four compiles the DMD frontend, and four at once
-      # exhausted the arm runner's memory and took the runner down.
-      - name: Build & push the static programs, their checks and test suites
-        env:
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
-        run: |
-          ci/with-cache.sh nix build --print-build-logs --keep-going --max-jobs 1 \
-            .#legacyPackages.${{ matrix.system }}.staticAppChecks.terminal-static \
-            .#legacyPackages.${{ matrix.system }}.staticAppChecks.terminal-static-tests \
-            .#legacyPackages.${{ matrix.system }}.staticAppChecks.hue-static \
-            .#legacyPackages.${{ matrix.system }}.staticAppChecks.hue-static-tests
-
-      - name: Record the build as an R2 cache root
-        env:
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
-        run: ci/gc-root.sh static-apps
+      - *sampler-stop
+      - *sampler-upload
 
   lint:
     name: Lint & markdown link check
+    needs: bootstrap-x86_64-linux
     runs-on: ubuntu-latest
-    # 24-35m, most of it verifying the markdown examples (31m in run
-    # 39435191749, which the old 35m cap cancelled).
+    # 24-35m, most of it verifying the markdown examples.
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
+      - *sampler-start
 
       - name: Setup Nix
         uses: ./.github/actions/setup-nix
@@ -997,29 +837,23 @@ jobs:
           restore-keys: |
             cache-lychee-v4-
 
-      # Everything over the whole tree EXCEPT the networked link check — which
-      # includes `lychee-offline`, a ~0.4 s pass that catches the thing a diff
-      # cannot see: a renamed heading or a deleted page breaking a relative link
-      # in a file this change never touched.
-      #
-      # `no-commit-to-branch` is a local developer guard (don't commit on main);
-      # on push-to-main the checkout is that branch, so the hook would fail the
-      # job that exists precisely to seed caches and re-check links after merge.
+      # Everything over the whole tree except the networked link check, which
+      # includes `lychee-offline`'s pass over every relative link.
       - name: Lint (and check local links)
         run: prek run --all-files --show-diff-on-failure --color always
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SKIP: verify-md-examples,lychee,no-commit-to-branch
 
-      # The networked half, over the DIFF only. A pull request can only
-      # introduce a dead URL in a file it touched, and re-checking the other
-      # ~8.7k links costs minutes and depends on a cache that PR-scoped caches
-      # evict. Rot in untouched files is found by the scheduled sweep instead —
-      # it appears with nobody committing, so a pull request is the wrong place
-      # to look for it.
-      - name: Check links added or changed by this PR
-        if: github.event_name == 'pull_request'
+      # The networked half, over the diff only: a pull request can only
+      # introduce a dead URL in a file it touched. With no base ref (a merge
+      # queue or a rebuild) there is no diff, and the step says so.
+      - name: Check links added or changed by this change
         run: |
+          if [ -z "$BASE_REF" ]; then
+            echo "No base ref: no diff to check; link-check.yml sweeps the tree nightly."
+            exit 0
+          fi
           git fetch --no-tags --depth=1 origin "$BASE_REF"
           prek run lychee \
             --from-ref "origin/$BASE_REF" --to-ref HEAD \
@@ -1028,26 +862,11 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
 
-      # The full network sweep lives in `link-check.yml` now. Making a dead
-      # third-party URL a dependency of the `CI` fan-in meant somebody else's
-      # expired domain turned this repository red; it reports into a standing
-      # issue instead. `lychee-offline`, above, still covers every relative
-      # link in the tree — the half a change here can actually break.
-
-      # Half an hour of runner time, and a real gate: it runs on the rebuild
-      # path too, because a dispatched run of this workflow exists precisely to
-      # say whether a commit on the branch builds.
       - name: Verify markdown runnable examples
-        # A transient load spike after Nix setup selected one worker for all
-        # 272 examples and exhausted the 35m job budget. Bound fan-out to two
-        # on this four-core runner, retaining headroom for compiler memory.
         env:
           SPARKLES_CI_JOBS: '2'
         run: |
-          # The pre-commit shell exposes the packaged verifier, not DUB.
           nix develop .#ci --command ci run apps/ci/tools/prepare-event-horizon-comparisons.d -b checked
-          # Inside the CI shell, so examples over a C library (tree-sitter,
-          # through pkg-config) find its headers.
           nix develop .#ci --command ci examples verify --fail-fast --include-files '**.md' --exclude-files 'libs/syntax/test/data/**' 'libs/source-view/test/data/**'
 
       - name: Save lychee cache
@@ -1056,50 +875,36 @@ jobs:
         with:
           path: .lycheecache
           enableCrossOsArchive: true
-          # Same reasoning as the CircleCI `lint` job: lychee's cache has to
-          # keep growing, and neither provider overwrites an existing key — so
-          # the key changes every run while the restore prefix stays stable.
-          # The old fixed `cache-lychee-v3` key made every save after the first
-          # a silent no-op, freezing the cache at its first-ever contents.
           key: cache-lychee-v4-${{ github.run_id }}
 
+      - *sampler-stop
+      - *sampler-upload
+
+  # The one documentation build of a pull request (CIP25): it also deploys
+  # the preview, which `docs.yml` built a second time before.
   docs:
     name: Build documentation site
     runs-on: ubuntu-latest
     env:
-      # Corepack asks before downloading the packageManager pin. CI must not.
       COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
-    # The build itself runs ~11m; under runner contention the nix teardown
-    # stretched past a 15m cap and cancelled after every real step had
-    # succeeded. 30m matches the test job's headroom.
-    # The site embeds the wasm modules, whose toolchain is pinned in Cachix
-    # (TC24), so it is never rebuilt here; but a change to a shared library
-    # rebuilds the tools the site build runs, as in the docs deploy
-    # (docs.yml): #708 took 29m of this cap, #709 17m. It has 45m.
     timeout-minutes: 45
+    permissions:
+      contents: read
+      deployments: write
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+      - *sampler-start
 
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cachix-cache: ${{ vars.CACHIX_CACHE }}
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
+      - *setup-nix
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 24
 
-      # setup-node's `cache: yarn` calls `yarn --version` while the action
-      # runs, before Corepack has put Yarn on PATH. Enable Corepack first,
-      # then cache the folder Yarn itself reports.
       - name: Enable Corepack
-        env:
-          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
         run: corepack enable
 
       - name: Get Yarn cache directory
@@ -1116,68 +921,52 @@ jobs:
       - name: Install dependencies
         run: yarn install --immutable
 
-      # The site build's heap grows with the docs, not with any one page, and
-      # tips over its limit intermittently (the failure is an "Ineffective
-      # mark-compacts near heap limit" abort, not a dead link), so give V8 room
-      # rather than re-running the job until it lands on the right side of the
-      # line. At 2,101 pages the heap kept after GC reached 6.4 GB and peaked at
+      # At 2,101 pages the heap kept after GC reached 6.4 GB and peaked at
       # 7.5 GB, at the old 8 GB limit; the runner has 16 GB.
       - name: Build VitePress site
         env:
           NODE_OPTIONS: --max-old-space-size=12288
         run: yarn docs:build
 
-  # The single required check. Branch protection and the merge queue gate on
-  # job *names*, so without a fan-in every new job has to be added to that
-  # list by hand — and until someone does, it can fail while PRs merge green.
-  # Gate on `CI` instead and this stays true as jobs come and go.
-  #
-  # `if: always()` so the job still runs when a dependency failed (otherwise
-  # it would be skipped, which branch protection reads as "not failed").
-  # Skipped dependencies are tolerated; failed and cancelled ones are not.
-  #
-  # Reported to GitHub as `CI`. That is the one check to require when GitHub
-  # Actions is the primary provider (it currently is); CircleCI's equivalent is
-  # `ci/circleci: ci`. Switching providers is that single change — see
-  # ci/README.md § Switching the primary provider.
-  # `ci/prepare-cloud-env.sh` is the one-line setup an ephemeral agent container
-  # runs (Claude Code on the web, and anything comparable). It is the only entry
-  # point here that bootstraps its *own* toolchain, so it cannot be covered by
-  # the jobs above — they all start from `setup-nix`, which is exactly the state
-  # the script exists to create. Hence a job that deliberately does not use it:
-  # bare `actions/checkout`, no Nix, no caches, nothing on PATH.
-  #
-  # The `restricted` leg is the point of the matrix. A hosted runner has open
-  # egress, so the script's probes would take the fast native paths and the two
-  # workarounds that make an agent container work at all — the flake.lock
-  # github:→git+https rewrite, and seeding dub registry packages from git —
-  # would never execute. CI_FORCE_GIT_INPUTS / CI_FORCE_GIT_DEPS force them, so
-  # both paths are exercised without needing a proxy that blocks codeload.
+      # The preview of a pull request's own branch. Without the Cloudflare
+      # token (a fork's pull request) the script deploys nothing.
+      - name: Deploy the preview & comment its URL
+        if: github.head_ref != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "No Cloudflare token: no preview."
+            exit 0
+          fi
+          ci/deploy-cloudflare-pages.sh
+
+      - *sampler-stop
+      - *sampler-upload
+
+  # `ci/prepare-cloud-env.sh` bootstraps its own toolchain from a bare runner,
+  # so these legs deliberately use neither setup-nix nor a bootstrap job. The
+
+  # `restricted` leg forces the git rewrites an agent container needs.
   cloud-env:
     name: cloud-env (${{ matrix.mode }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          # What a container with open egress gets: tarball flake inputs and a
-          # plain `dub` registry fetch.
           - mode: native
             force: '0'
-          # What an agent container actually gets.
           - mode: restricted
             force: '1'
     runs-on: ubuntu-latest
-    # Cold: installs Nix, resolves 33 flake inputs and substitutes devShells.ci.
-    # The `restricted` leg additionally clones every input over git. This is
-    # minutes *provided the Cachix caches apply* — the script asserts that, so a
-    # regression fails fast here rather than compiling LDC and DMD until the cap.
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+      - *sampler-start
 
-      # No setup-nix, no cache restore, no devshell: proving the script needs
-      # none of them is the test.
       - name: Assert the runner starts clean
         run: |
           if command -v nix >/dev/null 2>&1; then
@@ -1192,16 +981,10 @@ jobs:
       - name: Run the setup script
         run: ci/prepare-cloud-env.sh
         env:
-          # The CI floor — smallest closure, and the shell this repo's own jobs
-          # use. Also covers the documented CI_DEVSHELL override.
           CI_DEVSHELL: ci
           CI_FORCE_GIT_INPUTS: ${{ matrix.force }}
           CI_FORCE_GIT_DEPS: ${{ matrix.force }}
 
-      # A separate step on purpose: the script exports PATH through `ci_export`,
-      # so this only passes if that export actually reached $GITHUB_ENV — the
-      # failure mode the script exists to prevent (a toolchain that works in the
-      # setup shell and nowhere else).
       - name: Toolchain survives into a later step
         run: |
           echo "dub: $(command -v dub)"
@@ -1209,10 +992,6 @@ jobs:
           dub --version
           ldc2 --version | head -n1
 
-      # The failure this job was written to catch second: the script can look
-      # like it worked while every derivation was built from source, because a
-      # daemon silently discards an untrusted user's substituter list. That is
-      # an hour of compiling, not an error. Assert the caches are in effect.
       - name: Project caches are actually in effect
         run: |
           substituters=$(nix config show substituters)
@@ -1223,8 +1002,6 @@ jobs:
             *) echo "::error::sparkles.cachix.org is not an effective substituter"; exit 1 ;;
           esac
 
-      # On dub itself: this checks the registry packages the script registered
-      # with `dub add-local`, which a `ci test` would not resolve through.
       - name: Tests actually run
         run: SPARKLES_DUB_PASSTHROUGH=1 dub test :base
 
@@ -1235,9 +1012,6 @@ jobs:
           CI_FORCE_GIT_INPUTS: ${{ matrix.force }}
           CI_FORCE_GIT_DEPS: ${{ matrix.force }}
 
-      # The rewrite is a local accommodation. If it ever reaches a commit, every
-      # other consumer of this lock gets shallow git inputs and the `--inputs-from`
-      # resolution that `ci_nix_run` depends on stops working.
       - name: flake.lock is not modified in a way that could be committed
         run: |
           if [ -n "$(git diff --name-only -- flake.lock)" ]; then
@@ -1246,88 +1020,42 @@ jobs:
             exit 1
           fi
 
-  # Complete authenticated Unicode 18 corpora, not samples. The Nix check
-  # builds the existing harness offline and executes it in the build sandbox.
-  text-conformance:
-    name: Owned Unicode conformance
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - *sampler-stop
+      - *sampler-upload
 
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cachix-cache: ${{ vars.CACHIX_CACHE }}
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-
-      - name: Run complete offline official corpora
-        run: nix build -L .#checks.x86_64-linux.text-conformance
-
-  # The WebAssembly modules' checks. The site's modules against the same D run
-  # natively (docs/specs/toolchain/wasm-modules.md TCM9) and the npm package's
-  # tests under node (docs/specs/wired/wasm WW13); then the Nix module (WW10):
-  # `builtins.wasm` exists only in Determinate Nix, behind `wasm-builtin`, so
-  # this job installs that evaluator, and the module must agree with the native
-  # oracle on every tracked recipe and fixture, and the recipe table's two
-  # readers with each other.
+  # WW10: the Nix module under Determinate Nix's `builtins.wasm` agrees with
+  # the native oracle. The modules' own checks are Nix targets of the plan.
   nix-wasm:
-    name: WebAssembly modules (site, npm, Nix builtins.wasm)
+    name: WebAssembly module under Nix builtins.wasm
+    needs: bootstrap-x86_64-linux
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - *checkout
+      - *sampler-start
 
       - name: Install Determinate Nix
         uses: DeterminateSystems/determinate-nix-action@v3
 
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cachix-cache: ${{ vars.CACHIX_CACHE }}
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-
-      - name: Check the site's modules and the npm package
-        run: nix build -L .#checks.x86_64-linux.wasm-modules .#checks.x86_64-linux.npm-wired
+      - *setup-nix
 
       - name: Check the module against the native oracle and the regex readers
         run: nix run -L .#check-nix-wasm
 
+      - *sampler-stop
+      - *sampler-upload
+
   # sparkles.base.sync's evidence that no other job produces
-  # (docs/specs/base/sync/testing.md): the portable thread parker on a leg
-  # with a native seam (oracle 5, DS24), and the TLA+ protocol model
-  # (oracle 10).
+  # (docs/specs/base/sync/testing.md).
   sync:
     name: base.sync portable parker and protocol model
+    needs: bootstrap-x86_64-linux
     runs-on: ubuntu-latest
-    # About 10 minutes with the dev shell in the cache, 18 when this run
-    # builds its `ci` (a change to apps/ci, before `nix-build` pushes it):
-    # the shell 1.5–8.5, `ci test` 1, the TLA+ model 4, the three `ci run`
-    # oracles 4. `ci test` took 11 minutes, and more than 21 in the run that
-    # hit this cap (46293237357), while every Ubuntu runner hashed its
-    # /usr/local/lib into LDC's toolchain identity (the likely cause: inferred,
-    # not checked on a runner).
     timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 1
-
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cachix-cache: ${{ vars.CACHIX_CACHE }}
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-          devshell: ci
+      - *checkout
+      - *sampler-start
+      - *setup-nix-ci
 
       - name: base.sync with the portable parker
         run: ci test :base -c unittest-portable --no-coverage -- -i 'sync\.'
@@ -1335,23 +1063,20 @@ jobs:
       - name: TLA+ protocol model
         run: nix shell --inputs-from . nixpkgs#tlaplus18 nixpkgs#jdk21_headless --command sh libs/base/tla/sync/check.sh
 
-      # Oracle 9's x86-64 control: the real primitives show no stale read.
       - name: base.sync litmus tests
         run: ci run libs/base/tools/check-sync-litmus.d
 
-      # Oracle 11: the uncontended lock and unlock compile to one atomic
-      # read–modify–write and no call, on x86-64 and arm64.
       - name: base.sync fast-path disassembly
         run: ci run libs/base/tools/check-sync-fast-path.d
 
-      # Oracle 4: native stress under ThreadSanitizer reports nothing, and
-      # every seeded fault (a relaxed release) is reported.
       - name: base.sync under ThreadSanitizer
         run: ci run libs/base/tools/check-sync-tsan.d
 
+      - *sampler-stop
+      - *sampler-upload
+
   # The `_umtx_op` seam has no hosted runner: a FreeBSD virtual machine runs
-  # base.sync's suite on every pull request, within 15 minutes (DS24; past
-  # that, it moves to a nightly and on-demand schedule).
+  # base.sync's suite (DS24).
   freebsd:
     name: FreeBSD (base.sync)
     runs-on: ubuntu-latest
@@ -1361,6 +1086,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 1
+      - *sampler-start
 
       - name: base.sync in a FreeBSD VM
         uses: vmactions/freebsd-vm@v1
@@ -1370,108 +1096,24 @@ jobs:
           prepare: pkg install -y ldc dub git
           run: dub test :base --compiler=ldc2 -- -i 'sync\.'
 
-  # Every symbol a spec's evidence column cites must exist in the tree. The
-  # pre-commit hook of the same name runs it too (and so does `lint`, through
-  # `prek run --all-files`), but a hook can be skipped and a lint failure
-  # reads as formatting. This is the gate, named for what it checks. The
-  # backlog it started with (`docs/specs/evidence-backlog.txt`) is empty, so
-  # any unresolved citation fails here.
-  #
-  # `.#ci-minimal`, not `.#ci`: the check only reads files and runs `git
-  # ls-files`, so the toolchain in `.#ci`'s closure would be 2.4 GiB of
-  # nothing. For the same reason no `/nix` cache is restored.
-  spec-evidence:
-    name: Spec evidence
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - *sampler-stop
+      - *sampler-upload
 
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-          use-nix-cache: false
-
-      - name: Every cited symbol resolves
-        run: nix run .#ci-minimal -- check spec-evidence
-
-      # Same shape of check, same job: it reads the credits document and the
-      # build inputs, nothing more (docs/specs/terminal/pages.md TPG14).
-      - name: Every shipped component is credited
-        run: nix run .#ci-minimal -- check credits
-
-  # TC23 (docs/specs/toolchain/SPEC.md): a lock update merges only once the
-  # toolchain it names is in the R2 cache, the cache of record, for every
-  # host; Cachix is best effort. Three jobs keep a lock move from waiting on a
-  # person for what CI can build itself.
-  #
-  # `pin-plan` evaluates the pin set's `toolchain-*` entries for x86_64-linux,
-  # aarch64-darwin and aarch64-linux, asks R2 for each out path's narinfo, and
-  # plans each one R2 lacks (`toolchain-pin-check --plan`,
-  # apps/ci/src/derivation_pin_build.d). One Cachix serves is left to the
-  # gate's mirror step, which copies it. Of the rest, each one whose recorded
-  # build cost (its median recorded build on refs/perf/data, against the
-  # budget in ci/placements.json) fits a job, or that has no
-  # recorded cost, is built by `pin-build` on a runner of its system; one over
-  # budget, and one whose closure needs it, is reported with the command that
-  # builds it on a developer host. A pull request that leaves the toolchain
-  # alone plans nothing, at one HEAD request per output.
-  pin-plan:
-    name: Toolchain build plan
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-      any: ${{ steps.plan.outputs.any }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-          use-nix-cache: false
-
-      - name: Plan the builds of missing toolchain outputs
-        id: plan
-        run: |
-          # Each pin's cost is the median of its recorded builds on refs/perf/data.
-          nix run .#ci-minimal -- cache pin-costs "$RUNNER_TEMP/pin-costs.json"
-          nix run .#toolchain-pin-check -- --plan --costs "$RUNNER_TEMP/pin-costs.json" \
-            --github-output "$GITHUB_OUTPUT"
-
-  # Builds what `pin-plan` found missing, one job per system, and pushes each
-  # finished derivation to R2 as it completes (ci/with-cache.sh), so a job
-  # that hits its limit keeps its progress and a re-run resumes. Without the
-  # R2 secrets (a fork's pull request) it builds and pushes nothing, and the
-  # gate stays red. The step summary records the build's wall clock, the
-  # figure each pin's next cost comes from, through its run record.
+  # Builds the toolchain outputs the plan found missing (TC23), one job per
+  # system, pushing each derivation as it completes.
   pin-build:
     name: Toolchain build (${{ matrix.system }})
-    needs: pin-plan
-    if: needs.pin-plan.outputs.any == 'true'
+    needs: plan
+    if: needs.plan.outputs.pin-any == 'true'
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.pin-plan.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.pin-matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          cachix-cache: ${{ vars.CACHIX_CACHE }}
-          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-          use-nix-cache: false
+      - *checkout
+      - *sampler-start
+      - *setup-nix
 
       - name: Build & push ${{ matrix.pins }}
         env:
@@ -1483,9 +1125,6 @@ jobs:
           PINS: ${{ matrix.pins }}
           SYSTEM: ${{ matrix.system }}
         run: |
-          # One pin at a time, each recorded as its own task: its wall time is
-          # the cost the next plan reads. A pin built after another that shares
-          # its dependencies is cheaper, so a cost is an upper bound.
           read -ra installables <<< "$INSTALLABLES"
           read -ra pins <<< "$PINS"
           for i in "${!installables[@]}"; do
@@ -1506,80 +1145,167 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # The gate. It runs after the builds, whether they built, failed or were
-  # skipped, and asks R2 again; it builds nothing and needs no token.
-  #
-  # Before it, when the R2 secrets are present, the job mirrors into R2 every
-  # toolchain output R2 lacks (ci/push-pin-set-r2.sh): a flake input's source,
-  # which is fetched rather than built, and a pinned output Cachix holds.
-  # Cachix holds the pins but evicts what is not pinned — the LLVM fork's
-  # 2.3 GiB source was, and failed this gate on main — and R2 does not evict.
-  # The first mirror moves gigabytes; after that each output costs one HEAD
-  # request.
+      - *sampler-stop
+      - *sampler-upload
+
+  # The toolchain gate after a pin build. Without one, the plan job ran it.
   pin-cache:
     name: Toolchain cached
-    needs: [pin-plan, pin-build]
-    if: ${{ !cancelled() }}
+    needs: [plan, pin-build]
+    if: ${{ !cancelled() && needs.plan.outputs.pin-any == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
-          substituters: ${{ vars.SUBSTITUTERS }}
-          use-nix-cache: false
+      - *checkout
+      - *sampler-start
+      - *setup-nix
 
       - name: Mirror the toolchain into the R2 cache
-        env:
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
+        env: *r2-env
         run: ci/push-pin-set-r2.sh
 
       - name: Every pinned toolchain output is in the cache
         run: nix run .#toolchain-pin-check
 
-  ci:
-    name: CI
+      - *sampler-stop
+      - *sampler-upload
+
+  # The run's report (CIP21–CIP23, CIP26): each step's CPU and memory use from
+  # the jobs' samples, every under-utilization finding, and each job's result,
+  # in the step summary and in the pull request's comment.
+  report:
+    name: Report
     needs:
-      - placements
-      - test
-      - platform
-      - slow-tests-list
-      - slow-tests
-      - extracted-tests
+      - plan
+      - bootstrap-x86_64-linux
+      - bootstrap-aarch64-linux
+      - bootstrap-aarch64-darwin
+      - build-x86_64-linux
+      - build-aarch64-linux
+      - build-aarch64-darwin
+      - test-x86_64-linux
+      - test-aarch64-linux
+      - test-aarch64-darwin
       - sanitize
-      - nix-build
-      - nix-build-android
-      - static-apps
-      - shader-reproducibility
-      - wasm-reproducibility
+      - extracted-tests
+      - platform-x86_64-linux
+      - platform-aarch64-linux
+      - platform-aarch64-darwin
+      - platform-x86_64-windows
+      - reproducibility
       - lint
       - docs
       - cloud-env
-      - spec-evidence
-      - pin-plan
-      - pin-build
-      - pin-cache
-      - text-conformance
       - nix-wasm
       - sync
       - freebsd
+      - pin-build
+      - pin-cache
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    steps:
+      - *checkout
+      - *setup-nix
+
+      - name: Download the samples
+        uses: actions/download-artifact@v8
+        with:
+          pattern: samples-*
+          path: samples
+
+      - name: Download the plan
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: pipeline-plan
+          path: plan
+
+      - name: Report runner utilization
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          find samples -type f -name 'runner.samples' -exec sh -c 'mv "$1" "${1%/runner.samples}.samples"' _ {} \;
+          nix run .#ci-minimal -- pipeline utilization --samples samples --output "$RUNNER_TEMP/utilization.md"
+
+      - name: Update the pull request comment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          {
+            echo "### CI"
+            echo
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+            jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' <<< "$NEEDS"
+            echo
+            cat "$RUNNER_TEMP/utilization.md" 2>/dev/null || true
+            if [ -f plan/plan.txt ]; then
+              echo
+              echo "<details><summary>Plan</summary>"
+              echo
+              echo '```text'
+              cat plan/plan.txt
+              echo '```'
+              echo "</details>"
+            fi
+          } > "$RUNNER_TEMP/comment.md"
+          head -c 60000 "$RUNNER_TEMP/comment.md" > "$RUNNER_TEMP/comment-capped.md"
+          ci/pr-comment.sh ci-pipeline "$(cat "$RUNNER_TEMP/comment-capped.md")" \
+            || echo "::warning::the report could not be posted to the pull request; it is in the step summary"
+
+  # The single required check. It fails when any job did not succeed, a
+  # `skipped` included, except the toolchain jobs the plan did not ask for
+
+  # (CIP14): a planned job that did not run is a failure, not a pass.
+  ci:
+    name: CI
+    needs:
+      - plan
+      - bootstrap-x86_64-linux
+      - bootstrap-aarch64-linux
+      - bootstrap-aarch64-darwin
+      - build-x86_64-linux
+      - build-aarch64-linux
+      - build-aarch64-darwin
+      - test-x86_64-linux
+      - test-aarch64-linux
+      - test-aarch64-darwin
+      - sanitize
+      - extracted-tests
+      - platform-x86_64-linux
+      - platform-aarch64-linux
+      - platform-aarch64-darwin
+      - platform-x86_64-windows
+      - reproducibility
+      - lint
+      - docs
+      - cloud-env
+      - nix-wasm
+      - sync
+      - freebsd
+      - pin-build
+      - pin-cache
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Check that every job succeeded or was skipped
+      - name: Every planned job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          PIN_ANY: ${{ needs.plan.outputs.pin-any }}
         run: |
-          results='${{ join(needs.*.result, ' ') }}'
-          echo "dependency results: $results"
-          for r in $results; do
-            case "$r" in
-              success|skipped) ;;
-              *) echo "::error::a required job reported '$r'"; exit 1 ;;
+          failed=0
+          while read -r job result; do
+            case "$job:$result" in
+              *:success) ;;
+              pin-build:skipped | pin-cache:skipped)
+                [ "$PIN_ANY" != true ] || { echo "::error::$job was planned but $result"; failed=1; } ;;
+              *) echo "::error::$job reported $result"; failed=1 ;;
             esac
-          done
+          done < <(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<< "$NEEDS")
+          exit "$failed"
