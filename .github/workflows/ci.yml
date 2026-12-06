@@ -566,6 +566,12 @@ jobs:
         name: The terminal on the raylib arm
         run: ci test :terminal --compiler=${{ matrix.DC }} -c unittest-raylib --no-coverage
 
+      # `sparkles:nix` on its second Nix: `ci test` runs the default
+      # configuration, on Determinate Nix (nix SPEC §3).
+      - &nix-upstream
+        name: sparkles:nix on upstream Nix
+        run: ci test :nix --compiler=${{ matrix.DC }} -c unittest-upstream --no-coverage
+
       - name: Build and run examples
         run: |
           ci run apps/ci/tools/prepare-event-horizon-comparisons.d -b checked
@@ -660,6 +666,7 @@ jobs:
       - *sampler-start
       - *setup-nix-ci
       - *cache-dub
+      - *nix-upstream
       - *raylib-terminal
 
       # Oracle 9, base.sync's litmus tests, optimized: on arm64 every
@@ -691,6 +698,7 @@ jobs:
       - *sampler-start
       - *setup-nix-ci
       - *cache-dub
+      - *nix-upstream
       - *flake-check
 
       # The portable thread parker binds its OS's condition variable, so each

@@ -168,6 +168,23 @@
       url = "github:dlang/dub/5efed360e1c9342453bc5dd19339c75981526d83";
       flake = false;
     };
+    # Determinate Nix, whose C API libraries are `sparkles:nix`'s default Nix
+    # (nix/shells/nix-c-api.nix; docs/specs/ci/pipeline/decisions.md CPD12):
+    # its evaluator runs one EvalState on many threads (`eval-cores`). Pinned
+    # to a release tag. Everything but its patched Boehm GC (`bdwgc`, which
+    # libnixexpr must be linked with) follows ours, so the libraries share
+    # the process's glibc; the test-only nixpkgs revisions follow too, to
+    # lock no extra nixpkgs.
+    determinate-nix-src = {
+      url = "github:DeterminateSystems/nix-src/v3.24.5";
+      inputs = {
+        nixpkgs.follows = "nixpkgs";
+        nixpkgs-regression.follows = "nixpkgs";
+        nixpkgs-23-11.follows = "nixpkgs";
+        flake-parts.follows = "flake-parts";
+        git-hooks-nix.follows = "git-hooks-nix";
+      };
+    };
     # Snix, whose `snix-castore ingest` is the oracle of the default content
     # identity (filesets decision A19); not a production dependency. Not a
     # flake, and its forge serves no tarballs: a shallow git fetch.
