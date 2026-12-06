@@ -2044,6 +2044,10 @@
           {
             "text": "Delivery Plan",
             "link": "/specs/nix/PLAN"
+          },
+          {
+            "text": "C API Proposals",
+            "link": "/specs/nix/c-api-proposals"
           }
         ]
       },

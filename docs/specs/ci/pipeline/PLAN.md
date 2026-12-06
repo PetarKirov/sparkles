@@ -30,7 +30,7 @@ is measured on its own runs (P12) before it merges.
 | P10       | CIP25                                  | done        |
 | P11       | slow tests in shards (CIP6)            | done        |
 | P12       | CIP27                                  | not started |
-| P13       | CPD12, CPD14                           | not started |
+| P13       | CPD12, CPD14                           | in review   |
 
 ### P1: One specification area
 
