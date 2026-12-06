@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:test-runner-core:sanitize:parallel","series":"1aaeb35c5da63e03883b1d302d12dd031c98c79d8f2c25ca41193799150bc434","outcome":"passed","start":719957294900,"end":720003123200,"metrics":{"task.wall":45828300}}]}
