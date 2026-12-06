@@ -8397,8 +8397,8 @@ version (Posix)
     import sparkles.base.vfs.handles : ambientAuthority, openRoot;
     import sparkles.base.vfs.types : Access, Disposition, DotDotPolicy, OpenMode, ResolvePolicy, Rights,
         SymlinkPolicy;
-    import sparkles.build_graph.fetch : Fetcher, fetchLockedSources, narDigest, nixBase32,
-        parseNixBase32;
+    import sparkles.build_graph.fetch : Fetcher, fetchLockedSources, narDigest;
+    import sparkles.build_primitives.content_addressing.nix_base32 : parseNix32, toNix32;
     import sparkles.build_primitives.resolve.registry : LockedPackage;
     import sparkles.event_horizon.sys : BlockingVfs;
     import std.process : environment, thisProcessID;
@@ -8422,10 +8422,10 @@ version (Posix)
         assert(!run.value.write(cast(const(ubyte)[]) "#!/bin/sh\n").hasError);
     }
     assert(!nar.value.symlinkAt("link", "a.txt").hasError);
-    ubyte[32] digest, expected;
+    ubyte[32] digest;
     assert(narDigest(nar.value, digest));
-    assert(parseNixBase32("17ykq8r6hx1xwcmvbbvfw2cyqp0ivybay79fdjvha4jwqw9griyi", expected));
-    assert(digest == expected, nixBase32(digest));
+    assert(digest == parseNix32!32("17ykq8r6hx1xwcmvbbvfw2cyqp0ivybay79fdjvha4jwqw9griyi").value,
+        toNix32(digest)[]);
 
     // A registry archive, served by a fetcher that writes it where asked.
     auto zip = new ZipArchive;
@@ -8446,11 +8446,11 @@ version (Posix)
                 destination[sourcesPath.length + "/staging/".length .. $], archive).hasError;
         },
         (string url, string commit, string destination) => false);
-    auto wrong = [LockedPackage("pkg", "1.0.0", null, nixBase32(sha256Of("other")), "lock.json")];
+    auto wrong = [LockedPackage("pkg", "1.0.0", null, toNix32(sha256Of("other")).idup, "lock.json")];
     const refused = fetchLockedSources(wrong, sources.value, sourcesPath, fetcher);
     assert(refused.canFind("the lock pins"), refused);
     assert(statPath(sources.value, ".dub/packages/pkg/1.0.0/pkg").hasError);
-    auto right = [LockedPackage("pkg", "1.0.0", null, nixBase32(sha256Of(archive)), "lock.json")];
+    auto right = [LockedPackage("pkg", "1.0.0", null, toNix32(sha256Of(archive)).idup, "lock.json")];
     assert(fetchLockedSources(right, sources.value, sourcesPath, fetcher) is null);
     string text_;
     assert(readAll(sources.value, ".dub/packages/pkg/1.0.0/pkg/source/pkg.d", text_) && text_ == "module pkg;\n");
