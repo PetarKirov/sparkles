@@ -3,8 +3,10 @@ name: CI
 on:
   # The rebuild path. When a merge lands a tree no pull request built (the base
   # moved under it), `main-checks.yml` calls this workflow as a reusable one, so
+
   # the jobs below run inside that push's own run and their checks land on the
   # pushed commit. Calling rather than dispatching is deliberate: a workflow's
+
   # `GITHUB_TOKEN` cannot reliably trigger a `workflow_dispatch`, and a dispatch
   # would race the branch tip rather than naming the commit it is judging.
   workflow_call:
@@ -20,6 +22,9 @@ on:
       CLOUDFLARE_ACCOUNT_ID:
         required: false
       NIX_R2_SIGNING_KEY:
+        required: false
+      # The documentation preview; the rebuild path deploys none.
+      CLOUDFLARE_API_TOKEN:
         required: false
 
   # Manual runs against any ref.
@@ -62,6 +67,7 @@ env:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
+
   # Superseded PR pushes are worth cancelling; a dispatched rebuild of `main` is
   # not — it is the only thing standing behind that commit's checks.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -69,13 +75,18 @@ concurrency:
 jobs:
   # The plan (pipeline §3–§6). It runs the API-only CI tool, which it builds and
   # pushes itself when R2 lacks it (CIP16), on Determinate Nix, whose
+
   # `eval-cores` evaluates the targets of all three systems in parallel
   # (CPD12). Beside the plan it runs the checks that only read the tree, and
+
   # the toolchain's build plan and cache gate (TC23).
   plan:
     name: Plan the run
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
     outputs:
       tip: ${{ steps.plan.outputs.tip }}
       can-push: ${{ steps.plan.outputs.can-push }}
@@ -95,6 +106,11 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      # CIP20: every Linux and macOS job samples its runner from its second step on.
+      - &sampler-start
+        name: Start the sampler
+        run: ci/sampler.sh start "$RUNNER_TEMP/runner.samples"
 
       - name: Install Determinate Nix
         uses: DeterminateSystems/determinate-nix-action@v3
@@ -124,16 +140,39 @@ jobs:
           args=()
           [ "$CAN_PUSH" = true ] && args+=(--can-push)
           nix run .#ci-minimal -- pipeline plan --provider github --github-output "$GITHUB_OUTPUT" \
-            --output "$RUNNER_TEMP/plan.json" "${args[@]}"
+            --output "$RUNNER_TEMP/plan.json" --table "$RUNNER_TEMP/plan.txt" "${args[@]}"
 
       - name: Upload the plan
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: pipeline-plan
-          path: ${{ runner.temp }}/plan.json
+          path: |
+            ${{ runner.temp }}/plan.json
+            ${{ runner.temp }}/plan.txt
           if-no-files-found: ignore
           retention-days: 30
+
+      # CIP26: the plan on the pull request as soon as there is one; the
+      # report job replaces it with the jobs' results. A run that cannot
+      # write to the pull request (a fork's) keeps it in the step summary.
+      - name: Post the plan to the pull request
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "### CI plan"
+            echo
+            echo "The plan of [run $GITHUB_RUN_ID]($RUN_URL); its report replaces this comment once every job has finished."
+            echo
+            echo '```text'
+            cat "$RUNNER_TEMP/plan.txt"
+            echo '```'
+          } > "$RUNNER_TEMP/comment.md"
+          cat "$RUNNER_TEMP/comment.md" >> "$GITHUB_STEP_SUMMARY"
+          ci/pr-comment.sh ci-pipeline "$(cat "$RUNNER_TEMP/comment.md")" \
+            || echo "::warning::the plan could not be posted to the pull request; it is in the step summary"
 
       # The `@slow` tests the slow jobs run: the scan fails when it finds none,
       # and each slow job checks its package's test binary lists the same ones.
@@ -170,6 +209,24 @@ jobs:
         if: steps.pins.outputs.any != 'true'
         run: nix run .#toolchain-pin-check
 
+      # Stopped first: a file still growing uploads with a digest mismatch.
+      # A job whose checkout was skipped (a no-op build row) or failed
+      # started no sampler, and has no script to stop it with.
+      - &sampler-stop
+        name: Stop the sampler
+        if: always()
+        run: if [ -x ci/sampler.sh ]; then ci/sampler.sh stop; fi
+
+      - &sampler-upload
+        name: Upload the samples
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: samples-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/runner.samples
+          if-no-files-found: ignore
+          retention-days: 14
+
   # CIP15: one per system, started with the run.
   bootstrap-x86_64-linux:
     name: Bootstrap (x86_64-linux)
@@ -177,10 +234,14 @@ jobs:
     timeout-minutes: 60
     steps: &bootstrap-steps
       - *checkout
+      - *sampler-start
       - *setup-nix
       - name: Cache the CI tool and its development shell
         env: *r2-env
         run: ci/bootstrap.sh "$(nix eval --impure --raw --expr builtins.currentSystem)"
+
+      - *sampler-stop
+      - *sampler-upload
 
   bootstrap-aarch64-linux:
     name: Bootstrap (aarch64-linux)
@@ -196,8 +257,10 @@ jobs:
 
   # The Nix outputs R2 lacks, packed into jobs by their recorded build time
   # (CIP9, CIP10). Each output's build is recorded as `nix-build:<item>`, the
+
   # cost the next plan packs by, and pushed to R2 derivation by derivation, so
   # a job that hits its limit keeps what it finished. A system with nothing to
+
   # build runs one no-op row (CIP13).
   build-x86_64-linux:
     name: build (x86_64-linux, ${{ matrix.id }})
@@ -218,6 +281,10 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Start the sampler
+        if: ${{ !matrix.noop }}
+        run: ci/sampler.sh start "$RUNNER_TEMP/runner.samples"
 
       - name: Setup Nix
         if: ${{ !matrix.noop }}
@@ -274,6 +341,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      - *sampler-stop
+      - *sampler-upload
+
   build-aarch64-linux:
     name: build (aarch64-linux, ${{ matrix.id }})
     needs: [plan, bootstrap-aarch64-linux]
@@ -298,6 +368,7 @@ jobs:
 
   # The test shards (CIC14): each runs `ci test --placement P --shard K/N`,
   # packed from the history commit the plan read, then re-executes a sample
+
   # of its builds into a private store (CIC13).
   test-x86_64-linux:
     name: test (${{ matrix.placement }}, ${{ matrix.shard }})
@@ -310,6 +381,7 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     steps: &test-steps
       - *checkout
+      - *sampler-start
 
       - &setup-nix-ci
         name: Setup Nix
@@ -357,6 +429,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      - *sampler-stop
+      - *sampler-upload
+
   test-aarch64-linux:
     name: test (${{ matrix.placement }}, ${{ matrix.shard }})
     needs: [plan, bootstrap-aarch64-linux]
@@ -381,6 +456,7 @@ jobs:
 
   # AddressSanitizer + LDC stack-overflow sanitizer, Linux LDC only: nixpkgs
   # LDC has no ASan runtime on Darwin, and LDC rejects UBSan for D. Every
+
   # package is rebuilt with ASan, one compile at a time: two ASan test-root
   # compiles at once ran the 16 GiB runner out of memory.
   sanitize:
@@ -394,6 +470,7 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     steps:
       - *checkout
+      - *sampler-start
       - *setup-nix-ci
 
       # Its own key family: dub hashes `$DFLAGS` into every build id, so an
@@ -419,8 +496,12 @@ jobs:
 
       - *upload-records
 
+      - *sampler-stop
+      - *sampler-upload
+
   # The test runner's extracted-test modes, which `ci test` does not cover: a
   # @betterC test is extracted, compiled without druntime and run; `--wasm`
+
   # cross-compiles. `--special-modes all` turns a missing toolchain's skip
   # into a failure.
   extracted-tests:
@@ -434,6 +515,7 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     steps:
       - *checkout
+      - *sampler-start
       - *setup-nix-ci
       - *cache-dub
       - name: Run --better-c and --wasm for every sub-package that uses them
@@ -442,6 +524,9 @@ jobs:
           DC: ldc2
           PLACEMENT: ${{ matrix.placement }}
       - *upload-records
+
+      - *sampler-stop
+      - *sampler-upload
 
   # The `@slow` unittests, which `ci test` leaves out, one job per test leg.
   slow-x86_64-linux:
@@ -457,6 +542,7 @@ jobs:
     timeout-minutes: 60
     steps: &slow-steps
       - *checkout
+      - *sampler-start
       - *setup-nix-ci
       - name: Restore DUB packages
         uses: actions/cache/restore@v6
@@ -471,6 +557,8 @@ jobs:
         run: ci test --slow
         env:
           DC: ${{ matrix.DC }}
+
+      - *sampler-upload
 
   slow-aarch64-linux:
     name: slow (${{ matrix.system }}, ${{ matrix.DC }})
@@ -496,8 +584,10 @@ jobs:
 
   # What a test leg used to run beside its tests, one job per system: flake
   # checks, the configuration-specific test builds, the examples, the GPU
+
   # read-backs and the windowing demos — programs that run, which no cache can
   # vouch for (CPD7). The legs are ci/pipeline.json's `platforms`: edit them
+
   # there and run `ci fix workflow-matrices`.
   platform-x86_64-linux:
     name: platform (${{ matrix.system }}, ${{ matrix.DC }})
@@ -520,6 +610,7 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     steps:
       - *checkout
+      - *sampler-start
       - *setup-nix-ci
       - *cache-dub
 
@@ -602,6 +693,9 @@ jobs:
             kill "$weston_pid"
           fi
 
+      - *sampler-stop
+      - *sampler-upload
+
   platform-aarch64-linux:
     name: platform (${{ matrix.system }}, ${{ matrix.DC }})
     needs: bootstrap-aarch64-linux
@@ -619,6 +713,7 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     steps:
       - *checkout
+      - *sampler-start
       - *setup-nix-ci
       - *cache-dub
       - *raylib-terminal
@@ -628,6 +723,9 @@ jobs:
       - &litmus
         name: base.sync litmus tests
         run: ci run libs/base/tools/check-sync-litmus.d
+
+      - *sampler-stop
+      - *sampler-upload
 
   platform-aarch64-darwin:
     name: platform (${{ matrix.system }}, ${{ matrix.DC }})
@@ -646,6 +744,7 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     steps:
       - *checkout
+      - *sampler-start
       - *setup-nix-ci
       - *cache-dub
       - *flake-check
@@ -659,6 +758,9 @@ jobs:
 
       - name: Build and run examples
         run: ci examples standalone --fail-fast
+
+      - *sampler-stop
+      - *sampler-upload
 
   # Native Windows, without Nix: the toolchain from setup-dlang and the suite
   # through ci/test-windows.sh. It needs no bootstrap.
@@ -731,6 +833,7 @@ jobs:
 
   # Toolchain TCM2 and sparkles:shaders SHT3: the WebAssembly modules and the
   # generated shaders are the same bytes on every build host. Compared by the
+
   # NAR hash each system's output has in R2 (CIP24), so nothing is downloaded;
   # the build jobs put every system's outputs there.
   reproducibility:
@@ -741,6 +844,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - *checkout
+      - *sampler-start
       - *setup-nix
       - name: The WebAssembly modules and the generated shaders agree
         run: |
@@ -748,6 +852,9 @@ jobs:
             --attr text-wasm --attr table-wasm --attr wired-wasm --attr dub-manifest-nix-wasm \
             --attr ui-shaders --attr vulkan-wsi-shaders \
             --system x86_64-linux --system aarch64-linux --system aarch64-darwin
+
+      - *sampler-stop
+      - *sampler-upload
 
   lint:
     name: Lint & markdown link check
@@ -757,6 +864,7 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
+      - *sampler-start
 
       - name: Setup Nix
         uses: ./.github/actions/setup-nix
@@ -817,6 +925,9 @@ jobs:
           enableCrossOsArchive: true
           key: cache-lychee-v4-${{ github.run_id }}
 
+      - *sampler-stop
+      - *sampler-upload
+
   # The one documentation build of a pull request (CIP25): it also deploys
   # the preview, which `docs.yml` built a second time before.
   docs:
@@ -832,6 +943,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+      - *sampler-start
 
       - *setup-nix
 
@@ -879,8 +991,12 @@ jobs:
           fi
           ci/deploy-cloudflare-pages.sh
 
+      - *sampler-stop
+      - *sampler-upload
+
   # `ci/prepare-cloud-env.sh` bootstraps its own toolchain from a bare runner,
   # so these legs deliberately use neither setup-nix nor a bootstrap job. The
+
   # `restricted` leg forces the git rewrites an agent container needs.
   cloud-env:
     name: cloud-env (${{ matrix.mode }})
@@ -897,6 +1013,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+      - *sampler-start
 
       - name: Assert the runner starts clean
         run: |
@@ -951,6 +1068,9 @@ jobs:
             exit 1
           fi
 
+      - *sampler-stop
+      - *sampler-upload
+
   # WW10: the Nix module under Determinate Nix's `builtins.wasm` agrees with
   # the native oracle. The modules' own checks are Nix targets of the plan.
   nix-wasm:
@@ -960,6 +1080,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - *checkout
+      - *sampler-start
 
       - name: Install Determinate Nix
         uses: DeterminateSystems/determinate-nix-action@v3
@@ -968,6 +1089,9 @@ jobs:
 
       - name: Check the module against the native oracle and the regex readers
         run: nix run -L .#check-nix-wasm
+
+      - *sampler-stop
+      - *sampler-upload
 
   # sparkles.base.sync's evidence that no other job produces
   # (docs/specs/base/sync/testing.md).
@@ -978,6 +1102,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - *checkout
+      - *sampler-start
       - *setup-nix-ci
 
       - name: base.sync with the portable parker
@@ -995,6 +1120,9 @@ jobs:
       - name: base.sync under ThreadSanitizer
         run: ci run libs/base/tools/check-sync-tsan.d
 
+      - *sampler-stop
+      - *sampler-upload
+
   # The `_umtx_op` seam has no hosted runner: a FreeBSD virtual machine runs
   # base.sync's suite (DS24).
   freebsd:
@@ -1006,6 +1134,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 1
+      - *sampler-start
 
       - name: base.sync in a FreeBSD VM
         uses: vmactions/freebsd-vm@v1
@@ -1014,6 +1143,9 @@ jobs:
           usesh: true
           prepare: pkg install -y ldc dub git
           run: dub test :base --compiler=ldc2 -- -i 'sync\.'
+
+      - *sampler-stop
+      - *sampler-upload
 
   # Builds the toolchain outputs the plan found missing (TC23), one job per
   # system, pushing each derivation as it completes.
@@ -1028,6 +1160,7 @@ jobs:
     timeout-minutes: 360
     steps:
       - *checkout
+      - *sampler-start
       - *setup-nix
 
       - name: Build & push ${{ matrix.pins }}
@@ -1060,6 +1193,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      - *sampler-stop
+      - *sampler-upload
+
   # The toolchain gate after a pin build. Without one, the plan job ran it.
   pin-cache:
     name: Toolchain cached
@@ -1069,6 +1205,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - *checkout
+      - *sampler-start
       - *setup-nix
 
       - name: Mirror the toolchain into the R2 cache
@@ -1078,8 +1215,104 @@ jobs:
       - name: Every pinned toolchain output is in the cache
         run: nix run .#toolchain-pin-check
 
+      - *sampler-stop
+      - *sampler-upload
+
+  # The run's report (CIP21–CIP23, CIP26): each step's CPU and memory use from
+  # the jobs' samples, every under-utilization finding, and each job's result,
+  # in the step summary and in the pull request's comment.
+  report:
+    name: Report
+    needs:
+      - plan
+      - bootstrap-x86_64-linux
+      - bootstrap-aarch64-linux
+      - bootstrap-aarch64-darwin
+      - build-x86_64-linux
+      - build-aarch64-linux
+      - build-aarch64-darwin
+      - test-x86_64-linux
+      - test-aarch64-linux
+      - test-aarch64-darwin
+      - sanitize
+      - extracted-tests
+      - slow-x86_64-linux
+      - slow-aarch64-linux
+      - slow-aarch64-darwin
+      - platform-x86_64-linux
+      - platform-aarch64-linux
+      - platform-aarch64-darwin
+      - platform-x86_64-windows
+      - reproducibility
+      - lint
+      - docs
+      - cloud-env
+      - nix-wasm
+      - sync
+      - freebsd
+      - pin-build
+      - pin-cache
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    steps:
+      - *checkout
+      - *setup-nix
+
+      - name: Download the samples
+        uses: actions/download-artifact@v8
+        with:
+          pattern: samples-*
+          path: samples
+
+      - name: Download the plan
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: pipeline-plan
+          path: plan
+
+      - name: Report runner utilization
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          find samples -type f -name 'runner.samples' -exec sh -c 'mv "$1" "${1%/runner.samples}.samples"' _ {} \;
+          nix run .#ci-minimal -- pipeline utilization --samples samples --output "$RUNNER_TEMP/utilization.md"
+
+      - name: Update the pull request comment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          {
+            echo "### CI"
+            echo
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+            jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' <<< "$NEEDS"
+            echo
+            cat "$RUNNER_TEMP/utilization.md" 2>/dev/null || true
+            if [ -f plan/plan.txt ]; then
+              echo
+              echo "<details><summary>Plan</summary>"
+              echo
+              echo '```text'
+              cat plan/plan.txt
+              echo '```'
+              echo "</details>"
+            fi
+          } > "$RUNNER_TEMP/comment.md"
+          head -c 60000 "$RUNNER_TEMP/comment.md" > "$RUNNER_TEMP/comment-capped.md"
+          ci/pr-comment.sh ci-pipeline "$(cat "$RUNNER_TEMP/comment-capped.md")" \
+            || echo "::warning::the report could not be posted to the pull request; it is in the step summary"
+
   # The single required check. It fails when any job did not succeed, a
   # `skipped` included, except the toolchain jobs the plan did not ask for
+
   # (CIP14): a planned job that did not run is a failure, not a pass.
   ci:
     name: CI
