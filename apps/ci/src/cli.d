@@ -296,6 +296,9 @@ struct PipelineCommand
         @(Option(`can-push`, description: "The run holds credentials for the required caches (CIP19)."))
         bool canPush;
 
+        @(Option(`table`, description: "Also write the plan as a table to this file, for a report."))
+        string table;
+
         @(Flatten) HistoryOptions history;
 
         RunExpected!void run()
@@ -308,7 +311,48 @@ struct PipelineCommand
                 return failRun("--provider takes github, circleci or local", 2);
             return runPipelinePlan(PlanRequest(provider: p == "local" ? "github" : p, output: output,
                 githubOutput: githubOutput, historyRemote: history.historyRemote, canPush: canPush,
-                local: p == "local"));
+                local: p == "local", table: table));
+        }
+    }
+
+    @(Command("utilization",
+        shortDescription: "How busy each step of a CI run kept its runner, and the under-used steps (pipeline §7)",
+        description: "Joins the sampler files under --samples with the steps of the run's attempt, as the "
+        ~ "GitHub API reports them (GITHUB_TOKEN), and reports each step's CPU and memory use and every "
+        ~ "under-utilization finding, to the step summary and to --output.",
+    ))
+    struct Utilization
+    {
+        @(Option(`samples`, description: "The directory holding the jobs' *.samples files."))
+        string samples;
+
+        @(Option(`repo`, description: "owner/repo (default: $GITHUB_REPOSITORY)."))
+        string repo;
+
+        @(Option(`run-id`, description: "The workflow run (default: $GITHUB_RUN_ID)."))
+        string runId;
+
+        @(Option(`attempt`, description: "The run's attempt (default: $GITHUB_RUN_ATTEMPT, else 1)."))
+        string attempt;
+
+        @(Option(`output`, description: "Also write the Markdown report to this file."))
+        string output;
+
+        RunExpected!void run()
+        {
+            import std.conv : ConvException, to;
+            import std.process : environment;
+            import utilization : runUtilization;
+
+            const r = repo.length ? repo : environment.get("GITHUB_REPOSITORY", "");
+            const id = runId.length ? runId : environment.get("GITHUB_RUN_ID", "");
+            const at = attempt.length ? attempt : environment.get("GITHUB_RUN_ATTEMPT", "1");
+            if (!samples.length || !r.length || !id.length)
+                return failRun("utilization needs --samples, a repository and a run id", 2);
+            try
+                return runUtilization(samples, r, id.to!long, at.to!long, output);
+            catch (ConvException)
+                return failRun("--run-id and --attempt take numbers", 2);
         }
     }
 

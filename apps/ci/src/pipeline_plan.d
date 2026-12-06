@@ -613,6 +613,7 @@ struct PlanRequest
     string historyRemote; ///
     bool canPush; /// Whether the run holds credentials for the required caches.
     bool local; /// Print the plan as a table.
+    string table; /// Also write the table to this file; empty for none.
 }
 
 /// `ci pipeline plan`.
@@ -694,6 +695,8 @@ auto runPipelinePlan(in PlanRequest request)
     const json = toJson(plan);
     if (request.output.length)
         write(request.output, json ~ "\n");
+    if (request.table.length)
+        write(request.table, planTable(plan));
     if (request.githubOutput.length)
     {
         string noopRunner = "ubuntu-latest";
