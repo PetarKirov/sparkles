@@ -1,0 +1,10 @@
+StorePath: /nix/store/v18d7sbkm3f85gdgskn10dbv1hz327m7-source
+URL: nar/170mblzrgl38vkzxy1r7qqwc57mdsl8ppyavs5vfiq33n2d7y67y.nar.zst
+Compression: zstd
+FileHash: sha256:170mblzrgl38vkzxy1r7qqwc57mdsl8ppyavs5vfiq33n2d7y67y
+FileSize: 308726335
+NarHash: sha256:0f7vjd1w00ld6q6hm1vs2bcjbvkn15vcjb5adf0aixdqnzx418jl
+NarSize: 2454972976
+References: 
+Sig: cache.sparkles.petar-kirov.dev-1:5JrP3EZgRa2kKOynoKGEwtuKziFi2Nolozdq/kJ8fzelJBvuPoofaLjuXsBZLzT6ktgAlb2yiqVmSTEvHrIABA==
+CA: fixed:r:sha256:0f7vjd1w00ld6q6hm1vs2bcjbvkn15vcjb5adf0aixdqnzx418jl
