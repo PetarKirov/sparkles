@@ -55,6 +55,17 @@
           harfbuzz
           ;
 
+        # Determinate Nix's C API libraries, `sparkles:nix`'s default Nix
+        # (nix/shells/nix-c-api.nix). They follow Sparkles' nixpkgs, so
+        # neither cache.nixos.org nor Determinate's cache has them, and every
+        # shell that runs `ci test` links them: without a pin each CI leg
+        # compiled Nix from source (docs/specs/ci/pipeline/decisions.md CPD19).
+        # Each library's closure holds its C++ library and the patched GC.
+      }
+      // lib.mapAttrs' (
+        n: lib.nameValuePair "determinate-${n}"
+      ) config.legacyPackages.nixCApi.determinate.cLibs
+      // {
         # Heavy library inputs: pinned in Cachix to protect against LRU eviction.
         ghostty-src = inputs.ghostty;
         harfbuzz-source = inputs.harfbuzz-src;

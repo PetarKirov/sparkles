@@ -132,9 +132,12 @@
         config.packages.libghostty-vt
 
       ]
-      # The Nix C API `sparkles:nix` binds (nix/shells/nix-c-api.nix): `ci
-      # test` links `:nix`, so this is the CI floor, not the interactive tier.
-      ++ nixCApi.libs
+      # The Nix C API `sparkles:nix` binds (nix/shells/nix-c-api.nix) is not
+      # a package here: its libraries reach a link only through the `-L`
+      # flags of the `.pc` files a configuration names (PKG_CONFIG_PATH,
+      # below). As a package it would put Determinate's `libnixexprc.so` on
+      # every link's library path (`$NIX_LDFLAGS`), ahead of the upstream
+      # configuration's.
       ++ [
         # tree-sitter runtime for sparkles:tree-sitter / sparkles:syntax
         # (single-output: headers + .so + .pc all in `out`). Grammars come
@@ -350,9 +353,10 @@
         # `$SPARKLES_FLAKE_INPUT_DMD_SRC` exists — dropping this fails them.
         ${flakeInputExports}
 
-        # Supply the Nix C API headers via pkg-config only (patched expr
-        # first); see nix/shells/nix-c-api.nix. Must live in the CI hook so
-        # `dub test :nix` ImportC sees the headers.
+        # Supply the Nix C API, headers and libraries, via pkg-config only:
+        # Determinate's `.pc` files under their own names, upstream's with an
+        # `-upstream` suffix; see nix/shells/nix-c-api.nix. Must live in the
+        # CI hook so `dub test :nix` ImportC sees the headers.
         export PKG_CONFIG_PATH="${nixCApi.pkgConfigPath}''${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 
         # tree-sitter grammar bundle for sparkles:syntax (one dir per
