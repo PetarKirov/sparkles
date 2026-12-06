@@ -20,7 +20,7 @@ is measured on its own runs (P12) before it merges.
 | --------- | -------------------------------------- | ----------- |
 | P1        | CPD2                                   | done        |
 | P2        | CIP11 prerequisite                     | done        |
-| P3        | CIP17                                  | not started |
+| P3        | CIP17                                  | done        |
 | P4        | CPD15                                  | not started |
 | P5        | CIP1, CIP2, CIP4 to CIP8, CIP10, CIP11 | not started |
 | P6        | CIP3, CIP13                            | not started |

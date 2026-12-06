@@ -140,68 +140,60 @@
           (lib.importJSON ../dub-lock.json).dependencies // (lib.importJSON ../ci-dub-lock.json).dependencies;
       };
 
-      packages.ci = config.legacyPackages.buildSparklesApp (finalAttrs: {
-        pname = "ci";
-        version = "0.1.0";
-
-        # `ci docs fences-audit` classifies fence labels against the grammar bundle, so
-        # `ci` now links sparkles:syntax -> sparkles:tree-sitter, whose ImportC
-        # shim `#include`s <tree_sitter/api.h>. That header is found through
-        # pkg-config (dub#3085 feeds `--cflags` to ImportC), so the resolver has
-        # to be present at *build* time — without it the build dies on
-        # "tree_sitter/api.h: No such file or directory", which also breaks the
-        # dev shell, since it depends on this package.
-        nativeBuildInputs = [ pkgs.pkg-config ];
-
-        # Runtime deps subtracted from buildSparklesApp's default scrub set:
-        # - `ciCompiler` — shells out via PATH (see postFixup)
-        # - `pkgs.ldc` / `pkgs.lld` / `pkgs.nodejs` — `ci test --special-modes wasm`
-        # - `wasiLdc` — the WebAssembly modules' builds
-        # - `pkgs.curl.out` — `ci stats` uses std.net.curl; Phobos bakes an
-        #   absolute libcurl path
-        # - `pkgs.tree-sitter` — `libs "tree-sitter"` in libs/tree-sitter
-        buildInputs = [
-          ciCompiler
-          pkgs.ldc
-          pkgs.lld-sparkles
-          wasiLdc
-          pkgs.nodejs
-          pkgs.coreutils
-          pkgs.curl.out
-          pkgs.tree-sitter
-        ];
-
-        # ci shells out to `dub --single` at runtime to compile examples, so it
-        # needs a D compiler + `dub` + git on PATH (via wrapProgram below).
-        # gitMinimal avoids the second CPython that full git's git-p4 shebang pulls.
-        postFixup =
-          let
-            path = lib.makeBinPath [
-              ciCompiler
-              pkgs.ldc
-              pkgs.lld-sparkles
-              pkgs.nodejs
-              pkgs.wasmtime
-              pkgs.dub
-              pkgs.coreutils
-              pkgs.gitMinimal
-            ];
-            # The toolchain env (non-empty on darwin: CC/CXX/SDKROOT/
-            # MACOSX_DEPLOYMENT_TARGET).
-            setEnv = lib.escapeShellArgs d-toolchain.wrapperArgs;
-            # The examples link C libraries (the cpu-pmu research probes' `libs
-            # "dw" "elf"` / `libs "pfm"`). Inside the devshell the shellHook
-            # exports their paths (nix/shells); carry them in the wrapper too so
-            # `nix run .#ci -- examples standalone` links them outside any shell.
-            inherit (d-toolchain) libraryPath;
-            exampleLibArgs = lib.optionalString (
-              libraryPath != ""
-            ) "--prefix LIBRARY_PATH : ${libraryPath} --prefix LD_LIBRARY_PATH : ${libraryPath}";
-          in
+      # `ci` is `ci-minimal`'s binary behind a wrapper that puts the toolchain
+      # on PATH (pipeline CIP17): the two binaries hold the same store
+      # references (libcurl, tree-sitter, the C and C++ runtimes), so a second
+      # compile of `apps/ci` bought nothing but minutes on every runner that
+      # needed both.
+      #
+      # The wrapper carries what `ci` runs rather than links:
+      # - `ciCompiler`, `ldc`, `lld-sparkles`, `nodejs`, `wasmtime`, `dub`, git:
+      #   `ci` shells out to `dub --single` to compile examples and runs the
+      #   WebAssembly modules' builds and tests;
+      # - `wasiLdc`, the toolchain table, the test runner and the DUB sources,
+      #   through their environment variables.
+      packages.ci =
+        let
+          path = lib.makeBinPath [
+            ciCompiler
+            pkgs.ldc
+            pkgs.lld-sparkles
+            pkgs.nodejs
+            pkgs.wasmtime
+            pkgs.dub
+            pkgs.coreutils
+            pkgs.gitMinimal
+          ];
+          # The toolchain env (non-empty on darwin: CC/CXX/SDKROOT/
+          # MACOSX_DEPLOYMENT_TARGET).
+          setEnv = lib.escapeShellArgs d-toolchain.wrapperArgs;
+          # The examples link C libraries (the cpu-pmu research probes' `libs
+          # "dw" "elf"` / `libs "pfm"`). Inside the devshell the shellHook
+          # exports their paths (nix/shells); carry them in the wrapper too so
+          # `nix run .#ci -- examples standalone` links them outside any shell.
+          inherit (d-toolchain) libraryPath;
+          exampleLibArgs = lib.optionalString (
+            libraryPath != ""
+          ) "--prefix LIBRARY_PATH : ${libraryPath} --prefix LD_LIBRARY_PATH : ${libraryPath}";
+        in
+        pkgs.runCommand "ci-0.1.0"
+          {
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+            passthru.unwrapped = config.packages.ci-minimal;
+            meta = {
+              description = ''
+                Repository CI helper for markdown examples, standalone examples, and
+                markdown link maintenance
+              '';
+              mainProgram = "ci";
+            };
+          }
           # Best-effort bump of NOFILE: dub/ldc can open many files in parallel
           # builds.
           ''
-            wrapProgram $out/bin/${finalAttrs.pname} \
+            mkdir -p $out/bin
+            makeWrapper ${lib.getExe config.packages.ci-minimal} $out/bin/ci \
+              --argv0 ci \
               --prefix PATH : ${path} \
               --set-default SPARKLES_DUB_SOURCES ${config.packages.dub-sources} \
               --set-default SPARKLES_WASI_LDC ${lib.getExe' wasiLdc "ldc2"} \
@@ -211,15 +203,6 @@
               ${exampleLibArgs} \
               --run ${lib.escapeShellArg d-toolchain.nofileCommand}
           '';
-
-        meta = {
-          description = ''
-            Repository CI helper for markdown examples, standalone examples, and
-            markdown link maintenance
-          '';
-          mainProgram = finalAttrs.pname;
-        };
-      });
 
       # The same `ci` binary with nothing on PATH — for the subcommands that
       # only talk to an HTTP API and never exec a compiler.
