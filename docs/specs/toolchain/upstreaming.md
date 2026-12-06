@@ -416,6 +416,19 @@ merging it into `main`.
 UN1 waits on TCD2: it is proposed together with the fork commits it builds.
 UN2 is removed once nothing in Sparkles or dlang.nix builds DMD 2.112.
 
+## 6a. Determinate Nix: `nix/patches/`
+
+`sparkles:nix` links Determinate Nix's C libraries
+([pipeline CPD12](../ci/pipeline/decisions.md#cpd12-evaluate-on-determinate-nix-in-process-in-parallel)).
+Its carried changes are patch files applied to the pinned `determinate-nix-src`
+input (`nix/shells/nix-c-api.nix`) until a fork repository holds them.
+
+| ID  | Change                                                                                                                                                      | Patch                                            | Needed by                                                                                                                | Upstream                                                                                         | State        |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | ------------ |
+| UN1 | A process-wide hook told of every source read an evaluation makes, and of what a filtered copy to the store admits; `nix_set_source_read_hook` in the C API | `nix/patches/determinate-source-read-hook.patch` | The CI planner's evaluation cache ([CPD13](../ci/pipeline/decisions.md#cpd13-an-evaluation-cache-keyed-on-traced-reads)) | No issue or PR; NixOS/nix#14234 sketches a tracing eval cache; to propose to Determinate as well | `needs-work` |
+
+UN1 needs a regression test in Nix's own suite before it is in upstream form.
+
 ## 7. Order and blockers
 
 Seven chains decide the order:

@@ -170,6 +170,9 @@ in
             # as Nix printed it: the narinfo parser's oracle, byte for byte
             # (`References: ` ends in a space when a path has none).
             "^libs/build-primitives/test/data/narinfo/"
+            # Patches carried on pinned sources (git format-patch output),
+            # whose context lines must match the source byte for byte.
+            "^nix/patches/"
             # `tree-sitter generate` owns the fileset grammar's parser:
             # `parser.c`, its headers and the JSON beside them are regenerated
             # from `grammar.js`, never edited.

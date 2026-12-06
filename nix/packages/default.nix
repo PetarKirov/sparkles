@@ -255,9 +255,14 @@
         pname = "nix-eval";
         version = "0.1.0";
 
+        # Through the `.pc` files of nix/shells/nix-c-api.nix only, as the
+        # shells link it: their headers are the ones ImportC can parse, and
+        # the libraries in buildInputs would put Nix's own `.pc` files first.
         nativeBuildInputs = [ pkgs.pkg-config ];
-        buildInputs = config.legacyPackages.nixCApi.determinate.libs;
-        PKG_CONFIG_PATH = config.legacyPackages.nixCApi.determinate.pkgConfigPath;
+        env = config.legacyPackages.d-toolchain.env // {
+          PKG_CONFIG_PATH = config.legacyPackages.nixCApi.determinate.pkgConfigPath;
+          PKG_CONFIG_PATH_FOR_TARGET = config.legacyPackages.nixCApi.determinate.pkgConfigPath;
+        };
 
         meta = {
           description = "Evaluate Nix expressions, flake outputs and the CI pipeline's targets via sparkles:nix";
