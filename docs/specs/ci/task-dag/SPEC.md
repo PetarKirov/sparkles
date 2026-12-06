@@ -884,10 +884,12 @@ and 85 % of a runner's memory is less than its jobs had before containment.
 
 **CIC23: A run fits its memory and its disks.** On Linux a run **must** admit
 its actions by memory (task-DAG TDM18), under a budget that follows the host.
-Its cap, computed once, is the `memory.max` of the cgroup that bounds it — the
-nearest of its own and its ancestors below the user manager with one: its
-scope (CIC22), a caller's limited cgroup, or the run a parent `ci` started it
-in — or, unbounded, 85 % of the host's memory, in both cases less `ci`'s
+Its cap, computed once, is the smallest `memory.max` of the cgroup that bounds
+it — the nearest of its own and its ancestors below the user manager with one:
+its scope (CIC22), a caller's limited cgroup, or the run a parent `ci` started
+it in — and that cgroup's ancestors (a slice several agents' runs share, with a
+limit below the scope's, caps it), or, unbounded, 85 % of the host's memory,
+in both cases less `ci`'s
 reserve: the larger of its resident set at the start and 2 GiB, which covers
 what it grows to over a run of every package, never more than half the limit.
 Below the cap, the budget is bounded each time the executor asks the gate (every
@@ -961,10 +963,16 @@ a margin, a fifth of the cap, at least 4 GiB and at most half the cap,
 and whatever the pressure while it is under half the margin: pressure with
 memory to spare is reclaim, not a shortage, and holds nothing, and the
 pressure's ten-second average lags a fast allocation. The memory available is
-the host's `MemAvailable` and, under a bounding cgroup, at most its limit less
-its charge (`memory.current`), crediting only its inactive page cache and
-reclaimable slab; none when that cgroup's counters cannot be read. Both are
-heuristics: neither stops what already runs. It watches the file systems the run writes: the
+the host's `MemAvailable` and at most the least that the bounding cgroup (else
+`ci`'s own) or any of its ancestors with a limit leaves: its limit less its
+charge (`memory.current`), crediting only its inactive page cache and
+reclaimable slab; none when a limited cgroup's counters cannot be read. So a
+run in a slice other runs share waits for room in the slice, whatever its
+own scope leaves. The gate hands the executor this memory too: with no action
+charged, the first one waits while its charge exceeds it, for at most the
+bounded hold's 30 seconds (task-DAG TDM18), so a claim the budget's
+estimates allow does not start into memory `ci` itself, a wrapper, or another
+run already holds. Both are heuristics: neither stops what already runs. It watches the file systems the run writes: the
 store's, the run directory's and the temporary directory's, each at its
 deepest existing directory and told apart by device. Each has a reserve, the
 smaller of 5 GiB and 10 % of its size, and a floor of half that. Under the
