@@ -383,141 +383,10 @@ purpose.
 
 ### 1.3 `ci pipeline`
 
-`ci pipeline` plans, as one graph:
-
-- every `ci test` mode CI runs;
-- `ci examples standalone` and the markdown verification CI runs;
-- every `ci check …`;
-- `ci check commit-scope` for the commits of the range;
-- `ci check pin-cache`, the build-settings check
-  (`standardize-build-settings --check`), and the native comparison archives
-  that the Event Horizon examples link;
-- the configuration-specific test jobs CI runs, such as `terminal`'s
-  `unittest-vulkan` and `base`'s `unittest-portable`, and the GPU shader lane,
-  which is skipped where no GPU exists.
-
-It runs on the build graph's shared store. Its `--from` and `--since` narrow
-the package-derived tasks only. Tasks that require another host operating
-system or another architecture are `Skipped(platform)` under the local
-backend. Under the [Nix backend](../../build-primitives/build-graph/SPEC.md#_10-the-nix-backend)
-they run on remote builders of that system.
-
-Nothing runs after the graph. A single check is one node, and a check over
-many files is its parts and its report (CIC2). Each example is its build,
-its run and its report (CIC8, CIC31), and a verified Markdown example is also
-a node that compares its output with its file, whether its run was fresh or
-reused. The extracted modes and the `@slow`
-tests are legs of the packages' test binaries, and the determinism check
-(CIC13) is one node. The `@slow` tests run from each package's plain test
-binary. Where that binary is a coverage attempt's fallback (CIC7), the
-package's plain tests become the fallback in its place, so the plain build
-runs whatever the attempt does.
-
-**CIC32: A check never holds the scheduler.** In `ci pipeline`'s graph, a
-check's body and each part of a check over many files **must** run on a
-worker of a blocking pool while their task waits. On the scheduler's thread,
-a body that blocks holds every other task of the graph until it returns,
-including the end of a process that exited meanwhile. Only a pool that
-cannot be made, or whose queue is full, leaves a body to run there, rather
-than not at all. An `Exception` a body or a part throws is the check's
-failure, with its message. An `Error` fails its task as task-DAG TDM22 has
-it. A report, which prints what its parts found, runs on the scheduler's thread
-once every part has ended.
-
-**CIC33: A job passes only over passes.** `ci pipeline` **must** report a job
-`passed` only when every test, check and example it planned ended passing:
-
-- **A test leg** passes when one of its tests succeeded or ended degraded:
-  the coverage attempt's, or, once the attempt's build failed, its plain
-  fallback's (CIC7).
-- **No pass:** a test that a failed build blocked, that fail-fast cancelled,
-  or that the run never reached. The same holds for a check or an example
-  that never ended.
-- **A job with nothing planned** fails when it should have had something to
-  run: tests for the selected packages, an extracted-mode or slow leg for a
-  package whose test cannot be found, or a determinism check with nothing to
-  sample. Slow tests are skipped only when none of the selected packages has
-  any.
-
-**CIC13: The determinism check runs on every run.** Every CI run **must** run
-the build graph's cold, unshared check
-([BGS9](../../build-primitives/build-graph/SPEC.md#_6-the-shared-store)) over a
-sample of the actions its builds ran or reused, once they have finished.
-`ci pipeline` plans it as a task of its graph. The task waits for every action
-it may sample, writes a record of its own run, draws the sample, and runs
-`ci cache verify --rerun` over both in a process of its own, within the task's
-weighted units. Another run never replaces that record. It may sample the actions that
-the plain and sanitized tests need whatever a coverage attempt does, all of
-which a re-plan of that record needs too. A coverage fallback's chain is not
-among them, and neither is an action that only an extracted-mode leg, a slow
-leg or an example needs. A workflow that splits its builds
-across jobs runs `ci cache verify --rerun --determinism-sample N` in a job
-that shares their store, or in each job over that job's actions.
-
-- **The sample:** order the run's cacheable actions (`compile`, `archive`,
-  `link`, `generate`) by the SHA-256 digest of the `HEAD` commit id followed by
-  the result key. Take the first four compiles, and the first four actions of
-  the other kinds together. `--determinism-sample N` changes four to `N`; zero
-  is an error.
-- **Rotation:** the order changes with every commit, so successive runs check
-  different actions, while a rerun of one commit checks the same ones.
-- **Whatever the run did:** the sample is drawn whether the run reused or
-  executed an action. Each sampled action's result is compared with a fresh
-  execution that bypasses its own lookup and publishes only to the check's
-  private store.
-- **Compared, not only run:** a sampled action counts as checked only when it
-  was compared with the very result its run used. One that ran again with
-  nothing to compare, as when its inputs changed meanwhile, was not checked,
-  and fails the check.
-
-A difference fails the task as an authoritative failure, naming the action
-and what differed, and removes the suspect result from the store. While the
-run that checks still leases that result, the removal waits for the run's end.
-The report never says that a result still published was removed. The
-determinism-check task itself is never skipped by a stored result, a shared
-verdict ([BGX4](../../build-primitives/build-graph/SPEC.md#_9-test-actions-and-result-reuse))
-or any other memo of an earlier run.
-
-**CIC14: Placements.** `ci pipeline` **must** partition its graph into named
-**placements**, each a host system, a runner class, a capacity, the test legs it
-runs and whether it collects coverage, declared in
-one data file:
-
-- **Running one:** `ci pipeline --placement NAME` runs that placement's tasks
-  and the build actions they need. Every other task ends `Skipped(placement)`,
-  a skip reason beside `platform`; none is dropped from the graph.
-- **Listing them:** `ci placements list` prints the placements and their
-  shards as JSON, and sets it as an output through the CI-provider module
-  (TDO6). The repository's workflows take their matrices from that output,
-  or, for the legs and node counts a workflow states, from the placements
-  file through `ci fix workflow-matrices`, which `ci check workflow-matrices`
-  holds them to. Listing is its own command, not an option of `ci pipeline`, because it plans nothing
-  and runs on the API-only build of `ci`.
-- **Shards:** a placement's tasks are packed into its shards longest first, by
-  the `task.wall` that the
-  [run records](../../build-primitives/observability/SPEC.md#_11-run-records)
-  hold. A task
-  with no recorded wall time takes a declared default weight.
-- **One packing per run:** every shard of a run **must** pack from the same
-  records. The workflow's planning job passes the `refs/perf/data` commit it
-  read to each shard (`--history-tip`). A shard given none reads the newest
-  commit of the ref whose committer time is not later than the measured
-  commit's, so CI providers with no planning job agree too.
-
-Before `ci pipeline` exists, the same placements serve `ci test` in its
-ordinary, `--sanitize address` and `--special-modes all` forms, and the
-toolchain's build plan: `ci test --placement NAME --shard K/N` runs a shard's
-packages
-([PLAN M3a](./PLAN.md#m3a-placements-before-the-build-graph),
-[OD21](../../build-primitives/observability/decisions.md#od21-test-wall-times-reach-the-history-before-the-build-graph-accepted)).
-
-**CIC15: No diffs on CI.** The repository's workflows **must not** pass
-`--since`. On CI, reuse comes from keys, not from diffs. `--since` stays a
-local convenience.
-
-_Rationale:_ a diff depends on the base a run is compared with, which changes
-across rebases, reruns and the merge queue. A key depends only on the inputs.
-See [build graph D43](../../build-primitives/build-graph/decisions.md#d43-amendments-from-the-nix-generated-ci-pr-accepted).
+`ci pipeline`, its placements (CIC14), the determinism check every CI run
+makes (CIC13) and the rule that CI passes no `--since` (CIC15) are specified
+in the [pipeline specification](../pipeline/SPEC.md#_11-the-ci-pipeline-command),
+with the plan that maps them onto a CI provider's jobs.
 
 ## 2. Removed flags
 
@@ -692,7 +561,7 @@ needs the main thread is marked `@serial(threadAffinity: mainThread)` and runs
 there in the same leg (TRS2). A sanitizer test runs one `-t N` leg on 4 MiB
 workers. Without a placement, as on a developer's machine, the `-t N` leg runs
 alone; `--legs parallel|serial|both` names the legs instead, with or without a
-placement ([OD22](../../build-primitives/observability/decisions.md#od22-one-placement-runs-the-serial-leg-and-collects-coverage-accepted)).
+placement ([OD22](../../ci/observability/decisions.md#od22-one-placement-runs-the-serial-leg-and-collects-coverage-accepted)).
 
 **CIC11: Tests through the runner core.** ci **must** run a test binary through
 the test runner's core library, never through the standalone runner or dub
@@ -941,7 +810,7 @@ Statistics use these degraded semantics:
   zero.
 - Unavailable process RSS/CPU sampling is a reported absence in the run
   record and a run degradation
-  ([observability OBD11](../../build-primitives/observability/SPEC.md#_11-run-records)),
+  ([observability OBD11](../../ci/observability/SPEC.md#_11-run-records)),
   never a task outcome.
 
 A degraded report must contain a warning in human output and a structured
@@ -1287,7 +1156,7 @@ Every run that executes a graph also writes a
 [run record](../../../glossary.md#run-record) of its measurements, outside the
 worktree and outside this directory. The `ci perf` commands read and share
 them; both are specified by
-[observability](../../build-primitives/observability/SPEC.md#_11-run-records).
+[observability](../../ci/observability/SPEC.md#_11-run-records).
 
 ## 7. Module layout
 

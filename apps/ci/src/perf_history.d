@@ -579,7 +579,7 @@ bool dataOnly(string gitDir, string tree) @trusted
 /// The README the ref's first commit carries (OBH1).
 enum readme = "# refs/perf/data\n\nThe history of Sparkles' build, test and CI run records: data only,"
     ~ " signed by the keys `nix/perf-data-signers` lists on `main`. The schema is"
-    ~ " `docs/specs/build-primitives/observability/SPEC.md`, §11 and §12.\n";
+    ~ " `docs/specs/ci/observability/SPEC.md`, §11 and §12.\n";
 
 /// A record to append, and where in the tree it goes.
 struct Append

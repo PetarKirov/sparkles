@@ -109,7 +109,7 @@ _Rationale:_ every package's tests depend on these three. Any edge from them
 to another repository package is a cycle for that package. The leaves close
 none: dub rejects a cycle through any configuration, and a leaf whose tests
 used the shim would close one through its unittest configuration. The
-first two are admitted for the observability spec (`docs/specs/build-primitives/observability/`,
+first two are admitted for the observability spec (`docs/specs/ci/observability/`,
 OBV1–OBV2), which declares the bench catalog's metric types in
 `sparkles:metrics`; until its milestone O4 moves them there, the harness keeps
 them and depends on neither. The third holds the hardware and OS counters
@@ -302,7 +302,7 @@ quality tag: the worker's CPU time, its peak resident set (on Linux, reset
 through `/proc/self/clear_refs` before the test and read as `VmHWM` after
 it), and the bytes the test allocated from the GC with the collections and
 pause time the GC spent during it. The observability spec
-(`docs/specs/build-primitives/observability/`) owns the metrics and their
+(`docs/specs/ci/observability/`) owns the metrics and their
 qualities, OBT1–OBT3. The member is an addition within a protocol version: a
 runner that predates it ignores it (TRP9), and a client reading a worker that
 sends none records those metrics as absent. A change to its meaning, as
