@@ -212,62 +212,104 @@ struct Ci
 // === ci pipeline ===
 
 @(Command("pipeline",
-    shortDescription: "Every CI job's work, on the build graph's shared store (§1.3)",
-    description: "Runs the tests (the placement's legs and coverage), the sanitized tests (LDC on "
-    ~ "Linux), the extracted modes, the repository's checks and commit scopes as one build graph run, "
-    ~ "then the examples, the slow tests and the determinism check, and reports each CI job: ran, or "
-    ~ "skipped and why. With --placement, only that placement's mode runs.",
+    shortDescription: "Plan CI's jobs, or run every CI job's work on one machine (pipeline §3, §11)",
 ))
 struct PipelineCommand
 {
-    @(Option(`placement`, description: "Run only this placement of ci/pipeline.json: its mode, legs and coverage."))
-    string placement;
-
-    @(Option(`shard`, description: "With --placement: which of its shards this run is, as K/N."))
-    string shard;
-
-    @(Option(`history-tip`, description: "With --shard: the refs/perf/data commit to pack from."))
-    string historyTip;
-
-    @(Option(`from`, description: "Only these packages, by name."))
-    string[] from;
-
-    @(Option(`F|fail-fast`, description: "Stop at the first failure."))
-    bool failFast;
-
-    @(Option(`jobs`, description: "The weighted capacity running tasks may claim at once."))
-    string jobs;
-
-    @(Option(`interlaced`, description: "Stream each task's lines as they arrive."))
-    bool interlaced;
-
-    @(Option(`determinism-sample`,
-        description: "How many compiles, and how many other actions, the determinism check re-executes (default 4)."))
-    string determinismSample;
-
-    @(Option(`dry-run`, description: "Print the build graph's plan, its sanitized tests included, and run nothing."))
-    bool dryRun;
-
-    @(Flatten) HistoryOptions history;
-    @(Flatten) ContainmentOptions containment;
-
-    RunExpected!void run()
+    @(Command("run", isDefault: true,
+        shortDescription: "Every CI job's work, on the build graph's shared store (pipeline §11)",
+        description: "Runs the tests (the placement's legs and coverage), the sanitized tests (LDC on "
+        ~ "Linux), the extracted modes, the repository's checks and commit scopes as one build graph run, "
+        ~ "then the examples, the slow tests and the determinism check, and reports each CI job: ran, or "
+        ~ "skipped and why. With --placement, only that placement's mode runs.",
+    ))
+    struct Run
     {
-        import pipeline : PipelineRequest, runPipeline;
+        @(Option(`placement`, description: "Run only this placement of ci/pipeline.json: its mode, legs and coverage."))
+        string placement;
 
-        if (shard.length && !placement.length)
-            return failRun("--shard needs --placement", 2);
-        if (dryRun && interlaced)
-            return failRun("--dry-run prints a plan, which --interlaced has no lines to stream", 2);
-        if (jobs.length && !parseCapacity(jobs))
-            return failRun("--jobs takes a positive capacity", 2);
-        if (determinismSample.length && !parseCapacity(determinismSample))
-            return failRun("--determinism-sample takes a positive count", 2);
-        return contained!(() => runPipeline(PipelineRequest(placement: placement, shard: shard,
-            historyTip: historyTip, historyRemote: history.historyRemote, from: from, failFast: failFast,
-            jobs: jobs.length ? parseCapacity(jobs) : 0, interlaced: interlaced,
-            determinismSample: determinismSample.length ? parseCapacity(determinismSample) : 4,
-            dryRun: dryRun)))(containment, dryRun);
+        @(Option(`shard`, description: "With --placement: which of its shards this run is, as K/N."))
+        string shard;
+
+        @(Option(`history-tip`, description: "With --shard: the refs/perf/data commit to pack from."))
+        string historyTip;
+
+        @(Option(`from`, description: "Only these packages, by name."))
+        string[] from;
+
+        @(Option(`F|fail-fast`, description: "Stop at the first failure."))
+        bool failFast;
+
+        @(Option(`jobs`, description: "The weighted capacity running tasks may claim at once."))
+        string jobs;
+
+        @(Option(`interlaced`, description: "Stream each task's lines as they arrive."))
+        bool interlaced;
+
+        @(Option(`determinism-sample`,
+            description: "How many compiles, and how many other actions, the determinism check re-executes (default 4)."))
+        string determinismSample;
+
+        @(Option(`dry-run`, description: "Print the build graph's plan, its sanitized tests included, and run nothing."))
+        bool dryRun;
+
+        @(Flatten) HistoryOptions history;
+        @(Flatten) ContainmentOptions containment;
+
+        RunExpected!void run()
+        {
+            import pipeline : PipelineRequest, runPipeline;
+
+            if (shard.length && !placement.length)
+                return failRun("--shard needs --placement", 2);
+            if (dryRun && interlaced)
+                return failRun("--dry-run prints a plan, which --interlaced has no lines to stream", 2);
+            if (jobs.length && !parseCapacity(jobs))
+                return failRun("--jobs takes a positive capacity", 2);
+            if (determinismSample.length && !parseCapacity(determinismSample))
+                return failRun("--determinism-sample takes a positive count", 2);
+            return contained!(() => runPipeline(PipelineRequest(placement: placement, shard: shard,
+                historyTip: historyTip, historyRemote: history.historyRemote, from: from, failFast: failFast,
+                jobs: jobs.length ? parseCapacity(jobs) : 0, interlaced: interlaced,
+                determinismSample: determinismSample.length ? parseCapacity(determinismSample) : 4,
+                dryRun: dryRun)))(containment, dryRun);
+        }
+}
+
+    @(Command("plan",
+        shortDescription: "The plan of a CI run: its jobs, and every job it leaves out and why (pipeline §3)",
+        description: "Evaluates ci/pipeline.json's Nix targets, asks the required caches for each output, packs "
+        ~ "the missing ones and the placements' shards into jobs from refs/perf/data, and writes the plan. "
+        ~ "--provider github also sets each matrix as an output of the step.",
+    ))
+    struct Plan
+    {
+        @(Option(`provider`, description: "github, circleci or local (default: github under GitHub Actions, else local)."))
+        string provider;
+
+        @(Option(`output`, description: "Write the plan's JSON to this file."))
+        string output;
+
+        @(Option(`github-output`, description: "Append the matrices to this file, the step's $GITHUB_OUTPUT."))
+        string githubOutput;
+
+        @(Option(`can-push`, description: "The run holds credentials for the required caches (CIP19)."))
+        bool canPush;
+
+        @(Flatten) HistoryOptions history;
+
+        RunExpected!void run()
+        {
+            import std.process : environment;
+            import pipeline_plan : PlanRequest, runPipelinePlan;
+
+            string p = provider.length ? provider : environment.get("GITHUB_ACTIONS") == "true" ? "github" : "local";
+            if (!["github", "circleci", "local"].canFind(p))
+                return failRun("--provider takes github, circleci or local", 2);
+            return runPipelinePlan(PlanRequest(provider: p == "local" ? "github" : p, output: output,
+                githubOutput: githubOutput, historyRemote: history.historyRemote, canPush: canPush,
+                local: p == "local"));
+        }
     }
 }
 

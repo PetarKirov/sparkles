@@ -22,8 +22,8 @@ is measured on its own runs (P12) before it merges.
 | P2        | CIP11 prerequisite                     | done        |
 | P3        | CIP17                                  | done        |
 | P4        | CPD15                                  | done        |
-| P5        | CIP1, CIP2, CIP4 to CIP8, CIP10, CIP11 | not started |
-| P6        | CIP3, CIP13                            | not started |
+| P5        | CIP1, CIP2, CIP4 to CIP8, CIP10, CIP11 | done        |
+| P6        | CIP3, CIP13                            | done        |
 | P7        | CIP9, CIP12, CIP14 to CIP19, CIP24     | not started |
 | P8        | CIP20 to CIP23                         | not started |
 | P9        | CIP26                                  | not started |
@@ -70,9 +70,10 @@ field Nix writes, and a store-path parser, in
   partition module of `sparkles:build-primitives`, unchanged in behavior.
 - `ci/placements.json` becomes `ci/pipeline.json` (CIP1), and its readers
   move with it.
-- Nix targets become task nodes; `sparkles:nix` provides their driver, which
-  evaluates through Determinate's `nix eval --json` with `eval-cores = 0`
-  and checks narinfo through libcurl.
+- Nix targets are evaluated through Determinate's `nix eval --json` with
+  `eval-cores = 0`, one process for every system, and their narinfo checked
+  through libcurl (`apps/ci/src/pipeline_plan.d`). Nix targets as task nodes
+  with a `sparkles:nix` driver belong to P14.
 - Members (CIP8), the cache check (CIP7) and packing by cost (CIP10).
 - Build durations of Nix derivations are recorded from Nix's internal-JSON
   log as tasks of the run record, so packing has costs.
