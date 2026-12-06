@@ -278,7 +278,12 @@ AdmissionGate decideGate(const DiskState[] disks, double pressure, ulong availab
 {
     auto g = decideGateKind(disks, pressure, available, margin);
     if (margin != ulong.max)
+    {
         g.headroom = available > margin ? available - margin : 0;
+        // TDM18: what an idle executor's first node must fit, the cgroups'
+        // charge, not the budget's estimates, deciding.
+        g.available = available;
+    }
     return g;
 }
 
@@ -337,6 +342,10 @@ private AdmissionGate decideGateKind(const DiskState[] disks, double pressure, u
     assert(decideGate([roomy], 0, 10 * gib, 4 * gib).headroom == 6 * gib);
     assert(decideGate([roomy], 0, 3 * gib, 4 * gib).headroom == 0, "under the margin, nothing more fits");
     assert(decideGate([roomy], 0, 10 * gib).headroom == ulong.max, "no budget, no bound");
+    // What an idle executor's first node must fit: the memory available,
+    // margin or not; nothing bounded without a budget.
+    assert(decideGate([roomy], 0, 3 * gib, 4 * gib).available == 3 * gib);
+    assert(decideGate([roomy], 0, 3 * gib).available == ulong.max);
 }
 
 /// How far to evict the store's results to restore a reserve: the bytes to
@@ -515,6 +524,193 @@ bool cgroupAvailable(string max, string current, string stat, out ulong availabl
     assert(!cgroupAvailable("1024\n", "1\n", "anon 1\n", a), "a stat without its counters");
     assert(cgroupAvailable("1024\n", "2048\n", "inactive_file 0\nslab_reclaimable 0\n", a) && a == 0, "over");
 }
+
+/// The unified hierarchy's cgroup in a `/proc/<pid>/cgroup` text, its
+/// `0::<path>` line; null when there is none.
+string unifiedCgroupOf(string procCgroup) @safe pure
+{
+    import std.algorithm.searching : startsWith;
+    import std.string : lineSplitter;
+
+    foreach (line; procCgroup.lineSplitter)
+        if (line.startsWith("0::"))
+            return line[3 .. $];
+    return null;
+}
+
+///
+@("run_resources.unifiedCgroupOf")
+@safe pure unittest
+{
+    assert(unifiedCgroupOf("1:name=systemd:/x\n0::/user.slice/a.scope\n") == "/user.slice/a.scope");
+    assert(unifiedCgroupOf("1:name=systemd:/x\n") is null, "no unified hierarchy");
+}
+
+/// `cgroup` and each of its ancestors, nearest first, the root `/` left out:
+/// the cgroups whose `memory.max` can bound a process in `cgroup`.
+string[] cgroupChain(string cgroup) @safe pure
+{
+    import std.path : dirName;
+
+    string[] chain;
+    for (string dir = cgroup; dir.length > 1 && dir[0] == '/'; dir = dir.dirName)
+        chain ~= dir;
+    return chain;
+}
+
+///
+@("run_resources.cgroupChain")
+@safe pure unittest
+{
+    assert(cgroupChain("/user.slice/u.service/s.slice/a.scope")
+        == ["/user.slice/u.service/s.slice/a.scope", "/user.slice/u.service/s.slice", "/user.slice/u.service",
+            "/user.slice"]);
+    assert(cgroupChain("/") is null && cgroupChain("") is null);
+}
+
+/// One cgroup's memory counters as read: its `memory.max`, `memory.current`
+/// and `memory.stat` texts. A `max` of null is a cgroup with no memory
+/// controller, or one that cannot be read: it bounds nothing.
+struct CgroupMemory
+{
+    string cgroup;  /// its path beneath the hierarchy's root
+    string max;     ///
+    string current; ///
+    string stat;    ///
+}
+
+/// What a chain of cgroups leaves (CIC23), and which of them leaves least.
+struct ChainRoom
+{
+    /// The least any limited cgroup of the chain leaves (`cgroupAvailable`);
+    /// zero when one with a limit cannot be read. `ulong.max` when none
+    /// has a limit.
+    ulong available = ulong.max;
+    /// The cgroup that leaves `available`; null when none has a limit.
+    string binding;
+}
+
+/**
+What the chain `levels` (a cgroup and its ancestors, `cgroupChain`) leaves a
+process in its first cgroup (CIC23): the least that any of them with a limit
+leaves, each its limit less its charge, crediting only its inactive page
+cache and reclaimable slab (`cgroupAvailable`). A slice two agents' runs
+share can have less room than the scope of either: a charge anywhere beneath
+an ancestor counts against what it leaves. A level whose `memory.max` is
+`max`, or null, bounds nothing; one with a limit whose counters cannot be read
+leaves nothing known to spare, so zero.
+*/
+ChainRoom chainRoom(const CgroupMemory[] levels) @safe pure
+{
+    import std.string : strip;
+
+    ChainRoom room;
+    foreach (ref l; levels)
+    {
+        const m = l.max.strip;
+        if (!m.length || m == "max")
+            continue;
+        ulong left;
+        if (!cgroupAvailable(l.max, l.current, l.stat, left))
+            left = 0;
+        if (left < room.available || room.binding is null)
+        {
+            room.available = left;
+            room.binding = l.cgroup;
+        }
+    }
+    return room;
+}
+
+///
+@("run_resources.chainRoom")
+@safe pure unittest
+{
+    enum noCache = "inactive_file 0\nslab_reclaimable 0\n";
+    // A scope of 10 GiB holding 2 inside a slice of 18 holding 15: the
+    // slice leaves 3, the scope 8. The slice wins.
+    const levels = [CgroupMemory("/s.slice/a.scope", "10737418240\n", "2147483648\n", noCache),
+        CgroupMemory("/s.slice", "19327352832\n", "16106127360\n", noCache), CgroupMemory("/", "max\n", "0\n", noCache)];
+    const r = chainRoom(levels);
+    assert(r.available == 3 * gib && r.binding == "/s.slice", "the parent's headroom wins");
+    // The slice's cache is credited as its own reclaim frees it.
+    const cached = chainRoom([levels[0], CgroupMemory("/s.slice", "19327352832\n", "16106127360\n",
+        "inactive_file 6442450944\nslab_reclaimable 0\n")]);
+    assert(cached.available == 8 * gib && cached.binding == "/s.slice/a.scope", "the scope's, once the slice has room");
+    assert(chainRoom([CgroupMemory("/a", "max\n"), CgroupMemory("/b", "max\n"), CgroupMemory("/c", null)]).available
+        == ulong.max, "max at every level: no bound");
+    assert(chainRoom([CgroupMemory("/a", "1024\n", "x\n", noCache)]) == ChainRoom(0, "/a"), "unreadable: nothing to spare");
+}
+
+/**
+The memory counters of `cgroup` and each of its ancestors beneath `root`
+(the unified hierarchy's mount point, `/sys/fs/cgroup`), nearest first, as
+`chainRoom` reads them: a cgroup whose `memory.max` cannot be read has none.
+*/
+CgroupMemory[] readCgroupChain(string root, string cgroup) @safe
+{
+    import std.file : readText;
+
+    string read(string dir, string file)
+    {
+        try
+            return (() @trusted => readText(root ~ dir ~ "/" ~ file))();
+        catch (Exception)
+            return null;
+    }
+
+    CgroupMemory[] levels;
+    foreach (dir; cgroupChain(cgroup))
+    {
+        const max = read(dir, "memory.max");
+        levels ~= max is null ? CgroupMemory(dir) : CgroupMemory(dir, max, read(dir, "memory.current"),
+            read(dir, "memory.stat"));
+    }
+    return levels;
+}
+
+/// CIC23: a fake hierarchy, a directory of counter files, read as the host's
+/// is: a parent slice with less room than its child scope bounds the run;
+/// `max` at every level leaves the host's value.
+@("run_resources.readCgroupChain.aSliceBoundsItsScopes")
+@system unittest
+{
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    const root = buildPath(tempDir, text("ci-cgroups-", thisProcessID));
+    scope (exit)
+        rmdirRecurse(root);
+    enum noCache = "anon 1\ninactive_file 0\nslab_reclaimable 0\n";
+    void cgroup(string dir, string max, ulong current)
+    {
+        mkdirRecurse(root ~ dir);
+        write(root ~ dir ~ "/memory.max", max);
+        write(root ~ dir ~ "/memory.current", text(current, "\n"));
+        write(root ~ dir ~ "/memory.stat", noCache);
+    }
+    cgroup("/user.slice", "max\n", 20 * gib);
+    cgroup("/user.slice/agents.slice", "19327352832\n", 15 * gib);  // 18 GiB, 15 charged
+    cgroup("/user.slice/agents.slice/run.scope", "10737418240\n", 2 * gib); // 10 GiB, 2 charged
+    mkdirRecurse(root ~ "/user.slice/agents.slice/run.scope/leaf"); // no memory controller here
+    const chain = readCgroupChain(root, "/user.slice/agents.slice/run.scope/leaf");
+    assert(chain.length == 4 && chain[0].max is null, "a cgroup without counters has none");
+    const room = chainRoom(chain);
+    assert(room.available == 3 * gib && room.binding == "/user.slice/agents.slice");
+
+    cgroup("/free.slice", "max\n", gib);
+    cgroup("/free.slice/run.scope", "max\n", gib);
+    assert(chainRoom(readCgroupChain(root, "/free.slice/run.scope")).available == ulong.max, "max at every level");
+    assert(roomOrHost(chainRoom(readCgroupChain(root, "/free.slice/run.scope")), 7 * gib) == 7 * gib,
+        "the host's value");
+    assert(roomOrHost(room, 7 * gib) == 3 * gib && roomOrHost(room, gib) == gib, "the smaller of the two");
+}
+
+/// The memory available to a run: what the chain leaves, at most `host`
+/// (`MemAvailable`).
+ulong roomOrHost(ChainRoom room, ulong host) @safe pure nothrow @nogc
+    => room.available < host ? room.available : host;
 
 /**
 The memory below which memory pressure holds admission (TDM19, CIC23): a
@@ -1254,31 +1450,32 @@ final class RunWatch
     }
 
     /**
-    The memory available to the run: the host's (`MemAvailable`), and under a
-    bounding cgroup at most what it leaves (`cgroupAvailable`); zero when that
-    cgroup's counters cannot be read.
+    The memory available to the run: the host's (`MemAvailable`), and at most
+    what the bounding cgroup and each of its ancestors with a limit leaves
+    (`chainRoom`), so a run in a slice other runs share waits for room in the
+    slice; zero when a limited cgroup's counters cannot be read. Unbounded,
+    the chain is this process's own cgroup's.
     */
     ulong available() @safe
     {
-        import std.file : readText;
         import sparkles.base.hw_caps : hwAvailableMemoryBytes;
 
-        ulong host = (() @trusted => hwAvailableMemoryBytes())();
-        if (!cgroupDir.length)
-            return host;
-        // A bounding cgroup whose counters cannot be read leaves nothing
-        // known to spare: admission holds, under half the margin.
+        const host = (() @trusted => hwAvailableMemoryBytes())();
+        return roomOrHost(chainRoom(readCgroupChain("/sys/fs/cgroup", chainStart)), host);
+    }
+
+    // The cgroup whose chain bounds the run: the bounding cgroup, else this
+    // process's own.
+    private string chainStart() @safe
+    {
+        import std.file : readText;
+
+        if (cgroupDir.length)
+            return cgroupDir["/sys/fs/cgroup".length .. $];
         try
-        {
-            ulong left;
-            if (!cgroupAvailable((() @trusted => readText(cgroupDir ~ "/memory.max"))(),
-                    (() @trusted => readText(cgroupDir ~ "/memory.current"))(),
-                    (() @trusted => readText(cgroupDir ~ "/memory.stat"))(), left))
-                return 0;
-            return left < host ? left : host;
-        }
+            return unifiedCgroupOf((() @trusted => readText("/proc/self/cgroup"))());
         catch (Exception)
-            return 0;
+            return null;
     }
 
     /// The free space of each file system, for the run's report.
@@ -1367,26 +1564,47 @@ struct MemoryLimit
 }
 
 /**
-The memory limit that caps the run's budget (CIC23): the `memory.max` of the
-cgroup `limitCgroup` that bounds the run, else 85 % of the host's memory, as a
+The memory limit that caps the run's budget (CIC23): the smallest `memory.max`
+of the cgroup `limitCgroup` that bounds the run and its ancestors
+(`chainLimit`), else 85 % of the host's memory, as a
 scope's default limit is. Computed once; what the host has free bounds the
 budget below it as the run goes (`AdmissionGate.headroom`).
 */
 MemoryLimit memoryLimitOf(string limitCgroup) @safe
 {
-    import std.file : readText;
     import sparkles.base.hw_caps : hwMemoryBytes;
 
     if (limitCgroup.length)
-        try
-        {
-            if (const limit = limitOf((() @trusted => readText("/sys/fs/cgroup" ~ limitCgroup ~ "/memory.max"))()))
-                return MemoryLimit(limit, limitCgroup);
-        }
-        catch (Exception)
-        {
-        }
+    {
+        const limit = chainLimit(readCgroupChain("/sys/fs/cgroup", limitCgroup));
+        if (limit.bytes)
+            return limit;
+    }
     return MemoryLimit(hostShare((() @trusted => hwMemoryBytes())()));
+}
+
+/// The smallest limit of a chain of cgroups (`readCgroupChain`): an
+/// ancestor's below the bounding cgroup's own caps the run (CIC23). None
+/// when no level has one.
+MemoryLimit chainLimit(const CgroupMemory[] levels) @safe pure
+{
+    MemoryLimit least;
+    foreach (ref l; levels)
+        if (const limit = limitOf(l.max))
+            if (!least.bytes || limit < least.bytes)
+                least = MemoryLimit(limit, l.cgroup);
+    return least;
+}
+
+///
+@("run_resources.chainLimit")
+@safe pure unittest
+{
+    assert(chainLimit([CgroupMemory("/s/a.scope", "21474836480\n"), CgroupMemory("/s", "19327352832\n"),
+        CgroupMemory("/", "max\n")]) == MemoryLimit(18 * gib, "/s"), "a slice below its scope's limit caps it");
+    assert(chainLimit([CgroupMemory("/s/a.scope", "1073741824\n"), CgroupMemory("/s", "19327352832\n")])
+        == MemoryLimit(gib, "/s/a.scope"));
+    assert(chainLimit([CgroupMemory("/a", "max\n"), CgroupMemory("/b", null)]) == MemoryLimit.init);
 }
 
 /// 85 % of a host's `total` memory: an unconfined run's cap (CIC23).
