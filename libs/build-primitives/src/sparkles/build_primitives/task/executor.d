@@ -179,6 +179,11 @@ struct AdmissionGate
     /// The effective budget is the smaller of the cap and what they hold
     /// plus this; `ulong.max` bounds nothing.
     ulong headroom = ulong.max;
+    /// TDM18: the memory the host and the bounding cgroups actually leave,
+    /// read from their charge, before any reserve: with nothing charged, a
+    /// node whose claim exceeds it waits, for at most the hold bound.
+    /// `ulong.max` bounds nothing.
+    ulong available = ulong.max;
 }
 
 /// Executor settings.
@@ -390,6 +395,11 @@ struct TaskExecutor(X, C, D, S)
                         admit((TaskIndex t) { spawnTask(sc, t); });
                     }
                     while (running == 0 && progress() != before);
+                    // TDM18: a node waiting for the memory really left, with
+                    // nothing running to end, is asked about again after a
+                    // nap, the gate's own interval.
+                    if (running == 0 && idleHolding && !cancelling && !externalRequested && napBeforeAsking())
+                        continue;
                     if (running == 0)
                         break;
                 }
@@ -517,6 +527,9 @@ private:
     bool holding;       // TDM19: the gate holds a ready node back
     bool runOver;       // the gate's timer stops
     bool aloneRunning;  // TDM18: a claim above the budget runs, so nothing else starts
+    bool idleHolding;     // TDM18: with nothing charged, a node waits, this pass, for the memory really left
+    bool idleHeldLastPass; // ditto, the last pass
+    MonoTime idleHoldSince; // when it began
     MonoTime holdSince; // when the hold began
     MonoTime lastFinish;
     string gateMessage; // why the gate cancelled the run
@@ -814,6 +827,9 @@ private:
     void admit(scope void delegate(TaskIndex) spawn)
     {
         gateAsked = false;
+        // TDM18: an idle hold lasts while some node waits in it, pass after pass.
+        idleHeldLastPass = idleHolding;
+        idleHolding = false;
         head = TaskIndex.init;
         headWaits = WaitReason.none;
         startedInPass = 0;
@@ -1076,6 +1092,31 @@ private:
             : WaitReason.none;
         if (lastWait != WaitReason.none)
             return Step.waits;
+        // TDM18: with nothing charged a node is charged whatever its
+        // prediction, but not past what the host and the bounding cgroups
+        // actually leave, read from their charge (the gate's `available`):
+        // the budget's estimates know nothing of what else they hold (the
+        // runner itself, another run in a slice they share). It waits for
+        // that, for at most the hold bound, so a claim that never fits still
+        // runs; meanwhile a smaller one that fits may start.
+        if (options.memoryBudget && executing == 0 && options.gate !is null && !cancelling)
+        {
+            if (!gateAsked)
+                askGate();
+            if (memory > gate.available)
+            {
+                const now = clock.now();
+                // The hold carries over from the last pass that held.
+                if (!idleHolding && !idleHeldLastPass)
+                    idleHoldSince = now;
+                idleHolding = true;
+                if (now - idleHoldSince < options.holdBound)
+                {
+                    lastWait = WaitReason.memory;
+                    return Step.waits;
+                }
+            }
+        }
         lastWait = WaitReason.gate; // until the gate lets it start
         if (options.gate !is null && !cancelling)
         {
@@ -1134,6 +1175,7 @@ private:
         memoryHeld[i] = memory;
         memoryInUse += memory;
         aloneRunning |= alone;
+        idleHolding = false;
         ++executing;
         chargedAt[i] = clock.now();
         if (awaiting)
@@ -1917,6 +1959,64 @@ unittest
     const b = run.startedAt["b"] - MonoTime.zero;
     assert(b >= 8.msecs && b < 11.msecs, "b fits the budget and starts at the bound");
     assert(run.startedAt["c"] - MonoTime.zero >= 40.msecs, "c does not fit, bound or not");
+}
+
+/// TDM18: with nothing charged, the first node is charged whatever its
+/// prediction, but not past what the bounding cgroups actually leave (the
+/// gate's `available`, read from their charge): it waits for that, for at
+/// most the hold bound. A run in a 10 GiB scope, `ci` itself holding 3, was
+/// killed at the scope's limit when an action predicted at 8 started alone on
+/// the budget's estimate (`8.0GiB/3.6GiB cap 8.0GiB · wait: alone`); in a
+/// slice other runs share, what they hold counts the same.
+@("build_primitives.task.executor.admission.idleStartWaitsForRealMemory")
+@system
+unittest
+{
+    // `a` claims 8 under a cap of 10; the cgroups leave 3 until 10 ms, then 20.
+    auto nodes = [tnode("a"), tnode("b")];
+    nodes[0].resources.memoryBytes = 8;
+    nodes[1].resources.memoryBytes = 15; // above the cap: alone, charged the cap
+    const g = graphOf(nodes[0 .. 1], null);
+    AdmissionGate freeing()
+    {
+        AdmissionGate gate;
+        gate.available = fakeClock.now() - MonoTime.zero < 10.msecs ? 3 : 20;
+        return gate;
+    }
+    auto run = runFake(g, ["a": Script(5.msecs)], ExecutorOptions(capacity: 8, memoryBudget: 10, gate: &freeing,
+        holdBound: 40.msecs));
+    assert(run.result.exitCode == 0);
+    const a = run.startedAt["a"] - MonoTime.zero;
+    assert(a >= 10.msecs && a < 12.msecs, "a starts once the cgroups leave room for it, not on its estimate");
+
+    // They never leave enough: it starts at the bound, so the run never
+    // stalls; a claim above the cap, alone, waits the same.
+    AdmissionGate short_()
+    {
+        AdmissionGate gate;
+        gate.available = 3;
+        return gate;
+    }
+    foreach (node; nodes)
+    {
+        const one = graphOf([node], null);
+        auto bounded = runFake(one, [node.id.text: Script(5.msecs)], ExecutorOptions(capacity: 8, memoryBudget: 10,
+            gate: &short_, holdBound: 8.msecs));
+        assert(bounded.result.exitCode == 0);
+        const at = bounded.startedAt[node.id.text] - MonoTime.zero;
+        assert(at >= 8.msecs && at < 11.msecs, "at the bound");
+    }
+
+    // A claim that fits what they leave starts at once, and one that does
+    // not waits beside it by the budget, as before.
+    AdmissionGate roomy()
+    {
+        AdmissionGate gate;
+        gate.available = 9;
+        return gate;
+    }
+    auto fits = runFake(g, ["a": Script(5.msecs)], ExecutorOptions(capacity: 8, memoryBudget: 10, gate: &roomy));
+    assert(fits.startedAt["a"] == MonoTime.zero);
 }
 
 /// TDC5, TDM19: once every node is decided the gate is not asked, so a
