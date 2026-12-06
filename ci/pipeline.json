@@ -52,7 +52,8 @@
       "runners": {
         "circleci": "linux",
         "github": "ubuntu-latest"
-      }
+      },
+      "slow": true
     },
     {
       "name": "x86_64-linux-dmd",
@@ -66,7 +67,8 @@
       "runners": {
         "circleci": "linux",
         "github": "ubuntu-latest"
-      }
+      },
+      "slow": true
     },
     {
       "name": "aarch64-darwin-ldc2",
@@ -80,7 +82,8 @@
       "runners": {
         "circleci": "macos",
         "github": "macos-latest"
-      }
+      },
+      "slow": true
     },
     {
       "name": "aarch64-linux-ldc2",
@@ -93,7 +96,8 @@
       "timeoutMinutes": 120,
       "runners": {
         "github": "ubuntu-24.04-arm"
-      }
+      },
+      "slow": true
     },
     {
       "name": "x86_64-linux-sanitize",

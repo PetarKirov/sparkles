@@ -174,8 +174,8 @@ jobs:
           ci/pr-comment.sh ci-pipeline "$(cat "$RUNNER_TEMP/comment.md")" \
             || echo "::warning::the plan could not be posted to the pull request; it is in the step summary"
 
-      # The `@slow` tests the slow jobs run: the scan fails when it finds none,
-      # and each slow job checks its package's test binary lists the same ones.
+      # The `@slow` tests run in the test shards' parallel legs (placements'
+      # `slow`); the scan fails on a slow test without a name, or on none.
       - name: Scan the sources for @slow tests
         run: nix run .#ci-minimal -- slow-tests list
 
@@ -525,60 +525,6 @@ jobs:
 
       - *sampler-stop
       - *sampler-upload
-
-  # The `@slow` unittests, which `ci test` leaves out, one job per test leg.
-  slow-x86_64-linux:
-    name: slow (${{ matrix.system }}, ${{ matrix.DC }})
-    needs: bootstrap-x86_64-linux
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { runner: ubuntu-latest, system: x86_64-linux, DC: ldc2 }
-          - { runner: ubuntu-latest, system: x86_64-linux, DC: dmd }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    steps: &slow-steps
-      - *checkout
-      - *sampler-start
-      - *setup-nix-ci
-      - name: Restore DUB packages
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.dub
-            ~/.local/share/dub
-          key: ${{ matrix.system }}-dub-${{ hashFiles('**/dub.sdl', '**/dub.selections.json') }}
-          restore-keys: |
-            ${{ matrix.system }}-dub-
-      - name: Run the slow tests
-        run: ci test --slow
-        env:
-          DC: ${{ matrix.DC }}
-
-      - *sampler-upload
-
-  slow-aarch64-linux:
-    name: slow (${{ matrix.system }}, ${{ matrix.DC }})
-    needs: bootstrap-aarch64-linux
-    strategy:
-      matrix:
-        include:
-          - { runner: ubuntu-24.04-arm, system: aarch64-linux, DC: ldc2 }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    steps: *slow-steps
-
-  slow-aarch64-darwin:
-    name: slow (${{ matrix.system }}, ${{ matrix.DC }})
-    needs: bootstrap-aarch64-darwin
-    strategy:
-      matrix:
-        include:
-          - { runner: macos-latest, system: aarch64-darwin, DC: ldc2 }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    steps: *slow-steps
 
   # What a test leg used to run beside its tests, one job per system: flake
   # checks, the configuration-specific test builds, the examples, the GPU
@@ -1234,9 +1180,6 @@ jobs:
       - test-aarch64-darwin
       - sanitize
       - extracted-tests
-      - slow-x86_64-linux
-      - slow-aarch64-linux
-      - slow-aarch64-darwin
       - platform-x86_64-linux
       - platform-aarch64-linux
       - platform-aarch64-darwin
@@ -1327,9 +1270,6 @@ jobs:
       - test-aarch64-darwin
       - sanitize
       - extracted-tests
-      - slow-x86_64-linux
-      - slow-aarch64-linux
-      - slow-aarch64-darwin
       - platform-x86_64-linux
       - platform-aarch64-linux
       - platform-aarch64-darwin

@@ -50,6 +50,9 @@ struct Placement
     /// Whether the placement builds with `-cov` and reports coverage: one
     /// placement does (OD22).
     bool coverage;
+    /// Whether its parallel leg also runs the `@slow` tests of the packages
+    /// its shards hold, rather than a slow job of its own (pipeline P11).
+    bool slow;
 }
 
 /**
@@ -257,9 +260,16 @@ Expected!(Placements, string) parsePlacements(string json) @safe
                 return err!Placements(format("placement %s's coverage must be true or false", name));
             coverage = entry["coverage"].type == JSONType.true_;
         }
+        bool slow;
+        if ("slow" in entry)
+        {
+            if (entry["slow"].type != JSONType.true_ && entry["slow"].type != JSONType.false_)
+                return err!Placements(format("placement %s's slow must be true or false", name));
+            slow = entry["slow"].type == JSONType.true_;
+        }
         parsed.placements ~= Placement(name, entry["system"].str, entry["compiler"].str, mode,
             cast(uint) entry["shards"].integer, cast(uint) entry["timeoutMinutes"].integer, runners,
-            serialLeg, parallelLeg, coverage);
+            serialLeg, parallelLeg, coverage, slow);
     }
     if ("pinBuildBudgetMinutes" in root)
     {
