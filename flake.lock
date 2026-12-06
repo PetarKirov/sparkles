@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "bdwgc": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1794480318,
+        "narHash": "sha256-lFrtIzHVQhP9tKp3MN3PlmKuWyZVdMVbV+StbJ5WHOc=",
+        "owner": "DeterminateSystems",
+        "repo": "bdwgc",
+        "rev": "021d8526504250669958da921b6744da60bdf6b1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "DeterminateSystems",
+        "ref": "nix-patches-master",
+        "repo": "bdwgc",
+        "type": "github"
+      }
+    },
     "clay-src": {
       "flake": false,
       "locked": {
@@ -14,6 +31,40 @@
         "owner": "nicbarker",
         "repo": "clay",
         "rev": "e6cc36941ab2af5d81107617039d6f527a1c660b",
+        "type": "github"
+      }
+    },
+    "determinate-nix-src": {
+      "inputs": {
+        "bdwgc": "bdwgc",
+        "flake-parts": [
+          "flake-parts"
+        ],
+        "git-hooks-nix": [
+          "git-hooks-nix"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "nixpkgs-23-11": [
+          "nixpkgs"
+        ],
+        "nixpkgs-regression": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796414828,
+        "narHash": "sha256-HB2kYCdgEQXPWHeJdBFsFGP/9HPs85H8c50cIILSI4E=",
+        "owner": "DeterminateSystems",
+        "repo": "nix-src",
+        "rev": "90aa86e46c7837286517eb40248b9dd0f8803459",
+        "type": "github"
+      },
+      "original": {
+        "owner": "DeterminateSystems",
+        "ref": "v3.24.5",
+        "repo": "nix-src",
         "type": "github"
       }
     },
@@ -430,11 +481,11 @@
     "ldc-sparkles": {
       "flake": false,
       "locked": {
-        "lastModified": 1795738249,
-        "narHash": "sha256-ahAsZDd00YodelUQSQuXL7RAG13ds3hjWCsSkoqZuGQ=",
+        "lastModified": 1796116632,
+        "narHash": "sha256-HDIJl+dI/hJGXCEsxnaUlCl/+DVz/IugI5fYblsyAn0=",
         "ref": "sparkles/main",
-        "rev": "d04661844b331fed5c1e6a6a2c2ab3a0c1a49e51",
-        "revCount": 49406,
+        "rev": "f3093152b63e67b26f3a4fd618da862c13022684",
+        "revCount": 49407,
         "submodules": true,
         "type": "git",
         "url": "https://github.com/PetarKirov/ldc"
@@ -721,6 +772,7 @@
     "root": {
       "inputs": {
         "clay-src": "clay-src",
+        "determinate-nix-src": "determinate-nix-src",
         "dlang-nix": "dlang-nix",
         "dmd-src": "dmd-src",
         "dub-bolts": "dub-bolts",

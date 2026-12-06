@@ -383,91 +383,10 @@ purpose.
 
 ### 1.3 `ci pipeline`
 
-`ci pipeline` plans, as one graph:
-
-- every `ci test` mode CI runs;
-- `ci examples standalone` and the markdown verification CI runs;
-- every `ci check …`;
-- `ci check commit-scope` for the commits of the range;
-- `ci check pin-cache`, the build-settings check
-  (`standardize-build-settings --check`), and the native comparison archives
-  that the Event Horizon examples link;
-- the configuration-specific test jobs CI runs, such as `terminal`'s
-  `unittest-vulkan` and `base`'s `unittest-portable`, and the GPU shader lane,
-  which is skipped where no GPU exists.
-
-It runs on the build graph's shared store. Its `--from` and `--since` narrow
-the package-derived tasks only. Tasks that require another host operating
-system or another architecture are `Skipped(platform)` under the local
-backend. Under the [Nix backend](../../build-primitives/build-graph/SPEC.md#_10-the-nix-backend)
-they run on remote builders of that system.
-
-**CIC13: The determinism check runs on every run.** Every CI run **must** run
-the build graph's cold, unshared check
-([BGS9](../../build-primitives/build-graph/SPEC.md#_6-the-shared-store)) over a
-sample of the actions its builds ran or reused, once they have finished.
-`ci pipeline` plans it as a task of its graph. A workflow that splits its builds
-across jobs runs `ci cache verify --rerun --determinism-sample N` in a job
-that shares their store, or in each job over that job's actions.
-
-- **The sample:** order the run's cacheable actions (`compile`, `archive`,
-  `link`, `generate`) by the SHA-256 digest of the `HEAD` commit id followed by
-  the result key. Take the first four compiles, and the first four actions of
-  the other kinds together. `--determinism-sample N` changes four to `N`; zero
-  is an error.
-- **Rotation:** the order changes with every commit, so successive runs check
-  different actions, while a rerun of one commit checks the same ones.
-- **Whatever the run did:** the sample is drawn whether the run reused or
-  executed an action. Each sampled action's result is compared with a fresh
-  execution that bypasses its own lookup and publishes only to the check's
-  private store.
-
-A difference fails the task as an authoritative failure, naming the action
-and what differed, and removes the suspect result from the store. The
-determinism-check task itself is never skipped by a stored result, a shared
-verdict ([BGX4](../../build-primitives/build-graph/SPEC.md#_9-test-actions-and-result-reuse))
-or any other memo of an earlier run.
-
-**CIC14: Placements.** `ci pipeline` **must** partition its graph into named
-**placements**, each a host system, a runner class, a capacity, the test legs it
-runs and whether it collects coverage, declared in
-one data file:
-
-- **Running one:** `ci pipeline --placement NAME` runs that placement's tasks
-  and the build actions they need. Every other task ends `Skipped(placement)`,
-  a skip reason beside `platform`; none is dropped from the graph.
-- **Listing them:** `ci placements list` prints the placements and their
-  shards as JSON, and sets it as an output through the CI-provider module
-  (TDO6). The repository's workflows take their matrices from that output,
-  or, for the legs and node counts a workflow states, from the placements
-  file through `ci fix workflow-matrices`, which `ci check workflow-matrices`
-  holds them to. Listing is its own command, not an option of `ci pipeline`, because it plans nothing
-  and runs on the API-only build of `ci`.
-- **Shards:** a placement's tasks are packed into its shards longest first, by
-  the `task.wall` that the
-  [run records](../../build-primitives/observability/SPEC.md#_11-run-records)
-  hold. A task
-  with no recorded wall time takes a declared default weight.
-- **One packing per run:** every shard of a run **must** pack from the same
-  records. The workflow's planning job passes the `refs/perf/data` commit it
-  read to each shard (`--history-tip`). A shard given none reads the newest
-  commit of the ref whose committer time is not later than the measured
-  commit's, so CI providers with no planning job agree too.
-
-Before `ci pipeline` exists, the same placements serve `ci test` in its
-ordinary, `--sanitize address` and `--special-modes all` forms, and the
-toolchain's build plan: `ci test --placement NAME --shard K/N` runs a shard's
-packages
-([PLAN M3a](./PLAN.md#m3a-placements-before-the-build-graph),
-[OD21](../../build-primitives/observability/decisions.md#od21-test-wall-times-reach-the-history-before-the-build-graph-accepted)).
-
-**CIC15: No diffs on CI.** The repository's workflows **must not** pass
-`--since`. On CI, reuse comes from keys, not from diffs. `--since` stays a
-local convenience.
-
-_Rationale:_ a diff depends on the base a run is compared with, which changes
-across rebases, reruns and the merge queue. A key depends only on the inputs.
-See [build graph D43](../../build-primitives/build-graph/decisions.md#d43-amendments-from-the-nix-generated-ci-pr-accepted).
+`ci pipeline`, its placements (CIC14), the determinism check every CI run
+makes (CIC13) and the rule that CI passes no `--since` (CIC15) are specified
+in the [pipeline specification](../pipeline/SPEC.md#_11-the-ci-pipeline-command),
+with the plan that maps them onto a CI provider's jobs.
 
 ## 2. Removed flags
 
@@ -642,7 +561,7 @@ needs the main thread is marked `@serial(threadAffinity: mainThread)` and runs
 there in the same leg (TRS2). A sanitizer test runs one `-t N` leg on 4 MiB
 workers. Without a placement, as on a developer's machine, the `-t N` leg runs
 alone; `--legs parallel|serial|both` names the legs instead, with or without a
-placement ([OD22](../../build-primitives/observability/decisions.md#od22-one-placement-runs-the-serial-leg-and-collects-coverage-accepted)).
+placement ([OD22](../../ci/observability/decisions.md#od22-one-placement-runs-the-serial-leg-and-collects-coverage-accepted)).
 
 **CIC11: Tests through the runner core.** ci **must** run a test binary through
 the test runner's core library, never through the standalone runner or dub
@@ -891,7 +810,7 @@ Statistics use these degraded semantics:
   zero.
 - Unavailable process RSS/CPU sampling is a reported absence in the run
   record and a run degradation
-  ([observability OBD11](../../build-primitives/observability/SPEC.md#_11-run-records)),
+  ([observability OBD11](../../ci/observability/SPEC.md#_11-run-records)),
   never a task outcome.
 
 A degraded report must contain a warning in human output and a structured
@@ -1090,7 +1009,8 @@ that variable is set, `debug` otherwise), with the compiler `--compiler` names
 (the toolchain table's `ldc2` or `dmd`, else `$DC`), and execute it against
 the shared store; the request reads the process's environment, as dub does,
 and a plan kept for it is stale once a variable it read, or found unset,
-changes. The artifact, the root's binary or a library's archive, **must**
+changes. It **must** execute only the actions the artifact needs: a library's
+archive builds none of its dependencies' archives, as dub builds none. The artifact, the root's binary or a library's archive, **must**
 land where dub writes it: the recipe's `targetPath`, else the package's
 directory. A single-file package's lands there only when its recipe names a
 `targetPath` other than its own directory, and otherwise stays in the run
@@ -1236,7 +1156,7 @@ Every run that executes a graph also writes a
 [run record](../../../glossary.md#run-record) of its measurements, outside the
 worktree and outside this directory. The `ci perf` commands read and share
 them; both are specified by
-[observability](../../build-primitives/observability/SPEC.md#_11-run-records).
+[observability](../../ci/observability/SPEC.md#_11-run-records).
 
 ## 7. Module layout
 

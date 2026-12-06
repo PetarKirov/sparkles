@@ -93,6 +93,16 @@ LayoutReport checkLayout(string fileName, const(char)[] source,
     assert(r.violations == [LayoutViolation(6, "a field")], r.violations.length ? r.violations[0].what : "");
 }
 
+/// A local declaration of several variables under an attribute (`align`, a UDA)
+/// in a body the lint walks is linted, not an assertion of DMD's visitor.
+@("unittest_layout.checkLayout.attributedLocalDeclarations")
+@safe unittest
+{
+    const r = checkLayout("m.d", "module m;\nauto f()() { @(\"x\") int a = 1, b = 2; align(4) int c, d; return a; }\n",
+        (m) => true);
+    assert(r.parsed && r.violations.length == 0);
+}
+
 /// Each lint parses afresh: DMD's location table is reset before each one,
 /// so a module linted after another reports its own lines.
 @("unittest_layout.checkLayout.eachParseAfresh")
@@ -132,21 +142,28 @@ private:
 
 __gshared bool frontendReady;
 
+// Initializes DMD's frontend once per process, swallowing its diagnostics: a
+// module that does not parse is reported as such, and its compile reports why.
+// Holds DMD's lock (sparkles.d_source.dmd_globals) when called.
+package void ensureFrontend() @system
+{
+    import dmd.frontend : initDMD;
+
+    if (frontendReady)
+        return;
+    initDMD((const ref loc, headerColor, header, messageFormat, args, p1, p2) nothrow => true);
+    frontendReady = true;
+}
+
 LayoutReport checkLayoutImpl(string fileName, const(char)[] source,
     scope bool delegate(const(char)[] module_) @safe dependedOn,
     scope bool delegate(const(char)[] identifier) @safe versionSet) @system
 {
-    import dmd.frontend : initDMD, parseModule;
+    import dmd.frontend : parseModule;
     import dmd.globals : global;
     import dmd.location : Loc;
 
-    if (!frontendReady)
-    {
-        // Diagnostics are swallowed: a module that does not parse is reported
-        // as such, and its compile reports why.
-        initDMD((const ref loc, headerColor, header, messageFormat, args, p1, p2) nothrow => true);
-        frontendReady = true;
-    }
+    ensureFrontend();
 
     // Every parse appends its source to DMD's location table and advances a
     // 32-bit offset past it, and nothing here holds a location past the call:
@@ -199,11 +216,32 @@ extern (C++) final class LayoutVisitor : SemanticTimeTransitiveVisitor
     import dmd.func : CtorDeclaration, DtorDeclaration, FuncDeclaration, FuncLiteralDeclaration,
         InvariantDeclaration, NewDeclaration, PostBlitDeclaration, SharedStaticCtorDeclaration,
         SharedStaticDtorDeclaration, StaticCtorDeclaration, StaticDtorDeclaration, UnitTestDeclaration;
-    import dmd.statement : ConditionalStatement;
+    import dmd.statement : CompoundDeclarationStatement, ConditionalStatement;
     import dmd.root.array : peekSlice;
     import dmd.location : Loc;
 
     alias visit = SemanticTimeTransitiveVisitor.visit;
+
+    // As the transitive visitor's, without its assertion that each
+    // declaration of the statement is a `Declaration`: before analysis, a
+    // local `@("x") int a, b;` or `align(4) int a, b;` holds an attribute
+    // declaration there, and the lint never fails on a module that parsed.
+    override void visit(CompoundDeclarationStatement s)
+    {
+        foreach (sx; s.statements.peekSlice())
+        {
+            if (!sx)
+                continue;
+            if (auto ds = sx.isExpStatement())
+                if (auto de = ds.exp.isDeclarationExp())
+                {
+                    if (auto v = de.declaration.isVarDeclaration())
+                        visitVarDecl(v);
+                    else
+                        de.declaration.accept(this);
+                }
+        }
+    }
 
     // Where the walk is.
     static struct Context

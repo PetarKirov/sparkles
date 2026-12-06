@@ -41,8 +41,26 @@ enum ReadKind : ubyte
     /// the digest that of its status and output
     query,
     /// an environment variable: `path` is its name, the digest that of its
-    /// value; not `found` when unset
+    /// value; not `found` when unset; `names` its source (`EnvironmentSource`)
     environment,
+    /**
+    What planning extracted from a D file it scanned (BGP5): the digest is
+    that of the extract, not of the bytes, which `content` holds; `names`
+    says which extract: `scan`, the file's planning summary, or `layout
+    <versions>` followed by the layout lint's questions and their answers,
+    one per tab-separated `<module>=<0|1>`, its verdict under those versions.
+    */
+    summary,
+}
+
+/// Where an environment read got its value: what a kept plan must ask again
+/// (BGP2). A name says nothing of it: a process's variable may hold a `:`.
+enum EnvironmentSource : string
+{
+    /// this process's environment, read again before the plan is reused
+    process = "process",
+    /// the toolchain table's entry for a host, whose digest the plan request holds
+    table = "table",
 }
 
 /**
@@ -56,13 +74,18 @@ struct ReadEntry
     bool found;        /// whether it existed; an absent one is read as absent
     ubyte[32] digest;  /// BLAKE3 (D48); zero when absent, and for a probe
     ReadKind kind;     ///
-    string names;      /// a listing's name patterns, space-separated: `*.d *.di`; a link's target; a query's arguments
+    string names;      /// a listing's name patterns, space-separated: `*.d *.di`; a link's target; a query's arguments; an environment variable's source
+    /// A summary's file's bytes' digest (BGP5): the bytes it was extracted from.
+    ubyte[32] content;
 }
 
 /// The files a value was derived from (BGP1), sorted by path, each once.
 struct ReadSet
 {
     ReadEntry[] entries; ///
+    /// Whether one read found otherwise than another of the same did: a file
+    /// changed meanwhile, and no one set of entries says what was read.
+    bool conflicting;
 
     /// Records that the file `path` was read, holding `bytes`, or was absent.
     void add(string path, scope const(ubyte)[] bytes, bool found) @safe pure nothrow
@@ -82,16 +105,32 @@ struct ReadSet
         static bool before(const ref ReadEntry a, const ref ReadEntry b) @safe pure nothrow @nogc
             => a.path != b.path ? a.path < b.path : a.kind != b.kind ? a.kind < b.kind : a.names < b.names;
 
-        size_t at = entries.length;
-        while (at > 0 && before(e, entries[at - 1]))
-            --at;
-        if (at > 0 && entries[at - 1].path == e.path && entries[at - 1].kind == e.kind
-                && entries[at - 1].names == e.names)
+        // The first entry `e` does not sort after, by binary search: planning
+        // puts thousands, most of them again (a query asked per variant).
+        size_t lo = 0, hi = entries.length;
+        if (hi && before(entries[hi - 1], e))
+            lo = hi;
+        while (lo < hi)
         {
-            entries[at - 1] = e;
+            const mid = lo + (hi - lo) / 2;
+            if (before(entries[mid], e))
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        if (lo < entries.length && entries[lo].path == e.path && entries[lo].kind == e.kind
+                && entries[lo].names == e.names)
+        {
+            if (entries[lo] != e)
+                conflicting = true;
+            entries[lo] = e;
             return;
         }
-        entries = entries[0 .. at] ~ e ~ entries[at .. $];
+        // Inserted in place: the array grows at its end, and the tail moves up.
+        entries ~= e;
+        foreach_reverse (i; lo + 1 .. entries.length)
+            entries[i] = entries[i - 1];
+        entries[lo] = e;
     }
 
     /// The paths read, in order.
@@ -286,7 +325,7 @@ private PlanExpected!(DubManifest, DiscoveryError) readRecipe(V, Rights R)(DirRe
 private string readWhole(V, Rights R)(DirRef!(V, R) dir, scope const(char)[] name, out ubyte[] bytes,
     out bool found)
 {
-    auto file = dir.openFile!(OpenMode.read)(name);
+    auto file = dir.openFile!(OpenMode.regularRead)(name);
     if (file.hasError)
         return describe(file.error);
     found = true;
@@ -372,4 +411,21 @@ unittest
     assert(failure(`dub.sdl = subPackage "libs/a"`) == "dub.sdl");
     assert(failure(`dub.sdl = name "r"\nsubPackage "libs/a"
         libs/a/dub.sdl = name`).startsWith("libs/a/dub.sdl: "));
+}
+
+/// `put` keeps the set sorted by path, kind and names, each once, the
+/// later of two reads of the same kept, wherever an entry lands.
+@("build_primitives.workspace.discovery.ReadSet.put")
+@safe pure nothrow unittest
+{
+    ReadSet s;
+    foreach (p; ["m", "a", "z", "c", "m", "b", "a"])
+        s.put(ReadEntry(p, p == "m" && s.entries.length > 3));
+    s.put(ReadEntry("c", false, (ubyte[32]).init, ReadKind.probe));
+    string seen;
+    foreach (ref e; s.entries)
+        seen ~= e.path;
+    assert(seen == "abccmz");
+    assert(s.entries[2].kind == ReadKind.file && s.entries[3].kind == ReadKind.probe);
+    assert(s.entries[4].found, "the second read of `m` replaced the first");
 }

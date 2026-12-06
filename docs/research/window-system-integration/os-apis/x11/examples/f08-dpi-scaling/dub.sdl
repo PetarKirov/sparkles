@@ -3,7 +3,9 @@ description "X11 F08 demo: the DPI absence-proof — Xft.dpi / RandR / core-scre
 targetType "executable"
 sourcePaths "."
 importPaths "."
-libs "x11" "xrandr"
+// Xrandr.h includes Xrender.h, which pkg-config's xrandr does not put on the
+// C search path: the recipe names it (build-graph E7).
+libs "x11" "xrandr" "xrender"
 targetPath "build"
 
 // BEGIN managed build types — apps/ci/tools/standardize-build-settings.d

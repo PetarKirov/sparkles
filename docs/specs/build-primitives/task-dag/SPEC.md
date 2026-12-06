@@ -472,7 +472,7 @@ attaches its passed, failed and skipped counts and its failed tests' names
 ([CIC11](../../ci/task-dag/SPEC.md#_5-2-ordinary-package-tests-and-coverage)).
 
 Which measurements an observation carries, with their units and qualities, is
-specified by [observability](../observability/SPEC.md#_4-action-metrics),
+specified by [observability](../../ci/observability/SPEC.md#_4-action-metrics),
 which adds a measurement table that the executor fills and hands over at the
 run's end (OBA5), and keeps each run as a
 [run record](../../../glossary.md#run-record).
@@ -561,7 +561,7 @@ driver computes the input identity. A fresh node emits `TaskFresh` with that
 identity, runs nothing and ends `Succeeded`. A node it calls stale emits
 `TaskStale` with the reason and the path the reason names, in the envelope's
 `text`, then runs. The reasons are the build graph's miss reasons
-([OBA8](../observability/SPEC.md#_4-action-metrics)), no recorded result,
+([OBA8](../../ci/observability/SPEC.md#_4-action-metrics)), no recorded result,
 and a prerequisite that ran in this run, which makes stale a node the driver
 calls fresh. A node whose driver says nothing emits neither event. Reporters
 end the node's line with `, fresh` or `, ran:` and the reason, a path when

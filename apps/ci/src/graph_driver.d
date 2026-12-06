@@ -32,14 +32,20 @@ import sparkles.build_graph.actions : ActionGraph, ActionKind, CoverageAttempt, 
 import sparkles.build_graph.execute : RunLayout, RunReporting, RunStats;
 import sparkles.build_graph.platforms : HostToolchain, ToolchainTable;
 import sparkles.base.expected : Expected;
-import sparkles.build_graph.variants : LayoutCheck, PlanError, PlanOptions, RequestProfile, Role, ToolchainIdentity,
+import sparkles.build_graph.summaries : PlanMemo;
+import sparkles.build_graph.cutoff : PlanParts;
+import sparkles.build_graph.variants : holdsSummary = summaryHolds, summaryLeavesPlan;
+import sparkles.build_graph.variants : HeldScans, LayoutCheck, PlanError, PlanOptions, RequestProfile, Role, ToolchainIdentity,
     VariantPlan, planVariants;
 import sparkles.build_primitives.task.model : OutputPolicy, PlanExpected, TaskNode, planErr, planOk;
-import sparkles.build_primitives.resolve.configure : processEnvironment, Resolution, ResolveRequest, resolve;
+import core.thread : Thread;
+import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
+import sparkles.build_primitives.resolve.configure : processEnvironment, requestKey, Resolution, ResolveError,
+    ResolveRequest, resolve;
 import sparkles.build_primitives.resolve.libraries : PkgConfigDriver, RecordingPkgConfig, SystemPkgConfig;
 import sparkles.build_primitives.resolve.platform : BuildPlatform;
 import sparkles.build_primitives.resolve.registry : nixRegistrySources, readDubLocks;
-import sparkles.build_primitives.resolve.tree : ResolveTree, memoryTree, rootedTree, systemTree;
+import sparkles.build_primitives.resolve.tree : ResolveTree, memoryTree, rootedTree, systemTree, withFiles;
 import sparkles.build_primitives.task.action : EnvEntry, InProcessAction, InertAction, ProcessAction, TaskAction;
 import sparkles.build_primitives.task.executor : TaskContext;
 import sparkles.build_primitives.task.process : InProcessHandler;
@@ -47,11 +53,13 @@ import sparkles.base.vfs.handles : Dir;
 import sparkles.base.vfs.types : Rights;
 import sparkles.event_horizon.sched : Sched;
 import sparkles.event_horizon.sys : BlockingVfs;
-import plan_reuse : PlanClock, RequestArtifact;
+import plan_reuse : KeptRequest, PartialPlan, PlanClock, RequestArtifact, resolutionBlob;
 import run_report : DiskChange, Phases;
-import sparkles.build_primitives.workspace.discovery : ReadKind, ReadSet, readWorkspaceAt;
+import sparkles.build_primitives.workspace.discovery : EnvironmentSource, ReadEntry, ReadKind, ReadSet, readWorkspaceAt;
 import sparkles.build_primitives.workspace.package_graph : RecipeRole, buildPackageGraph;
 import sparkles.unittest_layout.lint : checkLayout;
+import sparkles.unittest_layout.body_parse : bodyParses;
+import sparkles.d_source.bodies : BodyKind;
 
 /// The dub platform tokens of the host this driver runs on: a recipe's
 /// `platform="linux-ldc"` settings must not reach a macOS build.
@@ -90,7 +98,19 @@ BuildPlatform platformOf(string compiler) @safe
     if (auto known = compiler in memo)
         return *known;
     const dmd = compiler.baseName.startsWith("dmd");
-    const output = execute([compiler, "--version"]).output;
+    // BGP3: a store compiler's answer is its path's, and is kept.
+    const kept = () @trusted {
+        const led = inNixStore(compiler) ? realPathOf(compiler) : null;
+        return led.length && inNixStore(led) && planMemo !is null ? "compiler version " ~ compiler ~ "\0" ~ led : null;
+    }();
+    auto output = kept.length ? (() @trusted => planMemo.get(kept))() : null;
+    if (!output.length)
+    {
+        const asked = execute([compiler, "--version"]);
+        output = asked.output;
+        if (kept.length && asked.status == 0 && output.length)
+            (() @trusted { planMemo.put(kept, output); })();
+    }
     // `DMD64 D Compiler v2.112.1`; LDC: `(1.43.0)` and `based on DMD v2.113.0`.
     const frontend = output.matchFirst(regex(`v2\.(\d+)`));
     const own = dmd ? output.matchFirst(regex(`v(\d+\.\d+\.\d+)`)) : output.matchFirst(regex(`\((\d+\.\d+\.\d+)`));
@@ -325,6 +345,13 @@ struct Planned
     string[string] singleFileErrors;
     /// What each of the run's package requests makes (E7), in their order.
     RequestArtifact[] artifacts;
+    /// A kept plan's contents digest (`ReusablePlan.contents`); empty for a fresh plan.
+    string contents;
+    /// BGP6: what each request resolved to, for the plan's parts, and the
+    /// kept plan some of it was taken from, or null.
+    KeptRequest[] resolved;
+    PartialPlan takenFrom;
+    size_t requestsTaken; /// how many of them it took from that plan
 }
 
 LayoutCheck layoutLint() @safe
@@ -518,7 +545,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
     const string[] singleFiles = null, const string[] applications = null,
     const string[][string] hostApplications = null, const PackageRequest[] requests = null,
     string testConfiguration = null, string testBuildType = null, const RequestProfile base = RequestProfile.init,
-    const TestProfile[] profiles = null)
+    const TestProfile[] profiles = null, const string[string] unwritten = null)
 {
     // The platform the tools' compiler builds for (D19).
     auto platform = platformOf(tools.compiler).dup;
@@ -542,14 +569,59 @@ Planned planRepository(string root, bool markers = false, string only = null, To
     Planned p;
     p.roots = [root, d.sources];
     auto tree = rootedTree(p.roots);
+    if (unwritten.length)
+        tree = tree.withFiles(unwritten);
     tree.noteEnvironment("SPARKLES_DUB_SOURCES", d.sources, true);
+    // BGP6: what of a kept plan still holds, taken once by the plan it is for.
+    auto partial = planPartial;
+    planPartial = null;
+    p.takenFrom = partial;
+    size_t requestsTaken;
+    // Each request resolved, and kept with the plan as it was resolved; one a
+    // kept plan resolved, every read of which holds, is as it was.
+    auto resolveOnce(ref ResolveRequest request) @safe
+    {
+        KeptRequest kept;
+        ReadEntry[] first;
+        request.withoutHiddenEdges = true;
+        const spanName = planSpanBegin("requests named");
+        // By its digest: a package command's holds this process's variables.
+        import sparkles.base.hash.blake3 : blake3;
+        import sparkles.build_graph.store : hexOf;
+
+        const key = hexOf(blake3(cast(const(ubyte)[]) requestKey(request))[]);
+        planSpanEnd(spanName);
+        const spanTake = planSpanBegin("requests taken");
+        const took = partial !is null && partial.take(key, kept, first);
+        planSpanEnd(spanTake);
+        if (took)
+        {
+            tree.replay(first);
+            ++requestsTaken;
+            p.resolved ~= KeptRequest(key, Resolution.init, kept.blob, null, kept.taken);
+            return planOk!ResolveError(kept.resolution);
+        }
+        auto r = timedResolve(request, tree);
+        if (r.hasValue)
+        {
+            // Stored now when what follows changes it.
+            if (coverage || request.singleFile.length)
+                p.resolved ~= KeptRequest(key, Resolution.init, resolutionBlob(r.value), r.value.reads.entries);
+            else
+                p.resolved ~= KeptRequest(key, r.value, null, r.value.reads.entries);
+        }
+        return r;
+    }
     string fault()
     {
         const fs = tree.faults;
         return fs.length ? text(fs[0].reason, ": ", fs[0].path, fs[0].target.length ? " -> " ~ fs[0].target : "") : null;
     }
 
+    import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
+    const spanW = planSpanBegin("workspace");
     const read = tree.workspace(root);
+    planSpanEnd(spanW);
     if (read.hasError)
         return Planned(text(read.error));
     const locked = readDubLocks([root.buildPath("nix", "dub-lock.json"), root.buildPath("nix", "ci-dub-lock.json")], tree);
@@ -581,7 +653,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                 configuration: testConfiguration, buildType: buildType, platform: platform, testRoot: true);
             foreach (n, s; registry.value)
                 request.registry[n] = s;
-            auto r = resolve(request, tree);
+            auto r = resolveOnce(request);
             if (r.hasError)
                 return Planned(fault() ? fault() : text(pkg.shortName, ": ", r.error.message));
             mine ~= rs.length;
@@ -604,7 +676,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                 configuration: testConfiguration, buildType: plain, platform: platform, testRoot: true);
             foreach (n, s; registry.value)
                 request.registry[n] = s;
-            auto r = resolve(request, tree);
+            auto r = resolveOnce(request);
             if (r.hasError)
                 return Planned(fault() ? fault() : text(pkg.shortName, ": ", r.error.message));
             mine ~= rs.length;
@@ -621,7 +693,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
         auto request = ResolveRequest(directory: root, subPackage: name, buildType: "debug", platform: platform);
         foreach (n, s; registry.value)
             request.registry[n] = s;
-        auto r = resolve(request, tree);
+        auto r = resolveOnce(request);
         if (r.hasError)
             return Planned(fault() ? fault() : text(name, ": ", r.error.message));
         rs ~= r.value;
@@ -649,7 +721,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                         request.environment[variable] = value;
             foreach (n, s; registry.value)
                 request.registry[n] = s;
-            auto r = resolve(request, tree);
+            auto r = resolveOnce(request);
             if (r.hasError)
                 return Planned(fault() ? fault() : text(name, " for ", config, ": ", r.error.message));
             rs ~= r.value;
@@ -669,7 +741,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
             inTree: [read.value.rootName: root]);
         foreach (n, s; registry.value)
             request.registry[n] = s;
-        auto r = resolve(request, tree);
+        auto r = resolveOnce(request);
         if (r.hasError)
         {
             p.singleFileErrors[file] = fault() ? fault() : r.error.message;
@@ -701,7 +773,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
         request.environment = processEnvironment();
         foreach (n, s; registry.value)
             request.registry[n] = s;
-        auto r = resolve(request, tree);
+        auto r = resolveOnce(request);
         const name = pr.subPackage.length ? ":" ~ pr.subPackage : pr.singleFile.length ? pr.singleFile : pr.directory;
         if (r.hasError)
             return Planned(fault() ? fault() : text(name, ": ", r.error.message));
@@ -752,7 +824,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                         testRoot: "testRoot" in entry && entry["testRoot"].type == JSONType.true_);
                     foreach (n, s; registry.value)
                         request.registry[n] = s;
-                    auto r = resolve(request, tree);
+                    auto r = resolveOnce(request);
                     if (r.hasError)
                         return Planned(fault() ? fault() : text(file, ": ", r.error.message));
                     // A program is built as each test that runs it is (M12): once
@@ -785,7 +857,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
     // process's environment, and the plan request holds the table (BGP2).
     // A package command's requests (E7) read this process's, as dub does:
     // each such variable is recorded by its name, which a kept plan reads
-    // again.
+    // again. What each read came from is recorded, not told from its name.
     foreach (ri, ref r; rs)
         foreach (name; r.environmentInputs)
         {
@@ -799,7 +871,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                 ? table.value.host(r.platform.config) : null;
             const value = entry is null ? null : name in entry.environment;
             tree.noteEnvironment("recipe:" ~ r.platform.config ~ ":" ~ name, value is null ? null : *value,
-                value !is null);
+                value !is null, EnvironmentSource.table);
         }
 
     auto pkgConfig = new RecordingPkgConfig(answers(d.pkgConfig), tree, d.pkgConfigVariables.dup);
@@ -814,7 +886,7 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                     configuration: configuration, platform: platform);
                 foreach (n, s; registry.value)
                     request.registry[n] = s;
-                auto r = resolve(request, tree);
+                auto r = resolveOnce(request);
                 if (r.hasError)
                     return planErr!Resolution(PlanError(text(pkg.shortName, ": ", r.error.message)));
                 return planOk!PlanError(r.value);
@@ -852,12 +924,23 @@ Planned planRepository(string root, bool markers = false, string only = null, To
         }
     }
     options.resolveTool = &resolveTool;
+    options.memo = planMemo;
+    // BGP6: the scans that hold.
+    HeldScans held;
+    if (partial !is null)
+    {
+        auto spanHeld = PlanSpan("held scans");
+        held = HeldScans(partial.parts, partial.held, partial.links);
+        options.held = &held;
+    }
     options.root = root;
     auto profileOf = new RequestProfile[](rs.length);
     foreach (ri, profile; profileAt)
         profileOf[ri] = profile;
     options.profiles = profileOf;
+    const spanV = planSpanBegin("planVariants");
     auto planned = planVariants(rs, options, tree);
+    planSpanEnd(spanV);
     if (planned.hasError)
         return Planned(text(planned.error));
     p.plan = planned.value;
@@ -870,7 +953,9 @@ Planned planRepository(string root, bool markers = false, string only = null, To
             if (!p.packageDirectories.canFind(t.directory))
                 p.packageDirectories ~= t.directory;
 
+    const spanA = planSpanBegin("planActions");
     auto g = planActions(p.plan, rs, root, tools, attempts, programs);
+    planSpanEnd(spanA);
     if (g.hasError)
         return Planned(text(g.error));
     p.graph = g.value;
@@ -881,8 +966,18 @@ Planned planRepository(string root, bool markers = false, string only = null, To
                     p.singleFileLinks[file] = a.id.text;
     foreach (ri; requestIndex)
         p.artifacts ~= artifactOf(p, ri, rs[ri]);
+    {
+        auto spanR = PlanSpan("render");
     p.text = render(p.graph, root);
+    }
     p.testTools = testTools;
+    p.requestsTaken = requestsTaken;
+    if (partial !is null)
+    {
+        import sparkles.base.logger : trace;
+
+        trace(i"plan: $(partial.failed) of its reads changed ($(partial.why)): $(requestsTaken) of $(p.resolved.length) requests as kept, $(held.closureOf.length) of $(held.parts.closures.length) closures hold, $(held.listingOf.length) of $(held.parts.listings.length) listings");
+    }
     return p;
 }
 
@@ -935,7 +1030,8 @@ __gshared PkgConfigDriver pkgConfigMemo;
 PkgConfigDriver answers(string executable)
 {
     if (pkgConfigMemo is null)
-        pkgConfigMemo = new MemoPkgConfig(new SystemPkgConfig(executable));
+        pkgConfigMemo = new MemoPkgConfig(new StoredPkgConfig(new SystemPkgConfig(executable), executable,
+            pkgConfigAnswerDir, pkgConfigAnswersWritable));
     return pkgConfigMemo;
 }
 
@@ -1292,7 +1388,7 @@ struct PackageRequest
 
     /// The request as a plan request holds it (BGP2).
     string toString() const @safe pure
-        => text(subPackage, "|", directory, "|", singleFile, "|", configuration, "|", buildType);
+        => listed([subPackage, directory, singleFile, configuration, buildType]);
 }
 
 /// What a run asks for, beyond its package.
@@ -1307,6 +1403,11 @@ struct RunOptions
     /// The tasks to run, each an id or a prefix only one id has, with every
     /// action they need; empty runs the whole plan.
     string[] tasks;
+    /// With `check`, the result key each task is compared with, by task.
+    string[string] checkKeys;
+    /// BGS9: `RunLayout.suspects`: differing results to remove at the run's
+    /// end, or, with `check`, the file to name those it could not remove.
+    string suspects;
     string[] replaceTasks; /// BGS7: tasks whose published result a fresh execution replaces
     Confinement confine;    /// D39's spike
     bool traceCompiles;     /// oracle 3: every compile under `strace`
@@ -1367,6 +1468,9 @@ struct RunOptions
     string[] narrowed;
     /// Single-file packages to plan as applications (CIC8): examples.
     string[] singleFiles;
+    /// For a dry run: the text of each single file that is not written yet,
+    /// by its absolute path (CIC1: a dry run writes nothing).
+    string[string] unwritten;
     /// Packages to plan in their default configurations, as `dub build`
     /// builds them (`ci commits build-each`).
     string[] applications;
@@ -1412,6 +1516,7 @@ struct GraphRun
     string log;          /// the reporter's lines
     string dubCalls;     /// what tests passed to `dub` (BGX1); empty when none ran it
     bool planReused;     /// BGP2: the plan was the one kept for its request, not made
+    size_t planTaken;    /// BGP6: the requests a plan made in part took from the one kept
     /// CIC29: when planning began, and how long each step from it to the
     /// run's end took; the caller adds the steps before and after.
     MonoTime began;
@@ -1427,11 +1532,31 @@ struct GraphRun
 // `PKG_CONFIG_PATH` from role variables (`PKG_CONFIG_PATH_<role>`).
 private string[string] pkgConfigEnvironment() @safe
 {
+    // The directories compilers search by themselves: `pkg-config` leaves
+    // their `-I` and `-L` flags out of what it answers, reading nothing there.
     string[string] vars;
     foreach (name, value; (() @trusted => environment.toAA())())
-        if (name.startsWith("PKG_CONFIG") || name.startsWith("NIX_PKG_CONFIG"))
+        if (name.startsWith("PKG_CONFIG") || name.startsWith("NIX_PKG_CONFIG") || systemDirectories.canFind(name))
             vars[name] = value;
     return vars;
+}
+
+// The variables whose directories a compiler searches by itself.
+private immutable string[] systemDirectories = ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "CPP_INCLUDE_PATH",
+    "OBJC_INCLUDE_PATH", "INCLUDE", "LIBRARY_PATH"];
+
+// Whether `pkg-config` searches the directories the variable `name`, one of
+// `pkgConfigEnvironment`'s, names.
+private bool namesSearchedDirectories(string name) @safe pure
+    => !systemDirectories.canFind(name) && (name.canFind("PATH") || name.canFind("DIR"));
+
+// `items` as one text, each after its length: no two lists share one.
+private string listed(const string[] items) @safe pure
+{
+    string s = text(items.length, ":");
+    foreach (i; items)
+        s ~= text(i.length, ":", i);
+    return s;
 }
 
 // The request a plan answers: what planning reads that its read set does not
@@ -1455,20 +1580,20 @@ private string planRequestOf(string root, string only, const ref Tools tools, st
         text("store ", layoutVersion, " ", formatVersion),
         "ci " ~ exe ~ " " ~ ambientIdentity(exe),
         "root " ~ root, "only " ~ only, "toolchain " ~ toolchain, text("lint ", lint),
-        "packages " ~ packages.join(" "), text("coverage ", coverage), "single " ~ singleFiles.join(" "),
-        "applications " ~ applications.join(" "), "host " ~ host().join(" "),
+        "packages " ~ listed(packages), text("coverage ", coverage), "single " ~ listed(singleFiles),
+        "applications " ~ listed(applications), "host " ~ host().join(" "),
         "toolchains " ~ environment.get("SPARKLES_TOOLCHAINS", "") ~ " " ~ toolchainTableDigest(),
         "sources " ~ d.sources, "pkg-config " ~ d.pkgConfig,
     ];
     foreach (ref r; requests)
         parts ~= "request " ~ r.toString;
     if (testConfiguration.length || testBuildType.length)
-        parts ~= "test " ~ testConfiguration ~ "|" ~ testBuildType;
+        parts ~= "test " ~ listed([testConfiguration, testBuildType]);
     parts ~= "profile " ~ profileText(base);
     foreach (ref tp; profiles)
-        parts ~= "profile " ~ tp.packages.join(" ") ~ " " ~ profileText(tp.profile);
+        parts ~= "profile " ~ listed(tp.packages) ~ " " ~ profileText(tp.profile);
     foreach (config; hostApplications.keys.sort.release)
-        parts ~= "for " ~ config ~ " " ~ hostApplications[config].join(" ");
+        parts ~= "for " ~ listed([config]) ~ listed(hostApplications[config]);
     const vars = pkgConfigEnvironment();
     foreach (name; vars.keys.sort.release)
         parts ~= "env " ~ name ~ "=" ~ vars[name];
@@ -1601,8 +1726,9 @@ private final class QueryCheck
         }
         bool ok;
         string output;
-        if (!ask(driver, args, ok, output))
-            return false;
+        const unanswered = SystemPkgConfig.unanswered;
+        if (!ask(driver, args, ok, output) || SystemPkgConfig.unanswered != unanswered)
+            return false; // asked of no one
         return ok == succeeded && blake3(cast(const(ubyte)[]) text(ok ? 0 : 1, "\n", output)) == answer;
     }
 
@@ -1614,7 +1740,7 @@ private final class QueryCheck
         if (!inNixStore(d.pkgConfig))
             return false;
         foreach (name, value; vars)
-            if ((name.canFind("PATH") || name.canFind("LIBDIR") || name.canFind("DIR")) && !storeOnly(value))
+            if (namesSearchedDirectories(name) && !storeOnly(value))
                 return false;
         // Its compiled-in default, searched after `PKG_CONFIG_PATH` (or in
         // place of it under `PKG_CONFIG_LIBDIR`).
@@ -1730,7 +1856,9 @@ private PlanClock planClock(string cache) @safe
 
 // Takes the plan kept in `file` for `request` into `plan` when nothing it
 // read changed; says why not at trace level.
-private bool takeKeptPlan(string file, string request, out Planned plan, out string digest)
+private bool takeKeptPlan(string file, string request, out Planned plan, out string digest, string root = null,
+    PlanMemo memo = null, size_t* resummarized = null, immutable(ubyte)[]* rekept = null,
+    PartialPlan* partial = null)
 {
     import std.exception : assumeUnique;
     import std.file : exists, read;
@@ -1745,7 +1873,7 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
     // Read whole, and bounded: its strings are read back as slices of these
     // bytes, and a plan is tens of MiB.
     const reading = MonoTime.currTime;
-    immutable(ubyte)[] source;
+    immutable(ubyte)[] source, readsSource;
     try
     {
         import std.file : getSize;
@@ -1756,6 +1884,11 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
             return false;
         }
         source = (() @trusted => assumeUnique(cast(ubyte[]) read(file)))();
+        // BGP5: its reads, kept beside it.
+        const readsFile = file[0 .. $ - ".plan".length] ~ ".reads";
+        if (getSize(readsFile) > (1UL << 30))
+            return false;
+        readsSource = (() @trusted => assumeUnique(cast(ubyte[]) read(readsFile)))();
     }
     catch (Exception e)
     {
@@ -1769,15 +1902,52 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
         return value !is null;
     }
     auto queries = new QueryCheck;
-    const c = reusePlan(source, request, delegate(const(string)[] roots) => rootedTree(roots), &variable,
-        &queries.holds);
+    // BGP5: what planning takes from a D file whose bytes changed, taken again.
+    auto lint = layoutLint();
+    bool summaryHolds(const ref ReadEntry e, const(char)[] content) @safe
+        => holdsSummary(e, content, memo, lint, root);
+    // BGP6: and whether what changed of it leaves the plan as it was.
+    immutable(ubyte)[] partsSource() @trusted
+    {
+        import std.file : getSize;
+
+        const partsFile = file[0 .. $ - ".plan".length] ~ ".parts";
+        try
+            return getSize(partsFile) > (1UL << 28) ? null : assumeUnique(cast(ubyte[]) read(partsFile));
+        catch (Exception)
+            return null;
+    }
+    bool leavesPlan(const ref PlanParts parts, const ref ReadEntry e, const(char)[] content, out ubyte[32] digest) @safe
+        => summaryLeavesPlan(parts, e, content, memo, digest);
+    // BGP6: and what each request resolved to, when some of it does not hold.
+    immutable(ubyte)[] requestsSource() @trusted
+    {
+        import std.file : getSize;
+
+        const requestsFile = file[0 .. $ - ".plan".length] ~ ".requests";
+        try
+            return getSize(requestsFile) > (1UL << 30) ? null : assumeUnique(cast(ubyte[]) read(requestsFile));
+        catch (Exception)
+            return null;
+    }
+    auto c = reusePlan(source, request, delegate(const(string)[] roots) => rootedTree(roots), &variable,
+        &queries.holds, &summaryHolds, readsSource, &partsSource, &leavesPlan,
+        partial is null ? null : &requestsSource);
     if (!c.reused)
     {
         trace(i"plan: planning again: $(c.why)");
+        if (c.detail.length)
+            trace(i"plan: read in $(readIn.total!"usecs" / 1000.0) ms, then $(c.detail)");
+        if (partial !is null)
+            *partial = c.partial;
         return false;
     }
     const checked = c.plan.reads.entries.length;
-    trace(i"plan: reused, $(checked) reads checked, $(c.rehashed) files read, $(c.listingsHeld) listings held");
+    trace(i"plan: reused, $(checked) reads checked, $(c.rehashed) files read, $(c.listingsHeld) listings held, $(c.resummarized) summaries taken again, $(c.cutOff) of them changed");
+    if (resummarized !is null)
+        *resummarized = c.resummarized;
+    if (rekept !is null)
+        *rekept = c.rekept;
     trace(i"plan: read in $(readIn.total!"usecs" / 1000.0) ms, then $(c.detail)");
     digest = c.digest;
     plan.graph = cast(ActionGraph) c.plan.graph;
@@ -1794,6 +1964,7 @@ private bool takeKeptPlan(string file, string request, out Planned plan, out str
     foreach (k, v; c.plan.singleFileErrors)
         plan.singleFileErrors[k] = v;
     plan.artifacts = c.plan.artifacts.dup;
+    plan.contents = c.plan.contents;
     return true;
 }
 
@@ -1846,17 +2017,10 @@ version (linux)
     assert(!localTimestamps("/no/such/directory"));
 }
 
-// Keeps `plan`, made for `request` by `clock`, in the cache's `plans`
-// directory, written atomically under a name of its own: a failure only
-// costs the next run its reuse. Each file's identity is taken on the handle
-// that reads it again, and kept only when it still holds the digest planning
-// recorded. Each listing's directories are taken as it is listed again, and kept
-// only when that listing finds the digest planning recorded.
-private void keepPlan(string cache, string request, const ref Planned plan, PlanClock clock)
+// What of `plan` is kept, sharing its arrays.
+private auto reusable(const ref Planned plan)
 {
-    import plan_reuse : ReusablePlan, planBytes;
-    import sparkles.base.vfs.types : Stat;
-    import sparkles.build_primitives.resolve.tree : WalkedDirectory;
+    import plan_reuse : ReusablePlan;
 
     ReusablePlan r;
     r.graph = cast(ActionGraph) plan.graph;
@@ -1873,6 +2037,94 @@ private void keepPlan(string cache, string request, const ref Planned plan, Plan
     foreach (k, v; plan.singleFileErrors)
         r.singleFileErrors[k] = v;
     r.artifacts = plan.artifacts.dup;
+    r.parts = (() @trusted => cast(PlanParts) plan.plan.parts)(); // read, never written
+    r.resolved = (() @trusted => cast(KeptRequest[]) plan.resolved)(); // read, never written
+    r.contents = plan.contents;
+    return r;
+}
+
+/*
+BGP6's check at run time: whether the plan `kept`, taken back for `request`,
+is the plan made afresh now (`plan`). On a difference, writes both beneath
+the cache's `plan-shadow` directory and says what differs; null when they are
+alike, or when the kept plan no longer holds, or holds on other bytes: a file
+changed since.
+*/
+private string shadowDifference(string cache, string request, const ref Planned kept, scope Planned delegate() plan,
+    scope bool delegate(out Planned again) takeAgain)
+{
+    import std.file : mkdirRecurse, write;
+    import sparkles.base.logger : trace;
+    import plan_reuse : planDifference, sameReads;
+
+    auto a = reusable(kept);
+    const unanswered = SystemPkgConfig.unanswered;
+    const fresh = plan();
+    bool unasked()
+    {
+        if (SystemPkgConfig.unanswered == unanswered)
+            return false;
+        trace(i"plan: no shadow check: a pkg-config query got no answer");
+        return true;
+    }
+    if (unasked())
+        return null;
+    auto b = reusable(fresh);
+    const what = fresh.error.length ? "planning afresh failed: " ~ fresh.error : planDifference(a, b);
+    if (!what.length)
+    {
+        trace(i"plan: the kept plan is the fresh one (shadow check)");
+        return null;
+    }
+    Planned again;
+    const held = takeAgain(again);
+    auto now = reusable(again);
+    // A file changed while the fresh plan was made, and back since, is told
+    // from a plan that is wrong by making another.
+    const second = plan();
+    if (unasked())
+        return null;
+    auto c = reusable(second);
+    if (!held || !sameReads(a, now) || !second.error.length && planDifference(a, c) is null)
+    {
+        trace(i"plan: the shadow check met a change made since the plan was taken: $(what)");
+        return null;
+    }
+    const dir = buildPath(cache, "plan-shadow");
+    static string described(P)(ref P p)
+    {
+        string s = p.text ~ "reads\n";
+        foreach (ref e; p.reads.entries)
+            s ~= text("  ", e.kind, " ", e.path, " ", e.names, " ", e.found, " ", e.digest, " ", e.content, "\n");
+        foreach (ref x; p.graph.actions)
+            s ~= text("action ", x, "\n");
+        return s;
+    }
+    try
+    {
+        mkdirRecurse(dir);
+        write(buildPath(dir, request ~ ".kept.txt"), described(a));
+        write(buildPath(dir, request ~ ".fresh.txt"), described(b));
+    }
+    catch (Exception)
+    {
+    }
+    return text("the kept plan is not the plan made afresh (BGP6): ", what, "; both are in ", dir);
+}
+
+// Keeps `plan`, made for `request` by `clock`, in the cache's `plans`
+// directory, written atomically under a name of its own: a failure only
+// costs the next run its reuse. Each file's identity is taken on the handle
+// that reads it again, and kept only when it still holds the digest planning
+// recorded. Each listing's directories are taken as it is listed again, and kept
+// only when that listing finds the digest planning recorded.
+private string keepPlan(string cache, string request, const ref Planned plan, PlanClock clock)
+{
+    import plan_reuse : ReusablePlan, planBytes;
+    import sparkles.base.vfs.types : Stat;
+    import sparkles.build_primitives.resolve.tree : WalkedDirectory;
+
+    auto r = reusable(plan);
     auto tree = rootedTree(r.roots);
     bool identity(string path, const ubyte[32] digest, out Stat st) @safe
     {
@@ -1888,26 +2140,34 @@ private void keepPlan(string cache, string request, const ref Planned plan, Plan
     }
     // A directory's times vouch for its entries only on a local file system
     // that moves them with every change and answers a stat afresh (BGP2).
+    string contents;
+    immutable(ubyte)[] reads, parts, requests;
     const bytes = planBytes(r, request, clock, &identity,
-        localTimestamps(buildPath(cache, "plans")) ? &walk : null);
+        localTimestamps(buildPath(cache, "plans")) ? &walk : null, &contents, &reads, &parts, &requests,
+        (() @trusted => cast(PartialPlan) plan.takenFrom)());
     Dir!(BlockingVfs, Rights.all) plans;
     if (bytes.length && openPlans(cache, plans))
-        cast(void) plans.writeFileAtomic(request ~ ".plan", bytes);
+        if (!plans.writeFileAtomic(request ~ ".plan", bytes).hasError
+            && !plans.writeFileAtomic(request ~ ".parts", parts).hasError
+            && !plans.writeFileAtomic(request ~ ".requests", requests).hasError
+            && !plans.writeFileAtomic(request ~ ".reads", reads).hasError)
+            return contents;
+    return null;
 }
 /**
-BGS12: what names a run's actions for its whole-run record: the plan's
-request and the kept plan's digest, which name every action planned, and the
-selection made from them: `--build-only`, and the ids a task selection kept
-(`selected`, null for the whole plan). Another plan, another selection, or
-another `ci` (in the request) is another record.
+BGS12: what names a run's whole-run record: the plan's request and the
+selection made from its actions: `--build-only`, and the ids a task selection
+kept (`selected`, null for the whole plan). Another selection, or another
+`ci` (in the request), is another record. The plan itself is not in it
+(BGP7): a record made under another plan serves the actions planned alike.
 */
-string fastPathKey(string request, string planDigest, bool buildOnly, scope const ActionGraph* selected) @safe
+string fastPathKey(string request, bool buildOnly, scope const ActionGraph* selected) @safe
 {
     import std.algorithm.sorting : sort;
     import sparkles.base.hash.blake3 : blake3;
     import sparkles.build_graph.store : hexOf;
 
-    string s = text("fast-path 1\nrequest ", request, "\nplan ", planDigest, "\nbuild-only ", buildOnly, "\n");
+    string s = text("fast-path 2\nrequest ", request, "\nbuild-only ", buildOnly, "\n");
     if (selected !is null)
     {
         s ~= "selection\n";
@@ -1924,12 +2184,20 @@ string fastPathKey(string request, string planDigest, bool buildOnly, scope cons
 @("graph_driver.fastPathKey")
 @safe unittest
 {
-    const whole = fastPathKey("r", "p", true, null);
-    assert(whole != fastPathKey("r", "q", true, null), "another plan");
-    assert(whole != fastPathKey("r", "p", false, null), "another selection");
-    assert(whole != fastPathKey("s", "p", true, null), "another request");
+    const whole = fastPathKey("r", true, null);
+    assert(whole != fastPathKey("r", false, null), "another selection");
+    assert(whole != fastPathKey("s", true, null), "another request");
     ActionGraph g;
-    assert(whole != fastPathKey("r", "p", true, &g), "a task selection");
+    assert(whole != fastPathKey("r", true, &g), "a task selection");
+}
+
+// Whether this run is one of the one in fifty whose kept plan is checked
+// (BGP6); none is under `SPARKLES_CI_PLAN_SHADOW=0`.
+private bool sampledShadow()
+{
+    import std.random : uniform;
+
+    return environment.get("SPARKLES_CI_PLAN_SHADOW", "") != "0" && uniform(0, 50) == 0;
 }
 
 /// A run planned and lowered onto the executor's nodes, not yet run
@@ -1942,6 +2210,9 @@ struct PreparedRun
     InProcessHandler[string] handlers; /// the client's and the runner core's
     string trap;      /// the dub trap's directory (BGX1)
     bool dry;         /// a dry run or an explain, which writes nothing
+    /// BGP6's sampled check of the kept plan, or null: what differs.
+    string delegate() shadow;
+    Thread keeping; /// the plan made, being kept (BGP2), or null: `finishRun` waits for it
 }
 
 /**
@@ -2019,6 +2290,7 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         const id = identified(tools, o.cache, !dry);
         tools.dependencyOutput = id.output.digests;
         tools.probesOutput = id.output.probes;
+        tools.bodiesOutput = id.output.bodies && interfaceCutoff;
         g.toolchain = id.toolchain;
         tools.config = g.toolchain.config;
         tools.prefixMaps = g.toolchain.root.length ? [g.toolchain.root ~ "=/ldc"] : null;
@@ -2035,15 +2307,42 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     // M12: every test request's profile: `--sanitize`'s flags and variables.
     const base = RequestProfile(o.extraFlags.dup, o.runtimeEnvironment.dup);
     // BGP2: the plan kept for this request, when nothing it read changed.
-    const reuse = o.reusePlan && o.cache.length && !o.traceCompiles;
+    // Not for files that are not written yet: what a kept plan read is compared
+    // with the files on disk.
+    const reuse = o.reusePlan && o.cache.length && !o.traceCompiles && !o.unwritten.length;
     string request, planDigest;
+    Planned keptPlan; // as it was taken back, before anything adjusts it
     bool reused;
+    // Keeps the plan made: beside the run once it is prepared, else before
+    // this returns.
+    void delegate() toKeep;
+    void kept()
+    {
+        auto keep = toKeep;
+        toKeep = null;
+        if (keep !is null)
+            keep();
+    }
+    scope (success)
+        kept();
+    PartialPlan partial; // BGP6: what of a kept plan holds, when some does not
     if (reuse)
     {
         request = planRequestOf(root, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages, o.coverage,
             o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration, o.testBuildType,
             base, o.profiles);
-        reused = takeKeptPlan(buildPath(o.cache, "plans", request ~ ".plan"), request, g.plan, planDigest);
+        size_t resummarized;
+        immutable(ubyte)[] rekept;
+        reused = takeKeptPlan(buildPath(o.cache, "plans", request ~ ".plan"), request, g.plan, planDigest, root,
+            new StoredPlanMemo(o.cache, !dry, request), &resummarized, &rekept, &partial);
+        // BGP5: a file edited without changing what planning took from it:
+        // the plan is kept again on the bytes it now rests on.
+        if (reused && resummarized && !dry)
+        {
+            Dir!(BlockingVfs, Rights.all) plans;
+            if (rekept.length && openPlans(o.cache, plans))
+                cast(void) plans.writeFileAtomic(request ~ ".reads", rekept);
+        }
     }
     if (!reused)
     {
@@ -2053,15 +2352,97 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         // A run plans with `pkg-config`'s answers of now: a `.pc` file edited
         // since an earlier plan in this process (a watch round) is read again.
         forgetPkgConfigAnswers();
-        g.plan = planRepository(root, false, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages,
-            o.coverage, o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration,
-            o.testBuildType, base, o.profiles);
-        if (reuse && !dry && !g.plan.error.length)
-            keepPlan(o.cache, request, g.plan, clock);
+        pkgConfigAnswerDir = o.cache.length ? buildPath(o.cache, "pkg-config-answers") : null;
+        pkgConfigAnswersWritable = !dry;
+        auto memo = o.cache.length ? new StoredPlanMemo(o.cache, !dry, request) : null;
+        planMemo = memo;
+        const unanswered = SystemPkgConfig.unanswered;
+        foreach (from; partial is null ? [PartialPlan.init] : [partial, null])
+        {
+            planPartial = from;
+            g.plan = planRepository(root, false, only, tools, g.toolchain.identity, !o.noLayoutLint, o.packages,
+                o.coverage, o.singleFiles, o.applications, o.hostApplications, o.requests, o.testConfiguration,
+                o.testBuildType, base, o.profiles, o.unwritten);
+            planPartial = null;
+            // A plan that fails says why as a fresh one does: none of it taken
+            // from a kept plan (BGP6).
+            if (!g.plan.error.length)
+                break;
+        }
+        {
+            import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
+            auto spanK = PlanSpan("keepPlan");
+            if (reuse && !dry && !g.plan.error.length && SystemPkgConfig.unanswered == unanswered
+                    && !g.plan.reads.conflicting)
+            {
+                import plan_reuse : contentsOf;
+
+                // Kept beside the run, which needs no more of it than its
+                // contents' digest, unless what follows changes the plan made.
+                const form = reusable(g.plan);
+                g.plan.contents = contentsOf(form);
+                planDigest = g.plan.contents;
+                Planned made = g.plan;
+                void keep()
+                {
+                    cast(void) keepPlan(o.cache, request, made, clock);
+                    memo.keepPack(made.takenFrom is null);
+                }
+                // Nothing else adds to the summaries while they are kept.
+                planMemo = null;
+                if (o.planOnly || o.confine != Confinement.none || o.adjustPlan !is null)
+                    keep();
+                else
+                    toKeep = &keep;
+            }
+        }
+    }
+    // BGP6: the plan taken back, checked against one made afresh: always when
+    // asked, and in a sample of other runs, after the run (`runGraph`).
+    string delegate() shadow;
+    const tookSome = !reused && g.plan.takenFrom !is null && planDigest.length;
+    if ((reused || tookSome) && !dry)
+    {
+        import std.algorithm.comparison : among;
+
+        shadow = () {
+            forgetPkgConfigAnswers();
+            // `independent`: without the store's summaries and answers either.
+            const apart = environment.get("SPARKLES_CI_PLAN_SHADOW", "") == "independent";
+            pkgConfigAnswerDir = apart ? null : buildPath(o.cache, "pkg-config-answers");
+            pkgConfigAnswersWritable = !dry;
+            planMemo = apart ? null : new StoredPlanMemo(o.cache, !dry, request);
+            return shadowDifference(o.cache, request, keptPlan, () => planRepository(root, false, only, tools,
+                g.toolchain.identity, !o.noLayoutLint, o.packages, o.coverage, o.singleFiles, o.applications,
+                o.hostApplications, o.requests, o.testConfiguration, o.testBuildType, base, o.profiles), (out Planned again) {
+                    string digest;
+                    return takeKeptPlan(buildPath(o.cache, "plans", request ~ ".plan"), request, again, digest, root,
+                        new StoredPlanMemo(o.cache, !dry));
+                });
+        };
+        keptPlan = g.plan;
+        if (environment.get("SPARKLES_CI_PLAN_SHADOW", "").among("1", "independent"))
+        {
+            kept(); // the check takes it again
+            if (const why = shadow())
+                return PreparedRun(GraphRun(why));
+            shadow = null;
+        }
+        // A run that changes its plan's actions leaves none to compare.
+        else if (o.confine != Confinement.none || o.adjustPlan !is null || !sampledShadow)
+            shadow = null;
     }
     g.planReused = reused;
+    g.planTaken = g.plan.requestsTaken;
     g.phases.planReused = reused;
     g.phases.planning = MonoTime.currTime - toolsAt;
+    {
+        import sparkles.build_primitives.plan_profile : reportPlanProfile;
+        import std.stdio : stderr;
+        if (environment.get("SPARKLES_CI_PLAN_PROFILE", "").length)
+            stderr.writefln("plan-profile toolchain %s ms, planning %s ms", g.phases.toolchain.total!"msecs", g.phases.planning.total!"msecs");
+        reportPlanProfile();
+    }
     if (g.plan.error.length)
         return PreparedRun(GraphRun(g.plan.error));
     if (o.planOnly)
@@ -2133,6 +2514,11 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
                 links ~= a.id.text;
         g.plan.graph = needing(g.plan.graph, links);
     }
+    // A package command makes its artifact and what that needs (CIC24): a
+    // library's archive links nothing, so its dependencies' archives are not
+    // built, as `dub build` builds none of them.
+    if (o.requests.length && !o.tasks.length && !g.plan.artifacts.any!(a => a.task.length == 0))
+        g.plan.graph = needing(g.plan.graph, g.plan.artifacts.map!(a => a.task).array);
     if (o.tasks.length)
     {
         string[] targets;
@@ -2164,15 +2550,24 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
     layout.requireCached = o.requireCached.dup;
     layout.explain = o.explain;
     layout.checkTasks = o.checkTasks.dup;
+    layout.checkKeys = o.checkKeys.dup;
+    layout.suspects = o.suspects;
     layout.replaceTasks = o.replaceTasks.dup;
     layout.keyedHandlers = o.keyedHandlers.dup;
     layout.hashSample = o.hashSample;
+    // BGK10: the interface cutoff, which a compile's manifest masks bodies for
+    // only while DMD's parser takes them.
+    if (interfaceCutoff)
+        layout.bodyParses = (const(char)[] text_, BodyKind kind) @safe => bodyParses(text_, kind);
     // BGS12: the whole-run record, for a run whose actions are the kept
     // plan's as selected, and nothing else changes them.
-    if (reused && !dry && planDigest.length && !o.check && !o.replaceTasks.length && o.confine == Confinement.none
+    if (reuse && !dry && planDigest.length && !o.check && !o.replaceTasks.length && o.confine == Confinement.none
         && o.adjustPlan is null && o.adjustExecution is null && o.adjustTools is null
         && environment.get("SPARKLES_CI_FAST_PATH", "1") != "0")
-        layout.fastPath = fastPathKey(request, planDigest, o.buildOnly, o.tasks.length ? &g.plan.graph : null);
+    {
+        layout.fastPath = fastPathKey(request, o.buildOnly, o.tasks.length ? &g.plan.graph : null);
+        layout.planContents = planDigest;
+    }
     // TDM10: the host's parallelism, its quotas and load folded in, read once:
     // what the run admits, and what each test leg's `$JOBS` is bound to (BGA8).
     layout.capacity = o.jobs ? o.jobs : defaultCapacity(o.cache.length > 0);
@@ -2264,7 +2659,76 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
                 (ref _) {});
             (() @trusted { n.action = action; })();
         }
-    return PreparedRun(g, nodes, layout, handlers, trap, dry);
+    Thread keeping;
+    if (auto keep = toKeep)
+    {
+        try
+        {
+            keeping = new Thread(() {
+                try
+                    keep();
+                catch (Exception)
+                {
+                }
+            }).start();
+            toKeep = null;
+        }
+        catch (Exception)
+        {
+        }
+    }
+    return PreparedRun(g, nodes, layout, handlers, trap, dry, shadow, keeping);
+}
+
+// What `compiler -v` says over an empty module, read from standard input: no
+// file is written, so a dry run writes none (CIC1).
+private string compilerReport(string compiler, out int status)
+{
+    import std.array : appender;
+    import std.process : pipe, spawnProcess, wait;
+
+    // Written before the compiler starts: one that ends without reading it
+    // leaves no closed pipe to write to, which would end this process.
+    auto input = pipe(), output = pipe();
+    input.writeEnd.write("module probe;\n");
+    input.writeEnd.close();
+    auto pid = spawnProcess([compiler, "-v", "-o-", "-"], input.readEnd, output.writeEnd, output.writeEnd);
+    auto said = appender!string;
+    foreach (chunk; output.readEnd.byChunk(4096))
+        said ~= cast(const(char)[]) chunk;
+    status = wait(pid);
+    return said[];
+}
+
+/// The compiler is asked through its standard input, with no file written.
+@("graph_driver.compilerReport.writesNoFile")
+@system unittest
+{
+    version (Posix)
+    {
+        import std.file : exists, mkdirRecurse, rmdirRecurse, setAttributes, tempDir, write;
+        import std.conv : octal;
+        import std.process : thisProcessID;
+
+        const dir = buildPath(tempDir, text("ci-compiler-report-", thisProcessID));
+        scope (exit)
+            if (exists(dir))
+                rmdirRecurse(dir);
+        mkdirRecurse(dir);
+        const fake = buildPath(dir, "compiler");
+        write(fake, "#!/bin/sh\nread -r line\necho \"$* <$line>\"\n");
+        setAttributes(fake, octal!755);
+        int status;
+        const said = compilerReport(fake, status);
+        assert(status == 0 && said == "-v -o- - <module probe;>\n", said);
+        // One that ends before it reads its input is only a failure.
+        write(fake, "#!/bin/sh\nexit 3\n");
+        foreach (_; 0 .. 50)
+        {
+            cast(void) compilerReport(fake, status);
+            assert(status == 3);
+        }
+    }
 }
 
 /**
@@ -2279,6 +2743,9 @@ GraphRun runGraph(string root, string only, RunOptions o)
     import sparkles.build_graph.execute : runActions;
 
     auto p = prepareGraph(root, only, o);
+    scope (failure)
+        if (p.keeping !is null)
+            cast(void) p.keeping.join(false);
     if (p.run.error.length || o.planOnly)
         return p.run;
     // CIC29: what the run is about to do, before it does it.
@@ -2375,6 +2842,15 @@ GraphRun runGraph(string root, string only, RunOptions o)
                         c.measuredAfter = true;
                     }
     p.run.phases.store = MonoTime.currTime - executed;
+    // BGP6: after everything the run is for.
+    if (p.shadow !is null && !r.cancelled)
+        if (const why = p.shadow())
+        {
+            import sparkles.base.logger : logError = error;
+
+            logError(i"$(why)");
+            p.run.exitCode = p.run.exitCode ? p.run.exitCode : 1;
+        }
     return p.run;
 }
 
@@ -2463,6 +2939,12 @@ private bool layoutsDue(string cache)
 
 void finishRun(ref PreparedRun p, const RunOptions o)
 {
+    import sparkles.build_primitives.plan_profile : reportPlanProfile;
+
+    reportPlanProfile();
+    if (p.keeping !is null)
+        cast(void) p.keeping.join(false);
+    p.keeping = null;
     import std.array : appender;
     import std.file : exists, readText;
 
@@ -2560,6 +3042,14 @@ struct Toolchain
     bool inStore;
 }
 
+// Whether a C toolchain of this platform has startup files and a C library of
+// its own. macOS's are its SDK's, whose directories the includes are. Another
+// host's is asked by its target (`hostTools`), not by this platform.
+version (OSX)
+    private enum startupFiles = false;
+else
+    private enum startupFiles = true;
+
 /*
 §8: the compiler reports its configuration file and where `object` lies,
 so the run passes the one explicitly and remaps the other's tree (BGA11).
@@ -2571,23 +3061,17 @@ them. Each that resolves into the Nix store is named by its store-path
 closure (BGT2); each other file by its digest, each other directory by the
 digest of its files (BGT3).
 */
-Toolchain toolchainOf(const Tools tools)
+Toolchain toolchainOf(const Tools tools, bool startsWithFiles = startupFiles)
 {
+
     import std.digest.sha : sha256Of;
-    import std.file : exists, remove, tempDir, write;
-    import std.process : execute, thisProcessID;
+    import std.process : execute;
     import std.string : indexOf, lineSplitter, strip;
     import sparkles.build_graph.store : hexOf;
 
     Toolchain t;
-    // This process's own: another run's may be rewritten under it.
-    const probe = buildPath(tempDir, text("plan-graph-toolchain-probe-", thisProcessID, ".d"));
-    write(probe, "module probe;\n");
-    scope (exit)
-        if (exists(probe))
-            remove(probe);
-    const reported = execute([tools.compiler, "-v", "-o-", probe]);
-    foreach (line; reported.output.lineSplitter)
+    int reported;
+    foreach (line; compilerReport(tools.compiler, reported).lineSplitter)
     {
         if (line.startsWith("config "))
         {
@@ -2652,9 +3136,9 @@ Toolchain toolchainOf(const Tools tools)
     }
     // BGT5: every component in the store, as it is named, the configuration
     // found and every path it names among them, and every probe answered.
-    t.inStore = reported.status == 0 && inNixStore(t.config) && (!t.root.length || inNixStore(t.root))
+    t.inStore = reported == 0 && inNixStore(t.config) && (!t.root.length || inNixStore(t.root))
         && mentioned.all!(p => inNixStore(p.startsWith("@") ? p[1 .. $] : p)) && ignored.all!(p => inNixStore(buildNormalizedPath(p)))
-        && runtimeAnswered && includesAnswered && (!tools.cc.length || runtime.length && includes.length)
+        && runtimeAnswered && includesAnswered && (!tools.cc.length || (runtime.length || !startsWithFiles) && includes.length)
         && listing.length > 0 && listing.splitter('\n').all!(l => l.startsWith("/nix/store/"));
     return t;
 }
@@ -2689,7 +3173,8 @@ string[] configDirectories(string config, string[]* mentioned = null)
     // `00-docs.conf` names `/usr/local/lib/` and `-I/usr/local/include` in
     // its examples: read as directories, every file beneath them would be
     // hashed into the identity, which on an Ubuntu runner is the whole of
-    // `/usr/local/lib`, its Android SDK among them: ten minutes a run.
+    // `/usr/local/lib`, so probably its Android SDK (inferred, not checked
+    // there): runs took ten minutes longer.
     import std.string : indexOf;
 
     // A switch's path: an import or library root, or any other a switch names
@@ -2843,7 +3328,13 @@ string[] cIncludeDirectories(string cc, out bool answered, out string[] ignored)
         else if (line.startsWith("End of search list."))
             break;
         else if (inList && line.strip.startsWith("/"))
-            dirs ~= line.strip.idup;
+        {
+            // Clang marks Apple's framework directories.
+            enum framework = " (framework directory)";
+            auto dir = line.strip;
+            // Outside the store they are named and not read: the whole SDK's.
+            dirs ~= (dir.endsWith(framework) && dir.startsWith("/nix/store/") ? dir[0 .. $ - framework.length] : dir).idup;
+        }
     }
     return dirs;
 }
@@ -3227,16 +3718,26 @@ string hostTools(ref Tools tools, const string[] configs, string cache = null, b
             return text("the toolchain table has no host ", config, "; it has ", table.value.names.join(", "));
         const own = Tools(compiler: entry.ldc, archiver: entry.archiver, cc: entry.cc, linker: entry.linker,
             fail: tools.fail);
-        const id = identified(own, cache, keep);
+        const id = identified(own, cache, keep, !entry.platform.triple.canFind("-apple-"));
         const t = id.toolchain;
         const output = id.output;
         tools.hosts[config] = HostTools(compiler: entry.ldc, archiver: entry.archiver, cc: entry.cc,
             linker: entry.linker, config: t.config, triple: entry.platform.triple,
             prefixMaps: t.root.length ? [t.root ~ "=/ldc"] : null,
-            dependencyOutput: output.digests, probesOutput: output.probes, identity: t.identity);
+            dependencyOutput: output.digests, probesOutput: output.probes,
+            bodiesOutput: output.bodies && interfaceCutoff,
+            identity: t.identity);
     }
     return null;
 }
+
+/**
+BGK10: whether the run cuts off between compiles: unless
+`SPARKLES_CI_INTERFACE_CUTOFF=0`, which asks the compiler for no listing of
+unread bodies and keys every module by its bytes, as the build did before the
+cutoff (a comparison runs so).
+*/
+bool interfaceCutoff() @safe => environment.get("SPARKLES_CI_INTERFACE_CUTOFF", "1") != "0";
 
 /// Which of the LDC fork's dependency outputs a compiler writes (BGK2):
 /// the digests, which a manifest needs, and the search probes, used only
@@ -3245,6 +3746,9 @@ struct DependencyOutput
 {
     bool digests; /// `--makedeps-digests` (and `--makedeps-absent`)
     bool probes;  /// `--makedeps-probes`
+    /// `--makedeps-bodies` (BGK10), used only with the probes, which tell a
+    /// module apart from a string import
+    bool bodies;
 }
 
 /// ditto: what `compiler --help-hidden` lists, when it exits zero.
@@ -3285,7 +3789,8 @@ DependencyOutput dependencyOptions(string help) @safe pure
     bool has(string name) => help.lineSplitter.any!(l => l.stripLeft.startsWith("--" ~ name ~ "=")
         || l.stripLeft.startsWith("-" ~ name ~ "="));
     const digests = has("makedeps-digests");
-    return DependencyOutput(digests, digests && has("makedeps-probes"));
+    const probes = digests && has("makedeps-probes");
+    return DependencyOutput(digests, probes, probes && has("makedeps-bodies"));
 }
 
 ///
@@ -3297,6 +3802,10 @@ DependencyOutput dependencyOptions(string help) @safe pure
     assert(dependencyOptions("  --makedeps-digests=<filename>   - …\n") == DependencyOutput(true, false));
     assert(dependencyOptions("USAGE: /nix/store/x-makedeps-probes/bin/ldc2 [options]\n  --makedeps-digests=<f> - …\n")
         == DependencyOutput(true, false), "a path naming the option is no option");
+    assert(dependencyOptions("  --makedeps-digests=<f> - …\n  --makedeps-probes=<f> - …\n  --makedeps-bodies=<f> - …\n")
+        == DependencyOutput(true, true, true));
+    assert(dependencyOptions("  --makedeps-digests=<f> - …\n  --makedeps-bodies=<f> - …\n")
+        == DependencyOutput(true, false, false), "the bodies need the probes");
     assert(dependencyOptions("  --makedeps-probes=<filename>   - …\n") == DependencyOutput(false, false),
         "probes only with digests");
 }
@@ -3320,7 +3829,7 @@ or a probe that failed, is identified anew each run; so is every one without
 `cache`. Only with `keep` is a new identity kept (a dry run writes nothing,
 CIC1).
 */
-IdentifiedTools identified(const Tools tools, string cache, bool keep = true)
+IdentifiedTools identified(const Tools tools, string cache, bool keep = true, bool startsWithFiles = startupFiles)
 {
     import std.array : appender;
 
@@ -3338,7 +3847,7 @@ IdentifiedTools identified(const Tools tools, string cache, bool keep = true)
             return r;
     }
     bool answered;
-    r.toolchain = toolchainOf(tools);
+    r.toolchain = toolchainOf(tools, startsWithFiles);
     r.output = dependencyOutputOf(tools.compiler, answered);
     // Best effort: an identity that cannot be kept is found again next run.
     Dir!(BlockingVfs, Rights.all) dir;
@@ -3457,7 +3966,7 @@ private string realPathOf(string path) @safe
     return (() @trusted => r.fromStringz.idup)();
 }
 
-private enum identifiedFormat = 3;
+private enum identifiedFormat = 4;
 private enum size_t identifiedMaximum = 4096;
 
 // A kept identity's text (BGT5): its fields, naming the key it is kept under,
@@ -3469,7 +3978,7 @@ private string identifiedText(const ref IdentifiedTools r, string key) @safe
 
     const fields = text("format ", identifiedFormat, "\nkey ", key, "\nidentity ", r.toolchain.identity,
         "\nconfig ", r.toolchain.config, "\nroot ", r.toolchain.root, "\ndigests ", r.output.digests,
-        "\nprobes ", r.output.probes, "\n");
+        "\nprobes ", r.output.probes, "\nbodies ", r.output.bodies, "\n");
     return fields ~ "sum " ~ hexOf(blake3(cast(const(ubyte)[]) fields)) ~ "\n";
 }
 
@@ -3482,7 +3991,7 @@ private bool parseIdentified(string source, string key, out IdentifiedTools r) @
     import sparkles.base.hash.blake3 : blake3;
     import sparkles.build_graph.store : hexOf;
 
-    static immutable names = ["format", "key", "identity", "config", "root", "digests", "probes", "sum"];
+    static immutable names = ["format", "key", "identity", "config", "root", "digests", "probes", "bodies", "sum"];
     string[names.length] values;
     size_t n, summed;
     foreach (line; source.lineSplitter)
@@ -3502,14 +4011,14 @@ private bool parseIdentified(string source, string key, out IdentifiedTools r) @
         return v == "true" || v == "false";
     }
     if (n != names.length || summed > source.length
-            || hexOf(blake3(cast(const(ubyte)[]) source[0 .. summed])) != values[7])
+            || hexOf(blake3(cast(const(ubyte)[]) source[0 .. summed])) != values[8])
         return false;
     if (values[0] != text(identifiedFormat) || values[1] != key || !key.length || !hex64(values[2]))
         return false;
     if (!inNixStore(values[3]) || values[4].length && !inNixStore(values[4]))
         return false;
-    if (!flag(values[5], r.output.digests) || !flag(values[6], r.output.probes)
-            || r.output.probes && !r.output.digests)
+    if (!flag(values[5], r.output.digests) || !flag(values[6], r.output.probes) || !flag(values[7], r.output.bodies)
+            || r.output.probes && !r.output.digests || r.output.bodies && !r.output.probes)
         return false;
     r.toolchain = Toolchain(values[2], values[3], values[4], true);
     return true;
@@ -3545,15 +4054,20 @@ private bool parseIdentified(string source, string key, out IdentifiedTools r) @
     import sparkles.build_graph.store : hexOf;
 
     string resummed(string fields) => fields ~ "sum " ~ hexOf(blake3(cast(const(ubyte)[]) fields)) ~ "\n";
-    string fieldsOf(string digests, string probes, string config, string identity = "a".replicate(64))
+    string fieldsOf(string digests, string probes, string config, string identity = "a".replicate(64),
+        string bodies = "false")
         => text("format ", identifiedFormat, "\nkey k\nidentity ", identity, "\nconfig ", config,
-            "\nroot /nix/store/x-ldc\ndigests ", digests, "\nprobes ", probes, "\n");
+            "\nroot /nix/store/x-ldc\ndigests ", digests, "\nprobes ", probes, "\nbodies ", bodies, "\n");
     IdentifiedTools back;
     assert(parseIdentified(resummed(fieldsOf("true", "true", "/nix/store/c")), "k", back));
     assert(!parseIdentified(resummed(fieldsOf("yes", "false", "/nix/store/c")), "k", back), "a flag spelled otherwise");
     assert(!parseIdentified(resummed(fieldsOf("false", "true", "/nix/store/c")), "k", back), "probes without digests");
     assert(!parseIdentified(resummed(fieldsOf("true", "false", "/etc/ldc2.conf")), "k", back), "a host configuration");
     assert(!parseIdentified(resummed(fieldsOf("true", "false", "/nix/store/c", "A".replicate(64))), "k", back));
+    assert(parseIdentified(resummed(fieldsOf("true", "true", "/nix/store/c", "a".replicate(64), "true")), "k", back)
+        && back.output.bodies);
+    assert(!parseIdentified(resummed(fieldsOf("true", "false", "/nix/store/c", "a".replicate(64), "true")), "k", back),
+        "bodies without probes");
 }
 
 /// A tool outside the store, or one that is not there, is never kept: its key
@@ -3605,6 +4119,7 @@ string pathTools(out Tools tools, out Toolchain toolchain, string cache = null, 
     const id = identified(tools, cache, keep);
     tools.dependencyOutput = id.output.digests;
     tools.probesOutput = id.output.probes;
+    tools.bodiesOutput = id.output.bodies && interfaceCutoff;
     toolchain = id.toolchain;
     tools.config = toolchain.config;
     if (testTimeout != Duration.max)
@@ -3856,7 +4371,14 @@ string lastRunPath(string cache)
 /// Writes `run` as the cache's last run.
 void recordLastRun(string cache, const LastRun run)
 {
+    writeRunRecord(lastRunPath(cache), run);
+}
+
+/// Writes `run` to `path`, in the last run's format.
+void writeRunRecord(string path, const LastRun run)
+{
     import std.file : mkdirRecurse, rename, write;
+    import std.path : dirName;
     import std.process : thisProcessID;
     import std.json : JSONValue;
 
@@ -3890,9 +4412,8 @@ void recordLastRun(string cache, const LastRun run)
             "runtimeEnvironment": JSONValue(env), "legs": JSONValue(plegs)]);
     }
     j["profiles"] = JSONValue(profiles);
-    mkdirRecurse(buildPath(cache, "runs"));
+    mkdirRecurse(path.dirName);
     // Renamed into place: a concurrent reader sees the old run or this one.
-    const path = lastRunPath(cache);
     const tmp = text(path, ".", thisProcessID);
     write(tmp, j.toString);
     rename(tmp, path);
@@ -3901,16 +4422,24 @@ void recordLastRun(string cache, const LastRun run)
 /// The cache's last run; null `why` when there is one.
 LastRun lastRun(string cache, out string why)
 {
-    import std.file : exists, readText;
+    import std.file : exists;
+
+    if (!exists(lastRunPath(cache)))
+    {
+        why = "no `ci test` run is recorded beneath " ~ cache;
+        return LastRun.init;
+    }
+    return readRunRecord(lastRunPath(cache), why);
+}
+
+/// The run recorded in `file` ($(LREF writeRunRecord)); null `why` when it
+/// could be read.
+LastRun readRunRecord(string file, out string why)
+{
+    import std.file : readText;
     import std.json : JSONException, JSONType, parseJSON;
 
     LastRun run;
-    const file = lastRunPath(cache);
-    if (!exists(file))
-    {
-        why = "no `ci test` run is recorded beneath " ~ cache;
-        return run;
-    }
     try
     {
         const j = parseJSON(readText(file));
@@ -4010,9 +4539,16 @@ LastRun lastRun(string cache, out string why)
 `ci cache verify --rerun` (BGS9, CIC13): re-plans the last `ci test` run's
 selection and re-executes `tasks`, or else CIC13's sample of `n` compiles
 and `n` other actions by `HEAD`, each with its lookup bypassed into a private
-store; a result whose outputs differ is removed, and fails the check.
+store; a result whose outputs differ is removed, and fails the check. `jobs`
+weighted units run at once, or one per processor (`ci pipeline` runs it
+beside its tests, CIC13). `record` names the run to re-plan in place of the
+cache's last one, which another run may replace meanwhile. `suspects` names
+a file that gets, a line each as they are found, the keys of the differing
+results that could not be removed: the caller removes them once its own
+leases end.
 */
-int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref W writer)
+int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref W writer, uint jobs = 0,
+    string record = null, string suspects = null)
 {
     import sparkles.build_graph.execute : determinismSample;
     import sparkles.build_primitives.git_env : runGitStdout;
@@ -4023,7 +4559,7 @@ int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref
     void say(string line) { writer.put(line); writer.put("\n"); }
 
     string why;
-    const run = lastRun(cache, why);
+    const run = record.length ? readRunRecord(record, why) : lastRun(cache, why);
     if (why.length)
     {
         say("verify --rerun: " ~ why);
@@ -4041,7 +4577,8 @@ int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref
         hostApplications[host] = run.packages.dup;
     auto g = runGraph(root, null, RunOptions(into: buildPath(cache, "runs",
         text("check-", Clock.currTime.toUnixTime, "-", thisProcessID)), cache: cache, check: true,
-        checkTasks: sample, packages: run.hosts.length ? null : run.packages.dup,
+        checkTasks: sample, checkKeys: run.resultKeys.dup, suspects: suspects, packages: run.hosts.length ? null : run.packages.dup,
+        jobs: jobs,
         hostApplications: hostApplications, legs: run.legs.dup, coverage: run.coverage, buildOnly: true,
         extraFlags: run.extraFlags.dup, runtimeEnvironment: run.runtimeEnvironment.dup,
         profiles: copyProfiles(run.profiles), testConfiguration: run.configuration, testBuildType: run.buildType));
@@ -4053,22 +4590,96 @@ int rerunCheck(W)(string root, string cache, size_t n, const string[] tasks, ref
     foreach (line; g.log.lineSplitter)
         if (line.canFind("nondeterministic"))
             say(line.idup);
-    // Every sampled action must have run again: one the re-plan lacks, or
-    // one it left unneeded (a coverage fallback), was never checked, which
-    // is no pass.
-    string[] absent;
-    foreach (id; sample)
-        if (!g.stats.executedTasks.canFind(id))
-        {
-            absent ~= id;
-            say(g.plan.graph.actions.canFind!(a => a.id.text == id)
-                ? "verify --rerun: " ~ id ~ " did not run again; it was not checked"
-                : "verify --rerun: the re-plan holds no " ~ id ~ "; it was not checked");
-        }
+    const unchecked = uncheckedSample(sample, run.resultKeys, g);
+    foreach (line; unchecked)
+        say("verify --rerun: " ~ line);
     const differing = g.stats.misses.get("nondeterministic", 0);
-    say(text("verify --rerun: ", sample.length, " action(s) re-executed, ", differing, " differed",
-        differing ? "; their results are removed" : ""));
-    return differing || absent.length || g.exitCode != 0 ? 1 : 0;
+    say(text("verify --rerun: ", sample.length - unchecked.length, " of ", sample.length, " sampled action(s) compared, ",
+        differing, " differed", differing ? text("; ", g.stats.suspects.length, " result(s) removed, ",
+            g.stats.suspectsKept.length, " kept by a live lease") : ""));
+    return differing || unchecked.length || g.exitCode != 0 ? 1 : 0;
+}
+
+/**
+Why each action of `sample` that run `g` did not check was not, a line each
+(CIC13): the re-plan lacks it or left it unneeded, or it ran again but was
+compared with no published result, or with another than the one the checked
+run used (`keys`, by task), as when its inputs changed meanwhile. A sampled
+action counts as checked only when it was compared with exactly that one.
+*/
+string[] uncheckedSample(const string[] sample, const string[string] keys, ref const GraphRun g) @safe
+{
+    string[] lines;
+    foreach (id; sample)
+    {
+        const key = keys.get(id, null), compared = g.stats.compared.get(id, null);
+        // A task named by hand that the record has no key for has nothing to
+        // be compared with either.
+        if (compared.length && compared == key)
+            continue;
+        lines ~= id ~ (!g.plan.graph.actions.canFind!(a => a.id.text == id)
+            ? ": the re-plan does not hold it" : !g.stats.executedTasks.canFind(id) ? ": it did not run again"
+            : !key.length ? ": the run's record has no result of it" : compared.length ? ": compared with " ~ compared ~ ", not the run's " ~ key
+            : ": it ran again, but no published result was there to compare it with") ~ "; it was not checked";
+    }
+    return lines;
+}
+
+/// An action that ran again without its run's own result to compare with,
+/// as one whose inputs changed does, was not checked.
+@("graph_driver.uncheckedSample.ranIsNotCompared")
+@safe unittest
+{
+    import sparkles.build_graph.actions : Action;
+    import sparkles.build_primitives.task.action : InertAction, TaskAction;
+    import sparkles.build_primitives.task.model : taskId;
+
+    GraphRun g;
+    foreach (name; ["a", "b", "c", "d"])
+    {
+        g.plan.graph.actions ~= Action(ActionKind.compile, taskId("compile", name).value, 0,
+            TaskAction(InertAction()), null, 1);
+        if (name != "d")
+            g.stats.executedTasks ~= "compile:" ~ name;
+    }
+    g.stats.compared = ["compile:a": "ka", "compile:c": "other", "compile:f": "kf"];
+    assert(uncheckedSample(["compile:f"], null, g).length == 1, "no recorded key to be compared with");
+    const lines = uncheckedSample(["compile:a", "compile:b", "compile:c", "compile:d", "compile:e"],
+        ["compile:a": "ka", "compile:b": "kb", "compile:c": "kc", "compile:d": "kd", "compile:e": "ke"], g);
+    assert(lines.length == 4, text(lines));
+    assert(lines[0].startsWith("compile:b: it ran again, but no published"), lines[0]);
+    assert(lines[1].startsWith("compile:c: compared with other, not the run's kc"), lines[1]);
+    assert(lines[2].startsWith("compile:d: it did not run again"), lines[2]);
+    assert(lines[3].startsWith("compile:e: the re-plan does not hold it"), lines[3]);
+}
+
+/// Another run's record replaces the cache's last one; a run's own stays.
+@("graph_driver.readRunRecord.notTheSharedOne")
+@system unittest
+{
+    import std.file : exists, rmdirRecurse, tempDir;
+    import std.process : thisProcessID;
+
+    const cache = buildPath(tempDir, text("ci-run-record-", thisProcessID));
+    scope (exit)
+        if (exists(cache))
+            rmdirRecurse(cache);
+    const own = buildPath(cache, "runs", "mine", "determinism.json");
+    writeRunRecord(own, LastRun(["base"], null, null, false, false, ["compile:a": "ka"]));
+    recordLastRun(cache, LastRun(["versions"]));
+    string why;
+    const mine = readRunRecord(own, why);
+    assert(!why.length && mine.packages == ["base"] && mine.resultKeys.length == 1
+        && mine.resultKeys["compile:a"] == "ka", why);
+    assert(lastRun(cache, why).packages == ["versions"], why);
+
+    // The check reads the record it is given: the shared one has nothing to
+    // check, and the one given names a file that is not there.
+    import std.array : appender;
+
+    auto said = appender!string;
+    assert(rerunCheck(cache, cache, 4, null, said) == 0, said[]);
+    assert(rerunCheck(cache, cache, 4, null, said, 0, buildPath(cache, "none.json")) == 2, said[]);
 }
 
 int replaceTask(W)(string root, string cache, string task, ref W writer)
@@ -4239,3 +4850,447 @@ void renameRoot(ref Resolution r, string to) @safe pure
     assert(r.targets[1].package_ == "sparkles:base" && r.targets[0].dependencies == ["sparkles:base"]);
     assert(r.hiddenEdges[0].package_ == "demo~12345678");
 }
+
+// `resolve`, its time a planning span of its own.
+private auto timedResolve(ref ResolveRequest request, ResolveTree tree)
+{
+    import sparkles.build_primitives.plan_profile : PlanSpan, planSpanBegin, planSpanEnd;
+
+    auto span = PlanSpan("resolve");
+    return resolve(request, tree);
+}
+
+/++
+Where the build platform's `pkg-config` answers are kept between runs
+(BGP3): a directory beneath the store, set by the run before it plans; null
+keeps none. A dry run reads them and writes none (CIC1).
++/
+__gshared string pkgConfigAnswerDir;
+__gshared bool pkgConfigAnswersWritable;
+
+/++
+`pkg-config`'s answers, kept in the store across runs (build-graph BGP3).
+An answer is a function of the program, the variables it and its wrapper
+read, and the directories it searches; when all of them lie in the Nix
+store, whose contents are fixed by their names, the same query is answered
+the same way, so it is kept under the digest of all of them and the query.
+Otherwise every query asks the program.
++/
+final class StoredPkgConfig : PkgConfigDriver
+{
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.store : hexOf;
+
+    private SystemPkgConfig inner;
+    private string dir;  // null: the program's answers are not fixed
+    private string salt; // the program and its variables
+    private bool writable;
+
+    this(SystemPkgConfig inner, string executable, string answerDir, bool writable)
+    {
+        import std.algorithm.sorting : sort;
+        import std.file : getSize, thisExePath, timeLastModified;
+
+        this.inner = inner;
+        this.writable = writable;
+        if (!answerDir.length || !inNixStore(executable))
+            return;
+        const vars = pkgConfigEnvironment();
+        // Over an array, not the AA: a `return` from its `foreach` body (a
+        // delegate) crashed in this constructor, whose frame a closure holds.
+        foreach (name; vars.keys)
+            if (namesSearchedDirectories(name) && !storeOnly(vars[name]))
+                return;
+        // `ci` parses the answers (`--path`, `--search-path`, `--requires`):
+        // another `ci` keeps its own.
+        string s = "pkg-config-answers 3\n" ~ executable ~ "\n";
+        try
+        {
+            const exe = thisExePath;
+            s ~= text(exe, " ", getSize(exe), " ", timeLastModified(exe).stdTime, "\n");
+        }
+        catch (Exception)
+            return;
+        foreach (name; vars.keys.sort)
+            s ~= name ~ "=" ~ vars[name] ~ "\n";
+        salt = s;
+        // The compiled-in default it also searches must lie in the store too.
+        dir = answerDir;
+        const defaults = ask("--variable pc_path", () {
+                import std.process : execute;
+                import std.string : strip;
+
+                try
+                {
+                    const r = (() @trusted => execute([executable, "--variable", "pc_path", "pkg-config"]))();
+                    // Killed, or never run by a wrapper: no answer.
+                    if (r.status < 0 || r.status >= 126)
+                        inner.spawnFailed = true;
+                    return r.status == 0 ? "1" ~ r.output.strip : "0";
+                }
+                catch (Exception)
+                {
+                    inner.spawnFailed = true;
+                    return "0";
+                }
+            }, &flagged);
+        if (defaults[0] != '1' || !storeOnly(defaults[1 .. $]))
+            dir = null;
+    }
+
+    // `query`'s answer: kept when it is a function of the store alone, never
+    // for a query that names a file (read whatever the search path), and
+    // never one the program could not be started to give. `valid` says
+    // whether a kept answer has the shape its query's answer has; one that
+    // has not is asked again.
+    private string ask(string query, scope string delegate() @safe compute,
+        scope bool delegate(string) @safe valid) @safe
+    {
+        import std.algorithm.searching : canFind;
+
+        if (dir is null || query.canFind('/') || query.canFind(".pc"))
+            return compute();
+        const file = buildPath(dir, hexOf(blake3(cast(const(ubyte)[]) (salt ~ "\0" ~ query))));
+        string answer;
+        try
+        {
+            import std.file : exists, readText;
+
+            if (exists(file))
+            {
+                const kept = readText(file);
+                // Whole: its digest, then the answer.
+                if (kept.length > 64 && kept[0 .. 64] == hexOf(blake3(cast(const(ubyte)[]) kept[64 .. $])))
+                {
+                    answer = kept[64 .. $];
+                    if (valid(answer))
+                        return answer;
+                }
+            }
+        }
+        catch (Exception)
+        {
+        }
+        inner.spawnFailed = false;
+        answer = compute();
+        if (writable && !inner.spawnFailed)
+            keep(file, answer);
+        return answer;
+    }
+
+    private static void keep(string file, string answer) @safe
+    {
+        import std.file : exists, mkdirRecurse, remove, rename, write;
+        import std.path : dirName;
+        import std.process : thisProcessID;
+
+        const temporary = text(file, ".", thisProcessID, ".tmp");
+        try
+        {
+            mkdirRecurse(file.dirName);
+            write(temporary, hexOf(blake3(cast(const(ubyte)[]) answer)) ~ answer);
+            rename(temporary, file);
+        }
+        catch (Exception)
+        {
+            try
+                if (exists(temporary))
+                    remove(temporary);
+            catch (Exception)
+            {
+            }
+        }
+    }
+
+    private bool flagged(string a) @safe => a.length && (a[0] == '0' || a[0] == '1');
+
+    bool exists(string name) @safe => ask("--exists\0" ~ name, () => inner.exists(name) ? "1" : "0",
+        (string a) => a == "0" || a == "1") == "1";
+
+    bool libs(const string[] names, out string output) @safe
+    {
+        const a = ask("--libs\0" ~ names.join("\0"), () { string o; return (inner.libs(names, o) ? "1" : "0") ~ o; },
+            &flagged);
+        output = a[1 .. $];
+        return a[0] == '1';
+    }
+
+    bool cflags(const string[] names, out string output) @safe
+    {
+        const a = ask("--cflags\0" ~ names.join("\0"), () { string o; return (inner.cflags(names, o) ? "1" : "0") ~ o; },
+            &flagged);
+        output = a[1 .. $];
+        return a[0] == '1';
+    }
+
+    string pcFile(string name) @safe
+    {
+        const a = ask("--path\0" ~ name, () { const f = inner.pcFile(name); return f is null ? "0" : "1" ~ f; },
+            &flagged);
+        return a[0] == '1' ? a[1 .. $] : null;
+    }
+
+    string[] searchPath() @safe
+    {
+        const a = ask("--search-path", () => "1" ~ inner.searchPath().join("\n"), &flagged)[1 .. $];
+        return a.length ? a.split("\n") : null;
+    }
+
+    string[] requires(string name) @safe
+    {
+        const a = ask("--requires\0" ~ name, () => "1" ~ inner.requires(name).join("\n"), &flagged)[1 .. $];
+        return a.length ? a.split("\n") : null;
+    }
+}
+
+/++
+Planning's summaries kept in the store (build-graph BGP3): one file per
+key beneath `<cache>/plan-summaries/<scanner>`, the scanner named by this
+program's path, size and modification time, so a `ci` built again keeps
+summaries of its own. A dry run reads them and writes none (CIC1).
++/
+final class StoredPlanMemo : PlanMemo
+{
+    import sparkles.base.hash.blake3 : blake3;
+    import sparkles.build_graph.store : hexOf;
+
+    private string dir;
+    private bool writable;
+    // What an earlier plan of the same request asked for, in one file: a plan
+    // asks for thousands. Read once anything is asked.
+    private string packName;
+    private bool packRead, packGrew;
+    private string[string] packed, used;
+
+    this(string cache, bool writable, string request = null)
+    {
+        packName = request.length ? "pack-" ~ request : null;
+        import std.file : getSize, thisExePath, timeLastModified;
+
+        string scanner = "plan-summaries 2\n";
+        try
+        {
+            const exe = thisExePath;
+            scanner ~= text(exe, "\n", getSize(exe), "\n", timeLastModified(exe).stdTime);
+        }
+        catch (Exception)
+            return;
+        dir = buildPath(cache, "plan-summaries", hexOf(blake3(cast(const(ubyte)[]) scanner))[0 .. 32]);
+        this.writable = writable;
+        if (writable)
+        {
+            // Marked as used, so another scanner's run does not prune it.
+            import std.datetime.systime : Clock;
+            import std.file : exists, mkdirRecurse, setTimes;
+
+            try
+            {
+                mkdirRecurse(dir);
+                setTimes(dir, Clock.currTime, Clock.currTime);
+            }
+            catch (Exception)
+            {
+            }
+            pruneOthers(buildPath(cache, "plan-summaries"));
+        }
+    }
+
+    // Another scanner's summaries, unused for a week, are another `ci`'s that
+    // is gone: removed, as the store removes what no run has touched.
+    private void pruneOthers(string parent)
+    {
+        import core.time : days;
+        import std.datetime.systime : Clock;
+        import std.file : DirEntry, dirEntries, rmdirRecurse, SpanMode, timeLastModified;
+
+        try
+            foreach (DirEntry e; dirEntries(parent, SpanMode.shallow))
+                if (e.isDir && e.name != dir && Clock.currTime - e.timeLastModified > 7.days)
+                    rmdirRecurse(e.name);
+        catch (Exception)
+        {
+        }
+    }
+
+    private string fileOf(string key) @safe
+    {
+        const h = hexOf(blake3(cast(const(ubyte)[]) key));
+        return buildPath(dir, h[0 .. 2], h);
+    }
+
+    private static string checkOf(string key, string value) @safe
+        => hexOf(blake3(cast(const(ubyte)[]) text(key.length, ":", key, value)));
+
+    string get(string key) @safe
+    {
+        import std.file : readText;
+
+        if (dir is null)
+            return null;
+        if (!packRead)
+            readPack();
+        if (auto v = key in packed)
+        {
+            used[key] = *v;
+            return *v;
+        }
+        try
+        {
+            // Whole: the digest of the key and the value, then the value.
+            const kept = readText(fileOf(key));
+            if (kept.length <= 64 || kept[0 .. 64] != checkOf(key, kept[64 .. $]))
+                return null;
+            used[key] = kept[64 .. $];
+            packGrew = true;
+            return kept[64 .. $];
+        }
+        catch (Exception)
+            return null;
+    }
+
+    private enum packMagic = "sparkles-plan-pack 1\n";
+
+    // The pack: a line, the digest of the rest, then each key and value after
+    // its length. One that does not read whole holds nothing.
+    private void readPack() @trusted
+    {
+        import std.file : getSize, read;
+
+        packRead = true;
+        if (!packName.length)
+            return;
+        try
+        {
+            const file = buildPath(dir, packName);
+            if (getSize(file) > (1UL << 28))
+                return;
+            const s = cast(string) read(file);
+            enum head = packMagic.length + 64;
+            if (s.length < head || s[0 .. packMagic.length] != packMagic
+                    || s[packMagic.length .. head] != hexOf(blake3(cast(const(ubyte)[]) s[head .. $])))
+                return;
+            string rest = s[head .. $];
+            bool take(out string v)
+            {
+                if (rest.length < 4)
+                    return false;
+                size_t n;
+                foreach (i; 0 .. 4)
+                    n |= cast(size_t) cast(ubyte) rest[i] << (8 * i);
+                if (n > rest.length - 4)
+                    return false;
+                v = rest[4 .. 4 + n];
+                rest = rest[4 + n .. $];
+                return true;
+            }
+            string[string] all;
+            while (rest.length)
+            {
+                string k, v;
+                if (!take(k) || !take(v))
+                    return;
+                all[k] = v;
+            }
+            packed = all;
+            // In use, so no other run removes it as a week idle.
+            import core.time : days;
+            import std.datetime.systime : Clock;
+            import std.file : setTimes, timeLastModified;
+
+            if (writable && Clock.currTime - timeLastModified(file) > 1.days)
+                setTimes(file, Clock.currTime, Clock.currTime);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    /// Keeps what this plan asked for in one file, for the next; `whole` when
+    /// it asked for all a plan of the request does, else beside what is there.
+    void keepPack(bool whole)
+    {
+        import std.algorithm.sorting : sort;
+        import std.array : appender;
+        import std.datetime.systime : Clock;
+        import std.file : dirEntries, remove, rename, SpanMode, write;
+        import std.path : baseName;
+        import std.process : thisProcessID;
+        import core.time : days;
+
+        if (dir is null || !writable || !packName.length || !packGrew && !(whole && packed.length > 2 * used.length))
+            return;
+        auto w = appender!string;
+        void put(string s)
+        {
+            foreach (i; 0 .. 4)
+                w ~= cast(char)(s.length >> (8 * i));
+            w ~= s;
+        }
+        string[string] all = used.dup;
+        if (!whole)
+            foreach (k, v; packed)
+                all[k] = v;
+        foreach (k; all.keys.sort.release)
+        {
+            put(k);
+            put(all[k]);
+        }
+        import std.random : unpredictableSeed;
+
+        const file = buildPath(dir, packName), temporary = text(file, ".", thisProcessID, "-", unpredictableSeed, ".tmp");
+        try
+        {
+            write(temporary, packMagic ~ hexOf(blake3(cast(const(ubyte)[]) w[])) ~ w[]);
+            rename(temporary, file);
+            // Another worktree's, or an interrupted write's, gone for a week.
+            foreach (e; dirEntries(dir, "pack-*", SpanMode.shallow))
+                if (e.isFile && e.name != file && Clock.currTime - e.timeLastModified > 7.days)
+                    remove(e.name);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    void put(string key, string value) @safe
+    {
+        import std.file : mkdirRecurse, rename, write;
+        import std.path : dirName;
+        import std.process : thisProcessID;
+
+        if (dir is null)
+            return;
+        used[key] = value;
+        packGrew = true;
+        if (!writable)
+            return;
+        const file = fileOf(key);
+        try
+        {
+            mkdirRecurse(file.dirName);
+            const temporary = text(file, ".", thisProcessID, ".tmp");
+            write(temporary, checkOf(key, value) ~ value);
+            rename(temporary, file);
+        }
+        catch (Exception)
+        {
+            try
+            {
+                import std.file : exists, remove;
+
+                const temporary = text(file, ".", thisProcessID, ".tmp");
+                if (exists(temporary))
+                    remove(temporary);
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+}
+
+/// Where `planRepository` keeps its summaries, set by the run before it plans.
+__gshared PlanMemo planMemo;
+
+/// BGP6: what of a kept plan the next plan takes; null, none.
+__gshared PartialPlan planPartial;

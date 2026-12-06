@@ -29,5 +29,7 @@ public import sparkles.nix.library;
 public import sparkles.nix.value;
 public import sparkles.nix.store;
 public import sparkles.nix.eval;
+public import sparkles.nix.gc;
+public import sparkles.nix.force;
 public import sparkles.nix.flake;
 public import sparkles.nix.session;

@@ -636,7 +636,7 @@ alias Digest = ubyte[32];
 
 /**
 Why a task whose freshness is tracked runs (TDM16): the first of
-[OBA8](../../../../../../docs/specs/build-primitives/observability/SPEC.md#_4-action-metrics)'s
+[OBA8](../../../../../../docs/specs/ci/observability/SPEC.md#_4-action-metrics)'s
 miss reasons that applies, or one of the two that tasks outside the build
 graph add.
 */

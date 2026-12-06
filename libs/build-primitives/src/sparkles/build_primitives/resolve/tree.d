@@ -19,7 +19,7 @@ import sparkles.base.vfs.handles : Dir;
 import sparkles.base.vfs.types : EntryKind, OpenMode, Rights;
 import sparkles.base.vfs.types : Stat, StatMask;
 import sparkles.build_primitives.task.model : PlanExpected;
-import sparkles.build_primitives.workspace.discovery : ReadEntry, ReadKind, ReadSet, Workspace;
+import sparkles.build_primitives.workspace.discovery : EnvironmentSource, ReadEntry, ReadKind, ReadSet, Workspace;
 import sparkles.build_primitives.workspace.package_graph : DiscoveryError;
 
 /// What resolution reads of the file system.
@@ -28,6 +28,19 @@ interface ResolveTree
     /// The text of the file at the absolute `path`; false when there is no
     /// such file.
     bool readText(string path, out string text) @safe;
+
+    /**
+    The text of the D file at `path`, which planning summarizes (BGP5), and
+    the digest of its bytes. When `direct`, the file was found without
+    crossing a link and nothing is recorded: the caller notes what it
+    extracted ($(LREF ResolveTree.noteSummary)). Otherwise it is recorded as
+    `readText` records it.
+    */
+    bool readSource(string path, out string text, out ubyte[32] digest, out bool direct) @safe;
+
+    /// Records `digest`, of what planning extracted from the file at `path`
+    /// whose bytes have the digest `content`, as `names` names it (BGP5).
+    void noteSummary(string path, string names, const ubyte[32] digest, const ubyte[32] content) @safe;
 
     /// Whether `path` names a directory, a link to one included: a probe
     /// whose `names` is `directory`.
@@ -55,6 +68,11 @@ interface ResolveTree
     */
     ReadSet recorded(scope void delegate() @safe work) @safe;
 
+    /// Notes `entries` again, as the reads that made them noted them: what a
+    /// memo of work done earlier through this tree read, in the read set and
+    /// in the one being recorded.
+    void replay(scope const(ReadEntry)[] entries) @safe;
+
     /// How many listings the tree has made, as opposed to served from its
     /// cache.
     size_t listingsMade() @safe;
@@ -68,9 +86,10 @@ interface ResolveTree
     /// Records a `pkg-config` query, its exit status and its output (BGP1).
     void noteQuery(scope const(string)[] arguments, int status, scope const(char)[] output) @safe;
 
-    /// Records that planning consulted the environment variable `name`,
-    /// and its value, or that it was unset (BGP1).
-    void noteEnvironment(string name, scope const(char)[] value, bool set) @safe;
+    /// Records that planning consulted the environment variable `name` of
+    /// `source`, and its value, or that it was unset (BGP1).
+    void noteEnvironment(string name, scope const(char)[] value, bool set,
+        EnvironmentSource source = EnvironmentSource.process) @safe;
 
     /// What must fail planning: a link that is absolute or climbs above the
     /// root holding it, and a path beneath no root (BGF3).
@@ -170,13 +189,51 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
     private Mount*[] mounts; // each malloc'd, released by the destructor
     private bool ambient;
     private ReadSet reads_;
-    private ReadSet* recording;
+    // What is being recorded, and the memos' reads replayed into it whole.
+    private static struct Recording
+    {
+        ReadSet reads;
+        size_t[const(ReadEntry)*] replayed; // each slice's length, by its start
+    }
+
+    private Recording* recording;
+    private size_t[const(ReadEntry)*] replayed; // ditto, into the tree's own
     private string[][string] listed; // by root and names: each listing made once
+    private ReadEntry[][string] listedLinks; // the links each crossed
     private bool[string] rootFound;  // by the same key: whether the root was a directory
     private size_t listingsMade_;
     private TreeFault[] faults_;
     private bool strict; // a path beneath no mount is a fault
+    // Each path looked up and each file read once per tree (one plan): what a
+    // lookup found, with the links it crossed, which a repeat notes again;
+    // and each entry statted beneath a mount, by mount, directory and name.
+    private Looked[string] looked;
+    private FileRead[string] fileReads;
+    private Statted[string] statted;
     private Keep keep; // destroyed after the destructor's body, so after the mounts
+
+    private static struct Looked
+    {
+        bool found;
+        size_t at;
+        string dir, name;
+        Stat stat;
+        ReadEntry[] links;
+    }
+
+    private static struct FileRead
+    {
+        bool found;
+        const(ubyte)[] bytes;
+        string resolved;
+        ubyte[32] digest;
+    }
+
+    private static struct Statted
+    {
+        bool ok;
+        Stat stat;
+    }
 
     // A directory mounted at an absolute prefix.
     private static struct Mount
@@ -238,15 +295,68 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
 
     bool readText(string path, out string text) @safe
     {
+        ubyte[32] digest;
+        bool direct;
+        return readFile(path, text, digest, direct, false);
+    }
+
+    bool readSource(string path, out string text, out ubyte[32] digest, out bool direct) @safe
+        => readFile(path, text, digest, direct, true);
+
+    void noteSummary(string path, string names, const ubyte[32] digest, const ubyte[32] content) @safe
+    {
+        auto e = ReadEntry(slashes(path), true, digest, ReadKind.summary, names);
+        e.content = content;
+        note(e);
+    }
+
+    // `readText`, and with `summarized` `readSource`: a file found through
+    // no link and without a fault is left for the caller to note.
+    private bool readFile(string path, out string text, out ubyte[32] digest, out bool direct, bool summarized) @safe
+    {
         import sparkles.base.hash.blake3 : blake3;
 
         const(ubyte)[] bytes;
         string resolved;
-        const found = read(path, bytes, resolved);
+        bool found;
+        bool crossed;
+        if (auto known = path in fileReads)
+        {
+            found = known.found;
+            bytes = known.bytes;
+            resolved = known.resolved;
+            digest = known.digest;
+            // The links its lookup crossed, noted again.
+            if (auto l = path in looked)
+            {
+                crossed = l.links.length > 0;
+                foreach (link; l.links)
+                    note(link);
+            }
+        }
+        else
+        {
+            const faultsBefore = faults_.length;
+            found = read(path, bytes, resolved);
+            if (found)
+                digest = blake3(bytes);
+            if (faults_.length == faultsBefore)
+                fileReads[path] = FileRead(found, bytes, resolved, digest);
+            else
+                crossed = true;
+            if (auto l = path in looked)
+                crossed |= l.links.length > 0;
+        }
 
         auto e = ReadEntry(slashes(path), found);
+        direct = summarized && found && !crossed && resolved == e.path;
+        if (direct)
+        {
+            text = (() @trusted => cast(string) bytes)();
+            return true;
+        }
         if (found)
-            e.digest = blake3(bytes);
+            e.digest = digest;
         note(e);
         // Read through a link: the target is read too (BGF3).
         if (found && resolved != e.path)
@@ -324,12 +434,13 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
         note(ReadEntry("pkg-config", status == 0, blake3(cast(const(ubyte)[]) answer), ReadKind.query, joined));
     }
 
-    void noteEnvironment(string name, scope const(char)[] value, bool set) @safe
+    void noteEnvironment(string name, scope const(char)[] value, bool set,
+        EnvironmentSource source = EnvironmentSource.process) @safe
     {
         import sparkles.base.hash.blake3 : blake3;
 
         note(ReadEntry(name, set, set ? blake3(cast(const(ubyte)[]) value) : (ubyte[32]).init,
-            ReadKind.environment));
+            ReadKind.environment, source));
     }
 
     const(TreeFault)[] faults() @safe => faults_;
@@ -362,7 +473,7 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
             return false;
         bool from(D)(ref D d)
         {
-            auto file = d.openFile!(OpenMode.read)(name);
+            auto file = d.openFile!(OpenMode.regularRead)(name);
             if (file.hasError)
                 return false;
             auto before = file.value.stat(identityMask);
@@ -410,11 +521,21 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
             key ~= " " ~ name;
         if (auto cached = key in listed)
         {
+            // The links its making crossed, noted again.
+            if (auto links = key in listedLinks)
+                foreach (l; *links)
+                    note(l);
             noteListing(base, names, *cached, rootFound[key]);
             return (*cached).dup;
         }
         bool found;
-        auto made = list(root, names, found);
+        string[] made;
+        auto reads = recorded(() { made = list(root, names, found); });
+        // `recorded` holds them apart from any recording around it.
+        replay(reads.entries);
+        foreach (ref e; reads.entries)
+            if (e.kind == ReadKind.link)
+                listedLinks[key] ~= e;
         listed[key] = made;
         rootFound[key] = found;
         ++listingsMade_;
@@ -422,17 +543,45 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
         return made.dup;
     }
 
-    ReadSet reads() @safe => reads_;
+    // A copy: `put` inserts in place, which a shared array would show.
+    ReadSet reads() @safe => ReadSet(reads_.entries.dup, reads_.conflicting);
 
     ReadSet recorded(scope void delegate() @safe work) @safe
     {
-        auto into = new ReadSet;
+        auto into = new Recording;
         auto outer = recording;
         recording = into;
         scope (exit)
             recording = outer;
         work();
-        return *into;
+        return into.reads;
+    }
+
+    void replay(scope const(ReadEntry)[] entries) @safe
+    {
+        if (!entries.length)
+            return;
+        // A memo's reads, noted whole once, are noted: planning replays a
+        // package's for each request that reaches it, thousands of entries.
+        // The slice is the memo's, which nothing changes, and is held here.
+        enum size_t few = 8;
+        bool once(ref size_t[const(ReadEntry)*] done) @trusted
+        {
+            if (entries.length < few)
+                return false;
+            const at = cast(const(ReadEntry)*) entries.ptr;
+            if (auto n = at in done)
+                if (*n >= entries.length)
+                    return true;
+            done[at] = entries.length;
+            return false;
+        }
+        if (!once(replayed))
+            foreach (e; entries)
+                reads_.put(e);
+        if (recording !is null && !once(recording.replayed))
+            foreach (e; entries)
+                recording.reads.put(e);
     }
 
     size_t listingsMade() @safe => listingsMade_;
@@ -442,7 +591,7 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
     {
         reads_.put(e);
         if (recording !is null)
-            recording.put(e);
+            recording.reads.put(e);
     }
 
     // Records a listing of `base` by `names`: its members' digest, or that
@@ -709,6 +858,33 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
     */
     private bool lookup(string path, out size_t at, out string dir, out string name, out Stat stat) @safe
     {
+        if (auto l = path in looked)
+        {
+            foreach (link; l.links)
+                note(link);
+            at = l.at;
+            dir = l.dir;
+            name = l.name;
+            stat = l.stat;
+            return l.found;
+        }
+        const faultsBefore = faults_.length;
+        auto outer = linksCrossed;
+        linksCrossed = null;
+        const found = lookupUncached(path, at, dir, name, stat);
+        auto links = linksCrossed;
+        // A lookup made inside another (none is today) adds its links to it.
+        linksCrossed = outer.length ? outer ~ links : null;
+        // A lookup that faulted is made again, so each repeat reports it.
+        if (faults_.length == faultsBefore)
+            looked[path] = Looked(found, at, dir, name, stat, links);
+        return found;
+    }
+
+    private ReadEntry[] linksCrossed; // the links the lookups under way crossed
+
+    private bool lookupUncached(string path, out size_t at, out string dir, out string name, out Stat stat) @safe
+    {
         import sparkles.base.hash.blake3 : blake3;
 
         string relative;
@@ -737,17 +913,21 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
                 continue;
             }
             const parent = joinPath(done);
-            auto st = statIn(at, parent, c);
-            if (st.hasError)
+            Stat entry;
+            if (!statCached(at, parent, c, entry))
                 return false;
-            if (st.value.kind == EntryKind.symlink)
+            if (entry.kind == EntryKind.symlink)
             {
                 const link = mounts[at].prefix ~ (parent.length ? parent ~ "/" : "") ~ c;
                 char[4096] buffer;
                 string target;
                 if (!readlinkIn(at, parent, c, buffer, target))
                     return false;
-                note(ReadEntry(link, true, blake3(cast(const(ubyte)[]) target), ReadKind.link, target));
+                {
+                    const linkEntry = ReadEntry(link, true, blake3(cast(const(ubyte)[]) target), ReadKind.link, target);
+                    note(linkEntry);
+                    linksCrossed ~= linkEntry;
+                }
                 if (++hops > 40)
                 {
                     faults_ ~= TreeFault(link, target, "a link loop");
@@ -767,10 +947,10 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
             {
                 dir = parent;
                 name = c;
-                stat = st.value;
+                stat = entry;
                 return true;
             }
-            if (st.value.kind != EntryKind.directory)
+            if (entry.kind != EntryKind.directory)
                 return false;
             done ~= c;
         }
@@ -786,6 +966,25 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
 
     // The entry `name` in the directory `parent` beneath mount `at`, links
     // not followed.
+    // `statIn` with the basic mask, each entry statted once per tree.
+    private bool statCached(size_t at, string parent, string name, out Stat stat) @safe
+    {
+        import std.conv : to;
+
+        const key = to!string(at) ~ "\0" ~ parent ~ "\0" ~ name;
+        if (auto s = key in statted)
+        {
+            stat = s.stat;
+            return s.ok;
+        }
+        auto st = statIn(at, parent, name);
+        const ok = !st.hasError;
+        if (ok)
+            stat = st.value;
+        statted[key] = Statted(ok, stat);
+        return ok;
+    }
+
     private auto statIn(size_t at, string parent, string name, StatMask mask = StatMask.basic) @safe
     {
         if (parent.length == 0)
@@ -818,7 +1017,7 @@ final class VfsTree(V, Keep = typeof(null)) : ResolveTree
 
     private static bool readIn(D)(ref D dir, scope const(char)[] name, out const(ubyte)[] bytes) @safe
     {
-        auto file = dir.openFile!(OpenMode.read)(name);
+        auto file = dir.openFile!(OpenMode.regularRead)(name);
         return !file.hasError && readAllOf(file.value, bytes);
     }
 
@@ -959,6 +1158,137 @@ ResolveTree systemTree() @safe
     import sparkles.event_horizon.sys : BlockingVfs;
 
     return new VfsTree!BlockingVfs(new BlockingVfs, ambient: true);
+}
+
+/**
+`base` with `files`, absolute path to text, laid over it: a file planned
+before it is written, as a dry run's are, which writes nothing. Such a file
+and the directories above it exist; everything else is `base`'s.
+*/
+ResolveTree withFiles(ResolveTree base, const string[string] files) @safe
+    => new OverlayTree(base, files);
+
+private final class OverlayTree : ResolveTree
+{
+    private ResolveTree base;
+    private const string[string] laid;
+
+    this(ResolveTree base, const string[string] laid) @safe
+    {
+        this.base = base;
+        this.laid = laid;
+    }
+
+    private bool above(string path) @safe
+    {
+        import std.algorithm.searching : any, startsWith;
+
+        return laid.byKey.any!(f => f.startsWith(path ~ "/"));
+    }
+
+    bool readText(string path, out string text) @safe
+    {
+        if (auto f = path in laid)
+        {
+            text = *f;
+            return true;
+        }
+        return base.readText(path, text);
+    }
+
+    // A file laid over the tree is on no disk to be read again: not direct.
+    bool readSource(string path, out string text, out ubyte[32] digest, out bool direct) @safe
+    {
+        import sparkles.base.hash.blake3 : blake3;
+
+        if (auto f = path in laid)
+        {
+            text = *f;
+            digest = blake3(*f);
+            return true;
+        }
+        return base.readSource(path, text, digest, direct);
+    }
+
+    void noteSummary(string path, string names, const ubyte[32] digest, const ubyte[32] content) @safe
+    {
+        if (path !in laid)
+            base.noteSummary(path, names, digest, content);
+    }
+
+    bool isDirectory(string path) @safe => path !in laid && (above(path) || base.isDirectory(path));
+    bool exists(string path) @safe => path in laid || above(path) || base.exists(path);
+
+    string[] files(string root, scope const(string)[] names) @safe
+    {
+        import std.algorithm.iteration : uniq;
+        import std.algorithm.searching : startsWith;
+        import std.algorithm.sorting : sort;
+        import std.array : array;
+        import std.path : baseName, globMatch;
+
+        auto found = base.files(root, names);
+        foreach (f; laid.byKey)
+            if (f.startsWith(root ~ "/"))
+                foreach (n; names)
+                    if (f.baseName.globMatch(n))
+                    {
+                        found ~= f;
+                        break;
+                    }
+        return found.sort.uniq.array;
+    }
+
+    ReadSet reads() @safe => base.reads;
+    ReadSet recorded(scope void delegate() @safe work) @safe => base.recorded(work);
+    void replay(scope const(ReadEntry)[] entries) @safe
+    {
+        base.replay(entries);
+    }
+    size_t listingsMade() @safe => base.listingsMade;
+    PlanExpected!(Workspace, DiscoveryError) workspace(string root) @safe => base.workspace(root);
+    void noteQuery(scope const(string)[] arguments, int status, scope const(char)[] output) @safe
+    {
+        base.noteQuery(arguments, status, output);
+    }
+    void noteEnvironment(string name, scope const(char)[] value, bool set,
+        EnvironmentSource source = EnvironmentSource.process) @safe
+    {
+        base.noteEnvironment(name, value, set, source);
+    }
+    const(TreeFault)[] faults() @safe => base.faults;
+    bool identify(string path, out Stat stat) @safe => base.identify(path, stat);
+    bool readIdentified(string path, out Stat stat, out ubyte[32] digest) @safe
+        => base.readIdentified(path, stat, digest);
+    bool linkTarget(string path, out string target) @safe => base.linkTarget(path, target);
+    bool walkIdentified(string root, scope const(string)[] names, out ubyte[32] digest,
+        out WalkedDirectory[] walked) @safe => base.walkIdentified(root, names, digest, walked);
+    void identifyDirectories(scope const(string)[] paths, scope Stat[] stats, scope bool[] found) @safe
+    {
+        base.identifyDirectories(paths, stats, found);
+    }
+    void identifyEntries(scope const(string)[] paths, scope Stat[] stats, scope bool[] found) @safe
+    {
+        base.identifyEntries(paths, stats, found);
+    }
+}
+
+/// A file laid over a tree is read, listed and found with its directories,
+/// and the rest is the tree's.
+@("build_primitives.resolve.tree.withFiles")
+@system unittest
+{
+    auto tree = memoryTree(["/r/a.d": "a"]).withFiles(["/r/build/x/demo.d": "demo"]);
+    string text;
+    assert(tree.readText("/r/build/x/demo.d", text) && text == "demo");
+    assert(tree.readText("/r/a.d", text) && text == "a");
+    assert(tree.exists("/r/build/x") && tree.isDirectory("/r/build") && !tree.isDirectory("/r/build/x/demo.d"));
+    assert(!tree.exists("/r/other"));
+    assert(tree.files("/r/build", ["*.d"]) == ["/r/build/x/demo.d"]);
+    ubyte[32] digest;
+    bool direct;
+    assert(tree.readSource("/r/build/x/demo.d", text, digest, direct) && text == "demo" && !direct);
+    assert(tree.readSource("/r/a.d", text, digest, direct) && text == "a" && direct);
 }
 
 /**
@@ -1198,6 +1528,41 @@ unittest
 
 version (unittest) import std.algorithm : filter;
 
+/// BGP5: a D file read for its summary is left to the caller to note, unless
+/// a link led to it or it is absent: then it is recorded as `readText` would.
+@("build_primitives.resolve.tree.readSource")
+@safe
+unittest
+{
+    import std.algorithm : canFind;
+    import sparkles.base.hash.blake3 : blake3;
+
+    auto tree = memoryTree(["/r/a.d": "module a;", "/r/docs/b.d": "module b;"], ["/r/l.d": "docs/b.d"]);
+    string content;
+    ubyte[32] digest;
+    bool direct;
+    assert(tree.readSource("/r/a.d", content, digest, direct) && direct && content == "module a;");
+    assert(digest == blake3("module a;"));
+    assert(!tree.reads.entries.canFind!(e => e.path == "/r/a.d"), "left to the caller");
+    // Read again, from the tree's memo: still the caller's.
+    assert(tree.readSource("/r/a.d", content, digest, direct) && direct);
+    tree.noteSummary("/r/a.d", "scan", blake3("summary"), digest);
+    assert(tree.reads.entries.canFind!(e => e.path == "/r/a.d" && e.kind == ReadKind.summary && e.names == "scan"
+        && e.digest == blake3("summary") && e.content == blake3("module a;")));
+
+    // Noted otherwise than before: no one set says what was read.
+    assert(!tree.reads.conflicting);
+    auto other = memoryTree(["/r/a.d": "module a;"]);
+    other.noteSummary("/r/a.d", "scan", blake3("summary"), digest);
+    other.noteSummary("/r/a.d", "scan", blake3("another"), digest);
+    assert(other.reads.conflicting);
+    assert(tree.readSource("/r/l.d", content, digest, direct) && !direct && content == "module b;");
+    assert(tree.reads.entries.canFind!(e => e.path == "/r/l.d" && e.kind == ReadKind.file), "through a link");
+    assert(tree.reads.entries.canFind!(e => e.path == "/r/docs/b.d" && e.kind == ReadKind.file));
+    assert(!tree.readSource("/r/gone.d", content, digest, direct) && !direct);
+    assert(tree.reads.entries.canFind!(e => e.path == "/r/gone.d" && e.kind == ReadKind.file && !e.found));
+}
+
 /// A listing walked with its directories' identities (BGP2) names the
 /// directories it rests on: the way down to it, through no link, and each one
 /// listed. Every change that can change the listing changes one of them; a
@@ -1334,4 +1699,31 @@ unittest
     assert(stats[3].kind == EntryKind.symlink, "a link at the end is its own entry");
     tree.identifyDirectories(paths, stats, found);
     assert(found == [true, false, true, false, false, false, false], found.text);
+}
+
+/// A pipe that took a source file's place after it was looked up is refused,
+/// not waited on: nobody may ever write to it.
+version (Posix)
+@("build_primitives.resolve.tree.pipeInPlace")
+@system
+unittest
+{
+    import core.sys.posix.sys.stat : mkfifo;
+    import std.conv : octal, text;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import std.string : toStringz;
+    import sparkles.base.vfs.handles : ambientAuthority, openRoot;
+    import sparkles.event_horizon.sys : BlockingVfs;
+
+    const top = buildPath(tempDir, text("tree-pipe-", thisProcessID));
+    scope (exit)
+        rmdirRecurse(top);
+    mkdirRecurse(top);
+    assert(mkfifo(buildPath(top, "a.d").toStringz, octal!600) == 0);
+    auto root = openRoot!(Rights.readOnly)(new BlockingVfs, top, ambientAuthority());
+    assert(!root.hasError);
+    const(ubyte)[] bytes;
+    assert(!VfsTree!BlockingVfs.readIn(root.value, "a.d", bytes));
 }

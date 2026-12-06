@@ -4,7 +4,7 @@
     description "Hover/click tiles to exercise raylib SetMouseCursor / GLFW standard shapes"
     targetType "executable"
     targetPath "build"
-    dependency "raylib-d" version="~>6.0.1"
+    dependency "raylib-d" version="~>6.2.0"
     libs "raylib"
 +/
 /// Click / hover the tiles to ask raylib (`SetMouseCursor`) for each standard

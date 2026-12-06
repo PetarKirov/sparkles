@@ -1,5 +1,5 @@
 /++
-The impure half of the placements (`placements`): reading `ci/placements.json`
+The impure half of the placements (`placements`): reading `ci/pipeline.json`
 and the history, choosing a shard's packages, and listing the placements for a
 CI provider's matrix (CIC14, before `ci pipeline`: PLAN M3a).
 
@@ -24,10 +24,10 @@ import sparkles.build_primitives.git_env : runGitStdout;
 import perf_history : canonicalRemote, historyCacheDir, historyTip, openHistory, placementWallTimes;
 import placements : Placement, PlacementMode, Placements, pack, packageWeights, parsePlacements, weightWindow;
 
-/// `ci/placements.json` of the repository at `repoRoot`.
+/// `ci/pipeline.json` of the repository at `repoRoot`.
 Expected!(Placements, string) loadPlacements(string repoRoot) @trusted
 {
-    const path = buildPath(repoRoot, "ci", "placements.json");
+    const path = buildPath(repoRoot, "ci", "pipeline.json");
     if (!exists(path))
         return err!Placements("no " ~ path);
     try
@@ -58,7 +58,7 @@ Expected!(ShardChoice, string) chooseShard(string repoRoot, string[] allPackages
         return err!ShardChoice(loaded.error);
     const p = loaded.value.find(placementName);
     if (p is null)
-        return err!ShardChoice("ci/placements.json has no placement " ~ placementName);
+        return err!ShardChoice("ci/pipeline.json has no placement " ~ placementName);
 
     ShardChoice choice;
     ulong[string][] records;
@@ -176,7 +176,7 @@ string pinBuildPlacement(string system) @safe pure nothrow => "pin-build-" ~ sys
 The toolchain build plan's cost file (`toolchain-pin-check --costs`, TC23),
 from the history: per pin, the median wall time of its last five
 `pin-build:<pin>` tasks on its system's placement, in whole minutes rounded
-up, and `ci/placements.json`'s budget. Never fails for want of history: no
+up, and `ci/pipeline.json`'s budget. Never fails for want of history: no
 record leaves every cost unrecorded, which the plan attempts.
 */
 Expected!(string, string) pinCostsJson(string repoRoot, string remote, out string[] degradations) @trusted

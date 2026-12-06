@@ -23,7 +23,7 @@ module sparkles.build_graph.fast_path;
 import sparkles.base.vfs.types : EntryKind, Stat;
 
 /// The record's format: a record in another is no record.
-enum uint fastRecordFormat = 3;
+enum uint fastRecordFormat = 7;
 
 /// A keyed action the record served from the store.
 struct FastHit
@@ -32,6 +32,18 @@ struct FastHit
     string declared;      /// its declared key (BGK1)
     string result;        /// the result key it was served (BGK2)
     string outputsDigest; /// its result's outputs digest, which its consumers' keys hold
+    /// BGP7: the digest of the action as planned, which its key rests on
+    /// besides its facts; another action under the same id is not served.
+    string action;
+    /// BGP7: the facts its key and lookup rested on, as indices into the
+    /// record's; it is served while they hold and its producers are served.
+    size_t[] facts;
+    /// BGP7: the groups of facts it rests on, as indices into the record's:
+    /// each a path its key or lookup consulted, with every fact beneath it.
+    size_t[] groups;
+    /// BGP7: what of directories' listings its lookup rested on: nothing, the
+    /// probe block of this digest (BGK2), or `-`, what no block holds.
+    string probes;
 }
 
 /// What a fact says, and so how it is checked.
@@ -68,13 +80,25 @@ struct Fact
     /// lead to, as the run resolved it; the path itself when it crosses none.
     string target;
     bool exists;     /// `present`: whether it existed; `store`: whether `digest` is its content's
-    EntryKind entry; /// `store`: its kind
+    EntryKind entry; /// `store`, `present`: its kind
     ulong device;    ///
     ulong inode;     ///
     ulong size;      /// `file`, `store`
     long mtime;      ///
     long ctime;      ///
-    ubyte[32] digest; /// `hash`
+    ubyte[32] digest; /// `hash`, a directory's entries', a parsed store file's
+
+    /// Whether the fact is its file's bytes, whatever file holds them: a
+    /// store file a lookup parsed whole, which rests on nothing else of it
+    /// (a probe block, written again by each compile that names it; an
+    /// action's list of manifests, written again by a hit).
+    bool byContent() const @safe pure nothrow @nogc
+    {
+        static bool beneath(string p, string dir) @safe pure nothrow @nogc
+            => p.length > dir.length && p[0 .. dir.length] == dir;
+
+        return kind == FactKind.store && exists && (beneath(path, "probes/") || beneath(path, "manifests/"));
+    }
 
     /// The fact's key among a run's facts: one per kind, root and path.
     string key() const @safe pure nothrow => [cast(char)('a' + kind), cast(char) root] ~ path;
@@ -106,8 +130,13 @@ struct FastRecord
     string root;      /// the worktree
     string cache;     /// the cache directory
     string secret;    /// the digest of the store's secret (BGS8), as hex
+    string plan;      /// BGP7: the contents of the plan it was made under; another compares each action
     FastHit[] hits;   ///
     Fact[] facts;     ///
+    /// BGP7: groups of facts, each as indices into `facts`, shared by hits.
+    size_t[][] groups;
+    /// BGP7: the facts every hit rests on, as indices into `facts`.
+    size_t[] global;
 
     /// The record's text: its format, the digest of the rest, then the rest.
     string text() const @safe
@@ -124,17 +153,40 @@ struct FastRecord
             b ~= '\t';
             b ~= s;
         }
-        foreach (pair; [["key", key], ["toolchain", toolchain], ["root", root], ["cache", cache], ["secret", secret]])
+        foreach (pair; [["key", key], ["toolchain", toolchain], ["root", root], ["cache", cache], ["secret", secret],
+            ["plan", plan]])
         {
             b ~= pair[0];
             field(pair[1]);
             b ~= '\n';
         }
+        void list(const size_t[] xs)
+        {
+            b ~= '\t';
+            foreach (k, i; xs)
+            {
+                if (k)
+                    b ~= ',';
+                b ~= i.to!string;
+            }
+        }
+        b ~= "global";
+        list(global);
+        b ~= '\n';
+        foreach (ref g; groups)
+        {
+            b ~= "group";
+            list(g);
+            b ~= '\n';
+        }
         foreach (ref h; hits)
         {
             b ~= "hit";
-            foreach (s; [h.task, h.declared, h.result, h.outputsDigest])
+            foreach (s; [h.task, h.declared, h.result, h.outputsDigest, h.action])
                 field(s);
+            list(h.facts);
+            list(h.groups);
+            field(h.probes);
             b ~= '\n';
         }
         foreach (ref f; facts)
@@ -169,11 +221,12 @@ bool writable(const ref FastRecord r) @safe pure nothrow
                 return false;
         return true;
     }
-    foreach (s; [r.key, r.toolchain, r.root, r.cache, r.secret])
+    foreach (s; [r.key, r.toolchain, r.root, r.cache, r.secret, r.plan])
         if (!plain(s))
             return false;
     foreach (ref h; r.hits)
-        if (!plain(h.task) || !plain(h.declared) || !plain(h.result) || !plain(h.outputsDigest))
+        if (!plain(h.task) || !plain(h.declared) || !plain(h.result) || !plain(h.outputsDigest) || !plain(h.action)
+                || !plain(h.probes))
             return false;
     foreach (ref f; r.facts)
         if (!plain(f.path) || !plain(f.target))
@@ -182,8 +235,10 @@ bool writable(const ref FastRecord r) @safe pure nothrow
 }
 
 /// Parses a record's text; false for another format, a digest that does
-/// not match, or any line it does not know.
-bool parseFastRecord(string source, out FastRecord r) @safe
+/// not match, or any line it does not know. Without `lists`, the facts and
+/// groups each hit rests on, and the groups, are left empty: a run all of whose
+/// facts hold asks for none.
+bool parseFastRecord(string source, out FastRecord r, bool lists = true) @safe
 {
     import std.algorithm.iteration : splitter;
     import std.conv : ConvException, to;
@@ -218,7 +273,7 @@ bool parseFastRecord(string source, out FastRecord r) @safe
             }
             const name = fields[0];
             if (n == 2 && (name == "key" || name == "toolchain" || name == "root" || name == "cache"
-                    || name == "secret"))
+                    || name == "secret" || name == "plan"))
             {
                 final switch (name)
                 {
@@ -227,14 +282,45 @@ bool parseFastRecord(string source, out FastRecord r) @safe
                 case "root": r.root = fields[1]; break;
                 case "cache": r.cache = fields[1]; break;
                 case "secret": r.secret = fields[1]; break;
+                case "plan": r.plan = fields[1]; break;
                 }
+                continue;
+            }
+            static size_t[] indices(string s)
+            {
+                size_t[] xs;
+                if (s.length)
+                    foreach (i; s.splitter(','))
+                        xs ~= i.to!size_t;
+                return xs;
+            }
+            if (name == "global")
+            {
+                if (n != 2)
+                    return false;
+                r.global = indices(fields[1]);
+                continue;
+            }
+            if (name == "group")
+            {
+                if (n != 2)
+                    return false;
+                if (lists)
+                    r.groups ~= indices(fields[1]);
                 continue;
             }
             if (name == "hit")
             {
-                if (n != 5)
+                if (n != 9)
                     return false;
-                r.hits ~= FastHit(fields[1], fields[2], fields[3], fields[4]);
+                auto h = FastHit(fields[1], fields[2], fields[3], fields[4], fields[5]);
+                if (lists)
+                {
+                    h.facts = indices(fields[6]);
+                    h.groups = indices(fields[7]);
+                }
+                h.probes = fields[8];
+                r.hits ~= h;
                 continue;
             }
             if (n != 12 || fields[1].length != 1)
@@ -263,6 +349,22 @@ bool parseFastRecord(string source, out FastRecord r) @safe
     }
     catch (ConvException)
         return false;
+    foreach (ref h; r.hits)
+    {
+        foreach (i; h.facts)
+            if (i >= r.facts.length)
+                return false;
+        foreach (g; h.groups)
+            if (g >= r.groups.length)
+                return false;
+    }
+    foreach (i; r.global)
+        if (i >= r.facts.length)
+            return false;
+    foreach (ref g; r.groups)
+        foreach (i; g)
+            if (i >= r.facts.length)
+                return false;
     return r.key.length && r.secret.length;
 }
 
@@ -279,7 +381,10 @@ bool parseFastRecord(string source, out FastRecord r) @safe
     r.root = "/w";
     r.cache = "/c";
     r.secret = "00ff";
-    r.hits = [FastHit("compile:a:library:ldc:abc", "d1", "r1", "o1")];
+    r.plan = "p";
+    r.global = [1];
+    r.groups = [[1, 2], []];
+    r.hits = [FastHit("compile:a:library:ldc:abc", "d1", "r1", "o1", "a1", [0, 2], [1], "b1"), FastHit("link:b", "d2", "r2", "o2")];
     Stat st;
     st.kind = EntryKind.regular;
     st.device = 7;
@@ -298,14 +403,15 @@ bool parseFastRecord(string source, out FastRecord r) @safe
     const text_ = r.text;
     FastRecord back;
     assert(parseFastRecord(text_, back));
-    assert(back.key == "k" && back.toolchain == r.toolchain && back.hits == r.hits);
+    assert(back.key == "k" && back.toolchain == r.toolchain && back.hits == r.hits && back.plan == "p"
+        && back.groups == r.groups && back.global == r.global);
     assert(back.facts.length == 3 && back.facts[0].sameIdentity(st, true) && back.facts[0].path == "a b/c.d");
     assert(back.facts[1].digest == blake3("x") && back.facts[2].exists);
 
     auto flipped = text_.dup;
     flipped[$ - 2] = flipped[$ - 2] == '0' ? '1' : '0';
     assert(!parseFastRecord(flipped.idup, back), "a digest that does not match");
-    assert(!parseFastRecord("sparkles-fast-path 0" ~ text_["sparkles-fast-path 3".length .. $], back));
+    assert(!parseFastRecord("sparkles-fast-path 0" ~ text_["sparkles-fast-path 7".length .. $], back));
     r.facts[0].path = "tab\there";
     assert(!writable(r));
 }

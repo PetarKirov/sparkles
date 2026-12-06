@@ -303,8 +303,8 @@ A symbol, file or sub-package named in a requirement table's `Traces to` or
 `Evidence` column must exist in the tree: `ci check spec-evidence` resolves every
 one, as a pre-commit hook and in CI. Rename code and the rows citing it fail until
 they follow. A row whose status says it is not delivered yet (`not started`,
-`planned`, …) is exempt: its column names the design, not code that exists. See [the hook](./AGENTS.md#pre-commit-hooks-prek) for the backlog it
-started with.
+`planned`, …) is exempt: its column names the design, not code that exists. See [the hook](./AGENTS.md#pre-commit-hooks-prek) for what
+counts as a name.
 
 Skipped, unavailable, and not-run checks are not passes. Optional environment checks
 may skip with an explicit reason, but a release gate requiring that configuration

@@ -39,8 +39,8 @@ module graph_oracles;
 
 import core.time : msecs, seconds;
 import std.algorithm : all, any, canFind, count, filter, map, sort, startsWith;
-import std.array : array, join, replace, split;
-import std.conv : text, to;
+import std.array : appender, array, join, replace, split;
+import std.conv : octal, text, to;
 import std.file : exists, mkdirRecurse, readText, rmdirRecurse, tempDir, write;
 import std.path : absolutePath, buildNormalizedPath, buildPath, dirName;
 import std.process : thisProcessID;
@@ -88,6 +88,7 @@ int main(string[] args)
 
     bool ok = true;
     size_t ran;
+    size_t[string] kinds;
     foreach (ref o; oracles)
     {
         // An `-all` or `-replay` oracle runs for hours: only when named.
@@ -95,13 +96,17 @@ int main(string[] args)
             continue;
         foreach (v; o.check())
         {
-            writeln(v.failure.length ? "FAIL " : "pass ", "oracle ", o.id, " ", v.step, ": ",
+            ++kinds[v.failure.length && v.kind != "UNCOMPARED" ? "FAIL" : v.kind.length ? v.kind : "pass"];
+            writeln(v.failure.length ? "FAIL" : v.kind.length ? v.kind : "pass", " oracle ", o.id, " ", v.step, ": ",
                 v.failure.length ? v.failure : v.detail);
             ok &= v.failure.length == 0;
             ++ran;
         }
     }
-    writeln(ran, " steps; ", ok ? "all pass" : "some fail");
+    string counted;
+    foreach (k; kinds.keys.sort)
+        counted ~= text("; ", k, " ", kinds[k]);
+    writeln(ran, " steps; ", ok ? "none fails" : "some fail", counted);
     return ok ? 0 : 1;
 }
 
@@ -111,6 +116,7 @@ struct Verdict
     string step;    ///
     string failure; /// empty when it holds
     string detail;  /// what held
+    string kind;    /// how it held, where an oracle counts kinds apart; `pass` when empty
 }
 
 /// An oracle: its id (`16`), and its check.
@@ -125,6 +131,8 @@ immutable Oracle[] oracles = [
     Oracle("2-all", &oracle2All),
     Oracle("2-configured-all", &oracle2ConfiguredAll),
     Oracle("e7", &oracleE7),
+    Oracle("e7-all", &oracleE7All),
+    Oracle("e7-timing-all", &oracleE7Timing),
     Oracle("3", &oracle3),
     Oracle("4", &oracle4),
     Oracle("5", &oracle5),
@@ -141,7 +149,9 @@ immutable Oracle[] oracles = [
     Oracle("21", &oracle21),
     Oracle("21-replay", &oracle21Replay),
     Oracle("bgp2", &oracleBgp2),
+    Oracle("bgp6", &oracleBgp6),
     Oracle("24", &oracle24),
+    Oracle("25", &oracle25),
     Oracle("cic11", &oracleCic11),
     Oracle("m8", &oracleM8),
     Oracle("m9", &oracleM9),
@@ -326,13 +336,19 @@ string freshCache(string label)
     return dir;
 }
 
+/// The run directory of the last $(LREF run).
+__gshared string lastRunDirectory;
+
 /// Runs the test root of `pkg` against the store beneath `cache`, in a run
 /// directory of its own.
 GraphRun run(string pkg, string cache, RunOptions o = RunOptions.init, string at = null)
 {
     static size_t runs;
     o.cache = cache;
-    o.into = buildPath(cache, "runs", text("oracle-", ++runs));
+    // This process's own, so oracles sharing a store (`ORACLE2_CACHE`) never
+    // share a run directory.
+    o.into = buildPath(cache, "runs", text("oracle-", thisProcessID, "-", ++runs));
+    lastRunDirectory = o.into;
     return runGraph(at.length ? at : root, pkg, o);
 }
 
@@ -411,6 +427,10 @@ string tool(string name)
 
 /// A shell by absolute path.
 string sh() => tool("sh");
+
+/// The pinned dub, never the development shell's forwarding one (ci
+/// CIC30): `$SPARKLES_REAL_DUB` when the shell names it.
+string realDub() => std.process.environment.get("SPARKLES_REAL_DUB", "dub");
 
 // === Oracle 11: test actions ===
 
@@ -2043,7 +2063,7 @@ Verdict[] oracle8()
 // === Oracle BGP2: a plan reused while nothing it read changes ===
 
 /// BGP2: a request planned twice takes the kept plan the second time, the
-/// same as the fresh one; an edited module, a new one in a listed directory,
+/// same as the fresh one, as does one after a body's edit; a renamed module, a new one in a listed directory,
 /// a path planning probed and found absent, a changed variable and a changed
 /// answer to a `pkg-config` query whose search path is outside the Nix store
 /// each plan again. Every run plans successfully, and each mutation follows
@@ -2066,6 +2086,7 @@ Verdict[] oracleBgp2()
     Verdict[] vs;
     static string differs(ref const GraphRun a, ref const GraphRun b)
         => a.plan.text != b.plan.text ? "the rendered plans differ"
+        : a.plan.artifacts != b.plan.artifacts ? "the artifacts differ"
         : a.plan.graph.actions != b.plan.graph.actions ? "the actions differ"
         : a.plan.graph.edges != b.plan.graph.edges ? "the edges differ"
         : a.plan.requests != b.plan.requests || a.plan.targets != b.plan.targets ? "the counts differ" : null;
@@ -2160,13 +2181,23 @@ Verdict[] oracleBgp2()
             ~ "binds the serial leg to -t 1 and the parallel one to -t 3");
     }
 
+    // BGP5: a body edited keeps the plan, which is the one a fresh cache makes;
+    // what planning takes from the file, changed, plans again.
     pkg.put("src/sparkles/zz_op2/m.d", "module sparkles.zz_op2.m;\n\nunittest\n{\n    assert(true);\n}\n");
     auto edited = run(pkg.name, cache, o);
-    auto editedAgain = run(pkg.name, cache, o);
+    auto editedFresh = run(pkg.name, freshCache("bgp2-edited"), o);
+    pkg.put("src/sparkles/zz_op2/m.d", "module sparkles.zz_op2.renamed;\n\nunittest\n{\n    assert(true);\n}\n");
+    auto renamed = run(pkg.name, cache, o);
+    auto renamedAgain = run(pkg.name, cache, o);
+    pkg.put("src/sparkles/zz_op2/m.d", "module sparkles.zz_op2.m;\n\nunittest\n{\n    assert(true);\n}\n");
     vs ~= Verdict("step 2, a file", failed(edited, "the edited request") ? failed(edited, "the edited request")
-        : edited.planReused ? "an edited module's request took the kept plan"
-        : !editedAgain.planReused ? "the request after it planned again" : differs(edited, editedAgain),
-        "an edited module planned again, and its plan was kept");
+        : failed(editedFresh, "the fresh request") ? failed(editedFresh, "the fresh request")
+        : failed(renamed, "the renamed request") ? failed(renamed, "the renamed request")
+        : !edited.planReused ? "a body edited planned again"
+        : editedFresh.planReused ? "a fresh cache held a plan" : differs(edited, editedFresh) ? differs(edited, editedFresh)
+        : renamed.planReused ? "a module renamed took the kept plan"
+        : !renamedAgain.planReused ? "the request after it planned again" : differs(renamed, renamedAgain),
+        "an edited body took the kept plan, equal to a fresh one; a renamed module planned again, and its plan was kept");
 
     const before3 = reusedNow(pkg.name);
     pkg.put("src/sparkles/zz_op2/n.d", "module sparkles.zz_op2.n;\n");
@@ -2247,6 +2278,227 @@ Verdict[] oracleBgp2()
             : changed.planReused ? "a changed .pc file's answer took the kept plan"
             : !changed.plan.text.canFind("zzbgp2new") ? "the new plan does not link the changed library" : null,
             "a query outside the Nix store was asked again: an unchanged answer reused the plan, a changed one planned again");
+    }
+    return vs;
+}
+
+// === Oracle BGP6: a plan taken back after an edit is the plan made afresh ===
+
+/// BGP5, BGP6: for each class of edit, its revert and all of them at once, a
+/// run that takes the kept plan takes the one a fresh run makes (the run's own
+/// check, `SPARKLES_CI_PLAN_SHADOW=1`, compares them), for a whole run, a
+/// sanitized one, the pipeline's profiles and coverage, and a few packages.
+/// The edits no plan can show take the kept plan; those one shows do not.
+Verdict[] oracleBgp6()
+{
+    import std.file : remove;
+    import sparkles.build_graph.actions : TestLeg;
+    import sparkles.build_graph.variants : RequestProfile;
+    import sparkles.build_primitives.task.action : EnvEntry;
+
+    enum lib = "src/sparkles/zz_op6a/m.d", user = "src/sparkles/zz_op6b/m.d", other = "src/sparkles/zz_op6a/n.d",
+        data = "views/d.txt";
+    enum libText = "module sparkles.zz_op6a.m;\n\nimport sparkles.zz_op6a.n;\n\nint f() => 1;\nversion (ZzMentioned) {}\n"
+        ~ "enum d = import(\"d.txt\");\n";
+    enum userText = "module sparkles.zz_op6b.m;\n\nimport sparkles.zz_op6a.m;\nimport sparkles.zz_op6a.n;\n\n"
+        ~ "unittest\n{\n}\n";
+    enum otherText = "module sparkles.zz_op6a.n;\n\nint g() => 2;\n";
+    string libRecipe(string[] versions = null, string[] dependencies = null)
+        => recipeOf("op6a", dependencies, null, versions, (ref DubManifest m) {
+            m.stringImportPaths = [platformValues("views")];
+        });
+    auto a = Fixture.add("op6a", ["dub.sdl": libRecipe, lib: libText, other: otherText, data: "data\n",
+        "src/sparkles/zz_op6a/z.d": "module sparkles.zz_op6a.z;\n\nint z() => 3;\n"]);
+    // `b` passes `ZzPassed` and `ZzMentioned` down to `a`.
+    auto b = Fixture.add("op6b", ["dub.sdl": recipeOf("op6b", [a.name], null, ["ZzPassed", "ZzMentioned"]),
+        user: userText]);
+    // `c` makes `b` a library, whose closure is what its own imports lead to:
+    // a test root reaches the runner, and by a `mixin` of its every file.
+    auto c = Fixture.add("op6c", ["dub.sdl": recipeOf("op6c", [b.name]),
+        "src/sparkles/zz_op6c/m.d": "module sparkles.zz_op6c.m;\n\nimport sparkles.zz_op6b.m;\n\nunittest\n{\n}\n"]);
+
+    static struct Edit
+    {
+        string name;
+        bool keeps; // whether the kept plan is the plan after it, and is taken
+        void delegate() apply, revert;
+    }
+    Edit file(string name, bool keeps, ref Fixture f, string path, string was, string now)
+    {
+        auto p = &f;
+        return Edit(name, keeps, () { p.put(path, now); }, () { p.put(path, was); });
+    }
+    Edit[] edits = [
+        file("a function body", true, a, lib, libText, libText.replace("=> 1", "=> 11")),
+        file("an import of the library's", true, a, lib, libText, libText.replace("int f", "import std.math;\nint f")),
+        file("an import of a file already reached", true, a, other, otherText,
+            otherText.replace("int g", "import sparkles.zz_op6a.m;\nint g")),
+        // Every closure has it as a source file, or by `b`'s own import.
+        file("an import gone, its file reached otherwise", true, a, lib, libText,
+            libText.replace("import sparkles.zz_op6a.n;\n", "")),
+        file("an import gone, its file with it", false, b, user, userText,
+            userText.replace("import sparkles.zz_op6a.m;\nimport sparkles.zz_op6a.n;\n", "")),
+        file("an import of a file not reached", false, b, user, userText,
+            userText.replace("\n\nunittest", "\nimport sparkles.zz_op6a.z;\n\nunittest")),
+        file("a version no package sets", true, a, lib, libText, libText ~ "version (ZzNobody) {}\n"),
+        file("a version a dependent sets", false, a, lib, libText, libText ~ "version (ZzPassed) {}\n"),
+        file("that version gone", false, a, lib, libText, libText.replace("version (ZzMentioned) {}\n", "")),
+        file("a string import's text", true, a, data, "data\n", "data 2\n"),
+        file("a string import's version", false, a, data, "data\n", "version (ZzPassed) {}\n"),
+        file("a string-built condition", false, a, lib, libText, libText ~ "mixin(\"version (\" ~ \"ZzPassed) {}\");\n"),
+        file("a `mixin` import", false, a, lib, libText, libText ~ "mixin(\"import \" ~ \"sparkles.zz_op6a.n;\");\n"),
+        Edit("a new file", false, () { a.put("src/sparkles/zz_op6a/o.d", "module sparkles.zz_op6a.o;\n"); },
+            () { remove(buildPath(a.dir, "src/sparkles/zz_op6a/o.d")); }),
+        Edit("a deleted file", false, () {
+            remove(buildPath(a.dir, other));
+            a.put(lib, libText.replace("import sparkles.zz_op6a.n;\n", ""));
+            b.put(user, userText.replace("import sparkles.zz_op6a.n;\n", ""));
+        }, () {
+            a.put(other, otherText);
+            a.put(lib, libText);
+            b.put(user, userText);
+        }),
+        Edit("a new string import", false, () { a.put("views/new.txt", "new\n"); },
+            () { remove(buildPath(a.dir, "views/new.txt")); }),
+        Edit("a new directory of files", false, () {
+            a.put("src/sparkles/zz_op6a/sub/p.d", "module sparkles.zz_op6a.sub.p;\nimport sparkles.zz_op6a.n;\n");
+            a.put(lib, libText.replace("int f", "import sparkles.zz_op6a.sub.p;\nint f"));
+        }, () {
+            remove(buildPath(a.dir, "src/sparkles/zz_op6a/sub/p.d"));
+            a.put(lib, libText);
+        }),
+        file("a recipe's version", false, a, "dub.sdl", libRecipe, libRecipe(["ZzFlag"])),
+        file("a recipe's dependency", false, a, "dub.sdl", libRecipe, libRecipe(null, ["versions"])),
+    ];
+    // All that fit together: each file edited once.
+    Edit mix = Edit("a mix of them", false, () {
+        a.put(lib, libText.replace("=> 1", "=> 11").replace("int f", "import std.math;\nint f") ~ "version (ZzNobody) {}\n");
+        a.put(data, "data 2\n");
+        a.put("src/sparkles/zz_op6a/o.d", "module sparkles.zz_op6a.o;\n");
+        a.put("dub.sdl", libRecipe(["ZzFlag"]));
+        b.put(user, userText.replace("import sparkles.zz_op6a.n;\n", "import std.conv;\n"));
+    }, () {
+        a.put(lib, libText);
+        a.put(data, "data\n");
+        remove(buildPath(a.dir, "src/sparkles/zz_op6a/o.d"));
+        a.put("dub.sdl", libRecipe);
+        b.put(user, userText);
+    });
+    edits ~= mix;
+    edits ~= Edit("a mix that keeps the plan", true, () {
+        a.put(lib, libText.replace("=> 1", "=> 11").replace("int f", "import std.math;\nint f") ~ "version (ZzNobody) {}\n");
+        a.put(data, "data 2\n");
+        b.put(user, userText.replace("\n\nunittest", "\nimport std.conv;\n\nunittest"));
+    }, () {
+        a.put(lib, libText);
+        a.put(data, "data\n");
+        b.put(user, userText);
+    });
+
+    static struct Request
+    {
+        string name;
+        RunOptions o;
+    }
+    const sanitized = RequestProfile(["-fsanitize=address"], [EnvEntry("ASAN_OPTIONS", "detect_leaks=0")],
+        [TestLeg(8, false, "sanitize")]);
+    RunOptions base;
+    base.reusePlan = true;
+    base.planOnly = true;
+    Request[] requests = [Request("the whole run", base), Request("a sanitized run", base),
+        Request("the pipeline", base), Request("a few packages", base)];
+    requests[1].o.extraFlags = sanitized.dflags.dup;
+    requests[1].o.runtimeEnvironment = sanitized.runtimeEnvironment.dup;
+    requests[2].o.coverage = true;
+    requests[2].o.profiles = [TestProfile([a.name, b.name, c.name, "base"], RequestProfile(sanitized.dflags.dup,
+        sanitized.runtimeEnvironment.dup, sanitized.testLegs.dup))];
+    requests[3].o.packages = [a.name, b.name, c.name, "versions", "release"];
+
+    Verdict[] vs;
+    foreach (ri, ref r; requests)
+    {
+        // The last against plans made without the store's summaries too.
+        auto shadow = Environment.set(["SPARKLES_CI_PLAN_SHADOW": ri + 1 == requests.length ? "independent" : "1"]);
+        const cache = freshCache("bgp6");
+        // Planned and taken back once first.
+        string why;
+        GraphRun planned(string what)
+        {
+            auto g = run(null, cache, r.o);
+            if (g.error.length && !why.length)
+                why = what ~ ": " ~ g.error;
+            return g;
+        }
+        cast(void) planned("the first plan");
+        if (!planned("the second").planReused && !why.length)
+            why = "the second request planned again";
+        size_t kept, total, taken_;
+        foreach (ref e; edits)
+        {
+            if (why.length)
+                break;
+            foreach (step; ["", "its revert"])
+            {
+                const what = e.name ~ (step.length ? ", " ~ step : "");
+                step.length ? e.revert() : e.apply();
+                const g = planned(what);
+                const taken = g.planReused;
+                taken_ += g.planTaken;
+                // What the edit does not reach is taken from the kept plan:
+                // `release` and its kind, under every request.
+                if (!why.length && !e.keeps && !g.planTaken)
+                    why = what ~ " took nothing of the kept plan";
+                // The run after keeps to what this one left.
+                const again = planned(what ~ ", again").planReused;
+                ++total;
+                kept += taken;
+                if (!why.length && taken != e.keeps)
+                    why = what ~ (taken ? " took the kept plan" : " planned again");
+                if (!why.length && !again)
+                    why = what ~ ": the request after it planned again";
+            }
+        }
+        // Edits kept one upon another, with no fresh plan between.
+        foreach (upTo; [true, false])
+            foreach (ref e; [edits[0], edits[9], edits[2]])
+            {
+                upTo ? e.apply() : e.revert();
+                if (!planned(e.name ~ ", upon the others").planReused && !why.length)
+                    why = e.name ~ ", upon the others, planned again";
+            }
+        // A mention that nothing passes keeps the plan; a recipe that passes
+        // it then makes the facts it was let past by anew.
+        {
+            const bRecipe = recipeOf("op6b", [a.name], null, ["ZzPassed", "ZzMentioned"]);
+            a.put(lib, libText ~ "version (ZzNobody) {}\n");
+            cast(void) planned("a version no package sets, first");
+            b.put("dub.sdl", recipeOf("op6b", [a.name], null, ["ZzPassed", "ZzMentioned", "ZzNobody"]));
+            cast(void) planned("the version a file came to mention, now passed to it");
+            a.put(lib, libText);
+            cast(void) planned("that mention gone");
+            b.put("dub.sdl", bRecipe);
+            cast(void) planned("that version passed no more");
+        }
+        // And edits that remake some of the plan, one upon another: each from
+        // a plan itself made in part.
+        foreach (upTo; [true, false])
+            foreach (name; ["a new file", "a recipe's version", "a new string import"])
+                foreach (ref e; edits)
+                    if (e.name == name)
+                    {
+                        upTo ? e.apply() : e.revert();
+                        if (!planned(name ~ ", upon the others").planTaken && !why.length)
+                            why = name ~ ", upon the others, took nothing of the kept plan";
+                    }
+        vs ~= Verdict(r.name, why, text(total, " edits and reverts: ", kept, " took the kept plan, each the fresh one, and ",
+            total - kept, " planned again, taking ", taken_, " requests as they were"));
+        if (why.length)
+            foreach (ref e; edits)
+                try
+                    e.revert();
+                catch (Exception)
+                {
+                }
     }
     return vs;
 }
@@ -3263,6 +3515,29 @@ string[] verdictLines(string output)
     return lines.sort.release;
 }
 
+/// What a failing pair whose failures cannot be compared starts with.
+enum uncompared = "both runs fail before their tests can be compared: ";
+
+/**
+How a failing test run ended: `failing tests`, with how many a signal ended,
+when its summary counts failures (the runner goes on past a test that
+crashes); else what cut it short.
+*/
+string failureClass(string log)
+{
+    import std.regex : ctRegex, matchFirst;
+
+    if (!log.matchFirst(ctRegex!`Summary: .*[1-9]\d* failed`).empty)
+        return text("failing tests, ", log.lineSplitter.count!(l => l.canFind("was killed by signal")), " by a signal");
+    if (log.canFind("timed out"))
+        return "a timeout";
+    if (!log.matchFirst(ctRegex!`(exited with code -\d+|exited on signal|signal \d+|Segmentation fault|SIG(SEGV|ABRT|BUS))`).empty)
+        return "a crash";
+    if (log.canFind("undefined reference") || log.canFind("undefined symbol") || log.canFind("linker exited"))
+        return "a link failure";
+    return "a build failure";
+}
+
 /**
 What differs between the graph's run of `pkg`'s tests and `dub test`'s, both
 in `configuration` and under `buildType` when named (`-c`, `-b`, E7); null
@@ -3287,14 +3562,23 @@ string equivalence(string pkg, out size_t tests, out bool passed, string configu
     o.jobs = std.process.environment.get("ORACLE2_JOBS", "0").to!uint;
     // Every test's verdict, not only a passing leg's summary line (BGA8).
     o.replayOutput = true;
-    const cache = freshCache("o2");
+    // ORACLE2_CACHE: one store for every request, as a user's runs share
+    // one; a fresh store per request otherwise.
+    const shared_ = std.process.environment.get("ORACLE2_CACHE", null);
+    const cache = shared_.length ? shared_ : freshCache("o2");
     auto g = run(pkg, cache, o);
     scope (exit)
-        if (exists(cache))
-            rmdirRecurse(cache);
+    {
+        // A shared store outlives the request; its run directory does not.
+        const gone = shared_.length ? lastRunDirectory : cache;
+        if (exists(gone))
+            rmdirRecurse(gone);
+    }
     if (g.error.length)
         return "the graph could not plan it: " ~ g.error;
-    string[] dubTest = ["dub", "test", "-q", "--skip-registry=all", ":" ~ pkg];
+    string[] dubTest = [realDub, "test", "-q", "--skip-registry=all", ":" ~ pkg,
+        // The compiler the graph builds with: $DC, else ldc2; dub would take dmd.
+        "--compiler=" ~ std.process.environment.get("DC", "ldc2")];
     if (configuration.length)
         dubTest ~= "--config=" ~ configuration;
     if (buildType.length)
@@ -3310,11 +3594,26 @@ string equivalence(string pkg, out size_t tests, out bool passed, string configu
         write(buildPath(logs, label ~ ".dub.log"), d.output);
     }
     const graphLines = verdictLines(g.log), dubLines = verdictLines(d.output);
-    tests = dubLines.length;
-    if (!dubLines.length)
+    // Each test's line, not the summary's.
+    tests = dubLines.count!(l => l[0] >= 0x80);
+    // dub failed before any test ran: it could not build.
+    if (!dubLines.length && !graphLines.length && d.status != 0 && g.exitCode != 0)
+        return text(uncompared, failureClass(d.output), ":", tailOf(g.log), tailOf(d.output));
+    if (!dubLines.length && d.status != 0)
         return "dub test reported no verdict:" ~ tailOf(d.output);
+    if (!dubLines.length && !graphLines.length && g.exitCode == 0)
+        return "neither run reported a verdict, so nothing was compared:" ~ tailOf(d.output);
     if ((g.exitCode == 0) != (d.status == 0))
         return text("the graph exited ", g.exitCode, " and dub test ", d.status, ":", tailOf(g.log), tailOf(d.output));
+    // Both failing: how each run ended, beside which tests failed.
+    if (g.exitCode != 0)
+    {
+        const ours = failureClass(g.log), theirs = failureClass(d.output);
+        if (ours != theirs)
+            return text("the graph's run ended as ", ours, " and dub's as ", theirs, ":", tailOf(g.log), tailOf(d.output));
+        if (!ours.startsWith("failing tests"))
+            return text(uncompared, ours, ":", tailOf(g.log), tailOf(d.output));
+    }
     if (graphLines != dubLines)
     {
         string why = "the verdicts differ:";
@@ -3567,7 +3866,7 @@ preBuildCommands "echo before"
         const ours = exists(binary) ? execute([binary, "x"]).output : null;
         if (exists(binary))
             std.file.remove(binary);
-        const d = execute(["dub", "build", "-q", "--skip-registry=all", "--root=" ~ root, ":" ~ app.name,
+        const d = execute(["dub", "build", "-q", "--skip-registry=all", "--compiler=ldc2", "--root=" ~ root, ":" ~ app.name,
             "--config=alt", "--build=zz-e7"]);
         const theirs = d.status == 0 && exists(binary) ? execute([binary, "x"]).output : null;
         vs ~= Verdict("step 1", r.status != 0 ? "ci build failed:" ~ tailOf(r.output)
@@ -3599,7 +3898,7 @@ preBuildCommands "echo before"
         const ours = exists(archive) ? symbols(archive) : null;
         if (exists(archive))
             std.file.remove(archive);
-        const d = execute(["dub", "build", "-q", "--skip-registry=all", "--root=" ~ root, ":" ~ lib.name,
+        const d = execute(["dub", "build", "-q", "--skip-registry=all", "--compiler=ldc2", "--root=" ~ root, ":" ~ lib.name,
             "--config=alt"]);
         const theirs = d.status == 0 && exists(archive) ? symbols(archive) : null;
         vs ~= Verdict("step 3", r.status != 0 ? "ci build failed:" ~ tailOf(r.output)
@@ -3751,6 +4050,637 @@ Verdict[] oracle2All()
         vs ~= Verdict(name, why, text(n, " verdict lines and the exit status agree"));
     }
     return vs;
+}
+
+// === E7: the matrix ===
+
+/// One request of E7's matrix: `ci test` or `ci build` of `pkg` with `-c`
+/// and `-b` as named (none for dub's default).
+struct MatrixRequest
+{
+    string pkg;           /// the sub-package's short name
+    string configuration; /// `-c`; null for the default
+    string buildType;     /// `-b`; null for the default
+    bool test;            /// `ci test`, else `ci build`
+    string compiler = "ldc2"; /// `--compiler`: the toolchain table's `ldc2` or `dmd`
+
+    /// `test base -c unittest-portable -b unittest`, as the oracle names it.
+    string toString() const
+        => text(test ? "test " : "build ", pkg, configuration.length ? " -c " ~ configuration : "",
+            buildType.length ? " -b " ~ buildType : "", " --compiler=", compiler);
+}
+
+/// Whether `c` of `m` is a test configuration: `unittest`, `unittest-*`, or
+/// one that names the test runner, itself (`allocation-audit`,
+/// `engine-unittest`) or through a recipe that does at its top level (a
+/// benchmark suite's `oracle`): what `dub test -c` builds, not `dub build -c`.
+bool isTestConfiguration(M, T)(ref const M m, ref const T c)
+{
+    static bool runner(D)(const D[] ds) => ds.any!(d => d.rootName == "sparkles" && d.subPackageName == "test-runner");
+    return c.name == "unittest" || c.name.startsWith("unittest-") || runner(c.dependencies) || runner(m.dependencies);
+}
+
+/// Whether the build type `b` compiles the unittests: one `-b` gives `ci test`.
+bool compilesTests(T)(ref const T b)
+    => b.buildOptions.canFind!(o => o.values.canFind("unittests"));
+
+/**
+E7's matrix (build-graph PLAN E7's gate): every request the repository's
+packages make, read from their recipes. For each sub-package of the root
+recipe:
+$(LIST
+    * `ci test` of its test root, and with `-c` of each other test
+        configuration (`isTestConfiguration`), under dub test's `unittest`;
+    * `ci test -b` of its test root under each other build type it declares
+        that compiles the unittests (`unittest-cov`, `unittest-debug`, a
+        package's own such as `unittest-checked`), the `bench*` ones only
+        where its sources hold benchmarks (`@benchmark`, `@workload`), and
+        not `unittest-cov-ctfe`, which no command, workflow or guide names;
+    * `ci build -c` of each other configuration under `checked`, what every
+        Nix artifact ships, and under dub build's default `debug`; and under
+        each other declared build type that compiles no unittests
+        (`wasm-lto`); a recipe that declares no configuration, its default.
+)
+Each with every compiler of `compilers`: with `dmd`, only the test roots
+under `unittest` and `unittest-cov`, what the CI's DMD legs run. And
+`terminal`'s `application` under dub's `release`, which its benchmarking guide
+builds. And every other tracked recipe, by its directory: each
+configuration that is no test one, under `debug`.
+*/
+MatrixRequest[] e7Matrix(const string[] compilers)
+{
+    import std.process : execute;
+
+    MatrixRequest[] requests;
+    foreach (ref s; decodeRecipe(readText(buildPath(root, "dub.sdl"))).subPackages)
+    {
+        const recipe = buildPath(root, s.path, "dub.sdl");
+        if (s.isInline || !exists(recipe))
+            continue;
+        const m = decodeRecipe(readText(recipe));
+        if (!m.name.length || m.name.startsWith(fixturePrefix))
+            continue;
+        // Whether its sources hold benchmarks: what the `bench*` build types
+        // are for (`ci test -b bench -- --bench`).
+        const benchmarks = execute(["git", "-C", root, "grep", "-q", "-E", `@(benchmark|workload|benchCases)\b`, "--",
+            s.path ~ "/*.d"]).status == 0;
+        foreach (dc; compilers)
+        {
+            void add(string configuration, string buildType, bool test)
+            {
+                // DMD: what the CI's DMD legs run, every test root with and
+                // without coverage.
+                if (dc == "dmd" && (!test || (buildType.length && buildType != "unittest-cov")))
+                    return;
+                requests ~= MatrixRequest(m.name, configuration, buildType, test, dc);
+            }
+            add(null, null, true);
+            foreach (ref c; m.configurations)
+                if (c.name != "unittest" && isTestConfiguration(m, c))
+                    add(c.name, null, true);
+            foreach (ref b; m.buildTypes)
+                if (b.name != "unittest" && compilesTests(b) && b.name != "unittest-cov-ctfe"
+                    && (benchmarks || !b.name.startsWith("bench")))
+                    add(null, b.name, true);
+            string[] built;
+            foreach (ref c; m.configurations)
+                if (!isTestConfiguration(m, c))
+                    built ~= c.name;
+            if (!m.configurations.length)
+                built = [null];
+            foreach (c; built)
+            {
+                add(c, "checked", false);
+                add(c, "debug", false);
+                foreach (ref b; m.buildTypes)
+                    if (b.name != "checked" && !compilesTests(b))
+                        add(c, b.name, false);
+            }
+        }
+    }
+    // What the guides build that no recipe declares: dub's `release`, which the
+    // terminal's benchmarking guide and `terminal-benchmark`'s README compare.
+    if (compilers.canFind("ldc2"))
+        requests ~= MatrixRequest("terminal", "application", "release", false, "ldc2");
+    // Every other tracked recipe, a package of its own that `ci build` takes
+    // by its directory (the OS-API demos, the benchmark suites, the
+    // experiments): each configuration that is no test one, under dub
+    // build's default `debug`, as their documents and workflows build them.
+    if (compilers.canFind("ldc2"))
+    {
+        const listed = execute(["git", "-C", root, "ls-files", "--", "*dub.sdl"]);
+        string[] subPackages;
+        foreach (ref s; decodeRecipe(readText(buildPath(root, "dub.sdl"))).subPackages)
+            subPackages ~= s.path;
+        foreach (path; listed.output.lineSplitter)
+        {
+            const dir = dirName(path).idup;
+            if (dir == "." || subPackages.canFind(dir))
+                continue;
+            const m = decodeRecipe(readText(buildPath(root, path)));
+            string[] built;
+            foreach (ref c; m.configurations)
+                if (!isTestConfiguration(m, c))
+                    built ~= c.name;
+            if (!m.configurations.length)
+                built = [null];
+            foreach (c; built)
+                requests ~= MatrixRequest(dir, c, "debug", false, "ldc2");
+        }
+    }
+    return requests;
+}
+
+/**
+E7's gate over its whole matrix (`--only=e7-all`, hours): each request of
+$(LREF e7Matrix) through the build graph and through the pinned dub. A test
+request compares every test's verdict and the exit status (oracle 2's
+`equivalence`); a build request runs `ci build` (the `ci` the worktree
+builds) and `dub build`, and compares their artifacts at the recipe's target
+path: the global symbols each defines, and for an executable the standard
+output and exit status of `--help`, run without a display.
+
+Each verdict is of one kind, counted apart: `MATCH`, the verdicts, symbols or
+behaviour agree; `BUILD-ONLY`, an executable whose symbols agree and whose
+behaviour was not compared, since it prints no usage; `NO-TESTS`, both ran a
+test binary that reports nothing; `NEITHER`, no tool builds it; `UNCOMPARED`, both test runs end before their
+tests can be compared; or `FAIL`.
+A build both fail passes only for a reason $(LREF expectedFailure) lists.
+`ORACLE_E7_PACKAGES` narrows the packages, `ORACLE_E7_KINDS` to `test`
+or `build`, and `ORACLE_E7_SHARD=K/N` takes every N-th package from the K-th
+(from 1), so N copies in N worktrees cover the matrix together;
+`ORACLE_E7_LIST=1` prints the matrix and compares nothing.
+`ORACLE_E7_RESULTS` names a file each verdict is appended to as it lands,
+`ORACLE2_CACHE` one store for every request, and `ORACLE_E7_PRUNE=1` removes
+dub's builds of each build type, in `$DUB_HOME/cache`, once its requests are
+done. A test request that disagrees is run again once, and agreement then is
+noted.
+*/
+Verdict[] oracleE7All()
+{
+    import std.algorithm : endsWith, uniq;
+    import std.process : execute;
+    import std.string : strip;
+
+    auto requests = e7Matrix(std.process.environment.get("ORACLE_E7_COMPILERS", "ldc2").split);
+    const env = std.process.environment.get("ORACLE_E7_PACKAGES", "").split;
+    const kinds = std.process.environment.get("ORACLE_E7_KINDS", "");
+    const shard = std.process.environment.get("ORACLE_E7_SHARD", "1/1").split("/");
+    const k = shard[0].to!size_t, n = shard[1].to!size_t;
+    string[] packages;
+    foreach (r; requests)
+        if (!packages.canFind(r.pkg))
+            packages ~= r.pkg;
+    bool chosen(const MatrixRequest r)
+    {
+        const i = packages.countUntilOf(r.pkg);
+        return (!env.length || env.canFind(r.pkg)) && (!kinds.length || (kinds == "test") == r.test)
+            && i % n == k - 1;
+    }
+    requests = requests.filter!chosen.array;
+    if (!requests.length)
+        return [Verdict("matrix", "the selection names no request", null)];
+    // Never the development shell's forwarding dub, which would hand the
+    // request back to `ci`; and each prune needs a dub home of its own.
+    if (std.process.environment.get("SPARKLES_REAL_DUB", null) is null)
+        return [Verdict("setup", "SPARKLES_REAL_DUB names no dub: run in the development shell", null)];
+    if (std.process.environment.get("ORACLE_E7_PRUNE", null).length && !scratchDubHome)
+        return [Verdict("setup", "ORACLE_E7_PRUNE needs " ~ scratchDubHomeRule, null)];
+    if (std.process.environment.get("ORACLE_E7_LIST", null).length)
+    {
+        foreach (r; requests)
+            writeln(r);
+        return [Verdict("matrix", null, text(requests.length, " requests"))];
+    }
+    const results = std.process.environment.get("ORACLE_E7_RESULTS", null);
+    void record(string line)
+    {
+        writeln(line);
+        std.stdio.stdout.flush();
+        if (results.length)
+            std.file.append(results, line ~ "\n");
+    }
+
+    // The `ci` the worktree builds, against a cache home of its own.
+    string ci, xdg;
+    if (requests.any!(r => !r.test))
+    {
+        // Built each time, so a stale one never stands in for the worktree's.
+        ci = std.process.environment.get("ORACLE_E7_CI", null);
+        if (!ci.length)
+        {
+            const built = execute([realDub, "build", "-q", "--skip-registry=all", "--root=" ~ root, ":ci", "-b",
+                "checked", "--compiler=ldc2"]);
+            if (built.status != 0)
+                return [Verdict("setup", "cannot build `ci`:\n" ~ built.output, null)];
+        }
+        if (!ci.length)
+            ci = buildPath(root, "apps", "ci", "build", "ci");
+        // A copy: the matrix's own `build ci` requests replace the original.
+        const copy = buildPath(scratch, "ci");
+        std.file.copy(ci, copy);
+        std.file.setAttributes(copy, octal!755);
+        ci = copy;
+        xdg = std.process.environment.get("ORACLE_E7_XDG", freshCache("e7-xdg"));
+    }
+
+    // The whole environment of the child (`Config.newEnv`): one merged with
+    // this process's would keep the display, and a demo would open windows.
+    string[string] noDisplay;
+    foreach (key, value; std.process.environment.toAA)
+        if (key != "DISPLAY" && key != "WAYLAND_DISPLAY")
+            noDisplay[key] = value;
+    // glibc's `extern inline` functions, all an ImportC compile was seen to define.
+    const cLibrary = ["atof": true, "atoi": true, "atol": true, "atoll": true, "bsearch": true, "getchar": true,
+        "putchar": true, "vprintf": true];
+    string symbols(string file, bool dynamic)
+    {
+        const nm = execute(["nm", "-g", "--defined-only", "-j"] ~ (dynamic ? ["-D"] : null) ~ [file]);
+        return nm.status == 0 ? nm.output.lineSplitter.filter!(l => l.length && !l.endsWith(":"))
+            .map!(l => l.idup).array.sort.uniq.join("\n") : null;
+    }
+    string behaviour(string binary)
+    {
+        auto r = execute(["timeout", "-k", "5", "30", binary, "--help"], noDisplay,
+            std.process.Config.stderrPassThrough | std.process.Config.newEnv, size_t.max, dirName(binary));
+        return text("exit ", r.status, "\n", r.output);
+    }
+    string difference(string what, string ours, string theirs)
+    {
+        if (ours == theirs)
+            return null;
+        string why = what ~ " differ:";
+        const a = ours.lineSplitter.array, b = theirs.lineSplitter.array;
+        size_t shown;
+        foreach (l; a)
+            if (!b.canFind(l) && ++shown <= 20)
+                why ~= "\n    graph only: " ~ l;
+        foreach (l; b)
+            if (!a.canFind(l) && ++shown <= 40)
+                why ~= "\n    dub only:   " ~ l;
+        return why;
+    }
+
+    // The requests by compiler and build type, so that with ORACLE_E7_PRUNE
+    // dub's builds of one build type go once its requests are done, and a
+    // disk holds the whole matrix: dub keeps a package's build per build type.
+    static string group(const MatrixRequest r) => r.compiler ~ "/" ~ (r.buildType.length ? r.buildType : "unittest");
+    import std.algorithm : SwapStrategy;
+
+    requests.sort!((a, b) => group(a) < group(b), SwapStrategy.stable);
+    const prune = std.process.environment.get("ORACLE_E7_PRUNE", null).length != 0;
+    void pruneBuildType(string buildType)
+    {
+        import std.path : baseName, expandTilde;
+        import std.regex : matchFirst, regex;
+
+        const home = std.process.environment.get("DUB_HOME", null);
+        const cache = buildPath(home, "cache");
+        if (!prune || !exists(cache))
+            return;
+        // `<configuration>-<build type>-<22-character hash>`, and a test
+        // root's `<name>-test-<configuration>-<build type>-<hash>`: the
+        // longest build type the name ends with is its own, so pruning `debug`
+        // leaves `unittest-debug`'s.
+        static immutable buildTypes = ["debug", "release", "plain", "checked", "unittest", "unittest-debug",
+            "unittest-cov", "unittest-cov-ctfe", "unittest-checked", "bench", "bench-unchecked", "bench-static",
+            "bench-plain", "wasm-lto"];
+        bool ownedBy(string dir)
+        {
+            const hashed = matchFirst(dir, regex("-([A-Za-z0-9_-]{22})$"));
+            if (hashed.empty)
+                return false;
+            const stem = dir[0 .. $ - 23];
+            string longest;
+            foreach (b; buildTypes)
+                if ((stem == b || std.algorithm.endsWith(stem, "-" ~ b)) && b.length > longest.length)
+                    longest = b;
+            return longest == buildType;
+        }
+        void sweep(string builds)
+        {
+            if (exists(builds))
+                foreach (b; std.file.dirEntries(builds, std.file.SpanMode.shallow))
+                    if (b.isDir && !b.isSymlink && ownedBy(baseName(b.name)))
+                        rmdirRecurse(b.name);
+        }
+        foreach (name; std.file.dirEntries(cache, std.file.SpanMode.shallow))
+            foreach (version_; std.file.dirEntries(name.name, std.file.SpanMode.shallow))
+            {
+                sweep(buildPath(version_.name, "build"));
+                foreach (sub; std.file.dirEntries(version_.name, "+*", std.file.SpanMode.shallow))
+                    sweep(buildPath(sub.name, "build"));
+            }
+    }
+
+    Verdict[] vs;
+    foreach (i, r; requests)
+    {
+        scope (exit)
+            if (i + 1 == requests.length || group(requests[i + 1]) != group(r))
+                pruneBuildType(r.buildType.length ? r.buildType : "unittest");
+        const label = r.toString;
+        string failure, detail;
+        bool dubFails;
+        string retried;
+        string kind = "MATCH";
+        if (r.test)
+        {
+            size_t tests;
+            bool passed;
+            std.process.environment["DC"] = r.compiler;
+            failure = equivalence(r.pkg, tests, passed, r.configuration, r.buildType);
+            // A disagreement is run again once: a test that times out under
+            // load, or skips by the threads its process holds, agrees then.
+            if (failure.length && !failure.startsWith("the graph could not plan it"))
+            {
+                const first = failure;
+                failure = equivalence(r.pkg, tests, passed, r.configuration, r.buildType);
+                if (!failure.length)
+                {
+                    retried = "agreed only when run again: ";
+                    record(text("note ", label, ": agreed when run again; first:", tailOf(first, 6)));
+                }
+            }
+            // dub cannot build what the graph builds and passes: listed apart.
+            if (passed && failure.startsWith("dub test reported no verdict"))
+            {
+                dubFails = true;
+                failure = "only dub's run fails: " ~ failure;
+            }
+            else if (failure.startsWith(uncompared))
+            {
+                kind = "UNCOMPARED"; // of its own kind, and a failure
+                detail = failure;
+            }
+            else if (!failure.length && passed && tests == 0)
+                kind = "NO-TESTS";
+            else if (failure.startsWith("neither run reported a verdict"))
+            {
+                // A package without tests: both built and ran one, and said nothing.
+                kind = "NO-TESTS";
+                failure = null;
+            }
+            // Both sides failing the same tests is agreement where the build
+            // type removes the assertions or the timing the tests rely on.
+            else if (kind == "MATCH" && !failure.length && !passed && !r.buildType.startsWith("bench"))
+                failure = "both runs fail the same tests";
+            if (kind != "UNCOMPARED")
+                detail = text(retried, tests, " verdict lines and the exit status agree", passed ? ", passing" : "; both fail");
+        }
+        else
+        {
+            const configured = r.configuration.length ? ["-c", r.configuration] : null;
+            // A sub-package by its name, any other package by its directory.
+            const directory = r.pkg.canFind("/");
+            string[] args = [ci, "build", directory ? r.pkg : ":" ~ r.pkg] ~ configured ~ ["-b", r.buildType, "--compiler", r.compiler,
+                "--output", "lines"];
+            const ours = execute(args, ["XDG_CACHE_HOME": xdg], std.process.Config.none, size_t.max, root);
+            string artifact;
+            foreach (line; ours.output.lineSplitter)
+                if (line.canFind("built /"))
+                    artifact = line[line.indexOf("built /") + "built ".length .. $].strip.idup;
+            string oursSymbols, oursRun;
+            const dynamic = artifact.endsWith(".so");
+            const executable = artifact.length && !artifact.endsWith(".a") && !dynamic;
+            if (ours.status == 0 && artifact.length)
+            {
+                oursSymbols = symbols(artifact, dynamic);
+                if (executable)
+                    oursRun = behaviour(artifact);
+                std.file.remove(artifact);
+            }
+            const theirs = execute([realDub, "build", "-q", "--skip-registry=all"]
+                ~ (directory ? ["--root=" ~ buildPath(root, r.pkg)] : ["--root=" ~ root, ":" ~ r.pkg]) ~ [
+                "--build=" ~ r.buildType, "--compiler=" ~ r.compiler] ~ configured);
+            if (ours.status != 0 || theirs.status != 0)
+            {
+                if (ours.status == 0 && artifact.length)
+                {
+                    dubFails = true;
+                    failure = "only dub's build fails:" ~ tailOf(theirs.output);
+                }
+                else if ((ours.status == 0) != (theirs.status == 0))
+                    failure = text("ci build exited ", ours.status, " and dub build ", theirs.status, ":",
+                        tailOf(ours.output), tailOf(theirs.output));
+                else if (const reason = expectedFailure(r, ours.output, theirs.output))
+                {
+                    kind = "NEITHER";
+                    detail = text("neither tool builds it: ", reason);
+                }
+                else
+                    failure = "both fail, for no listed reason:" ~ tailOf(ours.output, 4) ~ tailOf(theirs.output, 4);
+            }
+            else if (!artifact.length)
+                failure = "ci build named no artifact:" ~ tailOf(ours.output);
+            else if (!exists(artifact))
+                failure = "dub build left no " ~ artifact;
+            else
+            {
+                // An archive defines what its members do; an executable holds the
+                // archive members its references pull in, which differ when the
+                // graph compiles a library into other objects than dub does
+                // (oracle 2: no binary identity). The graph may hold more (a library
+                // compiled as one object pulls in every module of it), but every
+                // symbol dub's defines must be in it, and `--help` must agree.
+                const theirSymbols = symbols(artifact, dynamic);
+                if (oursSymbols is null || theirSymbols is null)
+                    failure = "nm cannot read an artifact";
+                else if (executable && (oursRun.startsWith("exit 124\n") || oursRun.startsWith("exit 137\n")))
+                    failure = "`--help` did not end within 30 s: nothing was compared";
+                else if (executable)
+                {
+                    const ours_ = oursSymbols.lineSplitter.array, theirs_ = theirSymbols.lineSplitter.array;
+                    // Both sorted (`symbols`), so a set difference is linear.
+                    // Less what the C library defines too: glibc's `extern inline`
+                    // functions (`atoi`, `vprintf`), which an ImportC compile under
+                    // the shell's compiler wrapper (its `-O2`) defines for dub, and
+                    // the graph's hermetic one (BGA4) leaves to the library.
+                    const missing = std.algorithm.setDifference(theirs_, ours_)
+                        .filter!(s => !(s in cLibrary)).array;
+                    failure = missing.length
+                        ? text("the graph's executable lacks ", missing.length, " symbols dub's defines:\n    ",
+                            missing[0 .. missing.length < 20 ? $ : 20].join("\n    "))
+                        : difference("`--help`'s exit status and output", oursRun, behaviour(artifact));
+                    // A program that prints no usage did not act on `--help`: a
+                    // demo that ends for want of a display shows how it fails,
+                    // not what it does, so only its build is compared.
+                    const usage = oursRun.startsWith("exit 0\n") && oursRun.lineSplitter.any!(l => l.strip.startsWith("Usage")
+                        || l.strip.startsWith("usage:") || l.canFind("SYNOPSIS"));
+                    if (!usage)
+                        kind = "BUILD-ONLY";
+                    detail = text(artifact, usage ? ": the same `--help`" : ": no usage text to compare",
+                        "; global symbols ", ours_.length, " and ",
+                        theirs_.length, ", ", std.algorithm.setDifference(ours_, theirs_).count, " the graph's alone");
+                }
+                else
+                {
+                    // Less the C library's, as for an executable.
+                    string own(string s) => s.lineSplitter.filter!(l => !(l in cLibrary)).join("\n");
+                    failure = difference("the defined global symbols", own(oursSymbols), own(theirSymbols));
+                    detail = text(artifact, ": the same global symbols");
+                }
+            }
+        }
+        record(text(dubFails ? "DUB-FAILS" : failure.length && kind != "UNCOMPARED" ? "FAIL" : kind, " ", label, ": ", failure.length ? failure : detail));
+        vs ~= Verdict(label, failure, detail, kind);
+    }
+    return vs;
+}
+
+/**
+E7's speed bar over a sample of the matrix (`--only=e7-timing-all`): each
+request through `ci` (the worktree's) and through the pinned dub, cold and
+warm, `ORACLE_E7_RUNS` times each (7 by default); `ci` must be no slower by
+the median of either. Cold is an empty store for `ci` (a fresh
+`XDG_CACHE_HOME`) and an empty `$DUB_HOME/cache` for dub, every build gone
+and the sources kept; warm is the same command again. `ORACLE_E7_TIMING`
+names the requests as `<test|build>,<package>,<configuration>,<build type>`,
+separated by spaces. Deletes `$DUB_HOME/cache`, so it runs only with
+`DUB_HOME` set, to a home of its own.
+*/
+Verdict[] oracleE7Timing()
+{
+    import std.algorithm : sum;
+    import std.datetime.stopwatch : AutoStart, StopWatch;
+    import std.process : execute;
+
+    const dubHome = std.process.environment.get("DUB_HOME", null);
+    if (std.process.environment.get("SPARKLES_REAL_DUB", null) is null)
+        return [Verdict("setup", "SPARKLES_REAL_DUB names no dub: run in the development shell", null)];
+    if (!scratchDubHome)
+        return [Verdict("setup", "the cold runs need " ~ scratchDubHomeRule, null)];
+    const runs = std.process.environment.get("ORACLE_E7_RUNS", "7").to!size_t;
+    const sample = std.process.environment.get("ORACLE_E7_TIMING",
+        "test,base,allocation-audit test,font,engine-unittest test,versions,,unittest-debug "
+        ~ "test,versions,,bench-static build,fsx,full,debug build,ui-app,tui,checked "
+        ~ "build,terminal,application,release").split;
+    // Built each time, so a stale one is never measured.
+    const made = execute([realDub, "build", "-q", "--skip-registry=all", "--root=" ~ root, ":ci", "-b", "checked",
+        "--compiler=ldc2"]);
+    if (made.status != 0)
+        return [Verdict("setup", "cannot build `ci`:\n" ~ made.output, null)];
+    const ciBuilt = buildPath(root, "apps", "ci", "build", "ci");
+    const ci = buildPath(scratch, "ci");
+    std.file.copy(ciBuilt, ci);
+    std.file.setAttributes(ci, octal!755);
+
+    double median(double[] xs)
+    {
+        xs.sort;
+        return xs.length % 2 ? xs[$ / 2] : (xs[$ / 2 - 1] + xs[$ / 2]) / 2;
+    }
+    Verdict[] vs;
+    foreach (s; sample)
+    {
+        const p = s.split(",") ~ ["", "", ""];
+        const test = p[0] == "test";
+        const configured = p[2].length ? ["-c", p[2]] : null;
+        const typed = p[3].length ? ["-b", p[3]] : null;
+        const ciArgs = [ci, test ? "test" : "build", ":" ~ p[1]] ~ configured ~ typed ~ ["--compiler", "ldc2",
+            "--output", "lines"] ~ (test ? ["--no-coverage"] : null);
+        const dubArgs = [realDub, test ? "test" : "build", "-q", "--skip-registry=all", ":" ~ p[1],
+            "--compiler=ldc2"] ~ configured ~ typed;
+        const xdg = buildPath(scratch, "timing-xdg");
+        double timed(const string[] args, string[string] env, out int status)
+        {
+            auto sw = StopWatch(AutoStart.yes);
+            status = execute(args, env, std.process.Config.none, size_t.max, root).status;
+            return sw.peek.total!"usecs" / 1e6;
+        }
+        double[] ciCold, ciWarm, dubCold, dubWarm;
+        int status, failed;
+        foreach (_; 0 .. runs)
+        {
+            if (exists(xdg))
+                rmdirRecurse(xdg);
+            ciCold ~= timed(ciArgs, ["XDG_CACHE_HOME": xdg], status);
+            failed |= status;
+        }
+        foreach (_; 0 .. runs)
+        {
+            ciWarm ~= timed(ciArgs, ["XDG_CACHE_HOME": xdg], status);
+            failed |= status;
+        }
+        foreach (_; 0 .. runs)
+        {
+            if (exists(buildPath(dubHome, "cache")))
+                rmdirRecurse(buildPath(dubHome, "cache"));
+            dubCold ~= timed(dubArgs, null, status);
+            failed |= status;
+        }
+        foreach (_; 0 .. runs)
+        {
+            dubWarm ~= timed(dubArgs, null, status);
+            failed |= status;
+        }
+        const cc = median(ciCold), cw = median(ciWarm), dc = median(dubCold), dw = median(dubWarm);
+        const line = text(s, ": cold ci ", cc, " s, dub ", dc, " s; warm ci ", cw, " s, dub ", dw, " s (median of ",
+            runs, ")");
+        writeln(line);
+        std.stdio.stdout.flush();
+        vs ~= Verdict(s, failed ? "a run failed: " ~ line : cc > dc || cw > dw ? "ci is slower: " ~ line : null, line);
+    }
+    return vs;
+}
+
+/// Whether `$DUB_HOME` is one the oracle may empty of builds: it says so itself.
+bool scratchDubHome()
+{
+    const home = std.process.environment.get("DUB_HOME", null);
+    const marker = buildPath(home, "e7-scratch"), cache = buildPath(home, "cache");
+    // A cache that is a link leads out of the scratch home.
+    return home.length && exists(marker) && std.file.isFile(marker)
+        && !(exists(cache) && std.file.isSymlink(cache));
+}
+
+/// ditto
+enum scratchDubHomeRule = "a DUB_HOME of its own, one per shard, holding a file named `e7-scratch`: its builds are deleted";
+
+/**
+Why both tools fail `r` on Linux x86_64, when that is expected; null when it
+is not, and the failure must be looked at.
+*/
+string expectedFailure(const MatrixRequest r, string ours, string theirs)
+{
+    enum refusal = "target type sourceLibrary";
+    if (ours.canFind(refusal) && theirs.canFind(`must not have target type "sourceLibrary"`))
+        return "a source library has no build of its own";
+    if (r.configuration == "android" && ours.canFind("is not for x86_64")
+            && theirs.canFind("Could not resolve configuration"))
+        return "Android's configuration; E5 builds it for its host";
+    if (r.configuration == "wasm" && ours.canFind("ld returned 1") && theirs.canFind("ld returned 1"))
+        return "WebAssembly's configuration; E5 builds it for its host";
+    // Both compile device code for the host: the layout lint refuses the
+    // graph's first where the sources hold test helpers.
+    if (r.configuration == "shaders" && theirs.canFind("ldc2 failed")
+            && (ours.canFind("(BGV4)") || ours.canFind("compile: ")))
+        return "a GPU device build, which shader-compile makes";
+    foreach (platform; ["appkit", "uikit", "win32", "android"])
+        if (r.pkg.canFind("/os-apis/" ~ platform ~ "/") && !ours.canFind("Assert")
+                && (ours.canFind("Error") && theirs.canFind("Error")))
+            return "another platform's demo";
+    if (r.pkg.canFind("/ui-api-demo") && r.configuration.startsWith("bad") && ours.canFind("compile: exit status 1")
+            && theirs.canFind("ldc2 failed"))
+        return "a deliberate compile error";
+    if (r.pkg.canFind("libdecor-variant") || std.algorithm.endsWith(r.pkg, "bench/clay"))
+    {
+        // The tool's own words: the package's path names libdecor too.
+        const decor = r.pkg.canFind("libdecor");
+        // The graph refuses the variant's generator before it looks for libdecor.
+        if (ours.canFind(decor ? "a pre-generate command that does not run dub" : "clay.h")
+                && theirs.canFind(decor ? "No package 'libdecor-0' found" : "clay.h"))
+            return "the dev shell lacks " ~ (decor ? "libdecor" : "clay.h");
+    }
+    return null;
+}
+
+private size_t countUntilOf(const string[] list, string item)
+{
+    foreach (i, l; list)
+        if (l == item)
+            return i;
+    return list.length;
 }
 
 // === Oracle 4: digest audit ===
@@ -4116,6 +5046,424 @@ Verdict[] oracle3()
     return vs;
 }
 
+// === Oracle 25: interface cutoff ===
+
+/// The library module oracle 25 mutates, one part at a time: each a line
+/// of a body, a declaration or a value its dependant's test uses.
+struct O25Parts
+{
+    string plain = "    return x + 1;";        // a body the dependant calls, never reads
+    string lambdas = "    return x;";          // ditto, where untyped lambdas go
+    string ctfe = "    return x * 3;";         // evaluated at compile time
+    string template_ = "    return x * 2;";    // instantiated
+    string inferred = "    return 3;";         // an `auto` return
+    string inlined = "    return x + 4;";      // `pragma(inline, true)`
+    string signature = "int sig(int x)";
+    string constant = "5";
+    string fields = "int a; int b;";
+    string hiddenPad = "    // unchanged\n";
+    string hidden = "    return x;";           // ditto, where a directive or a generated name goes
+    string test = "    assert(plain(1) == 2);"; // a unittest the library's dependants skip
+
+    string source() const => text("module sparkles.zz_o25l.l;\n\n",
+        "int plain(int x)\n{\n", plain, "\n}\n\n",
+        "int lambdas(int x)\n{\n", lambdas, "\n}\n\n",
+        "int ctfe(int x)\n{\n", ctfe, "\n}\n\n",
+        "T twice(T)(T x)\n{\n", template_, "\n}\n\n",
+        "auto inferred()\n{\n", inferred, "\n}\n\n",
+        "pragma(inline, true) int inlined(int x)\n{\n", inlined, "\n}\n\n",
+        signature, "\n{\n    return x;\n}\n\n",
+        "enum k = ", constant, ";\n\n",
+        "struct S\n{\n    ", fields, "\n}\n\n",
+        // A body after the others: the line its assertion names moves with them.
+        "int after(int x)\n{\n    assert(x >= 0);\n    return x;\n}\n\n",
+        hiddenHead, hiddenPad, hidden, "\n}\n\n",
+        // Its unnamed member's name says where it is.
+        "struct Bits\n{\n    int : 0; int x;\n}\n\n",
+        "unittest\n{\n", test, "\n}\n");
+
+    private enum hiddenHead = "int hidden(int x)\n{\n";
+}
+
+/// How many of oracle 25's edits, every form in every body and then random
+/// ones, must mask.
+enum randomMasked = 1500;
+
+/**
+BGK10's soundness, at random: edits the bodies a compile never read, with
+lines from a pool of forms that reach, or might reach, the compiler's state
+outside a body, and compiles afresh each edit that masks alike. The object,
+the diagnostics and the listing's masks must be those of the compile a hit
+would reuse. `randomMasked` edits are compiled, or a verdict says why not.
+*/
+Verdict randomEdits()
+{
+    import std.random : Random, uniform;
+    import sparkles.build_graph.execute : parseBodyListing;
+    import sparkles.d_source.bodies : BodyKind, MaskedSpan, maskableSpans, maskBodies;
+    import sparkles.unittest_layout.body_parse : bodyParses;
+
+    const dir = freshCache("o25r");
+    mkdirRecurse(dir);
+    enum bodies = 8;
+    // Two lines to replace in each body, between its first and its last.
+    string library(const string[2][] lines)
+    {
+        string b(size_t i) => text("{\n", lines[i][0], "\n", lines[i][1], "\n}\n");
+        return text("module zlib_;\nimport std.conv : to;\nint sink;\n",
+            "void plain(int x)\n", b(0),
+            "struct Box(T)\n{\n    T v;\n    void method(int x)\n", b(1), "    T get() { return v; }\n}\n",
+            "class C\n{\n    void virt(int x)\n", b(2), "    this(int x)\n", b(3), "}\n",
+            "void generic(T)(T x)\n", b(4),
+            "mixin template M()\n{\n    void mixed(int x)\n", b(5), "}\nstruct Mixed { mixin M!(); }\n",
+            "extern (C) void cfun(int x)\n", b(6),
+            "unittest\n", b(7),
+            // Declarations after the bodies, whose names the parser makes.
+            "struct Bits\n{\n    int : 0; int x;\n    int : 3; int y;\n    invariant { assert(true); }\n}\n",
+            "alias lam = (a, b) => a + b;\nstruct Holder(T) { T t; invariant { assert(t == t); } }\n");
+    }
+    enum later = "module zlater;\nstruct LaterBits\n{\n    int : 0; int x;\n    invariant { assert(x == x); }\n}\n"
+        ~ "auto made() => (int a) => a + 1;\n";
+    enum consumer = "module zconsumer;\nimport zlib_;\nimport zlater;\n"
+        ~ "class Anon { }\nenum a = __traits(allMembers, Bits)[0];\nenum b = __traits(allMembers, LaterBits)[0];\n"
+        ~ "pragma(msg, a, \" \", b);\n"
+        ~ "unittest\n{\n    Box!int bx; bx.method(1); plain(bx.get); auto c = new C(1); c.virt(2); cfun(3);\n"
+        ~ "    Holder!int h; LaterBits l; Mixed mx; sink = cast(int) mx.sizeof; synchronized { sink = lam(1, 2) + made()(3) + l.x + h.t; }\n"
+        ~ "    auto o = new class Object { int q = 4; };\n    foreach (i; 0 .. 3) sink += i + o.q;\n"
+        ~ "    switch (sink) { case 1: .. case 3: break; default: }\n    string s = \"x\"; foreach (dchar ch; s) sink += ch;\n"
+        ~ "    static struct Local { int v; invariant { assert(v == v); } } Local lo; sink += lo.v;\n}\n";
+    write(buildPath(dir, "zlater.d"), later);
+    write(buildPath(dir, "zconsumer.d"), consumer);
+    static struct Built
+    {
+        int status;
+        string output;
+        immutable(ubyte)[] object;
+        string listing;
+    }
+    Built compile(string source)
+    {
+        write(buildPath(dir, "zlib_.d"), source);
+        foreach (f; ["o.o", "bodies"])
+            if (exists(buildPath(dir, f)))
+                std.file.remove(buildPath(dir, f));
+        auto r = std.process.execute(["ldc2", "-c", "-g", "-unittest", "-allinst", "-preview=in", "-preview=dip1000",
+            "-checkaction=context", "-I.", "-of=o.o", "--makedeps-bodies=bodies", "zconsumer.d"], null,
+            std.process.Config.none, size_t.max, dir);
+        Built b = {r.status, r.output};
+        if (r.status == 0)
+        {
+            b.object = cast(immutable(ubyte)[]) std.file.read(buildPath(dir, "o.o"));
+            b.listing = readText(buildPath(dir, "bodies"));
+        }
+        return b;
+    }
+    scope bool delegate(const(char)[], BodyKind) @safe parses = (t, k) => bodyParses(t, k);
+    string masked(string source, const(MaskedSpan)[] masks)
+    {
+        string s;
+        return maskBodies(source, masks, parses, (const(char)[] p) { s ~= p; }) ? s : null;
+    }
+    MaskedSpan[] masksOf(string source, string listing)
+    {
+        foreach (path, spans; parseBodyListing(listing, (string p) => p))
+            if (path.length >= 7 && path[$ - 7 .. $] == "zlib_.d")
+                return maskableSpans(source, spans, parses);
+        return null;
+    }
+    static immutable pool = [
+        "    // a comment", "    sink = 1;", "    auto s = \"a } b\";", "    foreach (i; 0 .. 3) { sink += i; }",
+        "    int __anonBitField_L$_C9;", "    struct __anonclass1 { }", "    alias t = q{ int __anonBitField_L$_C9; };",
+        "    auto i2 = i\"$(__anonBitField_L$_C9)\";", "    enum e = __traits(compiles, __anonBitField_L$_C9);",
+        "#line 9", "#/**/line 9", "#line ~~", "#/**/line ~~", "#/+ +/line ~~", "#\v line ~~", "#line ~~ \"./zlib_.d\"", "#/+ /+ +/ +/ line 9 \"zlib_.d\"", "# \t line 9", "#line __LINE__", "    alias q = q{\n#line 9\n};",
+        "    static struct N { invariant { assert(true); } }", "    struct N2 { int : 0; int y; }",
+        "    auto an = new class Object { int z; };", "    auto f = (a, b) => a + b;", "    auto g = delegate(int a) { return a; };",
+        "    mixin(\"int viaMixin;\");", "    mixin(q{ int viaToken; });", "    import std.algorithm : map;", "    static import std.array;",
+        "    static if (is(int == int)) { int k; }", "    version (linux) { int k; } else { int l; }",
+        "    debug { int k; } else { int l; }", "    struct V { version (X) { } debug (Y) { } static this() { } static ~this() { } unittest { } }",
+        "    asm { lab: nop; jmp lab; }", "    __gshared int gs;", "    static shared int ss = 4;", "    extern (C) static void cfun();",
+        "    pragma(mangle, \"cfun\") static void other();", "    pragma(inline, true) static int inl() { return 1; }",
+        "    pragma(msg, \"never\");", "    pragma(lib, \"never\");", "    static assert(0, \"never\");", "    synchronized { sink = 2; }",
+        "    template T(A) { A a; }", "    mixin template MT() { int m; }", "    enum { A, B }", "    union U { int a; float b; }",
+        "    goto done; done: sink = 3;", "    try { sink = 1; } catch (Exception) { } finally { }", "    scope (exit) sink = 1;",
+        "    with (Bits()) { }", "    switch (sink) { case 1: .. case 3: break; default: }", "    auto l = __LINE__; auto m = __FILE__;",
+        "    auto d = __DATE__;", "    __EOF__", "    int x = ;", "    \"unterminated", "    /* open", "    }", "    {", "    void h(in ref int y) { }",
+        "    auto bad = (int a) => { return a; };", "    @(1) int attributed;", "    export static int ex;", "    auto t2 = typeid(int);",
+        "    auto r = r\"#line 3\"; // #line", "    int identifier_$;", "    undefinedName(1, 2);", "    return cast(void) undefinedType.x;",
+        "    alias A2 = int; alias B2 = A2[4];", "    version = Z;", "    debug = Z;", "    deprecated int dep;", "    int[string] aa; aa[\"k\"]++;",
+    ];
+    string[2][] lines;
+    foreach (i; 0 .. bodies)
+        lines ~= ["    // one", "    // two"];
+    const base = library(lines);
+    const first = compile(base);
+    if (first.status != 0)
+        return Verdict("random edits of unread bodies", "the fixture does not compile: " ~ first.output);
+    const masks = masksOf(base, first.listing);
+    // The instance of `Box` that the consumer compiles reads its method.
+    if (masks.length < bodies - 1)
+        return Verdict("random edits of unread bodies", text("only ", masks.length, " of ", bodies - 1, " bodies mask"));
+    const kept = masked(base, masks);
+    const bitLines = [std.algorithm.countUntil(base.lineSplitter.array, "    int : 0; int x;") + 1, 4];
+    auto rng = Random(25);
+    size_t tried, rejected, compiled;
+    size_t[string] accepted;
+    // Every form in every body first, at each line a bit field lies on.
+    const sweep = pool.length * bodies * bitLines.length;
+    while (tried < sweep || compiled < randomMasked && tried < 20_000)
+    {
+        const nth = tried++;
+        auto edited = lines.dup;
+        string[] used;
+        if (nth < sweep)
+        {
+            const form = pool[nth % pool.length];
+            used ~= form;
+            edited[nth / pool.length % bodies][0] = form.split("$").join(bitLines[nth / (pool.length * bodies)].text);
+        }
+        else foreach (_; 0 .. uniform(1, 3, rng))
+        {
+            const form = pool[uniform(0, pool.length, rng)];
+            used ~= form;
+            edited[uniform(0, bodies, rng)][uniform(0, 2, rng)] = form.split("$").join(bitLines[uniform(0, 2, rng)].text);
+        }
+        // `~~` is the number of the next line: a `#line` that renumbers nothing.
+        auto sourceLines = library(edited).split('\n');
+        foreach (i, ref l; sourceLines)
+            l = l.split("~~").join(text(i + 2));
+        const source = sourceLines.join('\n');
+        if (source == base)
+            continue;
+        const now = masked(source, masks);
+        if (now is null || now != kept)
+        {
+            ++rejected;
+            continue;
+        }
+        ++compiled;
+        foreach (u; used)
+            ++accepted[u];
+        const cold = compile(source);
+        string why;
+        if (cold.status != first.status || cold.output != first.output)
+            why = "its diagnostics differ: " ~ cold.output;
+        else if (cold.object != first.object)
+            why = "its object differs";
+        else if (masked(source, masksOf(source, cold.listing)) != kept)
+            why = "a cold compile masks it to another text";
+        if (why.length)
+            return Verdict("random edits of unread bodies", text("edit ", tried, " (", used, "): ", why));
+    }
+    const note = text(compiled, " masked edits compiled to the same object, of ", tried, " tried (", rejected,
+        " not masked); ", accepted.length, " of ", pool.length, " forms masked");
+    return Verdict("random edits of unread bodies", compiled < randomMasked ? "too few masked: " ~ note : null, note);
+}
+
+/**
+BGK10's soundness: for each kind of edit to a module the test imports, the
+test is built and run on the store that built it before, and cold on an
+empty one. The two must agree in every result key, every output's bytes (the
+test binary included), every verdict and every diagnostic
+($(LREF differsFromCold)). The test's compile must run again exactly when
+the edit reaches what it read: an edit inside a body it never read, which
+moves nothing outside the body, reuses its result.
+*/
+Verdict[] oracle25()
+{
+    Verdict[] vs;
+    enum libModule = "src/sparkles/zz_o25l/l.d";
+    auto lib = Fixture.add("o25l", ["dub.sdl": recipeOf("o25l"), libModule: O25Parts.init.source]);
+    // The test: a string import, and a module `v` it both imports and reads
+    // as a string, beside the library's calls. The `synchronized` statement
+    // and the `foreach` name symbols by the compiler's counters.
+    auto t = Fixture.add("o25t", [
+        "dub.sdl": recipeOf("o25t", ["zz-oracle-o25l"], null, null, (ref DubManifest m) {
+            m.importPaths = [platformValues("src", "views")];
+            m.stringImportPaths = [platformValues("views")];
+        }),
+        "views/data.txt": "one\n",
+        "views/v.d": "module v;\n\nint fromV()\n{\n    return 1;\n}\n",
+        "src/sparkles/zz_o25t/t.d": "module sparkles.zz_o25t.t;\n\nimport sparkles.zz_o25l.l;\nimport v : fromV;\n\n"
+            ~ "enum c = ctfe(2);\nenum vText = import(\"v.d\");\nenum data = import(\"data.txt\");\n"
+            ~ "enum bitsName = __traits(allMembers, Bits)[0];\n\n"
+            ~ "unittest\n{\n    int sum;\n    foreach (i; 0 .. 3)\n        sum += twice(i);\n"
+            ~ "    synchronized\n    {\n        sum += plain(1) + lambdas(1) + c + inferred() + inlined(1);\n    }\n"
+            ~ "    sum += sig(1) + k + cast(int) S.sizeof + after(1) + cast(int) typeof(fromV()).sizeof\n"
+            ~ "        + cast(int) [__traits(allMembers, Bits)].length + hidden(1)\n"
+            ~ "        + cast(int) bitsName.length\n"
+            ~ "        + cast(int) (vText.length + data.length);\n"
+            ~ "    assert(sum > 0);\n}\n",
+    ]);
+    const cache = freshCache("o25");
+    const compile = t.task("compile");
+    {
+        auto first = run(t.name, cache, testOutput);
+        if (first.exitCode != 0)
+            return [Verdict("the fixture builds", "it failed:" ~ tailOf(first.log))];
+    }
+    // Applies `mutate`, then builds the test on the warm store and cold: the
+    // two must agree, and the test's compile must have run again exactly
+    // when `reruns`. Each edit is undone after.
+    void expect(string scenario, void delegate(ref O25Parts) mutate, bool reruns,
+        void delegate() edit = null, void delegate() undo = null)
+    {
+        O25Parts parts;
+        mutate(parts);
+        lib.put(libModule, parts.source);
+        if (edit !is null)
+            edit();
+        scope (exit)
+        {
+            lib.put(libModule, O25Parts.init.source);
+            if (undo !is null)
+                undo();
+        }
+        auto warm = run(t.name, cache, testOutput);
+        const coldCache = freshCache("o25");
+        scope (exit)
+            rmdirRecurse(coldCache);
+        auto cold = run(t.name, coldCache, testOutput);
+        const task = taskOf(cold, compile);
+        string why = differsFromCold(warm, cache, cold, coldCache);
+        // Planning's layout lint refuses a module that does not parse: both
+        // runs must refuse it alike.
+        if (!why.length && warm.error.length && warm.error == cold.error)
+        {
+            vs ~= Verdict(scenario, null, "both runs refuse to plan it alike: " ~ warm.error);
+            return;
+        }
+        if (!why.length && !task.length)
+            why = "the test has no one compile";
+        else if (!why.length && executed(warm, task) != reruns)
+            why = reruns ? "the test's compile was reused" : "the test's compile ran again";
+        vs ~= Verdict(scenario, why, text("agrees with a cold build; the test's compile ",
+            reruns ? "ran again" : "was reused", warm.stats.cutOff.canFind(task) ? " through unread bodies" : ""));
+    }
+
+    expect("a body the test never read, on its lines", (ref p) { p.plain = "    return x + 41;"; }, false);
+    expect("a body the test never read gains untyped lambdas, on its lines",
+        (ref p) { p.lambdas = "    alias f = (a, b) => a + b; alias g = y => y; return g(f(x, 0));"; }, false);
+    expect("a unittest of the library, on its lines", (ref p) { p.test = "    assert(plain(2) == 3);"; }, false);
+    expect("a body the test never read gains a line", (ref p) { p.plain = "    x += 40;\n    return x + 1;"; }, true);
+    expect("a body the test never read no longer parses", (ref p) { p.plain = "    return x +;"; }, true);
+    expect("a body the test never read gains a deprecated form, on its lines",
+        (ref p) { p.plain = "    auto f = (int a) => { return a; }; return x + 1;"; }, true);
+    // A parse error only under the compile's `-preview=in`, which planning's
+    // lint, parsing without it, lets through to the compiles.
+    expect("a body the test never read gains `in ref`, which -preview=in rejects",
+        (ref p) { p.plain = "    void h(in ref int y) { } return x + 1;"; }, true);
+    const lines = O25Parts.init.source.lineSplitter.array;
+    const hiddenLine = std.algorithm.countUntil(lines, "int hidden(int x)") + 3;
+    const bitsLine = std.algorithm.countUntil(lines, "    int : 0; int x;") + 1;
+    expect("a body the test never read gains a `#line` behind a comment, on its lines", (ref p) {
+        p.hidden = text("#/**/line ", hiddenLine + 1, "\n    return x;");
+        p.hiddenPad = null;
+    }, true);
+    expect("a body the test never read names an anonymous bit field, on its lines", (ref p) {
+        p.hidden = text("    int __anonBitField_L", bitsLine, "_C9; return x;");
+    }, true);
+    expect("a body the test never read gains an `invariant`, on its lines",
+        (ref p) { p.hidden = "    struct N { invariant { assert(true); } } return x;"; }, true);
+    expect("a function evaluated at compile time", (ref p) { p.ctfe = "    return x * 4;"; }, true);
+    expect("a template's body", (ref p) { p.template_ = "    return x * 3;"; }, true);
+    expect("an inferred return type's body", (ref p) { p.inferred = "    return 4;"; }, true);
+    expect("an inlined function's body", (ref p) { p.inlined = "    return x + 5;"; }, true);
+    expect("a signature", (ref p) { p.signature = "int sig(int x, int y = 0)"; }, true);
+    expect("an enum's value", (ref p) { p.constant = "6"; }, true);
+    expect("a struct's layout", (ref p) { p.fields = "int a; long b;"; }, true);
+    expect("a string import", (ref p) {}, true, { t.put("views/data.txt", "two\n"); },
+        { t.put("views/data.txt", "one\n"); });
+    expect("a body the test never read, in a module it also reads as a string", (ref p) {}, true,
+        { t.put("views/v.d", "module v;\n\nint fromV()\n{\n    return 2;\n}\n"); },
+        { t.put("views/v.d", "module v;\n\nint fromV()\n{\n    return 1;\n}\n"); });
+    vs ~= cutoffAndRecords(lib, t);
+    vs ~= randomEdits();
+    return vs;
+}
+
+/*
+BGK10 with BGP5 and BGP7: the same test on kept plans and whole-run records.
+After each edit the run must agree with a cold one; a masked edit reuses the
+test's compile, and the record then serves it; an edit the compile reads runs
+it, whatever the record held; and a result that was removed is made again, not
+served from the record.
+*/
+Verdict[] cutoffAndRecords(ref Fixture lib, ref Fixture t)
+{
+    import core.thread : Thread;
+    import sparkles.build_graph.execute : storeOperation;
+
+    enum libModule = "src/sparkles/zz_o25l/l.d";
+    Verdict[] vs;
+    const cache = freshCache("o25r");
+    const compile = t.task("compile");
+    // As `ci test --build-only` runs: no test runs, so the record serves all.
+    RunOptions o;
+    o.reusePlan = true;
+    o.buildOnly = true;
+    GraphRun again()
+    {
+        // BGK5: a file is vouched for by its times two seconds after its edit.
+        Thread.sleep(2100.msecs);
+        return run(t.name, cache, o);
+    }
+    void step(string scenario, string source, bool reruns, bool cut)
+    {
+        lib.put(libModule, source);
+        auto warm = again();
+        const coldCache = freshCache("o25r");
+        scope (exit)
+            rmdirRecurse(coldCache);
+        auto cold = run(t.name, coldCache, o);
+        const task = taskOf(cold, compile);
+        string why = warm.error.length ? warm.error : cold.error.length ? cold.error : null;
+        if (!why.length && !task.length)
+            why = "the test has no one compile";
+        if (!why.length && executed(warm, task) != reruns)
+            why = reruns ? "the test's compile was reused" : "the test's compile ran again";
+        if (!why.length && warm.stats.cutOff.canFind(task) != cut)
+            why = cut ? "it was not reused through unread bodies" : "it was reused through unread bodies";
+        foreach (id, key; cold.stats.resultKeys)
+            if (!why.length && warm.stats.resultKeys.get(id, null) != key)
+                why = text(id, " has the key ", warm.stats.resultKeys.get(id, "none"), ", a cold run ", key);
+        // Nothing changed since: the record serves every action, the cut one too.
+        auto after = again();
+        auto third = again();
+        if (!why.length && (after.stats.executedTasks.length || third.stats.fastPath != "served"))
+            why = text("an unchanged run executed ", after.stats.executedTasks, "; the one after: ", third.stats.fastPath);
+        foreach (id, key; cold.stats.resultKeys)
+            if (!why.length && third.stats.resultKeys.get(id, null) != key)
+                why = text("the record serves ", id, " as ", third.stats.resultKeys.get(id, "none"), ", a cold run ", key);
+        vs ~= Verdict("kept plan and record: " ~ scenario, why, text("agrees with a cold build, the record then serves it; ",
+            warm.planReused ? "plan kept" : "planned", "; ", warm.stats.fastPath));
+    }
+
+    O25Parts parts;
+    step("the first run", parts.source, true, false);
+    // The first run is cold, so nothing there is masked; from here on the
+    // library's own compile runs, and the test's is decided by the edit.
+    parts.plain = "    return x + 41;";
+    step("a body the test never read", parts.source, false, true);
+    parts.ctfe = "    return x * 4;";
+    step("a body the test evaluates", parts.source, true, false);
+    parts.ctfe = O25Parts.init.ctfe;
+    // Its manifest names the file as it now is: there is no mask to check.
+    step("that edit undone, the masked one kept", parts.source, false, false);
+    step("the first text again", O25Parts.init.source, false, true);
+    // A removed result is no longer the record's to serve.
+    {
+        auto before = again();
+        const task = taskOf(before, compile), key = before.stats.resultKeys.get(task, null);
+        auto said = appender!string;
+        const status = storeOperation(cache, "forget-key=" ~ key, said);
+        auto after = again();
+        vs ~= Verdict("kept plan and record: a removed result", !key.length ? "the compile has no result key"
+            : status != 0 ? said[] : !executed(after, task) ? "it was served from the record: " ~ after.stats.fastPath : null,
+            "the compile ran again");
+    }
+    return vs;
+}
+
 // === Oracle 21: incremental equals clean ===
 
 /// A run whose test nodes show every line, so that each test's verdict, not
@@ -4473,6 +5821,16 @@ Verdict[] oracleM9()
         "two examples sharing a package name, in two directories, each ran its own program");
     vs ~= Verdict("build-only", first[6].success && second[6].success ? null : text("build-only: ", first[6]),
         "a build-only example whose program would fail was linked and passed");
+    // Only what its file expects changes: the run is reused, and its output
+    // judged again, by a node that fails.
+    {
+        string error, log;
+        runExamplesOnGraph(root, cache, [ExampleJob(jobs[0].file, "probe",
+            verify: (string output) => "expected something else")], 8, 5.seconds, false, error, &log);
+        vs ~= Verdict("verified", !error.length && log.canFind("expected something else")
+            && log.canFind("2 failed") == false && log.canFind(" 1 failed") && !log.canFind("example:run:build-mode-probe.d: failed")
+            ? null : text("the verified run: ", error, log), "a reused run's output was judged again, and failed the graph");
+    }
     std.process.environment["SPARKLES_ORACLE_M9"] = "changed";
     scope (exit)
         std.process.environment.remove("SPARKLES_ORACLE_M9");

@@ -37,7 +37,16 @@ struct Citation
     string id;     /// the requirement id the row states (`CRT3`), empty if unread
     string file;   /// the spec file it was cited in
     size_t line;   /// 1-based line number within `file`
+    bool inPath;   /// a piece of a span holding a `/`: perhaps a directory
+    string[] nixFiles; /// the Nix files the same evidence cell names
+
+    /// A mutable copy.
+    Citation dup() const @safe pure nothrow => Citation(token, id, file, line, inPath, nixFiles.dup);
 }
+
+// The check's own sources, whose test data holds citations and the names that
+// would resolve them: their string literals resolve nothing.
+private immutable string[] checkerSources = ["apps/ci/src/spec_evidence.d", "apps/ci/src/commands/check.d"];
 
 /// Header cells whose column carries evidence.
 private enum evidenceHeaders = ["traces to", "evidence"];
@@ -85,6 +94,39 @@ unittest
     assert(!isUndelivered("partial"));
     assert(!isUndelivered("shipped"));
     assert(!isUndelivered(""), "no status is no exemption");
+}
+
+/// Whether `token` names a dub sub-package, `sparkles:<name>`.
+bool isPackageToken(scope const(char)[] token) @safe pure nothrow
+{
+    enum prefix = "sparkles:";
+    if (token.length <= prefix.length || token[0 .. prefix.length] != prefix || !token[prefix.length].isAlphaNum)
+        return false;
+    foreach (c; token[prefix.length .. $])
+        if (!(c.isAlphaNum || c == '_' || c == '-'))
+            return false;
+    return true;
+}
+
+// `O4`, `D10.C2`: capital-and-number ids, joined by dots.
+private bool isClaimId(scope const(char)[] token) @safe pure nothrow @nogc
+{
+    size_t i;
+    while (i < token.length)
+    {
+        if (token[i] < 'A' || token[i] > 'Z')
+            return false;
+        const digits = ++i;
+        while (i < token.length && token[i].isDigit)
+            ++i;
+        if (i == digits)
+            return false;
+        if (i == token.length)
+            return true;
+        if (token[i++] != '.')
+            return false;
+    }
+    return false;
 }
 
 /++
@@ -169,6 +211,14 @@ bool isSymbolLike(scope const(char)[] token) @safe pure nothrow
         }
     }
 
+    // A decision's or a survey claim's id (`O4`, `D10.C2`).
+    if (isClaimId(token))
+        return false;
+
+    // A package's name may hold a hyphen (`sparkles:text-wasm`).
+    if (isPackageToken(token))
+        return true;
+
     // Must start like an identifier and contain only identifier-ish bytes.
     if (!(token[0].isAlphaNum || token[0] == '_'))
         return false;
@@ -220,7 +270,7 @@ Backticked spans only: anything outside backticks is prose by construction. A
 span may hold several tokens (``` `crt.d` `curve`/`curveStep` ```), so spans are
 split further on `/` and whitespace.
 +/
-string[] citedTokens(scope const(char)[] cell) @safe pure
+string[] citedTokens(const(char)[] cell) @safe pure
 {
     string[] found;
     size_t i = 0;
@@ -364,14 +414,66 @@ unittest
 }
 
 /++
+The cells of a Markdown table row, the empty outer ones included: split at
+each `|` but an escaped one (`\|`), which is a `|` in its cell.
++/
+string[] tableCells(scope const(char)[] line) @safe pure
+{
+    string[] cells = [""];
+    for (size_t i; i < line.length; ++i)
+    {
+        if (line[i] == '\\' && i + 1 < line.length && line[i + 1] == '|')
+            cells[$ - 1] ~= line[++i];
+        else if (line[i] == '|')
+            cells ~= "";
+        else
+            cells[$ - 1] ~= line[i];
+    }
+    return cells;
+}
+
+///
+@("spec_evidence.tableCells.escapedPipes")
+@safe pure unittest
+{
+    assert(tableCells("| A1 | `a \\| b` | c |") == ["", " A1 ", " `a | b` ", " c ", ""]);
+}
+
+// The pieces of `cell`'s spans that hold a `/`: directories among them.
+private string[] pathPieces(const(char)[] cell) @safe pure
+{
+    string[] found;
+    foreach (n, span; cell.split('`'))
+        if (n % 2)
+            foreach (word; span.split(' '))
+                if (word.canFind('/'))
+                    foreach (piece; word.split('/'))
+                        found ~= piece.idup;
+    return found;
+}
+
+// The Nix files `cell` names between backticks, as written.
+private string[] citedNixFiles(const(char)[] cell) @safe pure
+{
+    string[] found;
+    foreach (n, span; cell.split('`'))
+        if (n % 2)
+            foreach (word; span.split(' '))
+                if (word.endsWith(".nix"))
+                    found ~= word.idup;
+    return found;
+}
+
+/++
 Reads one markdown file and returns every citation in an evidence column.
 
 Only requirement tables are read: a row counts when its table's header names an
-evidence column ($(LREF evidenceHeaders)) and the row has as many cells. That
+evidence column ($(LREF evidenceHeaders)) and the row has as many cells; one that has not
+is reported in `malformed`, when given. That
 keeps prose, code fences and non-requirement tables out, so the check speaks
 only where the spec is making a traceability claim.
 +/
-Citation[] citationsIn(string file, scope const(char)[] text) @safe pure
+Citation[] citationsIn(string file, const(char)[] text, string[]* malformed = null) @safe pure
 {
     import std.string : splitLines;
     import sparkles.base.text.case_text : asciiLower;
@@ -401,7 +503,7 @@ Citation[] citationsIn(string file, scope const(char)[] text) @safe pure
             continue;
         }
 
-        auto cells = line.split('|');
+        auto cells = tableCells(line);
         // A leading and trailing `|` produce empty outer cells; drop them.
         if (cells.length >= 2)
             cells = cells[1 .. $ - 1];
@@ -439,15 +541,25 @@ Citation[] citationsIn(string file, scope const(char)[] text) @safe pure
             continue;
         }
 
-        if (cells.length != columns || evidenceCol >= cells.length)
+        if (cells.length != columns)
+        {
+            import std.conv : to;
+
+            // Which cell is the evidence is a guess: say so, check nothing.
+            if (malformed !is null)
+                *malformed ~= file ~ ":" ~ (n + 1).to!string ~ ": the row of `" ~ cells[0].strip ~ "` has "
+                    ~ cells.length.to!string ~ " cells, its table " ~ columns.to!string;
             continue;
+        }
         if (statusCol >= 0 && statusCol < cells.length
             && isUndelivered(cells[statusCol]))
             continue;
 
         const id = cells[0].strip.idup;
-        foreach (tok; citedTokens(cells[evidenceCol]))
-            found ~= Citation(tok, id, file, n + 1);
+        const cell = cells[evidenceCol];
+        const nixFiles = citedNixFiles(cell);
+        foreach (tok; citedTokens(cell))
+            found ~= Citation(tok, id, file, n + 1, pathPieces(cell).canFind(tok), nixFiles.dup);
     }
     return found;
 }
@@ -503,47 +615,81 @@ struct Unresolved
 Resolves every citation against `sources` (path → contents) and returns the ones
 that name nothing.
 
-A token ending in a file extension resolves when some source path ends with it;
-anything else resolves when its $(LREF resolvableName) occurs as a whole word in
-any source.
+A token ending in a file extension resolves when some tracked path ends with
+it; `sparkles:<name>` when a sub-package directory of that name holds a
+recipe; a directory of a cited path when some tracked path has that
+component. Anything else resolves when its $(LREF resolvableName) is a word of
+some D source's code ($(LREF eachCodeWord)), or when a Nix file that the same
+evidence cell names binds it ($(LREF nixBindings)).
 +/
 Unresolved[] unresolvedCitations(in Citation[] cites, in string[string] sources,
     in string[] paths = null) @safe pure
 {
-    // Every whole word in the tree, read once. A name made of word bytes
-    // occurs as a whole word exactly when it is one of these, so looking it
-    // up replaces a scan of every source per citation: that scan made the
-    // check take 24 s, too slow for the hook that keeps the specs honest.
-    bool[string] words;
-    foreach (_, body_; sources)
+    static bool isFile(scope const(char)[] s) @safe pure nothrow
+        => s.endsWith(".d") || s.endsWith(".md") || s.endsWith(".sdl") || s.endsWith(".json") || s.endsWith(".nix");
+    static string[] wordsIn(string s) @safe pure nothrow
     {
-        size_t i;
-        while (i < body_.length)
-        {
-            if (!isWordByte(body_[i]))
+        string[] parts;
+        size_t from;
+        foreach (i; 0 .. s.length + 1)
+            if (i == s.length || !isWordByte(s[i]))
             {
-                ++i;
-                continue;
+                if (i > from)
+                    parts ~= s[from .. i];
+                from = i + 1;
             }
-            const start = i;
-            while (i < body_.length && isWordByte(body_[i]))
-                ++i;
-            words[body_[start .. i]] = true;
-        }
+        return parts;
     }
     static bool allWordBytes(scope const(char)[] s) @safe pure nothrow
     {
         foreach (c; s)
             if (!isWordByte(c))
                 return false;
-        return s.length != 0;
+        return true;
     }
-    static bool isPackageName(scope const(char)[] s) @safe pure nothrow
+    static bool endsAt(scope const(char)[] path, scope const(char)[] tail) @safe pure nothrow
+        => path.endsWith(tail) && (path.length == tail.length || path[$ - tail.length - 1] == '/');
+
+    // The names cited, each marked when some D source's code has it as a
+    // word: one read of the tree, however many citations there are.
+    bool[string] seen;
+    foreach (c; cites)
     {
-        foreach (c; s)
-            if (!isWordByte(c) && c != '-')
-                return false;
-        return s.length != 0;
+        const name = resolvableName(c.token);
+        seen[name] = false;
+        foreach (part; wordsIn(name))
+            seen[part] = false;
+    }
+    foreach (path, source; sources)
+        if (!path.endsWith(".nix"))
+            eachCodeWord(source, !checkerSources.canFind(path), (scope const(char)[] w) {
+                if (auto p = w in seen)
+                    *p = true;
+            });
+
+    bool[string] components;
+    foreach (path; paths)
+        foreach (part; path.split('/'))
+            components[part] = true;
+
+    bool[string][string] bound; // by Nix file, read when a cell names it
+    bool boundBy(string file, string name)
+    {
+        bool any;
+        foreach (path, source; sources)
+        {
+            if (!path.endsWith(".nix") || !endsAt(path, file))
+                continue;
+            if (path !in bound)
+            {
+                bool[string] names;
+                foreach (n; nixBindings(source))
+                    names[n] = true;
+                bound[path] = names;
+            }
+            any = any || name in bound[path];
+        }
+        return any;
     }
 
     Unresolved[] bad;
@@ -551,38 +697,41 @@ Unresolved[] unresolvedCitations(in Citation[] cites, in string[string] sources,
     {
         const name = resolvableName(c.token);
         bool ok;
-        if (name.endsWith(".d") || name.endsWith(".md") || name.endsWith(".sdl")
-            || name.endsWith(".json") || name.endsWith(".nix"))
+        if (isFile(name))
         {
             foreach (path; paths)
-                if (path.endsWith(name)) { ok = true; break; }
+                if (endsAt(path, name)) { ok = true; break; }
             if (!ok)
                 foreach (path, _; sources)
-                    if (path.endsWith(name)) { ok = true; break; }
+                    if (endsAt(path, name)) { ok = true; break; }
         }
-        else if (name.startsWith("sparkles:")
-            && isPackageName(name["sparkles:".length .. $]))
+        else if (isPackageToken(name))
         {
             // A dub sub-package (`sparkles:shaders`) is a directory with a
             // recipe, not a word in a D source.
-            const pkg = name["sparkles:".length .. $];
+            const recipe = name["sparkles:".length .. $] ~ "/dub.sdl";
             foreach (path; paths)
-                if (path == "libs/" ~ pkg ~ "/dub.sdl"
-                    || path == "apps/" ~ pkg ~ "/dub.sdl")
-                {
-                    ok = true;
-                    break;
-                }
+                if (endsAt(path, recipe)) { ok = true; break; }
         }
-        else if (allWordBytes(name))
-            ok = (name in words) !is null;
         else
         {
-            foreach (_, body_; sources)
-                if (occursAsWord(body_, name)) { ok = true; break; }
+            ok = seen[name] || (c.inPath && name in components);
+            // Any other file, by its name (`config.mts`).
+            if (!ok && c.token.canFind('.'))
+                foreach (path; paths)
+                    if (endsAt(path, c.token)) { ok = true; break; }
+            foreach (file; c.nixFiles)
+                ok = ok || boundBy(file, name);
+            // A name of several words (`test:leg`): code has each of them.
+            if (!ok && !allWordBytes(name))
+            {
+                ok = true;
+                foreach (part; wordsIn(name))
+                    ok = ok && seen[part];
+            }
         }
         if (!ok)
-            bad ~= Unresolved(c, name);
+            bad ~= Unresolved(c.dup, name);
     }
     return bad;
 }
@@ -625,114 +774,402 @@ unittest
 }
 
 /++
-The backlog the check was switched on with: the citations that already
-resolved nowhere, one `file id token` line each, committed at
-$(LREF backlogPath).
+The words of a D source that name something: every one outside comments and
+string literals; the words of the string that opens a user-defined attribute
+(`@("module.function.case")`), a test's name; and, with `strings`, those of
+every literal, which hold the variables, tools and formats a row may cite.
 
-The check gates on $(I change), in both directions. A citation that does not
-resolve and is not listed fails, so no new one gets in. A listed citation that
-now resolves, or whose row is gone, fails too, until its line is deleted, so
-the list only ever shrinks and never keeps an entry that would hide the same
-token going stale again later.
+`visit` is called with each word, a slice of `source`.
++/
+void eachCodeWord(scope const(char)[] source, bool strings,
+    scope void delegate(scope const(char)[]) @safe pure visit) @safe pure
+{
+    void wordsOf(scope const(char)[] s)
+    {
+        size_t k;
+        while (k < s.length)
+        {
+            if (!isWordByte(s[k]))
+            {
+                ++k;
+                continue;
+            }
+            const from = k;
+            while (k < s.length && isWordByte(s[k]))
+                ++k;
+            visit(s[from .. k]);
+        }
+    }
+
+    // Past the quote `q` that ends a literal whose contents start at `k`.
+    size_t quoted(size_t k, char q, bool escapes)
+    {
+        while (k < source.length && source[k] != q)
+            k += escapes && source[k] == '\\' ? 2 : 1;
+        return k < source.length ? k + 1 : source.length;
+    }
+
+    bool attribute; // the last token was the `(` of an `@(`
+    char last;      // the last code byte that is not white space
+    size_t i;
+    while (i < source.length)
+    {
+        const c = source[i];
+        const next = i + 1 < source.length ? source[i + 1] : '\0';
+        if (c == '/' && next == '/')
+        {
+            while (i < source.length && source[i] != '\n')
+                ++i;
+        }
+        else if (c == '/' && next == '*')
+        {
+            i += 2;
+            while (i < source.length && !(source[i] == '*' && i + 1 < source.length && source[i + 1] == '/'))
+                ++i;
+            i += 2;
+        }
+        else if (c == '/' && next == '+')
+        {
+            size_t depth = 1;
+            i += 2;
+            while (i < source.length && depth)
+            {
+                const d = i + 1 < source.length ? source[i + 1] : '\0';
+                if (source[i] == '/' && d == '+')
+                {
+                    ++depth;
+                    i += 2;
+                }
+                else if (source[i] == '+' && d == '/')
+                {
+                    --depth;
+                    i += 2;
+                }
+                else
+                    ++i;
+            }
+        }
+        else if (c == '"' || c == '`' || (c == 'r' && next == '"'))
+        {
+            const from = i + (c == 'r' ? 2 : 1);
+            i = quoted(from, c == '`' ? '`' : '"', c == '"');
+            if (attribute || strings)
+                wordsOf(source[from .. i]);
+            attribute = false;
+            last = '"';
+        }
+        else if (c == '\'')
+        {
+            i = quoted(i + 1, '\'', true);
+            attribute = false;
+            last = '\'';
+        }
+        else if (c == 'q' && next == '"')
+        {
+            const from = i + 2;
+            i = delimited(source, from);
+            if (strings)
+                wordsOf(source[from .. i]);
+            attribute = false;
+            last = '"';
+        }
+        else if (isWordByte(c))
+        {
+            const from = i;
+            while (i < source.length && isWordByte(source[i]))
+                ++i;
+            if (source[from .. i] == "__EOF__")
+                return;
+            visit(source[from .. i]);
+            attribute = false;
+            last = 'a';
+        }
+        else
+        {
+            if (!(c == ' ' || c == '\t' || c == '\n' || c == '\r'))
+            {
+                attribute = c == '(' && last == '@';
+                last = c;
+            }
+            ++i;
+        }
+    }
+}
+
+// Past the delimited string (`q"EOS`, `q"(`, `q"/`) whose delimiter starts at `i`.
+private size_t delimited(scope const(char)[] source, size_t i) @safe pure
+{
+    if (i >= source.length)
+        return source.length;
+    if (isWordByte(source[i]))
+    {
+        size_t end = i;
+        while (end < source.length && isWordByte(source[end]))
+            ++end;
+        const close = "\n" ~ source[i .. end] ~ "\"";
+        const at = source[end .. $].indexOf(close);
+        return at < 0 ? source.length : end + at + close.length;
+    }
+    const open = source[i];
+    const shut = open == '(' ? ')' : open == '[' ? ']' : open == '{' ? '}' : open == '<' ? '>' : open;
+    size_t depth = 1;
+    for (++i; i < source.length; ++i)
+    {
+        if (shut != open && source[i] == open)
+            ++depth;
+        else if (source[i] == shut && (shut == open ? i + 1 < source.length && source[i + 1] == '"' : --depth == 0))
+            break;
+    }
+    return i + 2 < source.length ? i + 2 : source.length;
+}
+
+version (unittest) private string[] codeWords(string source) @safe pure
+{
+    string[] found;
+    eachCodeWord(source, false, (scope const(char)[] w) { found ~= w.idup; });
+    return found;
+}
+
+///
+@("spec_evidence.eachCodeWord.codeNotData")
+@safe pure unittest
+{
+    assert(codeWords("a // b\n/* c */ d /+ e /+ f +/ g +/ h") == ["a", "d", "h"]);
+    assert(codeWords("x = \"lost \\\" in\"; y = `gone`; z = r\"out\\\"; w = 'q';") == ["x", "y", "z", "w"]);
+    assert(codeWords("a = q\"EOS\nlost \" in\nEOS\"; b = q\"(x (y) \" z)\"; c = q\"/ d /\"; e = q{ f };")
+        == ["a", "b", "c", "e", "q", "f"]);
+    // A test's name is what its attribute's string says.
+    assert(codeWords("@(\"mod.fn.kase\") @safe unittest {}") == ["mod", "fn", "kase", "safe", "unittest"]);
+    assert(codeWords("f(\"mod.fn.kase\")") == ["f"]);
+    assert(codeWords("open \"never closed") == ["open"]);
+    assert(codeWords("a;\n__EOF__\nb") == ["a"]);
+    string[] all;
+    eachCodeWord("f(\"HOME\") // gone", true, (scope const(char)[] w) { all ~= w.idup; });
+    assert(all == ["f", "HOME"]);
+}
+
+/++
+The names a Nix file binds: the attribute path of each `a.b = …`, and the
+names of each `inherit …;`. Comments (`#`, `/* */`) and strings (`"…"`,
+`''…''`) hold no bindings, whatever their text looks like; the code in a
+string's `${…}` does. A quoted attribute (`"a" = …`) is the name it quotes.
++/
+string[] nixBindings(const(char)[] source) @safe pure
+{
+    string[] names;
+    string[] path;    // the attribute path just read
+    bool dotted;      // its last token is a `.`
+    bool inheriting;  // between `inherit` and its `;`
+    size_t from;      // parentheses open in an `inherit (…)`
+
+    static bool isNameByte(char c) @safe pure nothrow @nogc
+        => c.isAlphaNum || c == '_' || c == '-' || c == '\'';
+
+    void name(const(char)[] n)
+    {
+        if (!dotted)
+            path = null;
+        dotted = false;
+        path ~= n.idup;
+    }
+
+    // A `${` in code or a string opens code that its `}` closes: the kind of
+    // string to return to, per open brace (`\0` for a brace of code's own).
+    char[] braces;
+    size_t i;
+
+    // Reads a string's text from `i` to its end (true) or to a `${` (false).
+    bool text(char kind)
+    {
+        while (i < source.length)
+        {
+            const two = i + 1 < source.length ? source[i .. i + 2] : source[i .. i + 1];
+            if (kind == '"' && source[i] == '\\')
+                i += 2;
+            else if (kind == '\'' && two == "''" && i + 2 < source.length
+                && (source[i + 2] == '$' || source[i + 2] == '\''))
+                i += 3;
+            else if (kind == '\'' && two == "''" && i + 2 < source.length && source[i + 2] == '\\')
+                i += 4;
+            else if (two == "$$")
+                i += 2;
+            else if (two == "${")
+            {
+                i += 2;
+                braces ~= kind;
+                return false;
+            }
+            else if (kind == '"' && source[i] == '"')
+            {
+                ++i;
+                return true;
+            }
+            else if (kind == '\'' && two == "''")
+            {
+                i += 2;
+                return true;
+            }
+            else
+                ++i;
+        }
+        return true;
+    }
+
+    while (i < source.length)
+    {
+        const c = source[i];
+        const next = i + 1 < source.length ? source[i + 1] : '\0';
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+            ++i;
+        else if (c == '#')
+        {
+            while (i < source.length && source[i] != '\n')
+                ++i;
+        }
+        else if (c == '/' && next == '*')
+        {
+            i += 2;
+            while (i < source.length && !(source[i] == '*' && i + 1 < source.length && source[i + 1] == '/'))
+                ++i;
+            i += 2;
+        }
+        else if (c == '"')
+        {
+            const start = ++i;
+            if (text('"'))
+            {
+                name(source[start .. i > start ? i - 1 : start]);
+                if (inheriting && from == 0)
+                    names ~= path;
+            }
+            else
+                path = null;
+        }
+        else if (c == '\'' && next == '\'')
+        {
+            i += 2;
+            text('\'');
+            path = null;
+            dotted = false;
+        }
+        else if (c == '$' && next == '{')
+        {
+            i += 2;
+            braces ~= '\0';
+            path = null;
+        }
+        else if (c == '{')
+        {
+            ++i;
+            braces ~= '\0';
+            path = null;
+            dotted = false;
+        }
+        else if (c == '}')
+        {
+            ++i;
+            const kind = braces.length ? braces[$ - 1] : '\0';
+            if (braces.length)
+                braces = braces[0 .. $ - 1];
+            path = null;
+            dotted = false;
+            if (kind != '\0')
+                text(kind);
+        }
+        else if (c.isAlphaNum || c == '_')
+        {
+            const start = i;
+            while (i < source.length && isNameByte(source[i]))
+                ++i;
+            const word = source[start .. i];
+            if (word == "inherit" && !dotted)
+            {
+                inheriting = true;
+                path = null;
+                continue;
+            }
+            name(word);
+            if (inheriting && from == 0)
+                names ~= word.idup;
+        }
+        else if (c == '.')
+        {
+            ++i;
+            dotted = path.length != 0;
+        }
+        else if (c == '=' && next != '=')
+        {
+            ++i;
+            if (!dotted)
+                names ~= path;
+            path = null;
+            dotted = false;
+        }
+        else
+        {
+            if (inheriting)
+            {
+                from += c == '(';
+                from -= c == ')' && from;
+                inheriting = !(c == ';' && from == 0);
+            }
+            // `==`, `!=`, `<=`, `>=` compare.
+            i += next == '=' && (c == '=' || c == '!' || c == '<' || c == '>') ? 2 : 1;
+            path = null;
+            dotted = false;
+        }
+    }
+    return names;
+}
+
+///
+@("spec_evidence.nixBindings.parsedNotScanned")
+@safe pure unittest
+{
+    assert(nixBindings("{ a.b-c = 1; \"d\" = x == y; e\n  # note\n  =\n 2; }") == ["a", "b-c", "d", "e"]);
+    assert(nixBindings("{ inherit (lib.x y) f g; inherit h; i = h; }") == ["f", "g", "h", "i"]);
+    // Text that looks like a binding, and code in an interpolation.
+    assert(nixBindings("# m = 1\n/* n = 2 */ { s = \"o = 3; \\\" p = 4\"; t = ''\n q = 5; ''${r = 6}\n''; }") == ["s", "t"]);
+    assert(nixBindings("{ s = \"x ${let u = 1; in u} v = 2\"; w = ''${let y = 1; in y} z = 3''; }")
+        == ["s", "u", "w", "y"]);
+    assert(nixBindings("{ u = \"github:a/b#c\"; v = 1; }") == ["u", "v"]);
+    // A function's argument and its default are no binding.
+    assert(nixBindings("{ stdenv, n ? 1 }: n") == []);
+}
+
+/++
+The list of citations the check once excused: those that resolved nowhere
+when it became a gate. It may only shrink, and it is empty, so a line in it
+excuses nothing and fails the check.
 +/
 enum backlogPath = "docs/specs/evidence-backlog.txt";
 
-/// The backlog line for `c`: the file, the row's id and the token, which
-/// stays stable when lines above the row move (a line number does not).
-string backlogKey(in Citation c) @safe pure
-{
-    // An id is a table cell; a space in one would split the line wrongly.
-    char[] id = c.id.dup;
-    foreach (ref ch; id)
-        if (ch == ' ')
-            ch = '_';
-    return c.file ~ " " ~ (id.length ? id.idup : "-") ~ " " ~ c.token;
-}
+/// The whole of the file at $(LREF backlogPath).
+enum backlogHeader =
+    "# Spec evidence that resolved nowhere when `ci check spec-evidence` became a\n"
+    ~ "# gate. The list may only shrink, and it is empty: a line here excuses nothing\n"
+    ~ "# and fails the check. Fix a row instead (cite what satisfies it, or give an\n"
+    ~ "# undelivered one its true status). `ci fix spec-evidence-backlog` empties it.\n";
 
-/// What the backlog makes of this run's unresolved citations.
-struct Ratchet
-{
-    Unresolved[] fresh; /// unresolved and not listed: each one fails the check
-    string[] stale;     /// listed but no longer unresolved: delete the line
-    size_t known;       /// unresolved and listed: reported, not failed
-}
-
-/// Compares `bad` against the backlog's `text` (see $(LREF backlogPath)).
-Ratchet ratchet(in Unresolved[] bad, scope const(char)[] text) @safe pure
+/// The lines of the backlog's `text` that are no comment.
+string[] backlogLines(const(char)[] text) @safe pure
 {
     import std.string : lineSplitter;
 
-    bool[string] listed;
-    string[] order;
+    string[] lines;
     foreach (line; text.lineSplitter)
     {
         const l = line.strip;
-        if (l.length == 0 || l[0] == '#')
-            continue;
-        if (l !in listed)
-            order ~= l.idup;
-        listed[l.idup] = true;
+        if (l.length && l[0] != '#')
+            lines ~= l.idup;
     }
-
-    Ratchet r;
-    bool[string] seen;
-    foreach (u; bad)
-    {
-        const key = backlogKey(u.cite);
-        seen[key] = true;
-        if (key in listed)
-            ++r.known;
-        else
-            r.fresh ~= u;
-    }
-    foreach (key; order)
-        if (key !in seen)
-            r.stale ~= key;
-    return r;
+    return lines;
 }
 
-/// The backlog listing exactly `bad`, sorted, under its explanatory header.
-string renderBacklog(in Unresolved[] bad) @safe pure
+///
+@("spec_evidence.backlogLines.onlyLines")
+@safe pure unittest
 {
-    import std.algorithm : sort, uniq;
-
-    string[] keys;
-    foreach (u; bad)
-        keys ~= backlogKey(u.cite);
-    string text =
-        "# Spec evidence that resolves nowhere, as of when `ci check spec-evidence`\n"
-        ~ "# became a gate. Each line is `file id token`, and the list may only shrink:\n"
-        ~ "# fix a row (cite what satisfies it, or give an undelivered one its true\n"
-        ~ "# status) and delete its line. A new unresolved citation fails the check,\n"
-        ~ "# and so does a line here that resolves now. After a batch of fixes,\n"
-        ~ "# `ci fix spec-evidence-backlog` rewrites it; a\n"
-        ~ "# line that rewrite ADDS is a new stale citation, to fix instead.\n";
-    foreach (k; keys.sort.uniq)
-        text ~= k ~ "\n";
-    return text;
-}
-
-@("spec_evidence.ratchet.onlyShrinks")
-@safe pure
-unittest
-{
-    const bad = [
-        Unresolved(Citation("gone", "A1", "s.md", 3), "gone"),
-        Unresolved(Citation("new", "A 2", "s.md", 9), "new"),
-    ];
-    const backlog = "# header\n"
-        ~ "s.md A1 gone\n"
-        ~ "s.md A3 fixed\n"
-        ~ "\n";
-    const r = ratchet(bad, backlog);
-    assert(r.known == 1, "a listed citation is known, not a failure");
-    assert(r.fresh.length == 1 && r.fresh[0].cite.token == "new",
-        "an unlisted one fails");
-    assert(r.stale == ["s.md A3 fixed"], "a listed one that resolves fails");
-
-    // What the file would say for this run: exactly the two, and no more.
-    const text = renderBacklog(bad);
-    const again = ratchet(bad, text);
-    assert(again.known == 2 && again.fresh.length == 0 && again.stale.length == 0);
-    assert(backlogKey(bad[1].cite) == "s.md A_2 new", "an id's space is kept apart");
+    assert(backlogLines(backlogHeader) == []);
+    assert(backlogLines(backlogHeader ~ "\ns.md A1 gone\n") == ["s.md A1 gone"]);
 }

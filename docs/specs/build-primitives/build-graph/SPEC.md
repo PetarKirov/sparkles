@@ -418,7 +418,7 @@ system. A declared output is a file or a directory tree; a generator whose
 file names depend on its inputs declares its output directory. The action
 **must** fail if it produced an output outside its declarations, or did not
 produce a declared one. Files it writes into its measurement directory
-([observability OBD8](../observability/SPEC.md#_11-run-records)) are not
+([observability OBD8](../../ci/observability/SPEC.md#_11-run-records)) are not
 outputs.
 
 **BGA4: Explicit environment.** Every action **must** run with the environment
@@ -461,6 +461,16 @@ identity could hash one driver while the compiler runs another.
   `./libs/base/src/…`, and so is the debug information's compilation
   directory, which is the root itself. Store paths name no worktree, so this
   map leaves them alone; BGA11 maps the toolchain's for another reason.
+- **Generated test root:** a test root's compile **must** map its generated
+  module's directory, which lies in the run directory, to `generated`, and on
+  LDC **must** pass that module before every other source. LDC names a single
+  object's LLVM module after the last source it emits code for, and no prefix
+  map reaches that name, which AddressSanitizer and ThinLTO store in the
+  object. So the object is the same in every run. AddressSanitizer reports
+  that one name, relative to the root, as the file of every global variable in
+  the object, whichever file defines it. The exception is a root with no other
+  source that LDC emits host code for (none, only `.di` files, or only
+  `@compute` device modules): its object still names the run directory there.
 - **Fallback:** with a compiler that cannot map them, the repository root's
   absolute path is part of the action key.
 
@@ -517,12 +527,12 @@ hit (invariant 5). That includes a hit on a failed action that BGA9 publishes.
 
 An action's measurements are recorded beside its diagnostics, outside every
 key and every declared output
-([observability OBD8](../observability/SPEC.md#_11-run-records)).
+([observability OBD8](../../ci/observability/SPEC.md#_11-run-records)).
 
 **BGA8: Graph exposure.** The build graph **must** expose its actions as task
 nodes with stable ids, typed actions and resource claims, so that the task-DAG
 executor can run them (see [task DAG](../task-dag/SPEC.md)). Their form is
-the one [observability OBD2](../observability/SPEC.md#_11-run-records) states,
+the one [observability OBD2](../../ci/observability/SPEC.md#_11-run-records) states,
 so that measurements line up across toolchain bumps; BGA8 adopts it at E2
 (see [PLAN.md](./PLAN.md)). Edges between actions are ordinary `onSuccess`
 task edges. Every action but a `test` looks its result up first (task-DAG
@@ -919,6 +929,99 @@ what their searches did not find, as compiles do (BGK2):
 _Rationale:_ a `.pc` file or a library created earlier on a search path changes
 what an action uses without changing anything it read.
 
+**BGK10: Bodies a compile never read.** A compile reads a module it imports
+without compiling it in two ways: its parser reads every byte, and its
+semantic analysis reads the declarations and only the function bodies it
+needs. With a compiler that lists the others, a compile's manifest **must**
+key such a module by its **masked text**, the module with each of those
+bodies masked, rather than by its bytes
+([D35](./decisions.md#d35-interface-cutoff-through-unread-bodies-proposed)):
+
+- **The listing:** on LDC, `--makedeps-bodies` names, for each module the
+  compile imported without compiling it, the outermost bodies it parsed but
+  never read: never analysed in any copy of their declaration (a template
+  instance, a `static foreach` iteration, a mixin template), so never
+  evaluated at compile time, instantiated, inferred or compiled, and never
+  inspected to decide whether to inline them; nor nested in a body read. It
+  names each unittest of such a module too, which the parser skips by
+  counting braces, and never a function literal's body, nor one after a
+  `#line` directive. With it, the parser names the identifiers it generates
+  by their location (and after `#line`, their byte offset), never by a
+  process-wide count, so its objects' symbol names differ from those of a
+  compile without it, whose declared key is another.
+- **What is masked:** the lines strictly between a listed body's first line
+  and its last, which hold nothing but the body; its first and last lines
+  are kept whatever else they hold, as is every line outside it, so a
+  diagnostic that shows a line shows it alike. A body is masked only when
+  DMD's lexer finds it whole, a `{` and the `}` that closes it or a
+  shortened function's `=>` and the `;` that ends it, with no lexical error
+  or `__EOF__` inside; when none of its tokens, those of token and
+  interpolated strings included, is an `invariant` or an identifier that
+  starts with `__`; when no `:` follows the keyword of a type it
+  declares, as an anonymous bit field has; when it spans three lines at least,
+  and no token or comment crosses into or out of the masked lines, so its
+  last line starts as code, at a depth of brackets the mask keeps;
+  when its file starts with no byte order mark, is in UTF-8 and DMD's lexer
+  finds no special token sequence (`#line`, however spelled) in it, token and
+  interpolated strings included; and when
+  planning's DMD parser
+  ([D56](./decisions.md#d56-planning-reads-d-source-with-dmds-lexer-and-parser-accepted))
+  takes it without an error, a warning, a deprecation or a message, under
+  its strictest settings whatever the compile passes: `-preview=in`,
+  `-transition=in` and the latest edition. A compile that names another
+  identifier table (`-identifiers=`) asks for no listing. The masked lines
+  are replaced by the body's kind, their number and that depth; every other
+  byte is kept.
+- **The key:** a masked entry enters the result key (BGK3) by its path and
+  the BLAKE3 digest of the masked text, not by its bytes. The manifest list
+  also keeps the file's digest and each mask's byte range, which a lookup
+  starts from.
+- **A lookup:** a masked entry holds while the file's digest is the one it
+  records, or while the file as it now is masks to the same text, each body
+  found where the text before it ends. A hit through the mask **must**
+  record the file's digest and the bodies' ranges as they now are, as the
+  manifest of that result key, and the run reports the compile as reused
+  through unread bodies.
+- **What stays keyed by bytes:** a module in the Nix store, which BGK2 never
+  checks; a module that a string import also read; one with no body that
+  can be masked; the compile's own sources, which its declared key covers;
+  and every module of a compile whose compiler writes no listing or no
+  search probes (BGK2), which alone tell a module from a string import, or
+  that runs without a parse check.
+
+The cutoff holds only for an edit between a body's first line and its last
+that keeps their number: a body that gains or loses a line moves every later
+declaration, whose lines reach debug information, `__LINE__`, assertion
+messages and the names the compiler gives lambdas and unittests, and changes
+the key. A function literal's body is never listed: it is part of an
+expression, which `__traits(isSame)` compares without analysing it.
+
+_Rationale:_ a compile is a deterministic function of the bytes it reads
+(invariant 1). A masked body was parsed and nothing else, so the compile
+depends on it only through whether it parses and what the parser says of it,
+which the parse check covers; where the text after it lies, which the
+number of its masked lines fixes, the lines around them kept whole; the
+lines a diagnostic shows, all of which are kept; the state the parser leaves
+behind, which the conditions exclude: `#line` and `__EOF__`; the count of generated
+identifiers, which a copy of an `invariant` advances even where nothing
+analyses it; and the table of identifiers that every file shares, whose first
+entry of a name says whether it is anonymous, so a body that spells one of the
+compiler's own names (all start with `__`) could make an anonymous bit field
+a named one, and one that declares such a field enters its generated name. Everything else a body may hold (an import, a mixin, a `version`
+or `debug` assignment, a `static if`, a `pragma`, a linkage, an `asm` label, a
+nested type, unittest or module constructor, a `static` symbol) takes effect
+only when the body is analysed, and is then a read; names made from a location
+are the location's own, and locations are compared and hashed only for
+equality; and the lexer, which reads it as a whole
+body. A read is recorded by the function's declaration, which every copy of
+it keeps, since analysis may wrap a body in another statement first (a
+constructor's in a `try`). Everything a compile analyses (a template it instantiates, a function
+it evaluates, an inferred return type, a body it inlines or considers
+inlining) is a body it read, kept byte for byte, as is every declaration. Two
+files that mask alike therefore compile alike, and a cold compile of the
+edited file reads the same bodies, lists the same ones and keys the same
+masked text: its result key is the one a lookup reused (invariant 5).
+
 ## 6. The shared store
 
 The store's layout is:
@@ -1271,16 +1374,46 @@ re-executes a given set of actions **cold and unshared**:
 - **Unshared:** its outputs go to a private store, created empty for the check
   and discarded after it, and never reach the shared store or a binary cache.
 
-The check compares each action's output digests, manifest, diagnostics and
-exit status with its published result. A difference **must** fail the check,
+The check compares each action's output digests and executable bits, and its
+exit status, with its published result. Where several published manifests hold,
+it compares with the result it is told, and it **must not** change which of them
+a later run takes. What a rerun reports reading **must not** flag or remove a
+result. A difference **must** fail the check,
 name the action, its result key and each differing item, and remove the
-published result as BGS7's removal does. BGS3's nondeterminism reports feed the same report.
+published result as BGS7's removal does. A result that a live lease keeps
+**must** be reported as kept, so its caller can remove it once the lease ends.
+The check **must** also say which published result each action was compared
+with: an action that only ran again was not checked. It compares with no other
+result than the one it is told, none for a task it is not told of, and it
+removes none whose inputs, read again, changed while the action ran. A differing result it cannot remove is on record before
+it is reported, so stopping the check loses none, and the run that leased it
+removes it once its leases end, before any eviction, with the digest record an
+eviction left. Diagnostics are not compared yet: they name each run's own
+directories. BGS3's nondeterminism reports feed the same report.
+
+Known gaps:
+
+- **What a rerun read is not compared.** A compile that reads other files and
+  writes the same outputs passes, so a result can be kept under a key that
+  misses an input.
+- **An output it cannot read counts as missing.** The rerun's unreadable file is
+  left out of its outputs, so a good result is reported as differing, and removed.
+- **Stored bytes are sampled.** The comparison uses the recorded digests, so a
+  stored output altered at the same size passes unless the lookup rehashes it.
+- **An input made from its digest record may differ.** The rerun then ran on
+  other inputs (`keyStale`), and is compared all the same: it can pass, or a
+  good result can be removed.
+- **`--task` outside the recorded run.** With a record that holds no result
+  keys, a task named by hand is compared with whatever its lookup finds, and a
+  difference removes that result, though the record does not name it.
+- **An empty sample passes.** With no keyed result recorded, `ci cache verify
+--rerun` checks nothing and exits 0.
 
 _Rationale:_ a determinism check must run cold and unshared, or it tests the
 cache ([reproducibility](../../../research/build-systems/reproducibility.md)).
 Which actions are checked, and when, is the consumer's policy; `ci` checks a
 sample on every CI run
-([CIC13](../../ci/task-dag/SPEC.md#_1-3-ci-pipeline)).
+([CIC13](../../ci/pipeline/SPEC.md#_11-the-ci-pipeline-command)).
 
 **BGS10: Format versions.** The store's layout version names its directory
 (BGS1), so two revisions of the build graph with different layouts use
@@ -1339,13 +1472,14 @@ the store **may** keep a record of it, `<store>/fast/<run key>`: each keyed
 action's declared key, result key and outputs digest, and every fact its keys
 and lookups rested on. A later run with the same run key **may** take each
 keyed action's result from the record, building no key and looking nothing
-up, only when every fact still holds. Otherwise it **must** look every
-action up as a run without a record does.
+up, only when every fact still holds; BGP7 says which actions it serves when
+some do not, and looks the others up as a run without a record does. Where
+the two differ, BGP7 holds.
 
 - **The run key** names the run's actions: the plan's request, the kept
   plan's digest (BGP2), and the selection made from it (`--build-only`, the
-  tasks a selection kept). Only a run that reused its plan keeps or reads a
-  record, and a determinism check (BGS9), an explanation (BGS8), a
+  tasks a selection kept); BGP7 leaves the plan's digest out. A run whose plan
+  was not kept, a determinism check (BGS9), an explanation (BGS8), a
   replacement (BGS7), a confined run, a run with the cache inside the worktree
   and one with `SPARKLES_CI_FAST_PATH=0` keep and read none. The record also
   names the toolchain identity with the in-process generators' code (BGT1),
@@ -1444,7 +1578,7 @@ blobs (`putBlob` / `readBlob`) alongside action results under `results/<key>/`:
 
 The store also reports each lookup's outcome and miss reason, and keeps a
 bounded journal of evicted keys to tell an eviction from a first build
-([observability §4.1](../observability/SPEC.md#_4-1-the-cache-family)).
+([observability §4.1](../../ci/observability/SPEC.md#_4-1-the-cache-family)).
 
 ## 7. Generators
 
@@ -1702,7 +1836,7 @@ key, looked up by asking whether the path exists.
 
 A task skipped by a shared verdict carries the run-record id of the run that
 published it, as
-[observability OBD9](../observability/SPEC.md#_11-run-records) requires.
+[observability OBD9](../../ci/observability/SPEC.md#_11-run-records) requires.
 
 _Rationale:_ BGX3 compares machine facts on reuse, but an existence query
 cannot compare anything, so the facts enter the key. The gate keeps a run whose
@@ -1719,7 +1853,7 @@ import-from-derivation: every derivation is known before any builds.
 **BGN1: Same graph.** The Nix backend **must** lower the actions §4 defines, with
 the same declared keys, argument vectors and declared outputs as the local
 backend, plus the separate measurement output
-([observability OBD8](../observability/SPEC.md#_11-run-records)).
+([observability OBD8](../../ci/observability/SPEC.md#_11-run-records)).
 
 - **Staging helper:** each derivation's builder is a small, deterministic
   staging helper. It copies or hard-links each store input, never symlinks it,
@@ -1790,7 +1924,7 @@ inputs, and a generator tool's determinism is not checked by the graph.
 
 **BGN5: Agreement.** For the same declared key and manifest, the local backend
 and the Nix backend **must** produce interchangeable outputs. The measurement
-output ([observability OBD8](../observability/SPEC.md#_11-run-records)) is not
+output ([observability OBD8](../../ci/observability/SPEC.md#_11-run-records)) is not
 compared. The agreement oracle in
 [testing.md](./testing.md#oracle-6-backend-agreement) checks it.
 
@@ -1854,7 +1988,9 @@ report it with the plan:
 - every file it read or listed, with its content digest or listing digest;
 - every path it probed and found absent;
 - every symbolic link a lookup crossed, with its target (BGF3);
-- every environment variable it consulted;
+- every environment variable it consulted, by its full name, with where its
+  value came from: this process's environment, or the toolchain table, whose
+  digest the request holds. A name says nothing of its source;
 - every `pkg-config` query, with its arguments.
 
 The read set is what a plan depends on. A consumer that decides when to plan
@@ -1917,6 +2053,154 @@ kept plan was not taken is reported. A dry run **must not** keep a plan, and a
 kept plan **must** be published whole, under a name no other writer uses
 before it is renamed into place. A driver that keeps plans **must** keep the one a
 run makes while creating the cache, so the run after it does not plan again.
+
+**BGP3: Planning's summaries, kept in the store.** What planning extracts
+from a D file it scans, its **planning summary**, **must** be a function of
+the file's bytes and the scanner alone: the module name, the imports, the
+version and debug mentions, the string-built conditions, the imports a
+`mixin` may make, and the places `isVersion` may be instantiated (which stand
+for the tokens the `isVersion` lint reads). The layout lint's verdict on a file
+(BGV5) is a function of its worktree-relative path, its bytes, the versions it
+is checked under, and the presence of each module it asks about. A driver
+**may** keep summaries and verdicts in the store, keyed by the digest of the
+bytes and named by the scanner's identity (`ci`'s program: its path, size and
+modification time), so that worktrees share them. It **must** take a kept
+verdict only while every module it asked about is present or absent as it was,
+and **must** treat a summary or verdict that does not decode as absent. Summaries of another scanner that no run has used for a week are removed by a run that writes its own. A plan
+made with kept summaries **must** be the plan made without them. A dry run
+**must not** write any (CIC1). The build platform's `pkg-config` answers
+**may** be kept the same way, keyed by the program, the `PKG_CONFIG*` and
+`NIX_PKG_CONFIG*` variables and the query, only while the program, every
+directory those variables name, and its compiled-in default lie in the Nix
+store (BGP2's condition for holding a query unasked). So **may** what a
+compiler answers to `--version`, keyed by its path and where that leads, while
+both lie in the Nix store. What a plan asked for **may** be kept again as one
+file per request, read whole, under a digest of it.
+
+**BGP4: A fresh plan reads each thing once.** Within one plan, a tree
+**must** look each path up, read each file and stat each entry at most once,
+answering repeats from what it found and noting each repeat in the read set as
+the first; a lookup that faulted is made again, so each repeat reports it.
+Work that depends only on a package's recipe, its platform and configuration
+(its settings before variables are substituted, the packages a project
+declares, its hidden edges), or only on a set of files and roots (the files a
+compile reaches and their facts), **must** be done once per plan. A fresh plan
+of the repository's `ci test` selection, with the store's summaries and
+`pkg-config` answers present and no kept plan, **should** take under one
+second on a 32-core host (D37).
+
+**BGP5: A kept plan holds across an edit that changes no summary.** The read
+set **must** record each D file planning scans, read through no link, by what
+planning took from it, not by its bytes: its planning summary, with every line
+number zeroed, and the layout lint's verdict under each set of versions it was
+checked with (whether it parsed and its findings' messages, without lines),
+with the questions that verdict asked of other modules and their answers. A
+file read through a link, or read otherwise (a single-file package's recipe,
+a string import), is recorded by its bytes. Each such entry keeps the digest
+of the bytes it was taken from, whose identity vouches for it as a file
+entry's does. Checking it holds the entry unread by that identity, else by
+those bytes; bytes that changed are summarized again (from the store, else by
+a scan), and the lint run again answered by the recorded answers, and the
+entry holds while each digest is the one recorded and the lint asks nothing
+else. A plan that so held **must** be kept again on the new bytes, its reads
+alone rewritten. Line numbers are diagnostics and **must not** reach the kept
+plan.
+
+**BGP6: A kept plan holds across an edit that cannot change it.** A plan
+takes one thing from the D files a compile can reach, its closure: which of
+the version and debug identifiers passed down to it any of them mentions. A
+plan that is kept **must** therefore be kept with its parts: each closure, and
+for each file in it the file whose import led to it; the modules beneath each
+import root listed; and every identifier passed down anywhere in the plan. A
+file whose summary changed (BGP5) leaves the plan as it was when all of these
+hold:
+
+- its module name, string-built conditions, public imports, and places
+  `isVersion` may be instantiated are the same, and it imports by a `mixin`
+  if and only if it did before;
+- no identifier it began or ceased to mention is one that is passed down;
+- each import it gained leads, in each closure the file is in, to no file or
+  to one already there;
+- each import it lost led to no file, or to one that another import led to,
+  or still does.
+
+A root that was not listed, parts that do not parse or are another plan's, a
+summary the store no longer holds, and the divergent mode (D13) take the plan
+whole for no edit. A text file beneath a string import root holds while it
+mentions the same identifiers.
+
+**A plan made in part.** When some reads of a kept plan do not hold (a file
+that appears or is gone, an edit to a recipe, a summary that changed
+otherwise) and every other read is known to, the planner **must** make again
+only what read one of them:
+
+- a request is resolved again unless each read its resolution made holds; the
+  plan is kept with what each request resolved to and what that read, the
+  request named by all of it (its directory, configuration, build type,
+  platform, registry sources and variables);
+- a closure is followed again unless each file in it, and each listing it was
+  found by, holds; its facts (the identifiers it mentions, and why none may be
+  pruned) are taken with it, and the `isVersion` lint is made, as a fresh plan
+  makes it, over each of its files that may use one;
+- a layout verdict is made again unless it found nothing, on bytes that hold,
+  and each module it asked about answers as it did.
+
+The rest of planning runs whole on those parts. A recipe a request reads only
+to find a package by name **must** be recorded for that request by the name
+alone (`recipe-name`), so another package's recipe resolves nothing again. The
+requests of a planner ask for no hidden edges (BGR8), which read every recipe.
+A changed variable, `pkg-config` answer, toolchain or request, a refused
+lookup, and parts that do not parse or are another plan's take nothing. A plan
+made in part that fails **must** be made again taking nothing, so it fails as
+a fresh one does. An entry that held by its own identity keeps that identity in
+the plan made from it; any other is identified anew. A plan may be kept while
+the run it was made for goes on; its actions are named by the digest of its
+contents (BGS12), taken before.
+
+A plan taken back, whole or in part, **must** equal the one made afresh: its
+actions, edges, text and artifacts; and it **must** say it read all that one
+read. A plan made while
+a `pkg-config` query got no answer (it could not be started, or was killed)
+**must not** be kept. With `SPARKLES_CI_PLAN_SHADOW=1`
+the driver **must** also plan afresh, compare, and fail the run on any
+difference, writing both plans to the cache's `plan-shadow` directory; a
+difference made by a file that changed in between, or met while a `pkg-config`
+query got no answer, is none; so is one a second fresh plan does not show. The
+value `independent` plans afresh without the store's summaries and answers. A dry run or an explanation, which writes
+nothing, makes no check. Without the
+variable it **must** do so for one run in fifty that took a kept plan, after
+the run's work; `SPARKLES_CI_PLAN_SHADOW=0` turns that off. CI sets it to
+`independent`: a summary or answer the store holds wrongly would be in both
+plans otherwise.
+
+**BGP7: The whole-run record degrades per action.** A record **must** be named
+by the plan's request and selection, not by the plan, and **must** hold, for
+each hit, the digest of its action as planned, the facts noted while its key
+was built and its result looked up, and the groups of facts beneath each path
+those consulted (a file, a tree's root), which a memo shared between actions
+may have answered. Facts of existence and of listings, which memos above
+them answer (probe blocks, candidates, an ancestor's listing), and every fact
+noted outside an action's key and lookup **must** be held for every hit, and
+carried into each later record. A run **must** check
+every fact; a fact held for every hit, which the record
+names, that no longer holds serves nothing, but a listing. A directory whose identity moved
+holds while its entries' names and kinds are those recorded, and a probe block
+or a list of manifests while its bytes are.
+Otherwise each hit **must** be served while its action is planned as it was,
+its facts and groups hold, and every keyed producer of its action is served;
+every other action is looked up. A listing that changed (a file that
+appeared, is gone, or changed kind) serves a hit whose lookup rested on a
+probe block (BGK2) only while that block, decided again on the listings of
+now, finds each of its candidates absent; one whose list of manifests did not
+start with the manifest it was served through, or which rests on candidates
+outside a block, is looked up; one that rests on no listing is served. The
+listing is recorded as it is now. A run that served or looked up results
+**must** keep a record of them, the served ones with the facts they rested
+on, without any hit whose keyed producer it does not hold; a run that ran an
+action keeps the rest; one whose key or lookup read the output of an action
+that is not among its producers, nor theirs, is no hit of the record. BGS12's fail-closed rules
+hold: a fact that cannot be
+established reuses nothing that rests on it.
 
 ## 12. File-system access
 

@@ -1358,28 +1358,6 @@
                 "link": "/specs/build-primitives/build-graph/fileset-native-workspace"
               }
             ]
-          },
-          {
-            "text": "Observability",
-            "collapsed": true,
-            "items": [
-              {
-                "text": "SPEC",
-                "link": "/specs/build-primitives/observability/SPEC"
-              },
-              {
-                "text": "PLAN",
-                "link": "/specs/build-primitives/observability/PLAN"
-              },
-              {
-                "text": "Testing",
-                "link": "/specs/build-primitives/observability/testing"
-              },
-              {
-                "text": "Decisions",
-                "link": "/specs/build-primitives/observability/decisions"
-              }
-            ]
           }
         ]
       },
@@ -1396,6 +1374,22 @@
             "link": "/specs/ci/stats/PLAN"
           },
           {
+            "text": "Pipeline specification",
+            "link": "/specs/ci/pipeline/SPEC"
+          },
+          {
+            "text": "Pipeline delivery plan",
+            "link": "/specs/ci/pipeline/PLAN"
+          },
+          {
+            "text": "Pipeline testing",
+            "link": "/specs/ci/pipeline/testing"
+          },
+          {
+            "text": "Pipeline decisions",
+            "link": "/specs/ci/pipeline/decisions"
+          },
+          {
             "text": "Commands specification",
             "link": "/specs/ci/task-dag/SPEC"
           },
@@ -1406,6 +1400,28 @@
           {
             "text": "Commands testing",
             "link": "/specs/ci/task-dag/testing"
+          },
+          {
+            "text": "Observability",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "SPEC",
+                "link": "/specs/ci/observability/SPEC"
+              },
+              {
+                "text": "PLAN",
+                "link": "/specs/ci/observability/PLAN"
+              },
+              {
+                "text": "Testing",
+                "link": "/specs/ci/observability/testing"
+              },
+              {
+                "text": "Decisions",
+                "link": "/specs/ci/observability/decisions"
+              }
+            ]
           }
         ]
       },
@@ -2028,6 +2044,10 @@
           {
             "text": "Delivery Plan",
             "link": "/specs/nix/PLAN"
+          },
+          {
+            "text": "C API Proposals",
+            "link": "/specs/nix/c-api-proposals"
           }
         ]
       },

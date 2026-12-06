@@ -85,6 +85,7 @@ import commands.output :
     FailureReplay, displayFailureReplay, displayResultBox, displaySummary, executeComparisonCommand,
     executeLogged, flushStdout, formatOutputLines, resultBox, uiWidth;
 import core.time : Duration, msecs, seconds;
+import example_graph : ExampleJob, ExampleOutcome, runExamplesOnGraph;
 import example_manifest : exampleRunsOnHost;
 import fence_audit : wrapperFenceEnd;
 import sparkles.base.buffer : SharedBuffer, UniqueBuffer;
@@ -153,193 +154,269 @@ struct StandaloneExampleSpec
 RunExpected!void runMarkdownExamplesCommand(ExampleAction action, in FileSelection files,
     bool failFast)
 {
-    const command = text("ci examples ", action);
-    return collectInputFiles(files, InputFiles.markdownExamples, command)
-        .andThen!(mdFiles => runExamplesForFiles(mdFiles, action, failFast));
+    return markdownExamples(action, files, failFast).andThen!((MarkdownExamples m) {
+        if (!m.jobs.length)
+            return m.finish(null, null);
+        string why;
+        // Weighted units (CIC1): a compile claims two. Fail-fast stops
+        // admitting examples once one fails, as every command's graph does
+        // (task DAG TDC2).
+        const outcomes = runExamplesOnGraph(detectRepoRoot(), graphStore(), m.jobs, 2 * exampleJobCount(),
+            exampleTimeout(), failFast, why);
+        return m.finish(outcomes, why);
+    });
 }
 
 /// `ci examples standalone`.
 RunExpected!void runStandaloneExamplesCommand(in FileSelection files, bool failFast)
 {
-    return collectInputFiles(files, InputFiles.standalone, "ci examples standalone")
-        .andThen!(exampleFiles => runExampleFilesMode(exampleFiles, failFast));
+    return standaloneExamples(files, failFast).andThen!((StandaloneExamples e) {
+        string why;
+        e.announce();
+        const outcomes = e.jobs.length ? runExamplesOnGraph(detectRepoRoot(), graphStore(), e.jobs,
+            2 * exampleJobCount(), exampleTimeout(), failFast, why) : null;
+        return e.finish(outcomes, why);
+    });
 }
 
-private RunExpected!void runExamplesForFiles(string[] mdFiles, ExampleAction action, bool failFast)
+/**
+The Markdown examples of `files`, gathered (M9): `jobs` to build and run on
+the build graph, by `ci examples` in a graph of their own or by `ci
+pipeline` in its one graph (M12), and `finish` to show and judge what became
+of them.
+*/
+RunExpected!MarkdownExamples markdownExamples(ExampleAction action, in FileSelection files, bool failFast,
+    bool dryRun = false)
 {
-    static struct FileExamples
+    import sparkles.base.expected : ok;
+    import sparkles.core_cli.args : RunError;
+
+    const command = text("ci examples ", action);
+    return collectInputFiles(files, InputFiles.markdownExamples, command)
+        .andThen!(mdFiles => ok!RunError(new MarkdownExamples(mdFiles, action, failFast, dryRun)));
+}
+
+/// ditto
+final class MarkdownExamples
+{
+
+    private static struct FileExamples
     {
         string mdFile;
         Example[] examples;
         string snapshot; /// the file as its examples were extracted from it
     }
 
-    FileExamples[] gathered;
-    Example[] contractExamples;
-    int totalFailures = 0;
+    private ExampleAction action;
+    private bool failFast;
+    private FileExamples[] gathered;
+    private int totalFailures;
+    private Example[] uniqueExamples;
+    private size_t[] executionIndices;
+    private size_t[] contractIndices;
+    ExampleJob[] jobs; /// what to build and run, one per distinct example
+    /// With `dryRun`, each inline example's text, which is not written, by
+    /// the path it is planned at.
+    string[string] unwritten;
 
-    foreach (mdFile; mdFiles)
+    private this(string[] mdFiles, ExampleAction action, bool failFast, bool dryRun)
     {
-        if (!mdFile.exists)
+        this.action = action;
+        this.failFast = failFast;
+        Example[] contractExamples;
+        foreach (mdFile; mdFiles)
         {
-            error(i"File not found: $(mdFile)");
-            totalFailures++;
-            continue;
-        }
-
-        Example[] examples;
-        string content;
-        try
-        {
-            content = mdFile.readText;
-            examples = extractExamples(content);
-            import comparison_examples : extractComparisons, validateMigrationComparisons,
-                migrationContractSources;
-            const comparisons = extractComparisons(content, buildPath(detectRepoRoot(), "docs"));
-            if (mdFile.canFind("event-horizon/tutorial/coming-from-"))
+            if (!mdFile.exists)
             {
-                validateMigrationComparisons(mdFile, comparisons);
-                foreach (source; migrationContractSources(mdFile, comparisons,
-                    buildPath(detectRepoRoot(), "docs")))
-                    contractExamples ~= Example(sourcePath: source, name: "contract " ~ source.baseName);
+                error(i"File not found: $(mdFile)");
+                totalFailures++;
+                continue;
             }
-            foreach (item; comparisons)
-                examples ~= Example(sourcePath: item.sourcePath,
-                    name: item.sourcePath.baseName[0 .. $ - (item.sourcePath.endsWith(".mjs") ? 4 : 2)], expectedOutput: item.expectedOutput,
-                    outputFenceType: item.outputFenceType,
-                    codeBlockStart: item.codeStart, codeBlockEnd: item.codeStart,
-                    outputBlockStart: item.outputStart, outputBlockEnd: item.outputEnd);
-            examples.sort!((a, b) => a.codeBlockStart < b.codeBlockStart);
+
+            Example[] examples;
+            string content;
+            try
+            {
+                content = mdFile.readText;
+                examples = extractExamples(content);
+                import comparison_examples : extractComparisons, validateMigrationComparisons,
+                    migrationContractSources;
+                const comparisons = extractComparisons(content, buildPath(detectRepoRoot(), "docs"));
+                if (mdFile.canFind("event-horizon/tutorial/coming-from-"))
+                {
+                    validateMigrationComparisons(mdFile, comparisons);
+                    foreach (source; migrationContractSources(mdFile, comparisons,
+                        buildPath(detectRepoRoot(), "docs")))
+                        contractExamples ~= Example(sourcePath: source, name: "contract " ~ source.baseName);
+                }
+                foreach (item; comparisons)
+                    examples ~= Example(sourcePath: item.sourcePath,
+                        name: item.sourcePath.baseName[0 .. $ - (item.sourcePath.endsWith(".mjs") ? 4 : 2)], expectedOutput: item.expectedOutput,
+                        outputFenceType: item.outputFenceType,
+                        codeBlockStart: item.codeStart, codeBlockEnd: item.codeStart,
+                        outputBlockStart: item.outputStart, outputBlockEnd: item.outputEnd);
+                examples.sort!((a, b) => a.codeBlockStart < b.codeBlockStart);
+            }
+            catch (Exception e)
+            {
+                error(i"Invalid comparisons in $(mdFile): $(e.msg)");
+                totalFailures++;
+                continue;
+            }
+
+            if (examples.length == 0)
+            {
+                trace(i"No runnable examples found in $(mdFile).");
+                continue;
+            }
+
+            gathered ~= FileExamples(mdFile, examples, content);
         }
-        catch (Exception e)
+        if (gathered.length == 0)
+            return;
+
+        // Building (and running) examples is the expensive, parallelizable
+        // work; the per-file presentation in `finish` is cheap and
+        // order-sensitive. So every example across all files runs up front,
+        // concurrently, on the build graph (M9), and `finish` replays the
+        // results through the serial display/diff/rewrite loops.
+        auto allExamples = gathered.map!(g => g.examples).joiner.array;
+        // Shared full-file programs execute once per invocation. Each occurrence
+        // still has its own expected output and Markdown positions below.
+        size_t[string] importedIndices;
+        foreach (example; allExamples)
         {
-            error(i"Invalid comparisons in $(mdFile): $(e.msg)");
-            totalFailures++;
-            continue;
+            auto existing = example.sourcePath.length ? example.sourcePath in importedIndices : null;
+            if (existing !is null) executionIndices ~= *existing;
+            else
+            {
+                executionIndices ~= uniqueExamples.length;
+                if (example.sourcePath.length) importedIndices[example.sourcePath] = uniqueExamples.length;
+                uniqueExamples ~= example;
+            }
         }
-
-        if (examples.length == 0)
+        // Contract counterparts are executed independently, never deduplicated by
+        // basename with tutorial sources and never used as Markdown update targets.
+        foreach (example; contractExamples)
         {
-            trace(i"No runnable examples found in $(mdFile).");
-            continue;
-        }
-
-        gathered ~= FileExamples(mdFile, examples, content);
-    }
-
-    if (gathered.length == 0)
-        return totalFailures > 0 ? failRun(text(totalFailures, " markdown file(s) failed")) : ranOk();
-
-    const repoRoot = detectRepoRoot();
-
-    // Building (and running) examples is the expensive, parallelizable work; the
-    // per-file presentation below is cheap and order-sensitive. So execute every
-    // example across all files up front, concurrently, then replay the results
-    // through the existing serial display/diff/rewrite loops unchanged. The
-    // build graph runs them (M9): each a single-file package against the
-    // store's variants, the capacity from `exampleJobCount`, bounding memory.
-    auto allExamples = gathered.map!(g => g.examples).joiner.array;
-    // Shared full-file programs execute once per invocation. Each occurrence
-    // still has its own expected output and Markdown positions below.
-    Example[] uniqueExamples;
-    size_t[] executionIndices;
-    size_t[string] importedIndices;
-    foreach (example; allExamples)
-    {
-        auto existing = example.sourcePath.length ? example.sourcePath in importedIndices : null;
-        if (existing !is null) executionIndices ~= *existing;
-        else
-        {
-            executionIndices ~= uniqueExamples.length;
-            if (example.sourcePath.length) importedIndices[example.sourcePath] = uniqueExamples.length;
+            if (example.sourcePath in importedIndices) continue;
+            importedIndices[example.sourcePath] = uniqueExamples.length;
+            contractIndices ~= uniqueExamples.length;
             uniqueExamples ~= example;
         }
+        jobs = exampleJobs(uniqueExamples, detectRepoRoot(), dryRun ? &unwritten : null);
+        // Every occurrence of an example judges its one run's output, in the
+        // graph: each has its own expected output.
+        if (action == ExampleAction.verify)
+            foreach (index, ref job; jobs)
+            {
+                Example[] occurrences;
+                foreach (n, example; allExamples)
+                    if (executionIndices[n] == index)
+                        occurrences ~= example;
+                if (occurrences.length)
+                    job.verify = verifierOf(occurrences);
+            }
     }
-    // Contract counterparts are executed independently, never deduplicated by
-    // basename with tutorial sources and never used as Markdown update targets.
-    size_t[] contractIndices;
-    foreach (example; contractExamples)
+
+    /**
+    Shows, verifies or rewrites each file's examples from `outcomes`, one
+    per job (or `why` the graph could not run them), and fails when any
+    file failed.
+    */
+    RunExpected!void finish(const ExampleOutcome[] outcomes, string why)
     {
-        if (example.sourcePath in importedIndices) continue;
-        importedIndices[example.sourcePath] = uniqueExamples.length;
-        contractIndices ~= uniqueExamples.length;
-        uniqueExamples ~= example;
-    }
-    auto uniqueResults = executeExamplesOnGraph(uniqueExamples, repoRoot, failFast);
-    foreach (index; contractIndices)
-    {
-        if (!uniqueResults[index].success)
+        if (gathered.length == 0)
+            return totalFailures > 0 ? failRun(text(totalFailures, " markdown file(s) failed")) : ranOk();
+        auto uniqueResults = executionResults(uniqueExamples, outcomes, why);
+        foreach (index; contractIndices)
         {
-            error(i"Contract example failed: $(uniqueExamples[index].sourcePath)");
-            error(i"$(uniqueResults[index].rawOutput)");
-            ++totalFailures;
+            if (!uniqueResults[index].success)
+            {
+                error(i"Contract example failed: $(uniqueExamples[index].sourcePath)");
+                error(i"$(uniqueResults[index].rawOutput)");
+                ++totalFailures;
+            }
         }
-    }
-    if (contractIndices.length)
-        info(i"Executed $(contractIndices.length) independent contract examples.");
-    auto allResults = executionIndices.map!(i => uniqueResults[i]).array;
+        if (contractIndices.length)
+            info(i"Executed $(contractIndices.length) independent contract examples.");
+        auto allResults = executionIndices.map!(i => uniqueResults[i]).array;
 
-    size_t offset = 0;
-    foreach (g; gathered)
-    {
-        auto results = allResults[offset .. offset + g.examples.length];
-        offset += g.examples.length;
-
-        RunExpected!void rc;
-        final switch (action)
+        size_t offset = 0;
+        foreach (g; gathered)
         {
-            case ExampleAction.run:
-                rc = runDefaultMode(g.examples, results, g.mdFile, failFast);
-                break;
-            case ExampleAction.verify:
-                rc = runVerifyMode(g.examples, results, g.mdFile, failFast);
-                break;
-            case ExampleAction.update:
-                rc = runUpdateMode(g.examples, results, g.mdFile, failFast, g.snapshot);
-                break;
+            auto results = allResults[offset .. offset + g.examples.length];
+            offset += g.examples.length;
+
+            RunExpected!void rc;
+            final switch (action)
+            {
+                case ExampleAction.run:
+                    rc = runDefaultMode(g.examples, results, g.mdFile, failFast);
+                    break;
+                case ExampleAction.verify:
+                    rc = runVerifyMode(g.examples, results, g.mdFile, failFast);
+                    break;
+                case ExampleAction.update:
+                    rc = runUpdateMode(g.examples, results, g.mdFile, failFast, g.snapshot);
+                    break;
+            }
+
+            if (rc.hasError)
+            {
+                totalFailures++;
+                if (failFast)
+                    return failRun(text(totalFailures, " markdown file(s) failed"));
+            }
         }
 
-        if (rc.hasError)
-        {
-            totalFailures++;
-            if (failFast)
-                return failRun(text(totalFailures, " markdown file(s) failed"));
-        }
+        return totalFailures > 0 ? failRun(text(totalFailures, " markdown file(s) failed")) : ranOk();
     }
-
-    return totalFailures > 0 ? failRun(text(totalFailures, " markdown file(s) failed")) : ranOk();
 }
 
 /**
-Builds and runs `examples` on the build graph (M9, CIC8): each a single-file
-package, an inline one extracted to its content-addressed path, built against
-the store's variants and run in the worktree. The results are in `examples`'
-order; an inline example's output is ANSI-stripped and right-trimmed by line,
-as the pre-commit hooks leave the Markdown.
+The build graph's jobs for `examples` (M9, CIC8): each a single-file
+package, an inline one extracted to its content-addressed path, built
+against the store's variants and run in the worktree.
 */
-private ExecutionResult[] executeExamplesOnGraph(Example[] examples, string repoRoot, bool failFast = false)
+private ExampleJob[] exampleJobs(Example[] examples, string repoRoot, string[string]* unwritten = null)
 {
-    import example_graph : ExampleJob, extractedExamplePath, runExamplesOnGraph;
+    import example_graph : extractedExample, extractedExamplePath;
     import std.path : absolutePath;
 
+    // An inline example's file: written, or, with `unwritten`, only planned.
+    string inlineFile(ref const Example e)
+    {
+        if (unwritten is null)
+            return extractedExamplePath(repoRoot, e.name, e.code);
+        const x = extractedExample(repoRoot, e.name, e.code);
+        (*unwritten)[x.file] = x.text;
+        return x.file;
+    }
     ExampleJob[] jobs;
     foreach (ref e; examples)
-        jobs ~= ExampleJob(e.sourcePath.length ? absolutePath(e.sourcePath)
-            : extractedExamplePath(repoRoot, e.name, e.code), e.name,
+        jobs ~= ExampleJob(e.sourcePath.length ? absolutePath(e.sourcePath) : inlineFile(e), e.name,
             // An imported program says so as a standalone one does.
             runAlways: e.runAlways || (e.sourcePath.endsWith(".d") && e.sourcePath.exists
                 && detectStandaloneExampleSpec(e.sourcePath).runAlways));
-    string why;
-    // Weighted units (CIC1): a compile claims two.
-    // Fail-fast stops admitting examples once one fails, as every command's
-    // graph does (task DAG TDC2).
-    const outcomes = runExamplesOnGraph(repoRoot, graphStore(), jobs, 2 * exampleJobCount(), exampleTimeout(),
-        failFast, why);
+    return jobs;
+}
+
+/**
+What became of `examples`, from their jobs' `outcomes` (or `why` the graph
+could not run them), in `examples`' order; an inline example's output is
+ANSI-stripped and right-trimmed by line, as the pre-commit hooks leave the
+Markdown.
+*/
+private ExecutionResult[] executionResults(Example[] examples, const ExampleOutcome[] outcomes,
+    string why)
+{
     // CIC31: an example whose inputs are unchanged reused its last passing run.
     string[] reused;
-    foreach (i, ref o; outcomes)
-        if (o.reused)
-            reused ~= examples[i].name;
+    if (!why.length)
+        foreach (i, ref o; outcomes)
+            if (o.reused)
+                reused ~= examples[i].name;
     if (reused.length)
     {
         const names = reused.join(", ");
@@ -347,14 +424,84 @@ private ExecutionResult[] executeExamplesOnGraph(Example[] examples, string repo
     }
     auto results = new ExecutionResult[examples.length];
     foreach (i, ref e; examples)
-    {
-        const raw = why.length ? why : outcomes[i].output;
-        const cleaned = e.sourcePath.length ? raw.unstyle
-            : raw.unstyle.lineSplitter.map!(l => l.stripRight).join("\n");
-        results[i] = ExecutionResult(success: !why.length && outcomes[i].success, programOutput: cleaned,
-            rawOutput: raw);
-    }
+        results[i] = resultOf(e, !why.length && outcomes[i].success, why.length ? why : outcomes[i].output);
     return results;
+}
+
+// What an example that printed `raw` did, as its presentation reads it.
+private ExecutionResult resultOf(in Example e, bool success, string raw)
+{
+    const cleaned = e.sourcePath.length ? raw.unstyle
+        : raw.unstyle.lineSplitter.map!(l => l.stripRight).join("\n");
+    return ExecutionResult(success: success, programOutput: cleaned, rawOutput: raw);
+}
+
+/// How an example's output compares with what its file expects of it.
+enum OutputMatch
+{
+    unexpected, /// the file expects no output
+    matches,    ///
+    differs,    ///
+}
+
+/// How `result`, a run that succeeded, compares with what `example` expects;
+/// `expected` is that.
+OutputMatch outputMatch(in Example example, in ExecutionResult result, out string expected)
+{
+    // Use verifyPattern (from <!-- md-example-expected --> directive)
+    // if present, otherwise fall back to the literal output block.
+    const against = example.verifyPattern !is null ? example.verifyPattern : example.expectedOutput;
+    if (against is null && example.sourcePath.length == 0)
+        return OutputMatch.unexpected;
+    const actual = example.verifyPattern is null && isAnsiFence(example.outputFenceType)
+        ? result.rawOutput.lineSplitter.map!(l => l.stripRight).join("\n").strip
+        : result.programOutput.strip;
+    expected = against.strip;
+    return (example.sourcePath.length ? actual == expected : matchesWithWildcards(actual, expected))
+        ? OutputMatch.matches : OutputMatch.differs;
+}
+
+// What is wrong with an output for any of `occurrences`, the examples one
+// run serves; null when it is what each of them expects.
+private string delegate(string) verifierOf(Example[] occurrences)
+    => (string output) {
+        foreach (ref e; occurrences)
+        {
+            string expected;
+            if (outputMatch(e, resultOf(e, true, output), expected) == OutputMatch.differs)
+                return text(e.name, ": its output is not what its file expects");
+        }
+        return null;
+    };
+
+/// One run serves every occurrence of an example, and a wrong output for any
+/// of them is found, as it is for a run that the store served.
+@("ci.examples.verifierOf.everyOccurrence")
+@system unittest
+{
+    auto a = Example(name: "a", expectedOutput: "one"), b = Example(name: "b", expectedOutput: "two");
+    assert(verifierOf([a])("one\n") is null);
+    assert(verifierOf([a, b])("one\n") == "b: its output is not what its file expects");
+    assert(verifierOf([Example(name: "c")])("anything") is null, "a file that expects no output");
+}
+
+/// A dry run plans an inline example at its path without writing it (CIC1).
+@("ci.examples.exampleJobs.dryRunWritesNothing")
+@system unittest
+{
+    import std.file : rmdirRecurse;
+    import std.path : dirName;
+    import std.process : thisProcessID;
+
+    const root = buildPath(tempDir, text("ci-dry-examples-", thisProcessID));
+    scope (exit)
+        if (root.exists)
+            rmdirRecurse(root);
+    auto e = Example(name: "demo", code: "void main() {}\n");
+    string[string] unwritten;
+    const planned = exampleJobs([e], root, &unwritten)[0].file;
+    assert(!root.exists && unwritten.length == 1 && unwritten[planned] == "void main() {}\n", text(unwritten));
+    assert(exampleJobs([e], root)[0].file == planned && planned.readText == "void main() {}\n");
 }
 
 /// The directory holding the build graph's store: `<cache home>/sparkles` (see `cache_home`).
@@ -415,7 +562,7 @@ Deliberately generous: examples normally take a couple of seconds, so this only
 ever fires on a genuine wedge. Override with `SPARKLES_CI_EXAMPLE_TIMEOUT`
 (seconds; `0` disables the cap).
 */
-package Duration exampleTimeout()
+Duration exampleTimeout()
 {
     if (auto raw = environment.get("SPARKLES_CI_EXAMPLE_TIMEOUT"))
     {
@@ -573,130 +720,167 @@ Example[] extractExamples(string content)
 }
 
 
-private RunExpected!void runExampleFilesMode(string[] allExampleFiles, bool failFast)
+/**
+The standalone examples of `files`, gathered (M9): `jobs` to build and run
+on the build graph, by `ci examples standalone` in a graph of its own or by
+`ci pipeline` in its one graph (M12), and `finish` to show and judge what
+became of them. The examples this host's platform cannot run are said to be
+skipped when they are gathered.
+*/
+RunExpected!StandaloneExamples standaloneExamples(in FileSelection files, bool failFast)
 {
-    // Honor each example's dub `platforms` declaration: skip (don't build) the
-    // ones this host can't satisfy — e.g. the Linux-only `io_uring` examples on
-    // a macOS runner. dub's `platforms` is advisory and won't stop the build, so
-    // the runner enforces it.
-    string[] exampleFiles;
-    string[] skippedFiles;
-    foreach (exampleFile; allExampleFiles)
-    {
-        if (exampleFile.exists && !exampleRunsOnHost(exampleFile.readText))
-            skippedFiles ~= exampleFile;
-        else
-            exampleFiles ~= exampleFile;
-    }
+    import sparkles.base.expected : ok;
+    import sparkles.core_cli.args : RunError;
 
-    foreach (skippedFile; skippedFiles)
-        info(i"{yellow ⊘} {cyan $(skippedFile.baseName)} — skipped (unsupported on this platform)");
-
-    i"Checking $(exampleFiles.length) standalone example file(s)".text
-        .drawHeader(HeaderProps(style: HeaderStyle.banner, width: uiWidth()))
-        .writeln("\n");
-    flushStdout();
-
-    const repoRoot = detectRepoRoot();
-
-    // M9: every example file on the build graph at once; the results are
-    // presented below in input order.
-    import example_graph : ExampleJob, runExamplesOnGraph;
-    import std.path : absolutePath;
-
-    ExampleJob[] jobs;
-    size_t[] jobOf = new size_t[exampleFiles.length];
-    foreach (i, exampleFile; exampleFiles)
-    {
-        jobOf[i] = size_t.max;
-        if (!exampleFile.exists)
-            continue;
-        const spec = detectStandaloneExampleSpec(exampleFile);
-        jobOf[i] = jobs.length;
-        jobs ~= ExampleJob(absolutePath(exampleFile), exampleFile.baseName,
-            spec.mode == StandaloneExampleMode.run ? spec.runArgs.dup : null,
-            spec.mode == StandaloneExampleMode.buildOnly, spec.runAlways);
-    }
-    string why;
-    const outcomes = jobs.length ? runExamplesOnGraph(repoRoot, graphStore(), jobs, 2 * exampleJobCount(),
-        exampleTimeout(), failFast, why) : null;
-    if (why.length)
-        return failRun(why);
-
-    int failures = 0;
-    size_t processed = 0;
-    FailureReplay failureReplay;
-    bool stoppedEarly = false;
-
-    foreach (i, exampleFile; exampleFiles)
-    {
-        if (!exampleFile.exists)
-        {
-            error(i"File not found: $(exampleFile)");
-            failures++;
-            processed = i + 1;
-            if (failFast)
-            {
-                failureReplay = FailureReplay(
-                    header: formatExampleFileHeader(exampleFile, i"[$(i + 1)/$(exampleFiles.length)]".text, "run"),
-                    outputLines: [styledText(i"{red File not found:} $(exampleFile)")],
-                    footer: styledText(i"{red ✗ missing file}"),
-                );
-                stoppedEarly = true;
-                break;
-            }
-            continue;
-        }
-
-        auto spec = detectStandaloneExampleSpec(exampleFile);
-        const action = standaloneExampleAction(spec.mode);
-        const verb = standaloneExampleVerb(spec.mode);
-        const progress = i"[$(i + 1)/$(exampleFiles.length)]".text;
-        const header = formatExampleFileHeader(exampleFile, progress, action, spec.runArgs);
-        const outcome = outcomes[jobOf[i]];
-        const result = ExecutionResult(success: outcome.success, rawOutput: outcome.output);
-
-        if (result.success)
-        {
-            // CIC31: an unchanged example passed before, and reused that run.
-            const how = outcome.reused ? " (reused)" : "";
-            info(i"{green ✓} {cyan $(exampleFile.baseName)} — $(verb)$(how)");
-        }
-        else
-        {
-            failures++;
-            auto failureLines = result.rawOutput.lineSplitter
-                .map!(l => l.to!string)
-                .array
-                .formatOutputLines(24)
-                .array;
-            failureLines
-                .drawBox(header, BoxProps(footer: styledText(i"{red ✗ $(action) failed}")))
-                .writeln;
-
-            if (failFast)
-            {
-                failureReplay = FailureReplay(
-                    header: header,
-                    outputLines: failureLines,
-                    footer: styledText(i"{red ✗ $(action) failed}"),
-                );
-                stoppedEarly = true;
-                processed = i + 1;
-                writeln();
-                break;
-            }
-        }
-
-        processed = i + 1;
-    }
-
-    displaySummary(stoppedEarly ? processed : exampleFiles.length, failures);
-    if (stoppedEarly)
-        displayFailureReplay(failureReplay);
-    return failures > 0 ? failRun(text(failures, " example file(s) failed")) : ranOk();
+    return collectInputFiles(files, InputFiles.standalone, "ci examples standalone")
+        .andThen!(exampleFiles => ok!RunError(new StandaloneExamples(exampleFiles,
+            failFast)));
 }
 
+/// ditto
+final class StandaloneExamples
+{
+
+    private bool failFast;
+    private string[] exampleFiles;
+    private size_t[] jobOf;
+    private bool announced;
+    ExampleJob[] jobs; /// what to build and run, one per example file that exists
+
+    private this(string[] allExampleFiles, bool failFast)
+    {
+        import std.path : absolutePath;
+
+        this.failFast = failFast;
+        // Honor each example's dub `platforms` declaration: skip (don't build) the
+        // ones this host can't satisfy — e.g. the Linux-only `io_uring` examples on
+        // a macOS runner. dub's `platforms` is advisory and won't stop the build, so
+        // the runner enforces it.
+        string[] skippedFiles;
+        foreach (exampleFile; allExampleFiles)
+        {
+            if (exampleFile.exists && !exampleRunsOnHost(exampleFile.readText))
+                skippedFiles ~= exampleFile;
+            else
+                exampleFiles ~= exampleFile;
+        }
+
+        foreach (skippedFile; skippedFiles)
+            info(i"{yellow ⊘} {cyan $(skippedFile.baseName)} — skipped (unsupported on this platform)");
+
+        // M9: every example file on the build graph at once; the results are
+        // presented by `finish` in input order.
+        jobOf = new size_t[exampleFiles.length];
+        foreach (i, exampleFile; exampleFiles)
+        {
+            jobOf[i] = size_t.max;
+            if (!exampleFile.exists)
+                continue;
+            const spec = detectStandaloneExampleSpec(exampleFile);
+            jobOf[i] = jobs.length;
+            jobs ~= ExampleJob(absolutePath(exampleFile), exampleFile.baseName,
+                spec.mode == StandaloneExampleMode.run ? spec.runArgs.dup : null,
+                spec.mode == StandaloneExampleMode.buildOnly, spec.runAlways);
+        }
+    }
+
+    /// Says how many example files it checks, once: before their graph
+    /// runs, or else before what became of them.
+    void announce()
+    {
+        if (announced)
+            return;
+        announced = true;
+        i"Checking $(exampleFiles.length) standalone example file(s)".text
+            .drawHeader(HeaderProps(style: HeaderStyle.banner, width: uiWidth()))
+            .writeln("\n");
+        flushStdout();
+    }
+
+    /**
+    Shows what became of each example file from `outcomes`, one per job (or
+    `why` the graph could not run them), and fails when any failed.
+    */
+    RunExpected!void finish(const ExampleOutcome[] outcomes, string why)
+    {
+        announce();
+        if (why.length)
+            return failRun(why);
+
+        int failures = 0;
+        size_t processed = 0;
+        FailureReplay failureReplay;
+        bool stoppedEarly = false;
+
+        foreach (i, exampleFile; exampleFiles)
+        {
+            if (jobOf[i] == size_t.max)
+            {
+                error(i"File not found: $(exampleFile)");
+                failures++;
+                processed = i + 1;
+                if (failFast)
+                {
+                    failureReplay = FailureReplay(
+                        header: formatExampleFileHeader(exampleFile, i"[$(i + 1)/$(exampleFiles.length)]".text, "run"),
+                        outputLines: [styledText(i"{red File not found:} $(exampleFile)")],
+                        footer: styledText(i"{red ✗ missing file}"),
+                    );
+                    stoppedEarly = true;
+                    break;
+                }
+                continue;
+            }
+
+            auto spec = detectStandaloneExampleSpec(exampleFile);
+            const action = standaloneExampleAction(spec.mode);
+            const verb = standaloneExampleVerb(spec.mode);
+            const progress = i"[$(i + 1)/$(exampleFiles.length)]".text;
+            const header = formatExampleFileHeader(exampleFile, progress, action, spec.runArgs);
+            const outcome = outcomes[jobOf[i]];
+            const result = ExecutionResult(success: outcome.success, rawOutput: outcome.output);
+
+            if (result.success)
+            {
+                // CIC31: an unchanged example passed before, and reused that run.
+                const how = outcome.reused ? " (reused)" : "";
+                info(i"{green ✓} {cyan $(exampleFile.baseName)} — $(verb)$(how)");
+            }
+            else
+            {
+                failures++;
+                auto failureLines = result.rawOutput.lineSplitter
+                    .map!(l => l.to!string)
+                    .array
+                    .formatOutputLines(24)
+                    .array;
+                failureLines
+                    .drawBox(header, BoxProps(footer: styledText(i"{red ✗ $(action) failed}")))
+                    .writeln;
+
+                if (failFast)
+                {
+                    failureReplay = FailureReplay(
+                        header: header,
+                        outputLines: failureLines,
+                        footer: styledText(i"{red ✗ $(action) failed}"),
+                    );
+                    stoppedEarly = true;
+                    processed = i + 1;
+                    writeln();
+                    break;
+                }
+            }
+
+            processed = i + 1;
+        }
+
+        displaySummary(stoppedEarly ? processed : exampleFiles.length, failures);
+        if (stoppedEarly)
+            displayFailureReplay(failureReplay);
+        return failures > 0 ? failRun(text(failures, " example file(s) failed")) : ranOk();
+    }
+}
 
 /// Default mode: run examples and display output in boxes.
 /// `results` holds the pre-computed execution result for each example.
@@ -810,13 +994,9 @@ RunExpected!void runVerifyMode(Example[] examples, ExecutionResult[] results, st
             continue;
         }
 
-        // Use verifyPattern (from <!-- md-example-expected --> directive)
-        // if present, otherwise fall back to the literal output block.
-        auto verifyAgainst = example.verifyPattern !is null
-            ? example.verifyPattern
-            : example.expectedOutput;
-
-        if (verifyAgainst is null && example.sourcePath.length == 0)
+        string expected;
+        const match = outputMatch(example, result, expected);
+        if (match == OutputMatch.unexpected)
         {
             outputLines
                 .formatOutputLines
@@ -827,22 +1007,7 @@ RunExpected!void runVerifyMode(Example[] examples, ExecutionResult[] results, st
             continue;
         }
 
-        string actual;
-        if (example.verifyPattern is null && isAnsiFence(example.outputFenceType))
-        {
-            actual = result.rawOutput
-                .lineSplitter
-                .map!(l => l.stripRight)
-                .join("\n")
-                .strip;
-        }
-        else
-        {
-            actual = result.programOutput.strip;
-        }
-        auto expected = verifyAgainst.strip;
-
-        if (example.sourcePath.length ? actual == expected : matchesWithWildcards(actual, expected))
+        if (match == OutputMatch.matches)
         {
             outputLines
                 .formatOutputLines

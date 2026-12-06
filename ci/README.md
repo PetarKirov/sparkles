@@ -204,7 +204,7 @@ The aggregate Nix build job allows 90 minutes on macOS. On x86-64 Linux it
 builds in four shards (`legacyPackages.<system>.allDesktopShards`,
 `nix/packages/all.nix`), each on its own runner with 60 minutes: building one
 derivation at a time, a rebuild of every application in one job reached 90
-minutes, of which each shard's share is 22–30. The `examples` shard holds every
+minutes, of which each shard's share is at least 22–30 (the logs end at that cap). The `examples` shard holds every
 example, so it alone runs and hashes them after its build. The macOS leg of run `37375104839` hit its previous 40-minute cap while
 still compiling desktop applications after cold dependency builds.
 `with-cache.sh` publishes completed paths throughout the build, but the
@@ -420,7 +420,7 @@ When R2 lacks a toolchain output — a pull request moved the lock and no one
 built it yet — `pin-plan` plans it before the gate runs
 (`toolchain-pin-check --plan`, TCD13). One Cachix serves is copied by the
 mirror step. Each other missing output whose recorded cost fits the budget in
-`ci/placements.json`, or that has no recorded cost, is built by `pin-build` on
+`ci/pipeline.json`, or that has no recorded cost, is built by `pin-build` on
 a runner of its system, through `with-cache.sh`, so it reaches R2 as it
 finishes. One over the budget, and one that needs it, is reported with the
 `toolchain-pin.d` command that builds it on a developer host. Each build is

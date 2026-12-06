@@ -42,7 +42,7 @@ let
     "docs/public/badges/merged-green.json"
     # Each placement reads name first, and its `legs` are a short array the
     # two formatters disagree on (CIC14, OD22).
-    "ci/placements.json"
+    "ci/pipeline.json"
   ];
 
   filesToExcludeRegex =
@@ -166,6 +166,10 @@ in
             # must survive unchanged, including whitespace, BOMs and EOFs.
             # gen_unicode_tables authenticates every input before parsing.
             "^libs/base/tools/unicode/"
+            # Narinfo files as caches served them and `nix path-info --json`
+            # as Nix printed it: the narinfo parser's oracle, byte for byte
+            # (`References: ` ends in a space when a path has none).
+            "^libs/build-primitives/test/data/narinfo/"
             # `tree-sitter generate` owns the fileset grammar's parser:
             # `parser.c`, its headers and the JSON beside them are regenerated
             # from `grammar.js`, never edited.
@@ -424,14 +428,14 @@ in
               };
 
               # Every symbol a spec's evidence column cites must exist in the
-              # tree (apps/ci check spec-evidence), against the committed
-              # backlog of ones that did not when the gate went on. Whole-tree,
-              # and triggered by D sources as well as specs: a citation goes
+              # tree (apps/ci check spec-evidence). Whole-tree,
+              # and triggered by D sources as well as specs (and the Nix files
+              # whose bindings a row may cite): a citation goes
               # stale when the code it names is renamed, not when the spec is
               # edited. Runs in CI through the lint job's `prek run --all-files`.
               check-spec-evidence = mkCiHook {
                 name = "check-spec-evidence";
-                files = "(^docs/specs/|\\.d$|dub\\.sdl$)";
+                files = "(^docs/specs/|\\.d$|\\.nix$|dub\\.sdl$)";
                 args = [
                   "check"
                   "spec-evidence"
@@ -457,7 +461,7 @@ in
                 require_serial = true;
               };
 
-              # The workflows' job matrices are ci/placements.json's (apps/ci
+              # The workflows' job matrices are ci/pipeline.json's (apps/ci
               # check workflow-matrices, ci task-DAG M13): GitHub's platform
               # legs and CircleCI's parallelism, written by `ci fix
               # workflow-matrices`.
