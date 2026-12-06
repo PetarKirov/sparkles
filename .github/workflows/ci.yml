@@ -817,12 +817,18 @@ jobs:
           enableCrossOsArchive: true
           key: cache-lychee-v4-${{ github.run_id }}
 
+  # The one documentation build of a pull request (CIP25): it also deploys
+  # the preview, which `docs.yml` built a second time before.
   docs:
     name: Build documentation site
     runs-on: ubuntu-latest
     env:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
     timeout-minutes: 45
+    permissions:
+      contents: read
+      deployments: write
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -857,6 +863,21 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=12288
         run: yarn docs:build
+
+      # The preview of a pull request's own branch. Without the Cloudflare
+      # token (a fork's pull request) the script deploys nothing.
+      - name: Deploy the preview & comment its URL
+        if: github.head_ref != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "No Cloudflare token: no preview."
+            exit 0
+          fi
+          ci/deploy-cloudflare-pages.sh
 
   # `ci/prepare-cloud-env.sh` bootstraps its own toolchain from a bare runner,
   # so these legs deliberately use neither setup-nix nor a bootstrap job. The
