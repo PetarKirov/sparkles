@@ -14,17 +14,15 @@ history lives in `perf_history`.
 +/
 module placements;
 
-import std.algorithm.iteration : filter, map;
 import std.algorithm.searching : canFind, startsWith;
 import sparkles.base.text.case_text : asciiLower;
-import std.algorithm.sorting : sort;
 import std.array : array;
-import std.conv : ConvException, to;
 import std.format : format;
 import std.json : JSONException, JSONType, JSONValue, parseJSON;
-import std.string : indexOf;
 
 import sparkles.base.expected : Expected, err, ok;
+
+public import sparkles.build_primitives.task.partition : median, pack, parseShard;
 
 /// What a placement runs: the `ci` test mode, and the task-id mode it records.
 enum PlacementMode : ubyte
@@ -274,29 +272,6 @@ unittest
         ~ one.replace(`"shards":2`, `"shards":2,"legs":[]`) ~ `]}`).hasError);
 }
 
-/**
-The median of `samples`, the mean of the middle two for an even count, in
-the samples' integer unit. `samples` is left unchanged.
-*/
-ulong median(in ulong[] samples) @safe pure nothrow
-in (samples.length > 0)
-{
-    auto sorted = samples.dup.sort;
-    const n = sorted.length;
-    return n % 2 ? sorted[n / 2] : sorted[n / 2 - 1] / 2 + sorted[n / 2] / 2
-        + (sorted[n / 2 - 1] % 2 + sorted[n / 2] % 2) / 2;
-}
-
-@("placements.median.oddAndEven")
-@safe pure nothrow
-unittest
-{
-    assert(median([5]) == 5);
-    assert(median([9, 1, 5]) == 5);
-    assert(median([1, 4, 2, 10]) == 3);
-    assert(median([ulong.max, ulong.max]) == ulong.max, "no overflow");
-}
-
 /// How many of a package's most recent records its weight takes.
 enum uint weightWindow = 5;
 
@@ -364,85 +339,4 @@ unittest
     assert(weights["ui"] == 7);
     assert(weights["new"] == ulong.max, "never recorded");
     assert(packageWeights(["base"], records, PlacementMode.sanitize)["base"] == 99);
-}
-
-/**
-Partition `packages` into `shards` lists: longest first, each onto the
-least-loaded shard, ties going to the lower-numbered shard and, between
-equal weights, to the earlier name. An unrecorded package (`ulong.max`)
-weighs the median of the recorded ones, or 1 when none is recorded. Each
-shard's list comes out in name order.
-*/
-string[][] pack(in string[] packages, in ulong[string] weights, uint shards) @safe pure
-in (shards > 0)
-{
-    auto recorded = packages.map!(p => weights.get(p, ulong.max)).filter!(w => w != ulong.max).array;
-    const fallback = recorded.length ? median(recorded) : 1;
-    ulong weightOf(string p) @safe pure
-    {
-        const w = weights.get(p, ulong.max);
-        return w == ulong.max ? fallback : w;
-    }
-
-    auto order = packages.dup.sort!((a, b) => weightOf(a) > weightOf(b) || (weightOf(a) == weightOf(b) && a < b)).release;
-    auto load = new ulong[](shards);
-    auto members = new string[][](shards);
-    foreach (p; order)
-    {
-        size_t best;
-        foreach (i; 1 .. shards)
-            if (load[i] < load[best])
-                best = i;
-        load[best] += weightOf(p);
-        members[best] ~= p;
-    }
-    foreach (ref m; members)
-        m.sort();
-    return members;
-}
-
-@("placements.pack.longestFirstAndDeterministic")
-@safe pure
-unittest
-{
-    const weights = ["a": 50UL, "b": 30, "c": 20, "d": 10, "e": ulong.max];
-    const shards = pack(["e", "d", "c", "b", "a"], weights, 2);
-    // "e" weighs 25, the median of 50, 30, 20 and 10: a → 0, b → 1, e → 1, c → 0, d → 1.
-    assert(shards == [["a", "c"], ["b", "d", "e"]]);
-    assert(pack(["e", "d", "c", "b", "a"], weights, 2) == pack(["a", "b", "c", "d", "e"], weights, 2),
-        "the input order does not matter");
-    assert(pack(["x", "y", "z"], null, 3) == [["x"], ["y"], ["z"]], "no records: equal weights");
-    assert(pack(["x"], null, 2) == [["x"], []], "a shard may be empty");
-}
-
-/// `K/N`, 1-based, as `--shard` takes it.
-Expected!(uint[2], string) parseShard(string text) @safe pure
-{
-
-    const slash = text.indexOf('/');
-    if (slash <= 0 || slash == text.length - 1)
-        return err!(uint[2])("--shard takes K/N, such as 2/3: " ~ text);
-    uint k, n;
-    try
-    {
-        k = text[0 .. slash].to!uint;
-        n = text[slash + 1 .. $].to!uint;
-    }
-    catch (ConvException)
-        return err!(uint[2])("--shard takes K/N, such as 2/3: " ~ text);
-    if (n == 0 || k == 0 || k > n)
-        return err!(uint[2])(format("--shard %s: K must be between 1 and N", text));
-    return ok(cast(uint[2])[k, n]);
-}
-
-@("placements.parseShard.bounds")
-@safe pure
-unittest
-{
-    assert(parseShard("2/3").value == [2, 3]);
-    assert(parseShard("1/1").value == [1, 1]);
-    assert(parseShard("0/3").hasError);
-    assert(parseShard("4/3").hasError);
-    assert(parseShard("2").hasError);
-    assert(parseShard("a/b").hasError);
 }
