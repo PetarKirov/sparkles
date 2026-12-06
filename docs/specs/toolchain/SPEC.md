@@ -313,7 +313,7 @@ that builds and pushes it from a developer host. An output's cost **must** be
 the median of its recorded builds, the `pin-build:<pin>` tasks of the run
 records on `refs/perf/data`
 ([OD21](../ci/observability/decisions.md#od21-test-wall-times-reach-the-history-before-the-build-graph-accepted)),
-and the budget is data in the repository (`ci/placements.json`).
+and the budget is data in the repository (`ci/pipeline.json`).
 
 _Rationale:_ The aim is that no pull request waits on a person for what CI
 can build within a job. The cost of an output decides where it is built, not

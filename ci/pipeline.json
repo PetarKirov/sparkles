@@ -1,5 +1,5 @@
 {
-  "schema": "sparkles.ci.placements",
+  "schema": "sparkles.ci.pipeline",
   "version": 1,
   "pinBuildBudgetMinutes": 300,
   "platforms": [
@@ -119,5 +119,91 @@
         "github": "ubuntu-latest"
       }
     }
-  ]
+  ],
+  "caches": [
+    {
+      "id": "r2",
+      "url": "https://cache.sparkles.petar-kirov.dev",
+      "push": "r2"
+    },
+    {
+      "id": "cachix",
+      "url": "https://sparkles.cachix.org",
+      "push": "cachix"
+    }
+  ],
+  "defaultCaches": ["r2"],
+  "builders": [
+    {
+      "system": "x86_64-linux",
+      "runners": {
+        "github": "ubuntu-latest"
+      },
+      "maxBuildJobs": 6,
+      "maxParallelBuilds": 1,
+      "timeoutMinutes": 90
+    },
+    {
+      "system": "aarch64-linux",
+      "runners": {
+        "github": "ubuntu-24.04-arm"
+      },
+      "maxBuildJobs": 2,
+      "maxParallelBuilds": 1,
+      "timeoutMinutes": 90
+    },
+    {
+      "system": "aarch64-darwin",
+      "runners": {
+        "github": "macos-latest"
+      },
+      "maxBuildJobs": 4,
+      "maxParallelBuilds": 2,
+      "timeoutMinutes": 90
+    }
+  ],
+  "nixTargets": [
+    {
+      "name": "desktop",
+      "attr": "packages.{system}.all-desktop",
+      "systems": ["x86_64-linux", "aarch64-darwin"],
+      "members": "entries"
+    },
+    {
+      "name": "android",
+      "attr": "packages.{system}.all-android",
+      "systems": ["x86_64-linux"],
+      "members": "entries"
+    },
+    {
+      "name": "static-apps",
+      "attr": "legacyPackages.{system}.staticAppChecks",
+      "systems": ["x86_64-linux", "aarch64-linux"],
+      "members": "attrs"
+    },
+    {
+      "name": "text-conformance",
+      "attr": "checks.{system}.text-conformance",
+      "systems": ["x86_64-linux"]
+    },
+    {
+      "name": "wasm-modules",
+      "attr": "checks.{system}.wasm-modules",
+      "systems": ["x86_64-linux", "aarch64-linux"]
+    },
+    {
+      "name": "npm-wired",
+      "attr": "checks.{system}.npm-wired",
+      "systems": ["x86_64-linux", "aarch64-linux"]
+    }
+  ],
+  "budgets": {
+    "buildJobMinutes": 45,
+    "defaultBuildMinutes": 5
+  },
+  "utilization": {
+    "minStepMinutes": 5,
+    "minCpuPercent": 50,
+    "maxIdlePercent": 50
+  }
 }

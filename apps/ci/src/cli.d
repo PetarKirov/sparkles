@@ -220,7 +220,7 @@ struct Ci
 ))
 struct PipelineCommand
 {
-    @(Option(`placement`, description: "Run only this placement of ci/placements.json: its mode, legs and coverage."))
+    @(Option(`placement`, description: "Run only this placement of ci/pipeline.json: its mode, legs and coverage."))
     string placement;
 
     @(Option(`shard`, description: "With --placement: which of its shards this run is, as K/N."))
@@ -433,7 +433,7 @@ struct TestCommand
     bool watch;
 
     @(Option(`placement`,
-        description: "The placement of ci/placements.json this run belongs to: its legs and "
+        description: "The placement of ci/pipeline.json this run belongs to: its legs and "
         ~ "coverage choose what runs, and its run record names it."))
     string placement;
 
@@ -1009,12 +1009,12 @@ struct GraphCommand
 
 // === ci placements ===
 
-@(Command("placements", shortDescription: "The placements of ci/placements.json (CIC14)"))
+@(Command("placements", shortDescription: "The placements of ci/pipeline.json (CIC14)"))
 struct PlacementsCommand
 {
     @(Command("list",
         shortDescription: "Print the placements' shards as a CI provider's matrix",
-        description: "Prints ci/placements.json's shards as a CI provider's matrix, with the "
+        description: "Prints ci/pipeline.json's shards as a CI provider's matrix, with the "
         ~ "refs/perf/data commit every shard reads. With --github-output, also sets them as the "
         ~ "step's outputs.",
     ))
@@ -1208,9 +1208,9 @@ struct CheckCommand
     }
 
     @(Command("workflow-matrices",
-        shortDescription: "Check that the workflows' job matrices are ci/placements.json's",
+        shortDescription: "Check that the workflows' job matrices are ci/pipeline.json's",
         description: "GitHub's platform matrix and each CircleCI job's parallelism are written from "
-        ~ "ci/placements.json by `ci fix workflow-matrices`; this fails naming a workflow that says otherwise.",
+        ~ "ci/pipeline.json by `ci fix workflow-matrices`; this fails naming a workflow that says otherwise.",
     ))
     struct WorkflowMatrices
     {
@@ -1300,7 +1300,7 @@ struct CheckCommand
 struct FixCommand
 {
     @(Command("workflow-matrices",
-        shortDescription: "Write the workflows' job matrices from ci/placements.json",
+        shortDescription: "Write the workflows' job matrices from ci/pipeline.json",
     ))
     struct WorkflowMatrices
     {
@@ -1806,7 +1806,7 @@ struct CacheCommand
     @(Command("pin-costs",
         shortDescription: "Write the toolchain build plan's cost file (TC23)",
         description: "Each pin's median recorded build time on refs/perf/data, and "
-        ~ "ci/placements.json's budget.",
+        ~ "ci/pipeline.json's budget.",
     ))
     struct PinCosts
     {

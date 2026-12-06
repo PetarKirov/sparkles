@@ -42,7 +42,7 @@ let
     "docs/public/badges/merged-green.json"
     # Each placement reads name first, and its `legs` are a short array the
     # two formatters disagree on (CIC14, OD22).
-    "ci/placements.json"
+    "ci/pipeline.json"
   ];
 
   filesToExcludeRegex =
@@ -457,7 +457,7 @@ in
                 require_serial = true;
               };
 
-              # The workflows' job matrices are ci/placements.json's (apps/ci
+              # The workflows' job matrices are ci/pipeline.json's (apps/ci
               # check workflow-matrices, ci task-DAG M13): GitHub's platform
               # legs and CircleCI's parallelism, written by `ci fix
               # workflow-matrices`.
