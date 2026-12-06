@@ -875,8 +875,8 @@ back. `ci` raises its own `oom_score_adj` to 900, so everything it starts
 inherits at least that, and every supervised action (a build action, a test
 worker, an example) runs at 1000: a shortage takes the run's actions first,
 then `ci`, and an out-of-memory kill at the scope's limit takes nothing outside
-the run. A `ci` in a scope it or a parent `ci` made, or in a cgroup its caller
-already limits, enters no other. Where no scope can be made (no systemd user
+the run. A `ci` in a scope it, a parent `ci` or `ci host-run` (CIC23) made, or
+in a cgroup its caller already limits, enters no other. Where no scope can be made (no systemd user
 manager, a container, `none`, total memory unknown), the command **must** run
 unconfined and say so. A dry run enters no scope and writes no cgroup. The
 repository's own CI sets `none`: a runner is disposable and runs nothing else,
@@ -996,7 +996,15 @@ for and their scopes do not charge yet, each reserved until its scope's
 waits every 30 seconds, then runs the command in a transient scope of the
 slice with its request as `MemoryMax` and `MemorySwapMax=0`, and exits with
 its status. A request larger than the slice is refused; a slice with no limit
-is reported with the `systemctl --user set-property` line that sets one.
+is reported with the `systemctl --user set-property` line that sets one. The
+scope is made as `ci` makes its own (CIC22): delegated, its name in
+`$SPARKLES_CI_SCOPE`, so a `ci` the command starts in it adopts it as its own
+and limits each action (task-DAG TDM20), killing an action at its limit
+rather than the scope at the request. The processes that started that `ci`
+(a shell, `dub`) join it in its leaf, as the scope's children get no
+controllers while a process stays in the scope. A `ci` that finds the named
+scope above its own cgroup (another `ci` there adopted it) runs in it
+unaccounted, and one outside it ignores the stale name.
 
 ### 5.9 Maintenance commands
 
