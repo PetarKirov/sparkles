@@ -23,6 +23,7 @@ module host_run;
 import std.conv : text, to;
 
 import run_resources : CgroupMemory, ChainRoom, gib, mib, sizeText;
+import sparkles.test_runner.attributes : serial;
 
 /// The slice every agent's heavy command runs in.
 enum agentsSlice = "sparkles-agents.slice";
@@ -279,12 +280,24 @@ string waitingLine(string name, ulong request, Turn t, long waitedSeconds) @safe
 /**
 The `systemd-run` command line that runs `command` in a scope of the slice:
 its request its `MemoryMax`, no swap, the unit named `unit`, the command's
-arguments passed as they are.
+arguments passed as they are. The scope is delegated, as the one `ci` makes
+for itself is (`run_scope.enterScope`), so a `ci` the command starts, told
+the scope's name (`scopeEnvironment`), adopts it and limits each of its
+actions.
 */
 string[] scopeCommand(string systemdRun, string unit, ulong request, const string[] command) @safe pure
     => [systemdRun, "--user", "--scope", "--quiet", "--collect", "--no-ask-password", "--expand-environment=no",
-        "--slice=" ~ agentsSlice, "--unit=" ~ unit, "-p", text("MemoryMax=", request), "-p", "MemorySwapMax=0", "--"]
-        ~ command.dup;
+        "--slice=" ~ agentsSlice, "--unit=" ~ unit, "-p", "Delegate=yes", "-p", text("MemoryMax=", request), "-p",
+        "MemorySwapMax=0", "--"] ~ command.dup;
+
+/// The variables the command runs with: the scope's name, as a `ci` that
+/// re-executed itself in its own scope is told it (`run_scope.scopeVariable`).
+string[string] scopeEnvironment(string unit) @safe pure
+{
+    import run_scope : scopeVariable;
+
+    return [scopeVariable: unit];
+}
 
 ///
 @("host_run.scopeCommand")
@@ -292,9 +305,11 @@ string[] scopeCommand(string systemdRun, string unit, ulong request, const strin
 {
     assert(scopeCommand("/bin/systemd-run", "host-run-dub-1", 6 * gib, ["dub", "test", "$X"])
         == ["/bin/systemd-run", "--user", "--scope", "--quiet", "--collect", "--no-ask-password",
-            "--expand-environment=no", "--slice=sparkles-agents.slice", "--unit=host-run-dub-1", "-p",
-            "MemoryMax=6442450944", "-p", "MemorySwapMax=0", "--", "dub", "test", "$X"]);
+            "--expand-environment=no", "--slice=sparkles-agents.slice", "--unit=host-run-dub-1", "-p", "Delegate=yes",
+            "-p", "MemoryMax=6442450944", "-p", "MemorySwapMax=0", "--", "dub", "test", "$X"]);
+    assert(scopeEnvironment("host-run-dub-1") == ["SPARKLES_CI_SCOPE": "host-run-dub-1"]);
 }
+
 
 version (linux):
 
@@ -424,7 +439,7 @@ int hostRun(const string[] command, HostRunOptions o) @system
     if (saidOnce)
         say(text("host-run: ", name, " starts after ", (MonoTime.currTime - began).total!"seconds", "s"));
 
-    auto child = spawnProcess(scopeCommand(systemdRun, unit, o.request, command), null, Config.none);
+    auto child = spawnProcess(scopeCommand(systemdRun, unit, o.request, command), scopeEnvironment(unit), Config.none);
     childPid = child.processID;
     // The child shares the terminal: an interrupt reaches it directly. A
     // termination sent to this process alone is passed on.
@@ -610,4 +625,121 @@ private string executableOnPath(string name) @system
             return path;
     }
     return null;
+}
+
+/// CIC23: a `ci` started under `ci host-run`, behind a shell that stays in
+/// the scope's root, sees the scope as its own: it adopts it, its actions
+/// accounted, and limits each job, so a job past its limit is killed alone,
+/// not the scope. Re-runs this test binary in a scope made as `hostRun`
+/// makes it; skipped where no delegated memory controller is to be had.
+@("host_run.aCiInItsScopeLimitsEachJob")
+@serial
+@system
+unittest
+{
+    import std.algorithm.searching : canFind, endsWith;
+    import std.file : thisExePath;
+    import std.process : environment, execute;
+    import sparkles.base.hw_caps : hwMemoryBytes;
+    import sparkles.build_primitives.task.action : ProcessAction, StdinPolicy, TaskAction;
+    import sparkles.build_primitives.task.executor : ExecutorOptions, runGraph;
+    import sparkles.build_primitives.task.graph : TaskGraphBuilder;
+    import sparkles.build_primitives.task.model : FailureReason, Failed, kindOf, OutcomeKind, PresentationKey,
+        ResourceClaim, TaskKind, TaskNode, taskId;
+    import sparkles.build_primitives.task.process : EventChannel, MonotonicClock, ProcessDriver,
+        ProcessDriverOptions;
+    import sparkles.event_horizon.loop : LoopConfig;
+    import sparkles.event_horizon.sched : Sched, SchedOptions;
+    import sparkles.event_horizon.scope_ : withScope;
+    import sparkles.test_runner.skip : skipTest;
+    import std.sumtype : match;
+    import run_scope : actionsAccounted, adoptScope, enterScope, limitingCgroup, MemoryLimits, scopeVariable;
+
+    enum name = "host_run.aCiInItsScopeLimitsEachJob";
+    enum marker = "SPARKLES_HOST_RUN_TEST_SCOPED";
+    enum ulong scopeSize = gib;
+    if (environment.get(marker, "") != "1")
+    {
+        const systemdRun = executableOnPath("systemd-run");
+        if (!systemdRun.length)
+            return skipTest("no systemd-run here");
+        const unit = text("host-run-test-", selfIdentity().pid);
+        // A shell stays in the scope's root, as `direnv` or `dub` would.
+        auto env = scopeEnvironment(unit);
+        env[marker] = "1";
+        typeof(execute([""])) child;
+        try
+            child = execute(scopeCommand(systemdRun, unit, scopeSize, ["sh", "-c", `"$0" "$@"; exit $?`, thisExePath,
+                "--no-runner", "-i", name]), env);
+        catch (Exception e)
+            return skipTest("systemd-run failed to start: " ~ e.msg);
+        if (child.output.canFind("Failed to start transient scope") || child.output.canFind("Failed to connect"))
+            return skipTest("systemd-run --user cannot make a delegated scope here: " ~ child.output);
+        if (child.output.canFind("⊘ " ~ name))
+            return skipTest("no delegated memory controller here: " ~ child.output);
+        assert(child.status == 0, child.output);
+        assert(child.output.canFind("✓ " ~ name), child.output);
+        return;
+    }
+    // The scope `host-run` named is this process's own: no other is made.
+    const unit = environment.get(scopeVariable, "");
+    bool unresolved;
+    assert(enterScope(["ci", "test"], MemoryLimits(scopeSize), unresolved) is null && !unresolved,
+        "the host-run scope is ci's own");
+    const how = adoptScope();
+    if (!actionsAccounted)
+        return skipTest("no delegated memory controller here: " ~ how);
+    assert(how.canFind("contained by " ~ unit) && how.canFind("MemoryMax 1.0GiB") && how.canFind("each action accounted"),
+        how);
+    assert(limitingCgroup().endsWith("/" ~ unit ~ ".scope"), limitingCgroup());
+
+    // A job measured at 32 MiB runs under twice that; it grows to 256 MiB and
+    // is killed at its own limit, and the one beside it runs.
+    TaskNode job(string id, string script) => TaskNode(taskId(id).value, TaskKind.test, id, PresentationKey(0, id),
+        ResourceClaim(1), TaskAction(ProcessAction(["sh", "-c", script], null, null, StdinPolicy.empty)));
+    auto big = job("big", "x=$(head -c 268435456 /dev/zero | tr '\\0' a); echo ${#x}");
+    auto small = job("small", "echo fits");
+    foreach (n; [&big, &small])
+    {
+        n.resources.memoryBytes = 32UL << 20;
+        n.resources.memoryMeasured = true;
+    }
+    TaskGraphBuilder b;
+    b.add(big);
+    b.add(small);
+    auto graph = b.build().value;
+    Sched s;
+    if (Sched.create(s, SchedOptions(), LoopConfig()).hasError)
+        return skipTest("no Event Horizon backend");
+    auto driver = ProcessDriver(ProcessDriverOptions(memoryLimitFactor: 2, memoryLimitFloor: 0,
+        memoryLimitCeiling: scopeSize / 2), graph.nodes.length);
+    MonotonicClock clock;
+    EventChannel sink;
+    typeof(runGraph(s, clock, graph, driver, sink, ExecutorOptions.init)) result;
+    auto r = s.run(() {
+        cast(void) withScope!((ref sc) {
+            sc.spawn(() {
+                while (!sink.take(s).hasError)
+                {
+                }
+            });
+            result = runGraph(s, clock, graph, driver, sink, ExecutorOptions(capacity: 2));
+            sink.close();
+        })(s);
+    });
+    assert(!r.hasError);
+    import sparkles.build_primitives.task.model : TaskIndex;
+
+    foreach (i; 0 .. graph.nodes.length)
+    {
+        const id = graph.nodes[i].id.text;
+        const o = result.outcomes[i];
+        if (id == "big")
+        {
+            assert(driver.record(TaskIndex(cast(uint) i)).memoryLimit == 64UL << 20, "twice its prediction");
+            assert(o.match!((Failed f) => f.reason == FailureReason.memoryLimit, _ => false), text(o));
+        }
+        else
+            assert(kindOf(o) == OutcomeKind.succeeded, text(o));
+    }
 }
