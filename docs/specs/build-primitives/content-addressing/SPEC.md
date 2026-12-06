@@ -419,11 +419,12 @@ names `source` and `a+-._?=`, the path equals the output of
 `nix-store --print-fixed-path --recursive sha256 <h> <N>`.
 
 **`CAP2` — Names Nix refuses are refused.** A name **must** be 1 to 211
-bytes, each a letter, a digit or one of `+-._?=`, and neither `.` nor `..`;
-any other name **must** be refused with the reason, as Nix refuses it.
-_Detection:_ the names `""`, `.`, `..`, `a b`, `a/b`, `é` and one of 212
-bytes are refused, and `.a` and one of 211 bytes are accepted, as
-`nix-store --print-fixed-path` accepts and refuses them.
+bytes, each a letter, a digit or one of `+-._?=`, and neither it nor its
+first `-`-separated part `.` or `..`; any other name **must** be refused
+with the reason, as Nix refuses it. _Detection:_ the names `""`, `.`, `..`,
+`.-a`, `..-a`, `a b`, `a/b`, `é` and one of 212 bytes are refused, and `.a`,
+`..a` and one of 211 bytes are accepted, as `nix-store --print-fixed-path`
+accepts and refuses them.
 
 ## 10. Surface
 
