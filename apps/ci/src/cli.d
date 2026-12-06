@@ -204,6 +204,7 @@ struct Ci
     mixin addSubCommand!CommitsCommand;
     mixin addSubCommand!CacheCommand;
     mixin addSubCommand!HostCommand;
+    mixin addSubCommand!HostRunCommand;
     mixin addSubCommand!SlowTestsCommand;
     mixin addSubCommand!GcReportCommand;
     mixin addSubCommand!PerfCommand;
@@ -1848,6 +1849,70 @@ struct HostCommand
     }
 }
 
+@(Command("host-run",
+    shortDescription: "Run a heavy command in the agents' shared memory slice, once it has room",
+    description: "Waits, first come first served with every other host-run, until "
+    ~ "sparkles-agents.slice has --mem free beyond what the commands started just before it asked "
+    ~ "for, saying why every 30 seconds, then runs the command after -- in a scope of the slice "
+    ~ "with --mem as its MemoryMax and no swap. Exits with the command's status. Set the slice "
+    ~ "up once with: systemctl --user set-property sparkles-agents.slice MemoryMax=18G "
+    ~ "MemoryHigh=17G MemorySwapMax=0. Linux under systemd only.",
+))
+struct HostRunCommand
+{
+    @(Option(`mem`, placeholder: "SIZE",
+        description: "The memory the command needs and is limited to: a byte count (K, M, G or T suffix) "
+        ~ "or a percentage of total memory."))
+    string mem;
+
+    @(Option(`name`, description: "What the status lines and the scope's unit call the command "
+        ~ "(default: the program's name)."))
+    string name;
+
+    @(Option(`grace`, placeholder: "SECONDS",
+        description: "How long, at most, a started command's request stays reserved while its "
+        ~ "scope's charge has not reached it (default 30)."))
+    string grace;
+
+    @(Argument("command", optional: true, rest: true, description: "The command to run, after --."))
+    string[] command;
+
+    RunExpected!void run()
+    {
+        import std.array : replace;
+        import run_scope : memoryLimits;
+        import sparkles.base.hw_caps : hwMemoryBytes;
+
+        if (!command.length)
+            return failRun("ci host-run needs a command after --", 2);
+        if (!mem.length || mem == "none")
+            return failRun("ci host-run needs --mem SIZE: the memory the command may use", 2);
+        const limits = memoryLimits(mem, hwMemoryBytes());
+        if (limits.hasError)
+            return failRun(limits.error.replace("--memory-max", "--mem"), 2);
+        version (linux)
+        {
+            import core.time : seconds;
+            import std.conv : to;
+            import host_run : HostRunOptions, hostRun;
+
+            auto o = HostRunOptions(limits.value.max, name);
+            if (grace.length)
+            {
+                try
+                    o.grace = grace.to!uint.seconds;
+                catch (Exception)
+                    return failRun("--grace takes a number of seconds: " ~ grace, 2);
+            }
+            const status = hostRun(command, o);
+            return status == 0 ? ranOk() : failRun(text("ci host-run: ", command[0], " exited with status ", status),
+                status);
+        }
+        else
+            return failRun("ci host-run runs on Linux under systemd only", 2);
+    }
+}
+
 @(Command("slow-tests", shortDescription: "The @slow unittests"))
 struct SlowTestsCommand
 {
@@ -2159,6 +2224,7 @@ int ciMain(string[] args)
     assert(parseCli!Ci(["ci", "test", "--no-coverage", "--from", "base"]));
     assert(parseCli!Ci(["ci", "commits", "build-each", "--packages", "hue"]));
     assert(parseCli!Ci(["ci", "perf", "record", "t", "--", "sh", "-c", "exit 0"]));
+    assert(parseCli!Ci(["ci", "host-run", "--mem", "6G", "--name", "w", "--", "dub", "test", ":wired", "--", "-i", "x"]));
     // `--dry-run` normalization for build/test/run and `ci graph` subcommands.
     assert(normalizeDryRunArgs(["ci", "build", ":base", "--dry-run"])
         == ["ci", "build", ":base", "--dry-run=plan"]);
