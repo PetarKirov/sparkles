@@ -220,7 +220,7 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
         return failRun("could not narrow the sub-packages to shard " ~ where.shard);
     // A placement chooses its legs and whether it collects coverage (OD22);
     // `--legs` overrides the legs, and without either `-t N` runs alone.
-    bool placementSerial, placementParallel;
+    bool placementSerial, placementParallel, placementSlow;
     if (where.placement.length && !sanitize)
     {
         auto loaded = loadPlacements(repoRoot);
@@ -229,6 +229,7 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
             return failRun(text(i"$(loaded.hasError ? loaded.error : "ci/pipeline.json has no placement " ~ where.placement)"));
         placementSerial = p.serialLeg;
         placementParallel = p.parallelLeg;
+        placementSlow = p.slow;
         if (coverage && !p.coverage)
             trace(i"$(where.placement) collects no coverage; testing without -cov");
         coverage = coverage && p.coverage;
@@ -262,8 +263,10 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     {
         if (serialLeg)
             legs ~= TestLeg(1, true, "serial");
+        // A placement that runs its packages' `@slow` tests runs them once, in
+        // the parallel leg (pipeline P11).
         if (parallelLeg)
-            legs ~= TestLeg(parallelN, true, "parallel");
+            legs ~= TestLeg(parallelN, !placementSlow, "parallel");
     }
 
     const names = subPackages.map!(p => p.baseName).array;
