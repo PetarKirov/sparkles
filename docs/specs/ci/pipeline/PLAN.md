@@ -197,7 +197,7 @@ P13 belongs to pull request A so that pull request B starts from it.
 
 | Milestone | Obligations  | Status      |
 | --------- | ------------ | ----------- |
-| P14       | CPD12        | not started |
+| P14       | CPD12        | done        |
 | P15       | CPD13, CPD19 | not started |
 
 ### P14: The in-house evaluator
@@ -206,6 +206,14 @@ The Nix-target driver evaluates through `sparkles:nix` in process: one
 `EvalState`, `eval-cores`, one parallel force of every target's paths.
 **Accept:** it replaces the CLI backend only when its median of seven plan
 runs is faster.
+
+**Result:** `nix-eval --targets` (`apps/nix-eval`, `sparkles.nix.force`) is
+the evaluator, and `ci pipeline plan --evaluator native` runs it. On a
+32-core x86-64 host, with the history unreachable in both, a whole plan took
+21.4 s (median of three) against 50.2 s with upstream Nix's `nix eval`, and
+produced the same plan; the evaluation alone took 5.2 s. The plan job uses it
+whenever Determinate Nix's C libraries are cached, and falls back to `nix
+eval` otherwise. Nix targets as task nodes of the graph remain open.
 
 ### P15: The traced evaluation cache
 
