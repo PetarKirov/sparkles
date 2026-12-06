@@ -132,12 +132,32 @@ jobs:
           NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
         run: ci/with-cache.sh nix build --no-link --print-build-logs .#ci-minimal
 
+      # P14: the in-process evaluator, unless it would compile Determinate
+      # Nix's C libraries here; their pin build caches them for later runs.
+      - name: Build and push the in-process evaluator
+        id: evaluator
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
+        run: |
+          if nix build --dry-run .#nix-eval 2>&1 | grep -qE -- '-nix-(util|store|expr|fetchers|flake|main)-c-[^/]*\.drv'; then
+            echo "Determinate Nix's C libraries are not cached: planning with the nix command."
+            echo "args=--evaluator cli" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ci/with-cache.sh nix build --no-link --print-build-logs .#nix-eval
+          echo "args=--evaluator native --nix-eval $(nix build --no-link --print-out-paths .#nix-eval)/bin/nix-eval" \
+            >> "$GITHUB_OUTPUT"
+
       - name: Plan the jobs
         id: plan
         env:
           CAN_PUSH: ${{ secrets.R2_ACCESS_KEY_ID != '' }}
+          EVALUATOR: ${{ steps.evaluator.outputs.args }}
         run: |
-          args=()
+          read -ra args <<< "$EVALUATOR"
           [ "$CAN_PUSH" = true ] && args+=(--can-push)
           nix run .#ci-minimal -- pipeline plan --provider github --github-output "$GITHUB_OUTPUT" \
             --output "$RUNNER_TEMP/plan.json" --table "$RUNNER_TEMP/plan.txt" "${args[@]}"
