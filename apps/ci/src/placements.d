@@ -94,6 +94,10 @@ struct NixTarget
     string[] systems; ///
     Members members; ///
     string[] caches; /// The caches it requires; empty means the configuration's default.
+    /// The group whose evaluation it shares, and whose reads key the cached
+    /// evaluation (pipeline CPD13): a target that reads the whole repository
+    /// belongs in a group of its own.
+    string evalGroup = "default";
 
     /// The attribute path for `system`.
     string attrFor(string system) const @safe pure
@@ -460,6 +464,12 @@ private string parsePipelineSections(const JSONValue root, ref Placements parsed
                         return "Nix target " ~ target.name ~ " has unknown members " ~ t["members"].str
                             ~ "; members are entries, attrs and recurse";
                 }
+            }
+            if ("evalGroup" in t)
+            {
+                if (!str(t, "evalGroup"))
+                    return "Nix target " ~ target.name ~ "'s evalGroup must be a name";
+                target.evalGroup = t["evalGroup"].str;
             }
             if ("caches" in t)
             {
