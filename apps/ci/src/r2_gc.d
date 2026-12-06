@@ -34,15 +34,18 @@ libcurl's own SigV4 signing (`CURLOPT_AWS_SIGV4`).
 module r2_gc;
 
 import core.time : Duration, days;
-import std.algorithm.iteration : filter, map, splitter;
+import std.algorithm.iteration : filter, map;
 import std.algorithm.searching : canFind, endsWith, startsWith;
 import std.array : array;
 import std.conv : to;
 import std.datetime.systime : SysTime;
 import std.format : format;
-import std.string : indexOf, lineSplitter, strip;
+import std.string : indexOf;
 
 import sparkles.base.expected : Expected, err, ok;
+import sparkles.build_primitives.content_addressing.narinfo : parseNarInfo;
+import sparkles.build_primitives.content_addressing.nix_base32 : isNix32;
+import sparkles.build_primitives.content_addressing.store_path : parseStorePath, parseStorePathBaseName;
 
 /// One object of a bucket listing.
 struct S3Object
@@ -69,22 +72,7 @@ enum Kind : ubyte
     other,   /// Anything else; never deleted.
 }
 
-private enum nixBase32 = "0123456789abcdfghijklmnpqrsvwxyz";
-
-private bool isStoreHash(in char[] s) @safe pure nothrow @nogc
-{
-    if (s.length != 32)
-        return false;
-    foreach (char c; s)
-    {
-        bool found;
-        foreach (char d; nixBase32)
-            found |= c == d;
-        if (!found)
-            return false;
-    }
-    return true;
-}
+private bool isStoreHash(in char[] s) @safe pure nothrow @nogc => s.length == 32 && isNix32(s);
 
 /// The kind of the object at `key`.
 Kind kindOf(string key) @safe pure nothrow @nogc
@@ -118,12 +106,10 @@ unittest
 /// The 32-character hash of a store path or store path basename.
 Expected!(string, string) storeHash(string path) @safe pure
 {
-    import std.path : baseName;
-
-    const base = path.baseName;
-    if (base.length < 33 || base[32] != '-' || !isStoreHash(base[0 .. 32]))
-        return err!string(format("not a store path: %s", path));
-    return ok(base[0 .. 32]);
+    auto p = path.startsWith('/') ? parseStorePath(path) : parseStorePathBaseName(path);
+    if (p.hasError)
+        return err!string(format("not a store path: %s (%s)", path, p.error));
+    return ok(p.value.hashPart.idup);
 }
 
 ///
@@ -235,57 +221,6 @@ unittest
     assert(parseListPage("<Error><Code>AccessDenied</Code></Error>").hasError);
 }
 
-/// What the collector needs from a narinfo.
-struct Narinfo
-{
-    string url;          /// The NAR's key, relative to the bucket (`nar/…`).
-    string[] references; /// Hashes of the store paths it references.
-}
-
-/// Parse a narinfo's `URL` and `References`.
-Expected!(Narinfo, string) parseNarinfo(string text) @safe pure
-{
-    Narinfo info;
-    foreach (line; text.lineSplitter)
-    {
-        const colon = line.indexOf(": ");
-        if (colon < 0)
-            continue;
-        const field = line[0 .. colon], value = line[colon + 2 .. $].strip;
-        if (field == "URL")
-            info.url = value;
-        else if (field == "References")
-        {
-            foreach (reference; value.splitter(' ').filter!(r => r.length))
-            {
-                auto hash = storeHash(reference);
-                if (hash.hasError)
-                    return err!Narinfo(hash.error);
-                info.references ~= hash.value;
-            }
-        }
-    }
-    if (info.url.length == 0)
-        return err!Narinfo("a narinfo without a URL");
-    return ok(info);
-}
-
-///
-@("r2_gc.parseNarinfo.urlAndReferenceHashes")
-@safe pure
-unittest
-{
-    const text = "StorePath: /nix/store/0a4clw4kzxwvs3h0xgd4rsqvzhbbrxrv-hello\n"
-        ~ "URL: nar/1kd3hj2xa0g9v4q2fz5y3bwc9gk4zb8r.nar.zst\nCompression: zstd\n"
-        ~ "References: 0a4clw4kzxwvs3h0xgd4rsqvzhbbrxrv-hello 1b6h99dw7bk4wbn77kbalih42zbc67m1-elfutils\n";
-    const info = parseNarinfo(text).value;
-    assert(info.url == "nar/1kd3hj2xa0g9v4q2fz5y3bwc9gk4zb8r.nar.zst");
-    assert(info.references == ["0a4clw4kzxwvs3h0xgd4rsqvzhbbrxrv", "1b6h99dw7bk4wbn77kbalih42zbc67m1"]);
-
-    assert(parseNarinfo("StorePath: /nix/store/x\nReferences: \n").hasError, "no URL");
-    assert(parseNarinfo("URL: nar/a.nar\nReferences: \n").value.references.length == 0);
-}
-
 /**
 The live set: every store path reachable from `seeds` through narinfo
 references, and the NARs their narinfos name.
@@ -328,16 +263,19 @@ Expected!(LiveSet, string) markLive(alias fetch)(string[] seeds)
                 live.missing ~= hash;
                 continue;
             }
-            auto info = parseNarinfo(texts[i].value);
+            auto info = parseNarInfo(texts[i].value);
             if (info.hasError)
                 return err!LiveSet(format("%s.narinfo: %s", hash, info.error));
             live.nars[info.value.url] = true;
-            foreach (reference; info.value.references)
+            foreach (r; info.value.references)
+            {
+                const reference = r.hashPart.idup;
                 if (reference !in live.paths)
                 {
                     live.paths[reference] = true;
                     next ~= reference;
                 }
+            }
         }
         frontier = next;
     }
@@ -356,7 +294,8 @@ version (unittest)
         import std.algorithm.iteration : joiner;
         import std.conv : text;
 
-        return text("StorePath: /nix/store/", hash, "-p\nURL: nar/", hash, ".nar.zst\nReferences: ",
+        return text("StorePath: /nix/store/", hash, "-p\nURL: nar/", hash, ".nar.zst\n",
+            "NarHash: sha256:0mdqa9w1p6cmli6976v4wi0sw9r4p5prkj7lzfd1877wk11c9c73\nNarSize: 8\nReferences: ",
             references.map!(r => r ~ "-p").joiner(" "), "\n");
     }
 
@@ -393,6 +332,16 @@ unittest
 {
     const res = markLive!(hashes => [err!string("timeout")])([hA]);
     assert(res.hasError);
+}
+
+/// A narinfo the walk cannot read ends it too: deleting on a partial read could delete what it names.
+@("r2_gc.markLive.aCorruptNarinfoEndsTheWalk")
+@safe pure
+unittest
+{
+    auto bucket = [hA: "StorePath: /nix/store/" ~ hA ~ "-p\nURL: nar/a.nar.zst\nReferences: \n"];
+    const res = markLive!(hashes => fetchFrom(bucket, hashes))([hA]);
+    assert(res.hasError && res.error.canFind("NarHash"), res.error);
 }
 
 /// What a collection keeps and deletes.
