@@ -247,6 +247,29 @@
         };
       });
 
+      # The CI pipeline's in-process evaluator (pipeline P14): `nix-eval
+      # --targets` evaluates the Nix targets through sparkles:nix on
+      # Determinate Nix, on every core, for `ci pipeline plan --evaluator
+      # native`. It links the Nix C API through pkg-config, as the shells do.
+      packages.nix-eval = config.legacyPackages.buildSparklesApp (finalAttrs: {
+        pname = "nix-eval";
+        version = "0.1.0";
+
+        # Through the `.pc` files of nix/shells/nix-c-api.nix only, as the
+        # shells link it: their headers are the ones ImportC can parse, and
+        # the libraries in buildInputs would put Nix's own `.pc` files first.
+        nativeBuildInputs = [ pkgs.pkg-config ];
+        env = config.legacyPackages.d-toolchain.env // {
+          PKG_CONFIG_PATH = config.legacyPackages.nixCApi.determinate.pkgConfigPath;
+          PKG_CONFIG_PATH_FOR_TARGET = config.legacyPackages.nixCApi.determinate.pkgConfigPath;
+        };
+
+        meta = {
+          description = "Evaluate Nix expressions, flake outputs and the CI pipeline's targets via sparkles:nix";
+          mainProgram = finalAttrs.pname;
+        };
+      });
+
       # The development shells' `dub` (ci CIC30): `dub build|test|run` of a
       # package of a sparkles checkout goes to `ci`, everything else to the
       # pinned dub, which the shells name as `$SPARKLES_REAL_DUB`. Installed

@@ -154,10 +154,10 @@ P13 belongs to pull request A so that pull request B starts from it.
 
 ## Pull request B — the in-house evaluator and its cache
 
-| Milestone | Obligations  | Status      |
-| --------- | ------------ | ----------- |
-| P14       | CPD12        | not started |
-| P15       | CPD13, CPD19 | not started |
+| Milestone | Obligations  | Status |
+| --------- | ------------ | ------ |
+| P14       | CPD12        | done   |
+| P15       | CPD13, CPD19 | done   |
 
 ### P14: The in-house evaluator
 
@@ -166,6 +166,14 @@ The Nix-target driver evaluates through `sparkles:nix` in process: one
 **Accept:** it replaces the CLI backend only when its median of seven plan
 runs is faster.
 
+**Result:** `nix-eval --targets` (`apps/nix-eval`, `sparkles.nix.force`) is
+the evaluator, and `ci pipeline plan --evaluator native` runs it. On a
+32-core x86-64 host, with the history unreachable in both, a whole plan took
+21.4 s (median of three) against 50.2 s with upstream Nix's `nix eval`, and
+produced the same plan; the evaluation alone took 5.2 s. The plan job uses it
+whenever Determinate Nix's C libraries are cached, and falls back to `nix
+eval` otherwise. Nix targets as task nodes of the graph remain open.
+
 ### P15: The traced evaluation cache
 
 The Sparkles fork of Determinate's `nix-src` with the tracing patch,
@@ -173,6 +181,17 @@ registered as a toolchain component; version 1 of the cache in the shared
 store. **Accept:** a commit that touches no file a target read reuses its
 out paths; a commit that changes one such file re-evaluates that target's
 group; a cold run and a cached run plan byte-identical plans (CIP5).
+
+**Result:** the patch is `nix/patches/determinate-source-read-hook.patch`
+(upstreaming UN1), applied to the pinned source until a fork repository
+holds it. A target's `evalGroup` names its group; Android's APKs embed the
+whole repository, so they read every file and form a group of their own.
+On a 32-core host: a cold plan 26.1 s; a warm one 15.7 s, both groups
+reused, the plan byte-identical; after editing a file no target read, the
+default group was reused and the Android group evaluated again, the plan
+byte-identical; after editing a file the default group read, both groups
+evaluated again. What remains of a warm plan is mostly the narinfo
+requests, one at a time.
 
 ## Separate efforts
 

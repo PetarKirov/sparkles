@@ -14,7 +14,7 @@
 /// exercises the whole extraction API.
 module app;
 
-import std.array : appender, Appender, split;
+import std.array : appender, Appender, join, split;
 import std.conv : to;
 import std.stdio : stderr, writeln;
 
@@ -37,6 +37,16 @@ int main(string[] args)
             return usage(0);
         else if (arg == "--flake" || arg == "-f")
             flakeMode = true;
+        else if (arg == "--targets")
+        {
+            if (++i >= args.length)
+                return usage(2);
+            const spec = args[i];
+            string reads;
+            if (i + 2 < args.length && args[i + 1] == "--reads")
+                reads = args[i + 2];
+            return runTargets(spec, reads);
+        }
         else if (arg == "-I" || arg == "--include")
         {
             if (++i >= args.length)
@@ -92,6 +102,9 @@ private int usage(int code)
     sink("");
     sink("options:");
     sink("  -f, --flake                 lock and evaluate a flake reference");
+    sink("  --targets <spec.json>       the CI pipeline's Nix targets: each output's drv and out paths,");
+    sink("                              evaluated in parallel (pipeline P14); `--reads FILE`");
+    sink("                              after it records what the evaluation read (CPD13)");
     sink("  -I, --include <path>        add a path to the Nix search path (<...>)");
     sink("  -s, --store <uri>           store URI (default: dummy:// for expr, \"\" for flake)");
     sink("  -h, --help                  display this help and exit");
@@ -330,4 +343,172 @@ private void renderValueImpl(ref EvalState es, in Value v, ref Appender!string w
         w.put("«failed»");
         break;
     }
+}
+
+/**
+The CI pipeline's in-process evaluator (pipeline P14): the spec file names a
+flake and its targets,
+
+---
+{
+    "flake": "git+file:///repo",
+    "targets": [
+        { "name": "desktop", "system": "x86_64-linux",
+            "path": ["packages", "x86_64-linux", "all-desktop"], "members": "entries" }
+    ]
+}
+---
+
+and stdout receives `{ "<system>": { "<target>": { "<member>": { "out", "drv" } } } }`,
+a target that is one output holding the member `""`, as the planner's
+command-line backend gives it. Evaluation is pure of import-from-derivation
+and runs on every core Determinate Nix offers. Every attribute that fails is
+named on stderr, after the others were evaluated, and the exit status is 1.
+*/
+private int runTargets(string specPath, string readsPath = null)
+{
+    import std.file : readText;
+    import std.json : JSONValue, parseJSON;
+    import std.stdio : write;
+
+    struct Spec
+    {
+        string name, system;
+        string[] path;
+        Members members;
+    }
+
+    JSONValue spec;
+    try
+        spec = parseJSON(readText(specPath));
+    catch (Exception e)
+    {
+        stderr.writeln("nix-eval: cannot read ", specPath, ": ", e.msg);
+        return 2;
+    }
+    Spec[] specs;
+    foreach (t; spec["targets"].array)
+    {
+        Spec one;
+        one.name = t["name"].str;
+        one.system = t["system"].str;
+        foreach (p; t["path"].array)
+            one.path ~= p.str;
+        const m = t["members"].str;
+        one.members = m == "entries" ? Members.entries : m == "attrs" ? Members.attrs : Members.none;
+        if (m != "entries" && m != "attrs" && m != "none")
+        {
+            stderr.writeln("nix-eval: target ", one.name, ": members ", m, " is not supported in process");
+            return 2;
+        }
+        specs ~= one;
+    }
+
+    auto enabled = setSetting("experimental-features", "flakes");
+    if (enabled.hasError)
+        return fail("could not enable flakes", enabled.error);
+    auto store = Store.open("");
+    if (store.hasError)
+        return fail("could not open the store", store.error);
+    auto fetch = FetchersSettings.create();
+    if (fetch.hasError)
+        return fail("fetchers settings", fetch.error);
+    auto flake = FlakeSettings.create();
+    if (flake.hasError)
+        return fail("flake settings", flake.error);
+
+    auto builder = EvalStateBuilder.create(store.value);
+    builder.flakes(flake.value);
+    builder.setting("allow-import-from-derivation", "false");
+    builder.setting("eval-cores", "0");
+    auto state = builder.build();
+    if (state.hasError)
+        return fail("could not build the evaluator", state.error);
+    auto es = state.value;
+
+    auto parseFlags = FlakeReferenceParseFlags.create(flake.value);
+    if (parseFlags.hasError)
+        return fail("parse flags", parseFlags.error);
+    auto parsed = FlakeReference.parse(fetch.value, flake.value, parseFlags.value, spec["flake"].str);
+    if (parsed.hasError)
+        return fail("could not parse the flake reference", parsed.error);
+    auto lockFlags = FlakeLockFlags.create(flake.value);
+    if (lockFlags.hasError)
+        return fail("lock flags", lockFlags.error);
+    auto locked = LockedFlake.lock(fetch.value, flake.value, es, lockFlags.value, parsed.value[0]);
+    if (locked.hasError)
+        return fail("could not lock the flake", locked.error);
+    auto outputs = locked.value.outputs(flake.value, es);
+    if (outputs.hasError)
+        return fail("could not evaluate flake outputs", outputs.error);
+
+    // What the evaluation reads, from here on: locking copied the flake to
+    // the store, which `flake.lock` and the source's own reads stand for.
+    string selfPath;
+    if (readsPath.length)
+    {
+        auto self = es.requireAttr(outputs.value, "outPath");
+        if (!self.hasError)
+        {
+            auto text = es.requireString(self.value);
+            if (!text.hasError)
+                selfPath = text.value;
+        }
+        if (!selfPath.length || !startTracingSourceReads())
+            readsPath = null;
+    }
+
+    ForceTarget[] targets;
+    foreach (t; specs)
+        targets ~= ForceTarget(t.path, t.members);
+    auto results = forceAttrPaths(es, outputs.value, targets, ForceOptions(["drvPath", "outPath"], 0));
+
+    // `self <store path>`, then `<op> <path>` per read, tab-separated.
+    if (readsPath.length)
+    {
+        import std.file : fileWrite = write;
+
+        string lines = "self\t" ~ selfPath ~ "\n";
+        foreach (r; stopTracingSourceReads())
+            lines ~= r.op ~ "\t" ~ r.path ~ "\n";
+        fileWrite(readsPath, lines);
+    }
+
+    // Results come target by target, member by member, a leaf at a time.
+    JSONValue root = JSONValue(string[string].init);
+    string[] failures;
+    foreach (r; results)
+    {
+        size_t which = specs.length;
+        foreach (k, t; specs)
+            if (r.path.length > t.path.length && r.path[0 .. t.path.length] == t.path)
+                which = which == specs.length || specs[which].path.length < t.path.length ? k : which;
+        if (which == specs.length)
+            continue;
+        const t = specs[which];
+        auto rest = r.path[t.path.length .. $ - 1];
+        if (t.members == Members.entries && rest.length && rest[0] == "entries")
+            rest = rest[1 .. $];
+        const member = rest.length ? rest.join(".") : "";
+        if (r.value.hasError)
+        {
+            failures ~= r.path.join(".") ~ ": " ~ r.value.error.message;
+            continue;
+        }
+        if (t.system !in root)
+            root[t.system] = JSONValue(string[string].init);
+        if (t.name !in root[t.system])
+            root[t.system][t.name] = JSONValue(string[string].init);
+        if (member !in root[t.system][t.name])
+            root[t.system][t.name][member] = JSONValue(string[string].init);
+        root[t.system][t.name][member][r.path[$ - 1] == "drvPath" ? "drv" : "out"] = r.value.value;
+    }
+    if (failures.length)
+    {
+        foreach (f; failures)
+            stderr.writeln("nix-eval: ", f);
+        return 1;
+    }
+    write(root.toString);
+    return 0;
 }

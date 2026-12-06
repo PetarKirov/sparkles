@@ -48,6 +48,14 @@ insert_final_newline = unset
 trim_trailing_whitespace = unset
 indent_size = unset
 
+# Patches carried on pinned sources: their context lines must match the
+# source byte for byte.
+[nix/patches/**]
+trim_trailing_whitespace = unset
+insert_final_newline = unset
+indent_style = unset
+indent_size = unset
+
 # The DSV sample corpus: the defect fixture deliberately carries a BOM, CRLF
 # terminators and no trailing newline (docs/specs/hue/dsv-preview.md DSM3).
 [apps/hue/samples/dsv/**]

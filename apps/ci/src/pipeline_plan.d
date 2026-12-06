@@ -453,14 +453,157 @@ string planTable(in Plan plan) @safe
 // === The impure half ===
 
 /**
+The spec `nix-eval --targets` reads (pipeline P14): the flake and each
+target's attribute path per system. A `recurse` target has no in-process
+form, so the native evaluator is not used when one is declared.
+*/
+string nativeSpec(string flakeRef, in NixTarget[] targets) @safe
+{
+    import std.array : split;
+
+    JSONValue[] list;
+    foreach (t; targets)
+        foreach (system; t.systems)
+            list ~= JSONValue([
+                "name": JSONValue(t.name),
+                "system": JSONValue(system),
+                "path": JSONValue(t.attrFor(system).split(".")),
+                "members": JSONValue(t.members == Members.entries ? "entries" : t.members == Members.attrs ? "attrs"
+                    : t.members == Members.recurse ? "recurse" : "none"),
+            ]);
+    JSONValue root = ["flake": JSONValue(flakeRef), "targets": JSONValue(list)];
+    return root.toString(JSONOptions.doNotEscapeSlashes);
+}
+
+///
+@("pipelinePlan.nativeSpec.perSystem")
+@safe
+unittest
+{
+    const spec = parseJSON(nativeSpec("git+file:///r", testTargets[0 .. 1]));
+    assert(spec["flake"].str == "git+file:///r");
+    const ts = (() @trusted => spec["targets"].array)();
+    assert(ts.length == 2 && ts[1]["system"].str == "aarch64-darwin" && ts[1]["members"].str == "entries");
+    assert((() @trusted => ts[0]["path"].array.map!(p => p.str).array)() == ["packages", "x86_64-linux", "all-desktop"]);
+}
+
+/// `program`'s real path: a store path pins the evaluator and its Nix build.
+private string realProgram(string program) @trusted
+{
+    import std.file : exists, readLink, isSymlink;
+    import std.path : absolutePath, buildPath;
+    import std.process : environment;
+
+    string found = program;
+    if (program.indexOf('/') < 0)
+        foreach (dir; environment.get("PATH", "").splitColon)
+            if (exists(buildPath(dir, program)))
+            {
+                found = buildPath(dir, program);
+                break;
+            }
+    try
+    {
+        import core.sys.posix.stdlib : realpath;
+        import core.stdc.stdlib : free;
+        import std.string : fromStringz, toStringz;
+
+        auto resolved = realpath(found.toStringz, null);
+        if (resolved is null)
+            return found;
+        scope (exit) free(resolved);
+        return resolved.fromStringz.idup;
+    }
+    catch (Exception)
+        return found;
+}
+
+private string[] splitColon(string s) @safe pure
+{
+    import std.array : split;
+
+    return s.split(":");
+}
+
+private void infoLine(string text) @trusted
+{
+    import std.stdio : stderr;
+
+    stderr.writeln("info: ", text);
+}
+
+/// Which evaluator the plan uses (pipeline CPD12).
+enum Evaluator : ubyte
+{
+    cli, /// `nix eval` of one expression for every system.
+    native, /// `nix-eval --targets`: `sparkles:nix` in process, on every core.
+}
+
+/**
 Evaluate every Nix target. On a failure, each target of each system is
 evaluated alone, so the error names every attribute that failed (CIP11).
 */
-Expected!(NixOutput[], string) evaluateTargets(string repoRoot, in NixTarget[] targets) @trusted
+Expected!(NixOutput[], string) evaluateTargets(string repoRoot, in NixTarget[] targets,
+    Evaluator evaluator = Evaluator.cli, string nixEval = "nix-eval") @trusted
 {
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
     import sparkles.core_cli.process_utils : runCaptured;
 
     const flakeRef = "git+file://" ~ repoRoot;
+    if (evaluator == Evaluator.native && !targets.canFind!(t => t.members == Members.recurse))
+    {
+        import std.file : exists, readText;
+        import sparkles.core_cli.process_utils : isInPath;
+        import eval_cache : cacheKey, classifyReads, lookup, readTracked, store;
+
+        // CPD13: each evaluation group is evaluated, and cached, on its own;
+        // a group is reused when nothing it read has changed.
+        const lockPath = buildPath(repoRoot, "flake.lock");
+        const lock = exists(lockPath) ? readText(lockPath) : "";
+        const program = realProgram(nixEval);
+        string[] groups;
+        foreach (t; targets)
+            if (!groups.canFind(t.evalGroup))
+                groups ~= t.evalGroup;
+        groups.sort();
+        NixOutput[] all;
+        foreach (group; groups)
+        {
+            const members = targets.filter!(t => t.evalGroup == group).array;
+            const spec = nativeSpec(flakeRef, members);
+            const key = cacheKey(program, spec, lock);
+            string evaluation = lookup(key, repoRoot);
+            if (evaluation !is null)
+                infoLine("evaluation group " ~ group ~ " is reused: nothing it read has changed");
+            else
+            {
+                const tracked = readTracked(repoRoot);
+                const specPath = buildPath(tempDir, format("sparkles-plan-spec-%d-%s.json", thisProcessID, group));
+                const readsPath = specPath ~ ".reads";
+                write(specPath, spec);
+                scope (exit)
+                {
+                    remove(specPath);
+                    if (exists(readsPath))
+                        remove(readsPath);
+                }
+                const native = runCaptured([nixEval, "--targets", specPath, "--reads", readsPath], workDir: repoRoot);
+                if (!native.succeeded)
+                    return err!(NixOutput[])("Nix targets failed to evaluate:\n  " ~ native.stderr);
+                if (exists(readsPath))
+                    store(key, tracked, classifyReads(readText(readsPath), repoRoot), native.stdout);
+                evaluation = native.stdout;
+            }
+            auto outputs = parseEvaluation(evaluation, members);
+            if (outputs.hasError)
+                return outputs;
+            all ~= outputs.value;
+        }
+        all.sort!((a, b) => a.system < b.system || (a.system == b.system && a.item < b.item));
+        return ok(all);
+    }
     const all = runCaptured(evalArgs(evalExpression(flakeRef, targets)), workDir: repoRoot);
     if (all.succeeded)
         return parseEvaluation(all.stdout, targets);
@@ -613,6 +756,8 @@ struct PlanRequest
     string historyRemote; ///
     bool canPush; /// Whether the run holds credentials for the required caches.
     bool local; /// Print the plan as a table.
+    Evaluator evaluator; /// Which evaluator evaluates the Nix targets.
+    string nixEval = "nix-eval"; /// The `nix-eval` the native evaluator runs.
     string table; /// Also write the table to this file; empty for none.
 }
 
@@ -645,7 +790,7 @@ Expected!(Plan, string) makePlan(string repoRoot, in PlanRequest request, out st
     inputs.canPush = request.canPush;
     if (config.nixTargets.length)
     {
-        auto outputs = evaluateTargets(repoRoot, config.nixTargets);
+        auto outputs = evaluateTargets(repoRoot, config.nixTargets, request.evaluator, request.nixEval);
         if (outputs.hasError)
             return err!Plan(outputs.error);
         inputs.outputs = outputs.value;

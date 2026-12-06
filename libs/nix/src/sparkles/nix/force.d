@@ -26,6 +26,9 @@ enum Members
     /// Each attribute of the target's `entries` attribute set is an output,
     /// in name order (the `"members": "entries"` of the CI pipeline).
     entries,
+    /// Each attribute of the target's own attribute set is an output, in name
+    /// order (the `"members": "attrs"` of the CI pipeline).
+    attrs,
 }
 
 /// One target: an attribute path below the root value, and how it expands.
@@ -171,19 +174,27 @@ private Output[] expandTarget(ref EvalState es, in Value root, in ForceTarget ta
         auto entries = es.requireAttr(current, "entries");
         if (entries.hasError)
             return [Output(entriesPath, Value.init, entries.error)];
-        auto names = es.attrNames(entries.value);
-        if (names.hasError)
-            return [Output(entriesPath, Value.init, names.error)];
-        Output[] outs;
-        foreach (name; names.value)
-        {
-            auto member = es.requireAttr(entries.value, name);
-            outs ~= member.hasError
-                ? Output(entriesPath ~ name, Value.init, member.error)
-                : Output(entriesPath ~ name, member.value, NixError.init);
-        }
-        return outs;
+        return expandMembers(es, entries.value, entriesPath);
+    case Members.attrs:
+        return expandMembers(es, current, path);
     }
+}
+
+/// Each attribute of `set`, in name order, as an output below `prefix`.
+private Output[] expandMembers(ref EvalState es, Value set, string[] prefix)
+{
+    auto names = es.attrNames(set);
+    if (names.hasError)
+        return [Output(prefix, Value.init, names.error)];
+    Output[] outs;
+    foreach (name; names.value)
+    {
+        auto member = es.requireAttr(set, name);
+        outs ~= member.hasError
+            ? Output(prefix ~ name, Value.init, member.error)
+            : Output(prefix ~ name, member.value, NixError.init);
+    }
+    return outs;
 }
 
 /// Runs `work(state, i)` for every `i` below `n`, each exactly once, on up to
@@ -359,6 +370,7 @@ unittest
             };
             broken = { entries = throw "no entries"; };
             plain = { drvPath = "P"; };
+            set = { y = { drvPath = "Y"; }; x = { drvPath = "X"; }; };
         }
     `);
     assert(!root.hasError, root.hasError ? root.error.message : "");
@@ -367,9 +379,10 @@ unittest
         ForceTarget(["missing", "x"]),
         ForceTarget(["broken"], Members.entries),
         ForceTarget(["plain"]),
+        ForceTarget(["set"], Members.attrs),
     ], ForceOptions(["drvPath"], 0));
 
-    assert(r.length == 6, format!"%s"(r.length));
+    assert(r.length == 8, format!"%s"(r.length));
     assert(r[0].path == ["tests", "entries", "a", "drvPath"] && r[0].value.value == "A");
     assert(r[1].path == ["tests", "entries", "b", "drvPath"] && r[1].value.value == "B");
     assert(r[2].path == ["tests", "entries", "c", "drvPath"] && r[2].value.hasError);
@@ -379,6 +392,8 @@ unittest
     assert(r[4].path == ["broken", "entries", "drvPath"]
         && r[4].value.error.message.canFind("no entries"), r[4].value.error.message);
     assert(r[5].path == ["plain", "drvPath"] && r[5].value.value == "P");
+    assert(r[6].path == ["set", "x", "drvPath"] && r[6].value.value == "X", "attrs: each member, in name order");
+    assert(r[7].path == ["set", "y", "drvPath"] && r[7].value.value == "Y");
 }
 
 // Upstream Nix evaluates on one thread at a time, so its configuration has

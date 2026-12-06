@@ -299,6 +299,13 @@ struct PipelineCommand
         @(Option(`table`, description: "Also write the plan as a table to this file, for a report."))
         string table;
 
+        @(Option(`evaluator`, description: "cli (`nix eval`, the default) or native (`nix-eval --targets`, "
+            ~ "sparkles:nix in process)."))
+        string evaluator = "cli";
+
+        @(Option(`nix-eval`, description: "The nix-eval program the native evaluator runs (default: nix-eval on PATH)."))
+        string nixEval = "nix-eval";
+
         @(Flatten) HistoryOptions history;
 
         RunExpected!void run()
@@ -309,9 +316,14 @@ struct PipelineCommand
             string p = provider.length ? provider : environment.get("GITHUB_ACTIONS") == "true" ? "github" : "local";
             if (!["github", "circleci", "local"].canFind(p))
                 return failRun("--provider takes github, circleci or local", 2);
+            import pipeline_plan : Evaluator;
+
+            if (evaluator != "cli" && evaluator != "native")
+                return failRun("--evaluator takes cli or native", 2);
             return runPipelinePlan(PlanRequest(provider: p == "local" ? "github" : p, output: output,
                 githubOutput: githubOutput, historyRemote: history.historyRemote, canPush: canPush,
-                local: p == "local", table: table));
+                local: p == "local", table: table,
+                evaluator: evaluator == "native" ? Evaluator.native : Evaluator.cli, nixEval: nixEval));
         }
     }
 
