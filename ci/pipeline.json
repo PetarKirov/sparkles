@@ -195,6 +195,51 @@
       "name": "npm-wired",
       "attr": "checks.{system}.npm-wired",
       "systems": ["x86_64-linux", "aarch64-linux"]
+    },
+    {
+      "name": "text-wasm",
+      "attr": "packages.{system}.text-wasm",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "table-wasm",
+      "attr": "packages.{system}.table-wasm",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "wired-wasm",
+      "attr": "packages.{system}.wired-wasm",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "dub-manifest-nix-wasm",
+      "attr": "packages.{system}.dub-manifest-nix-wasm",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "ui-shaders",
+      "attr": "packages.{system}.ui-shaders",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "vulkan-wsi-shaders",
+      "attr": "packages.{system}.vulkan-wsi-shaders",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "text-wasm-emulator",
+      "attr": "checks.{system}.text-wasm-emulator",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "table-wasm-emulator",
+      "attr": "checks.{system}.table-wasm-emulator",
+      "systems": ["aarch64-linux"]
+    },
+    {
+      "name": "wired-wasm-emulator",
+      "attr": "checks.{system}.wired-wasm-emulator",
+      "systems": ["aarch64-linux"]
     }
   ],
   "budgets": {
