@@ -816,7 +816,7 @@ slot.
 
 **BGW18: Freshness is an event.** A task's identity **must not** contain a
 content id (invariant 6;
-[OBD2](../observability/SPEC.md#_11-run-records)). When a command enables
+[OBD2](../../ci/observability/SPEC.md#_11-run-records)). When a command enables
 freshness for a node, the executor's caller supplies a function from a node
 to its input identity, and the executor reports what it decided:
 
@@ -829,7 +829,7 @@ struct TaskStale { TaskIndex task; StaleReason reason; }
 ```
 
 The reasons are those the observability specification records for a miss
-([OBA8](../observability/SPEC.md#_4-action-metrics)), with two more for
+([OBA8](../../ci/observability/SPEC.md#_4-action-metrics)), with two more for
 tasks outside the build graph: no recorded result, and a prerequisite that
 ran. A reporter can then say why each task ran, in terms of a path.
 

@@ -418,7 +418,7 @@ system. A declared output is a file or a directory tree; a generator whose
 file names depend on its inputs declares its output directory. The action
 **must** fail if it produced an output outside its declarations, or did not
 produce a declared one. Files it writes into its measurement directory
-([observability OBD8](../observability/SPEC.md#_11-run-records)) are not
+([observability OBD8](../../ci/observability/SPEC.md#_11-run-records)) are not
 outputs.
 
 **BGA4: Explicit environment.** Every action **must** run with the environment
@@ -527,12 +527,12 @@ hit (invariant 5). That includes a hit on a failed action that BGA9 publishes.
 
 An action's measurements are recorded beside its diagnostics, outside every
 key and every declared output
-([observability OBD8](../observability/SPEC.md#_11-run-records)).
+([observability OBD8](../../ci/observability/SPEC.md#_11-run-records)).
 
 **BGA8: Graph exposure.** The build graph **must** expose its actions as task
 nodes with stable ids, typed actions and resource claims, so that the task-DAG
 executor can run them (see [task DAG](../task-dag/SPEC.md)). Their form is
-the one [observability OBD2](../observability/SPEC.md#_11-run-records) states,
+the one [observability OBD2](../../ci/observability/SPEC.md#_11-run-records) states,
 so that measurements line up across toolchain bumps; BGA8 adopts it at E2
 (see [PLAN.md](./PLAN.md)). Edges between actions are ordinary `onSuccess`
 task edges. Every action but a `test` looks its result up first (task-DAG
@@ -1413,7 +1413,7 @@ _Rationale:_ a determinism check must run cold and unshared, or it tests the
 cache ([reproducibility](../../../research/build-systems/reproducibility.md)).
 Which actions are checked, and when, is the consumer's policy; `ci` checks a
 sample on every CI run
-([CIC13](../../ci/task-dag/SPEC.md#_1-3-ci-pipeline)).
+([CIC13](../../ci/pipeline/SPEC.md#_11-the-ci-pipeline-command)).
 
 **BGS10: Format versions.** The store's layout version names its directory
 (BGS1), so two revisions of the build graph with different layouts use
@@ -1578,7 +1578,7 @@ blobs (`putBlob` / `readBlob`) alongside action results under `results/<key>/`:
 
 The store also reports each lookup's outcome and miss reason, and keeps a
 bounded journal of evicted keys to tell an eviction from a first build
-([observability §4.1](../observability/SPEC.md#_4-1-the-cache-family)).
+([observability §4.1](../../ci/observability/SPEC.md#_4-1-the-cache-family)).
 
 ## 7. Generators
 
@@ -1836,7 +1836,7 @@ key, looked up by asking whether the path exists.
 
 A task skipped by a shared verdict carries the run-record id of the run that
 published it, as
-[observability OBD9](../observability/SPEC.md#_11-run-records) requires.
+[observability OBD9](../../ci/observability/SPEC.md#_11-run-records) requires.
 
 _Rationale:_ BGX3 compares machine facts on reuse, but an existence query
 cannot compare anything, so the facts enter the key. The gate keeps a run whose
@@ -1853,7 +1853,7 @@ import-from-derivation: every derivation is known before any builds.
 **BGN1: Same graph.** The Nix backend **must** lower the actions §4 defines, with
 the same declared keys, argument vectors and declared outputs as the local
 backend, plus the separate measurement output
-([observability OBD8](../observability/SPEC.md#_11-run-records)).
+([observability OBD8](../../ci/observability/SPEC.md#_11-run-records)).
 
 - **Staging helper:** each derivation's builder is a small, deterministic
   staging helper. It copies or hard-links each store input, never symlinks it,
@@ -1924,7 +1924,7 @@ inputs, and a generator tool's determinism is not checked by the graph.
 
 **BGN5: Agreement.** For the same declared key and manifest, the local backend
 and the Nix backend **must** produce interchangeable outputs. The measurement
-output ([observability OBD8](../observability/SPEC.md#_11-run-records)) is not
+output ([observability OBD8](../../ci/observability/SPEC.md#_11-run-records)) is not
 compared. The agreement oracle in
 [testing.md](./testing.md#oracle-6-backend-agreement) checks it.
 

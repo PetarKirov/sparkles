@@ -294,7 +294,7 @@ Gate:
   number of derivations, the bytes staged, and the edit loop's time against
   the local backend's are measured and recorded. They are D2's revisit
   measurement. Their definitions belong to the build-primitives observability
-  specification (`docs/specs/build-primitives/observability/`), which this
+  specification (`docs/specs/ci/observability/`), which this
   plan does not restate.
 
 ## E5: Cross-compilation
