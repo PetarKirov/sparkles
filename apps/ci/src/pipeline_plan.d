@@ -453,14 +453,70 @@ string planTable(in Plan plan) @safe
 // === The impure half ===
 
 /**
+The spec `nix-eval --targets` reads (pipeline P14): the flake and each
+target's attribute path per system. A `recurse` target has no in-process
+form, so the native evaluator is not used when one is declared.
+*/
+string nativeSpec(string flakeRef, in NixTarget[] targets) @safe
+{
+    import std.array : split;
+
+    JSONValue[] list;
+    foreach (t; targets)
+        foreach (system; t.systems)
+            list ~= JSONValue([
+                "name": JSONValue(t.name),
+                "system": JSONValue(system),
+                "path": JSONValue(t.attrFor(system).split(".")),
+                "members": JSONValue(t.members == Members.entries ? "entries" : t.members == Members.attrs ? "attrs"
+                    : t.members == Members.recurse ? "recurse" : "none"),
+            ]);
+    JSONValue root = ["flake": JSONValue(flakeRef), "targets": JSONValue(list)];
+    return root.toString(JSONOptions.doNotEscapeSlashes);
+}
+
+///
+@("pipelinePlan.nativeSpec.perSystem")
+@safe
+unittest
+{
+    const spec = parseJSON(nativeSpec("git+file:///r", testTargets[0 .. 1]));
+    assert(spec["flake"].str == "git+file:///r");
+    const ts = (() @trusted => spec["targets"].array)();
+    assert(ts.length == 2 && ts[1]["system"].str == "aarch64-darwin" && ts[1]["members"].str == "entries");
+    assert((() @trusted => ts[0]["path"].array.map!(p => p.str).array)() == ["packages", "x86_64-linux", "all-desktop"]);
+}
+
+/// Which evaluator the plan uses (pipeline CPD12).
+enum Evaluator : ubyte
+{
+    cli, /// `nix eval` of one expression for every system.
+    native, /// `nix-eval --targets`: `sparkles:nix` in process, on every core.
+}
+
+/**
 Evaluate every Nix target. On a failure, each target of each system is
 evaluated alone, so the error names every attribute that failed (CIP11).
 */
-Expected!(NixOutput[], string) evaluateTargets(string repoRoot, in NixTarget[] targets) @trusted
+Expected!(NixOutput[], string) evaluateTargets(string repoRoot, in NixTarget[] targets,
+    Evaluator evaluator = Evaluator.cli, string nixEval = "nix-eval") @trusted
 {
+    import std.file : remove, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
     import sparkles.core_cli.process_utils : runCaptured;
 
     const flakeRef = "git+file://" ~ repoRoot;
+    if (evaluator == Evaluator.native && !targets.canFind!(t => t.members == Members.recurse))
+    {
+        const specPath = buildPath(tempDir, format("sparkles-plan-spec-%d.json", thisProcessID));
+        write(specPath, nativeSpec(flakeRef, targets));
+        scope (exit) remove(specPath);
+        const native = runCaptured([nixEval, "--targets", specPath], workDir: repoRoot);
+        if (native.succeeded)
+            return parseEvaluation(native.stdout, targets);
+        return err!(NixOutput[])("Nix targets failed to evaluate:\n  " ~ native.stderr);
+    }
     const all = runCaptured(evalArgs(evalExpression(flakeRef, targets)), workDir: repoRoot);
     if (all.succeeded)
         return parseEvaluation(all.stdout, targets);
@@ -613,6 +669,8 @@ struct PlanRequest
     string historyRemote; ///
     bool canPush; /// Whether the run holds credentials for the required caches.
     bool local; /// Print the plan as a table.
+    Evaluator evaluator; /// Which evaluator evaluates the Nix targets.
+    string nixEval = "nix-eval"; /// The `nix-eval` the native evaluator runs.
     string table; /// Also write the table to this file; empty for none.
 }
 
@@ -645,7 +703,7 @@ Expected!(Plan, string) makePlan(string repoRoot, in PlanRequest request, out st
     inputs.canPush = request.canPush;
     if (config.nixTargets.length)
     {
-        auto outputs = evaluateTargets(repoRoot, config.nixTargets);
+        auto outputs = evaluateTargets(repoRoot, config.nixTargets, request.evaluator, request.nixEval);
         if (outputs.hasError)
             return err!Plan(outputs.error);
         inputs.outputs = outputs.value;
