@@ -1,0 +1,11 @@
+StorePath: /nix/store/dw402azxjrgrzrk6j0p66wkqrab5mwgw-hello-2.12.2.tar.gz
+URL: nar/089sv6p3nsd91qbq6afjdnjicq8vr07b7z661m49v5abdbwa5chp.nar.xz
+Compression: xz
+FileHash: sha256:089sv6p3nsd91qbq6afjdnjicq8vr07b7z661m49v5abdbwa5chp
+FileSize: 1168732
+NarHash: sha256:07gdw2x84hcn9m51walamc4g3mx8lz9nrxh8qwjadyrgh4pw9pqj
+NarSize: 1168632
+References: 
+Deriver: yn3vqd4wc750w2mf0jssfi6h9sghr1ry-hello-2.12.2.tar.gz.drv
+Sig: cache.nixos.org-1:SBUbPzWhr0saeNccgl86GZPmJq4S03tPRhhCTyX4DCwcT1riA0mhxXA6EON5XSOqbF71/qMJhVeqFNWbFc3zDg==
+CA: fixed:sha256:1aqq1379syjckf0wdn9vs6wfbapnj9zfikhiykf29k4jq9nrk6js

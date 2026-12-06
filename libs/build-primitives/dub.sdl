@@ -65,6 +65,9 @@ configuration "unittest" {
     // Scratch-tree fixtures for the `git check-ignore` parity gate. test-utils
     // depends only on `sparkles:base`, so this closes no dependency cycle.
     dependency "sparkles:test-utils" path="../.."
+    // The narinfo fixtures and what `nix path-info` says of them, the oracle
+    // of `content_addressing.narinfo` (ci pipeline testing.md §1).
+    stringImportPaths "test/data"
 
     dflags "-checkaction=context" "-allinst"
 }
@@ -79,6 +82,7 @@ configuration "allocation-audit" {
     dependency "sparkles:test-runner" path="../.."
     dependency "sparkles:base" path="../.."
     dependency "sparkles:test-utils" path="../.."
+    stringImportPaths "test/data"
 
     versions "FilesetAllocationAudit"
     dflags "-checkaction=context" "-allinst"

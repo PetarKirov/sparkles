@@ -1,0 +1,10 @@
+StorePath: /nix/store/45iz365bm9kwm02x4ll7njn7vfqphq8h-dmd-2.112.1
+URL: nar/68b3134e-e248-4196-88f4-0bd9a7e5f476.nar.zst
+Compression: zstd
+FileHash: sha256:9afb37a6a7797f4a0b801ce2ca2100476daf0080670f97673a586661c7692e8e
+FileSize: 22986720
+NarHash: sha256:03l6xzf52xsdxxn308dhizmip915sgh713s7zd0wx3wfxwckf6x6
+NarSize: 127740376
+References: 45iz365bm9kwm02x4ll7njn7vfqphq8h-dmd-2.112.1 5sm7nkph1c0vgxrrapcbdaha7q8zwcv7-phobos-tzdata-curl-paths 7a2cjhcgzyym5zaz6m4fksw47qvm150w-gcc-16.2.0-lib fsrw69w5mx838p7xydbdvywhwl6wnbjw-tzdata-2026e nnm9gdr70ihc6zc9298mzz8jpcgaciql-bash-5.3p20 p9i1b7jgfj4fl5bx557jnwbdsafl434i-curl-8.22.0 pqyiidz5mi73wv5f91d48s9plcqyj5bz-glibc-2.44-57 r5ri78axx1qggkjq3vawywlzglg70b5w-gcc-wrapper-16.2.0
+Deriver: 1w2r72kgh23zdhc24vrram752wnb15a3-dmd-2.112.1.drv
+Sig: sparkles.cachix.org-1:/foq2Dh3hzJFvC8xsyfW64poeokGJN8N0S/R3w76nDMaIGuTxW+LHTRi62n42pSpcHUzIaD/d30a5dxwjQAtBA==
