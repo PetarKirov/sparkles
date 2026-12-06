@@ -16,7 +16,13 @@ import sparkles.nix.error;
 import sparkles.nix.strings;
 import sparkles.nix.value;
 import sparkles.nix.store : Store, StorePath;
-import sparkles.nix.library : initNix;
+import sparkles.nix.library : initNix, withNixConfig;
+
+/// Whether the linked Nix has `nix_eval_state_builder_set_setting` (upstream
+/// Nix 2.36 and later), through which `EvalStateBuilder.setting` reaches the
+/// evaluator directly rather than through `NIX_CONFIG`. Decided by the C
+/// headers ImportC compiled, so it always matches the linked library.
+enum bool perStateSettingSetter = is(typeof(&nc.nix_eval_state_builder_set_setting));
 
 /// A realised string: the substituted text plus the store paths its context
 /// referenced (all copied out, so the result owns no C resources).
@@ -35,6 +41,7 @@ struct EvalStateBuilder
     private Store _store;
     private bool _loadAmbient = true;
     private const(char)[][] _lookupPath;
+    private string[2][] _settings;
     package NixError _error; // sticky; surfaced at build() (ok by default)
 
     @disable this(this);
@@ -87,6 +94,29 @@ struct EvalStateBuilder
         return this;
     }
 
+    /// Sets one evaluator setting (as `nix.conf` names it, such as
+    /// `eval-cores` or `pure-eval`) for this evaluator only, overriding the
+    /// ambient value. Later calls for the same key win. Process-global
+    /// settings, such as `experimental-features`, are not evaluator settings:
+    /// set those with `sparkles.nix.library.setSetting`.
+    ///
+    /// With a Nix that has `nix_eval_state_builder_set_setting`
+    /// ($(LREF perStateSettingSetter)), an unknown key fails `build` with
+    /// `NixErrCode.key`. Otherwise the settings reach the evaluator through
+    /// `NIX_CONFIG` while `build` loads the ambient settings: an unknown key
+    /// is then ignored, and `loadAmbientSettings(false)` makes `build` fail
+    /// with `NixErrCode.unsupported`.
+    ref EvalStateBuilder setting(in char[] key, in char[] value) return
+    {
+        import std.algorithm.searching : canFind;
+
+        if (_error.code == NixErrCode.ok && (key.canFind('\n') || value.canFind('\n')
+                || key.canFind('=') || key.length == 0))
+            _error = NixError(NixErrCode.key, "invalid evaluator setting name or value: " ~ key.idup);
+        _settings ~= [key.idup, value.idup];
+        return this;
+    }
+
     /// The raw C builder pointer (for `sparkles.nix.flake` to attach flake
     /// settings before `build`).
     package nc.nix_eval_state_builder* rawBuilder() @safe nothrow @nogc => _b;
@@ -100,11 +130,38 @@ struct EvalStateBuilder
 
         auto ctx = NixContext.create();
 
-        if (_loadAmbient)
+        static if (perStateSettingSetter)
         {
-            auto l = checkCall!(nc.nix_eval_state_builder_load)(ctx, _b);
-            if (l.hasError)
-                return nixErr!EvalState(l.error);
+            if (_loadAmbient)
+            {
+                auto l = checkCall!(nc.nix_eval_state_builder_load)(ctx, _b);
+                if (l.hasError)
+                    return nixErr!EvalState(l.error);
+            }
+            foreach (kv; _settings)
+            {
+                const keyZ = kv[0].toStringz, valueZ = kv[1].toStringz;
+                auto s = checkCall!(nc.nix_eval_state_builder_set_setting)(ctx, _b, keyZ, valueZ);
+                if (s.hasError)
+                    return nixErr!EvalState(s.error);
+            }
+        }
+        else
+        {
+            if (_settings.length && !_loadAmbient)
+                return nixErr!EvalState(NixError(NixErrCode.unsupported,
+                    "this Nix applies per-evaluator settings only while loading the ambient ones"));
+            if (_loadAmbient)
+            {
+                NixResult!void load() => checkCall!(nc.nix_eval_state_builder_load)(ctx, _b);
+
+                string lines;
+                foreach (kv; _settings)
+                    lines ~= kv[0] ~ " = " ~ kv[1] ~ "\n";
+                auto l = _settings.length ? withNixConfig(lines, &load) : load();
+                if (l.hasError)
+                    return nixErr!EvalState(l.error);
+            }
         }
 
         const(char)[][] paths;
@@ -149,7 +206,8 @@ struct EvalStateBuilder
 }
 
 /// The Nix language evaluator. Reference-counted; keeps its `Store` alive.
-/// All operations must run on the thread that called `initNix` (SPEC §6.3).
+/// Operations run on threads registered with Nix's collector; several at
+/// once only when `parallelEvaluation` holds (SPEC §6.3).
 struct EvalState
 {
     private static struct Payload
@@ -722,4 +780,43 @@ unittest
         auto entryPrefix = es.value.requireAttr(entry, "prefix").value;
         assert(es.value.requireString(entryPrefix).value == "");
     }
+}
+
+@("nix.eval.builder.setting.perState")
+@serial(threadAffinity: ThreadAffinity.mainThread) @system
+unittest
+{
+    import core.stdc.stdlib : getenv;
+
+    auto store = Store.open("dummy://");
+    assert(!store.hasError);
+    const nixConfigBefore = getenv("NIX_CONFIG");
+
+    // `pure-eval` hides the impure builtins, such as `currentTime`, from the
+    // one evaluator it is set on.
+    auto b = EvalStateBuilder.create(store.value);
+    b.setting("pure-eval", "true");
+    auto pureState = b.build();
+    assert(pureState.hasValue, pureState.hasError ? pureState.error.message : "");
+    auto impure = EvalState.create(store.value);
+    assert(impure.hasValue, impure.hasError ? impure.error.message : "");
+
+    enum probe = "builtins ? currentTime";
+    assert(pureState.value.requireBool(pureState.value.eval(probe).value).value == false);
+    assert(impure.value.requireBool(impure.value.eval(probe).value).value == true);
+    assert(getenv("NIX_CONFIG") is nixConfigBefore, "NIX_CONFIG was not restored");
+
+    // A value that would end its line is refused before anything is built.
+    auto bad = EvalStateBuilder.create(store.value);
+    bad.setting("pure-eval", "true\nrestrict-eval = true");
+    assert(bad.build().error.code == NixErrCode.key);
+
+    // Without the builder's own setter, settings travel with the ambient ones.
+    auto noAmbient = EvalStateBuilder.create(store.value);
+    noAmbient.loadAmbientSettings(false).setting("pure-eval", "true");
+    auto r = noAmbient.build();
+    static if (perStateSettingSetter)
+        assert(r.hasValue, r.hasError ? r.error.message : "");
+    else
+        assert(r.hasError && r.error.code == NixErrCode.unsupported);
 }

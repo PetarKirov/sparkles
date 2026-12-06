@@ -1,14 +1,13 @@
 /// Nix library lifecycle, version, and global settings.
 ///
-/// $(B Threading & GC model.) The Nix C API exposes no thread-registration
-/// function. $(LREF initNix) (via `nix_libexpr_init` → `nix::initGC`) registers
-/// the calling thread with the Boehm GC and there is no public way to register
-/// another. Therefore: call $(LREF initNix) and perform $(I all) evaluation —
-/// building the `EvalState`, evaluating, forcing, and reading every `Value` —
-/// on the $(I same thread). This still supports a dedicated, large-stack
-/// evaluation thread (as nixops4/devenv use): just call `initNix` on that
-/// thread. Reference-counting (`Value` copy/destroy) is thread-safe; only
-/// evaluation is thread-confined.
+/// $(B Threading & GC model.) $(LREF initNix) (via `nix_libexpr_init` →
+/// `nix::initGC`) initializes Nix's Boehm collector and registers the calling
+/// thread with it. Every other thread that evaluates, forces or reads a value
+/// first registers itself with a `sparkles.nix.gc.GcThreadGuard`. Whether
+/// several registered threads may evaluate in one `EvalState` at once depends
+/// on the linked Nix: Determinate Nix's evaluator is thread-safe, upstream
+/// Nix's is not ($(LREF parallelEvaluation)). Reference counting
+/// (`Value` copy/destroy) is thread-safe in both.
 ///
 /// See $(LINK2 ../../../../docs/specs/nix/SPEC.md, SPEC §6).
 module sparkles.nix.library;
@@ -58,6 +57,95 @@ string nixVersion() @trusted nothrow
     if (p is null)
         return null;
     return p[0 .. strlen(p)].idup;
+}
+
+/// Whether the linked Nix evaluates one `EvalState` on several threads at
+/// once: true for Determinate Nix, false for upstream Nix, whose evaluator
+/// is not thread-safe. Determinate Nix is recognized by the
+/// `nix::determinateNixVersion` string its `libnixstore` exports, the
+/// version `nix --version` prints in parentheses; the C API has no query
+/// for it.
+bool parallelEvaluation() @trusted nothrow @nogc
+    // `const std::string nix::determinateNixVersion` (libstdc++'s C++11 ABI,
+    // then libc++'s).
+    => globalSymbol("_ZN3nix21determinateNixVersionB5cxx11E") !is null
+        || globalSymbol("_ZN3nix21determinateNixVersionE") !is null;
+
+/// The address of the symbol `name` in any image the process has loaded
+/// (`dlsym(RTLD_DEFAULT, …)`), or null when none exports it or the platform
+/// has no `dlsym`.
+///
+/// `RTLD_DEFAULT` is null on Linux and the BSDs and `(void*) -2` on Apple's
+/// systems, where a null handle finds nothing. druntime's `version (Darwin)`
+/// is declared inside its own modules, so the Apple targets are named here.
+package(sparkles.nix) void* globalSymbol(scope const(char)* name) @system nothrow @nogc
+{
+    version (Posix)
+    {
+        import core.sys.posix.dlfcn : dlsym;
+
+        version (OSX)
+            enum void* defaultScope = cast(void*) -2;
+        else version (iOS)
+            enum void* defaultScope = cast(void*) -2;
+        else version (TVOS)
+            enum void* defaultScope = cast(void*) -2;
+        else version (WatchOS)
+            enum void* defaultScope = cast(void*) -2;
+        else version (VisionOS)
+            enum void* defaultScope = cast(void*) -2;
+        else
+            enum void* defaultScope = null;
+        return dlsym(defaultScope, name);
+    }
+    else
+        return null;
+}
+
+@("nix.library.globalSymbol.findsLoadedSymbol")
+@system nothrow @nogc
+unittest
+{
+    // libc's `malloc` is loaded in every process; a made-up name is not.
+    assert(globalSymbol("malloc") !is null);
+    assert(globalSymbol("sparkles_nix_no_such_symbol") is null);
+}
+
+/// Runs `dg` with `extra` appended to the `NIX_CONFIG` environment variable,
+/// restoring the variable afterwards. Serialized with the other global-setting
+/// operations. `nix_eval_state_builder_load` reads `NIX_CONFIG` into the
+/// builder's own settings, so this is how settings reach one `EvalState`
+/// when the linked Nix lacks `nix_eval_state_builder_set_setting`.
+///
+/// Changing the environment is not safe against a concurrent `getenv` on
+/// another thread; callers build evaluators before starting threads that
+/// read the environment.
+package NixResult!void withNixConfig(in char[] extra, scope NixResult!void delegate() dg) @trusted
+{
+    version (Posix)
+    {
+        import core.stdc.stdlib : getenv;
+        import core.sys.posix.stdlib : setenv, unsetenv;
+        import std.string : fromStringz;
+
+        auto held = _libMutex.guard();
+
+        const old = getenv("NIX_CONFIG");
+        const string saved = old is null ? null : old.fromStringz.idup;
+        const string combined = old is null ? extra.idup : saved ~ "\n" ~ extra.idup;
+        setenv("NIX_CONFIG", combined.toStringz, 1);
+        scope (exit)
+        {
+            if (old is null)
+                unsetenv("NIX_CONFIG");
+            else
+                setenv("NIX_CONFIG", saved.toStringz, 1);
+        }
+        return dg();
+    }
+    else
+        return nixErr!void(NixError(NixErrCode.unsupported,
+            "per-state settings through NIX_CONFIG need a POSIX environment"));
 }
 
 /// Sets a global Nix setting (`nix_setting_set`). Prefix `key` with `extra-` to
@@ -123,4 +211,17 @@ unittest
     auto missing = getSetting("this-setting-does-not-exist");
     assert(missing.hasError);
     assert(missing.error.code == NixErrCode.key);
+}
+
+@("nix.library.parallelEvaluation.matchesConfiguration")
+@serial(threadAffinity: ThreadAffinity.mainThread) @system
+unittest
+{
+    // Each test configuration links the Nix it names: a library directory
+    // searched before the configuration's `.pc` files would swap them
+    // silently, since both name their libraries `libnix*c.so`.
+    version (SparklesNixUpstream)
+        assert(!parallelEvaluation, "the upstream configuration loaded Determinate Nix");
+    else
+        assert(parallelEvaluation, "the default configuration loaded upstream Nix, not Determinate Nix");
 }
