@@ -33,3 +33,4 @@ public import sparkles.nix.gc;
 public import sparkles.nix.force;
 public import sparkles.nix.flake;
 public import sparkles.nix.session;
+public import sparkles.nix.trace;
