@@ -122,6 +122,17 @@ jobs:
     if: needs.mirror.outputs.mirrored != 'true' && !inputs.dry_run
     uses: ./.github/workflows/ci.yml
     secrets: inherit
+    # A called workflow's jobs get at most what the calling job grants, and
+    # GitHub refuses to start the whole workflow (`startup_failure`, on every
+    # push to `main`) when one asks for more. So this grants the union of
+    # what `ci.yml`'s jobs ask for: the plan's and the report's pull request
+    # comments, the documentation's deployment, the report's job listing.
+    # Keep it in step with `ci.yml`'s job-level `permissions`.
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+      pull-requests: write
 
   # The validating run's run records reach `refs/perf/data` (observability
   # OBH4, OD21): on the mirror path, those the pull request's `ci.yml` run
