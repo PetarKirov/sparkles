@@ -27,6 +27,14 @@ private __gshared bool anyExited;
 private __gshared bool callerMerges;
 private __gshared Object exitLock;
 private __gshared Object spareLock;
+private __gshared Duration testTimeout;
+
+/// How long one test may run before it fails and its worker is killed
+/// (`--test-timeout`); zero, the default, is no limit.
+void setTestTimeout(Duration limit)
+{
+    testTimeout = limit;
+}
 
 /// Starts the first worker, which says what the binary holds; later workers
 /// must list the same tests (TRP14).
@@ -143,7 +151,7 @@ Thread[] startTestWorkers(Test[] tests, size_t nThreads,
                         retire(w); // a crashed one's readers, before it is dropped
                         w = takeWorker();
                     }
-                    onResult(w.run(tests[i].id, mainThread));
+                    onResult(w.run(tests[i].id, mainThread, testTimeout));
                     atomicOp!"+="(state.done, 1);
                 }
             catch (Throwable t)

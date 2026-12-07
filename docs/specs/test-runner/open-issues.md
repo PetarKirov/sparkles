@@ -248,22 +248,19 @@ host and the workers on the device, carrying the protocol over `adb shell`.
 **Leaning:** (A) until a device-only failure needs the runner's isolation;
 (C) reuses the protocol unchanged, because it needs only standard streams.
 
-## O17 — Timeouts for a hung test
+## O17 — A worker silent between tests
 
-**Where it bites:** [process-model.md](./process-model.md) leaves timeouts out
-of scope, so a test that never returns holds its worker, and the run, forever.
+**Where it bites:** [TRP29](./process-model.md) limits a test from its
+`started` frame. A worker that hangs before it sends `started`, or after its
+`result`, has no limit: the run waits for it.
 
-**Options:** (A) none, as now; (B) Zig's two clocks, as its build runner
-drives `--listen` test binaries (Zig `master` at 8e8cf3835a96,
-`lib/compiler/Maker/Step/Run.zig`): a per-test
-deadline that starts at the worker's `started` frame, so a loaded host's
-scheduling delay before the test counts against nothing, and a longer
-deadline for any reply between tests. A deadline that passes is TRP26's
-crash: kill the worker, fail the test, start a new worker.
+**Options:** (A) none, as now; (B) the second of Zig's two clocks, as its
+build runner drives `--listen` test binaries (Zig `master` at 8e8cf3835a96,
+`lib/compiler/Maker/Step/Run.zig`): a longer deadline for any reply between
+tests. A deadline that passes is TRP27's end between commands.
 
-**Leaning:** (B). Both clocks hang off the frames TRP16 already has, so the
-protocol needs no new frame, only the runner's `--test-timeout` option and a
-`timedOut` cause in the result.
+**Leaning:** (B), once a worker is seen hanging between tests. The per-test
+clock, the other half of the original entry, is TRP29.
 
 ## Validation cross-references
 

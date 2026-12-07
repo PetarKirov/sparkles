@@ -18,7 +18,7 @@
 module sparkles.test_runner.runner_impl;
 
 import core.runtime : UnitTestResult;
-import core.time : Duration, MonoTime;
+import core.time : Duration, MonoTime, seconds;
 
 import sparkles.test_runner.bench : BenchConfig, BenchStats;
 import sparkles.profiling.counters.capability : Capability, capabilityName, CapabilityReport;
@@ -154,8 +154,10 @@ private UnitTestResult runSelected(Test[] discovered, string[] args)
     RunnerOptions options = parsed.options;
     {
         import sparkles.test_runner.driver : setProbeDir;
+        import sparkles.test_runner.pool : setTestTimeout;
 
         setProbeDir(options.probeDir);
+        setTestTimeout(options.testTimeout.seconds);
     }
 
     if (parsed.helpWanted)

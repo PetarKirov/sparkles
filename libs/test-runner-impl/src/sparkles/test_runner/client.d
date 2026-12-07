@@ -10,6 +10,7 @@ module sparkles.test_runner.client;
 import core.sync.condition : Condition;
 import core.sync.mutex : Mutex;
 import core.thread : Thread;
+import core.time : Duration;
 import std.json : JSONValue;
 import std.process : ProcessPipes;
 
@@ -145,7 +146,11 @@ final class Worker
     /// this worker is then dead. One that ended since its last command, or
     /// before the test started, throws `WorkerDied` with `outsideCommand` set
     /// (TRP27).
-    TestResult run(size_t id, bool mainThread)
+    ///
+    /// A test still running `limit` after its `started` frame fails as timed
+    /// out: the worker is killed, as for a crash (TRP26), so this worker is
+    /// then dead. A zero `limit` is none.
+    TestResult run(size_t id, bool mainThread, Duration limit = Duration.zero)
     {
         string bytes;
         synchronized (mutex)
@@ -154,16 +159,28 @@ final class Worker
         if (!bytes.length || !send(bytes))
             endedBetweenCommands();
         TestResult result;
+        bool timedOut;
         try
             foreach (ref e; await((ref RunnerEvent e) => e.kind == EventKind.testFinished,
-                    diesAfterResult: true))
+                    diesAfterResult: true, limit: limit, timedOut: &timedOut))
                 if (e.kind == EventKind.testFinished)
                     result = e.result;
         catch (WorkerDied e)
             // The session blames a test only once it has started: an end
             // before that raced the command, and no test is to blame.
             throw e.outsideCommand ? e : WorkerDied.outside(e.ending, "between tests");
+        if (timedOut && result.thrown.length && result.thrown[0].type == "worker crashed")
+            result.thrown = [timedOutThrown(limit)];
         return result;
+    }
+
+    /// What a test that ran past `limit` failed with.
+    static Thrown timedOutThrown(Duration limit)
+    {
+        import std.conv : text;
+
+        return Thrown(type: "timed out", message: text("the test was still running after ",
+            limit.total!"seconds", " s (--test-timeout); its worker was killed"));
     }
 
     /// The failed result of `test`, whose worker died running it.
@@ -248,25 +265,7 @@ final class Worker
 
         synchronized (mutex)
         {
-            if (!processEnded)
-            {
-                stopping = true; // the frames reader kills it (Posix)
-                version (Windows)
-                {
-                    import std.process : kill;
-
-                    // The reader blocks in `read` until the worker's
-                    // channel ends; until then (`reaping`) the handle is
-                    // the worker's, and afterwards the reader kills it.
-                    if (!reaping)
-                        try
-                            kill(pipes.pid);
-                        catch (Exception)
-                        {
-                            // It ended meanwhile.
-                        }
-                }
-            }
+            killLocked();
             // A frames reader that died of an exception never says so.
             // Windows' reader waits for end of file, which a descendant
             // holding the channel withholds: it is given up on after a while,
@@ -334,6 +333,31 @@ final class Worker
         }
     }
 
+    /// Starts ending the worker, unless it has ended: on Posix the frames
+    /// reader kills it (`stopping`); on Windows this thread does, while the
+    /// reader still owns the handle. Called with `mutex` held.
+    private void killLocked()
+    {
+        if (processEnded)
+            return;
+        stopping = true; // the frames reader kills it (Posix)
+        version (Windows)
+        {
+            import std.process : kill;
+
+            // The reader blocks in `read` until the worker's
+            // channel ends; until then (`reaping`) the handle is
+            // the worker's, and afterwards the reader kills it.
+            if (!reaping)
+                try
+                    kill(pipes.pid);
+                catch (Exception)
+                {
+                    // It ended meanwhile.
+                }
+        }
+    }
+
     /// Writes `bytes` to the worker's commands; `false` when nothing reads
     /// them any more, the worker having ended or closed its end (TRP27).
     private bool send(string bytes)
@@ -381,17 +405,39 @@ final class Worker
     (TRP27).
     */
     private RunnerEvent[] await(scope bool delegate(ref RunnerEvent) done,
-        bool diesAfterResult = false)
+        bool diesAfterResult = false, Duration limit = Duration.zero,
+        bool* timedOut = null)
     {
+        import core.time : MonoTime;
+
         RunnerEvent[] taken;
         bool finished;
+        bool armed;
+        MonoTime deadline;
         for (;;)
         {
             RunnerEvent[] batch;
             synchronized (mutex)
             {
                 while (!queue.length)
-                    changed.wait();
+                {
+                    if (!armed)
+                    {
+                        changed.wait();
+                        continue;
+                    }
+                    const now = MonoTime.currTime;
+                    if (now < deadline)
+                    {
+                        cast(void) changed.wait(deadline - now);
+                        continue;
+                    }
+                    // Past the limit: the kill ends the test as a crash
+                    // would, and the session reports it (TRP26).
+                    armed = false;
+                    *timedOut = true;
+                    killLocked();
+                }
                 batch = queue;
                 queue = null;
             }
@@ -421,6 +467,11 @@ final class Worker
                     throw new WorkerDied(e.text, null);
                 }
                 taken ~= e;
+                if (e.kind == EventKind.testStarted && limit > Duration.zero && timedOut !is null)
+                {
+                    armed = true;
+                    deadline = MonoTime.currTime + limit;
+                }
                 if (done(e))
                     finished = true;
             }
@@ -724,7 +775,8 @@ version (Posix) version (unittest)
     /**
     A directory holding `worker`, a script that writes a one-test opening
     and then runs `then` (shell), with `$D` naming the directory. `$D/ran`
-    holds the frames of a passing run of test 0, `$D/sentinel` its sentinel.
+    holds the frames of a passing run of test 0, `$D/sentinel` its sentinel,
+    and `$D/started` the `started` frame alone.
     */
     private string scriptedWorker(string name, string then)
     {
@@ -759,6 +811,7 @@ version (Posix) version (unittest)
                 "stackBudget": JSONValue(false),
             ])));
         write(buildPath(dir, "sentinel"), sentinelText(0, "T"));
+        write(buildPath(dir, "started"), frameText(frameOf("started", ["id": JSONValue(0)])));
         const script = buildPath(dir, "worker");
         write(script, "#!/bin/sh\nD='" ~ dir ~ "'\ncat \"$D/opening\"\n" ~ then ~ "\n");
         setAttributes(script, octal!755);
@@ -866,6 +919,38 @@ unittest
         }
         catch (WorkerDied e)
             assert(e.outsideCommand && e.msg.canFind("exited with status 3 between tests"), e.msg);
+    }
+}
+
+@("client.run.aTestPastItsLimitTimesOut")
+@system
+unittest
+{
+    version (Posix)
+    {
+        import core.time : MonoTime, msecs, seconds;
+        import std.algorithm.searching : canFind;
+
+        // The test starts and never ends: past the limit it fails as timed
+        // out, and its worker is killed and dead (O17).
+        string strays;
+        auto w = startScripted(scriptedWorker("timeout",
+            "read -r command\ncat \"$D/started\"\nexec sleep 30"), strays);
+        const began = MonoTime.currTime;
+        const result = w.run(0, mainThread: false, limit: 300.msecs);
+        assert(MonoTime.currTime - began < 10.seconds, "the limit ended the test");
+        assert(result.thrown.length == 1 && result.thrown[0].type == "timed out",
+            result.thrown.length ? result.thrown[0].type : "no failure");
+        assert(result.thrown[0].message.canFind("--test-timeout"), result.thrown[0].message);
+        assert(w.dead);
+        w.stop();
+
+        // A test that ends within its limit is not touched.
+        auto quick = startScripted(scriptedWorker("withinLimit", serveOneRun ~ "\nread -r command"),
+            strays);
+        assert(quick.run(0, mainThread: false, limit: 10.seconds).succeeded);
+        assert(!quick.dead);
+        quick.exit(coverageMerge: false);
     }
 }
 
