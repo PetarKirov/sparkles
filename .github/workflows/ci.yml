@@ -436,6 +436,20 @@ jobs:
           restore-keys: |
             ${{ matrix.system }}-dub-
 
+      # The memory each action peaked at, recorded by earlier runs (CIC23).
+      # Without them a fresh runner predicts every compile at its kind's
+      # default, admits four at once, and the heavy ones outgrow the runner:
+      # it ran out of memory and lost the job twice. Any shard of the
+      # placement restores the latest; each records its own on top.
+      - &cache-memory-peaks
+        name: Cache the recorded memory peaks
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/sparkles/memory
+          key: memory-peaks-${{ matrix.placement }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+          restore-keys: |
+            memory-peaks-${{ matrix.placement }}-
+
       - name: Test the shard's packages
         run: ci test --fail-fast --interlaced --placement "$PLACEMENT" --shard "$SHARD" --history-tip "$TIP"
         env:
@@ -514,6 +528,8 @@ jobs:
           key: x86_64-linux-asan-dub-${{ hashFiles('**/dub.sdl', '**/dub.selections.json') }}
           restore-keys: |
             x86_64-linux-asan-dub-
+
+      - *cache-memory-peaks
 
       - name: Run tests under ASan
         run: ci test --sanitize address --fail-fast --interlaced --placement "$PLACEMENT" --shard "$SHARD" --history-tip "$TIP"
