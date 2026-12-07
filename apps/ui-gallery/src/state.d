@@ -19,6 +19,7 @@ import sparkles.ui.tokens : capabilitiesOf, meet, Profile, TargetCapabilities;
 import sparkles.wired.policy : AnyFormat, CaseStyle, resolveCaseStyle, WireCase,
     wireNames;
 import sparkles.ui.image : ImageHandle;
+import sparkles.ui.overlay.policy : DismissReason, OutsidePress;
 import sparkles.input : InputCapabilities;
 import sparkles.ui.geometry : Size;
 import sparkles.ui.hit_ids : HitKey, HitRegistry;
@@ -435,6 +436,15 @@ struct GalleryState
     PaneId overlayClickPane;
     /// ditto — an index into the page's items, `size_t.max` for none
     size_t overlayClickItem = size_t.max;
+    /// ditto — whether the actions menu is open, why it last closed (`DSM2`),
+    /// and its outside-press machine (`DSM4`).
+    bool overlayMenuOpen = true;
+    /// ditto
+    DismissReason overlayMenuClosed;
+    /// ditto
+    OutsidePress overlayOutside;
+    /// ditto — a press began on the actions button
+    bool overlayButtonArmed;
     size_t themeListTop;     /// first visible row of the theme browser
     size_t componentsTab;    /// the Components page's active tab
     size_t componentsAction = size_t.max; /// …and its last activated segment

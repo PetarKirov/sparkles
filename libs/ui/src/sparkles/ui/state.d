@@ -39,6 +39,7 @@ import sparkles.ui.wrap : eachRunCluster, spanPaintAdvance;
 import sparkles.input : cellPointer, InputCapabilities, mousePointer,
     PointerAction, PointerEvent, touchPointer;
 public import sparkles.base.geometry : Axis;
+import sparkles.base.geometry : Side;
 import sparkles.ui.geometry : Point, Rect;
 import sparkles.ui.overlay.arena : eachOverlay, floats;
 import sparkles.ui.layout : childClipOf, clipsX, clipsY, cullClipOf, Frame,
@@ -175,10 +176,70 @@ HoverTarget[] hoverTargets(in WidgetTree tree, in Frame[] frames) pure nothrow
     // each is clipped by nothing it escaped, and one closing takes no hits
     // (`LYR10`).
     eachOverlay!((uint idx, uint parent, bool closing) {
-        if (!closing)
-            walk(idx, unclipped(), 0, 0, noScissor);
+        if (closing)
+            return;
+        const gap = tree.nodes[idx].overlay.gap;
+        const hit = tree.nodes[idx].hitId;
+        if (gap > 0 && hit != 0 && !frames[idx].overlayHidden
+            && tree.nodes[idx].visibility == Visibility.visible)
+            targets ~= HoverTarget(corridor(frames[idx].rect, frames[idx].overlaySide, gap), hit);
+        walk(idx, unclipped(), 0, 0, noScissor);
     })(tree, frames);
     return targets;
+}
+
+/**
+The travel corridor of an overlay `gap` cells off its anchor (`TRG12`): the
+strip between the two, as wide as the overlay, on the overlay's side facing
+the anchor. $(LREF hoverTargets) lists it under the overlay's own hit id, so
+the pointer crossing the gap never leaves the overlay and `HoverState`'s
+later-wins rule serves the crossing with no new predicate.
+*/
+Rect corridor(in Rect overlay, Side side, int gap) @safe pure nothrow @nogc
+{
+    final switch (side)
+    {
+        case Side.bottom: return Rect(overlay.x, overlay.y - gap, overlay.width, gap);
+        case Side.top: return Rect(overlay.x, overlay.y + overlay.height, overlay.width, gap);
+        case Side.right: return Rect(overlay.x - gap, overlay.y, gap, overlay.height);
+        case Side.left: return Rect(overlay.x + overlay.width, overlay.y, gap, overlay.height);
+    }
+}
+
+/// A gap is no hole in hover (`TRG12`): crossing from the anchor to an
+/// overlay two cells below it stays on the overlay; with no gap there is no
+/// corridor at all.
+@("ui.state.hoverTargets.corridorSpansTheGap")
+@safe unittest
+{
+    import sparkles.ui.layout : layout;
+    import sparkles.ui.overlay.arena : OverlaySpec;
+    import sparkles.ui.widget : Builder, Widget, WidgetKind;
+
+    WidgetTree treeWith(int gap)
+    {
+        auto b = Builder();
+        const pop = b.add(Widget(kind: WidgetKind.popup, hitId: 9, overlay: OverlaySpec(gap: gap),
+            children: [b.add(Widget(kind: WidgetKind.text, text: "card"))]));
+        const anchor = b.add(Widget(kind: WidgetKind.row, hitId: 1,
+            children: [b.add(Widget(kind: WidgetKind.text, text: "anchor")), pop]));
+        return b.finish(b.add(Widget(kind: WidgetKind.column, children: [anchor,
+            b.add(Widget(kind: WidgetKind.text, text: "below")),
+            b.add(Widget(kind: WidgetKind.text, text: "below")),
+            b.add(Widget(kind: WidgetKind.text, text: "below"))])));
+    }
+
+    auto gapped = treeWith(2);
+    const frames = layout(gapped);
+    const targets = hoverTargets(gapped, frames);
+    // Row 0 is the anchor; rows 1–2 are the gap; the card starts on row 3.
+    assert(hitAt(targets, 1, 0) == 1);
+    assert(hitAt(targets, 1, 1) == 9 && hitAt(targets, 1, 2) == 9, "the gap is the card's");
+    assert(hitAt(targets, 1, 3) == 9);
+
+    auto flush = treeWith(0);
+    const flushTargets = hoverTargets(flush, layout(flush));
+    assert(flushTargets.length == targets.length - 1, "no gap, no corridor");
 }
 
 /// Empty views, including a final quit frame, have no hit targets.

@@ -8,6 +8,11 @@ paints it above both panes. The page reports the painted menu to the dock as
 a top layer, so the click that lands on the part over the preview still goes
 to the files pane, whose menu it is. Without that, the dock would find the
 pane by its rect and hand the click to the preview.
+
+The menu also closes the way a menu does (`DSM1`): its button toggles it, a
+click that begins and ends outside it closes it and is spent doing so
+(`DSM4`, `DSM5`), and choosing an item closes it. Every close goes through
+one evaluator, and the page shows the reason it returned (`DSM2`).
 */
 module pages.overlays_page;
 
@@ -17,7 +22,8 @@ import sparkles.ui.components.dock : Axis, DockContainer, DockKind, DockLayout,
 import sparkles.ui.geometry : Insets, Rect, SizeSpec;
 import sparkles.ui.hit_ids : HitKey;
 import sparkles.ui.layout : Frame;
-import sparkles.ui.overlay : Align, OverlayBand, overlayArena, OverlaySpec, Side;
+import sparkles.ui.overlay : Align, DismissInput, dismissal, DismissReason, menuDismissal,
+    OpenCause, OverlayBand, overlayArena, OverlaySpec, Side;
 import sparkles.ui.state : hitAt, hoverTargets;
 import sparkles.ui.style : BorderStyle, Decoration, Slot, TextStyle;
 import sparkles.ui.widget : Builder, Widget, WidgetKind, WidgetTree;
@@ -44,12 +50,51 @@ enum HitKey areaKey = HitKey("gallery.overlays.area");
 enum HitKey menuKey = HitKey("gallery.overlays.menu");
 /// ditto — the menu's own key, which finds its record in the arena.
 enum size_t menuNodeKey = 0x0E_7A_11;
+/// ditto — the button the menu hangs from, which toggles it.
+enum HitKey buttonKey = HitKey("gallery.overlays.button");
 
 /// The page's `claimHits` hook.
 void claimHits(ref GalleryState s) pure nothrow @nogc
 {
     s.hits.block(areaKey);
     s.hits.block(menuKey, menuItems.length);
+    s.hits.block(buttonKey);
+}
+
+/**
+The one way the menu closes (`DSM1`): the cause through the menu's policy,
+the reason the plan names kept for the readout (`DSM2`). Answers whether it
+closed. A mandatory cause closes it whatever the policy says.
+*/
+bool closeMenu(ref GalleryState s, DismissReason cause) pure nothrow @nogc
+{
+    if (!s.overlayMenuOpen)
+        return false;
+    const plan = dismissal(menuDismissal, DismissInput(cause));
+    if (!plan.close)
+        return false;
+    s.overlayMenuOpen = false;
+    s.overlayMenuClosed = plan.reason;
+    return true;
+}
+
+/// The words the readout uses for a reason.
+string reasonName(DismissReason r) pure nothrow @nogc
+{
+    final switch (r)
+    {
+        case DismissReason.none: return "—";
+        case DismissReason.closeRequest: return "close request";
+        case DismissReason.outsidePress: return "outside press";
+        case DismissReason.triggerToggled: return "its button again";
+        case DismissReason.hoverExit: return "the pointer left";
+        case DismissReason.focusLeft: return "focus left";
+        case DismissReason.windowDeactivated: return "the window lost focus";
+        case DismissReason.pointerLeftWindow: return "the pointer left the window";
+        case DismissReason.anchorGone: return "its anchor is gone";
+        case DismissReason.unplaceable: return "no room to place it";
+        case DismissReason.application: return "an item was chosen";
+    }
 }
 
 private DockLayout demoLayout()
@@ -117,6 +162,8 @@ private uint viewWith(ref Builder b, in DockContainer c, in GalleryState s)
         kv(b, "went to", clicked, 16, Slot.chromeAccent),
         kv(b, "item", s.overlayClickItem < menuItems.length
             ? menuItems[s.overlayClickItem] : "—", 16),
+        kv(b, "menu", s.overlayMenuOpen ? "open" : "closed", 16),
+        kv(b, "last closed by", reasonName(s.overlayMenuClosed), 16, Slot.chromeAccent),
     ]);
     body_ ~= spacer(b);
 
@@ -153,11 +200,15 @@ private uint filesBox(ref Builder b, in GalleryState s, int extent)
         decoration: Decoration(borderWidth: Insets.all(1), borderStyle: BorderStyle.solid,
             borderSlot: Slot.border, borderRadius: 4, shadow: true, arrow: true),
         overlay: OverlaySpec(band: OverlayBand.popup, side: Side.bottom,
-            alignment: Align.start),
+            alignment: Align.start, cause: OpenCause.activate),
         key: menuNodeKey,
     ));
-    const button = b.add(Widget(kind: WidgetKind.row, children: [
-        label(b, "▾ actions", Slot.chromeAccent), menu]));
+    uint[] buttonKids = [label(b, s.overlayMenuOpen ? "▾ actions" : "▸ actions",
+        Slot.chromeAccent)];
+    if (s.overlayMenuOpen)
+        buttonKids ~= menu;
+    const button = b.add(Widget(kind: WidgetKind.row, children: buttonKids,
+        hitId: s.hitOf(buttonKey)));
     return b.add(Widget(
         kind: WidgetKind.panel,
         children: [b.add(Widget(kind: WidgetKind.column, children: [
@@ -208,6 +259,48 @@ bool handlePointer(ref GalleryState s, in PointerEvent p, in WidgetTree tree,
     // The host's half of the rung: where its panes' overlays painted, in the
     // container's cells. The menu is the files pane's.
     const arena = overlayArena(tree, frames);
+
+    // Open in the state, missing from the frame: what it hung from is gone
+    // (`DSM8`), a close no policy refuses.
+    if (s.overlayMenuOpen && !arena.idOf(menuNodeKey))
+        closeMenu(s, DismissReason.anchorGone);
+
+    // The button toggles it; a click that begins and ends outside both
+    // closes it, and a menu spends that click (`DSM4`, `DSM5`).
+    if (p.button == PointerButton.left
+        && (p.action == PointerAction.press || p.action == PointerAction.release))
+    {
+        const hit = hitAt(hoverTargets(tree, frames), p.pos.x + 0.5f, p.pos.y + 0.5f);
+        const menuId = arena.idOf(menuNodeKey);
+        const onMenu = menuId && arena[menuId].rect.contains(p.pos);
+        const onButton = hit != 0 && hit == s.hitOf(buttonKey) && !onMenu;
+        if (p.action == PointerAction.press)
+        {
+            s.overlayButtonArmed = onButton;
+            s.overlayOutside = s.overlayOutside.pressed(onMenu || onButton);
+            if (onButton)
+                return true;
+        }
+        else
+        {
+            const armed = s.overlayButtonArmed;
+            s.overlayButtonArmed = false;
+            s.overlayOutside = s.overlayOutside.released(onMenu || onButton);
+            if (onButton && armed)
+            {
+                if (!closeMenu(s, DismissReason.triggerToggled))
+                    s.overlayMenuOpen = true;
+                return true;
+            }
+            if (s.overlayOutside.fired && s.overlayMenuOpen)
+            {
+                const plan = dismissal(menuDismissal, DismissInput(DismissReason.outsidePress));
+                closeMenu(s, DismissReason.outsidePress);
+                if (!plan.passThrough)
+                    return true;
+            }
+        }
+    }
     TopLayer[1] layers;
     size_t n;
     const menu = arena.idOf(menuNodeKey);
@@ -233,6 +326,8 @@ bool handlePointer(ref GalleryState s, in PointerEvent p, in WidgetTree tree,
             foreach (i, item; menuItems)
                 if (hit != 0 && hit == s.hitOf(menuKey, i))
                     s.overlayClickItem = i;
+            if (s.overlayClickItem != size_t.max)
+                closeMenu(s, DismissReason.application);
         }
     }
     return true;
@@ -281,4 +376,83 @@ bool handlePointer(ref GalleryState s, in PointerEvent p, in WidgetTree tree,
     handlePointer(s, press, tree, frames);
     handlePointer(s, release, tree, frames);
     assert(s.overlayClickPane == previewPane && s.overlayClickItem == size_t.max);
+}
+
+/// Every close the page can produce, each with the reason the evaluator
+/// returned (`DSM1`, `DSM2`): the button again, an outside click (spent:
+/// the preview never sees it), a drag out of the menu (not a close), a
+/// chosen item, and the mandatory anchor-gone a policy cannot refuse.
+@("ui_gallery.pages.overlaysMenuCloseReasons")
+@safe unittest
+{
+    import sparkles.ui.geometry : Constraints, Size;
+    import sparkles.ui.layout : layout;
+
+    GalleryState s;
+    s.surface = Size(100, 40);
+    claimHits(s);
+    ensure(s);
+    WidgetTree tree;
+    Frame[] frames;
+    void frame()
+    {
+        auto b = Builder();
+        tree = b.finish(view(b, s));
+        frames = layout(tree, Constraints(maxW: s.contentWidth));
+    }
+    void click(Point at)
+    {
+        frame();
+        handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+            pos: at), tree, frames);
+        handlePointer(s, PointerEvent(action: PointerAction.release, button: PointerButton.left,
+            pos: at), tree, frames);
+    }
+
+    frame();
+    const area = rectOf(tree, frames, s.hitOf(areaKey));
+    const button = rectOf(tree, frames, s.hitOf(buttonKey));
+    const item = rectOf(tree, frames, s.hitOf(menuKey, 2));
+    const preview = Point(area.x + area.width - 2, area.y + demoRows - 1);
+    assert(s.overlayMenuOpen && button.width > 0);
+
+    // The button again.
+    click(Point(button.x, button.y));
+    assert(!s.overlayMenuOpen && s.overlayMenuClosed == DismissReason.triggerToggled);
+    click(Point(button.x, button.y));
+    assert(s.overlayMenuOpen, "and it reopens");
+
+    // A click outside closes it, and a menu spends that click.
+    s.overlayClickPane = 0;
+    click(preview);
+    assert(!s.overlayMenuOpen && s.overlayMenuClosed == DismissReason.outsidePress);
+    assert(s.overlayClickPane == 0, "the preview never saw the click that closed the menu");
+    click(preview);
+    assert(s.overlayClickPane == previewPane, "with the menu shut, the next one is the preview's");
+
+    // A press that began on the menu and ended outside is a drag, not a close.
+    click(Point(button.x, button.y));
+    frame();
+    handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: Point(item.x, item.y)), tree, frames);
+    handlePointer(s, PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: preview), tree, frames);
+    assert(s.overlayMenuOpen, "began inside");
+
+    // Choosing an item closes it.
+    click(Point(item.x, item.y));
+    assert(!s.overlayMenuOpen && s.overlayMenuClosed == DismissReason.application);
+    assert(s.overlayClickItem == 2);
+
+    // The frame lost the menu while the state still holds it open: mandatory.
+    frame(); // built shut
+    s.overlayMenuOpen = true;
+    handlePointer(s, PointerEvent(action: PointerAction.move, pos: preview), tree, frames);
+    assert(!s.overlayMenuOpen && s.overlayMenuClosed == DismissReason.anchorGone);
+    // The menu's policy holds no `unplaceable` bit; the funnel closes on it anyway.
+    s.overlayMenuOpen = true;
+    assert(closeMenu(s, DismissReason.unplaceable) && s.overlayMenuClosed == DismissReason.unplaceable);
+    s.overlayMenuOpen = true;
+    assert(!closeMenu(s, DismissReason.hoverExit) && s.overlayMenuOpen,
+        "a cause outside the policy leaves it open");
 }

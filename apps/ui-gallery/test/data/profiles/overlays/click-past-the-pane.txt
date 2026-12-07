@@ -10,12 +10,12 @@
    Effects           ▕ ┌─────────────────────────────────────────────────────────────────────────┐ █
    Grid              ▕ │ a menu wider than its pane                                              │ █
    Components        ▕ │ files         │preview                                                  │ █
-   Tree              ▕ │ ▾ actions     │the neighbouring pane                                    │ █
-   Property tree     ▕ │ ╭───┴────────────────╮                                                  │ █
-   Table             ▕ │ │rename              │                                                  │ █
-   Scrolling         ▕ │ │duplicate           │                                                  │ █
-   State             ▕ │ │move to trash       │                                                  │ █
-   Split             ▕ │ ╰────────────────────╯                                                  │ █
+   Tree              ▕ │ ▸ actions     │the neighbouring pane                                    │ █
+   Property tree     ▕ │               │                                                         │ █
+   Table             ▕ │               │                                                         │ █
+   Scrolling         ▕ │               │                                                         │ █
+   State             ▕ │               │                                                         │ █
+   Split             ▕ │               │                                                         │ █
    Dock              ▕ │               │                                                         │ █
  ▸ Overlays          ▕ └─────────────────────────────────────────────────────────────────────────┘ █
    Terminal          ▕                                                                             █
@@ -23,12 +23,12 @@
                      ▕ │ the last click                                                          │ █
                      ▕ │ went to          the files pane                                         │ █
                      ▕ │ item             duplicate                                              │ █
-                     ▕ └─────────────────────────────────────────────────────────────────────────┘ █
+                     ▕ │ menu             closed                                                 │ ░
+                     ▕ │ last closed by   an item was chosen                                     │ ░
+                     ▕ └─────────────────────────────────────────────────────────────────────────┘ ░
                      ▕                                                                             ░
                      ▕ ┌─────────────────────────────────────────────────────────────────────────┐ ░
                      ▕ │ the bands, bottom to top                                                │ ░
                      ▕ │ adorn            decoration over content: the dock's drop hint          │ ░
-                     ▕ │ popup            menus, dropdowns, dialogs; the dismissal stack         │ ░
-                     ▕ │ hint             tooltips and hover cards                               │ ░
                      ▕
  pages                                                                              ? keys   q quit

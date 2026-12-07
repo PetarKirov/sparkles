@@ -57,6 +57,9 @@ import sparkles.ui.components.lantern_view : BoxLayout, LabelArena,
     LanternStyle, Placement,
     viewLantern;
 import sparkles.input.capability : InputCapabilities, mousePointer;
+import sparkles.input.events : isDismiss;
+import popup_trigger : twoslashTriggers, TwoslashTrigger;
+import sparkles.ui.overlay.policy : revealTimeline;
 
 // hue-specific viewport/search layout (raylib-free, so it stays testable).
 import sparkles.source_view.search : Match;
@@ -2059,10 +2062,25 @@ int runGui(GuiArgs guiArgs) @system
                             && off < cast(long)(n.start + n.length))
                             overNode = ni + 1;
             }
-            if (overNode == 0 && pop.hotNode != 0 && pop.havePopup
+            // The resolved trigger decides (`TRG1`): the pointer where hover
+            // is served — moving down into the open popup keeps it — and a
+            // tap that pins it where it is not (`TRG3`), which the first
+            // twoslash frame toasts (`TRG4`).
+            if (!pop.announced)
+            {
+                pop.announced = true;
+                if (const msg = pop.trig.notice)
+                    showToast(msg);
+            }
+            if (pop.trig.shown > vm.tw.nodes.length)
+                pop.trig.anchorGone(); // `DSM8`: the document changed under it
+            const overPopup = pop.hotNode != 0 && pop.havePopup
                 && mp.x >= pop.hotPopup.x && mp.x <= pop.hotPopup.x + pop.hotPopup.width
-                && mp.y >= pop.hotPopup.y && mp.y <= pop.hotPopup.y + pop.hotPopup.height)
-                overNode = pop.hotNode; // still over the open popup → keep it open
+                && mp.y >= pop.hotPopup.y && mp.y <= pop.hotPopup.y + pop.hotPopup.height;
+            if (clickPressed())
+                pop.trig.pressed(overNode, overPopup);
+            pop.trig.hovered(overNode, overPopup);
+            overNode = pop.trig.shown;
             bool forced = false;
             if (pop.forceHover >= 0)
             {
@@ -3381,6 +3399,10 @@ int runGui(GuiArgs guiArgs) @system
                     vm.conflictClose();
                     continue;
                 }
+                // Escape or back closes an open type popup before it means
+                // anything else (`DSM3`).
+                if (isDismiss(kev) && pop.trig.closeRequested())
+                    continue;
                 // `DCM6`: an armed submission takes `y`; any other key
                 // disarms it, as a discard does in the terminal.
                 if (submitArmed)
@@ -4664,6 +4686,7 @@ int runGui(GuiArgs guiArgs) @system
             // What the target's input offers, now that it is open: a
             // touchscreen puts up the action bar and the soft keyboard.
             caps = surface.capabilities;
+            pop.trig = TwoslashTrigger.on(caps);
 
             // The registry the CRT's id resolves in, bound once: the host
             // borrows it for the run.
@@ -4969,7 +4992,8 @@ private size_t maxNameCols(scope const SourceEntry[] entries) @safe pure nothrow
 // TUI runs the same machine with `holdUntilDismissed` (no frame clock).
 private enum copiedCfg = Timeline.Config(holdMs: 1200);
 private enum toastCfg = Timeline.Config(holdMs: 1600);
-private enum fadeCfg = Timeline.Config(fadeInMs: 300, holdUntilDismissed: true);
+// Hover-opened, so it holds until dismissed (`TRG13`).
+private enum fadeCfg = revealTimeline(Timeline.Config(fadeInMs: 300), twoslashTriggers);
 
 /// A frame duration in Timeline milliseconds. Takes the seconds rather than
 /// reading a clock, so it stays a pure conversion and the window stays the one

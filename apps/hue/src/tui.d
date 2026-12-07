@@ -70,6 +70,10 @@ import sparkles.ui.state : DisclosureState, DocRow, HoverTarget,
 import sparkles.ui.style : defaultTwoslashPalette, schemeForBackground, Slot,
     TextStyle;
 import sparkles.ui.widget : Builder, Widget, WidgetKind, WidgetTree;
+import popup_trigger : TwoslashTrigger;
+import sparkles.input.capability : cellPointer, InputCapabilities;
+import sparkles.input.events : isDismiss;
+import sparkles.ui.overlay.policy : DismissReason, OpenCause;
 import sparkles.ui_tui : Cell, CellStyle, Color, Grid, paintGrid;
 
 import sparkles.doc_view.ansi_model : Attr, BackgroundMode;
@@ -321,6 +325,73 @@ struct PreviewTui
     // `p` cycling) and the selected one (-1 = none; click toggles).
     private size_t[] hoverNodes;
     private int hoverSel = -1;
+    // What opens and closes it on this terminal (`TRG1`, `DSM1`): hover where
+    // bare motion was negotiated, a click that pins it where it was not.
+    // `hoverSel` is derived from it by `syncHover`.
+    // Until the host says otherwise, a terminal reports no bare motion: it is
+    // off by default (`TRG11`).
+    private TwoslashTrigger hoverTrig = TwoslashTrigger.on(() {
+        auto c = cellPointer;
+        c.hover = false;
+        return c;
+    }());
+    private bool hoverAnnounced;
+    // Where the open popup painted, in pane cells: hover hysteresis.
+    private Rect hoverPopupRect;
+
+    /**
+    The terminal's declared input (`TRG1`): resolves the popup's trigger
+    against it, and toasts the substitution the first time it differs, so a
+    reader without motion reporting learns that a click pins the popup
+    (`TRG4`).
+    */
+    void inputCapabilities(in InputCapabilities caps) @safe
+    {
+        auto next = TwoslashTrigger.on(caps);
+        if (next.triggers != hoverTrig.triggers)
+        {
+            next.open(hoverTrig.shown, hoverTrig.cause);
+            hoverTrig = next;
+            hoverAnnounced = false;
+        }
+        if (hoverAnnounced || !tw.code.length)
+            return;
+        hoverAnnounced = true;
+        if (const msg = hoverTrig.notice)
+            showToast(msg);
+    }
+
+    /// The popup's trigger state, for tests and the recording (`DSM2`).
+    ref const(TwoslashTrigger) hoverTrigger() const return @safe pure nothrow @nogc
+        => hoverTrig;
+
+    // `hoverSel` from the trigger state: the index of the shown node.
+    private void syncHover() @safe pure nothrow @nogc
+    {
+        const was = hoverSel;
+        hoverSel = -1;
+        foreach (i, ni; hoverNodes)
+            if (ni + 1 == hoverTrig.shown)
+                hoverSel = cast(int) i;
+        if (hoverSel != was)
+            hoverExpanded = null;
+        if (hoverSel < 0)
+            hoverPopupRect = Rect.init;
+    }
+
+    // The hover node (+1) at pane cell `pos`, or 0.
+    private size_t hoverNodeAt(Point pos) @safe
+    {
+        const hx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
+        const off = sourceOffsetAt(mdTree, mdFrames,
+            Point(pos.x + hx, cast(int)(top + (pos.y - 1))));
+        if (off >= 0)
+            foreach (ni; hoverNodes)
+                if (off >= cast(long) tw.nodes[ni].start
+                    && off < cast(long)(tw.nodes[ni].start + tw.nodes[ni].length))
+                    return ni + 1;
+        return 0;
+    }
     // Which collapsed runs of the focused popup's signature are open. Per
     // popup: moving to another node asks a fresh question.
     private ExpandedRegions hoverExpanded;
@@ -691,6 +762,7 @@ struct PreviewTui
         docNote = null;
         dsvCopy = DsvCopy.init;
         tableFmt = TableCopyFormat.tsv;
+        hoverTrig.anchorGone(); // `DSM8`: a new document
         hoverSel = -1;
         sel = Selection!long.cleared;
         inp.close();
@@ -719,6 +791,7 @@ struct PreviewTui
     void attachTwoslash(TwoslashReturn tw_) @system
     {
         tw = tw_;
+        hoverTrig.anchorGone();
         hoverSel = -1;
         showPreview = tw.code.length != 0 || model.present;
         relayout(); // clamps the scroll to the document view's row count
@@ -1062,6 +1135,7 @@ struct PreviewTui
         const at = place(PlaceRequest(anchor: Rect(rs[0].x, cast(int)(rs[0].y - top), rs[0].width, 1),
             content: box.size, gap: 1, adjust: Adjust.slide), Rect(0, 0, width, height));
         const ox = at.rect.x, oy = at.rect.y;
+        hoverPopupRect = Rect(originX + ox, oy, at.rect.width, at.rect.height);
         paintGrid(g, pageBg, ops, originX + ox, oy,
             Rect(-ox, -oy, width, height));
     }
@@ -1623,9 +1697,10 @@ struct PreviewTui
 
         // Escape closes an open popup before it means anything else; the
         // guide only sees it when there is nothing to close.
-        if (e.key == Key.escape && hoverSel >= 0 && !lantern.active)
+        if (isDismiss(e) && hoverSel >= 0 && !lantern.active)
         {
-            hoverSel = -1;
+            hoverTrig.closeRequested(); // `DSM3`
+            syncHover();
             return true;
         }
 
@@ -1743,8 +1818,9 @@ struct PreviewTui
             case Command.cycleHoverPopup:
                 if (hoverNodes.length)
                 {
-                    hoverSel = (hoverSel + 1) % cast(int) hoverNodes.length;
-                    hoverExpanded = null;
+                    hoverTrig.open(hoverNodes[(hoverSel + 1) % cast(int) hoverNodes.length] + 1,
+                        OpenCause.focusVisible);
+                    syncHover();
                 }
                 break;
 
@@ -2009,6 +2085,15 @@ struct PreviewTui
             // the same reason the ruler's hover is: the workspace composes
             // pane shapes without a position.
             linkHover = showPreview && vm.linkAt(docPointOf(e.pos)) !is null;
+            // Bare motion is hover here (`TRG11`): the popup follows it, and
+            // stays while the pointer is on the popup itself.
+            if (showPreview && tw.code.length && hoverTrig.hoverServed
+                && e.pos.y >= 1 && e.pos.y <= rows)
+            {
+                const p = Point(e.pos.x, e.pos.y);
+                hoverTrig.hovered(hoverNodeAt(p), hoverPopupRect.contains(p));
+                syncHover();
+            }
         }
         if (formatPreviewRulerDragging(vm) && e.button == PointerButton.left
             && (e.action == PointerAction.drag
@@ -2102,24 +2187,15 @@ struct PreviewTui
             if (showPreview && e.action == PointerAction.press
                 && tw.code.length)
             {
-                const off = sourceOffsetAt(mdTree, mdFrames,
-                    Point(e.pos.x + hx, cast(int) line));
-                if (off >= 0)
-                    foreach (i, ni; hoverNodes)
-                        if (off >= cast(long) tw.nodes[ni].start
-                            && off < cast(long)(tw.nodes[ni].start
-                                + tw.nodes[ni].length))
-                        {
-                            hoverSel = hoverSel == cast(int) i
-                                ? -1 : cast(int) i;
-                            hoverExpanded = null;
-                            return true;
-                        }
-                if (hoverSel >= 0)
-                {
-                    hoverSel = -1; // a click elsewhere dismisses the popup
+                // Tap-to-pin where hover is not served (`TRG3`); a click
+                // elsewhere closes an open popup (`DSM4`), and is spent on
+                // it only where the popup was pinned (`DSM5`).
+                const p = Point(e.pos.x, e.pos.y);
+                const spent = hoverTrig.pressed(hoverNodeAt(p),
+                    hoverPopupRect.contains(p));
+                syncHover();
+                if (spent)
                     return true;
-                }
             }
             if (e.action == PointerAction.press)
             {
@@ -2958,6 +3034,51 @@ unittest
         if (row(cast(ushort) y).canFind("const b: any"))
             sawSig = true;
     assert(!sawSig, "popup dismissed");
+    assert(t.hoverTrigger.lastReason == DismissReason.closeRequest);
+
+    bool popupShown()
+    {
+        t.paint(g);
+        foreach (y; 0 .. g.rows)
+            if (row(cast(ushort) y).canFind("const b: any"))
+                return true;
+        return false;
+    }
+    import std.string : indexOf;
+    const tokenAt = Point(cast(int) row(1).indexOf("b ="), 1);
+    const away = Point(tokenAt.x + 6, 1);
+    Event at(PointerButton b, PointerAction a, Point p)
+        => Event(PointerEvent(button: b, action: a, pos: p));
+
+    // `IXR26`, without bare motion: hover resolves to a click that pins the
+    // popup, and the toast says so (`TRG3`, `TRG4`).
+    auto noMotion = cellPointer;
+    noMotion.hover = false;
+    t.inputCapabilities(noMotion);
+    assert(t.toastVisible && t.toastMsg == "type popups: hover → tap to pin", t.toastMsg);
+    import core.time : seconds;
+    t.tickToast(30.seconds); // it would cover the popup this test reads
+    t.handle(at(PointerButton.none, PointerAction.move, tokenAt));
+    assert(!popupShown, "motion the terminal never reports cannot open it");
+    assert(t.handle(at(PointerButton.left, PointerAction.press, tokenAt)));
+    assert(popupShown && t.hoverTrigger.cause == OpenCause.activate);
+    t.handle(at(PointerButton.left, PointerAction.release, tokenAt));
+    assert(t.handle(at(PointerButton.left, PointerAction.press, tokenAt)));
+    assert(!popupShown && t.hoverTrigger.lastReason == DismissReason.triggerToggled);
+    t.handle(at(PointerButton.left, PointerAction.release, tokenAt));
+    t.handle(at(PointerButton.left, PointerAction.press, tokenAt));
+    t.handle(at(PointerButton.left, PointerAction.release, tokenAt));
+    assert(t.handle(at(PointerButton.left, PointerAction.press, away)), "spent closing");
+    assert(!popupShown && t.hoverTrigger.lastReason == DismissReason.outsidePress);
+    t.handle(at(PointerButton.left, PointerAction.release, away));
+
+    // With bare motion negotiated the same popup opens by hover, and
+    // leaving the token closes it (`TRG11`, `DSM7`).
+    t.inputCapabilities(cellPointer);
+    t.handle(at(PointerButton.none, PointerAction.move, tokenAt));
+    assert(popupShown && t.hoverTrigger.cause == OpenCause.hover);
+    t.handle(at(PointerButton.none, PointerAction.move, away));
+    assert(!popupShown && t.hoverTrigger.lastReason == DismissReason.hoverExit);
 }
 
 @("tui.wheel.horizontalNotchesAndShiftScrollSideways")

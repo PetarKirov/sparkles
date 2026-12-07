@@ -306,6 +306,8 @@ TargetCapabilities sessionCapabilities(in TermCaps t) @safe pure nothrow @nogc
     // and never light up.
     c.input.maxPointers = t.mouseSgr ? 1 : 0;
     c.input.hover = t.anyMotion;
+    // Motion stops at the grid: nothing reports the pointer leaving it (`DSM7`).
+    c.input.pointerLeave = false;
     return c;
 }
 

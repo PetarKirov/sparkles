@@ -106,6 +106,28 @@ struct InputCapabilities
     */
     bool composition = false;
 
+    /**
+    A gesture recognizer is wired on this target (`TRG2`), so a long press
+    and a tap are resolved from touches rather than seen as raw presses.
+
+    $(B Defaults to `false`): the recognizer is something a host wires, not a
+    property of the device. A touch target running as an emulated mouse has a
+    finger and no long press. An overlay trigger that needs one is dropped
+    where this is `false`, never substituted.
+    */
+    bool gestures = false;
+
+    /**
+    The target reports the pointer leaving its window (`DSM7`), so a
+    hover-opened overlay can close when the pointer goes elsewhere.
+
+    A terminal cannot: it reports motion between cells while the pointer is
+    over the grid and nothing once it leaves. Hover-exit $(I between) targets
+    inside the grid is still detectable under motion reporting; only leaving
+    the window is not.
+    */
+    bool pointerLeave = true;
+
     // The module-level block above does not reach inside an aggregate.
 @safe pure nothrow @nogc:
 
@@ -139,13 +161,14 @@ enum InputCapabilities touchPointer = InputCapabilities(
 /// are whole cells, so `precisePointer` is `false`.
 enum InputCapabilities cellPointer = InputCapabilities(
     hover: true, precisePointer: false, maxPointers: 1,
-    tier: InteractionTier.interactive);
+    tier: InteractionTier.interactive, pointerLeave: false);
 
 /// Static output (the pure-CSS HTML target): `:hover` works, nothing live
 /// does — tier 0, and no pointer stream at all.
 enum InputCapabilities staticPointer = InputCapabilities(
     hover: true, precisePointer: false, maxPointers: 1,
-    tier: InteractionTier.passive, focusEvents: false, pasteEvents: false);
+    tier: InteractionTier.passive, focusEvents: false, pasteEvents: false,
+    pointerLeave: false);
 
 /**
 The input affordances a terminal's negotiated modes amount to — the one
@@ -169,7 +192,8 @@ InputCapabilities fromTerminal(in TermCaps t)
         tier: t.tty ? InteractionTier.interactive : InteractionTier.passive,
         keyRelease: t.kittyKeyboard,
         focusEvents: t.focusReporting,
-        pasteEvents: t.bracketedPaste);
+        pasteEvents: t.bracketedPaste,
+        pointerLeave: false);
 }
 
 @("input.capability.fromTerminal.modesBecomeAxes")
