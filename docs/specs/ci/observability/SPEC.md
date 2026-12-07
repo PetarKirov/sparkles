@@ -653,6 +653,9 @@ several in sequence.
 | `ci.nix.fetched-bytes`  | bytes downloaded for them                   | bytes | Nix internal-JSON log, E           | E               | log parse    |
 | `ci.cache.pushed-bytes` | bytes the job pushed to the binary cache    | bytes | push output, E; absent without one | E               | none         |
 | `ci.job.critical-path`  | as OBJ3                                     | ns    | E                                  | E               | none         |
+| `ci.step.<step>.cpu`    | a step's mean CPU use, of all cores         | ‰     | sampler and jobs API, E            | —               | the sampler  |
+| `ci.step.<step>.mem`    | a step's peak memory in use                 | bytes | sampler and jobs API, E            | —               | same         |
+| `ci.step.<step>.idle`   | the core time a step left idle              | ns    | sampler and jobs API, E            | —               | same         |
 
 **OBJ4: Pull request records.** When a landing comes from a pull request, the
 appending job (OBH4) **must** append one pull request record for it, built

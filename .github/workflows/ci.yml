@@ -1220,7 +1220,8 @@ jobs:
 
   # The run's report (CIP21–CIP23, CIP26): each step's CPU and memory use from
   # the jobs' samples, every under-utilization finding, and each job's result,
-  # in the step summary and in the pull request's comment.
+  # in the step summary and in the pull request's comment; the figures also
+  # go into a run record for refs/perf/data.
   report:
     name: Report
     needs:
@@ -1278,7 +1279,18 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           find samples -type f -name 'runner.samples' -exec sh -c 'mv "$1" "${1%/runner.samples}.samples"' _ {} \;
-          nix run .#ci-minimal -- pipeline utilization --samples samples --output "$RUNNER_TEMP/utilization.md"
+          nix run .#ci-minimal -- pipeline utilization --samples samples --output "$RUNNER_TEMP/utilization.md" --record
+
+      # The figures as a run record (CIP23): main-checks.yml's perf-append
+      # takes every perf-records-* artifact of the run to refs/perf/data.
+      - name: Upload the utilization record
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-records-report
+          path: ~/.cache/sparkles/perf/runs
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Update the pull request comment
         env:
