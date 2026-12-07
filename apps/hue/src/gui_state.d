@@ -16,6 +16,7 @@ import sparkles.base.buffer : SharedBuffer;
 public import input_line : InputState, LineStep, Mode;
 import sparkles.input.frame : InputFrame;
 import sparkles.input.gesture : PointF;
+import popup_trigger : TwoslashTrigger;
 import sparkles.twoslash.signature_layout : ExpandedRegions;
 import sparkles.ui.components.table : GridHit;
 import sparkles.ui.components.dock : DockContainer, PaneId;
@@ -265,6 +266,10 @@ struct HoverPopup
     size_t popupNode = size_t.max;
     Timeline fade;
     int forceHover = -1; // HUE_GUI_HOVER=<n>: force the Nth popup (goldens)
+    /// What opens and closes it on this target (`TRG1`, `DSM1`).
+    TwoslashTrigger trig;
+    /// The trigger resolution was toasted (`TRG4`).
+    bool announced;
 }
 
 /// The live-resize relayout debounce (M15 GROUP-W of the GuiState hoist):

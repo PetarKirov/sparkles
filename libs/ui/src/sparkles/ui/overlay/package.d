@@ -9,3 +9,4 @@ public import sparkles.ui.overlay.anchor;
 public import sparkles.ui.overlay.arena;
 public import sparkles.ui.overlay.arrow;
 public import sparkles.ui.overlay.place;
+public import sparkles.ui.overlay.policy;

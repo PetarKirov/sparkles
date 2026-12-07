@@ -2547,6 +2547,7 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
     {
         touch = cfg.touchGestures;
         host.capabilities = touchPointer;
+        host.capabilities.gestures = touch != TouchGestures.none; // `TRG2`
     }
     host.capabilities.keyRelease = cfg.keyRelease;
     // `readClipboard` streams the offer's text (`INP25`).

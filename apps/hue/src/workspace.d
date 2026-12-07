@@ -2133,6 +2133,10 @@ struct WorkspaceTui
     {
         sawEvent = true;
         dirty = true;
+        // The popup's trigger resolves against what this terminal negotiated
+        // (`TRG1`): hover with bare motion, a pinning click without.
+        static if (__traits(compiles, h.capabilities))
+            viewer.inputCapabilities(h.capabilities);
         if (e.match!((in ResizeEvent _) => true, _ => false))
             return;
         if (!handle(e))

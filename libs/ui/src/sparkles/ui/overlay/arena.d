@@ -32,6 +32,7 @@ module sparkles.ui.overlay.arena;
 import sparkles.ui.geometry : Point, Rect;
 import sparkles.base.geometry : Align, Side;
 import sparkles.ui.overlay.place : Adjust, FlipRule;
+import sparkles.ui.overlay.policy : DismissReason, OpenCause;
 import sparkles.ui.widget : Visibility, WidgetKind, WidgetTree;
 
 /**
@@ -77,6 +78,11 @@ struct OverlaySpec
     Rect anchor;
     /// The overlay is animating out (`LYR10`): it paints, and takes no hits.
     bool closing;
+    /// What opened it (`TRG5`), for placement and timing alike.
+    OpenCause cause;
+    /// Why it is closing (`DSM2`): the reason the dismissal plan named, so a
+    /// recording can assert the close as a value. `none` while open.
+    DismissReason reason;
 }
 
 /// The most overlays one frame holds (`POP7`). An overlay past it is not in
@@ -202,6 +208,8 @@ struct OverlayRecord
     Rect rect;                /// where layout placed it
     bool closing;             /// animating out: paints, takes no hits (`LYR10`)
     size_t key;               /// its node's `Widget.key`, for finding it next frame
+    OpenCause cause;          /// what opened it (`TRG5`)
+    DismissReason reason;     /// why it is closing (`DSM2`); `none` while open
 }
 
 /**
@@ -311,7 +319,8 @@ in (frames.length == tree.nodes.length, "frames must be the layout of exactly th
         const own = tree.nodes[idx].overlay.band;
         const band = p >= 0 && a.store[p].band > own ? a.store[p].band : own;
         a.store[a.count] = OverlayRecord(OverlayId(a.count, a.gen), idx, p, band,
-            frames[idx].rect, closing, tree.nodes[idx].key);
+            frames[idx].rect, closing, tree.nodes[idx].key, tree.nodes[idx].overlay.cause,
+            tree.nodes[idx].overlay.reason);
         ++a.count;
     })(tree, frames);
     a.overflowed = openOverlays(tree, frames) > a.count;
@@ -660,4 +669,54 @@ version (unittest)
             }
         assert(seen);
     }
+}
+
+/// Closing an overlay closes what opened inside it, and nothing beside it
+/// (`DSM6`).
+@("overlay.arena.cascadeTruncates")
+@safe unittest
+{
+    import sparkles.ui.layout : layout;
+    import sparkles.ui.overlay.policy : cascade;
+    import sparkles.ui.widget : Builder, Widget, WidgetKind;
+
+    auto b = Builder();
+    uint pop(string text, size_t key, uint[] inner = null)
+        => b.add(Widget(kind: WidgetKind.popup, key: key, overlay: OverlaySpec(),
+            children: [b.add(Widget(kind: WidgetKind.text, text: text))] ~ inner));
+    const sub = pop("submenu", 2, [pop("subsub", 3)]);
+    const menu = pop("menu", 1, [sub]);
+    const tip = pop("tip", 4);
+    const anchor = b.add(Widget(kind: WidgetKind.row,
+        children: [b.add(Widget(kind: WidgetKind.text, text: "anchor")), menu, tip]));
+    auto tree = b.finish(b.add(Widget(kind: WidgetKind.column, children: [anchor])));
+    const a = overlayArena(tree, layout(tree));
+    assert(a.length == 4);
+
+    OverlayId[maxOverlays] closing;
+    const n = cascade(a, a.idOf(2), closing);
+    assert(n == 2 && closing[0] == a.idOf(2) && closing[1] == a.idOf(3),
+        "the submenu and what opened inside it");
+    assert(cascade(a, a.idOf(1), closing) == 3, "the whole menu tree, not the tip");
+    assert(cascade(a, a.idOf(4), closing) == 1);
+    assert(cascade(a, OverlayId.init, closing) == 0, "a stale handle closes nothing");
+}
+
+/// The record carries what opened the overlay and, once it is closing, why
+/// (`TRG5`, `DSM2`): the close is a value a recording reads back.
+@("overlay.arena.recordsCauseAndReason")
+@safe unittest
+{
+    import sparkles.ui.layout : layout;
+    import sparkles.ui.overlay.policy : DismissReason, OpenCause;
+
+    auto b = Builder();
+    uint anchor;
+    const open = popupOf(b, "open", OverlaySpec(cause: OpenCause.hover), key: 1);
+    const leaving = popupOf(b, "leaving", OverlaySpec(cause: OpenCause.activate, closing: true,
+        reason: DismissReason.outsidePress), key: 2);
+    auto tree = anchoredTree(b, [open, leaving], anchor);
+    const a = overlayArena(tree, layout(tree));
+    assert(a[a.idOf(1)].cause == OpenCause.hover && a[a.idOf(1)].reason == DismissReason.none);
+    assert(a[a.idOf(2)].closing && a[a.idOf(2)].reason == DismissReason.outsidePress);
 }

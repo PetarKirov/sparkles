@@ -269,7 +269,8 @@ struct TargetCapabilities
     /// window; here they are overridden to the conservative answer.
     InputCapabilities input = InputCapabilities(
         hover: false, precisePointer: false, maxPointers: 0,
-        tier: InteractionTier.passive, focusEvents: false, pasteEvents: false);
+        tier: InteractionTier.passive, focusEvents: false, pasteEvents: false,
+        pointerLeave: false);
 
     bool subCellScroll;    /// scroll offsets finer than a cell (GUI/Web)
     bool proportionalText; /// a proportional face for `FontRole.docs` (GUI/Web)
@@ -329,7 +330,8 @@ TargetCapabilities capabilitiesOf(Profile p) @safe pure nothrow @nogc
                 ),
                 input: InputCapabilities(
                     hover: true, precisePointer: true, maxPointers: 1,
-                    tier: InteractionTier.precise, keyRelease: true),
+                    tier: InteractionTier.precise, keyRelease: true,
+                    pointerLeave: false), // no terminal reports leaving its window
             );
     }
 }

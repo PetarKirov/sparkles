@@ -289,7 +289,10 @@ bool runGui(alias present, alias handle, alias draw = noDraw,
     host.capabilities = mousePointer;
     version (Android)
         if (cfg.touchGestures != TouchGestures.none)
+        {
             host.capabilities = touchPointer;
+            host.capabilities.gestures = true; // `TRG2`: the recogniser is wired
+        }
     // The terminal-grade keyboard, where the application asked for it: the
     // capability declaration IS the switch — RaylibEvents reads it back.
     host.capabilities.keyRelease = cfg.keyRelease;

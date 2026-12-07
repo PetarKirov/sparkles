@@ -20,13 +20,13 @@
  > Overlays          | +---------------------------------------------------------------------+ #
    Terminal          |                                                                         #
                      | +---------------------------------------------------------------------+ #
-                     | | the last click                                                      | #
+                     | | the last click                                                      | |
                      | | went to          nothing yet                                        | |
                      | | item             -                                                  | |
+                     | | menu             open                                               | |
+                     | | last closed by   -                                                  | |
                      | +---------------------------------------------------------------------+ |
                      |                                                                         |
                      | +---------------------------------------------------------------------+ |
-                     | | the bands, bottom to top                                            | |
-                     | | adorn            decoration over content: the dock's drop hint      | |
                      |
  pages                                                                          ? keys   q quit
