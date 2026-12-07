@@ -231,8 +231,9 @@ On a 32-core host: a cold plan 26.1 s; a warm one 15.7 s, both groups
 reused, the plan byte-identical; after editing a file no target read, the
 default group was reused and the Android group evaluated again, the plan
 byte-identical; after editing a file the default group read, both groups
-evaluated again. What remains of a warm plan is mostly the narinfo
-requests, one at a time.
+evaluated again. What remained of a warm plan was mostly the narinfo
+requests, one at a time; they now run sixteen at a time (CPD16): 298
+outputs in 0.35 s instead of 2.2 s, the plan byte-identical.
 
 ## Separate efforts
 

@@ -634,71 +634,122 @@ private string lastErrorLine(string stderr) @safe pure
 
 /**
 Which required caches hold each output (CIP7): one narinfo request per
-output and cache, over one connection per cache, repeated after 2 and 8
-seconds on a transport error or a 5xx. A cache that still cannot answer
-counts as lacking the output, and is reported once as a degradation.
+output and cache, repeated after 2 and 8 seconds on a transport error or a
+5xx. A cache that still cannot answer counts as lacking the output, and is
+reported once as a degradation.
+
+The requests run on `askThreads` threads, each with one connection per
+cache: a HEAD costs a round trip, and asking a few hundred one at a time
+was most of the plan's wall time. The answers are merged in output order,
+so the result does not depend on which thread asked first.
 */
 CacheState[] askCaches(const ref Placements config, const NixOutput[] outputs, ref string[] degradations) @trusted
 {
-    import core.time : seconds;
-    import std.net.curl : HTTP;
-    import core.thread : Thread;
+    import std.parallelism : TaskPool;
 
-    auto states = new CacheState[](outputs.length);
-    foreach (cache; config.caches)
+    struct Question
     {
-        auto http = HTTP();
-        http.method = HTTP.Method.head;
-        http.addRequestHeader("User-Agent", "sparkles-ci-pipeline-plan");
-        http.onReceive = (ubyte[] data) => data.length;
-        bool reported;
+        size_t output;
+        size_t cache;
+    }
+
+    Question[] questions;
+    foreach (c, cache; config.caches)
         foreach (i, o; outputs)
         {
             const target = config.nixTargets.filter!(t => t.name == o.target).front;
-            if (!config.requiredCaches(target).canFind(cache.id))
-                continue;
-            int status = -1;
-            string failure;
-            foreach (attempt; 0 .. 3)
+            if (config.requiredCaches(target).canFind(cache.id))
+                questions ~= Question(i, c);
+        }
+
+    auto answers = new CacheAnswer[](questions.length);
+    if (questions.length)
+    {
+        auto pool = new TaskPool(askThreads);
+        scope (exit)
+            pool.finish(blocking: true);
+        // One worker thread asks many questions: its connections are kept in
+        // a thread-local table, one per cache, and reused.
+        foreach (q, question; pool.parallel(questions, 1))
+            answers[q] = askOne(config.caches[question.cache].url, outputs[question.output].outPath,
+                question.cache);
+    }
+
+    auto states = new CacheState[](outputs.length);
+    auto reported = new bool[](config.caches.length);
+    foreach (q, question; questions)
+    {
+        const cache = config.caches[question.cache];
+        const answer = answers[q];
+        if (answer.status >= 200 && answer.status < 300)
+            states[question.output].holding ~= cache.id;
+        else
+        {
+            states[question.output].missing ~= cache.id;
+            if ((answer.status < 0 || answer.status >= 500) && !reported[question.cache])
             {
-                if (attempt)
-                    Thread.sleep(attempt == 1 ? 2.seconds : 8.seconds);
-                const url = narinfoUrl(cache.url, o.outPath);
-                if (url is null)
-                {
-                    failure = "not a store path: " ~ o.outPath;
-                    break;
-                }
-                try
-                {
-                    http.url = url;
-                    http.perform();
-                    status = http.statusLine.code;
-                    if (status < 500)
-                        break;
-                    failure = format("HTTP %d", status);
-                }
-                catch (Exception e)
-                {
-                    status = -1;
-                    failure = e.msg;
-                }
-            }
-            if (status >= 200 && status < 300)
-                states[i].holding ~= cache.id;
-            else
-            {
-                states[i].missing ~= cache.id;
-                if ((status < 0 || status >= 500) && !reported)
-                {
-                    degradations ~= format("cache %s could not be asked (%s): its outputs are planned as missing",
-                        cache.id, failure);
-                    reported = true;
-                }
+                degradations ~= format("cache %s could not be asked (%s): its outputs are planned as missing",
+                    cache.id, answer.failure);
+                reported[question.cache] = true;
             }
         }
     }
     return states;
+}
+
+/// How many narinfo requests `askCaches` keeps in flight.
+enum askThreads = 16;
+
+/// A cache's answer for one output: an HTTP status, or -1 and why not.
+private struct CacheAnswer
+{
+    int status = -1;
+    string failure;
+}
+
+/// Asks the cache at `cacheUrl` (the `cacheIndex`-th) whether it holds
+/// `outPath`, on this thread's connection to that cache.
+private CacheAnswer askOne(string cacheUrl, string outPath, size_t cacheIndex) @trusted
+{
+    import core.thread : Thread;
+    import core.time : seconds;
+    import std.net.curl : HTTP;
+
+    static HTTP[size_t] connections; // thread-local: one per cache
+    auto http = cacheIndex in connections;
+    if (http is null)
+    {
+        auto fresh = HTTP();
+        fresh.method = HTTP.Method.head;
+        fresh.addRequestHeader("User-Agent", "sparkles-ci-pipeline-plan");
+        fresh.onReceive = (ubyte[] data) => data.length;
+        connections[cacheIndex] = fresh;
+        http = cacheIndex in connections;
+    }
+    const url = narinfoUrl(cacheUrl, outPath);
+    if (url is null)
+        return CacheAnswer(-1, "not a store path: " ~ outPath);
+    CacheAnswer answer;
+    foreach (attempt; 0 .. 3)
+    {
+        if (attempt)
+            Thread.sleep(attempt == 1 ? 2.seconds : 8.seconds);
+        try
+        {
+            http.url = url;
+            http.perform();
+            answer.status = http.statusLine.code;
+            if (answer.status < 500)
+                return answer;
+            answer.failure = format("HTTP %d", answer.status);
+        }
+        catch (Exception e)
+        {
+            answer.status = -1;
+            answer.failure = e.msg;
+        }
+    }
+    return answer;
 }
 
 /// The placement a Nix build job of `system` records its builds under.
