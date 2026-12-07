@@ -16,21 +16,21 @@ cites.
 Branch `ci/pipeline-plan`. Milestones P1 to P13, in order; the pull request
 is measured on its own runs (P12) before it merges.
 
-| Milestone | Obligations                            | Status      |
-| --------- | -------------------------------------- | ----------- |
-| P1        | CPD2                                   | done        |
-| P2        | CIP11 prerequisite                     | done        |
-| P3        | CIP17                                  | done        |
-| P4        | CPD15                                  | done        |
-| P5        | CIP1, CIP2, CIP4 to CIP8, CIP10, CIP11 | done        |
-| P6        | CIP3, CIP13                            | done        |
-| P7        | CIP9, CIP12, CIP14 to CIP19, CIP24     | done        |
-| P8        | CIP20 to CIP23                         | partial     |
-| P9        | CIP26                                  | done        |
-| P10       | CIP25                                  | done        |
-| P11       | slow tests in shards (CIP6)            | done        |
-| P12       | CIP27                                  | not started |
-| P13       | CPD12, CPD14                           | in review   |
+| Milestone | Obligations                            | Status    |
+| --------- | -------------------------------------- | --------- |
+| P1        | CPD2                                   | done      |
+| P2        | CIP11 prerequisite                     | done      |
+| P3        | CIP17                                  | done      |
+| P4        | CPD15                                  | done      |
+| P5        | CIP1, CIP2, CIP4 to CIP8, CIP10, CIP11 | done      |
+| P6        | CIP3, CIP13                            | done      |
+| P7        | CIP9, CIP12, CIP14 to CIP19, CIP24     | done      |
+| P8        | CIP20 to CIP23                         | partial   |
+| P9        | CIP26                                  | done      |
+| P10       | CIP25                                  | done      |
+| P11       | slow tests in shards (CIP6)            | done      |
+| P12       | CIP27                                  | partial   |
+| P13       | CPD12, CPD14                           | in review |
 
 ### P1: One specification area
 
@@ -138,6 +138,47 @@ shard per leg, and a slow test with no record weighs the default weight.
 **Accept:** CIP27 reported on the pull request's own runs: time to green and
 runner-minutes against #782 to #801 (medians 76 and 810 minutes), the
 under-utilization findings, and the job count.
+
+**Measured** on the first green runs of both pull requests, on a warm cache
+(2026-12-06), and on #802, the last run of the old workflow:
+
+| Run                   | Time to green | Runner-minutes | Jobs run (skipped) |
+| --------------------- | ------------: | -------------: | -----------------: |
+| #782 to #801, median  |        76 min |            810 |                  — |
+| #802, run 47583455034 |        48 min |            567 |             44 (1) |
+| A, run 47710736495    |        76 min |            365 |             34 (2) |
+| B, run 47710736326    |        59 min |            350 |             34 (2) |
+
+Runner-minutes fell by 55% against the median and by 37% against #802,
+mostly because the setup is done once: the plan job finished after 3.3
+minutes, and every build output was cached.
+
+Time to green did not fall, and these runs cannot show whether the pipeline
+lowers it. In every run, #802's included, an x86-64 test shard set it, and
+how long that shard took depended on how many tasks it admitted at once:
+
+| Run  | Shard | Work (compile + test) | Admitted at once |   Wall |
+| ---- | ----- | --------------------: | ---------------: | -----: |
+| #802 | 1/2   |                52 min |                3 | 24 min |
+| #802 | 2/2   |                28 min |                1 | 29 min |
+| A    | 1/2   |                28 min |                2 | 16 min |
+| A    | 2/2   |                65 min |                1 | 66 min |
+| B    | 1/2   |                34 min |                2 | 18 min |
+| B    | 2/2   |                34 min |                1 | 35 min |
+
+`ci test` capped its capacity by the 1-minute load it read at the start,
+which right after the runner's Nix setup was anywhere from 1 to 3 or more.
+The utilization report names the cost: the test, sanitizer and DMD shards ran
+at 26% CPU (p95 30%) on 4 cores, 196 idle core-minutes in A's slowest shard
+alone. Two other effects blur the comparison: A's runner ran the same tests
+2.5 times slower than B's (`font-oracle` took 16 minutes against 5), and A
+and B ran at the same time, sharing GitHub's 20 concurrent jobs, so B's
+slowest shard queued for 20 minutes.
+
+A dedicated runner now ignores its load (`capacityLoad`): the load there is
+the job's own setup, while a shared host keeps the cap. Sizing the capacity
+again during a run, with the run's own work discounted, is open. CIP27 stays
+open until the monthly median is measured.
 
 ### P13: `sparkles:nix` on Determinate
 
