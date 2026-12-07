@@ -2,7 +2,7 @@
 The build document embedded in a packaged binary (`TPG2`).
 
 Nix writes a strict JSON document into a format-specific section
-(ELF `.build_info`, Mach-O `__DATA,__build_info`, PE `.bldinfo`). The
+(ELF `.build_info`, Mach-O `__BUILD_INFO,__build_info`, PE `.bldinfo`). The
 fixed fields decode into $(LREF BuildInfo). The open `components` object
 stays a $(LREF JsonValue) view of the $(LREF JsonDocument) this load
 keeps alive — wired has no second, copyable JSON tree, and this module
@@ -590,8 +590,11 @@ private const(ubyte)[] machoSegment(return scope const(ubyte)[] image, size_t at
     {
         if (cursor + sectSize > at + cmdsize || cursor + sectSize > image.length)
             return null;
+        // `__BUILD_INFO` is the segment Nix stamps; `__DATA` held the
+        // section in binaries stamped before.
         if (nameAt(image[cursor .. cursor + 16], "__build_info")
-            && nameAt(image[cursor + 16 .. cursor + 32], "__DATA"))
+            && (nameAt(image[cursor + 16 .. cursor + 32], "__BUILD_INFO")
+                || nameAt(image[cursor + 16 .. cursor + 32], "__DATA")))
         {
             ulong size;
             uint offset;
@@ -782,6 +785,10 @@ unittest
 
     auto macho = macho64("hello-json");
     assert(buildInfoSectionOf(macho) == cast(const(ubyte)[]) "hello-json");
+    // Stamped before the section had a segment of its own; in any other
+    // segment it is not the build document.
+    assert(buildInfoSectionOf(macho64("hello-json", "__DATA")) == cast(const(ubyte)[]) "hello-json");
+    assert(buildInfoSectionOf(macho64("hello-json", "__TEXT")) is null);
 
     // A universal binary: big-endian on disk (FAT_MAGIC), and the
     // byte-swapped FAT_CIGAM spelling.
@@ -905,7 +912,8 @@ private ubyte[] elfWithout() @safe pure nothrow
     return b;
 }
 
-private ubyte[] macho64(scope const(char)[] payload) @safe pure nothrow
+private ubyte[] macho64(scope const(char)[] payload,
+    string segment = "__BUILD_INFO") @safe pure nothrow
 {
     // header 32 + segment_command_64 72 + section_64 80, then payload.
     const header = 32 + 72 + 80;
@@ -918,7 +926,7 @@ private ubyte[] macho64(scope const(char)[] payload) @safe pure nothrow
     put32(b, 20, 72 + 80);
     put32(b, 32, 0x19); // LC_SEGMENT_64
     put32(b, 36, 72 + 80);
-    putName(b, 40, "__DATA");
+    putName(b, 40, segment);
     put64(b, 32 + 48, payload.length); // filesize at header+40+8?
     // segment_command_64: cmd 0, cmdsize 4, segname 8, vmaddr 24, vmsize 32,
     // fileoff 40, filesize 48, maxprot 56, initprot 60, nsects 64, flags 68.
@@ -927,7 +935,7 @@ private ubyte[] macho64(scope const(char)[] payload) @safe pure nothrow
     put32(b, 32 + 64, 1); // nsects
     const sec = 32 + 72;
     putName(b, sec, "__build_info");
-    putName(b, sec + 16, "__DATA");
+    putName(b, sec + 16, segment);
     put64(b, sec + 40, payload.length); // size
     put32(b, sec + 48, header); // offset
     if (payload.length)
