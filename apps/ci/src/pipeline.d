@@ -174,7 +174,7 @@ RunExpected!void runPipeline(in PipelineRequest r)
         o.coverage = coverage;
         o.failFast = r.failFast;
         o.echo = true;
-        o.jobs = capacity;
+        o.jobs = r.jobs; // TDM10: zero sizes the run from the host and follows its CPUs
         o.reporting = RunReporting(interlaced: r.interlaced, timings: true, dryRun: r.dryRun,
             ci: CiLog.detect(&systemEnvironment));
 

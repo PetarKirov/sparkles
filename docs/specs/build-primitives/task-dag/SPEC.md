@@ -356,7 +356,17 @@ count under its quotas and load, cut by the memory the budget is capped by
 (a small container's, a `--memory-max`), never by the memory free at the start
 nor by swap, read once: the budget follows the
 host's memory as the run goes (TDM18), and a capacity cut by the memory free
-at the start would not. Tokens count parallelism only: memory is
+at the start would not. A run whose gate (TDM19) gives `tokens` **must** hold at most that
+weight while a node runs: below the capacity, a node starts only when the
+running nodes' weight plus its own fits the tokens, and with nothing running
+the first ready node starts whatever they are. The tokens never raise the
+capacity, and a fall stops nothing that runs. `ci` gives, on Linux, the
+processors online less the cores the work outside the run keeps busy (the
+host's busy time less its own cgroup's CPU time, averaged over the last ten
+seconds, sampled every two), from the capacity the load at the start leaves
+on, so a run is cut by other work while it lasts and not by its own, nor by
+a load that was the job's setup; a run without a gate reads the load once.
+Explicit `--jobs` is followed by no tokens. Tokens count parallelism only: memory is
 admitted by its own dimension (TDM18), never by a unit per GiB. Explicit `--jobs` sets capacity exactly. Work that
 starts its own threads, such as the test runner's `-t N` or a linker, takes its
 thread count from its claim, or, when it uses its threads in bursts, states
@@ -406,7 +416,8 @@ predicts from it, but for a test leg its caller narrows with runner options of i
 
 **TDM19: The admission gate.** A run **may** have a gate the executor asks
 before it charges a node, and under a memory budget at every admission pass,
-which answers open, hold or cancel, with a headroom (TDM18); a lookup (TDM7)
+which answers open, hold or cancel, with a headroom (TDM18) and tokens
+(TDM10); a lookup (TDM7)
 starts under a hold, and "runs" below means charged:
 
 - **Hold, bounded (memory pressure while memory runs short):** no further

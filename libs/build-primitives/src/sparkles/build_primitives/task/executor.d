@@ -184,6 +184,12 @@ struct AdmissionGate
     /// node whose claim exceeds it waits, for at most the hold bound.
     /// `ulong.max` bounds nothing.
     ulong available = ulong.max;
+    /// TDM10: the weighted capacity the run may hold now, as the host's CPUs
+    /// outside the run leave it: below the run's capacity, a node starts only
+    /// while the running nodes' weight plus its own fits it, though with
+    /// nothing running one still starts. It never raises the capacity, and
+    /// nothing running is stopped when it falls. `uint.max` bounds nothing.
+    uint tokens = uint.max;
 }
 
 /// Executor settings.
@@ -722,7 +728,7 @@ private:
             if (options.memoryBudget && chargeOf(ended) > options.memoryBudget)
                 aloneLeft = false;
             const idle = k + 1 == ends.length;
-            if (idle || !alone && !aloneLeft && weight <= tokens && memoryFits(memory, inUse)
+            if (idle || !alone && !aloneLeft && weight + tokenCut <= tokens && memoryFits(memory, inUse)
                 && (!options.threadBudget || threadsUsed + threads <= options.threadBudget))
                 return e.at;
         }
@@ -819,6 +825,10 @@ private:
         const bound = h == ulong.max || h > ulong.max - rssInUse ? ulong.max : rssInUse + h;
         effectiveBudget = bound < options.memoryBudget ? bound : options.memoryBudget;
     }
+
+    // TDM10: what the gate's tokens take off the capacity now.
+    uint tokenCut() const
+        => gate.tokens >= options.capacity ? 0 : options.capacity - (gate.tokens ? gate.tokens : 1);
 
     // Starts ready tasks in admission order (TDM8): by the longest chain
     // to the end of the graph, then presentation order, backfilling past a
@@ -1004,7 +1014,7 @@ private:
         uint ready;
         foreach (j, s; state)
             ready += s == TaskState.ready || phase[j] == Phase.awaiting;
-        const s = AdmissionState(ready, cast(uint) executing, startedInPass, options.capacity - free, options.capacity,
+        const s = AdmissionState(ready, cast(uint) executing, startedInPass, options.capacity - free, options.capacity - tokenCut,
             threadsInUse, options.threadBudget, memoryInUse, effectiveBudget, head, headWaits, reservedTask,
             options.memoryBudget);
         // A pass that started nothing reports a change of state only.
@@ -1083,7 +1093,8 @@ private:
         const alone = options.memoryBudget && chargeOf(claim) > options.memoryBudget;
         // A budget the running nodes' resident sets overdraw fits nothing, a
         // zero claim included.
-        lastWait = weight > free ? WaitReason.tokens
+        // TDM10: the gate's tokens cut the capacity, but never the first node.
+        lastWait = weight > free || executing > 0 && weight + tokenCut > free ? WaitReason.tokens
             : executing == 0 ? WaitReason.none
             : alone || aloneRunning ? WaitReason.alone
             : !memoryFits(memory, memoryInUse) ? WaitReason.memory
@@ -1524,6 +1535,44 @@ unittest
     auto serial = runFake(g, scripts, ExecutorOptions(capacity: 1));
     assert(serial.peakWeight == 2, "a claim over capacity runs alone, clamped");
     assert(serial.startOrder == ["a", "b", "c", "d", "e", "f"]);
+}
+
+/// TDM10: the gate's tokens cut the capacity as the run goes, and restore
+/// it: nothing running is stopped, and with nothing running one node starts.
+@("build_primitives.task.executor.admission.gateTokensFollowTheHost")
+@system
+unittest
+{
+    import sparkles.build_primitives.task.testing : fakeClock;
+
+    auto nodes = [tnode("a"), tnode("b"), tnode("c"), tnode("d")];
+    const g = graphOf(nodes, null);
+    Script[string] scripts;
+    foreach (n; nodes)
+        scripts[n.id.text] = Script(20.msecs);
+
+    // Two tokens for the first 10 ms, then the run's whole capacity.
+    AdmissionGate rising()
+    {
+        AdmissionGate gate;
+        gate.tokens = fakeClock.now() - MonoTime.zero < 10.msecs ? 2 : 4;
+        return gate;
+    }
+    auto run = runFake(g, scripts, ExecutorOptions(capacity: 4, gate: &rising, holdBound: 8.msecs));
+    assert(run.result.exitCode == 0);
+    assert(run.startedAt["a"] == MonoTime.zero && run.startedAt["b"] == MonoTime.zero, "two at once");
+    const c = run.startedAt["c"] - MonoTime.zero;
+    assert(c >= 10.msecs && c < 20.msecs, "the rest start once the host has room, before the first two end");
+
+    // None left (zero counts as one): one node at a time, never none.
+    AdmissionGate busy() => AdmissionGate(AdmissionGate.Kind.open, null, ulong.max, ulong.max, 0);
+    auto serial = runFake(g, scripts, ExecutorOptions(capacity: 4, gate: &busy, holdBound: 8.msecs));
+    assert(serial.result.exitCode == 0 && serial.peakWeight == 1);
+    assert(serial.finishedAt["d"] - MonoTime.zero == 80.msecs);
+
+    // Tokens above the capacity do not raise it.
+    AdmissionGate plenty() => AdmissionGate(AdmissionGate.Kind.open, null, ulong.max, ulong.max, 64);
+    assert(runFake(g, scripts, ExecutorOptions(capacity: 2, gate: &plenty)).peakWeight == 2);
 }
 
 /// TDM8: a task that does not fit the tokens left holds nothing back: the

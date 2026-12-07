@@ -175,9 +175,12 @@ alone. Two other effects blur the comparison: A's runner ran the same tests
 and B ran at the same time, sharing GitHub's 20 concurrent jobs, so B's
 slowest shard queued for 20 minutes.
 
-A dedicated runner now ignores its load (`capacityLoad`): the load there is
-the job's own setup, while a shared host keeps the cap. Sizing the capacity
-again during a run, with the run's own work discounted, is open. CIP27 stays
+A dedicated runner ignores its load at the start (`capacityLoad`): the load
+there is the job's own setup. On Linux a run now also sizes itself again as
+it goes: the gate gives the processors online less the work outside the run,
+its own cgroup's CPU time discounted (task-DAG TDM10, `RunWatch.followCpu`),
+so a shared host's run widens when other work ends and narrows when it
+starts. CIP27 stays
 open until the monthly median is measured.
 
 ### P13: `sparkles:nix` on Determinate

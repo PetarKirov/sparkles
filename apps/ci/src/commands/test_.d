@@ -43,7 +43,7 @@ import std.stdio : stderr, stdout, writeln;
 import std.algorithm.searching : startsWith;
 import std.array : split;
 import std.string : endsWith, replace;
-import graph_driver : compilerName, defaultCapacity, GraphRun;
+import graph_driver : compilerName, GraphRun;
 import watch_mode : runWatchMode, WatchAction;
 
 /// `ci test`: the mode its options select.
@@ -248,7 +248,7 @@ private RunExpected!void runTestsOnGraph(bool failFast, bool coverage, in string
     // the host's processors.
     const jobs = cmd.jobs.length ? parseCapacity(cmd.jobs)
         : parseCapacity(environment.get("SPARKLES_CI_JOBS", "")) ? parseCapacity(environment.get("SPARKLES_CI_JOBS", ""))
-        : defaultCapacity(true); // TDM10: quotas and load folded in; memory is the budget's (TDM18)
+        : 0; // TDM10: the run sizes itself from the host and follows its CPUs; memory is the budget's (TDM18)
     // A leg claims the processors (CIC11), not what their load leaves: the
     // claim is part of the kept plan (BGP2), and the run passes the leg its
     // claim clamped to the capacity as its `-t` (BGA8).
