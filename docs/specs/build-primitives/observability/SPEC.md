@@ -1182,13 +1182,22 @@ the content of the human report, in the vocabulary's ids and units
 **OBQ7: A small closure.** `ci perf` **must** work in `.#ci-minimal`, needing
 only git and network access.
 
-**OBQ8: One-node graphs.** Each `ci perf` command **must** run as a one-node
-graph ([CIC2](../../ci/task-dag/SPEC.md#_1-1-canonical-commands)).
+**OBQ8: One-node graphs.** Each `ci perf` command except `import-prs` **must**
+run as a one-node graph ([CIC2](../../ci/task-dag/SPEC.md#_1-1-canonical-commands)).
 
 **OBQ9: `import-prs`.** `ci perf import-prs` **must** write, locally, the pull
 request record of every pull request of the repository merged on or after
 `DATE`, as OBJ4 defines it, for `ci perf push` to publish (OBH6). It seeds the
 history, as the run importer does.
+
+Discovery reports its progress as it follows the closed pull request pages.
+The discovered pull requests form independent fetch tasks in a task graph.
+The executor bounds concurrency, and the blocking HTTP calls use Event
+Horizon's blocking pool. The record fetch reads jobs across attempts together
+when the API includes each job's attempt number. Each record is written locally
+by atomic replacement.
+The command reports progress while the tasks run and exits nonzero if any record
+could not be written. Successfully written records remain available to `ci perf push`.
 
 ## 16. Reporting
 

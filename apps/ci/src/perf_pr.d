@@ -165,6 +165,7 @@ private struct GhPull
     @WireName("created_at") string createdAt;
     @WireName("merged_at") Nullable!string mergedAt;
     @WireName("merge_commit_sha") Nullable!string mergeCommit;
+    @WireName("updated_at") @WireOptional() string updatedAt;
     GhPullHead head;
 }
 
@@ -195,7 +196,7 @@ private struct GhPrRuns
     @WireName("workflow_runs") GhPrRun[] workflowRuns;
 }
 
-private struct GhAttemptJob
+private struct GhWorkflowJob
 {
     long id;
     string name;
@@ -204,22 +205,69 @@ private struct GhAttemptJob
     @WireName("started_at") Nullable!string startedAt;
     @WireName("completed_at") Nullable!string completedAt;
     @WireOptional() string[] labels;
-    @WireName("run_attempt") uint runAttempt = 1;
+    @WireName("run_attempt") @WireOptional() uint runAttempt;
     @WireOptional() GhStep[] steps;
 }
 
-private struct GhAttemptJobs
+private struct GhWorkflowJobs
 {
     @WireName("total_count") long totalCount;
-    GhAttemptJob[] jobs;
+    GhWorkflowJob[] jobs;
+}
+
+// Query all attempts together. An older response without job attempt numbers
+// needs the per-attempt endpoints to assign jobs on a rerun.
+private Result!(PrJob[]) fetchRunJobs(alias fetchJson)(string base, in GhPrRun run, string[string] auth)
+{
+    PrJob[] result;
+    bool[long] seen;
+    enum pageSize = 100;
+    foreach (attempt; 0 .. run.runAttempt + 1)
+    {
+        const query = attempt == 0 ? format("%s/actions/runs/%d/jobs?filter=all&", base, run.id)
+            : format("%s/actions/runs/%d/attempts/%d/jobs?", base, run.id, attempt);
+        bool needsAttemptPages;
+        for (size_t page = 1; ; ++page)
+        {
+            auto jobs = fetchJson!GhWorkflowJobs(format("%sper_page=%d&page=%d", query, pageSize, page),
+                "GET", null, auth);
+            if (jobs.hasError)
+                return err!(PrJob[])(jobs.error ~ format(" (workflow run %d, attempt %s, job page %d)",
+                    run.id, attempt ? attempt.to!string : "all", page));
+            if (attempt == 0 && run.runAttempt > 1 && jobs.value.jobs.any!(j => j.runAttempt == 0))
+            {
+                result = null;
+                seen = null;
+                needsAttemptPages = true;
+                break;
+            }
+            foreach (ref j; jobs.value.jobs)
+            {
+                if (j.id in seen || j.runAttempt > run.runAttempt)
+                    continue;
+                seen[j.id] = true;
+                PrJob job = PrJob(j.name, runnerType(j.labels), j.runAttempt ? j.runAttempt : (attempt ? attempt : 1),
+                    j.conclusion.isNull ? "" : j.conclusion.get,
+                    unixOf(j.createdAt), unixOf(j.startedAt), unixOf(j.completedAt));
+                foreach (ref s; j.steps)
+                    if (!s.startedAt.isNull && !s.completedAt.isNull)
+                        job.steps ~= PrStep(s.name, unixOf(s.startedAt), unixOf(s.completedAt));
+                result ~= job;
+            }
+            if (jobs.value.jobs.length < pageSize || page * pageSize >= jobs.value.totalCount)
+                break;
+        }
+        if (attempt == 0 && !needsAttemptPages)
+            break;
+    }
+    return ok!string(result);
 }
 
 /**
 Build pull request `number`'s record from the GitHub API of `repo` (OBJ4),
 through `fetchJson`, the seam [ci_stats]'s fetch layer defines, so tests feed
-saved pages. Every attempt of every run is read; an attempt lists again the
-jobs it carried over from an earlier one, and those are counted once, under
-the attempt that ran them, by job id.
+saved pages. Jobs from all attempts of each run are counted once by job id,
+under the attempt that ran them.
 */
 Result!PrRecord fetchPrRecord(alias fetchJson)(string repo, long number, string token)
 {
@@ -228,7 +276,14 @@ Result!PrRecord fetchPrRecord(alias fetchJson)(string repo, long number, string 
     auto pull = fetchJson!GhPull(format("%s/pulls/%d", base, number), "GET", null, auth);
     if (pull.hasError)
         return err!PrRecord(pull.error);
-    const p = pull.value;
+    return fetchPrDetails!fetchJson(base, pull.value, auth);
+}
+
+private Result!PrRecord fetchPrDetails(alias fetchJson)(string base, in GhPull p, string[string] auth)
+{
+    import std.uri : encodeComponent;
+
+    const number = p.number;
     if (p.mergedAt.isNull)
         return err!PrRecord(format("pull request %d is not merged", number));
 
@@ -262,10 +317,11 @@ Result!PrRecord fetchPrRecord(alias fetchJson)(string repo, long number, string 
         const t = unixOf(run.createdAt);
         return t >= r.created && t <= r.merged;
     }
+    const branch = encodeComponent(p.head.ref_);
     foreach (page; 1 .. 11)
     {
         auto runs = fetchJson!GhPrRuns(format("%s/actions/runs?branch=%s&event=pull_request&per_page=100&page=%d",
-            base, p.head.ref_, page), "GET", null, auth);
+            base, branch, page), "GET", null, auth);
         if (runs.hasError)
             return err!PrRecord(runs.error);
         foreach (ref run; runs.value.workflowRuns)
@@ -273,30 +329,10 @@ Result!PrRecord fetchPrRecord(alias fetchJson)(string repo, long number, string 
             if (!ours(run))
                 continue;
             PrRun pr = PrRun(run.id, run.path, run.event, run.headSha, unixOf(run.createdAt), run.runAttempt);
-            bool[long] seen;
-            foreach (attempt; 1 .. run.runAttempt + 1)
-                foreach (jpage; 1 .. 6)
-                {
-                    auto jobs = fetchJson!GhAttemptJobs(format("%s/actions/runs/%d/attempts/%d/jobs?per_page=100&page=%d",
-                        base, run.id, attempt, jpage), "GET", null, auth);
-                    if (jobs.hasError)
-                        return err!PrRecord(jobs.error);
-                    foreach (ref j; jobs.value.jobs)
-                    {
-                        if (j.id in seen)
-                            continue;
-                        seen[j.id] = true;
-                        PrJob job = PrJob(j.name, runnerType(j.labels), j.runAttempt,
-                            j.conclusion.isNull ? "" : j.conclusion.get,
-                            unixOf(j.createdAt), unixOf(j.startedAt), unixOf(j.completedAt));
-                        foreach (ref s; j.steps)
-                            if (!s.startedAt.isNull && !s.completedAt.isNull)
-                                job.steps ~= PrStep(s.name, unixOf(s.startedAt), unixOf(s.completedAt));
-                        pr.jobs ~= job;
-                    }
-                    if (jobs.value.jobs.length < 100)
-                        break;
-                }
+            auto jobs = fetchRunJobs!fetchJson(base, run, auth);
+            if (jobs.hasError)
+                return err!PrRecord(jobs.error);
+            pr.jobs = jobs.value;
             r.runs ~= pr;
         }
         if (runs.value.workflowRuns.length < 100)
@@ -683,7 +719,7 @@ version (unittest)
             ~ `"merge_commit_sha":"cccc","title":"secret title","user":{"login":"someone"},`
             ~ `"head":{"ref":"feat/x","sha":"bbbb"}}`,
         "pulls/7/files?per_page=100&page=1": `[{"filename":"libs/base/src/x.d"},{"filename":"README.md"}]`,
-        "actions/runs?branch=feat/x&event=pull_request&per_page=100&page=1": `{"total_count":2,"workflow_runs":[`
+        "actions/runs?branch=feat%2Fx&event=pull_request&per_page=100&page=1": `{"total_count":2,"workflow_runs":[`
             ~ `{"id":2,"path":".github/workflows/ci.yml","event":"pull_request","head_sha":"bbbb",`
             ~ `"created_at":"2026-11-18T10:10:00Z","run_attempt":2,"pull_requests":[{"number":7}]},`
             ~ `{"id":3,"path":".github/workflows/ci.yml","event":"pull_request","head_sha":"zzzz",`
@@ -703,6 +739,13 @@ version (unittest)
             ~ `"started_at":"2026-11-18T10:31:00Z","completed_at":"2026-11-18T10:35:00Z",`
             ~ `"labels":["ubuntu-latest"],"run_attempt":2}]}`,
     ];
+    enum allJobs = "actions/runs/2/jobs?filter=all&per_page=100&page=1";
+    enum firstAttempt = "actions/runs/2/attempts/1/jobs?per_page=100&page=1";
+    enum secondAttempt = "actions/runs/2/attempts/2/jobs?per_page=100&page=1";
+
+    // Verify that an older response without attempt numbers uses attempt pages.
+    savedPages[allJobs] = `{"total_count":1,"jobs":[{"id":11,"name":"build","conclusion":"success",`
+        ~ `"created_at":null,"started_at":null,"completed_at":null}]}`;
     const got = fetchPrRecord!savedPage("o/r", 7, "t");
     assert(got.hasValue, got.hasError ? got.error : "");
     const r = got.value;
@@ -710,6 +753,19 @@ version (unittest)
     assert(r.runs.length == 1, "the other pull request's run is not this one's");
     assert(r.runs[0].jobs.length == 3, "the carried-over build is counted once");
     assert(r.runs[0].jobs.map!(j => j.runner).array == ["ubuntu-latest", "<label>", "ubuntu-latest"]);
+
+    // Modern GitHub can serve all attempts together. No attempt endpoint is
+    // needed and the resulting job facts match the attempt-by-attempt fetch.
+    auto first = fromJSON!GhWorkflowJobs(savedPages[firstAttempt]).value.jobs;
+    auto second = fromJSON!GhWorkflowJobs(savedPages[secondAttempt]).value.jobs;
+    auto jobs = first ~ second[1 .. $];
+    auto json = toJSON(GhWorkflowJobs(cast(long) jobs.length, jobs));
+    assert(json.hasValue);
+    savedPages[allJobs] = json.value[].idup;
+    savedPages.remove(firstAttempt);
+    savedPages.remove(secondAttempt);
+    auto combined = fetchPrRecord!savedPage("o/r", 7, "t");
+    assert(combined.hasValue && combined.value == r);
     const text = encode(r);
     foreach (secret; ["secret title", "someone", "GitHub Actions 42", "pc-of-someone", "feat/x"])
         assert(text.indexOf(secret) < 0, secret ~ " reached the record");
@@ -795,11 +851,26 @@ Expected!(string, string) appendLandedPr(alias fetchJson)(string repo, string la
         number.value));
 }
 
-private struct GhClosedPull
+private Result!(GhPull[]) discoverMergedPrs(alias fetchJson)(string base, long from, string[string] auth,
+    void delegate(string) progress)
 {
-    long number;
-    @WireName("merged_at") Nullable!string mergedAt;
-    @WireName("updated_at") string updatedAt;
+    GhPull[long] pullsByNumber;
+    for (size_t page = 1; ; ++page)
+    {
+        progress(format("Listing closed pull requests (page %d, %d matching so far)\n", page, pullsByNumber.length));
+        auto pulls = fetchJson!(GhPull[])(format(
+            "%s/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=%d", base, page),
+            "GET", null, auth);
+        if (pulls.hasError)
+            return err!(GhPull[])(pulls.error);
+        foreach (ref p; pulls.value)
+            if (!p.mergedAt.isNull && unixOf(p.mergedAt) >= from)
+                pullsByNumber[p.number] = p;
+        // A PR's merge is an update. Once the updates are older, so are the merges.
+        if (pulls.value.length < 100 || unixOf(pulls.value[$ - 1].updatedAt) < from)
+            break;
+    }
+    return ok!string(pullsByNumber.values.sort!((a, b) => a.number < b.number).release);
 }
 
 /**
@@ -807,50 +878,208 @@ private struct GhClosedPull
 merged on or after `since` (`YYYY-MM-DD`) under $(LREF localPrRoot), for
 `ci perf push` to publish.
 */
-Expected!(string, string) importPrs(alias fetchJson)(string repo, string since, string token) @trusted
+Result!string importPrs(alias fetchJson)(string repo, string since, string token, string root,
+    void delegate(string) progress)
 {
-    import std.file : mkdirRecurse, write;
+    import std.file : mkdirRecurse;
     import std.path : buildPath;
+    import sparkles.build_primitives.task.action : InProcessAction, TaskAction;
+    import sparkles.build_primitives.task.executor : ExecutorOptions, runGraph, TaskContext;
+    import sparkles.build_primitives.task.graph : TaskGraphBuilder;
+    import sparkles.build_primitives.task.model : Failed, FailureReason, OutputPolicy, OutputStream,
+        PresentationKey, ResourceClaim, Succeeded, taskId, TaskKind, TaskNode, TaskOutcome;
+    import sparkles.build_primitives.task.process : EventChannel, MonotonicClock, ProcessDriver,
+        ProcessDriverOptions;
+    import sparkles.build_primitives.task.reporter : consumeEvents;
+    import sparkles.build_primitives.task.reporter_plain : PlainOptions, PlainReporter;
+    import sparkles.event_horizon.blocking_pool : BlockingPool;
+    import sparkles.event_horizon.loop : LoopConfig;
+    import sparkles.event_horizon.sched : Sched, SchedOptions;
+    import sparkles.event_horizon.scope_ : withScope;
 
-    auto auth = makeAuthHeaders(token.length ? "Bearer " ~ token : null);
+    import commands.check : writeAtomically;
+
     const from = unixOf(since ~ "T00:00:00Z");
     if (from == 0)
         return err!string("--since " ~ since ~ " is not a date YYYY-MM-DD");
-    long[] numbers;
-    foreach (page; 1 .. 51)
+    const base = "https://api.github.com/repos/" ~ repo;
+    auto auth = makeAuthHeaders(token.length ? "Bearer " ~ token : null);
+    auto discovered = discoverMergedPrs!fetchJson(base, from, auth, progress);
+    if (discovered.hasError)
+        return err!string(discovered.error);
+    auto pulls = discovered.value;
+    const total = pulls.length;
+    if (!total)
+        return ok!string("No merged pull requests matched");
+    // Keep GitHub requests bounded independently of host CPU count.
+    enum uint capacity = 4;
+    progress(format("Importing %d merged pull requests (up to %d in parallel)\n", total, capacity));
+    mkdirRecurse(root);
+
+    TaskGraphBuilder builder;
+    foreach (i, ref p; pulls)
     {
-        auto pulls = fetchJson!(GhClosedPull[])(format(
-            "https://api.github.com/repos/%s/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=%d",
-            repo, page), "GET", null, auth);
-        if (pulls.hasError)
-            return err!string(pulls.error);
-        foreach (ref p; pulls.value)
-            if (!p.mergedAt.isNull && unixOf(p.mergedAt) >= from)
-                numbers ~= p.number;
-        // Sorted by update: once a page ends before `since`, no later page merges after it.
-        if (pulls.value.length < 100 || unixOf(pulls.value[$ - 1].updatedAt) < from)
-            break;
+        const label = format("#%d", p.number);
+        auto id = taskId("import-pr", repo, p.number.to!string);
+        if (id.hasError)
+            return err!string("Invalid repository or pull request task ID");
+        builder.add(TaskNode(id: id.value, kind: TaskKind.fetch,
+            label: label, order: PresentationKey(0, repo, 0, cast(uint) i),
+            resources: ResourceClaim(jobsWeight: 1), action: TaskAction(InProcessAction("import-pr")),
+            outputPolicy: OutputPolicy.replay));
     }
-    mkdirRecurse(localPrRoot());
-    string report;
-    size_t written;
-    foreach (n; numbers.sort.uniq)
+    auto built = builder.build();
+    if (built.hasError)
+        return err!string("Cannot plan the pull request import");
+    auto graph = built.value;
+
+    Sched scheduler;
+    auto scheduled = Sched.create(scheduler, SchedOptions(), LoopConfig());
+    if (scheduled.hasError)
+        return err!string(scheduled.error.context);
+    BlockingPool pool;
+    auto created = BlockingPool.create(pool, workers: capacity);
+    if (created.hasError)
+        return err!string(created.error.context);
+    scope (exit) cast(void) pool.shutdown();
+
+    static struct Fetch
     {
-        auto rec = fetchPrRecord!fetchJson(repo, n, token);
-        if (rec.hasError)
+        string base;
+        GhPull pull;
+        Result!PrRecord result;
+        string[string] headers;
+
+        static void run(void* context) nothrow @system
         {
-            report ~= format("skipped pull request %d: %s\n", n, rec.error);
-            continue;
+            auto fetch = cast(Fetch*) context;
+            try
+                fetch.result = fetchPrDetails!fetchJson(fetch.base, fetch.pull, fetch.headers);
+            catch (Exception e)
+                fetch.result = err!PrRecord(e.msg);
         }
-        if (const why = rejection(rec.value))
-        {
-            report ~= format("skipped pull request %d: its record %s\n", n, why);
-            continue;
-        }
-        write(buildPath(localPrRoot(), format("%d.json", n)), encode(rec.value));
-        ++written;
     }
-    return ok!string(report ~ format("wrote %d pull request record(s) to %s", written, localPrRoot()));
+
+    size_t completed, written;
+    string stopped;
+    auto driver = ProcessDriver(ProcessDriverOptions.init, total);
+    driver.register("import-pr", (ref TaskContext!Sched ctx, const ref InProcessAction _) {
+        if (stopped.length)
+            return TaskOutcome(Failed(FailureReason.exitStatus, 1));
+        ctx.output(OutputStream.stdout, "Fetching pull request");
+        // The graph uses the same presentation order as the discovered array.
+        auto fetch = new Fetch(base, pulls[ctx.task.value], Result!PrRecord.init, auth.dup);
+        auto fetched = pool.run(*ctx.exec, &Fetch.run, fetch);
+        string issue;
+        if (fetched.hasError)
+            issue = fetched.error.context;
+        else if (fetch.result.hasError)
+        {
+            issue = fetch.result.error;
+            if (issue.startsWith("GitHub API HTTP 401:", "GitHub API HTTP 429:")
+                || (issue.startsWith("GitHub API HTTP 403:") && issue.canFind("rate limit")))
+                stopped = issue;
+        }
+        else
+            try
+            {
+                const encoded = encode(fetch.result.value);
+                if (encoded is null)
+                    issue = "record cannot be encoded";
+                else
+                {
+                    auto checked = decode(encoded);
+                    if (checked.hasError)
+                        issue = checked.error;
+                    else
+                    {
+                        writeAtomically(buildPath(root, format("%d.json", fetch.pull.number)), encoded);
+                        ++written;
+                    }
+                }
+            }
+            catch (Exception e)
+                issue = e.msg;
+        ++completed;
+        if (issue.length)
+        {
+            ctx.output(OutputStream.stderr, format("%d/%d failed: %s", completed, total, issue));
+            return TaskOutcome(Failed(FailureReason.exitStatus, 1));
+        }
+        ctx.output(OutputStream.stdout, format("%d/%d wrote record", completed, total));
+        return TaskOutcome(Succeeded());
+    });
+
+    auto writer = (scope const(char)[] line) { progress(line.idup); };
+    auto reporter = PlainReporter!(typeof(writer))(&writer, &graph, PlainOptions(interlaced: true));
+    auto sink = new EventChannel;
+    MonotonicClock clock;
+    auto ran = scheduler.run(() {
+        cast(void) withScope!((ref sc) {
+            sc.spawn(() { consumeEvents(scheduler, *sink, reporter); });
+            cast(void) runGraph(scheduler, clock, graph, driver, *sink, ExecutorOptions(capacity: capacity));
+            sink.close();
+        })(scheduler);
+    });
+    if (ran.hasError)
+        return err!string(ran.error.context);
+    auto summary = format("Wrote %d/%d pull request records to %s", written, total, root);
+    if (stopped.length)
+        return err!string(summary ~ ". Import stopped: " ~ stopped);
+    return written == total ? ok!string(summary) : err!string(summary ~ ". See failures above.");
+}
+
+/// Imports from listing metadata, reports live work, and retains successful records on partial failure.
+@("perfPr.importPrs.partialFailure")
+@system unittest
+{
+    import core.time : MonoTime;
+    import std.array : appender;
+    import std.file : exists, readText, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+    import sparkles.event_horizon.loop : LoopConfig;
+    import sparkles.event_horizon.sched : Sched, SchedOptions;
+    import sparkles.test_runner.skip : skipTest;
+
+    {
+        Sched scheduler;
+        if (Sched.create(scheduler, SchedOptions(), LoopConfig()).hasError)
+            skipTest("no Event Horizon backend here");
+    }
+
+    static Result!T fetch(T)(string url, string, string, string[string])
+    {
+        enum pull = `,"created_at":"2026-10-01T10:00:00Z","merged_at":"2026-10-01T12:00:00Z",`
+            ~ `"updated_at":"2026-10-01T12:00:00Z","merge_commit_sha":"landed",`
+            ~ `"head":{"ref":"feat/x","sha":"head"}}`;
+        string body;
+        if (url.canFind("/pulls?state=closed"))
+            body = `[{"number":8` ~ pull ~ `,{"number":7` ~ pull ~ `,{"number":7` ~ pull ~ `]`;
+        else if (url.canFind("/pulls/7/files"))
+            body = `[{"filename":"README.md"}]`;
+        else if (url.canFind("/actions/runs?branch=feat%2Fx"))
+            body = `{"total_count":0,"workflow_runs":[]}`;
+        else
+            return err!T("no fixture for " ~ url);
+        auto parsed = fromJSON!T(body);
+        return parsed.hasError ? err!T("invalid fixture") : ok!string(parsed.value);
+    }
+
+    const root = buildPath(tempDir, format("perf-pr-import-%s", MonoTime.currTime.ticks));
+    scope (exit)
+        if (root.exists)
+            rmdirRecurse(root);
+    auto transcript = appender!string;
+    auto result = importPrs!fetch("o/r", "2026-10-01", null, root, (chunk) {
+        transcript.put(chunk);
+    });
+    assert(result.hasError && result.error.startsWith("Wrote 1/2"), result.hasError ? result.error : result.value);
+    assert(transcript[].startsWith("Listing closed pull requests (page 1"));
+    assert(transcript[].canFind("#7") && transcript[].canFind("Fetching pull request"));
+    assert(transcript[].canFind("no fixture for https://api.github.com/repos/o/r/pulls/8/files"));
+    auto record = decode(readText(buildPath(root, "7.json")));
+    assert(record.hasValue && record.value.number == 7 && record.value.landed == "landed");
+    assert(!buildPath(root, "8.json").exists);
 }
 
 /// The records `ci perf import-prs` wrote, for `ci perf push` (OBH6).
