@@ -240,9 +240,9 @@ outputs in 0.35 s instead of 2.2 s, the plan byte-identical.
 
 ## Pull request C — Nix outputs as task nodes
 
-| Milestone | Obligations  | Status      |
-| --------- | ------------ | ----------- |
-| P16       | CPD11, CPD20 | in progress |
+| Milestone | Obligations  | Status |
+| --------- | ------------ | ------ |
+| P16       | CPD11, CPD20 | done   |
 
 ### P16: Nix outputs as task nodes
 
@@ -258,6 +258,17 @@ system instead of skipping the Nix builds. **Accept:** `ci-minimal` and
 `ci`, which wraps it, land in one build job; a build job whose outputs the
 cache already holds builds nothing; the plan stays byte-identical across
 repeated runs (CIP5).
+
+**Result:** `prerequisitesFrom` and `dependencyGroups` in
+`apps/ci/src/pipeline_plan.d`; `ci pipeline build` and `ci pipeline
+--nix-builds` in `apps/ci/src/pipeline_build.d`. On this branch's own plan
+the `ci` chain (`ci-minimal`, `ci`, the three dev shells, `release-full`)
+is one job per system, with its edges in `after`; a job of two outputs, one
+after the other, built in that order and recorded both, and with the first
+broken, the second was not started and the job failed naming both. A
+build job's freshness is still the plan's cache check: an output the cache
+holds is never in a job, and `nix build` substitutes what a job's outputs
+share with the cache.
 
 ## Separate efforts
 
