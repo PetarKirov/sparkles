@@ -76,6 +76,15 @@ LayoutReport checkLayout(string fileName, const(char)[] source,
 }
 
 ///
+/// A module with a non-ASCII identifier lints like any other: the lexer's
+/// identifier tables are set, as DMD's driver sets them.
+@("unittest_layout.checkLayout.nonAsciiIdentifier")
+@safe unittest
+{
+    const r = checkLayout("m.d", "module m;\nint café = 1;\nunittest { assert(café == 1); }\n", (m) => true);
+    assert(r.parsed && !r.violations.length);
+}
+
 @("unittest_layout.checkLayout.fieldAndExemptHelper")
 @safe unittest
 {
@@ -152,6 +161,17 @@ package void ensureFrontend() @system
     if (frontendReady)
         return;
     initDMD((const ref loc, headerColor, header, messageFormat, args, p1, p2) nothrow => true);
+    // The identifier tables DMD's own driver sets (dmd.main) and initDMD
+    // does not: without them the lexer calls through a null function
+    // pointer on the first non-ASCII character of an identifier, which
+    // crashed `ci commits build-each` once a range held such a source.
+    {
+        import dmd.common.charactertables : IdentifierCharLookup, IdentifierTable;
+        import dmd.globals : global;
+
+        global.compileEnv.dCharLookupTable = IdentifierCharLookup.forTable(IdentifierTable.LR); // D's default
+        global.compileEnv.cCharLookupTable = IdentifierCharLookup.forTable(IdentifierTable.C11); // ImportC's
+    }
     frontendReady = true;
 }
 
