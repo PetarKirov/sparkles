@@ -97,7 +97,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SHA: ${{ inputs.sha || github.sha }}
-          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+          DRY_RUN: ${{ inputs.dry_run && '--no-write' || '' }}
         run: |
           # shellcheck disable=SC2086 # DRY_RUN is one optional flag or empty
           nix run .#ci-minimal -- github mirror-checks \
