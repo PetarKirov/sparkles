@@ -19,7 +19,8 @@ import std.algorithm : any, canFind, endsWith, filter, map, sort, startsWith, un
 import std.array : array, join, replace, split;
 import std.conv : octal, text, to;
 import std.file : dirEntries, readText, SpanMode;
-import sparkles.base.hw_caps : explainResourceCaps, hwLoadAverageCenti, hwParallelism, hwWorkerBudget;
+import sparkles.base.hw_caps : explainResourceCaps, hwAvailableMemoryBytes, hwLoadAverageCenti, hwParallelism,
+    hwSwapUsedBytes, hwWorkerBudget;
 import std.path : absolutePath, baseName, buildNormalizedPath, buildPath, dirName;
 import std.process : environment;
 import std.string : indexOf;
@@ -2226,13 +2227,20 @@ at the start would not.
 */
 uint defaultCapacity(bool budgeted) @safe
 {
+    import run_resources : capacityLoad, dedicatedRunner;
+
+    // A dedicated runner's load is its own setup's: no load cap (P12).
+    const load = capacityLoad((() @trusted => hwLoadAverageCenti())(), dedicatedRunner());
     version (linux)
         if (budgeted)
         {
             const cpus = (() @trusted => hwWorkerBudget().cpus)();
-            return explainResourceCaps(cpus, budgetCap(), (() @trusted => hwLoadAverageCenti())()).workers;
+            return explainResourceCaps(cpus, budgetCap(), load).workers;
         }
-    return (() @trusted => hwParallelism())();
+    return (() @trusted {
+        const b = hwWorkerBudget();
+        return explainResourceCaps(b.cpus, hwAvailableMemoryBytes(), load, hwSwapUsedBytes()).workers;
+    })();
 }
 
 /**
