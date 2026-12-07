@@ -416,7 +416,10 @@ auto runUtilization(string dir, string repo, long runId, long attempt, string ou
     const md = report(steps, found);
     if (output.length)
         write(output, md);
-    if (const summary = environment.get("GITHUB_STEP_SUMMARY", ""))
+    // `.length`: the default `""` is a non-null string, which an `if` on
+    // the string itself takes as true.
+    const summary = environment.get("GITHUB_STEP_SUMMARY", "");
+    if (summary.length)
         append(summary, md);
     stdout.write(md);
     return ranOk();
