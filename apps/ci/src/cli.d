@@ -350,6 +350,10 @@ struct PipelineCommand
         @(Option(`output`, description: "Also write the Markdown report to this file."))
         string output;
 
+        @(Option(`record`, description: "Also write the figures as a run record, for refs/perf/data "
+            ~ "(pipeline CIP23)."))
+        bool record;
+
         RunExpected!void run()
         {
             import std.conv : ConvException, to;
@@ -362,7 +366,7 @@ struct PipelineCommand
             if (!samples.length || !r.length || !id.length)
                 return failRun("utilization needs --samples, a repository and a run id", 2);
             try
-                return runUtilization(samples, r, id.to!long, at.to!long, output);
+                return runUtilization(samples, r, id.to!long, at.to!long, output, record);
             catch (ConvException)
                 return failRun("--run-id and --attempt take numbers", 2);
         }

@@ -341,7 +341,12 @@ substituted bytes and closure size are recorded
 
 **CIP23: Recorded history.** The per-step figures **must** be recorded in the
 run's records as `ci.step.<step>.cpu`, `.mem` and `.idle` metrics, so that
-utilization has a history on `refs/perf/data` like every other metric.
+utilization has a history on `refs/perf/data` like every other metric. The
+aggregating job records them on one task per job, `ci-job:<job>`; `<step>`
+is the step's name in lowercase letters and digits, every other run of
+characters one `-`, and a name a job already used gains `-2`, `-3` and so on.
+The units are those of
+[§9 of the observability specification](../../ci/observability/SPEC.md#_9-ci-job-metrics).
 
 Windows jobs record wall times only.
 
