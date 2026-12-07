@@ -65,6 +65,169 @@ unittest
     assert(capacityLoad(350, true) == hwLoadUnknown);
 }
 
+/// The host's CPU counters, from the aggregate line of `/proc/stat`: busy
+/// and total jiffies, and the processors online (its `cpuN` lines).
+struct HostCpu
+{
+    ulong busy;  ///
+    ulong total; ///
+    uint online; ///
+}
+
+/// Parses `/proc/stat`: busy is user, nice, system, irq, softirq and steal;
+/// total adds idle and iowait. Empty (`total` zero) when it has no `cpu ` line.
+HostCpu parseProcStat(const(char)[] text) @safe pure
+{
+    import std.algorithm.iteration : splitter;
+    import std.algorithm.searching : startsWith;
+    import std.ascii : isDigit;
+    import std.conv : to;
+    import std.string : lineSplitter;
+
+    HostCpu c;
+    foreach (line; text.lineSplitter)
+    {
+        if (line.startsWith("cpu ") || line == "cpu")
+        {
+            ulong[8] f;
+            size_t i;
+            foreach (word; line["cpu".length .. $].splitter(' '))
+            {
+                if (!word.length)
+                    continue;
+                if (i == f.length)
+                    break;
+                f[i++] = word.to!ulong;
+            }
+            // user nice system idle iowait irq softirq steal
+            c.busy = f[0] + f[1] + f[2] + f[5] + f[6] + f[7];
+            c.total = c.busy + f[3] + f[4];
+        }
+        else if (line.length > 3 && line.startsWith("cpu") && line[3].isDigit)
+            ++c.online;
+    }
+    return c;
+}
+
+/// `usage_usec` of a cgroup's `cpu.stat`: the CPU time its processes and
+/// its descendants' used; `ulong.max` when it has none.
+ulong cpuUsageMicros(const(char)[] cpuStat) @safe pure
+{
+    import std.algorithm.searching : startsWith;
+    import std.conv : to;
+    import std.string : lineSplitter, strip;
+
+    foreach (line; cpuStat.lineSplitter)
+        if (line.startsWith("usage_usec "))
+            return line["usage_usec ".length .. $].strip.to!ulong;
+    return ulong.max;
+}
+
+/**
+The work outside the run between two samples, in hundredths of a core
+(TDM10): the host's busy time over the interval, as a share of its total
+times its processors, less the CPU time the run's own cgroup used, `ownMicros`
+over `elapsedMicros`. Zero when the counters did not advance.
+*/
+ulong externalCenti(HostCpu was, HostCpu now, ulong ownMicros, ulong elapsedMicros) @safe pure nothrow @nogc
+{
+    if (now.total <= was.total || now.busy < was.busy || !elapsedMicros)
+        return 0;
+    const host = (now.busy - was.busy) * 100 * now.online / (now.total - was.total);
+    const own = ownMicros * 100 / elapsedMicros;
+    return host > own ? host - own : 0;
+}
+
+/**
+The tokens a run may hold now (TDM10): the processors online less the cores
+the work outside the run keeps busy (`externalCenti`, rounded), at least one,
+and at most the run's capacity, `ceiling`.
+*/
+uint cpuTokens(uint online, ulong externalCenti, uint ceiling) @safe pure nothrow @nogc
+{
+    const busy = (externalCenti + 50) / 100;
+    const spare = online > busy ? online - busy : 1;
+    const tokens = spare < ceiling ? spare : ceiling;
+    return tokens ? cast(uint) tokens : 1;
+}
+
+/// TDM10: the run's own work does not count against it; only the work
+/// outside the run cuts its tokens, rounded, never below one, never past the
+/// capacity.
+@("run_resources.cpuTokens.discountsTheRunsOwnWork")
+@safe pure unittest
+{
+    const stat = "cpu  100 0 100 700 100 0 0 0 0 0\ncpu0 50 0 50 350 50 0 0 0 0 0\ncpu1 50 0 50 350 50 0 0 0 0 0\nintr 1\n";
+    const c = parseProcStat(stat);
+    assert(c.busy == 200 && c.total == 1000 && c.online == 2);
+    assert(parseProcStat("intr 1\n").total == 0);
+    assert(cpuUsageMicros("usage_usec 1500\nuser_usec 1000\n") == 1500);
+    assert(cpuUsageMicros("") == ulong.max);
+
+    // Over 1 s, 8 cores, 6 of them busy: the run used 5 core-seconds, so
+    // 1 core is busy outside it and 7 are the run's to use, up to its capacity.
+    const was = HostCpu(1000, 10_000, 8), now = HostCpu(1600, 10_800, 8);
+    assert(externalCenti(was, now, 5_000_000, 1_000_000) == 100);
+    assert(cpuTokens(8, 100, 8) == 7);
+    assert(cpuTokens(8, 100, 4) == 4, "never past the capacity");
+    assert(cpuTokens(8, 149, 8) == 7 && cpuTokens(8, 150, 8) == 6, "rounded");
+    assert(cpuTokens(8, 900, 8) == 1, "never below one");
+    // The run's own counters running ahead of the host's (sampling skew)
+    // leave nothing outside it.
+    assert(externalCenti(was, now, 9_000_000, 1_000_000) == 0);
+    assert(externalCenti(now, was, 0, 1_000_000) == 0, "counters that did not advance");
+}
+
+/// TDM10: the gate's tokens start at the load the run started under, then
+/// follow the work outside the run, sampled every two seconds and averaged;
+/// a run that has none to follow gives no tokens.
+version (linux)
+@("run_resources.RunWatch.followCpu")
+@safe unittest
+{
+    auto watch = new RunWatch("/nonexistent", "/nonexistent", "/nonexistent", null);
+    assert(watch.cpuTokensNow == uint.max, "not followed: no cut");
+
+    // 8 processors; the run uses 5 cores, the host 5 + `outside`.
+    ulong outside = 100, clock, own;
+    HostCpu host = HostCpu(0, 0, 8);
+    watch.cpuSource = (out HostCpu h, out ulong o) {
+        h = host;
+        o = own;
+        return true;
+    };
+    void advance(ulong seconds)
+    {
+        clock += seconds;
+        own += 5_000_000 * seconds;
+        // jiffies at 100 Hz on 8 processors
+        host.busy += (500 + outside) * seconds;
+        host.total += 800 * seconds;
+    }
+    watch.followCpu(8, 2);
+    const t0 = MonoTime.currTime;
+    MonoTime at() => t0 + clock.seconds;
+    watch.sampleCpu(at);
+    assert(watch.cpuTokensNow == 2, "the load at the start, until there are two samples");
+    advance(2);
+    watch.sampleCpu(at);
+    assert(watch.cpuTokensNow == 7, "one core busy outside the run");
+    outside = 500;
+    advance(1);
+    watch.sampleCpu(at);
+    assert(watch.cpuTokensNow == 7, "sampled at most every two seconds");
+    advance(1);
+    watch.sampleCpu(at);
+    assert(watch.cpuTokensNow == 5, "averaged: (1 + 5) / 2 = 3 cores outside");
+    outside = 0;
+    foreach (_; 0 .. 5)
+    {
+        advance(2);
+        watch.sampleCpu(at);
+    }
+    assert(watch.cpuTokensNow == 8, "the outside work gone, the whole capacity");
+}
+
 /// The memory peaks recorded for each action identity (CIC23).
 struct MemoryPeaks
 {
@@ -1349,6 +1512,82 @@ final class RunWatch
     // The file systems as a test injects them, read instead of `disks`.
     package DiskState[] delegate() @safe diskSource;
 
+    // TDM10: the tokens the run may hold, followed while it runs (zero: not
+    // followed): the processors online less the work outside the run,
+    // averaged over the last five samples, two seconds apart.
+    private uint cpuCeiling, cpuNow;
+    private HostCpu cpuWas;
+    private ulong ownWas;
+    private MonoTime cpuAt;
+    private ulong[5] outside;
+    private size_t outsideSeen;
+    private string ownCpuStat; // the run's own cgroup's `cpu.stat`
+    // The counters as a test injects them, read instead of the files.
+    package bool delegate(out HostCpu host, out ulong ownMicros) @safe cpuSource;
+
+    /**
+    Follows the host's CPUs (TDM10): the gate's tokens start at `initial`,
+    the capacity the load at the start leaves, and from the first two
+    samples on are the processors online less the work outside the run,
+    the CPU time of its own cgroup discounted, never past `ceiling`. A run
+    whose counters cannot be read keeps `initial`.
+    */
+    void followCpu(uint ceiling, uint initial) @safe
+    {
+        import std.file : readText;
+
+        cpuCeiling = ceiling;
+        cpuNow = initial < ceiling ? initial : ceiling;
+        try
+            ownCpuStat = "/sys/fs/cgroup" ~ unifiedCgroupOf((() @trusted => readText("/proc/self/cgroup"))()) ~ "/cpu.stat";
+        catch (Exception)
+            ownCpuStat = null;
+    }
+
+    /// The tokens the gate gives now; `uint.max` when the CPUs are not followed.
+    uint cpuTokensNow() const @safe pure nothrow @nogc => cpuCeiling ? cpuNow : uint.max;
+
+    // Reads the counters: the host's and the run's own cgroup's.
+    private bool readCpu(out HostCpu host, out ulong ownMicros) @safe
+    {
+        import std.file : readText;
+
+        if (cpuSource !is null)
+            return cpuSource(host, ownMicros);
+        try
+        {
+            host = parseProcStat((() @trusted => readText("/proc/stat"))());
+            ownMicros = ownCpuStat.length ? cpuUsageMicros((() @trusted => readText(ownCpuStat))()) : ulong.max;
+        }
+        catch (Exception)
+            return false;
+        return host.total > 0 && host.online > 0 && ownMicros != ulong.max;
+    }
+
+    // Samples the counters at most every two seconds and updates the tokens.
+    package void sampleCpu(MonoTime now) @safe
+    {
+        if (!cpuCeiling || cpuAt != MonoTime.init && now - cpuAt < 2.seconds)
+            return;
+        HostCpu host;
+        ulong own;
+        if (!readCpu(host, own))
+            return;
+        if (cpuAt != MonoTime.init && own >= ownWas)
+        {
+            const elapsed = (now - cpuAt).total!"usecs";
+            outside[outsideSeen++ % outside.length] = externalCenti(cpuWas, host, own - ownWas, elapsed);
+            const n = outsideSeen < outside.length ? outsideSeen : outside.length;
+            ulong sum;
+            foreach (o; outside[0 .. n])
+                sum += o;
+            cpuNow = cpuTokens(host.online, sum / n, cpuCeiling);
+        }
+        cpuWas = host;
+        ownWas = own;
+        cpuAt = now;
+    }
+
     /**
     Watches the file systems of `storeDir`, `runDir` and the temporary
     directory, the store beneath `cacheDir`, and the memory pressure of the
@@ -1446,7 +1685,10 @@ final class RunWatch
                     continue;
             }
         }
-        return decideGate(lastDisks, lastPressure, available(), holdMargin);
+        sampleCpu(now);
+        auto g = decideGate(lastDisks, lastPressure, available(), holdMargin);
+        g.tokens = cpuTokensNow;
+        return g;
     }
 
     /**

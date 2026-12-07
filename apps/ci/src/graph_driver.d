@@ -2244,6 +2244,22 @@ uint defaultCapacity(bool budgeted) @safe
 }
 
 /**
+The capacity of a run whose gate follows the host's CPUs (TDM10): on Linux
+with a memory budget, `defaultCapacity` without its load cap, since the gate
+cuts the tokens by the work outside the run as it goes, from the load at the
+start on; elsewhere `defaultCapacity`, read once.
+*/
+uint capacityCeiling(bool budgeted) @safe
+{
+    import sparkles.base.hw_caps : hwLoadUnknown;
+
+    version (linux)
+        if (budgeted)
+            return explainResourceCaps((() @trusted => hwWorkerBudget().cpus)(), budgetCap(), hwLoadUnknown).workers;
+    return defaultCapacity(budgeted);
+}
+
+/**
 The memory a budgeted run's budget is capped by (CIC23): the bounding
 cgroup's `memory.max`, else 85 % of the host's memory, less `ci`'s reserve;
 elsewhere the host's memory. What its capacity and its example fan-out are
@@ -2576,9 +2592,11 @@ PreparedRun prepareGraph(string root, string only, RunOptions o)
         layout.fastPath = fastPathKey(request, o.buildOnly, o.tasks.length ? &g.plan.graph : null);
         layout.planContents = planDigest;
     }
-    // TDM10: the host's parallelism, its quotas and load folded in, read once:
-    // what the run admits, and what each test leg's `$JOBS` is bound to (BGA8).
-    layout.capacity = o.jobs ? o.jobs : defaultCapacity(o.cache.length > 0);
+    // TDM10: the host's parallelism and quotas folded in, and its load, read
+    // once, unless the gate follows the CPUs: what the run admits at most, and
+    // what each test leg's `$JOBS` is bound to (BGA8).
+    layout.capacity = o.jobs ? o.jobs : o.withoutGate ? defaultCapacity(o.cache.length > 0)
+        : capacityCeiling(o.cache.length > 0);
     layout.callerBindsJobs = true;
     g.into = o.into;
     auto nodes = executionNodes(g.plan.graph, layout, declared);
@@ -2797,6 +2815,9 @@ GraphRun runGraph(string root, string only, RunOptions o)
             o.reporting.resources = resourcesFor(watch, bounding, actionsAccounted, budget);
             if (o.withoutGate)
                 o.reporting.resources.gate = null;
+            // TDM10: a run sized by the host follows its CPUs as it goes.
+            else if (!o.jobs)
+                watch.followCpu(p.layout.capacity, defaultCapacity(true));
             info(i"$(budget)");
             info(i"disk at the start: $(watch.report())");
             foreach (d; watch.disks())

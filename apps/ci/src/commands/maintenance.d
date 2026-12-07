@@ -260,6 +260,12 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
     }
     Echo echo;
     auto stats = new RunStats[parts.length];
+    import graph_driver : capacityCeiling, defaultCapacity;
+
+    // TDM10: the host's parallelism and quotas, cut by the budget's cap, not
+    // the memory free at the start; on Linux the gate cuts it by the work
+    // outside the run as it goes, elsewhere the load at the start does.
+    const capacity = capacityCeiling(true);
     // CIC23: predictions, the budget, the gate and limits, as `ci test` has.
     version (linux)
     {
@@ -278,14 +284,12 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
         auto watch = new RunWatch(graphCache, graphCache, runs, bounding);
         string budget;
         reporting.resources = resourcesFor(watch, bounding, actionsAccounted, budget);
+        // TDM10: the run follows the host's CPUs as it goes.
+        watch.followCpu(capacity, defaultCapacity(true));
         info(i"$(budget)");
         info(i"disk at the start: $(watch.report())");
     }
-    import graph_driver : defaultCapacity;
-
-    // TDM10: the host's parallelism, its quotas and load folded in, cut by
-    // the budget's cap, not the memory free at the start.
-    const result = runActionsAcross(parts, across, echo, defaultCapacity(true), stats, failFast, null, reporting);
+    const result = runActionsAcross(parts, across, echo, capacity, stats, failFast, null, reporting);
     version (linux)
     {
         import sparkles.build_primitives.task.model : CancelCause;
