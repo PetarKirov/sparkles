@@ -5,13 +5,10 @@ module commands.maintenance;
 import cache_home : sparklesCache;
 import commands.files : detectRepoRoot;
 import commands.output : flushStdout, uiWidth;
-import commands.toolchain : dubBuildCommand, withLdcDflags;
 import dub_deps : subPackageDirectories;
 import sparkles.base.expected : Expected, ok;
 import sparkles.base.logger : error, info, warning;
 import sparkles.base.styled_template : styledText;
-import sparkles.build_graph.platforms : HostToolchain;
-import sparkles.build_primitives.task.action : EnvEntry;
 import sparkles.core_cli.args : failRun, ranOk, RunExpected;
 import sparkles.ui.components.header : drawHeader, HeaderProps, HeaderStyle;
 import std.algorithm : any, canFind, countUntil, filter, map, sort, startsWith;
@@ -61,18 +58,11 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
     import std.file : rmdirRecurse, tempDir;
     import std.process : thisProcessID;
     import graph_driver : PreparedRun, RunOptions, prepareGraph, toolchainTable;
-    import sparkles.build_graph.actions : ActionGraph, ActionKind;
     import sparkles.build_graph.execute : RunLayout, RunPart, RunReporting, RunStats, runActionsAcross,
         storeOperation;
     import sparkles.build_primitives.git_env : runGit;
-    import sparkles.build_primitives.task.action : EnvEntry, InProcessAction, ProcessAction, TaskAction;
-    import sparkles.build_primitives.task.executor : TaskContext;
-    import sparkles.build_primitives.task.model : EdgeCondition, EdgeReason, FailureReason, Failed, OutcomeKind,
-        OutputStream, PresentationKey, ResourceClaim, Succeeded, TaskEdge, TaskId, TaskKind, TaskNode, TaskOutcome,
-        taskId;
-    import sparkles.build_primitives.task.process : InProcessHandler;
+    import sparkles.build_primitives.task.model : TaskEdge;
     import sparkles.ci_provider : CiLog, systemEnvironment;
-    import sparkles.event_horizon.sched : Sched;
     import each_commit : BuildUnit, CommitFailure, defaultEachCommitPackages, failureReport, parseCommitRange, unitBuilt,
         refusedUnit, reuseEdges, selectPackages, unitsOf;
 
@@ -111,8 +101,8 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
         return ranOk();
     }
 
-    // The worktrees, one per commit and one for dub's walk, detached, so no
-    // branch is created or moved; and the run's directories in the store.
+    // The worktrees, one per commit, detached, so no branch is created or
+    // moved; and the run's directories in the store.
     const pid = thisProcessID.to!string;
     const scratch = buildPath(tempDir, "ci-each-commit-" ~ pid);
     const runs = buildPath(graphCache, "runs", "build-each-" ~ pid);
@@ -158,12 +148,18 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
     }
 
     // Each commit planned in its own worktree, each package for its hosts.
-    // A unit planning refuses joins dub's walk.
+    // A unit planning refuses fails at that commit, naming why: no package
+    // is built behind the graph's back (build-graph E7).
     auto prepared = new PreparedRun[commits.length]; // the parts point into it
     auto onGraph = new BuildUnit[][commits.length];
-    auto withDub = new BuildUnit[][commits.length];
+    CommitFailure[] failures;
     RunPart[] parts;
     size_t[] commitOf; // by part
+    void refuse(size_t k, const BuildUnit unit, string why)
+    {
+        error(i"$(commits[k].sha): the build graph refuses $(unit.label): $(why)");
+        failures ~= CommitFailure(commits[k], unit.label, why);
+    }
     foreach (k, commit; commits)
     {
         foreach (unit; units)
@@ -196,37 +192,40 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
             if (!why.length)
                 break;
             const refused = refusedUnit(onGraph[k], why);
-            if (refused >= onGraph[k].length)
+            if (refused < onGraph[k].length)
             {
-                // A refusal that names no unit (a variant's, or a lint's): each unit
-                // planned alone tells which refuse. One every unit meets alone is
-                // the commit's, not a unit's, and fails the run.
-                BuildUnit[] fine;
-                foreach (unit; onGraph[k])
-                {
-                    const alone = planUnits([unit]).run.error;
-                    if (!alone.length)
-                        fine ~= unit;
-                    else
-                    {
-                        warning(i"$(commit.sha): the build graph cannot model $(unit.label) ($(alone)); building it with dub");
-                        withDub[k] ~= unit;
-                    }
-                }
-                if (!fine.length && onGraph[k].length > 1 || fine.length == onGraph[k].length)
-                    return failRun(text(i"$(commit.sha): the build graph cannot plan: $(why)"));
-                onGraph[k] = fine;
+                refuse(k, onGraph[k][refused], why);
+                onGraph[k] = onGraph[k][0 .. refused] ~ onGraph[k][refused + 1 .. $];
                 continue;
             }
-            warning(i"$(commit.sha): the build graph cannot model $(onGraph[k][refused].label) ($(why)); building it with dub");
-            withDub[k] ~= onGraph[k][refused];
-            onGraph[k] = onGraph[k][0 .. refused] ~ onGraph[k][refused + 1 .. $];
+            // A refusal that names no unit (a variant's, or a lint's): each
+            // unit planned alone tells which refuse. One every unit meets
+            // alone, or none does, is the commit's, not a unit's, and fails
+            // the run.
+            BuildUnit[] fine;
+            string[] alone;
+            foreach (unit; onGraph[k])
+            {
+                const own = planUnits([unit]).run.error;
+                if (!own.length)
+                    fine ~= unit;
+                alone ~= own;
+            }
+            if (!fine.length && onGraph[k].length > 1 || fine.length == onGraph[k].length)
+                return failRun(text(i"$(commit.sha): the build graph cannot plan: $(why)"));
+            foreach (u, unit; onGraph[k])
+                if (alone[u].length)
+                    refuse(k, unit, alone[u]);
+            onGraph[k] = fine;
         }
         if (!onGraph[k].length)
             continue;
         parts ~= RunPart(prepared[k].nodes, &prepared[k].run.plan.graph, prepared[k].layout, commit.sha);
         commitOf ~= k;
     }
+    // A commit planning refuses cannot build: under --fail-fast, nothing runs.
+    if (failFast && failures.length)
+        return failRun(failureReport(failures, commits.length, units.length));
 
     info(i"planned $(parts.length) commit(s) on the build graph");
     // An action a commit shares with the one before it waits for that one,
@@ -242,88 +241,10 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
             changed);
     }
 
-    // dub's walk: per commit, a checkout of it, then each refused unit's
-    // build, one at a time, as they share the worktree's build directories.
-    // A unit for another host builds with its toolchain's compiler, as dub's
-    // `--arch` takes it.
-    enum dubSuffix = "dub";
-    ActionGraph dubEdges; // edges only: the walk's tasks are keyless
-    TaskNode[] dubNodes;
-    BuildUnit[string] dubUnitOf; // by a dub build's id
-    string[string] dubCommitOf;  // ditto
-    InProcessHandler[string] handlers;
-    if (withDub.any!(w => w.length > 0))
-    {
-        const dubWt = addWorktree(dubSuffix, commits[0].sha);
-        if (dubWt is null)
-            return failRun("no worktree for the packages dub builds");
-        EnvEntry[] dubEnv;
-        foreach (name, value; withLdcDflags(null))
-            dubEnv ~= EnvEntry(name, value);
-        TaskId last;
-        foreach (k, commit; commits)
-        {
-            if (!withDub[k].length)
-                continue;
-            const checkout = taskId("checkout", commit.sha).value;
-            string[] dirs;
-            foreach (unit; withDub[k])
-                dirs ~= unit.path;
-            dubNodes ~= TaskNode(id: checkout, kind: TaskKind.build, label: "checkout " ~ commit.sha,
-                order: PresentationKey(1, checkout.text, 0, 0), resources: ResourceClaim(jobsWeight: 1),
-                action: TaskAction(InProcessAction("build-each:checkout", [dubWt, commit.sha] ~ dirs)));
-            if (!last.empty)
-                dubEdges.edges ~= TaskEdge(last, checkout, EdgeCondition.onCompletion, EdgeReason.planning);
-            last = checkout;
-            foreach (unit; withDub[k])
-            {
-                const id = taskId("dub", unit.name, unit.host.length ? unit.host : "build", commit.sha).value;
-                string[] cross;
-                EnvEntry[] env = dubEnv;
-                if (unit.host.length)
-                {
-                    const entry = table.value.host(unit.host);
-                    if (entry is null)
-                        return failRun(text(i"$(unit.label): the toolchain table has no host $(unit.host)"));
-                    cross = ["--arch=" ~ (entry.platform.triple.length ? entry.platform.triple : unit.host),
-                        "--compiler=" ~ entry.ldc];
-                    env = hostDubEnvironment(*entry);
-                }
-                dubNodes ~= TaskNode(id: id, kind: TaskKind.build, label: "dub " ~ unit.label ~ " " ~ commit.sha,
-                    order: PresentationKey(1, id.text, 0, 0), resources: ResourceClaim(jobsWeight: 2),
-                    action: TaskAction(ProcessAction(argv: dubBuildCommand(dubWt, unit.path, unit.name, cross),
-                        envDelta: env, cwd: dubWt)));
-                dubEdges.edges ~= TaskEdge(checkout, id, EdgeCondition.onSuccess, EdgeReason.planning);
-                if (last != checkout)
-                    dubEdges.edges ~= TaskEdge(last, id, EdgeCondition.onCompletion, EdgeReason.planning);
-                dubUnitOf[id.text] = unit;
-                dubCommitOf[id.text] = commit.sha;
-                last = id;
-            }
-        }
-        const into = buildPath(runs, dubSuffix);
-        mkdirRecurse(into);
-        parts ~= RunPart(dubNodes, &dubEdges, RunLayout(dubWt, into, graphCache), dubSuffix);
-        handlers["build-each:checkout"] = (ref TaskContext!Sched ctx, const ref InProcessAction a) {
-            // What the last commit's builds left untracked goes first: a file
-            // dub writes for a package (its `dub.selections.json`) that a
-            // later commit tracks otherwise stops the checkout. Ignored build
-            // output stays, so each build is still incremental.
-            const wt = a.arguments[0];
-            runGit(["-C", wt, "clean", "-fdq"]);
-            const co = runGit(["-C", wt, "checkout", "--quiet", "--detach", a.arguments[1]]);
-            if (co.status != 0)
-            {
-                ctx.output(OutputStream.stderr, co.output.strip);
-                return TaskOutcome(Failed(FailureReason.exitStatus, co.status));
-            }
-            foreach (pkg; a.arguments[2 .. $])
-                mkdirRecurse(buildPath(wt, pkg, "build"));
-            return TaskOutcome(Succeeded());
-        };
-    }
     if (!parts.length)
     {
+        if (failures.length)
+            return failRun(failureReport(failures, commits.length, units.length));
         info(i"no commit of $(base)..HEAD has any of the packages: nothing to build");
         return ranOk();
     }
@@ -364,7 +285,7 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
 
     // TDM10: the host's parallelism, its quotas and load folded in, cut by
     // the budget's cap, not the memory free at the start.
-    const result = runActionsAcross(parts, across, echo, defaultCapacity(true), stats, failFast, handlers, reporting);
+    const result = runActionsAcross(parts, across, echo, defaultCapacity(true), stats, failFast, null, reporting);
     version (linux)
     {
         import sparkles.build_primitives.task.model : CancelCause;
@@ -391,17 +312,9 @@ RunExpected!void runBuildEachCommitMode(string base, string[] requested, bool fa
     writeln();
 
     // A unit built at a commit when every link of its application for its
-    // host succeeded, or its dub build did.
-    CommitFailure[] failures;
+    // host succeeded.
     foreach (i, ref part; parts)
     {
-        if (part.idSuffix == dubSuffix)
-        {
-            foreach (id, unit; dubUnitOf)
-                if (stats[i].outcomes.get(id, OutcomeKind.skipped) != OutcomeKind.succeeded)
-                    failures ~= CommitFailure(commits[commits.countUntil!(c => c.sha == dubCommitOf[id])], unit.label);
-            continue;
-        }
         const k = commitOf[i];
         const plan = &prepared[k].run.plan.plan;
         foreach (unit; onGraph[k])
@@ -600,29 +513,4 @@ private void fanOut(size_t n, scope void delegate(size_t) work)
         threads ~= new Thread(&drain).start();
     foreach (t; threads)
         t.join();
-}
-
-/++
-The environment of a dub build for another host (`ci commits build-each`'s
-fallback): the host's variables, its `pkg-config` directory alone, and LDC's
-`-linkonce-templates` as its `DFLAGS`, never the build platform's. Nix's
-`pkg-config` wrapper rebuilds `PKG_CONFIG_PATH` from its role variables, so
-each of those this process has is set empty (build-graph BGH6).
-+/
-private EnvEntry[] hostDubEnvironment(const ref HostToolchain entry)
-{
-    import std.algorithm.searching : startsWith;
-    import std.process : environment;
-
-    EnvEntry[] env = [EnvEntry("DFLAGS", "-linkonce-templates")];
-    foreach (name, value; entry.environment)
-        env ~= EnvEntry(name, value);
-    if (entry.pkgConfigLibdir.length)
-    {
-        env ~= [EnvEntry("PKG_CONFIG_LIBDIR", entry.pkgConfigLibdir), EnvEntry("PKG_CONFIG_PATH", "")];
-        foreach (name, _; environment.toAA)
-            if (name.startsWith("PKG_CONFIG_PATH_") || name.startsWith("NIX_PKG_CONFIG_WRAPPER_TARGET_"))
-                env ~= EnvEntry(name, "");
-    }
-    return env;
 }
