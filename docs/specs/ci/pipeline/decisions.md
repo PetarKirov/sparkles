@@ -148,9 +148,15 @@ later.
 
 ## CPD16: Narinfo over libcurl first
 
-The plan fetches narinfo through libcurl on Event Horizon's blocking pool.
-`sparkles:http` has no client, TLS or DNS; an HTTP/1.1 and HTTP/2 client is
-its own effort, and the plan moves to it when it lands.
+The plan fetches narinfo through libcurl. `sparkles:http` has no client, TLS
+or DNS; an HTTP/1.1 and HTTP/2 client is its own effort, and the plan moves
+to it when it lands.
+
+**Update:** the requests run sixteen at a time on a `std.parallelism` pool,
+each thread with one connection per cache (`askCaches`). The plan runs on no
+Event Horizon scheduler, so its blocking pool would have brought one in for
+this alone. 298 outputs took 2.2 s one at a time and 0.35 s this way, from a
+workstation; a CI runner, farther from the cache, saved more.
 
 ## CPD17: Bootstrap jobs per system
 
