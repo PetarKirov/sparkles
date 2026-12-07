@@ -180,6 +180,24 @@ The Determinate fork is hosted and managed like the DMD, LDC and LLVM forks,
 and its outputs are pinned and cached under
 [TC23 and TC24](../../toolchain/SPEC.md#_8-platforms-tests-and-caches).
 
+## CPD20: Nix outputs are task nodes from plan to build
+
+**Alternatives:** keep packing outputs as independent items and building
+them in a shell loop; nodes at plan time only, with the jobs unchanged;
+nodes at plan time and in the build jobs and the local pipeline.
+**Choice:** the last. **Why:** packed as independent items, `desktop/ci`
+and `desktop/ci-minimal`, which it wraps, went to different jobs, and the
+job holding `ci` built `ci-minimal` a second time; a shell loop builds one
+output at a time and records nothing finer than the loop's items. **How the
+edges are found:** `nix-store --query --requisites` of each missing
+output's derivation, which the evaluation instantiated, intersected with the
+other missing outputs' derivations; only missing outputs are queried, so a
+warm plan queries none. Parsing `.drv` files in process (CPD15) would
+replace the query. **A group over the budget** packs as its members, each
+job building what it needs again: a change to a tool most outputs build
+with (`shader-compile`) joins nearly all of them, and skipped whole they
+would leave CI nothing to build. A job's `after` names only its own items.
+
 ## Open questions
 
 - **Q1.** Which TLS library the HTTP client uses. Decided in that effort.

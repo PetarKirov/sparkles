@@ -247,7 +247,101 @@ struct PlanInputs
     NixOutput[] outputs; ///
     CacheState[] states; /// One per output.
     ulong[string] buildCosts; /// Recorded build durations, in nanoseconds, by `<system>:<item>`.
+    /// The missing outputs each missing output needs built first, by
+    /// `<system>:<item>` (CPD20).
+    string[][string] prerequisites;
     string[] degradations; ///
+}
+
+/**
+The prerequisites among `outputs` (CPD20): for each output `closures` has,
+the other outputs of its system whose derivation its derivation's closure
+`closures[i]` holds, in item order. Only outputs with a closure are
+considered on either side: the plan passes the missing ones.
+*/
+string[][string] prerequisitesFrom(in NixOutput[] outputs, in string[][size_t] closures) @safe pure
+{
+    string[][string] needs;
+    foreach (i, closure; closures)
+    {
+        bool[string] holds;
+        foreach (drv; closure)
+            holds[drv] = true;
+        string[] found;
+        foreach (j, other; outputs)
+            if (j != i && (j in closures) && other.system == outputs[i].system && other.drvPath in holds)
+                found ~= other.item;
+        if (found.length)
+            needs[outputs[i].system ~ ":" ~ outputs[i].item] = found.sort.release;
+    }
+    return needs;
+}
+
+///
+@("pipelinePlan.prerequisitesFrom.closureMembers")
+@safe pure
+unittest
+{
+    const outputs = [
+        NixOutput("desktop", "x", "ci", ".#a", "/o/ci", "/d/ci.drv"),
+        NixOutput("desktop", "x", "ci-minimal", ".#b", "/o/min", "/d/min.drv"),
+        NixOutput("desktop", "x", "hue", ".#c", "/o/hue", "/d/hue.drv"),
+        NixOutput("desktop", "y", "ci-minimal", ".#b", "/o/min-y", "/d/min.drv"),
+    ];
+    const string[][size_t] closures = [
+        0: ["/d/ci.drv", "/d/min.drv", "/d/glibc.drv"],
+        1: ["/d/min.drv"],
+        2: ["/d/hue.drv"],
+        3: ["/d/min.drv"],
+    ];
+    const needs = prerequisitesFrom(outputs, closures);
+    assert(needs.length == 1 && needs["x:desktop/ci"] == ["desktop/ci-minimal"], "same system only, itself left out");
+}
+
+/**
+The groups `items` form when every item is joined to its prerequisites
+(CPD20): each group's items in order, the groups ordered by their first.
+*/
+string[][] dependencyGroups(in string[] items, in string[][string] needs, string system) @safe pure
+{
+    size_t[string] parent;
+    foreach (item; items)
+        parent[item] = parent.length;
+    auto up = new size_t[](items.length);
+    foreach (k; 0 .. items.length)
+        up[k] = k;
+    size_t find(size_t k) @safe pure nothrow
+    {
+        while (up[k] != k)
+            k = up[k] = up[up[k]];
+        return k;
+    }
+    foreach (item; items)
+        foreach (need; needs.get(system ~ ":" ~ item, null))
+            if (auto other = need in parent)
+            {
+                const a = find(parent[item]), b = find(*other);
+                if (a != b)
+                    up[a < b ? b : a] = a < b ? a : b;
+            }
+    string[][size_t] byRoot;
+    foreach (k, item; items)
+        byRoot[find(k)] ~= item;
+    string[][] groups;
+    foreach (list; byRoot.values)
+        groups ~= list.dup.sort.release;
+    return groups.sort!((a, b) => a[0] < b[0]).release;
+}
+
+///
+@("pipelinePlan.dependencyGroups.chainsJoin")
+@safe pure
+unittest
+{
+    const items = ["a", "b", "c", "d"];
+    const needs = ["s:c": ["a"], "s:d": ["c"], "t:b": ["a"]];
+    assert(dependencyGroups(items, needs, "s") == [["a", "c", "d"], ["b"]]);
+    assert(dependencyGroups(items, null, "s") == [["a"], ["b"], ["c"], ["d"]]);
 }
 
 /// The job group of the Nix build jobs.
@@ -300,14 +394,59 @@ Plan planBuilds(const ref Placements config, const ref PlanInputs inputs, string
                 plan.skipped ~= PlanSkip(item, system, SkipReason.platform, "no builder for " ~ system);
             continue;
         }
-        const packing = packByBudget(missing, weights, budget, fallback, builder.maxBuildJobs);
-        foreach (item; packing.overBudget)
-            plan.skipped ~= PlanSkip(item, system, SkipReason.overBudget,
-                format("%d min, over the %d min budget; build and push it from a developer host: "
-                    ~ "ci/with-cache.sh nix build %s", weights[item] / 60_000_000_000,
-                    config.budgets.buildJobMinutes, installableOf[item]));
-        foreach (k, items; packing.jobs)
+        // Outputs an edge joins pack as one, weighed together, so a chain
+        // is built in one job, once (CPD20). A group is named by its first.
+        // A group over the budget would be skipped whole, and a change to a
+        // tool most outputs build with (`shader-compile`) joins nearly all
+        // of them: such a group packs as its members, each job building
+        // what it needs again, as it did before outputs were joined.
+        string[][string] groupOf;
+        ulong[string] groupWeights;
+        string[] groups;
+        void addGroup(const string[] members)
         {
+            ulong sum;
+            bool recorded;
+            foreach (m; members)
+                if (weights[m] != unrecorded)
+                {
+                    sum += weights[m];
+                    recorded = true;
+                }
+                else
+                    sum += fallback;
+            if (members.length > 1 && sum > budget)
+            {
+                foreach (m; members)
+                    addGroup([m]);
+                return;
+            }
+            groups ~= members[0];
+            groupOf[members[0]] = members.dup;
+            groupWeights[members[0]] = recorded || members.length > 1 ? sum : unrecorded;
+        }
+        foreach (members; dependencyGroups(missing, inputs.prerequisites, system))
+            addGroup(members);
+        const packing = packByBudget(groups, groupWeights, budget, fallback, builder.maxBuildJobs);
+        foreach (group; packing.overBudget)
+            foreach (item; groupOf[group])
+                plan.skipped ~= PlanSkip(item, system, SkipReason.overBudget,
+                    format("%d min, over the %d min budget; build and push it from a developer host: "
+                        ~ "ci/with-cache.sh nix build %s", groupWeights[group] / 60_000_000_000,
+                        config.budgets.buildJobMinutes, installableOf[item]));
+        foreach (k, packedGroups; packing.jobs)
+        {
+            string[] items;
+            foreach (group; packedGroups)
+                items ~= groupOf[group];
+            items.sort();
+            // Only the edges inside the job: a split group's prerequisite
+            // may be in another job, and is then built as a dependency.
+            string[] after;
+            foreach (item; items)
+                if (const needs = (system ~ ":" ~ item) in inputs.prerequisites)
+                    if (const here = (*needs).filter!(n => items.canFind(n)).array)
+                        after ~= item ~ "=" ~ here.join(",");
             PlanJob job;
             job.group = buildGroup;
             job.id = format("%s %d", system, k + 1);
@@ -319,6 +458,8 @@ Plan planBuilds(const ref Placements config, const ref PlanInputs inputs, string
                 "installables": items.map!(item => installableOf[item]).join(" "),
                 "maxParallelBuilds": builder.maxParallelBuilds.to!string,
             ];
+            if (after.length)
+                job.facts["after"] = after.join(" ");
             plan.jobs ~= job;
         }
     }
@@ -370,6 +511,61 @@ unittest
         && plan.skipped[0].detail == "r2");
     assert(plan.skipped[1].item == "desktop/llvm" && plan.skipped[1].reason == SkipReason.overBudget);
     assert(plan.skipped[1].detail.indexOf("ci/with-cache.sh nix build .#x.llvm") > 0);
+}
+
+@("pipelinePlan.planBuilds.aChainIsOneJob")
+@safe
+unittest
+{
+    // ci wraps ci-minimal: apart they would fill two jobs and build
+    // ci-minimal twice; joined, they fill one, which records the edge.
+    PlanInputs inputs;
+    inputs.outputs = [
+        NixOutput("desktop", "x86_64-linux", "ci", ".#x.ci", "/nix/store/a", "/a.drv"),
+        NixOutput("desktop", "x86_64-linux", "ci-minimal", ".#x.min", "/nix/store/b", "/b.drv"),
+        NixOutput("desktop", "x86_64-linux", "hue", ".#x.hue", "/nix/store/c", "/c.drv"),
+    ];
+    inputs.states = [CacheState(null, ["r2"]), CacheState(null, ["r2"]), CacheState(null, ["r2"])];
+    inputs.buildCosts = ["x86_64-linux:desktop/ci": 10 * 60_000_000_000UL,
+        "x86_64-linux:desktop/ci-minimal": 15 * 60_000_000_000UL,
+        "x86_64-linux:desktop/hue": 20 * 60_000_000_000UL];
+    inputs.prerequisites = ["x86_64-linux:desktop/ci": ["desktop/ci-minimal"]];
+    const config = testConfig;
+    const plan = planBuilds(config, inputs, "github");
+    assert(plan.jobs.length == 2);
+    assert(plan.jobs[0].items == ["desktop/ci", "desktop/ci-minimal"], "25 min together");
+    assert(plan.jobs[0].facts["installables"] == ".#x.ci .#x.min");
+    assert(plan.jobs[0].facts["after"] == "desktop/ci=desktop/ci-minimal");
+    assert(plan.jobs[1].items == ["desktop/hue"] && "after" !in plan.jobs[1].facts);
+}
+
+@("pipelinePlan.planBuilds.aGroupOverBudgetPacksAsItsMembers")
+@safe
+unittest
+{
+    // A tool both apps build with changed: joined, the three weigh 40 min,
+    // over the 30 min budget. Skipping them all would leave CI nothing to
+    // build; apart, each app's job builds the tool again.
+    PlanInputs inputs;
+    inputs.outputs = [
+        NixOutput("desktop", "x86_64-linux", "hue", ".#x.hue", "/nix/store/a", "/a.drv"),
+        NixOutput("desktop", "x86_64-linux", "shader-compile", ".#x.sc", "/nix/store/b", "/b.drv"),
+        NixOutput("desktop", "x86_64-linux", "terminal", ".#x.term", "/nix/store/c", "/c.drv"),
+    ];
+    inputs.states = [CacheState(null, ["r2"]), CacheState(null, ["r2"]), CacheState(null, ["r2"])];
+    inputs.buildCosts = ["x86_64-linux:desktop/hue": 20 * 60_000_000_000UL,
+        "x86_64-linux:desktop/shader-compile": 5 * 60_000_000_000UL,
+        "x86_64-linux:desktop/terminal": 15 * 60_000_000_000UL];
+    inputs.prerequisites = ["x86_64-linux:desktop/hue": ["desktop/shader-compile"],
+        "x86_64-linux:desktop/terminal": ["desktop/shader-compile"]];
+    const config = testConfig;
+    const plan = planBuilds(config, inputs, "github");
+    assert(plan.skipped.length == 0, "nothing over budget on its own");
+    assert(plan.jobs.length == 2);
+    assert(plan.jobs[0].items == ["desktop/hue"] && "after" !in plan.jobs[0].facts,
+        "an edge to another job's item is not this job's");
+    assert(plan.jobs[1].items == ["desktop/shader-compile", "desktop/terminal"]);
+    assert(plan.jobs[1].facts["after"] == "desktop/terminal=desktop/shader-compile");
 }
 
 /**
@@ -697,6 +893,42 @@ CacheState[] askCaches(const ref Placements config, const NixOutput[] outputs, r
     return states;
 }
 
+/**
+The derivation closure of each missing output (CPD20), by its index:
+`nix-store --query --requisites` of its `.drv`, which the evaluation wrote.
+A plan that reused a cached evaluation may lack the file; that output then
+has no prerequisites, reported once as a degradation.
+*/
+string[][size_t] missingClosures(in NixOutput[] outputs, in CacheState[] states, ref string[] degradations)
+    @trusted
+{
+    import std.string : lineSplitter, strip;
+    import sparkles.core_cli.process_utils : runCaptured;
+
+    string[][size_t] closures;
+    size_t unread;
+    foreach (i, o; outputs)
+    {
+        if (states[i].missing.length == 0 || !o.drvPath.length)
+            continue;
+        const r = runCaptured(["nix-store", "--query", "--requisites", o.drvPath]);
+        if (!r.succeeded)
+        {
+            ++unread;
+            continue;
+        }
+        string[] closure;
+        foreach (line; r.stdout.lineSplitter)
+            if (line.strip.length)
+                closure ~= line.strip.idup;
+        closures[i] = closure;
+    }
+    if (unread)
+        degradations ~= format("%d missing output(s) have no derivation in this store: "
+            ~ "they are packed without their prerequisites", unread);
+    return closures;
+}
+
 /// How many narinfo requests `askCaches` keeps in flight.
 enum askThreads = 16;
 
@@ -851,6 +1083,8 @@ Expected!(Plan, string) makePlan(string repoRoot, in PlanRequest request, out st
             if (!systems.canFind(o.system))
                 systems ~= o.system;
         inputs.buildCosts = nixBuildCosts(repoRoot, request.historyRemote, tip, systems, degradations);
+        inputs.prerequisites = prerequisitesFrom(inputs.outputs, missingClosures(inputs.outputs, inputs.states,
+            degradations));
     }
     inputs.degradations = degradations;
     auto plan = planBuilds(config, inputs, request.provider);
