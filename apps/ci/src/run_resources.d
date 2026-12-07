@@ -20,6 +20,51 @@ import sparkles.build_primitives.task.model : TaskNode;
 enum ulong mib = 1UL << 20; ///
 enum ulong gib = 1UL << 30; ///
 
+/**
+Whether the run has its host to itself: a CI job on a runner of its own
+(`CI` or `GITHUB_ACTIONS` set to `true`). Its 1-minute load then reflects only
+the job's own earlier steps (installing Nix, building the development
+shell) and says nothing about how much the run may use.
+*/
+bool dedicatedRunner(string ci, string githubActions) @safe pure nothrow @nogc
+    => ci == "true" || githubActions == "true";
+
+/// ditto
+bool dedicatedRunner() @safe
+{
+    import std.process : environment;
+
+    return dedicatedRunner(environment.get("CI", ""), environment.get("GITHUB_ACTIONS", ""));
+}
+
+/**
+The load a run's capacity is cut by (TDM10): the host's 1-minute load, or
+`hwLoadUnknown`, which applies no cap, on a dedicated runner. A shared host
+keeps the cap, since other agents' work shows in its load; on a runner of its
+own, a load read just after the job's setup left a 4-core runner one task at
+a time for the whole run (pipeline P12).
+*/
+uint capacityLoad(uint loadCenti, bool dedicated) @safe pure nothrow @nogc
+{
+    import sparkles.base.hw_caps : hwLoadUnknown;
+
+    return dedicated ? hwLoadUnknown : loadCenti;
+}
+
+@("run_resources.capacityLoad")
+@safe pure nothrow @nogc
+unittest
+{
+    import sparkles.base.hw_caps : explainResourceCaps, hwLoadUnknown;
+
+    assert(dedicatedRunner("true", "") && dedicatedRunner("", "true"));
+    assert(!dedicatedRunner("", "") && !dedicatedRunner("false", "false"));
+    // A load of 3.5 leaves a 4-core shared host one worker, a runner all four.
+    assert(explainResourceCaps(4, 8 * gib, capacityLoad(350, false)).workers == 1);
+    assert(explainResourceCaps(4, 8 * gib, capacityLoad(350, true)).workers == 4);
+    assert(capacityLoad(350, true) == hwLoadUnknown);
+}
+
 /// The memory peaks recorded for each action identity (CIC23).
 struct MemoryPeaks
 {
