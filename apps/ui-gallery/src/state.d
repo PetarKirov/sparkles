@@ -27,12 +27,12 @@ import sparkles.ui.components.scroll_view : ScrollbarAnim, ScrollView;
 import sparkles.ui.components.dock : DockContainer, PaneId;
 import sparkles.ui.components.tree_view : TreeViewState;
 import sparkles.ui.state : CaptureState, DisclosureState, FocusState,
-    HoverState, PressState, ScrollAxis, ScrollbarState, Selection, SplitState,
+    HoverState, PressState, Axis, ScrollbarState, Selection, SplitState,
     Timeline;
 import sparkles.ui.components.grid_backdrop : GridPreset;
 import sparkles.ui.theme : Theme;
 import sparkles.ui.themes : builtinThemes;
-import sparkles.ui.widget : Alignment, Visibility;
+import sparkles.ui.widget : Align, Visibility;
 import sparkles.ui.wrap : TextWrap;
 import sparkles.ui_app.backend : Backend;
 
@@ -94,8 +94,8 @@ struct LayoutDemo
 {
     int widthMode;      /// 0 fit · 1 grow · 2 fixed · 3 percent
     int fixedCells = 12; /// the `fixed`/`percent` value
-    Alignment alignX;   ///
-    Alignment alignY;   ///
+    Align alignX;   ///
+    Align alignY;   ///
     int gap = 1;        ///
     int padding = 1;    ///
     Visibility third;   /// the third band's visibility — hidden vs collapsed
@@ -446,10 +446,10 @@ struct GalleryState
     /// four offsets, each is a real machine: hover and grab demonstrate the
     /// same contract as the live scroll view below them.
     ScrollView[4] componentBars = [
-        ScrollView(v: ScrollbarState(ScrollAxis.vertical, 0)),
-        ScrollView(v: ScrollbarState(ScrollAxis.vertical, 47)),
-        ScrollView(v: ScrollbarState(ScrollAxis.vertical, 94)),
-        ScrollView(v: ScrollbarState(ScrollAxis.vertical, 47)),
+        ScrollView(v: ScrollbarState(Axis.y, 0)),
+        ScrollView(v: ScrollbarState(Axis.y, 47)),
+        ScrollView(v: ScrollbarState(Axis.y, 94)),
+        ScrollView(v: ScrollbarState(Axis.y, 47)),
     ];
     /// The Components page's live `scrollView` specimen, separate from its
     /// formula bars so grabbing a catalog sample cannot move the document.

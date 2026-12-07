@@ -52,7 +52,7 @@ string hjoin(const(string)[] blocks, size_t gap = 2) @safe
     import std.array : appender, array;
     import std.string : splitLines;
     import sparkles.base.text.grapheme : visibleWidth;
-    import sparkles.base.text.width : Align, alignField;
+    import sparkles.base.text.width : TextAlign, alignField;
 
     if (blocks.length == 0)
         return "";
@@ -78,7 +78,7 @@ string hjoin(const(string)[] blocks, size_t gap = 2) @safe
             if (c)
                 foreach (_; 0 .. gap)
                     line.put(' ');
-            alignField(line, row < col.length ? col[row] : "", widths[c], Align.left);
+            alignField(line, row < col.length ? col[row] : "", widths[c], TextAlign.left);
         }
         out_ ~= stripTrailing(line[]);
         if (row + 1 < height)
@@ -144,7 +144,7 @@ string[] kvList(in string[2][] pairs, size_t gap = 2) @safe
     import std.algorithm.comparison : max;
     import std.array : appender;
     import sparkles.base.text.grapheme : visibleWidth;
-    import sparkles.base.text.width : Align, alignField;
+    import sparkles.base.text.width : TextAlign, alignField;
 
     size_t labelWidth = 0;
     foreach (ref pair; pairs)
@@ -155,7 +155,7 @@ string[] kvList(in string[2][] pairs, size_t gap = 2) @safe
     foreach (ref pair; pairs)
     {
         auto w = appender!string;
-        alignField(w, pair[0], labelWidth, Align.left);
+        alignField(w, pair[0], labelWidth, TextAlign.left);
         foreach (_; 0 .. gap)
             w.put(' ');
         w.put(pair[1]);

@@ -38,7 +38,7 @@ import sparkles.ui.geometry : Insets, SizeSpec;
 import sparkles.ui.hit_ids : HitBlock;
 import sparkles.ui.property_tree : LeafKind, PropertyNode, SearchRole;
 import sparkles.ui.style : BorderStyle, Decoration, FontRole, Slot, TextStyle, TypeStep;
-import sparkles.ui.widget : Alignment, Builder, TextSpan, Widget, WidgetKind;
+import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind;
 import sparkles.ui.wrap : TextWrap;
 
 // The tests' sections block: room for 4096 nodes.
@@ -367,7 +367,7 @@ private uint pill(ref Builder b, string text, Slot slot, size_t hitId, bool fill
         slot: filled ? Slot.chromeAccent : slot, textStyle: TextStyle(bold: bold)));
     return b.add(Widget(kind: WidgetKind.panel, children: [t], padding: Insets(0, 1, 0, 1),
         height: rows > 1 ? SizeSpec.fixed(rows) : SizeSpec.fit_,
-        alignY: Alignment.center, hitId: hitId,
+        alignY: Align.center, hitId: hitId,
         slot: filled ? Slot.chromeAccent : Slot.surfaceRaised, paintBackground: true,
         decoration: Decoration(borderRadius: 6)));
 }
@@ -390,7 +390,7 @@ uint sectionHeader(ref Builder b, string heading, string detail, bool collapsed,
         textStyle: TextStyle(fontRole: FontRole.uiMono, typeStep: TypeStep.caption)));
     return b.add(Widget(kind: WidgetKind.row, children: [title, right], gap: 1,
         width: SizeSpec.grow(), height: atLeast(opt.targetRows),
-        padding: Insets(0, 1, 0, 1), alignY: Alignment.center, hitId: hitId,
+        padding: Insets(0, 1, 0, 1), alignY: Align.center, hitId: hitId,
         slot: Slot.chrome, paintBackground: true));
 }
 
@@ -595,7 +595,7 @@ uint sectionRow(ref Builder b, ref const TreeData!PropertyNode data, ref const S
     // wraps to fill the 48 dp target otherwise runs straight into the next
     // row's label (the tablet's "Long press", `PRT37`).
     const main = b.add(Widget(kind: WidgetKind.row, children: parts, gap: 1,
-        width: SizeSpec.grow(), height: atLeast(rows), alignY: Alignment.center,
+        width: SizeSpec.grow(), height: atLeast(rows), alignY: Align.center,
         padding: n.doc.length ? Insets(0, 0, 1, 0) : Insets.init,
         hitId: hit(SectionPart.row)));
     uint[] stack_ = [main];
@@ -614,7 +614,7 @@ uint sectionRow(ref Builder b, ref const TreeData!PropertyNode data, ref const S
         const domain = SliderDomain(n.lo, n.hi, n.step, n.splitLo, n.splitFrac, n.splitW);
         const sliderWidget = slider(b, value, domain, hit(SectionPart.slider), size, trackCells);
         stack_ ~= b.add(Widget(kind: WidgetKind.row, children: [sliderWidget],
-            width: SizeSpec.grow(), height: atLeast(rows), alignY: Alignment.center,
+            width: SizeSpec.grow(), height: atLeast(rows), alignY: Align.center,
             padding: Insets(0, 0, 1, 0), hitId: hit(SectionPart.row)));
     }
 
@@ -627,7 +627,7 @@ uint sectionRow(ref Builder b, ref const TreeData!PropertyNode data, ref const S
                 kind: WidgetKind.text, text: (picked ? "✓ " : "  ") ~ choiceLabel(*n, i),
                 slot: picked ? Slot.chromeAccent : Slot.textPrimary,
                 textStyle: TextStyle(bold: picked)))],
-                width: SizeSpec.grow(), height: atLeast(rows), alignY: Alignment.center,
+                width: SizeSpec.grow(), height: atLeast(rows), alignY: Align.center,
                 padding: Insets(0, 2, 0, 2), hitId: hit(cast(uint)(SectionPart.choice0 + i)),
                 slot: Slot.surfaceSunken, paintBackground: true));
         }
@@ -644,7 +644,7 @@ uint sectionRow(ref Builder b, ref const TreeData!PropertyNode data, ref const S
                 rows);
         }
         stack_ ~= b.add(Widget(kind: WidgetKind.row, children: field, gap: 1,
-            width: SizeSpec.grow(), height: atLeast(rows), alignY: Alignment.center,
+            width: SizeSpec.grow(), height: atLeast(rows), alignY: Align.center,
             padding: Insets(0, 1, 0, 1), slot: Slot.surfaceSunken, paintBackground: true,
             decoration: Decoration(borderStyle: BorderStyle.solid, borderWidth: Insets.all(1),
                 borderSlot: Slot.accentPrimary, borderRadius: 6)));

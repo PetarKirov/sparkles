@@ -407,7 +407,7 @@ void main()
 ```
 
 Cells can span columns and rows, columns can be aligned (including
-`Align.decimal`, which lines a numeric column up on its dot) with per-cell
+`TextAlign.decimal`, which lines a numeric column up on its dot) with per-cell
 overrides, frames can carry a title/footer like `drawBox`'s, and separators and
 glyphs are configurable (`TableProps` / the `stylePresets` registry) — including
 `headerRows` / `headerCols` for a distinct rule setting off the header rows and
@@ -426,7 +426,7 @@ output:
 import std.stdio : write;
 
 import sparkles.ui.components.table;
-import sparkles.base.text.width : Align;
+import sparkles.base.text.width : TextAlign;
 
 void main()
 {
@@ -436,7 +436,7 @@ void main()
         [Cell("North"), Cell("1200"), Cell("1350")],
         [Cell("South"), Cell("98"), Cell("110")],
     ], TableProps(
-        columnAligns: [Align.left, Align.right, Align.right],
+        columnAligns: [TextAlign.left, TextAlign.right, TextAlign.right],
         headerRows: 2, // banner + column-label row
         headerCols: 1, // the Region stub column
     )).write;

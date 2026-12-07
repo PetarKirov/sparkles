@@ -34,25 +34,9 @@ frame pass, between `layout()` and the display list (`PLC12`).
 */
 module sparkles.ui.overlay.place;
 
+public import sparkles.base.geometry : Align, Side;
 import sparkles.ui.geometry : Insets, Point, Rect, Size;
 import sparkles.ui.overlay.arrow : arrowCell, facingEdge;
-
-/// The side of the anchor an overlay sits on.
-enum Side : ubyte
-{
-    bottom, /// below it — the default for a tooltip or a completion list
-    top,    /// above it
-    right,  /// after it
-    left,   /// before it
-}
-
-/// Where along the anchor's edge the overlay lines up: its gravity on the edge axis.
-enum Align : ubyte
-{
-    start,  /// the overlay's start edge on the anchor's
-    center, /// centred on the anchor
-    end,    /// the overlay's end edge on the anchor's
-}
 
 /// The adjustments `place` may make, as a mask; they run flip → slide → resize (`PLC5`).
 enum Adjust : ubyte
@@ -73,7 +57,7 @@ enum FlipRule : ubyte
 }
 
 /// What became of the request.
-enum Fit : ubyte
+enum PlaceVerdict : ubyte
 {
     fits,     /// placed as asked, nothing fired
     adjusted, /// inside the boundary after the adjustments in `fired`
@@ -126,7 +110,7 @@ struct OverlayGeometry
     Rect rect;            /// where the overlay goes
     Side side;            /// the side it resolved to
     Align alignment;      /// the gravity it resolved to
-    Fit fit;              ///
+    PlaceVerdict verdict;          ///
     ubyte fired;          /// the `Adjust` bits that changed the placement
     bool hasArrow;        /// an arrow was asked for and the edge has room for one
     int arrow;            /// the arrow cell along the edge axis, from `rect`'s start
@@ -295,7 +279,7 @@ OverlayGeometry place(in PlaceRequest r, in Rect boundary) @safe pure nothrow @n
 
     g.rect = rect;
     g.side = side;
-    g.fit = boundary.empty || !inside(rect, boundary) ? Fit.refused : g.fired ? Fit.adjusted : Fit.fits;
+    g.verdict = boundary.empty || !inside(rect, boundary) ? PlaceVerdict.refused : g.fired ? PlaceVerdict.adjusted : PlaceVerdict.fits;
     g.room = vert ? Size(boundary.width > 0 ? boundary.width : 0, roomAcross(r, side, boundary))
         : Size(roomAcross(r, side, boundary), boundary.height > 0 ? boundary.height : 0);
     g.anchorLocal = Rect(r.anchor.x - rect.x, r.anchor.y - rect.y, r.anchor.width, r.anchor.height);
@@ -319,7 +303,7 @@ OverlayGeometry place(in PlaceRequest r, in Rect boundary) @safe pure nothrow @n
 @safe pure nothrow @nogc unittest
 {
     const g = place(PlaceRequest(anchor: Rect(10, 5, 4, 1), content: Size(20, 6)), Rect(0, 0, 80, 24));
-    assert(g.rect == Rect(10, 6, 20, 6) && g.side == Side.bottom && g.fit == Fit.fits && !g.fired);
+    assert(g.rect == Rect(10, 6, 20, 6) && g.side == Side.bottom && g.verdict == PlaceVerdict.fits && !g.fired);
     assert(g.room == Size(80, 18));
     assert(g.anchorLocal == Rect(0, -1, 4, 1));
 }
@@ -330,7 +314,7 @@ OverlayGeometry place(in PlaceRequest r, in Rect boundary) @safe pure nothrow @n
 {
     const g = place(PlaceRequest(anchor: Rect(10, 20, 4, 1), content: Size(20, 6)), Rect(0, 0, 80, 24));
     assert(g.side == Side.top && g.rect == Rect(10, 14, 20, 6));
-    assert(g.fired == Adjust.flip && g.fit == Fit.adjusted);
+    assert(g.fired == Adjust.flip && g.verdict == PlaceVerdict.adjusted);
     assert(g.overhang.bottom == 3, "the asked-for placement overhung by three rows");
 }
 
@@ -345,7 +329,7 @@ OverlayGeometry place(in PlaceRequest r, in Rect boundary) @safe pure nothrow @n
     assert(scrolled.rect.x == -12, "clamped to the boundary's start, not to 0");
     const wide = place(PlaceRequest(anchor: Rect(5, 2, 1, 1), content: Size(200, 3), adjust: Adjust.slide),
         Rect(3, 0, 80, 24));
-    assert(wide.rect.x == 3 && wide.fit == Fit.refused, "too wide: the start edge pins (PLC8)");
+    assert(wide.rect.x == 3 && wide.verdict == PlaceVerdict.refused, "too wide: the start edge pins (PLC8)");
 }
 
 /// The two flip rules place differently when neither side fits (`PLC6`).
@@ -365,10 +349,10 @@ OverlayGeometry place(in PlaceRequest r, in Rect boundary) @safe pure nothrow @n
 {
     const g = place(PlaceRequest(anchor: Rect(0, 10, 1, 1), content: Size(10, 30)), Rect(0, 0, 80, 24));
     assert(g.side == Side.bottom, "13 rows below beats 10 above");
-    assert(g.rect == Rect(0, 11, 10, 13) && (g.fired & Adjust.resize) && g.fit == Fit.adjusted);
+    assert(g.rect == Rect(0, 11, 10, 13) && (g.fired & Adjust.resize) && g.verdict == PlaceVerdict.adjusted);
     const tiny = place(PlaceRequest(anchor: Rect(0, 23, 1, 1), content: Size(10, 30), adjust: Adjust.resize),
         Rect(0, 0, 80, 24));
-    assert(tiny.rect.height == popupMinHeight && tiny.fit == Fit.refused, "no room below: the floor, refused");
+    assert(tiny.rect.height == popupMinHeight && tiny.verdict == PlaceVerdict.refused, "no room below: the floor, refused");
 }
 
 /// The last accepted side is kept while it still works (`PLC13`).
@@ -465,12 +449,12 @@ content would have fitted; and the same request answers the same.
         r.arrow = next(0, 1) == 1;
         const g = place(r, boundary);
 
-        if (g.fit != Fit.refused)
+        if (g.verdict != PlaceVerdict.refused)
             assert(inside(g.rect, boundary), "a placement that is not refused is inside");
         assert(g.side == r.side || g.side == opposite(r.side));
         assert(g.side == r.side || (g.fired & Adjust.flip), "the side changes only by a flip");
         assert(g.overhang.top >= 0 && g.overhang.right >= 0 && g.overhang.bottom >= 0 && g.overhang.left >= 0);
-        if (g.fit == Fit.fits)
+        if (g.verdict == PlaceVerdict.fits)
             assert(g.rect.size == r.content && !g.fired);
         if (g.hasArrow)
         {

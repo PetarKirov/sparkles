@@ -117,7 +117,7 @@ import sparkles.twoslash.signature_layout : ExpandedRegions;
 import sparkles.ui.style : defaultTwoslashPalette, Palette, Visual,
     resolveSlot, schemeForBackground, Slot, UiTextStyle = TextStyle;
 import sparkles.ui.components.chrome : actionBar, headerBar;
-import sparkles.ui.components.dock : DockAxis, DockContainer, PaneId, RouteKind;
+import sparkles.ui.components.dock : Axis, DockContainer, PaneId, RouteKind;
 import sparkles.ui.geometry : Constraints, Point, Rect;
 import sparkles.ui.canvas : DrawOp, fillRectOp, LineStyle, match, OpKind,
     popClipOp, popEffectOp, pushClipOp, pushEffectOp, RuleEdge, ruleOp,
@@ -132,7 +132,7 @@ import sparkles.ui.editor.field : FieldSetup, RequestClipboard, serveClipboard;
 import sparkles.ui.editor.keys : windowTarget;
 import sparkles.ui.editor.soft_keyboard : KeyboardAsk, SoftKeyboard;
 import sparkles.ui.state : CaptureState, hoverTargets, HoverState, HoverTarget,
-    keyAt, keyTargets, KeyTarget, PressState, ScrollAxis, ScrollbarState,
+    keyAt, keyTargets, KeyTarget, PressState, Axis, ScrollbarState,
     selectionRects, sourceOffsetAt, wantedPointerShape,
     SplitState, Timeline;
 import sparkles.ui.display_list : buildDisplayList, buildDisplayListInto;
@@ -659,7 +659,7 @@ int runGui(GuiArgs guiArgs) @system
         const d = pn.dock.layout.addLeaf(docPane);
         const ins = pn.dock.layout.addLeaf(inspPane, extent: 40,
             minExtent: 20);
-        pn.dock.layout.root = pn.dock.layout.addSplit(DockAxis.horizontal,
+        pn.dock.layout.root = pn.dock.layout.addSplit(Axis.x,
             [t, d, ins]);
     }
     pn.treeVisible = startInTree;

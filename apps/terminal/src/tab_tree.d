@@ -33,7 +33,7 @@ import sparkles.ui.components.tree_view : collapseOrUp, TreeViewState;
 import sparkles.ui.components.tree_widget : flatten, TreeData, TreeGlyphs, treeView;
 import sparkles.ui.style : FontRole, Slot, TextStyle, TypeStep;
 import sparkles.ui.geometry : SizeSpec;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 
 import chrome : band, uiLabel;
 import page_kit : fitCells, hitBlock, PageClipboard, QueryField, ScrollBody, scrollSeconds, scrollViewport, searchRow, settleViewport;
@@ -172,7 +172,7 @@ final class TabTree : Surface, Scrollable, Pasteable
             lines ~= b.add(Widget(kind: WidgetKind.row,
                 children: [uiLabel(b, "+ New tab", Slot.accentPrimary)],
                 width: SizeSpec.grow(), height: SizeSpec.fixed(per),
-                alignY: Alignment.center, hitId: controls[TreeControl.newTab]));
+                alignY: Align.center, hitId: controls[TreeControl.newTab]));
         }
         // Beside the rail the tree fills its panel, the touch search at the
         // panel's bottom; below the pill it floats, as tall as its rows.
@@ -213,7 +213,7 @@ final class TabTree : Surface, Scrollable, Pasteable
             b.nodes[child].width = SizeSpec.grow();
             b.nodes[child].stretch = false; // the band is the row's; its text centres in it
             child = b.add(Widget(kind: WidgetKind.panel, children: [child],
-                width: SizeSpec.grow(), height: SizeSpec.fixed(per), alignY: Alignment.center,
+                width: SizeSpec.grow(), height: SizeSpec.fixed(per), alignY: Align.center,
                 hitId: hit, paintBackground: selected, states: states));
         }
         b.nodes[column].children = rows;

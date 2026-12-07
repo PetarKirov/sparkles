@@ -15,7 +15,7 @@ module pages.table_page;
 import std.conv : text;
 import std.array : array;
 
-import sparkles.base.text.width : Align;
+import sparkles.base.text.width : TextAlign;
 import sparkles.input : Key, KeyEvent;
 import sparkles.ui.components.table : builtinPresetNames, Cell, drawTableLines,
     presetGlyphs, TableProps, VAlign;
@@ -42,7 +42,7 @@ private SpanCell[][] showcaseCells()
         => SpanCell([TextSpan(s)]);
 
     SpanCell banner = SpanCell([TextSpan("Q3 restock")], colSpan: 3,
-        halign: Align.center);
+        halign: TextAlign.center);
     SpanCell bulk = SpanCell([TextSpan("bulk order")], rowSpan: 2,
         valign: VAlign.middle);
     return [
@@ -58,7 +58,7 @@ private SpanCell[][] showcaseCells()
 private Cell[][] showcaseStringCells()
 {
     return [
-        [Cell("Q3 restock", colSpan: 3, halign: Align.center)],
+        [Cell("Q3 restock", colSpan: 3, halign: TextAlign.center)],
         [Cell("item"), Cell("price"), Cell("notes")],
         [Cell("widget"), Cell("12.5"), Cell("steady")],
         [Cell("gadget"), Cell("3.75"), Cell("bulk order", rowSpan: 2,
@@ -75,7 +75,7 @@ private TableProps showcaseProps(in TableDemo d)
         headerRows: 2,
         headerCols: d.stubCol ? 1 : 0,
         rowSeparators: d.rowRules,
-        columnAligns: [Align.left, Align.decimal, Align.left],
+        columnAligns: [TextAlign.left, TextAlign.decimal, TextAlign.left],
     );
 }
 

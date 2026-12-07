@@ -37,7 +37,7 @@ import sparkles.ui_app.run : run, RunOutcome;
 import sparkles.input : EndOfInput, Event, isEndOfInput, isNoEvent, Key,
     KeyEvent, linesPerNotch, match, mousePointer, NoEvent, PointerAction,
     PointerButton, PointerEvent, ResizeEvent, WheelEvent;
-import sparkles.ui.components.dock : DockAxis, DockContainer, PaneId, RouteKind;
+import sparkles.ui.components.dock : Axis, DockContainer, PaneId, RouteKind;
 import sparkles.ui.hit_ids : HitRegistry;
 import sparkles.ui.layout : Frame;
 import sparkles.ui.widget : WidgetTree;
@@ -240,7 +240,7 @@ struct WorkspaceTui
             dock.layout.nodes[leaf].scrollGutterV = 1;
             dock.layout.nodes[leaf].scrollGutterH = 1;
         }
-        dock.layout.root = dock.layout.addSplit(DockAxis.horizontal,
+        dock.layout.root = dock.layout.addSplit(Axis.x,
             [t, d, ins]);
         dock.layout.setVisible(inspPane, false);
         dock.focused = docPane;

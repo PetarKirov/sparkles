@@ -30,7 +30,8 @@ but takes no hits (`LYR10`), nor does anything nested in it.
 module sparkles.ui.overlay.arena;
 
 import sparkles.ui.geometry : Point, Rect;
-import sparkles.ui.overlay.place : Adjust, Align, FlipRule, Side;
+import sparkles.base.geometry : Align, Side;
+import sparkles.ui.overlay.place : Adjust, FlipRule;
 import sparkles.ui.widget : Visibility, WidgetKind, WidgetTree;
 
 /**

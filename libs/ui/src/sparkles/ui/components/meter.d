@@ -76,7 +76,7 @@ struct ProgressBar
     {
         import std.range.primitives : put;
         import sparkles.base.buffer : SharedBuffer, checkToString;
-        import sparkles.base.text.width : Align, alignField;
+        import sparkles.base.text.width : TextAlign, alignField;
         import sparkles.base.text.writers : writeInteger;
 
         writeMeter(w, done, total, barWidth, glyphs);
@@ -86,7 +86,7 @@ struct ProgressBar
         writeInteger(doneBuf, done);
         SharedBuffer!(char, 20) totalBuf;
         writeInteger(totalBuf, total);
-        alignField(w, doneBuf[], totalBuf.length, Align.right);
+        alignField(w, doneBuf[], totalBuf.length, TextAlign.right);
         put(w, '/');
         put(w, totalBuf[]);
     }

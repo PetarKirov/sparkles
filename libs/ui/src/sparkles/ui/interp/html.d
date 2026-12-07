@@ -20,10 +20,10 @@ module sparkles.ui.interp.html;
 
 import sparkles.ui.canvas : FillAxis;
 import sparkles.ui.geometry : Insets;
-import sparkles.ui.overlay.place : Side;
+import sparkles.base.geometry : Side;
 import sparkles.ui.style :
     BorderStyle, FontRole, Palette, resolveVisual, Slot, Visual;
-import sparkles.ui.widget : Alignment, Visibility, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Visibility, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.wrap : TextWrap;
 import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.base.term_color : RgbColor;
@@ -296,7 +296,7 @@ private void emitNode(Writer)(ref Writer w, in WidgetTree tree, uint idx,
             {
                 put(w, ";display:flex;flex-direction:row;align-items:");
                 put(w, flexAlign(node.alignY));
-                if (node.alignX != Alignment.start)
+                if (node.alignX != Align.start)
                 {
                     put(w, ";justify-content:");
                     put(w, flexAlign(node.alignX));
@@ -307,12 +307,12 @@ private void emitNode(Writer)(ref Writer w, in WidgetTree tree, uint idx,
                 if (node.kind != column)
                     put(w, ";position:relative");
                 put(w, ";display:flex;flex-direction:column");
-                if (node.alignX != Alignment.start)
+                if (node.alignX != Align.start)
                 {
                     put(w, ";align-items:");
                     put(w, flexAlign(node.alignX));
                 }
-                if (node.alignY != Alignment.start)
+                if (node.alignY != Align.start)
                 {
                     put(w, ";justify-content:");
                     put(w, flexAlign(node.alignY));
@@ -396,9 +396,9 @@ private void emitArrow(Writer)(ref Writer w, in Visual vis, Side edge, int arrow
 
 /// The flex keyword for a per-axis $(REF Alignment, sparkles,ui,widget)
 /// (`align-items` and `justify-content` share the vocabulary).
-private string flexAlign(Alignment a)
-    => a == Alignment.center ? "center"
-        : a == Alignment.end ? "flex-end" : "flex-start";
+private string flexAlign(Align a)
+    => a == Align.center ? "center"
+        : a == Align.end ? "flex-end" : "flex-start";
 
 /// The `LAY11` tri-state as CSS: `hidden` keeps its space, `collapsed`
 /// leaves the flow entirely.

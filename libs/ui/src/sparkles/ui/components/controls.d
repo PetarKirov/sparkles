@@ -19,7 +19,7 @@ import std.math : isFinite;
 import sparkles.ui.components.range_slider : SliderDomain;
 import sparkles.ui.geometry : Insets, SizeSpec;
 import sparkles.ui.style : BorderStyle, Decoration, FontRole, Slot, TextStyle, TypeStep;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind;
 
 @safe:
 
@@ -48,18 +48,18 @@ uint slider(ref Builder b, double value, in SliderDomain domain, size_t hitId,
     foreach (i; 0 .. columns)
         track ~= "─";
     const rail = b.add(Widget(kind: WidgetKind.text, text: track,
-        slot: Slot.textPrimary, textStyle: valueStyle(), alignY: Alignment.center));
+        slot: Slot.textPrimary, textStyle: valueStyle(), alignY: Align.center));
     const knob = b.add(Widget(kind: WidgetKind.text, text: "◆", width: SizeSpec.fixed(1),
         slot: Slot.textPrimary, textStyle: valueStyle(),
-        alignY: Alignment.center));
+        alignY: Align.center));
     const spacer = b.add(Widget(kind: WidgetKind.box, width: SizeSpec.fixed(thumb)));
     const row = b.add(Widget(kind: WidgetKind.row, children: [spacer, knob]));
     const moving = b.add(Widget(kind: WidgetKind.stack, children: [row], clipX: true,
         width: SizeSpec.fixed(columns), height: SizeSpec.fixed(sz.rows),
-        alignY: Alignment.center,
+        alignY: Align.center,
         childOffsetFracX: cast(float)(thumb - position)));
     const layers = b.add(Widget(kind: WidgetKind.stack, children: [rail, moving],
-        width: SizeSpec.fixed(columns), height: SizeSpec.fixed(sz.rows), alignY: Alignment.center));
+        width: SizeSpec.fixed(columns), height: SizeSpec.fixed(sz.rows), alignY: Align.center));
     auto box = controlBox([layers],
         sz, hitId, Slot.surfaceSunken, 0);
     box.padding = Insets.init;
@@ -115,7 +115,7 @@ private Widget controlBox(uint[] children, ControlSize sz, size_t hitId, Slot sl
     int radius, bool bordered = false) pure nothrow
     => Widget(kind: WidgetKind.panel, children: children, padding: Insets(0, 1, 0, 1),
         height: sz.rows > 1 ? SizeSpec.fixed(sz.rows) : SizeSpec.fit_,
-        alignX: Alignment.center, alignY: Alignment.center, hitId: hitId,
+        alignX: Align.center, alignY: Align.center, hitId: hitId,
         slot: slot, paintBackground: true,
         decoration: Decoration(borderRadius: radius, drawHeight: sz.drawDp,
             borderStyle: bordered ? BorderStyle.solid : BorderStyle.none,
@@ -128,7 +128,7 @@ A chip: a short label in a pill — a filter, a choice, a compact button.
 uint chip(ref Builder b, string label, size_t hitId, bool selected = false,
     ControlSize sz = ControlSize.init)
 {
-    const t = b.add(Widget(kind: WidgetKind.text, text: label, alignX: Alignment.center,
+    const t = b.add(Widget(kind: WidgetKind.text, text: label, alignX: Align.center,
         width: SizeSpec.grow(),
         slot: selected ? Slot.chromeAccent : Slot.textPrimary,
         textStyle: valueStyle(selected)));
@@ -168,7 +168,7 @@ uint toggleSwitch(ref Builder b, bool on, size_t hitId, ControlSize sz = Control
         on ? Slot.controlOn : Slot.surfaceSunken, switchTrackDp / 2, bordered: !on);
     track.padding = Insets.init;
     track.width = SizeSpec.fixed(switchTrackCols);
-    track.alignX = on ? Alignment.end : Alignment.start;
+    track.alignX = on ? Align.end : Align.start;
     return b.add(track);
 }
 
@@ -184,14 +184,14 @@ in (labels.length == hitIds.length)
     foreach (i, l; labels)
     {
         const on = i == selected;
-        const t = b.add(Widget(kind: WidgetKind.text, text: l, alignX: Alignment.center,
+        const t = b.add(Widget(kind: WidgetKind.text, text: l, alignX: Align.center,
             width: SizeSpec.grow(),
             slot: on ? Slot.chromeAccent : Slot.textPrimary, textStyle: valueStyle(on)));
         segs ~= b.add(controlBox([t], sz, hitIds[i],
             on ? Slot.chromeAccent : Slot.surfaceRaised, 6));
     }
     return b.add(Widget(kind: WidgetKind.row, children: segs,
-        alignY: Alignment.center,
+        alignY: Align.center,
         decoration: Decoration(borderStyle: BorderStyle.solid, borderWidth: Insets.all(1),
             borderSlot: Slot.border, borderRadius: 6, drawHeight: sz.drawDp)));
 }
@@ -210,15 +210,15 @@ uint stepper(ref Builder b, string value, size_t decHit, size_t incHit,
         return b.add(Widget(kind: WidgetKind.panel, children: [drawn], hitId: hit,
             width: sz.rows > 1 ? SizeSpec.fixed(sz.rows * 2) : SizeSpec.fit_,
             height: sz.rows > 1 ? SizeSpec.fixed(sz.rows) : SizeSpec.fit_,
-            alignX: Alignment.center, alignY: Alignment.center));
+            alignX: Align.center, alignY: Align.center));
     }
     const dec = button("−", decHit);
     const val = b.add(Widget(kind: WidgetKind.text, text: value, slot: Slot.code,
         textStyle: valueStyle(),
-        width: SizeSpec.fixed(cast(int) visibleWidth(value) + 1), alignX: Alignment.center));
+        width: SizeSpec.fixed(cast(int) visibleWidth(value) + 1), alignX: Align.center));
     const inc = button("+", incHit);
     return b.add(Widget(kind: WidgetKind.row, children: [dec, val, inc],
-        alignY: Alignment.center));
+        alignY: Align.center));
 }
 
 /// A dropdown chip: the current `value` and a caret in a bordered box.
@@ -226,7 +226,7 @@ uint dropdownChip(ref Builder b, string value, bool open, size_t hitId,
     ControlSize sz = ControlSize.init)
 {
     const t = b.add(Widget(kind: WidgetKind.text, text: value ~ (open ? " ▴" : " ▾"),
-        alignX: Alignment.center, width: SizeSpec.grow(),
+        alignX: Align.center, width: SizeSpec.grow(),
         slot: Slot.textPrimary, textStyle: valueStyle()));
     return b.add(controlBox([t], sz, hitId, Slot.surfaceRaised, 6, bordered: true));
 }
@@ -252,7 +252,7 @@ uint dropdownChip(ref Builder b, string value, bool open, size_t hitId,
     auto b = Builder();
     const on = toggleSwitch(b, true, 1, ControlSize(rows: 3));
     const off = toggleSwitch(b, false, 2, ControlSize(rows: 3));
-    assert(b.nodes[on].alignX == Alignment.end && b.nodes[off].alignX == Alignment.start);
+    assert(b.nodes[on].alignX == Align.end && b.nodes[off].alignX == Align.start);
     assert(b.nodes[on].slot == Slot.controlOn && b.nodes[off].slot == Slot.surfaceSunken);
     assert(b.nodes[on].decoration.drawHeight == 28);
     // The knob: a circle in a rect flush with the track's start or end.

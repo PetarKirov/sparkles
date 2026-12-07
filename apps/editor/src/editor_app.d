@@ -43,7 +43,7 @@ import sparkles.ui.style : Slot;
 import sparkles.ui.theme_catalog : canonicalThemeNames;
 import sparkles.ui.command_palette : PaletteEntry;
 import sparkles.ui.state : hitAt, hoverTargets, HoverTarget, sourceOffsetAt;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.wrap : TextWrap;
 import sparkles.ui_app.backend : Backend;
 import sparkles.ui_app.host : canReadClipboard, withPreedit;
@@ -2113,7 +2113,7 @@ struct EditorApp
                 padding: Insets(0, 1, 0, 1)));
         }
         children ~= b.add(Widget(kind: WidgetKind.row, children: headerItems, gap: 1,
-            alignY: Alignment.center, height: SizeSpec.fixed(headerRows),
+            alignY: Align.center, height: SizeSpec.fixed(headerRows),
             padding: Insets(0, 1, 0, 1)));
         uint[] tabNodes;
         const tabHits = hitIds.block(tabsKey, tabs.length ? tabs.length : 1);
@@ -2125,7 +2125,7 @@ struct EditorApp
                 height: SizeSpec.fixed(tabRows),
                 padding: Insets(0, 1, 0, 1), paintBackground: true));
         children ~= b.add(Widget(kind: WidgetKind.row, children: tabNodes, gap: mobileUi ? 1 : 0,
-            alignY: Alignment.center, height: SizeSpec.fixed(tabRows)));
+            alignY: Align.center, height: SizeSpec.fixed(tabRows)));
         if (modal)
         {
             children ~= b.add(Widget(kind: WidgetKind.text, text: replacement !is null
@@ -2201,7 +2201,7 @@ struct EditorApp
                             : "Commands"));
                 paletteChoices = paletteView.choices;
                 children ~= b.add(Widget(kind: WidgetKind.column, children: [paletteView.root],
-                    width: SizeSpec.grow(), alignX: Alignment.center));
+                    width: SizeSpec.grow(), alignX: Align.center));
                 const shownRowsCount = paletteView.choices.length < rows ? paletteView.choices.length : rows;
                 const shownCount = shownRowsCount ? shownRowsCount : 1;
                 paletteHeight = 2 + cast(int) shownCount * paletteRowHeight;

@@ -14,7 +14,7 @@ import std.conv : text;
 
 import sparkles.ui.geometry : Insets, SizeSpec;
 import sparkles.ui.style : Slot, TextStyle;
-import sparkles.ui.widget : Alignment, Builder, Visibility, Widget, WidgetKind;
+import sparkles.ui.widget : Align, Builder, Visibility, Widget, WidgetKind;
 
 import keymap : GalleryCommand;
 import kit;
@@ -174,8 +174,8 @@ bool handleCommand(ref GalleryState s, GalleryCommand cmd, ubyte arg)
     }
 }
 
-private Alignment cycle(Alignment a) pure nothrow @nogc
-    => cast(Alignment)((a + 1) % 3);
+private Align cycle(Align a) pure nothrow @nogc
+    => cast(Align)((a + 1) % 3);
 
 private Visibility cycleVisibility(Visibility v) pure nothrow @nogc
     => cast(Visibility)((v + 1) % 3);
@@ -240,7 +240,7 @@ private int clampCells(int n) pure nothrow @nogc
     GalleryState s;
     foreach (_; 0 .. 3)
         handleCommand(s, GalleryCommand.layoutAlignX, 0);
-    assert(s.layoutDemo.alignX == Alignment.start);
+    assert(s.layoutDemo.alignX == Align.start);
 
     foreach (_; 0 .. 50)
         handleCommand(s, GalleryCommand.layoutGrow, 0);

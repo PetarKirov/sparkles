@@ -48,14 +48,14 @@ import sparkles.ui.keymap : acceptsTyped, Chord, ShiftReq;
 import sparkles.ui.layout : Frame, layout;
 import sparkles.ui.property_tree : LeafKind, PropertyNode;
 import sparkles.ui.style : BorderStyle, Decoration, FontRole, Slot, TextStyle, TypeStep;
-import sparkles.ui.widget : Alignment, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
 
 import chrome : cachedChromeLayout;
 import keymap : Binding, isReserved, KeysConfig, leaderChord, leaderMark, TermCommand,
     TermScope, terminalBindings;
 import page_kit : header, hitBlock, ScrollBody, scrollSeconds;
 import sparkles.ui.components.chrome : fracByte, scrollbar, ScrollbarSpec;
-import sparkles.ui.state : ScrollAxis;
+import sparkles.ui.state : Axis;
 import settings : TerminalConfig;
 import settings_store : TerminalApply, TerminalSettingsPane, TerminalSettingsStore;
 import surfaces : Placement, PointerSurface, Scrollable, Surface, SurfaceContext;
@@ -329,7 +329,7 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
         // The overlay bar (`SCV13`) in the column at the body's right.
         scrollBody.touch = touch;
         scrollBody.wide = touch && ctx.wideBars;
-        const bar = scrollbar(b, ScrollbarSpec(axis: ScrollAxis.vertical,
+        const bar = scrollbar(b, ScrollbarSpec(axis: Axis.y,
             expandPercent: scrollBody.bar.expandPercent(scrollBody.wide)), 0);
         b.nodes[bar].height = SizeSpec.grow();
         const body_ = b.add(Widget(kind: WidgetKind.row, children: [port, bar],
@@ -353,7 +353,7 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
                 borderWidth: Insets.all(1), borderSlot: Slot.border, borderRadius: 6)));
         const root = b.add(Widget(kind: WidgetKind.column, children: [panel],
             width: SizeSpec.fixed(cols), height: SizeSpec.fixed(rows),
-            alignX: Alignment.center, alignY: Alignment.center,
+            alignX: Align.center, alignY: Align.center,
             hitId: touch ? 0 : controls[SettingsControl.scrim]));
         auto tree = b.finish(root);
         // Every row's text wraps here, which a phone takes most of a second
@@ -763,13 +763,13 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
             kind: WidgetKind.text, text: "✎", slot: Slot.textPrimary, textStyle: TextStyle(fontRole: FontRole.uiMono, typeStep: TypeStep.body)))],
             padding: Insets(0, 1, 0, 1), hitId: bindingEditHits[i],
             height: opt.targetRows > 1 ? SizeSpec.fixed(opt.targetRows) : SizeSpec.fit_,
-            alignY: Alignment.center));
+            alignY: Align.center));
         foreach (p; [chip, edit])
             b.nodes[p].width = SizeSpec(SizeSpec.Kind.fit, 0, naturalCells(b, p));
         const main = b.add(Widget(kind: WidgetKind.row, children: [left, chip, edit], gap: 1,
             width: SizeSpec.grow(),
             height: SizeSpec(SizeSpec.Kind.fit, 0, opt.targetRows > 1 ? opt.targetRows : 0),
-            alignY: Alignment.center, hitId: bindingHits[i]));
+            alignY: Align.center, hitId: bindingHits[i]));
         uint[] kids = [main];
         if (capture.open && captureRow == i)
             kids ~= chordCaptureView(b, capture, leader, captureHits, opt.targetRows, touch);
@@ -816,7 +816,7 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
         const field = b.add(Widget(kind: WidgetKind.row, children: kids,
             width: SizeSpec.grow(),
             height: SizeSpec.fixed(fieldRows),
-            alignY: Alignment.center, padding: Insets(0, 1, 0, 1), hitId: controls[SettingsControl.filter],
+            alignY: Align.center, padding: Insets(0, 1, 0, 1), hitId: controls[SettingsControl.filter],
             slot: Slot.surfaceSunken, paintBackground: true,
             decoration: Decoration(borderStyle: BorderStyle.solid, borderWidth: Insets.all(1),
                 borderSlot: pane.tv.searching ? Slot.accentPrimary : Slot.border,
@@ -836,10 +836,10 @@ final class SettingsPage : Surface, PointerSurface, Scrollable
                 hitId: controls[SettingsControl.undo], padding: Insets(0, 1, 0, 1)));
         const bar = b.add(Widget(kind: WidgetKind.row, children: kids, gap: 1,
             width: SizeSpec.grow(), height: SizeSpec.fixed(targetRows > 1 ? targetRows : 1),
-            alignY: Alignment.center, padding: Insets(0, 1, 0, 1), slot: Slot.chromeAccent,
+            alignY: Align.center, padding: Insets(0, 1, 0, 1), slot: Slot.chromeAccent,
             paintBackground: true, decoration: Decoration(borderRadius: 8)));
         return b.add(Widget(kind: WidgetKind.column, children: [bar],
-            width: SizeSpec.fixed(w), height: SizeSpec.fixed(h), alignY: Alignment.end,
+            width: SizeSpec.fixed(w), height: SizeSpec.fixed(h), alignY: Align.end,
             padding: Insets(0, 1, 1, 1)));
     }
 

@@ -12,7 +12,7 @@ pane by its rect and hand the click to the preview.
 module pages.overlays_page;
 
 import sparkles.input : Event, Point, PointerAction, PointerButton, PointerEvent;
-import sparkles.ui.components.dock : DockAxis, DockContainer, DockKind, DockLayout,
+import sparkles.ui.components.dock : Axis, DockContainer, DockKind, DockLayout,
     PaneId, RouteKind, TopLayer;
 import sparkles.ui.geometry : Insets, Rect, SizeSpec;
 import sparkles.ui.hit_ids : HitKey;
@@ -57,7 +57,7 @@ private DockLayout demoLayout()
     DockLayout l;
     const f = l.addLeaf(filesPane, extent: filesCols, minExtent: 8);
     const p = l.addLeaf(previewPane);
-    l.root = l.addSplit(DockAxis.horizontal, [f, p]);
+    l.root = l.addSplit(Axis.x, [f, p]);
     return l;
 }
 

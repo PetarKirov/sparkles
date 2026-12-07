@@ -23,16 +23,16 @@ module sparkles.ui.components.table.widgets;
 import std.conv : to;
 
 import sparkles.base.term_color : RgbColor;
-import sparkles.base.text.width : Align;
+import sparkles.base.text.width : TextAlign;
 import sparkles.base.text.wrap : WhitespaceMode;
 
 import sparkles.ui.canvas : RuleEdge;
 import sparkles.ui.components.chrome : scrollbar, ScrollbarGlyphs, ScrollbarSpec;
 import sparkles.base.text.grapheme : visibleWidth;
 import sparkles.ui.geometry : Insets, Point, SizeSpec;
-import sparkles.ui.state : ScrollAxis;
+import sparkles.ui.state : Axis;
 import sparkles.ui.style : Slot, TextStyle;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind;
 import sparkles.ui.wrap : TextSpan, TextWrap, wrapSpans, clipSpanLines;
 
 import sparkles.ui.components.table.grid;
@@ -48,7 +48,7 @@ struct SpanCell
     TextSpan[] spans;
     size_t colSpan = 1;             /// Number of columns this cell spans.
     size_t rowSpan = 1;             /// Number of rows this cell spans.
-    Align halign = Align.inherit;   /// Per-cell override (else column/table default).
+    TextAlign halign = TextAlign.inherit;   /// Per-cell override (else column/table default).
     VAlign valign = VAlign.inherit; /// ditto
     size_t key;                     /// `Widget.key` of the cell's keyed wrapper.
 }
@@ -340,9 +340,9 @@ TableWidgetResult buildTableWidgets(ref Builder b, in SpanCell[][] cells,
         const dpad = decimalPads.length ? decimalPads[fp.anchor] : 0;
         Widget alignW = Widget(kind: WidgetKind.column, children: [run],
             width: SizeSpec.fixed(cast(int) fp.width),
-            alignX: al == Align.right || al == Align.decimal ? Alignment.end
-                : al == Align.center ? Alignment.center
-                : Alignment.start);
+            alignX: al == TextAlign.right || al == TextAlign.decimal ? Align.end
+                : al == TextAlign.center ? Align.center
+                : Align.start);
         if (dpad > 0 && dpad < fp.width)
             alignW.padding = Insets(0, cast(int) dpad, 0, 0);
         const rect = rects[fp.anchor];
@@ -711,7 +711,7 @@ TableWidgetResult buildTableWidgets(ref Builder b, in SpanCell[][] cells,
             content: centerContentW,
             viewport: centerViewW,
             offset: sx,
-            axis: ScrollAxis.horizontal,
+            axis: Axis.x,
             glyphs: ScrollbarGlyphs('━', props.glyphs.horizontalLine),
             edge: RuleEdge.centerY,
             hasEdge: true,
@@ -748,7 +748,7 @@ TableWidgetResult buildTableWidgets(ref Builder b, in SpanCell[][] cells,
             content: barContent,
             viewport: shown,
             offset: barOffset,
-            axis: ScrollAxis.vertical,
+            axis: Axis.y,
             glyphs: ScrollbarGlyphs('┃', props.glyphs.verticalLine),
             edge: RuleEdge.centerX,
             hasEdge: true,
@@ -836,7 +836,7 @@ private size_t[] anchorDecimalPads(in SlotGrid g, in TableProps p,
 {
     bool any = false;
     foreach (c; 0 .. g.numCols)
-        any = any || effectiveAlign(c, p) == Align.decimal;
+        any = any || effectiveAlign(c, p) == TextAlign.decimal;
     if (!any)
         return null;
 
@@ -984,7 +984,7 @@ version (unittest)
     checkGlyphParity(rows, TableProps(border: false));
     checkGlyphParity(rows, TableProps(columnSeparators: false));
     checkGlyphParity(rows,
-        TableProps(columnAligns: [Align.left, Align.right, Align.center]));
+        TableProps(columnAligns: [TextAlign.left, TextAlign.right, TextAlign.center]));
     checkGlyphParity(rows, TableProps(glyphs: presetGlyphs("ascii"),
         headerRows: 1));
     checkGlyphParity([["only"]], TableProps());
@@ -1055,7 +1055,7 @@ version (unittest)
     // source identity survives the build (the selection channel).
     auto cells = [
         [SpanCell([TextSpan("head")]),
-            SpanCell([TextSpan("v")], halign: Align.right)],
+            SpanCell([TextSpan("v")], halign: TextAlign.right)],
         [SpanCell([TextSpan("x", srcStart: 100, srcEnd: 101)]),
             SpanCell([TextSpan("12345")])],
     ];
@@ -1155,7 +1155,7 @@ version (unittest)
         ["c", "7"],
     ];
     checkGlyphParity(rows, TableProps(headerRows: 1,
-        columnAligns: [Align.left, Align.decimal]));
+        columnAligns: [TextAlign.left, TextAlign.decimal]));
 }
 
 @("table.widgets.viewport.frameStaysPinned")
@@ -1411,7 +1411,7 @@ unittest
     import sparkles.base.text.wrap_plan : WrapAffinity;
     import sparkles.ui.components.table.render : drawTableMapped;
     auto rows = [["1.\t2"], ["3.45"]];
-    auto props = TableProps(columnAligns: [Align.decimal]);
+    auto props = TableProps(columnAligns: [TextAlign.decimal]);
     checkGlyphParity(rows, props);
     const mapped = drawTableMapped(rows, props);
     const field = mapped.map.cellSpans(0, 0)[0];

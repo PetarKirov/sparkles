@@ -11,7 +11,7 @@ module kit;
 
 import sparkles.ui.geometry : Insets, SizeSpec;
 import sparkles.ui.style : BorderStyle, Decoration, Slot, TextStyle;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind;
 import sparkles.ui.wrap : TextWrap;
 
 @safe:
@@ -205,7 +205,7 @@ uint specimen(ref Builder b, string caption, uint subject, int captionWidth = 16
         kind: WidgetKind.row,
         children: [name, subject],
         gap: 1,
-        alignY: Alignment.start,
+        alignY: Align.start,
     ));
 }
 

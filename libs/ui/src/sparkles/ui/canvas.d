@@ -50,12 +50,11 @@ public import std.sumtype : match;
 import sparkles.base.term_color : RgbColor;
 import sparkles.base.text.width : codepointWidth;
 import sparkles.base.text.grapheme : visibleWidth;
-import sparkles.ui.geometry : Point, Rect, Size;
+import sparkles.ui.geometry : Point, Rect, Side, Size;
 import sparkles.ui.effect : EffectId;
 import sparkles.ui.image : ImageFit, ImageHandle;
 import sparkles.ui.state : scrollbarThumb;
 import sparkles.base.term_style : UnderlineStyle;
-import sparkles.ui.overlay.place : Side;
 import sparkles.ui.style : BoxBorder, FontRole, Shadow, Slot, TypeStep, Visual;
 
 /// How a $(LREF Line)'s stroke is drawn.
@@ -82,6 +81,46 @@ enum RuleEdge : ubyte
     right,    /// along its right edge
     centerX,  /// vertically, down the rect's horizontal middle
     centerY,  /// horizontally, across its vertical middle
+}
+
+/// The edge `s` names, as a rule edge: the two share their edge members.
+RuleEdge ruleEdge(Side s) @safe pure nothrow @nogc
+{
+    final switch (s)
+    {
+        case Side.top: return RuleEdge.top;
+        case Side.bottom: return RuleEdge.bottom;
+        case Side.left: return RuleEdge.left;
+        case Side.right: return RuleEdge.right;
+    }
+}
+
+/// The box edge `e` lies along, if it lies along one; `false` for the two
+/// centre lines, which are not edges.
+bool side(RuleEdge e, out Side s) @safe pure nothrow @nogc
+{
+    final switch (e)
+    {
+        case RuleEdge.top: s = Side.top; return true;
+        case RuleEdge.bottom: s = Side.bottom; return true;
+        case RuleEdge.left: s = Side.left; return true;
+        case RuleEdge.right: s = Side.right; return true;
+        case RuleEdge.centerX, RuleEdge.centerY: return false;
+    }
+}
+
+///
+@("canvas.ruleEdge.sharesSidesNames")
+@safe pure nothrow @nogc
+unittest
+{
+    static foreach (s; [Side.top, Side.bottom, Side.left, Side.right])
+    {{
+        Side back;
+        assert(side(ruleEdge(s), back) && back == s);
+    }}
+    Side unused;
+    assert(!side(RuleEdge.centerX, unused) && !side(RuleEdge.centerY, unused));
 }
 
 /**

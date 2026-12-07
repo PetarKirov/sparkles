@@ -17,7 +17,7 @@ import std.range : iota;
 import sparkles.base.expected : Expected, err, ok;
 
 import sparkles.base.text.grapheme : visibleWidth;
-import sparkles.base.text.width : Align;
+import sparkles.base.text.width : TextAlign;
 
 /// Vertical alignment of a cell's content within its (possibly multi-line or
 /// rowspan) height. `inherit` defers to the column/table default. (Model-side
@@ -80,7 +80,7 @@ package(sparkles.ui.components.table) struct Anchor
     size_t row, col, rowSpan, colSpan;
     string content;
     bool implicit;
-    Align halign = Align.inherit;   /// per-cell override (else column/table default)
+    TextAlign halign = TextAlign.inherit;   /// per-cell override (else column/table default)
     VAlign valign = VAlign.inherit; /// ditto
 }
 
@@ -105,7 +105,7 @@ struct Cell
 
     /// Per-cell alignment override; `inherit` (default) defers to the column /
     /// table default (e.g. `halign: Align.center` on a colspan header cell).
-    Align halign = Align.inherit;
+    TextAlign halign = TextAlign.inherit;
     VAlign valign = VAlign.inherit; /// ditto
 }
 
@@ -122,7 +122,7 @@ struct Placement
 
     /// Per-cell alignment override; `inherit` (default) defers to the column /
     /// table default.
-    Align halign = Align.inherit;
+    TextAlign halign = TextAlign.inherit;
     VAlign valign = VAlign.inherit; /// ditto
 }
 

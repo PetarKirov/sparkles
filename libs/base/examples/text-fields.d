@@ -21,18 +21,18 @@ module text_fields_example;
 import std.stdio : writefln, writeln;
 
 import sparkles.base.term_style : Style, stylize;
-import sparkles.base.text.width : Align, alignField, truncateField;
+import sparkles.base.text.width : TextAlign, alignField, truncateField;
 
 void main()
 {
     // alignField: pad to a visible-cell width — left, right, center.
-    writeln("|", alignField("left", 10, Align.left), "|");
-    writeln("|", alignField("right", 10, Align.right), "|");
-    writeln("|", alignField("center", 10, Align.center), "|");
+    writeln("|", alignField("left", 10, TextAlign.left), "|");
+    writeln("|", alignField("right", 10, TextAlign.right), "|");
+    writeln("|", alignField("center", 10, TextAlign.center), "|");
 
     // ANSI styling costs zero cells; the CJK ideograph costs two.
-    writeln("|", alignField("ok".stylize(Style.green), 10, Align.right), "|");
-    writeln("|", alignField("世界", 10, Align.right), "|");
+    writeln("|", alignField("ok".stylize(Style.green), 10, TextAlign.right), "|");
+    writeln("|", alignField("世界", 10, TextAlign.right), "|");
 
     // truncateField: the cutting companion — longest grapheme prefix + '…',
     // styles reset before the ellipsis so color never bleeds past the cut.
@@ -42,5 +42,5 @@ void main()
 
     // `Align.decimal` is columnar (values share a dot position) — `drawTable`
     // applies it per column; a lone field falls back to plain right:
-    writeln("|", alignField("12.25", 8, Align.decimal), "|");
+    writeln("|", alignField("12.25", 8, TextAlign.decimal), "|");
 }

@@ -18,6 +18,7 @@ module sparkles.ui.widget;
 import sparkles.base.term_color : RgbColor;
 import sparkles.base.text.wrap : WhitespaceMode;
 import sparkles.ui.canvas : FillAxis, LineStyle, RuleEdge;
+public import sparkles.base.geometry : Align;
 import sparkles.ui.geometry : Insets, Point, Size, SizeSpec;
 import sparkles.ui.style : Decoration, Slot, StateSet, TextStyle;
 import sparkles.ui.wrap : TextWrap;
@@ -26,16 +27,6 @@ import sparkles.ui.image : ImageFit, ImageHandle;
 import sparkles.ui.overlay.arena : OverlaySpec;
 
 @safe:
-
-/// Child alignment along one axis of a container (`LAY8`): each child is
-/// offset within its allocated band. Distribution effects (`space-between`
-/// and friends) are built by inserting `grow` spacer children instead.
-enum Alignment : ubyte
-{
-    start,  /// left / top (the default)
-    center, /// centered in the leftover space
-    end,    /// right / bottom
-}
 
 /// Tri-state visibility (`LAY11`), so chrome can toggle without a layout jump.
 enum Visibility : ubyte
@@ -93,8 +84,8 @@ struct Widget
     SizeSpec height = SizeSpec.fit_; /// vertical sizing
     Insets padding;                  /// inner padding (containers)
     int gap;                         /// inter-child gap (row/column)
-    Alignment alignX;                /// children's horizontal alignment (`LAY8`)
-    Alignment alignY;                /// children's vertical alignment (`LAY8`)
+    Align alignX;                /// children's horizontal alignment (`LAY8`)
+    Align alignY;                /// children's vertical alignment (`LAY8`)
     Visibility visibility;           /// tri-state visibility (`LAY11`)
 
     const(char)[] text;      /// `text` payload (borrowed — must outlive the tree)

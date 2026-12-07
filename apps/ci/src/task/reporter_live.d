@@ -46,7 +46,7 @@ import sparkles.ui.geometry : SizeSpec;
 import sparkles.ui.glyphs : Mark, markGlyph;
 import sparkles.ui.style : MarkCharset, Slot;
 import sparkles.ui.tokens : TargetCapabilities;
-import sparkles.ui.widget : Alignment, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
 import sparkles.ui_tui.inline_frame : inlineFrame;
 
 import sparkles.build_primitives.task.graph : TaskGraph;
@@ -217,7 +217,7 @@ final class LiveReporter : LiveView
         // other duration in the block and in the lines above it ends.
         const counts = b.add(Widget(kind: WidgetKind.rich, spans: tally(now), width: SizeSpec.grow()));
         const elapsed = b.add(Widget(kind: WidgetKind.text, text: duration(now - runStart), slot: Slot.muted,
-            alignX: Alignment.end));
+            alignX: Align.end));
         parts ~= b.add(Widget(kind: WidgetKind.row, gap: 2, width: SizeSpec.grow(), children: [counts, elapsed]));
         if (admitted)
             parts ~= b.add(Widget(kind: WidgetKind.text, text: admissionLine(width, now), slot: Slot.muted,

@@ -66,7 +66,7 @@ import sparkles.ui.components.table :
 import sparkles.base.text.writers : writeText;
 import sparkles.base.styled_template : styledText, writeStyled;
 import sparkles.base.text.grapheme : visibleWidth;
-import sparkles.base.text.width : Align;
+import sparkles.base.text.width : TextAlign;
 
 /// Default number of generated data rows.
 enum int fleetDefaultRows = 8;
@@ -337,13 +337,13 @@ DemoTable generatedFleet(int rows)
             .cell!writeStatus(health);
     }
     cells.row.cell!writeStyled(i"{dim $(counts[Health.up]) up · $(counts[Health.warn]) warn · $(counts[Health.down]) down}")
-        .span(4).aligned(Align.center);
+        .span(4).aligned(TextAlign.center);
 
     return DemoTable(cells.cells, TableProps(
         headerRows: 1,
         title: styledText(i"{bold Fleet status}"),
         footer: text(rows, " services"),
-        columnAligns: [Align.left, Align.left, Align.decimal, Align.left],
+        columnAligns: [TextAlign.left, TextAlign.left, TextAlign.decimal, TextAlign.left],
     ));
 }
 

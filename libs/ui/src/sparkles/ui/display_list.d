@@ -17,7 +17,7 @@ import sparkles.ui.overlay.arrow : facingEdge;
 import sparkles.ui.layout : CellMeasure, childClipOf, clipsX, cullClipOf, clipsY, Frame,
     measureWidth, unclipped, spanStyle;
 import sparkles.ui.style : Palette, resolveVisual, ScrollbarGlyphs, Slot, StateSet, TextStyle, Visual;
-import sparkles.ui.widget : Alignment, Visibility, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Visibility, Widget, WidgetKind, WidgetTree;
 import sparkles.base.term_color : RgbColor;
 import sparkles.base.text.width : codepointWidth;
 
@@ -252,7 +252,7 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
             vis.textAlign = cast(ubyte) node.alignX;
             // An aligned run keeps its frame's width, so the canvas can place it
             // across those cells; a start-aligned one takes its measured width.
-            const aligned = node.alignX != Alignment.start;
+            const aligned = node.alignX != Align.start;
             const lines = frames[idx].lines;
             char[256] ell; // an ellipsized run's storage
             if (lines.length == 0)
@@ -1350,12 +1350,12 @@ unittest
     import sparkles.ui.geometry : SizeSpec;
     import sparkles.ui.layout : layout;
     import sparkles.ui.style : defaultTwoslashPalette;
-    import sparkles.ui.widget : Alignment, Builder;
+    import sparkles.ui.widget : Align, Builder;
 
     // A proportional face draws a caption narrower than its whole cells; the
     // canvas places it across them as the widget aligns its text.
     auto b = Builder();
-    const caption = b.add(Widget(kind: WidgetKind.text, text: "OK", alignX: Alignment.center,
+    const caption = b.add(Widget(kind: WidgetKind.text, text: "OK", alignX: Align.center,
         width: SizeSpec.fixed(6)));
     const plain = b.add(Widget(kind: WidgetKind.text, text: "name"));
     auto tree = b.finish(b.container(WidgetKind.column, [caption, plain]));
@@ -1363,7 +1363,7 @@ unittest
         RgbColor(0, 0, 0), RgbColor(255, 255, 255));
     const runs = ops.filter!(o => o.kind == OpKind.textRun).array;
     assert(runs.length == 2);
-    assert(runs[0].visual.textAlign == Alignment.center);
+    assert(runs[0].visual.textAlign == Align.center);
     assert(runs[0].rect.width == 6, "an aligned run spans the cells it is aligned in");
 
     // A caption stretched to a touch target's rows keeps them all, so the
@@ -1375,5 +1375,5 @@ unittest
     const ops2 = buildDisplayList(tree2, layout(tree2), defaultTwoslashPalette(),
         RgbColor(0, 0, 0), RgbColor(255, 255, 255));
     assert(ops2.filter!(o => o.kind == OpKind.textRun).array[0].rect.height == 3);
-    assert(runs[1].visual.textAlign == Alignment.start);
+    assert(runs[1].visual.textAlign == Align.start);
 }

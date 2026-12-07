@@ -35,9 +35,10 @@ import sparkles.base.text.width : codepointWidth;
 import sparkles.ui.geometry : Constraints, Insets, Point, Rect, Size, SizeSpec;
 import sparkles.ui.image : cellPixelsOf, imageCells;
 import sparkles.ui.overlay.arena : floats;
-import sparkles.ui.overlay.place : PlaceRequest, Side, solvePlacement = place;
+import sparkles.base.geometry : Side;
+import sparkles.ui.overlay.place : PlaceRequest, solvePlacement = place;
 import sparkles.ui.style : BorderStyle, TextStyle;
-import sparkles.ui.widget : Alignment, Visibility, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Visibility, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.wrap : TextSpan, TextWrap, wrapLines, wrapSpans, sharedWrapSpans, spanLineWidth,
     clipSpanLines, sameSpanBrush, spanPaintAdvance, resolvedSpanStyle, beginWrapPass, endWrapPass;
 
@@ -413,11 +414,11 @@ if (isTextMeasure!TM)
         => tree.nodes[ci].visibility == Visibility.collapsed || floats(tree, ci);
 
     // The offset aligning a child within `slack` leftover cells (LAY8).
-    static int alignOffset(Alignment a, int slack)
+    static int alignOffset(Align a, int slack)
     {
         if (slack <= 0)
             return 0;
-        final switch (a) with (Alignment)
+        final switch (a) with (Align)
         {
             case start: return 0;
             case center: return slack / 2;
@@ -1721,7 +1722,7 @@ struct StyledMeasure
         width: SizeSpec.fixed(1), height: SizeSpec.fixed(3)));
     const dot = b.add(Widget(kind: WidgetKind.glyph, glyph: '•'));
     Widget rowW = Widget(kind: WidgetKind.row, children: [tall, dot],
-        alignY: Alignment.center);
+        alignY: Align.center);
     const row = b.add(rowW);
     auto tree = b.finish(row);
 
@@ -1732,7 +1733,7 @@ struct StyledMeasure
     auto b2 = Builder();
     const t = b2.add(Widget(kind: WidgetKind.text, text: "end"));
     Widget colW = Widget(kind: WidgetKind.column, children: [t],
-        width: SizeSpec.fixed(12), alignX: Alignment.end);
+        width: SizeSpec.fixed(12), alignX: Align.end);
     const col = b2.add(colW);
     auto fr2 = layout(b2.finish(col));
     assert(fr2[t].rect == Rect(9, 0, 3, 1)); // flush right in 12 cells
@@ -1749,7 +1750,7 @@ struct StyledMeasure
     const c0 = b.add(Widget(kind: WidgetKind.box, width: SizeSpec.fixed(2)));
     const c1 = b.add(Widget(kind: WidgetKind.box, width: SizeSpec.fixed(2)));
     Widget rowW = Widget(kind: WidgetKind.row, children: [c0, c1],
-        width: SizeSpec.fixed(10), gap: 1, alignX: Alignment.center);
+        width: SizeSpec.fixed(10), gap: 1, alignX: Align.center);
     const row = b.add(rowW);
     auto frames = layout(b.finish(row));
     assert(frames[c0].rect.x == 2 && frames[c1].rect.x == 5);

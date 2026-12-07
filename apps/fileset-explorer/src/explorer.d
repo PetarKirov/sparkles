@@ -23,9 +23,9 @@ import sparkles.base.term_control : PointerShape;
 import sparkles.ui.components.chrome : scrollbar, ScrollbarSpec, tabStrip;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import sparkles.ui.editor.command : EditCommand;
-import sparkles.ui.state : ScrollAxis, scrollbarThumb, sourceOffsetAt;
+import sparkles.ui.state : Axis, scrollbarThumb, sourceOffsetAt;
 import sparkles.ui.components.controls : chip, ControlSize, segmented;
-import sparkles.ui.components.dock : DockAxis, DockContainer, DockKind, DockLayout, PaneId;
+import sparkles.ui.components.dock : Axis, DockContainer, DockKind, DockLayout, PaneId;
 import sparkles.ui.components.editor : caretColumnOf, editorLineSpans, EditorViewOptions;
 import sparkles.ui.components.tree_view : collapseOrUp, measureContent, TreeStep, TreeViewState,
     treeActivate = activate, viewSlice;
@@ -34,7 +34,7 @@ import sparkles.ui.components.tree_widget : flatten, Guide, TreeData, TreeGlyphs
 import sparkles.ui.editor.field : EditorField;
 import sparkles.ui.geometry : Insets, Rect, SizeSpec;
 import sparkles.ui.style : BorderStyle, Decoration, FontRole, Slot, TextStyle, TypeStep;
-import sparkles.ui.widget : Alignment, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.wrap : TextWrap;
 
 import sparkles.fileset_tools.evaluate : autoIdBytes, evaluate, humanBytes, Outcome, Root;
@@ -560,7 +560,7 @@ struct ExplorerApp
     private uint centred(ref Builder b, uint child, size_t hitId = 0, bool shrinkable = false)
     {
         auto w = Widget(kind: WidgetKind.column, children: [child], height: SizeSpec.fixed(rowCells),
-            alignY: Alignment.center, clipY: true, clipX: shrinkable, hitId: hitId,
+            alignY: Align.center, clipY: true, clipX: shrinkable, hitId: hitId,
             width: shrinkable ? SizeSpec.fit_ : SizeSpec.rigid_);
         if ((rowCells - 1) % 2)
             w.childOffsetFracY = -0.5f;
@@ -579,7 +579,7 @@ struct ExplorerApp
         auto w = &b.nodes[box];
         w.height = SizeSpec.fixed(rowCells);
         w.width = SizeSpec.rigid_;
-        w.alignY = Alignment.center;
+        w.alignY = Align.center;
         w.clipY = true;
         if ((rowCells - 1) % 2)
             w.childOffsetFracY = -0.5f;
@@ -597,7 +597,7 @@ struct ExplorerApp
         foreach (i, l; labels)
         {
             const on = i == selected;
-            const t = b.add(Widget(kind: WidgetKind.text, text: l, alignX: Alignment.center,
+            const t = b.add(Widget(kind: WidgetKind.text, text: l, alignX: Align.center,
                 slot: on ? Slot.chromeAccent : Slot.textPrimary, textStyle: TextStyle(bold: on)));
             // Inset within the group's 32 dp outline by 3 dp on every side, as a
             // segment is: the outline's sides as far off as its top and bottom.
@@ -719,7 +719,7 @@ struct ExplorerApp
         // of that space, centred, not across all of it.
         const rows = queryRows + 2;
         const lines = b.add(Widget(kind: WidgetKind.column, children: queryLines(b, queryRows),
-            width: SizeSpec.grow(), alignY: Alignment.center, height: SizeSpec.fixed(rows)));
+            width: SizeSpec.grow(), alignY: Align.center, height: SizeSpec.fixed(rows)));
         const field = b.add(Widget(kind: WidgetKind.column, children: [lines], width: SizeSpec.grow(),
             // Focus raises the fill rather than drawing a border, which a cell
             // target would take whole rows for.
@@ -945,7 +945,7 @@ struct ExplorerApp
         exportLeaf = l.addLeaf(Pane.export_);
         l.nodes[exportLeaf].title = "Export";
         tabs = l.addTabs([s, helpLeaf, exportLeaf]);
-        l.root = l.addSplit(DockAxis.horizontal, [t, tabs]);
+        l.root = l.addSplit(Axis.x, [t, tabs]);
         return l;
     }
 
@@ -959,7 +959,7 @@ struct ExplorerApp
         l.tabStripExtent = rowCells;
         l.nodes[l.nodes[l.root].children[0]].headerExtent = rowCells;
         const stacked = touch && width < 2 * 48;
-        l.nodes[l.root].axis = stacked ? DockAxis.vertical : DockAxis.horizontal;
+        l.nodes[l.root].axis = stacked ? Axis.y : Axis.x;
         if (stacked)
             l.nodes[tabsNode].extent = max(rowCells + 4, rows / 2);
         else // side by side, the two halves alike whatever the tab (`FXU5`)
@@ -1013,14 +1013,14 @@ struct ExplorerApp
             }
             else
                 strip = tabStrip(b, labels, n.active, tabHits);
-            const vertical = dock.layout.nodes[dock.layout.root].axis == DockAxis.vertical;
+            const vertical = dock.layout.nodes[dock.layout.root].axis == Axis.y;
             return b.add(Widget(kind: WidgetKind.column, children: [strip,
                 paneView(b, pane, null, false, 0, stats)],
                 width: n.extent > 0 && !vertical ? SizeSpec.fixed(n.extent) : SizeSpec.grow(),
                 height: n.extent > 0 && vertical ? SizeSpec.fixed(n.extent) : SizeSpec.grow()));
         }
         // Panes are divided by a rule; the touch layout's is a gap.
-        const vertical = n.axis == DockAxis.vertical;
+        const vertical = n.axis == Axis.y;
         uint[] kids;
         foreach (i, ch; n.children)
         {
@@ -1173,7 +1173,7 @@ struct ExplorerApp
         {
             const cells = (body.motion.whole + body.motion.frac) * cast(double) unit;
             const whole = floor(cells);
-            bar = scrollbar(b, ScrollbarSpec(axis: ScrollAxis.vertical, content: content, viewport: rows,
+            bar = scrollbar(b, ScrollbarSpec(axis: Axis.y, content: content, viewport: rows,
                 offset: cast(long) whole, offsetFrac: cast(float)(cells - whole),
                 expandPercent: barHot == which || barGrab == which ? 100 : 0,
                 fadePercent: touch ? body.bar.anim.fadePercent : 100, hitId: barHit(which)), rows);

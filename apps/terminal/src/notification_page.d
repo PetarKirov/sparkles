@@ -31,7 +31,7 @@ import sparkles.terminal_view.notification_log : NotificationLog, NotificationRe
 import sparkles.ui.geometry : Insets, Rect, SizeSpec;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import sparkles.ui.style : Decoration, FontRole, Slot, TextStyle, TypeStep;
-import sparkles.ui.widget : Alignment, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
 
 import chrome : button, column, label, row, uiLabel;
 import page_kit : bodyRowsFor, chip, finishPage, header, hitBlock, Page, PageServices, prose;
@@ -285,7 +285,7 @@ final class NotificationPage : Page
         static immutable string[6] names = ["Time", "Tab/split", "App", "Agents", "Project", "Rules"];
         uint chipRow(ref Builder bb, uint[] children)
             => bb.add(Widget(kind: WidgetKind.row, children: children, gap: 1,
-                alignY: Alignment.center, width: SizeSpec.grow(), padding: Insets(0, 1, 0, 1)));
+                alignY: Align.center, width: SizeSpec.grow(), padding: Insets(0, 1, 0, 1)));
         uint[] chips;
         foreach (i, name; names)
             chips ~= chip(b, name, grouping == i, groupingHits[i], ctx.targetRows);

@@ -13,7 +13,7 @@ module workspace;
 
 import std.path : dirName;
 
-import sparkles.ui.components.dock : DividerFrame, DockAxis, DockFrames, dockFrames,
+import sparkles.ui.components.dock : DividerFrame, Axis, DockFrames, dockFrames,
     DockLayout, DockZone, PaneId;
 import sparkles.ui.geometry : Rect;
 
@@ -97,7 +97,7 @@ enum Direction : ubyte
 
 /// Where divider `d` sits along its axis, in cells.
 int dividerAt(in DividerFrame d) @safe pure nothrow @nogc
-    => d.axis == DockAxis.horizontal ? d.rect.x : d.rect.y;
+    => d.axis == Axis.x ? d.rect.x : d.rect.y;
 
 /**
 `pos` clamped to where divider `d` may go: the dock's bounds, narrowed so
@@ -238,7 +238,7 @@ struct Workspace
     right, `vertical` below it. The new pane runs the shell in the focused
     pane's directory (`TSS8`) and takes the focus; a zoom ends.
     */
-    PaneId split(DockAxis axis, out Refusal why) @safe
+    PaneId split(Axis axis, out Refusal why) @safe
         => splitWith(axis, null, why);
 
     /**
@@ -257,11 +257,11 @@ struct Workspace
             return id;
         }
         cast(void) focusPane(from);
-        return splitWith(where == Placement.splitRight ? DockAxis.horizontal
-            : DockAxis.vertical, path, why);
+        return splitWith(where == Placement.splitRight ? Axis.x
+            : Axis.y, path, why);
     }
 
-    private PaneId splitWith(DockAxis axis, string document, out Refusal why) @safe
+    private PaneId splitWith(Axis axis, string document, out Refusal why) @safe
     {
         if (!tabs.length)
         {
@@ -283,9 +283,9 @@ struct Workspace
         // focused one: `redocked` owns the split's construction rules.
         DockLayout wrapped = DockLayout(t.layout);
         const leaf = wrapped.addLeaf(id);
-        wrapped.root = wrapped.addSplit(DockAxis.horizontal, [wrapped.root, leaf]);
+        wrapped.root = wrapped.addSplit(Axis.x, [wrapped.root, leaf]);
         t.layout = wrapped.redocked(id, t.focused,
-            axis == DockAxis.horizontal ? DockZone.east : DockZone.south);
+            axis == Axis.x ? DockZone.right : DockZone.bottom);
         t.focused = id;
         t.zoomed = 0;
         return id;
@@ -470,7 +470,7 @@ struct Workspace
             return false;
 
         const across = d == Direction.left || d == Direction.right;
-        const axis = across ? DockAxis.horizontal : DockAxis.vertical;
+        const axis = across ? Axis.x : Axis.y;
         const forward = d == Direction.right || d == Direction.down;
         // Whether `v` borders the pane on its far (`after`) or near side.
         bool borders(in DividerFrame v, bool after)
@@ -601,10 +601,10 @@ version (unittest)
     PaneId a;
     auto w = oneTab(a);
     Refusal why;
-    const b = w.split(DockAxis.horizontal, why);
+    const b = w.split(Axis.x, why);
     assert(b && w.focused == b, "a split takes the focus");
     assert(w.spec(b).cwd == "/home", "in the focused pane's directory (TSS8)");
-    const c = w.split(DockAxis.vertical, why);
+    const c = w.split(Axis.y, why);
     assert(w.panesOf(0).length == 3);
 
     // a | b over c: the geometry says b is right of a, c below b.
@@ -649,8 +649,8 @@ version (unittest)
     PaneId first;
     auto x = oneTab(first);
     while (x.panesOf(0).length < maxPanesPerTab)
-        cast(void) x.split(DockAxis.horizontal, why);
-    assert(x.split(DockAxis.vertical, why) == 0 && why == Refusal.tooManyPanes);
+        cast(void) x.split(Axis.x, why);
+    assert(x.split(Axis.y, why) == 0 && why == Refusal.tooManyPanes);
 }
 
 @("workspace.zoomAndFocusFromOutside")
@@ -659,7 +659,7 @@ version (unittest)
     PaneId a;
     auto w = oneTab(a);
     Refusal why;
-    const b = w.split(DockAxis.horizontal, why);
+    const b = w.split(Axis.x, why);
     w.toggleZoom();
     DockFrames f;
     w.frames(screen, f);
@@ -682,7 +682,7 @@ version (unittest)
     PaneId a;
     auto w = oneTab(a);
     Refusal why;
-    const b = w.split(DockAxis.vertical, why);
+    const b = w.split(Axis.y, why);
     w.setCwd(b, "/srv");
     w.renameTab("work");
     cast(void) w.newTab("/tmp", "make test", why);
@@ -712,7 +712,7 @@ version (unittest)
     PaneId a;
     auto w = oneTab(a);
     Refusal why;
-    cast(void) w.split(DockAxis.horizontal, why);
+    cast(void) w.split(Axis.x, why);
     DockFrames f;
     w.frames(screen, f);
     assert(f.dividers.length == 1);
@@ -730,7 +730,7 @@ version (unittest)
     PaneId a;
     auto w = oneTab(a);
     Refusal why;
-    const b = w.split(DockAxis.horizontal, why);
+    const b = w.split(Axis.x, why);
 
     // A split opens beside the pane that asked, not the focused one, and
     // takes the focus (`TDV2`).
@@ -768,7 +768,7 @@ version (unittest)
     PaneId a;
     auto w = oneTab(a);
     Refusal why;
-    const b = w.split(DockAxis.horizontal, why);
+    const b = w.split(Axis.x, why);
     assert(w.focused == b);
 
     int widthOf(PaneId id)

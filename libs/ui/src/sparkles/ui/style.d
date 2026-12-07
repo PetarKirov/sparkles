@@ -27,7 +27,7 @@ import std.traits : EnumMembers;
 import sparkles.base.term_style : TextAttr, UnderlineStyle;
 import sparkles.wired.policy : CaseStyle, WireCase, WireName;
 import sparkles.ui.geometry : Insets;
-import sparkles.ui.overlay.place : Side;
+import sparkles.base.geometry : Side;
 
 @safe:
 

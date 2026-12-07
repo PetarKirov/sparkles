@@ -77,7 +77,7 @@ Remaining follow-ups, by value:
 3. Lazy/streaming rendering (parity with `drawBoxLines`/`drawBoxChunks`).
 4. Output-range/writer overload (case-study principle 9; internals may still
    allocate — full `@nogc` is a v3 concern, not worth a redesign now).
-5. Small: per-_cell_ align/valign override (only per-column exists), `Align.decimal`
+5. Small: per-_cell_ align/valign override (only per-column exists), `TextAlign.decimal`
    for numeric columns, `validateTable` overload surfacing _all_ errors (the list is
    computed and dropped today), S4 content-equality auto-merge (only with a real
    consumer).

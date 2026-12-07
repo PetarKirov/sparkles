@@ -12,7 +12,7 @@ as an owned dense cell view, and
 module sparkles.ui.components.table.builder;
 
 import sparkles.base.buffer : HeapBuffer, Storage, UniqueBuffer;
-import sparkles.base.text.width : Align;
+import sparkles.base.text.width : TextAlign;
 import sparkles.ui.components.table.grid : Cell, VAlign;
 
 /// See the module documentation.
@@ -22,7 +22,7 @@ struct TableBuilder
     {
         size_t start, end;
         size_t colSpan = 1, rowSpan = 1;
-        Align halign = Align.inherit;
+        TextAlign halign = TextAlign.inherit;
         VAlign valign = VAlign.inherit;
     }
 
@@ -81,7 +81,7 @@ struct TableBuilder
     }
 
     /// Overrides the last cell's alignment (see `Cell`).
-    ref TableBuilder aligned(Align h, VAlign v = VAlign.inherit) return
+    ref TableBuilder aligned(TextAlign h, VAlign v = VAlign.inherit) return
         @safe pure nothrow @nogc
     in (lastCell !is null, "aligned: no cell to align")
     {
@@ -164,14 +164,14 @@ struct TableCells
     t.row("Name", "Runs");
     t.row.cell("build").cell!writeInteger(42);
     t.row("test", formatted!writeInteger(7));
-    t.row.cell("total").span(2).aligned(Align.right);
+    t.row.cell("total").span(2).aligned(TextAlign.right);
 
     const cells = t.cells;
     assert(t.rowCount == 4);
     assert(cells[0][0].content == "Name" && cells[0][1].content == "Runs");
     assert(cells[1][1].content == "42");
     assert(cells[2][1].content == "7");
-    assert(cells[3][0].colSpan == 2 && cells[3][0].halign == Align.right);
+    assert(cells[3][0].colSpan == 2 && cells[3][0].halign == TextAlign.right);
 }
 
 @("TableBuilder.cellsSurviveGrowth")

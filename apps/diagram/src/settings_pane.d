@@ -43,7 +43,7 @@ import sparkles.ui.property_tree : Edit, EditPhase, editProperty, EditValue,
     finishPending, LeafKind, PropertyEditState, PropertyNode, PropertyTree,
     readValueAt, redoProperty, undoProperty;
 import sparkles.ui.style : BorderStyle, Decoration, Slot, TextStyle;
-import sparkles.ui.widget : Alignment, Builder, TextSpan, Widget, WidgetKind,
+import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind,
     WidgetTree;
 
 import keymap : commandFor, DiagramCommand, DiagramContext;
@@ -566,7 +566,7 @@ struct SettingsPaneT(T)
             textStyle: TextStyle(bold: true)));
         const titleRow = b.add(Widget(kind: WidgetKind.row,
             children: [titleText], width: SizeSpec.fixed(_geom.cols),
-            alignX: Alignment.center));
+            alignX: Align.center));
         const root = b.add(Widget(kind: WidgetKind.stack,
             children: [boxed, titleRow],
             width: SizeSpec.fixed(_geom.cols),

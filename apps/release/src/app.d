@@ -806,7 +806,7 @@ private int runSplit(in CliParams cli, Stage stage, NotesMode notesMode, in Them
 private void renderPlan(in ReleasePlan plan, in SegmentInput[] rows, in Theme theme)
 {
     import std.conv : text;
-    import sparkles.base.text.width : Align;
+    import sparkles.base.text.width : TextAlign;
     import sparkles.base.term_caps : terminalSize;
     import sparkles.base.text.writers : formatted;
     import sparkles.ui.components.table : TableBuilder, TableProps;
@@ -819,7 +819,7 @@ private void renderPlan(in ReleasePlan plan, in SegmentInput[] rows, in Theme th
 
     writeln();
     writeln(drawTable(table, TableProps(title: "Release plan", headerRows: 1,
-        columnAligns: [Align.left, Align.right, Align.left, Align.left, Align.left],
+        columnAligns: [TextAlign.left, TextAlign.right, TextAlign.left, TextAlign.left, TextAlign.left],
         maxWidth: terminalSize().width)));
 
     if (plan.remainderBegin < rows.length)
@@ -1067,14 +1067,14 @@ private enum string[] expandableAreas = ["apps", "libs", "docs"];
 private void renderStats(in ReleaseStats rs, string rangeLabel)
 {
     import std.conv : text;
-    import sparkles.base.text.width : Align;
+    import sparkles.base.text.width : TextAlign;
     import sparkles.base.term_caps : terminalSize;
     import sparkles.ui.components.table : TableProps;
 
     // Numbers right-align; every table caps at the terminal width (0 = no cap
     // when piped); titles ride the frame instead of a separate banner line.
     const cap = terminalSize().width;
-    const numeric = [Align.left, Align.right];
+    const numeric = [TextAlign.left, TextAlign.right];
 
     writeln();
     writeln(drawHeader("Release range: " ~ rangeLabel,
@@ -1114,7 +1114,7 @@ private void renderStats(in ReleaseStats rs, string rangeLabel)
     {
         writeln();
         writeln(drawTable(types, TableProps(title: "Commits by type",
-            headerRows: 1, columnAligns: [Align.left, Align.right, Align.left],
+            headerRows: 1, columnAligns: [TextAlign.left, TextAlign.right, TextAlign.left],
             maxWidth: cap)));
     }
 

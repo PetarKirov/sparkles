@@ -41,7 +41,7 @@ import sparkles.base.expected : Expected, andThen, err, ok;
 
 import sparkles.base.buffer : UniqueBuffer;
 import sparkles.base.term_caps : detectTermCaps;
-import sparkles.base.text.width : Align;
+import sparkles.base.text.width : TextAlign;
 import sparkles.base.text.writers : formatted, writeBytes;
 import sparkles.core_cli.args : Argument, Command, Option;
 import sparkles.core_cli.process_utils : isInPath, runCaptured;
@@ -1358,7 +1358,7 @@ private TableProps summaryProps(RunPlan plan, ulong totalBytes, size_t pathCount
         headerRows: 1,
         rowSeparators: true,
         columnSeparators: true,
-        columnAligns: [Align.left, Align.left, Align.right, Align.left],
+        columnAligns: [TextAlign.left, TextAlign.left, TextAlign.right, TextAlign.left],
         title: plan.dryRun
             ? format(" Derivation Pin Summary (Dry Run) — Target: %s ", plan.cache)
             : format(" Derivation Pin Summary — Target: %s ", plan.cache),

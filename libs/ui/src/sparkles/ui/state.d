@@ -38,6 +38,7 @@ import sparkles.base.text.wrap_plan : WrapAffinity, ProvenanceKind;
 import sparkles.ui.wrap : eachRunCluster, spanPaintAdvance;
 import sparkles.input : cellPointer, InputCapabilities, mousePointer,
     PointerAction, PointerEvent, touchPointer;
+public import sparkles.base.geometry : Axis;
 import sparkles.ui.geometry : Point, Rect;
 import sparkles.ui.overlay.arena : eachOverlay, floats;
 import sparkles.ui.layout : childClipOf, clipsX, clipsY, cullClipOf, Frame,
@@ -1480,14 +1481,6 @@ unittest
 // ── Selection (STM3) ─────────────────────────────────────────────────────────
 
 
-/// Which way a scrollbar runs — the track coordinate's axis. Decides the
-/// resize pointer shape and which pane extent the bar scrolls.
-enum ScrollAxis : ubyte
-{
-    vertical,   /// the usual right-edge bar (`ns-resize`)
-    horizontal, /// a bottom-edge bar for clipped-wide content (`ew-resize`)
-}
-
 /**
 The whole scrollbar as one machine (`STM9`, `IXB1`): geometry (`STM2`),
 the grab-relative interaction (a press on the handle grabs in place, on the
@@ -1501,7 +1494,7 @@ keep the machine in sync by assigning `offset` through $(LREF scrolledTo).
 */
 struct ScrollbarState
 {
-    ScrollAxis axis;
+    Axis axis = Axis.y; /// the axis the bar travels along: `y` is the usual right-edge bar
     long offset;   /// first visible content unit (the pane reads this back)
     bool dragging; /// a live grab owns the pointer until `released`
     bool hovered;  /// the pointer sits on the bar (hover chrome / shape)
@@ -1609,7 +1602,7 @@ struct ScrollbarState
     /// the pointer when a drag starts).
     PointerShape shape() const
         => dragging || hovered
-            ? (axis == ScrollAxis.vertical
+            ? (axis == Axis.y
                 ? PointerShape.nsResize : PointerShape.ewResize)
             : PointerShape.default_;
 
@@ -1632,7 +1625,7 @@ struct ScrollbarState
 @safe pure nothrow @nogc
 unittest
 {
-    const idle = ScrollbarState(ScrollAxis.vertical);
+    const idle = ScrollbarState(Axis.y);
 
     // With a mouse the bar is a thin rail until hovered or grabbed.
     assert(!idle.expanded(mousePointer));
@@ -1653,7 +1646,7 @@ unittest
 unittest
 {
     // 40 units in a 10-unit viewport, 10-cell track: thumb [3, 5) at 12.
-    auto sb = ScrollbarState(ScrollAxis.vertical, 12);
+    auto sb = ScrollbarState(Axis.y, 12);
     assert(sb.shape == PointerShape.default_);
 
     // A press on the handle grabs in place; the drag moves grab-relative.
@@ -1674,7 +1667,7 @@ unittest
 
     // Drags without a grab are no-ops; a horizontal bar wants ew-resize.
     assert(sb.dragged(9, 40, 10, 10) == sb);
-    auto hb = ScrollbarState(ScrollAxis.horizontal).hoveredNow(true);
+    auto hb = ScrollbarState(Axis.x).hoveredNow(true);
     assert(hb.shape == PointerShape.ewResize);
 
     // External scrolls keep the machine in sync.
@@ -1713,8 +1706,8 @@ PointerShape wantedPointerShape(in SplitState split, bool overDivider,
 @safe pure nothrow @nogc
 unittest
 {
-    const idleV = ScrollbarState(ScrollAxis.vertical);
-    const idleH = ScrollbarState(ScrollAxis.horizontal);
+    const idleV = ScrollbarState(Axis.y);
+    const idleH = ScrollbarState(Axis.x);
     const split = SplitState(32);
 
     assert(wantedPointerShape(split, false, idleH, idleV)

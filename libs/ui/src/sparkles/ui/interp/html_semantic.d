@@ -37,7 +37,7 @@ import sparkles.ui.interp.html : percent, unitFraction;
 import sparkles.ui.css : writeThemeProperties;
 import sparkles.ui.style : InteractionState, Slot;
 import sparkles.ui.theme : Theme;
-import sparkles.ui.widget : Alignment, Visibility, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Visibility, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.tokens : ColorChannel, TargetCapabilities, tokenPath, writeCssName;
 import sparkles.ui.wrap : TextWrap;
 
@@ -296,9 +296,9 @@ private void structuralStyle(Writer)(ref Writer w, in Widget node)
         dim("gap:", node.gap, "ch");
     if (node.wrap != TextWrap.none)
         decl("white-space:pre-wrap");
-    if (node.alignX == Alignment.center)
+    if (node.alignX == Align.center)
         decl("justify-content:center");
-    else if (node.alignX == Alignment.end)
+    else if (node.alignX == Align.end)
         decl("justify-content:flex-end");
     if (node.childOffset.x != 0 || node.childOffset.y != 0)
     {

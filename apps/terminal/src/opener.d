@@ -18,7 +18,7 @@ module opener;
 import sparkles.ui.geometry : Insets, SizeSpec;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import sparkles.ui.style : BorderStyle, Decoration, Slot, TextStyle;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 
 import chrome : label, uiLabel;
 import settings : TabsOpener;
@@ -65,7 +65,7 @@ bool usesPill(TabsOpener setting, bool phonePortrait) @safe pure nothrow @nogc
 // `id` filling its parent and centred in it.
 private uint centred_(ref Builder b, uint id) @safe
 {
-    b.nodes[id].alignX = Alignment.center;
+    b.nodes[id].alignX = Align.center;
     b.nodes[id].width = SizeSpec.grow();
     return id;
 }
@@ -111,7 +111,7 @@ WidgetTree pillBand(in TreeTab[] tabs, in OpenerHits ids, int rows, bool centred
     // a compact box centred in it (`TOK11`).
     enum pillDp = 36;
     const pill = b.add(Widget(kind: WidgetKind.row, children: parts, gap: 1,
-        padding: Insets(0, 2, 0, 2), alignY: Alignment.center,
+        padding: Insets(0, 2, 0, 2), alignY: Align.center,
         height: SizeSpec.fixed(rows),
         slot: Slot.surfaceRaised, paintBackground: true,
         decoration: Decoration(borderRadius: pillDp / 2, drawHeight: pillDp),
@@ -124,7 +124,7 @@ WidgetTree pillBand(in TreeTab[] tabs, in OpenerHits ids, int rows, bool centred
     if (guide)
         band ~= b.add(Widget(kind: WidgetKind.row,
             children: [tall(b, centred_(b, label(b, "⋯", Slot.textPrimary)))],
-            padding: Insets(0, 2, 0, 2), alignX: Alignment.center, alignY: Alignment.center,
+            padding: Insets(0, 2, 0, 2), alignX: Align.center, alignY: Align.center,
             height: SizeSpec.fixed(rows),
             slot: Slot.surfaceRaised, paintBackground: true,
             decoration: Decoration(borderRadius: pillDp / 2, drawHeight: pillDp),
@@ -133,7 +133,7 @@ WidgetTree pillBand(in TreeTab[] tabs, in OpenerHits ids, int rows, bool centred
     // below them (the E mockups' band). The host draws its rule, in pixels.
     return b.finish(b.add(Widget(kind: WidgetKind.row, children: band, gap: 2,
         padding: Insets(0, 1, 0, 1), width: SizeSpec.grow(), height: SizeSpec.fixed(rows),
-        alignX: centred ? Alignment.center : Alignment.start, alignY: Alignment.center,
+        alignX: centred ? Align.center : Align.start, alignY: Align.center,
         slot: Slot.surfaceSunken, paintBackground: true)));
 }
 
@@ -152,7 +152,7 @@ WidgetTree rail(in TreeTab[] tabs, in OpenerHits ids, int cols, int rows, int bu
             kids ~= label(b, "●", Slot.warn);
         return b.add(Widget(kind: WidgetKind.row, children: kids,
             width: SizeSpec.fixed(cols), height: SizeSpec.fixed(buttonRows),
-            alignX: Alignment.center, alignY: Alignment.center, hitId: hit,
+            alignX: Align.center, alignY: Align.center, hitId: hit,
             slot: current ? Slot.surfaceBase : Slot.chrome, paintBackground: current,
             // The current tab's bar: a mark that is not colour alone (`ACC3`).
             decoration: current ? Decoration(borderStyle: BorderStyle.solid, borderWidth: Insets(0, 0, 0, 3),

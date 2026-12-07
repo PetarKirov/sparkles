@@ -16,7 +16,7 @@ module sparkles.ui.components.table.layout;
 import std.algorithm : sort;
 import std.algorithm.comparison : max, min;
 
-import sparkles.base.text.width : Align;
+import sparkles.base.text.width : TextAlign;
 
 import sparkles.ui.components.table.grid;
 
@@ -110,8 +110,8 @@ struct TableProps
 
     /// Horizontal alignment. `columnAligns[c]` (when in range and not `inherit`)
     /// overrides `defaultAlign` for column `c`.
-    Align    defaultAlign  = Align.left;
-    const(Align)[]  columnAligns   = null; /// ditto
+    TextAlign    defaultAlign  = TextAlign.left;
+    const(TextAlign)[]  columnAligns   = null; /// ditto
     /// Vertical alignment (governs rowspan / multi-line cells). `columnVAligns[c]`
     /// (when in range and not `inherit`) overrides `defaultVAlign` for column `c`.
     VAlign   defaultVAlign = VAlign.top;
@@ -121,11 +121,11 @@ struct TableProps
 /// The effective horizontal alignment for column `c`: the per-column override if set,
 /// else the table default (`inherit` resolves to `left`).
 package(sparkles.ui.components.table)
-Align effectiveAlign(size_t c, in TableProps p) @safe pure nothrow @nogc
+TextAlign effectiveAlign(size_t c, in TableProps p) @safe pure nothrow @nogc
 {
-    if (c < p.columnAligns.length && p.columnAligns[c] != Align.inherit)
+    if (c < p.columnAligns.length && p.columnAligns[c] != TextAlign.inherit)
         return p.columnAligns[c];
-    return p.defaultAlign == Align.inherit ? Align.left : p.defaultAlign;
+    return p.defaultAlign == TextAlign.inherit ? TextAlign.left : p.defaultAlign;
 }
 
 /// The effective vertical alignment for column `c` (`inherit` resolves to `top`).
@@ -140,8 +140,8 @@ VAlign effectiveVAlign(size_t c, in TableProps p) @safe pure nothrow @nogc
 /// The effective alignment for an anchor: its own per-cell override when set,
 /// else the column/table default.
 package(sparkles.ui.components.table)
-Align anchorAlign(in Anchor a, in TableProps p) @safe pure nothrow @nogc
-    => a.halign != Align.inherit ? a.halign : effectiveAlign(a.col, p);
+TextAlign anchorAlign(in Anchor a, in TableProps p) @safe pure nothrow @nogc
+    => a.halign != TextAlign.inherit ? a.halign : effectiveAlign(a.col, p);
 
 /// ditto
 package(sparkles.ui.components.table)
@@ -290,13 +290,13 @@ size_t[] decimalPadsFor(in SlotGrid g, in TableProps p, in size_t[] tailWidths) 
 {
     bool any = false;
     foreach (c; 0 .. g.numCols)
-        any = any || effectiveAlign(c, p) == Align.decimal;
+        any = any || effectiveAlign(c, p) == TextAlign.decimal;
     if (!any)
         return null;
 
     bool decimalBody(in Anchor a)
         => a.colSpan == 1 && a.row >= p.headerRows
-            && anchorAlign(a, p) == Align.decimal;
+            && anchorAlign(a, p) == TextAlign.decimal;
 
     auto maxTail = new size_t[g.numCols];
     auto dotted = new bool[g.numCols];
@@ -595,18 +595,18 @@ LineDesc[] lineDescs(in SlotGrid g, in TableProps p, in size_t[] rowHeights) @sa
 
 /// Leading pad an aligned field puts before its content (for column mapping).
 package(sparkles.ui.components.table)
-size_t leadPad(size_t width, size_t contentW, Align a) @safe pure nothrow @nogc
+size_t leadPad(size_t width, size_t contentW, TextAlign a) @safe pure nothrow @nogc
 {
     if (contentW >= width)
         return 0;
     const pad = width - contentW;
     final switch (a)
     {
-        case Align.inherit:
-        case Align.left:    return 0;
-        case Align.right:
-        case Align.decimal: return pad;
-        case Align.center:  return pad / 2;
+        case TextAlign.inherit:
+        case TextAlign.left:    return 0;
+        case TextAlign.right:
+        case TextAlign.decimal: return pad;
+        case TextAlign.center:  return pad / 2;
     }
 }
 
@@ -882,10 +882,10 @@ version (unittest)
 @("table.layout.decimalPadsFor.tailAggregation")
 @safe pure unittest
 {
-    import sparkles.base.text.width : Align;
+    import sparkles.base.text.width : TextAlign;
 
     auto g = testGrid([[Cell("1.5")], [Cell("23.25")], [Cell("7")]]);
-    const p = TableProps(columnAligns: [Align.decimal]);
+    const p = TableProps(columnAligns: [TextAlign.decimal]);
     // tails: width after the last dot; size_t.max = no dot.
     const pads = decimalPadsFor(g, p, [size_t(1), 2, size_t.max]);
     assert(pads == [1, 0, 3]); // maxTail 2: 1.5 pads 1, 23.25 pads 0, dotless 7 pads 3

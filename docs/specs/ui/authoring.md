@@ -445,26 +445,37 @@ re-measuring once `libs/ui` builds its frames this way, because the real
 layout passes may differ from the ones the experiments modelled. No
 requirement here **may** be read as fixing the record layout.
 
-## 10. Shared vocabulary (proposed)
+## 10. Shared vocabulary
 
 **AUT49: One spelling for alignment, sides and axes.** The toolkit, its
-overlay layer and `sparkles:base`'s text-width module **should** share these
-types, proposed and not yet accepted:
+overlay layer and `sparkles:base`'s text code **must** share these types,
+defined once in `sparkles.base.geometry` and re-exported by
+`sparkles.ui.geometry`. They live in `sparkles:base` because
+`sparkles.base.text.width` needs `Align`, and `sparkles:base` cannot import
+`sparkles:ui`:
 
-| Type           | Members                          | Replaces                                                                     |
-| -------------- | -------------------------------- | ---------------------------------------------------------------------------- |
-| `Align`        | `start`, `center`, `end`         | `sparkles.ui.widget.Alignment`, `sparkles.ui.overlay.place.Align`            |
-| `Side`         | `top`, `bottom`, `left`, `right` | `sparkles.ui.overlay.place.Side`                                             |
-| `Axis`         | `x`, `y`                         | any `horizontal`/`vertical` spelling                                         |
-| `PlaceVerdict` | `fits`, `adjusted`, `refused`    | `sparkles.ui.overlay.place.Fit`, renamed because _fit_ is reserved (`AUT23`) |
+| Type           | Members                          | Replaced                                                                                 |
+| -------------- | -------------------------------- | ---------------------------------------------------------------------------------------- |
+| `Align`        | `start`, `center`, `end`         | `sparkles.ui.widget.Alignment`, `sparkles.ui.overlay.place.Align`                        |
+| `Side`         | `bottom`, `top`, `right`, `left` | `sparkles.ui.overlay.place.Side`                                                         |
+| `Axis`         | `x`, `y`                         | `DockAxis` and `ScrollAxis`, whose `horizontal` meant opposite things                    |
+| `PlaceVerdict` | `fits`, `adjusted`, `refused`    | `sparkles.ui.overlay.place.Fit`, renamed because _fit_ is reserved (`AUT23`); in `place` |
 
-`Align` and `Axis`, and probably `Side`, would live in `sparkles:base`,
-because `sparkles.base.text.width` needs them and `sparkles:base` cannot
-import `sparkles:ui`; `sparkles.ui.geometry` would re-export them. The
-exception policy for **should**: a type whose meaning genuinely differs, such
-as text-field alignment's `decimal`, keeps its own name. Whether
-`sparkles.base.text.width`'s `Align` adopts `start`/`end` or keeps
-`left`/`right` is part of the same open unification.
+A type whose meaning genuinely differs keeps its own name, spells its edges
+with `Side`'s member names, and converts:
+
+- `sparkles.base.text.width.TextAlign` (`inherit`, `left`, `center`,
+  `right`, `decimal`; formerly `Align`): `inherit` and `decimal` are not
+  positions along an axis, and a terminal field is physical columns, so it
+  keeps `left` and `right`. `textAlign(Align)` converts.
+- `sparkles.ui.canvas.RuleEdge` adds the two centre lines: `ruleEdge(Side)`
+  and `side(RuleEdge, out Side)`.
+- `sparkles.ui.components.dock.DockZone` adds `none` and `center`, and its
+  edges are `top`, `bottom`, `left` and `right` rather than compass points:
+  `dockZone(Side)` and `side(DockZone, out Side)`.
+
+These stay enums rather than sum types over marker structs: no alternative
+carries data, and a `final switch` already gives exhaustiveness.
 
 ## 11. Toolchain requirement
 
@@ -547,7 +558,7 @@ is implementable, not that `sparkles:ui` conforms.
 | AUT26–AUT32  | planned            | `ui-primitives`: `primitives.settings.sameSemantics`, `findToggleAndPress`, `focusOrder`, `scrollViewScrollsAndClips`; [pure against hybrid](../../research/ui-authoring/index.md#primitives-and-custom-layouts-ui-q8)                                                                                                                                      |
 | AUT33–AUT40  | planned            | `ui-primitives` `src/layouts.d`: `layouts.clock.protocol`, `layouts.clock.paintOnly`, `layouts.timeline.lanes`, `layouts.calendar.overlapColumns`                                                                                                                                                                                                           |
 | AUT41–AUT48  | planned            | The obligations hold on the shipped tree builder (`sparkles.ui.overlay.arena` tests, popup.md `POP7`, `LYR1`, `LYR9`, `LYR10`, `PLC10`); not yet on the lazy builder                                                                                                                                                                                        |
-| AUT49        | proposed           | The enum unification is in progress elsewhere                                                                                                                                                                                                                                                                                                               |
+| AUT49        | full               | `sparkles.base.geometry`; `geometry.side.oppositeAndAxes`, `width.textAlign.fromAlign`, `canvas.ruleEdge.sharesSidesNames`, `dock.dockZone.sharesSidesNames`                                                                                                                                                                                                |
 | AUT50        | full (`059702120`) | `ui-primitives/out/stock-compilers.txt` (stock: rejected); `ui-primitives/out/test-ldc.txt`, `test-dmd.txt` (the flake's compilers: 14 passed)                                                                                                                                                                                                              |
 
 ## 15. Delivery

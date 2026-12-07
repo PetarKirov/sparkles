@@ -17,7 +17,7 @@ pills are unbreakable spans, and the wrap width is the node's width maximum
 module sparkles.source_view.markdown;
 
 import sparkles.base.term_color : mix, RgbColor, toRgb;
-import sparkles.base.text.width : CellAlign = Align;
+import sparkles.base.text.width : CellAlign = TextAlign;
 import sparkles.base.term_style : UnderlineStyle;
 import sparkles.syntax.event : byStyledLine, HighlightEvent;
 import sparkles.syntax.md.model : codeLineCount, ColAlign, fenceBody, MdBlock,
@@ -33,7 +33,7 @@ import sparkles.ui.components.chrome : scrollbar, ScrollbarGlyphs,
     ScrollbarSpec;
 import sparkles.ui.geometry : Insets, Point, SizeSpec;
 import sparkles.ui.hit_ids : HitBlock;
-import sparkles.ui.state : ScrollAxis;
+import sparkles.ui.state : Axis;
 import sparkles.ui.style : BorderStyle, Decoration, FontRole, Slot, TextStyle;
 import sparkles.ui.widget : Builder, TextSpan, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.wrap : TextWrap;
@@ -1279,7 +1279,7 @@ private uint fenceBottomBorder(ref Builder b, MdViewOptions opt,
             content: widest,
             viewport: innerW,
             offset: offsetX,
-            axis: ScrollAxis.horizontal,
+            axis: Axis.x,
             glyphs: ScrollbarGlyphs('━', '─'),
             edge: RuleEdge.centerY,
             hasEdge: true,
@@ -1322,7 +1322,7 @@ private uint fenceVTrack(ref Builder b, MdViewOptions opt,
         content: lines,
         viewport: shownRows,
         offset: offsetY,
-        axis: ScrollAxis.vertical,
+        axis: Axis.y,
         glyphs: ScrollbarGlyphs('┃', '│'),
         edge: RuleEdge.centerX,
         hasEdge: true,
@@ -1715,7 +1715,7 @@ private TextSpan[] withCodeActions(TextSpan[] spans, string glyph) @safe pure no
 private uint viewTable(ref Builder b, ref const MdBlock blk,
     const(char)[] src, MdViewOptions opt)
 {
-    import sparkles.base.text.width : Align;
+    import sparkles.base.text.width : TextAlign;
     import sparkles.ui.components.table : TableProps;
     import sparkles.ui.components.table.widgets : buildTableWidgets,
         SpanCell, TableCutout, TableViewportSpec, TableWidgetStyle;
@@ -1788,14 +1788,14 @@ private uint viewTable(ref Builder b, ref const MdBlock blk,
             // reaches the core's pad solver); otherwise markdown's
             // own `ColAlign` maps per cell as before.
             const overridden = ci < opt.tableExtras.columnAligns.length
-                && opt.tableExtras.columnAligns[ci] != Align.inherit;
+                && opt.tableExtras.columnAligns[ci] != TextAlign.inherit;
             const a = ci < blk.aligns.length ? blk.aligns[ci]
                 : ColAlign.none;
             cells[ri][ci] = SpanCell(spans,
-                halign: overridden ? Align.inherit
-                    : a == ColAlign.right ? Align.right
-                    : a == ColAlign.center ? Align.center
-                    : Align.left,
+                halign: overridden ? TextAlign.inherit
+                    : a == ColAlign.right ? TextAlign.right
+                    : a == ColAlign.center ? TextAlign.center
+                    : TextAlign.left,
                 // Source-anchored cell identity for interactive
                 // backends; stub cells stay anonymous (`DSG5`).
                 key: opt.tableKeyBase != 0 && !isStub

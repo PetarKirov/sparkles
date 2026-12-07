@@ -22,20 +22,20 @@ the output re-render live.
 
 Every control corresponds to a field of `TableProps` (or the table data itself):
 
-| Control                                   | Maps to                                                                                                |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| **Grid** data                             | a dense `string[][]` (tab = column, newline = row)                                                     |
-| **Raw cells** → `Cell[][]`                | dense cells with `colSpan` / `rowSpan`                                                                 |
-| **Raw cells** → `Placement[]`             | sparse, order-independent cells that name their own `(row, col)`                                       |
-| border / columnSeparators / rowSeparators | the frame + interior separator toggles                                                                 |
-| headerRows / headerCols                   | a distinct **heavy** rule after N header rows / stub columns                                           |
-| preset                                    | `stylePresets["rounded" \| "square" \| "ascii" \| "double" \| "heavy"]`                                |
-| maxWidth                                  | total-width cap (frame included); columns shrink + wrap to fit                                         |
-| title / footer                            | frame `title` / `footer` spliced into the top & bottom border (`…`-truncated when narrow)              |
-| defaultAlign / per-column align           | `Align{left,center,right,decimal}` horizontal alignment (`decimal` aligns a numeric column on its dot) |
-| defaultVAlign / per-column valign         | `VAlign{top,middle,bottom}` vertical alignment (rowspan / wrap)                                        |
-| per-column max width                      | `columnMaxWidths` — cap one column; its content wraps                                                  |
-| Advanced → raw spec                       | the exact JSON request; custom `glyphs` overrides go here                                              |
+| Control                                   | Maps to                                                                                                    |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Grid** data                             | a dense `string[][]` (tab = column, newline = row)                                                         |
+| **Raw cells** → `Cell[][]`                | dense cells with `colSpan` / `rowSpan`                                                                     |
+| **Raw cells** → `Placement[]`             | sparse, order-independent cells that name their own `(row, col)`                                           |
+| border / columnSeparators / rowSeparators | the frame + interior separator toggles                                                                     |
+| headerRows / headerCols                   | a distinct **heavy** rule after N header rows / stub columns                                               |
+| preset                                    | `stylePresets["rounded" \| "square" \| "ascii" \| "double" \| "heavy"]`                                    |
+| maxWidth                                  | total-width cap (frame included); columns shrink + wrap to fit                                             |
+| title / footer                            | frame `title` / `footer` spliced into the top & bottom border (`…`-truncated when narrow)                  |
+| defaultAlign / per-column align           | `TextAlign{left,center,right,decimal}` horizontal alignment (`decimal` aligns a numeric column on its dot) |
+| defaultVAlign / per-column valign         | `VAlign{top,middle,bottom}` vertical alignment (rowspan / wrap)                                            |
+| per-column max width                      | `columnMaxWidths` — cap one column; its content wraps                                                      |
+| Advanced → raw spec                       | the exact JSON request; custom `glyphs` overrides go here                                                  |
 
 The **Samples** cover the headline features: styled + CJK/emoji content, column &
 row spans, sparse placement, width-capped wrapping, and decimal alignment under a
@@ -60,7 +60,7 @@ TableBuilder t;
 t.row("Job", "Runs", "Median");                 // strings are copied
 foreach (job; jobs)
     t.row(job.name, job.runs, duration(job.median));
-t.row.cell("total").span(2).aligned(Align.right)  // one cell at a time
+t.row.cell("total").span(2).aligned(TextAlign.right)  // one cell at a time
     .cell!writeDuration(total);                     // written in place
 
 writeln(drawTable(t, TableProps(headerRows: 1)));

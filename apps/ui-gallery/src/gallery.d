@@ -21,14 +21,14 @@ import sparkles.input : ColorSchemeEvent, CompositionEvent, Event, isDismiss, Ke
     PasteEvent,
     PointerAction, PointerButton, PointerEvent, ResizeEvent, WheelEvent;
 import sparkles.terminal_view.cell_paint : paintCells;
-import sparkles.ui.components.dock : DockAxis, DockContainer, PaneId, RouteKind;
+import sparkles.ui.components.dock : Axis, DockContainer, PaneId, RouteKind;
 import sparkles.ui.components.chrome : headerBar, scrollView;
 import sparkles.ui.geometry : Constraints, Insets, Point, Rect, SizeSpec;
 import sparkles.ui.layout : Frame, layout;
 import sparkles.ui.state : hoverTargets, keyedRects, ScrollState,
     wantedPointerShape;
 import sparkles.ui.style : BorderStyle, Decoration, Slot, TextStyle, Visual;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 
 import sparkles.ui.components.tree_view : TreeStep;
 import sparkles.ui.editor.field : FieldSetup;
@@ -871,7 +871,7 @@ struct Gallery
             dock.layout.nodes[n].scrollGutterV = gutterCells;
             dock.layout.nodes[c].scrollGutterV = gutterCells;
             dock.layout.nodes[i].scrollGutterV = gutterCells;
-            dock.layout.root = dock.layout.addSplit(DockAxis.horizontal,
+            dock.layout.root = dock.layout.addSplit(Axis.x,
                 [n, c, i]);
         }
 
@@ -1905,7 +1905,7 @@ struct Gallery
             children: [panel],
             width: SizeSpec.grow(),
             height: SizeSpec.grow(),
-            alignY: Alignment.end,
+            alignY: Align.end,
         ));
     }
 

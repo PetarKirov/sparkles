@@ -11,7 +11,7 @@ import core.time : Duration;
 
 import sparkles.base.text.grapheme : byGraphemeCluster, visibleWidth;
 import sparkles.base.text.writers : byteSize, duration, formatted, writeDuration;
-import sparkles.base.text.width : Align;
+import sparkles.base.text.width : TextAlign;
 
 import sparkles.test_runner.bench : BenchStats;
 import sparkles.profiling.counters.capability : allCapabilities, BackendCapabilities,
@@ -750,7 +750,7 @@ package struct BenchTableModel
 {
     string title;
     string[][] cells; /// `[0]` is the header row
-    Align[] aligns;
+    TextAlign[] aligns;
     size_t[] maxWidths; /// per-column content caps (0 = uncapped); wraps the notes column
 }
 
@@ -838,15 +838,15 @@ package BenchTableModel[] buildBenchTables(in BenchStats[] rows, bool colored,
     // (same-unit values line up; mixed units/magnitudes still read right). A
     // metric column with no dotted value — a syscall count, or all em dashes —
     // degrades to plain right; the trailing `notes` column left-aligns (it wraps).
-    Align[] valueAligns(size_t stubCols)
+    TextAlign[] valueAligns(size_t stubCols)
     {
-        auto aligns = new Align[stubCols + valueHeaders.length];
-        aligns[] = Align.decimal;
-        aligns[0 .. stubCols] = Align.left;
-        aligns[stubCols] = Align.right;     // n (sample count)
-        aligns[stubCols + 1] = Align.right; // median/iter (merged ±dev)
+        auto aligns = new TextAlign[stubCols + valueHeaders.length];
+        aligns[] = TextAlign.decimal;
+        aligns[0 .. stubCols] = TextAlign.left;
+        aligns[stubCols] = TextAlign.right;     // n (sample count)
+        aligns[stubCols + 1] = TextAlign.right; // median/iter (merged ±dev)
         if (hasNotes)
-            aligns[$ - 1] = Align.left;     // notes wraps
+            aligns[$ - 1] = TextAlign.left;     // notes wraps
         return aligns;
     }
 
@@ -1058,14 +1058,14 @@ package BenchTableModel buildWorkloadTable(in WorkloadWindow[] rows, bool colore
     if (hasNote)
         headers ~= "note";
 
-    auto aligns = new Align[headers.length];
-    aligns[] = Align.decimal;
-    aligns[0] = Align.left;
-    aligns[1] = Align.right;
+    auto aligns = new TextAlign[headers.length];
+    aligns[] = TextAlign.decimal;
+    aligns[0] = TextAlign.left;
+    aligns[1] = TextAlign.right;
     if (hasRegime)
-        aligns[2] = Align.left;
+        aligns[2] = TextAlign.left;
     if (hasNote)
-        aligns[$ - 1] = Align.left;
+        aligns[$ - 1] = TextAlign.left;
 
     static string durCell(double ns) @safe
         => ns.isNaN ? "—" : benchNs(ns);
@@ -1841,7 +1841,7 @@ void writeDatasetCatalog(W)(ref W w, in DatasetInfo[] datasets, bool colored)
         }
 
     string[][] cells;
-    Align[] aligns;
+    TextAlign[] aligns;
     if (hasTiers)
     {
         cells = [[
@@ -1851,7 +1851,7 @@ void writeDatasetCatalog(W)(ref W w, in DatasetInfo[] datasets, bool colored)
             render(colored, i"{bold cases}"),
             render(colored, i"{bold operations}"),
         ]];
-        aligns = [Align.left, Align.left, Align.right, Align.right, Align.left];
+        aligns = [TextAlign.left, TextAlign.left, TextAlign.right, TextAlign.right, TextAlign.left];
     }
     else
     {
@@ -1861,7 +1861,7 @@ void writeDatasetCatalog(W)(ref W w, in DatasetInfo[] datasets, bool colored)
             render(colored, i"{bold cases}"),
             render(colored, i"{bold operations}"),
         ]];
-        aligns = [Align.left, Align.right, Align.right, Align.left];
+        aligns = [TextAlign.left, TextAlign.right, TextAlign.right, TextAlign.left];
     }
 
     foreach (ref d; datasets)
@@ -1976,7 +1976,7 @@ unittest
 /// `maxWidths` caps them (`TableProps.columnMaxWidths`; content over a column's
 /// cap wraps on the `drawTable` path, ignored by the plain fallback).
 package void writeCells(W)(ref W w,
-    in string[][] cells, const(Align)[] aligns = null, size_t headerRows = 0,
+    in string[][] cells, const(TextAlign)[] aligns = null, size_t headerRows = 0,
     string title = null, const(size_t)[] minWidths = null,
     const(size_t)[] maxWidths = null)
 {
@@ -2063,7 +2063,7 @@ void writeCtfeTraceTable(W)(ref W w, in CtfeTestCost[] costs, bool colored)
             totalUs += cost.durUs;
     }
     // The CTFE-time column is numeric; the test name and location are textual.
-    writeCells(w, cells, [Align.left, Align.left, Align.right], headerRows: 1);
+    writeCells(w, cells, [TextAlign.left, TextAlign.left, TextAlign.right], headerRows: 1);
     put(w, render(colored,
         i"{bold total CTFE time attributed to @ctfe tests:} $(duration(totalUs.usecs))\n"));
 }
@@ -2076,14 +2076,14 @@ void writeCtfeTraceTable(W)(ref W w, in CtfeTestCost[] costs, bool colored)
 /// emoji / combining clusters are sized correctly (matching `drawTable`), and
 /// `minWidths` floors them (matching `TableProps.columnMinWidths`).
 package void writeAlignedColumns(W)(ref W w, in string[][] cells,
-    in Align[] aligns = null, in size_t[] minWidths = null)
+    in TextAlign[] aligns = null, in size_t[] minWidths = null)
 {
     import std.range.primitives : put;
 
     auto widths = mergeWidths(contentWidths(cells), minWidths);
 
     bool rightish(size_t i)
-        => i < aligns.length && (aligns[i] == Align.right || aligns[i] == Align.decimal);
+        => i < aligns.length && (aligns[i] == TextAlign.right || aligns[i] == TextAlign.decimal);
 
     foreach (row; cells)
     {
@@ -2130,10 +2130,10 @@ unittest
 {
     // right/decimal columns pad before the cell; decimal degrades to right.
     assert(textOf!writeAlignedColumns([["a", "22"], ["ccc", "4"]],
-            [Align.left, Align.right]) ==
+            [TextAlign.left, TextAlign.right]) ==
         "a    22\n" ~
         "ccc   4\n");
-    assert(textOf!writeAlignedColumns([["1.5"], ["12.25"]], [Align.decimal]) ==
+    assert(textOf!writeAlignedColumns([["1.5"], ["12.25"]], [TextAlign.decimal]) ==
         "  1.5\n" ~
         "12.25\n");
 }
@@ -2149,7 +2149,7 @@ unittest
         "a    b\n" ~
         "c    d\n");
     assert(textOf!writeAlignedColumns([["a", "22"], ["ccc", "4"]],
-            [Align.left, Align.right], [size_t(0), 4]) ==
+            [TextAlign.left, TextAlign.right], [size_t(0), 4]) ==
         "a      22\n" ~
         "ccc     4\n");
 }

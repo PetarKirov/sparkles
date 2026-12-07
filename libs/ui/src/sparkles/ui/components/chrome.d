@@ -21,12 +21,12 @@ import sparkles.ui.hit_ids : HitBlock;
 import sparkles.ui.components.dock : DockDrag, dockHintRect;
 import sparkles.ui.overlay.arena : OverlayBand, OverlaySpec;
 import sparkles.ui.components.scroll_view : ScrollLayout, ScrollView;
-import sparkles.ui.state : PressState, ScrollAxis, ScrollbarState, ScrollState,
+import sparkles.ui.state : PressState, Axis, ScrollbarState, ScrollState,
     scrollbarThumb;
 import sparkles.ui.style : InteractionState, Slot, StateSet, TextStyle;
 /// The bar's charset is theme data (`GLY1`); unset glyphs take the theme's.
 public import sparkles.ui.style : ScrollbarGlyphs;
-import sparkles.ui.widget : Alignment, Builder, Visibility, Widget, WidgetKind;
+import sparkles.ui.widget : Align, Builder, Visibility, Widget, WidgetKind;
 
 @safe:
 
@@ -80,7 +80,7 @@ struct ScrollbarSpec
     long content;
     long viewport;
     long offset;
-    ScrollAxis axis;
+    Axis axis = Axis.y; /// the axis the bar travels along: `y` is the usual right-edge bar
     ubyte expandPercent;
     int gutter = 1;
     bool trackLit;
@@ -123,7 +123,7 @@ struct ScrollbarSpec
 /// Emits one semantic scrollbar leaf, reserving `gutter` across its axis.
 uint scrollbar(ref Builder b, in ScrollbarSpec spec, int track)
 {
-    const vertical = spec.axis == ScrollAxis.vertical;
+    const vertical = spec.axis == Axis.y;
     const edge = spec.hasEdge ? spec.edge
         : vertical ? RuleEdge.right : RuleEdge.bottom;
     const gutter = spec.gutter > 0 ? spec.gutter : 1;
@@ -168,7 +168,7 @@ uint scrollbar(ref Builder b, long content, long viewport, long offset,
         content: content,
         viewport: viewport,
         offset: offset,
-        axis: ScrollAxis.vertical,
+        axis: Axis.y,
         glyphs: glyphs,
     ), track);
 }
@@ -274,7 +274,7 @@ uint scrollBox(ref Builder b, uint content, in ScrollLayout frame,
             content: frame.hExtents.content,
             viewport: frame.hExtents.viewport,
             offset: h.offset,
-            axis: ScrollAxis.horizontal,
+            axis: Axis.x,
             expandPercent: h.expandPercent,
             gutter: frame.hTrack.height,
             trackLit: h.lit,
@@ -300,7 +300,7 @@ uint scrollBox(ref Builder b, uint content, in ScrollLayout frame,
         content: frame.vExtents.content,
         viewport: frame.vExtents.viewport,
         offset: v.offset,
-        axis: ScrollAxis.vertical,
+        axis: Axis.y,
         expandPercent: v.expandPercent,
         gutter: frame.vTrack.width,
         trackLit: v.lit,
@@ -359,7 +359,7 @@ uint gutter(ref Builder b, long firstLine, int count, int width)
         kind: WidgetKind.column,
         children: rows,
         width: SizeSpec.fixed(width),
-        alignX: Alignment.end,
+        alignX: Align.end,
     ));
 }
 
@@ -415,7 +415,7 @@ uint actionBar(ref Builder b, scope const(string)[] labels, in HitBlock hits,
             // by each caller.
             width: SizeSpec.grow(),
             // LAY8 centring — the reason a host never measures a label.
-            alignX: Alignment.center,
+            alignX: Align.center,
             // The whole segment is the target, not just the glyphs: a fingertip
             // lands between labels as often as on one.
             hitId: id,
@@ -565,7 +565,7 @@ uint tabStrip(ref Builder b, scope const(string)[] labels, size_t active,
             width: fitLabels
                 ? SizeSpec.fixed(cast(int) visibleWidth(label) + 2)
                 : SizeSpec.grow(),
-            alignX: Alignment.center,
+            alignX: Align.center,
             // The whole tab is the target, not just the glyphs.
             hitId: id,
             // A CAPPED strip is line-drawn: solid bands under hairline
@@ -975,7 +975,7 @@ version (unittest)
     d.active = true;
     d.pane = 1;
     d.target = 2;
-    d.zone = DockZone.east;
+    d.zone = DockZone.right;
     d.targetRect = Rect(10, 20, 40, 30);
     auto b = Builder();
     const hint = dockHint(b, d);

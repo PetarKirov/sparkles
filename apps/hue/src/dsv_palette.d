@@ -13,7 +13,7 @@ import std.conv : text;
 import dsv_browser : PaletteRow;
 import sparkles.ui.geometry : Insets, SizeSpec;
 import sparkles.ui.style : BorderStyle, Decoration, Slot, TextStyle;
-import sparkles.ui.widget : Alignment, Builder, TextSpan, Widget, WidgetKind,
+import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind,
     WidgetTree;
 
 /// The palette panel's width in cells: the widest name plus the marker
@@ -75,7 +75,7 @@ WidgetTree viewDsvPalette(in PaletteRow[] rows, uint cursor) @safe
         textStyle: TextStyle(bold: true)));
     const titleRow = b.add(Widget(kind: WidgetKind.row,
         children: [titleText],
-        width: SizeSpec.fixed(cols), alignX: Alignment.center));
+        width: SizeSpec.fixed(cols), alignX: Align.center));
     const root = b.add(Widget(kind: WidgetKind.stack,
         children: [boxed, titleRow], width: SizeSpec.fixed(cols)));
     return b.finish(root);

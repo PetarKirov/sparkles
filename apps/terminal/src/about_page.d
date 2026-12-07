@@ -30,7 +30,7 @@ import sparkles.ui.geometry : Insets, Rect, SizeSpec;
 import sparkles.ui.property_tree : PropertyEditState, PropertyTree, PropertyTreePolicy;
 import sparkles.ui.state : DisclosureState;
 import sparkles.ui.style : Decoration, Slot, TextStyle, TypeStep;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 
 import chrome : button, column, label, row, uiLabel;
 import page_kit : bodyRowsFor, breakLong, codeText, finishPage, header, hitBlock, Page,
@@ -285,7 +285,7 @@ final class AboutPage : Page
         // The identity: a mark, the name, the one-line summary (C1).
         const mark = b.add(Widget(kind: WidgetKind.panel,
             children: [label(b, ">_", Slot.accentPrimary, bold: true)],
-            padding: Insets(0, 1, 0, 1), alignX: Alignment.center, alignY: Alignment.center,
+            padding: Insets(0, 1, 0, 1), alignX: Align.center, alignY: Align.center,
             width: SizeSpec.rigid_, height: SizeSpec.fixed(ctx.targetRows > 2 ? ctx.targetRows : 2),
             slot: Slot.surfaceRaised, paintBackground: true,
             decoration: Decoration(borderRadius: 10)));
