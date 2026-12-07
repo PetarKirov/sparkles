@@ -54,8 +54,8 @@ rules, the fallback, how a test runs without dub, the Windows
 obligations, and the two clients of the protocol: the standalone runner and
 `ci`, over the library they share. [SPEC.md](./SPEC.md) owns the measurement protocol, the metric
 catalog and the command line's options; this page only says which process
-carries each of them out. Timeouts for hung tests, sharding a run across
-machines, and reusing results across runs are out of scope. The build graph
+carries each of them out. Sharding a run across machines and reusing
+results across runs are out of scope. The build graph
 owns result reuse
 ([BGX3](../build-primitives/build-graph/SPEC.md#_9-test-actions-and-result-reuse)).
 
@@ -409,6 +409,19 @@ that worker's frames or output and **must** close its ends of the pipes
 _Rationale:_ a child process the test started may hold the pipes open after
 the worker has died, and may write to them for as long as it lives.
 
+**TRP29: A test past its limit.** With `--test-timeout=S` and `S` above
+zero, a test still running `S` seconds after its worker's `started` frame
+(TRP16) **must** fail as timed out: the runner **must** kill its worker and
+report the test with a failure of type `timed out`, the limit, and the
+output read for it. The run then goes on as after a crash (TRP26), on a new
+worker. Without the option, or with `S` zero, no test has a limit.
+
+_Rationale:_ a test that never returns otherwise holds its worker, and the
+run, until whatever runs the runner gives up, and that report names no
+test: a Windows CI job once spent its whole 40 minutes in one. The clock
+starts at `started`, not at the `run` command, so a loaded host's delay in
+scheduling the worker counts against no test.
+
 ## 5. Scheduling and coverage
 
 **TRS1: Workers.** For a runtime run, the runner **must** start at most `T`
@@ -705,6 +718,7 @@ unverified.
 | TRP4       | verified   | `dub test :test-harness` runs its 163 tests on Linux, the counters' among them (`sparkles.test_runner.counters_test`), through `sparkles.test_runner.self_host`                                                                                                                                                                                                                                                                                                                                                           |
 | TRP5       | partial    | `sparkles.test_runner.entry.installHarnessHandlers`; the macOS handler unverified                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | TRP6–TRP28 | partial    | `sparkles.test_runner.session` transcript tests; `sparkles.test_runner.client` scripted-worker tests, which drive `run` and `exit` themselves (TRP22: a late abort; TRP27: a write to closed commands, an end before `started`; TRP28: a descendant holding the pipes); `sparkles.test_runner.scenarios_test` (mismatch, output, crash, abort on exit at once and late, a malformed frame piped and on a terminal, a test reading standard input, a crash while a child holds the pipes); TRP16's `usage` is not sent yet |
+| TRP29      | partial    | `sparkles.test_runner.client` (`client.run.aTestPastItsLimitTimesOut`: a scripted worker that starts its test and sleeps fails as `timed out` after the limit, and its worker is dead; a test within the limit is untouched); `sparkles.test_runner.options` parses `--test-timeout`; no scenario runs a real test binary into the limit yet                                                                                                                                                                              |
 | TRL1–TRL5  | partial    | `sparkles.test_runner.scenarios_test` (a bad `SPARKLES_TEST_RUNNER`, the launcher)                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | TRS1–TRS4  | partial    | `sparkles.test_runner.pool.startTestWorkers`, `sparkles.test_runner.pool.workersWanted`; `-t 1` and `-t N` legs of `ci test`                                                                                                                                                                                                                                                                                                                                                                                              |
 | TRS5       | partial    | `sparkles.test_runner.pool.retire`; `ci test` coverage listings; the covered-line comparison not run                                                                                                                                                                                                                                                                                                                                                                                                                      |

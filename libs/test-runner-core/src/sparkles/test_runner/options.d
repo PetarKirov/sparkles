@@ -14,6 +14,9 @@ struct RunnerOptions
     bool list;
     bool skipSlow;
     bool onlySlow;
+    /// --test-timeout=SECONDS: a test running longer fails, and its worker
+    /// is killed (0 = no limit).
+    uint testTimeout;
     bool bench;
     bool perf;
     bool perfScaled; /// keep the full group when it multiplexes; label estimates
@@ -137,6 +140,10 @@ private auto parseInto(ref string[] args, ref RunnerOptions options)
         "only-slow",
             "Run only @slow tests",
             &options.onlySlow,
+        "test-timeout",
+            "Fail a test still running after this many seconds, killing its " ~
+            "worker; the tests after it run on a new one (0 = no limit)",
+            &options.testTimeout,
         "bench",
             "Run @benchmark tests (ns/iter statistics) and @workload tests " ~
             "(single-pass window deltas + wall decomposition) instead of regular tests",
