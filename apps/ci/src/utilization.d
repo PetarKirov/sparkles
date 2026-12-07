@@ -23,6 +23,8 @@ import std.format : format;
 import std.string : lineSplitter, strip;
 
 import sparkles.base.expected : Expected, err, ok;
+import perf_record : RecordedTask, TaskMetric, TaskOutcome;
+import std.algorithm.comparison : max, min;
 
 /// One sample: a point in time, the CPU busy fraction since the previous
 /// sample, and the memory in use.
@@ -262,6 +264,126 @@ unittest
     assert(u.idleCoreMinutes > 1.54 && u.idleCoreMinutes < 1.55);
 }
 
+/**
+A step's name as it appears in a metric id: lowercase letters and digits,
+every other run of characters one `-`. `Test the shard's packages` is
+`test-the-shard-s-packages`.
+*/
+string stepSlug(string step) @safe pure nothrow
+{
+    import std.ascii : isAlphaNum, toLower;
+
+    string slug;
+    bool gap;
+    foreach (char c; step)
+    {
+        if (c.isAlphaNum)
+        {
+            if (gap && slug.length)
+                slug ~= '-';
+            slug ~= c.toLower;
+            gap = false;
+        }
+        else
+            gap = true;
+    }
+    return slug;
+}
+
+///
+@("utilization.stepSlug.words")
+@safe pure nothrow
+unittest
+{
+    assert(stepSlug("Test the shard's packages") == "test-the-shard-s-packages");
+    assert(stepSlug("  Run actions/checkout@v7 ") == "run-actions-checkout-v7");
+    assert(stepSlug("") == "");
+}
+
+/**
+The run record's tasks for `steps` (CIP23): one task `ci-job:<job>` per job,
+from its first step's start to its last step's end, in nanoseconds since the
+earliest step of all, passed unless `failedJobs` names it. Each step that
+has samples adds three metrics, named after its `stepSlug`:
+`ci.step.<slug>.cpu`, its mean CPU use in thousandths of all cores;
+`ci.step.<slug>.mem`, its peak memory in use, in bytes; and
+`ci.step.<slug>.idle`, the core time it left idle, in nanoseconds. A slug a
+job already used gains `-2`, `-3`, and so on.
+*/
+RecordedTask[] jobTasks(in StepUse[] steps, in string[] failedJobs) @safe pure
+{
+    import std.math : round;
+
+    if (!steps.length)
+        return null;
+    long origin = long.max;
+    foreach (u; steps)
+        if (u.start < origin)
+            origin = u.start;
+    RecordedTask[] tasks;
+    size_t[string] index;
+    bool[string][string] slugs;
+    foreach (u; steps)
+    {
+        auto at = u.job in index;
+        if (at is null)
+        {
+            index[u.job] = tasks.length;
+            tasks ~= RecordedTask("ci-job:" ~ u.job,
+                failedJobs.canFind(u.job) ? TaskOutcome.failed : TaskOutcome.passed,
+                cast(ulong) (u.start - origin) * 1_000_000_000, cast(ulong) (u.end - origin) * 1_000_000_000);
+            at = u.job in index;
+        }
+        auto t = &tasks[*at];
+        t.startNs = min(t.startNs, cast(ulong) (u.start - origin) * 1_000_000_000);
+        t.endNs = max(t.endNs, cast(ulong) (u.end - origin) * 1_000_000_000);
+        if (!u.samples)
+            continue;
+        string slug = stepSlug(u.step);
+        if (!slug.length)
+            slug = "step";
+        const bare = slug;
+        for (uint n = 2; slug in slugs.require(u.job, null); ++n)
+            slug = bare ~ "-" ~ n.to!string;
+        slugs[u.job][slug] = true;
+        const wallNs = cast(double) (u.end - u.start) * 1e9;
+        t.metrics ~= TaskMetric("ci.step." ~ slug ~ ".cpu", cast(ulong) round(u.meanCpu * 1000));
+        t.metrics ~= TaskMetric("ci.step." ~ slug ~ ".mem", u.peakMemKiB * 1024);
+        t.metrics ~= TaskMetric("ci.step." ~ slug ~ ".idle", cast(ulong) round((1 - u.meanCpu) * u.cores * wallNs));
+    }
+    return tasks;
+}
+
+///
+@("utilization.jobTasks.metricsPerStep")
+@safe pure
+unittest
+{
+    StepUse a = {job: "test (x, 1/2)", step: "Test the shard", start: 100, end: 160, cores: 4,
+        samples: 60, meanCpu: 0.25, peakMemKiB: 2048};
+    StepUse b = {job: "test (x, 1/2)", step: "Test the shard", start: 160, end: 170, cores: 4,
+        samples: 10, meanCpu: 1.0, peakMemKiB: 1};
+    StepUse c = {job: "lint", step: "Checkout", start: 90, end: 95, cores: 2};
+    const tasks = jobTasks([a, b, c], ["lint"]);
+    assert(tasks.length == 2);
+    assert(tasks[0].id == "ci-job:test (x, 1/2)" && tasks[0].outcome == TaskOutcome.passed);
+    assert(tasks[0].startNs == 10_000_000_000 && tasks[0].endNs == 80_000_000_000);
+    ulong metric(in RecordedTask t, string id)
+    {
+        foreach (m; t.metrics)
+            if (m.id == id)
+                return m.value;
+        assert(0, "no metric " ~ id);
+    }
+    assert(metric(tasks[0], "ci.step.test-the-shard.cpu") == 250);
+    assert(metric(tasks[0], "ci.step.test-the-shard.mem") == 2048 * 1024);
+    // 60 s at 25% of 4 cores leaves 3 core-minutes idle.
+    assert(metric(tasks[0], "ci.step.test-the-shard.idle") == 180_000_000_000);
+    assert(metric(tasks[0], "ci.step.test-the-shard-2.cpu") == 1000, "a repeated name gains -2");
+    assert(tasks[1].id == "ci-job:lint" && tasks[1].outcome == TaskOutcome.failed);
+    assert(tasks[1].metrics.length == 0, "a step without samples has no figures");
+}
+
 /// Steps the repository does not control: their figures are reported, but
 /// they raise no finding (CIP22).
 bool uncontrolled(string step) @safe pure nothrow
@@ -356,9 +478,12 @@ long unixSeconds(string iso) @safe
 /**
 `ci pipeline utilization`: join the sample files in `dir` with the steps of
 run `runId`'s attempt `attempt` and report (CIP21, CIP22). The report goes to
-the step summary when there is one, and to `output` as Markdown.
+the step summary when there is one, and to `output` as Markdown. With
+`record`, the figures are also written as a run record (CIP23), which
+`perf append` takes to `refs/perf/data` with the run's other records; a
+record that cannot be written is a warning, never a failure (OBD11).
 */
-auto runUtilization(string dir, string repo, long runId, long attempt, string output)
+auto runUtilization(string dir, string repo, long runId, long attempt, string output, bool record = false)
 {
     import std.file : append, dirEntries, readText, SpanMode, write;
     import std.process : environment;
@@ -392,6 +517,7 @@ auto runUtilization(string dir, string repo, long runId, long attempt, string ou
     // The fetch layer sends GitHub's Accept, API version and User-Agent itself.
     string[string] headers = ["Authorization": "Bearer " ~ token];
     StepUse[] steps;
+    string[] failedJobs;
     foreach (page; 1 .. 11)
     {
         auto jobs = fetchAndDeserializeJson!GhJobsResponse(format(
@@ -404,6 +530,8 @@ auto runUtilization(string dir, string repo, long runId, long attempt, string ou
             if (job.runnerName.isNull || job.runnerName.get !in byRunner)
                 continue;
             const samples = byRunner[job.runnerName.get];
+            if (!job.conclusion.isNull && job.conclusion.get != "success")
+                failedJobs ~= job.name;
             foreach (step; job.steps)
                 if (!step.startedAt.isNull && !step.completedAt.isNull)
                     steps ~= stepUse(samples, job.name, step.name, unixSeconds(step.startedAt.get),
@@ -422,5 +550,38 @@ auto runUtilization(string dir, string repo, long runId, long attempt, string ou
     if (summary.length)
         append(summary, md);
     stdout.write(md);
+    if (record)
+        if (const why = writeStepRecord(steps, failedJobs))
+        {
+            import std.stdio : stderr;
+
+            stderr.writeln("warning: ", why);
+        }
     return ranOk();
+}
+
+/// Writes `steps` as a run record of this job (CIP23): the degradation, or
+/// null when it was written.
+private string writeStepRecord(in StepUse[] steps, in string[] failedJobs) @trusted
+{
+    import std.datetime.systime : SysTime;
+    import commands.files : detectRepoRoot;
+    import perf_record : encodeRecord, localRecordsRoot, writeRecord;
+    import perf_run : collectFacts, currentProducer, currentRunId;
+
+    const tasks = jobTasks(steps, failedJobs);
+    if (!tasks.length)
+        return null;
+    long origin = long.max;
+    foreach (u; steps)
+        if (u.start < origin)
+            origin = u.start;
+    const root = detectRepoRoot();
+    const facts = collectFacts(root, "pipeline utilization", null, "report", "");
+    const runId = currentRunId("report");
+    const t = SysTime.fromUnixTime(origin).toUTC;
+    const startUtc = format("%04d-%02d-%02dT%02d:%02d:%02dZ", t.year, cast(int) t.month, t.day, t.hour,
+        t.minute, t.second);
+    const files = encodeRecord(runId, facts.provider.length ? "ci" : "local", startUtc, facts, tasks, null);
+    return writeRecord(localRecordsRoot(), startUtc, runId, files, currentProducer(root));
 }

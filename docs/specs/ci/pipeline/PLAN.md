@@ -25,7 +25,7 @@ is measured on its own runs (P12) before it merges.
 | P5        | CIP1, CIP2, CIP4 to CIP8, CIP10, CIP11 | done      |
 | P6        | CIP3, CIP13                            | done      |
 | P7        | CIP9, CIP12, CIP14 to CIP19, CIP24     | done      |
-| P8        | CIP20 to CIP23                         | partial   |
+| P8        | CIP20 to CIP23                         | done      |
 | P9        | CIP26                                  | done      |
 | P10       | CIP25                                  | done      |
 | P11       | slow tests in shards (CIP6)            | done      |
@@ -111,8 +111,11 @@ The sampler (CIP20), the per-step join and the findings in the aggregating
 job (CIP21, CIP22), and the `ci.step.*` metrics (CIP23).
 **Accept:** testing.md §6.
 
-**Open:** CIP23. The report puts the per-step figures in the step summary and
-the pull request comment, not yet in the run records as `ci.step.*` metrics.
+**Result:** the report job's `ci pipeline utilization --record` writes one
+run record with a task `ci-job:<job>` per job and each sampled step's
+`ci.step.<step>.cpu`, `.mem` and `.idle` (`jobTasks`); the record is uploaded
+as `perf-records-report`, so `perf append` takes it to `refs/perf/data` with
+the jobs' own records.
 
 ### P9: The pull request comment
 

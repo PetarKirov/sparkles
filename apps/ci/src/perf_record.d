@@ -46,9 +46,18 @@ struct RecordedTask
     TaskOutcome outcome;
     ulong startNs; /// Since the run's start.
     ulong endNs;
+    /// Integer metrics beside `task.wall` (the CI job's steps, CIP23).
+    immutable(TaskMetric)[] metrics;
 
     /// `task.wall`, in nanoseconds.
     ulong wallNs() const @safe pure nothrow @nogc => endNs - startNs;
+}
+
+/// One integer metric of a task: its id and value.
+struct TaskMetric
+{
+    string id; ///
+    ulong value; ///
 }
 
 /// The lowercase hexadecimal SHA-256 of `text`.
@@ -277,9 +286,20 @@ string encodeTasks(in RecordedTask[] tasks) @safe pure
             ["outcome", str(t.outcome == TaskOutcome.passed ? "passed" : "failed")],
             ["start", t.startNs.to!string],
             ["end", t.endNs.to!string],
-            ["metrics", jsonObject([["task.wall", t.wallNs.to!string]])],
+            ["metrics", jsonObject(taskMetrics(t))],
         ])).join(",") ~ "]"],
     ]) ~ "\n";
+}
+
+/// `t`'s metrics: `task.wall` first, then the rest in id order (OBD5's
+/// fixed order).
+private string[2][] taskMetrics(const RecordedTask t) @safe pure
+{
+    auto sorted = t.metrics.dup.sort!((a, b) => a.id < b.id).release;
+    string[2][] members = [["task.wall", t.wallNs.to!string]];
+    foreach (m; sorted)
+        members ~= [m.id, m.value.to!string];
+    return members;
 }
 
 /// The record's files, path relative to its directory → content.
@@ -312,7 +332,7 @@ unittest
     f.compiler = "ldc2";
     const tasks = [
         RecordedTask("test:ui:unittest:parallel", TaskOutcome.failed, 30, 70),
-        RecordedTask("test:base:unittest:serial", TaskOutcome.passed, 0, 25),
+        RecordedTask("test:base:unittest:serial", TaskOutcome.passed, 0, 25, [TaskMetric("c.y", 1), TaskMetric("b.x", 2)]),
     ];
     const files = encodeRecord("local-0123", "local", "2026-11-17T08:00:00Z", f, tasks, []);
     const run = files["run.json"];
@@ -330,6 +350,8 @@ unittest
                 assert(path == "tasks/" ~ taskShard(t["series"].str).to!string ~ ".json");
                 if (t["id"].str == "test:ui:unittest:parallel")
                     assert(t["metrics"]["task.wall"].integer == 40 && t["outcome"].str == "failed");
+                if (t["id"].str == "test:base:unittest:serial")
+                    assert(content.canFind(`"metrics":{"task.wall":25,"b.x":2,"c.y":1}`), content);
             }
         }
     assert(taskCount == 2);
