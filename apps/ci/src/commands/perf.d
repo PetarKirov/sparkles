@@ -123,10 +123,15 @@ private string githubToken(const GithubOptions github)
 /// `ci perf import-prs`: merged pull requests' records, written locally (OBQ9).
 RunExpected!void runPerfImportPrsCommand(in GithubOptions github, string since)
 {
+    import std.stdio : stderr;
     import ci_stats : fetchAndDeserializeJson;
-    import perf_pr : importPrs;
+    import perf_pr : importPrs, localPrRoot;
 
-    return reportPublished(importPrs!fetchAndDeserializeJson(github.repo, since, githubToken(github)));
+    alias fetch(T) = fetchAndDeserializeJson!(T, true);
+    return reportPublished(importPrs!fetch(github.repo, since, githubToken(github), localPrRoot(), (chunk) {
+        stderr.write(chunk);
+        stderr.flush();
+    }));
 }
 
 /// `ci perf site`: the dashboard, from the verified history (§17).
