@@ -73,7 +73,7 @@ import sparkles.ui.property_tree : applyEdit, Edit, EditPhase, editProperty,
     EditValue, finishPending, LeafKind, PropertyEditState, PropertyNode,
     PropertyTree, readValueAt, redoProperty, undoProperty;
 import sparkles.ui.style : BorderStyle, Decoration, Slot, TextStyle;
-import sparkles.ui.widget : Alignment, Builder, TextSpan, Widget, WidgetKind,
+import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind,
     WidgetTree;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1226,7 +1226,7 @@ struct SettingsPane(T, alias resolveKey = defaultSettingsCommand)
             slot: Slot.chromeAccent, textStyle: TextStyle(bold: true)));
         const titleRow = b.add(Widget(kind: WidgetKind.row,
             children: [titleText],
-            width: SizeSpec.fixed(g.panelCols), alignX: Alignment.center));
+            width: SizeSpec.fixed(g.panelCols), alignX: Align.center));
         const root = b.add(Widget(kind: WidgetKind.stack,
             children: [boxed, titleRow],
             width: SizeSpec.fixed(g.panelCols),

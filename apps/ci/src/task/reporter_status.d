@@ -40,7 +40,7 @@ import sparkles.build_primitives.task.graph : TaskGraph;
 import sparkles.build_primitives.task.live_view : Transcript;
 import sparkles.build_primitives.task.model;
 import sparkles.ci_provider : CiLog;
-import sparkles.base.text.width : Align;
+import sparkles.base.text.width : TextAlign;
 import sparkles.ui.components.table : drawTableLines, TableBuilder, TableProps;
 import task.admission_line : AdmissionView, HostFree, writeAdmissionLine;
 
@@ -265,8 +265,8 @@ private:
 
     TableProps props() const @safe
     {
-        static immutable Align[columns] aligns = [Align.right, Align.left, Align.left, Align.left, Align.left,
-            Align.right];
+        static immutable TextAlign[columns] aligns = [TextAlign.right, TextAlign.left, TextAlign.left, TextAlign.left, TextAlign.left,
+            TextAlign.right];
         return TableProps(border: boxed, columnSeparators: boxed, columnMinWidths: widths[].dup,
             columnMaxWidths: widths[].dup, columnAligns: aligns[]);
     }

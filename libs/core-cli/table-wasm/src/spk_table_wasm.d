@@ -18,7 +18,7 @@ import std.array : array;
 import std.exception : enforce;
 import std.json : JSONType, JSONValue, parseJSON;
 
-import sparkles.base.text.width : Align;
+import sparkles.base.text.width : TextAlign;
 import sparkles.test_runner.attributes : wasm;
 import sparkles.ui.components.table : Cell, drawTable, EmphasisGlyphs, Placement,
     stylePresets, TableGlyphs, TableProps, VAlign;
@@ -263,15 +263,15 @@ private dchar glyph(const JSONValue v) @safe
     return s.empty ? ' ' : s.front;
 }
 
-private Align toAlign(string s) @safe
+private TextAlign toAlign(string s) @safe
 {
     switch (s)
     {
-        case "left":    return Align.left;
-        case "center":  return Align.center;
-        case "right":   return Align.right;
-        case "decimal": return Align.decimal;
-        case "inherit": return Align.inherit;
+        case "left":    return TextAlign.left;
+        case "center":  return TextAlign.center;
+        case "right":   return TextAlign.right;
+        case "decimal": return TextAlign.decimal;
+        case "inherit": return TextAlign.inherit;
         default:        throw new Exception("unknown alignment: " ~ s);
     }
 }

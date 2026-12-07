@@ -45,7 +45,7 @@ auto chipTree(size_t hit, ButtonLabels labels, int targetRows, int cols = 80) @s
 {
     import sparkles.ui.geometry : Insets, SizeSpec;
     import sparkles.ui.style : Slot;
-    import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind;
+    import sparkles.ui.widget : Align, Builder, Widget, WidgetKind;
 
     import chrome : button, label;
 
@@ -58,11 +58,11 @@ auto chipTree(size_t hit, ButtonLabels labels, int targetRows, int cols = 80) @s
     return b.finish(b.add(Widget(
         kind: WidgetKind.panel,
         children: [b.add(Widget(kind: WidgetKind.row, children: [btn, why], gap: 2,
-            alignY: Alignment.center))],
+            alignY: Align.center))],
         padding: Insets(0, 1, 0, 1),
         width: SizeSpec.grow(),
         height: SizeSpec.fixed(targetRows),
-        alignY: Alignment.center,
+        alignY: Align.center,
         slot: Slot.surface,
         paintBackground: true,
         decoration: Decoration(borderWidth: Insets(1, 0, 0, 0)),

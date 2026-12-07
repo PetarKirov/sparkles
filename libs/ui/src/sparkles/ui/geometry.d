@@ -16,6 +16,7 @@ terminal — one vector implementation and one field vocabulary across the stack
 */
 module sparkles.ui.geometry;
 
+public import sparkles.base.geometry : Align, Axis, Side;
 import sparkles.math : Layout, ScreenPosition, ScreenSize, Vector;
 
 /**

@@ -40,6 +40,7 @@ import sparkles.input.events : Event, match, PointerAction, PointerButton,
 import sparkles.ui.overlay.arena : maxOverlays;
 import sparkles.ui.components.scroll_view : AutoScroll, scrollLayout, ScrollArea,
     ScrollAreaAxis, ScrollLayout, ScrollView;
+public import sparkles.base.geometry : Axis, Side;
 import sparkles.ui.geometry : Point, Rect;
 import sparkles.ui.state : CaptureState, FocusState, PressState,
     scrollbarThumbIntersectsCell, SplitState;
@@ -50,13 +51,6 @@ import sparkles.ui.state : CaptureState, FocusState, PressState,
 /// layout restore can drop ids it no longer knows (`DCK2`) without
 /// disturbing the rest.
 alias PaneId = uint;
-
-/// Which way a split arranges its children.
-enum DockAxis : ubyte
-{
-    horizontal, /// side by side; dividers are vertical rules
-    vertical,   /// stacked; dividers are horizontal rules
-}
 
 /// What a node is. Tabbed groups (`DCK4`) join here at `C-2b`.
 enum DockKind : ubyte
@@ -70,7 +64,7 @@ enum DockKind : ubyte
 struct DockNode
 {
     DockKind kind;
-    DockAxis axis;      /// `split` only
+    Axis axis;      /// `split` only
     uint[] children;    /// `split`/`tabs` — indices into `DockLayout.nodes`
     uint active;        /// `tabs` only — which child is shown
     PaneId pane;        /// `leaf` only
@@ -173,7 +167,7 @@ struct DockLayout
     }
 
     /// Appends a split over already-added children and returns its index.
-    uint addSplit(DockAxis axis, uint[] children, int extent = 0,
+    uint addSplit(Axis axis, uint[] children, int extent = 0,
         int weight = 1)
     {
         nodes ~= DockNode(kind: DockKind.split, axis: axis,
@@ -399,11 +393,11 @@ struct DockLayout
         }
         else
         {
-            const vertical = zone == DockZone.north || zone == DockZone.south;
-            const before = zone == DockZone.north || zone == DockZone.west;
+            const vertical = zone == DockZone.top || zone == DockZone.bottom;
+            const before = zone == DockZone.top || zone == DockZone.left;
             uint[] kids = before ? [leaf, t] : [t, leaf];
             r.nodes ~= DockNode(kind: DockKind.split,
-                axis: vertical ? DockAxis.vertical : DockAxis.horizontal,
+                axis: vertical ? Axis.y : Axis.x,
                 children: kids, extent: r.nodes[t].extent);
             replacement = cast(uint)(r.nodes.length - 1);
             // The new container takes the target's share of the parent;
@@ -541,7 +535,7 @@ struct DividerFrame
     uint node;       /// the split node
     uint beforeNode; /// the child node this divider follows
     uint afterNode;  /// the child node it precedes
-    DockAxis axis;
+    Axis axis;
     Rect rect;
     int start;       /// axis coordinate where `beforeNode`'s child begins
     int lo;          /// smallest axis position the divider may take
@@ -726,7 +720,7 @@ private void walk(in DockLayout l, uint idx, in Rect area,
         extHeap = new int[nvis];
     int[] ext = extHeap.length ? extHeap : extBuf[0 .. nvis];
 
-    const horiz = n.axis == DockAxis.horizontal;
+    const horiz = n.axis == Axis.x;
     const total = horiz ? area.width : area.height;
     const gaps = cast(int)(vis.length - 1) * l.dividerExtent;
 
@@ -868,10 +862,51 @@ enum DockZone : ubyte
 {
     none,   /// not over a droppable target
     center, /// stack into the target — it becomes (or joins) a tabbed group
-    north,  /// split the target, dropping above it
-    south,  /// …below
-    west,   /// …left
-    east,   /// …right
+    top,    /// split the target, dropping above it
+    bottom, /// …below
+    left,   /// …left
+    right,  /// …right
+}
+
+/// The zone that splits a target on `s`: dropping on its top edge splits
+/// above it.
+DockZone dockZone(Side s) @safe pure nothrow @nogc
+{
+    final switch (s)
+    {
+        case Side.top: return DockZone.top;
+        case Side.bottom: return DockZone.bottom;
+        case Side.left: return DockZone.left;
+        case Side.right: return DockZone.right;
+    }
+}
+
+/// The edge a splitting zone drops on; `false` for `none` and `center`,
+/// which split nothing.
+bool side(DockZone z, out Side s) @safe pure nothrow @nogc
+{
+    final switch (z)
+    {
+        case DockZone.top: s = Side.top; return true;
+        case DockZone.bottom: s = Side.bottom; return true;
+        case DockZone.left: s = Side.left; return true;
+        case DockZone.right: s = Side.right; return true;
+        case DockZone.none, DockZone.center: return false;
+    }
+}
+
+///
+@("dock.dockZone.sharesSidesNames")
+@safe pure nothrow @nogc
+unittest
+{
+    static foreach (s; [Side.top, Side.bottom, Side.left, Side.right])
+    {{
+        Side back;
+        assert(side(dockZone(s), back) && back == s);
+    }}
+    Side unused;
+    assert(!side(DockZone.none, unused) && !side(DockZone.center, unused));
 }
 
 /**
@@ -908,13 +943,13 @@ DockZone dockZoneAt(in Rect rect, in Point p, int bandPercent = 25)
     if (bw <= 0 || bh <= 0)
         return DockZone.center;
     if (dx == minEdge && dx < bw)
-        return DockZone.west;
+        return DockZone.left;
     if (fromRight == minEdge && fromRight < bw)
-        return DockZone.east;
+        return DockZone.right;
     if (dy == minEdge && dy < bh)
-        return DockZone.north;
+        return DockZone.top;
     if (fromBottom == minEdge && fromBottom < bh)
-        return DockZone.south;
+        return DockZone.bottom;
     return DockZone.center;
 }
 
@@ -956,10 +991,10 @@ Rect dockHintRect(in Rect target, DockZone zone) @safe pure nothrow @nogc
     {
         case none:   return Rect.init;
         case center: return target;
-        case north:  return Rect(target.x, target.y, target.width, h);
-        case south:  return Rect(target.x, target.y + target.height - h, target.width, h);
-        case west:   return Rect(target.x, target.y, w, target.height);
-        case east:   return Rect(target.x + target.width - w, target.y, w, target.height);
+        case top:    return Rect(target.x, target.y, target.width, h);
+        case bottom: return Rect(target.x, target.y + target.height - h, target.width, h);
+        case left:   return Rect(target.x, target.y, w, target.height);
+        case right:  return Rect(target.x + target.width - w, target.y, w, target.height);
     }
 }
 
@@ -1416,7 +1451,7 @@ struct DockContainer
             if (n.kind == DockKind.split)
                 foreach (c; n.children)
                     if (c == leaf)
-                        return n.axis == DockAxis.vertical;
+                        return n.axis == Axis.y;
         return false;
     }
 
@@ -1439,7 +1474,7 @@ struct DockContainer
         foreach (i, ref d; dividers)
         {
             const t = grabTolerance;
-            const hit = d.axis == DockAxis.horizontal
+            const hit = d.axis == Axis.x
                 ? p.x >= d.rect.x - t && p.x < d.rect.x + d.rect.width + t
                     && p.y >= d.rect.y && p.y < d.rect.y + d.rect.height
                 : p.y >= d.rect.y - t && p.y < d.rect.y + d.rect.height + t
@@ -1565,8 +1600,8 @@ struct DockContainer
         return PointerShape.default_;
     }
 
-    private static PointerShape dividerShape(DockAxis axis) pure nothrow @nogc
-        => axis == DockAxis.horizontal
+    private static PointerShape dividerShape(Axis axis) pure nothrow @nogc
+        => axis == Axis.x
             ? PointerShape.ewResize : PointerShape.nsResize;
 
     /**
@@ -2096,8 +2131,8 @@ struct DockContainer
 
     // A position's coordinate along a divider's axis: the one place the
     // container turns 2-D into the 1-D space a split drag lives in.
-    private static int axisOf(DockAxis axis, in Point p) pure nothrow @nogc
-        => axis == DockAxis.horizontal ? p.x : p.y;
+    private static int axisOf(Axis axis, in Point p) pure nothrow @nogc
+        => axis == Axis.x ? p.x : p.y;
 }
 
 // ---------------------------------------------------------------------------
@@ -2114,7 +2149,7 @@ version (unittest)
         DockContainer c;
         const t = c.layout.addLeaf(tree, extent: treeCols, minExtent: 12);
         const d = c.layout.addLeaf(doc);
-        c.layout.root = c.layout.addSplit(DockAxis.horizontal, [t, d]);
+        c.layout.root = c.layout.addSplit(Axis.x, [t, d]);
         c.focused = doc;
         c.arrange(Rect(0, 0, 100, 40));
         return c;
@@ -2372,14 +2407,14 @@ version (unittest)
     const a = c.layout.addLeaf(1, extent: 10, minExtent: 3);
     const b = c.layout.addLeaf(2, extent: 10, minExtent: 3);
     const d = c.layout.addLeaf(3, minExtent: 3);
-    c.layout.root = c.layout.addSplit(DockAxis.vertical, [a, b, d]);
+    c.layout.root = c.layout.addSplit(Axis.y, [a, b, d]);
     c.arrange(Rect(0, 0, 50, 40));
 
     assert(c.paneFrames[0].rect == Rect(0, 0, 50, 10));
     assert(c.paneFrames[1].rect == Rect(0, 11, 50, 10));
     assert(c.paneFrames[2].rect == Rect(0, 22, 50, 18));
     assert(c.dividers.length == 2);
-    assert(c.dividers[1].axis == DockAxis.vertical);
+    assert(c.dividers[1].axis == Axis.y);
     // A horizontal rule wants the vertical resize shape.
     c.handle(Event(PointerEvent(action: PointerAction.move,
         pos: Point(20, 21))));
@@ -2419,7 +2454,7 @@ version (unittest)
     const a = c.layout.addLeaf(docA);
     const b = c.layout.addLeaf(docB);
     const g = c.layout.addTabs([a, b]);
-    c.layout.root = c.layout.addSplit(DockAxis.horizontal, [s, g]);
+    c.layout.root = c.layout.addSplit(Axis.x, [s, g]);
     c.arrange(Rect(0, 0, 100, 40));
 
     // Only the active pane has a frame: an inactive tab's pane cannot be
@@ -2520,7 +2555,7 @@ version (unittest)
     c.layout.nodes[d].headerExtent = 1;
     c.layout.nodes[d].title = "README.md";
     c.layout.nodes[d].headerTrailing = "2/7";
-    c.layout.root = c.layout.addSplit(DockAxis.horizontal, [s, d]);
+    c.layout.root = c.layout.addSplit(Axis.x, [s, d]);
     c.focused = doc;
     c.arrange(Rect(0, 0, 100, 40));
 
@@ -2723,7 +2758,7 @@ version (unittest)
     const d = c.layout.addLeaf(doc);
     c.layout.nodes[s].headerExtent = 1;
     c.layout.nodes[s].title = "explorer";
-    c.layout.root = c.layout.addSplit(DockAxis.horizontal, [s, d]);
+    c.layout.root = c.layout.addSplit(Axis.x, [s, d]);
     c.arrange(Rect(0, 0, 100, 40));
 
     // Inside the sidebar's content: row 0 of the CONTENT is the row below
@@ -2786,7 +2821,7 @@ version (unittest)
     const y = a.addLeaf(docB);
     const g = a.addTabs([x, y]);
     a.nodes[g].active = 1; // docB showing
-    a.root = a.addSplit(DockAxis.horizontal, [s, g]);
+    a.root = a.addSplit(Axis.x, [s, g]);
 
     // Everything known: the arrangement survives, constraints included.
     const all = a.reconciled([side, docA, docB]);
@@ -2828,15 +2863,15 @@ version (unittest)
 {
     const r = Rect(0, 0, 100, 40); // bands: 25 wide, 10 tall
     assert(dockZoneAt(r, Point(50, 20)) == DockZone.center);
-    assert(dockZoneAt(r, Point(2, 20)) == DockZone.west);
-    assert(dockZoneAt(r, Point(97, 20)) == DockZone.east);
-    assert(dockZoneAt(r, Point(50, 1)) == DockZone.north);
-    assert(dockZoneAt(r, Point(50, 38)) == DockZone.south);
+    assert(dockZoneAt(r, Point(2, 20)) == DockZone.left);
+    assert(dockZoneAt(r, Point(97, 20)) == DockZone.right);
+    assert(dockZoneAt(r, Point(50, 1)) == DockZone.top);
+    assert(dockZoneAt(r, Point(50, 38)) == DockZone.bottom);
 
     // A corner resolves to its NEAREST edge, not to whichever test ran
     // first — the property that keeps the hint from flickering there.
-    assert(dockZoneAt(r, Point(1, 5)) == DockZone.west);
-    assert(dockZoneAt(r, Point(8, 1)) == DockZone.north);
+    assert(dockZoneAt(r, Point(1, 5)) == DockZone.left);
+    assert(dockZoneAt(r, Point(8, 1)) == DockZone.top);
 
     // Outside is no zone; a rect too small for bands is all stack.
     assert(dockZoneAt(r, Point(-1, 5)) == DockZone.none);
@@ -2856,15 +2891,15 @@ version (unittest)
         const s = a.addLeaf(side, extent: 20, minExtent: 10);
         const x = a.addLeaf(docA);
         const y = a.addLeaf(docB);
-        const rightCol = a.addSplit(DockAxis.vertical, [x, y]);
-        a.root = a.addSplit(DockAxis.horizontal, [s, rightCol]);
+        const rightCol = a.addSplit(Axis.y, [x, y]);
+        a.root = a.addSplit(Axis.x, [s, rightCol]);
         return a;
     }
 
     // Drop docB east of the sidebar: it leaves the right column, which
     // collapses (a split of one is not a split), and lands beside the
     // sidebar in a horizontal split.
-    auto east = threePane().redocked(docB, side, DockZone.east);
+    auto east = threePane().redocked(docB, side, DockZone.right);
     assert(east.panes().length == 3);
     {
         DockContainer c;
@@ -2918,9 +2953,9 @@ version (unittest)
 
     // No-ops stay no-ops rather than producing a subtly different layout.
     auto base = threePane();
-    assert(base.redocked(docA, docA, DockZone.east) == base);
+    assert(base.redocked(docA, docA, DockZone.right) == base);
     assert(base.redocked(docA, side, DockZone.none) == base);
-    assert(base.redocked(99, side, DockZone.east) == base);
+    assert(base.redocked(99, side, DockZone.right) == base);
 }
 
 @("ui.dock.dragATabToRedockIt")
@@ -2933,7 +2968,7 @@ version (unittest)
     const x = c.layout.addLeaf(docA);
     const y = c.layout.addLeaf(docB);
     const g = c.layout.addTabs([x, y]);
-    c.layout.root = c.layout.addSplit(DockAxis.horizontal, [s, g]);
+    c.layout.root = c.layout.addSplit(Axis.x, [s, g]);
     c.arrange(Rect(0, 0, 100, 40));
     const docBTab = c.tabs[1].rect;
 
@@ -2960,7 +2995,7 @@ version (unittest)
     // the host paints exactly this and derives nothing itself.
     c.handle(drag(1, 20));
     auto h = c.dragHint();
-    assert(h.target == side && h.zone == DockZone.west && h.willDock);
+    assert(h.target == side && h.zone == DockZone.left && h.willDock);
     assert(h.targetRect.width == 20);
 
     // Release drops it there: the group it left collapses, and the moved
@@ -3017,10 +3052,10 @@ version (unittest)
     // and the far halves are flush with the target's far edges rather than
     // rounded away from them.
     assert(dockHintRect(t, DockZone.center) == t);
-    assert(dockHintRect(t, DockZone.north) == Rect(10, 20, 40, 15));
-    assert(dockHintRect(t, DockZone.south) == Rect(10, 35, 40, 15));
-    assert(dockHintRect(t, DockZone.west) == Rect(10, 20, 20, 30));
-    assert(dockHintRect(t, DockZone.east) == Rect(30, 20, 20, 30));
+    assert(dockHintRect(t, DockZone.top) == Rect(10, 20, 40, 15));
+    assert(dockHintRect(t, DockZone.bottom) == Rect(10, 35, 40, 15));
+    assert(dockHintRect(t, DockZone.left) == Rect(10, 20, 20, 30));
+    assert(dockHintRect(t, DockZone.right) == Rect(30, 20, 20, 30));
     assert(dockHintRect(t, DockZone.none) == Rect.init);
 
     // With an odd extent the halves cannot tile it, and a hint is a
@@ -3028,13 +3063,13 @@ version (unittest)
     // hugs its own edge and they never overlap. (7 rows ⇒ 3 and 3, with
     // the middle row belonging to neither.)
     const o = Rect(0, 0, 5, 7);
-    const n = dockHintRect(o, DockZone.north);
-    const sth = dockHintRect(o, DockZone.south);
+    const n = dockHintRect(o, DockZone.top);
+    const sth = dockHintRect(o, DockZone.bottom);
     assert(n.y == o.y, "the north half hugs the top");
     assert(sth.y + sth.height == o.y + o.height, "the south half hugs the bottom");
     assert(n.y + n.height <= sth.y, "and they do not overlap");
-    const w = dockHintRect(o, DockZone.west);
-    const e = dockHintRect(o, DockZone.east);
+    const w = dockHintRect(o, DockZone.left);
+    const e = dockHintRect(o, DockZone.right);
     assert(w.x == o.x && e.x + e.width == o.x + o.width);
     assert(w.x + w.width <= e.x);
 }
@@ -3109,7 +3144,7 @@ version (unittest)
     const b = c.layout.addLeaf(docB);
     const d = c.layout.addLeaf(docC);
     const g = c.layout.addTabs([a, b, d]);
-    c.layout.root = c.layout.addSplit(DockAxis.horizontal, [s, g]);
+    c.layout.root = c.layout.addSplit(Axis.x, [s, g]);
     c.focused = docA;
     c.arrange(Rect(0, 0, 100, 40));
 
@@ -3145,7 +3180,7 @@ version (unittest)
     const h = c.layout.addLeaf(hidden);
     const l = c.layout.addLeaf(left, extent: 30);
     const r = c.layout.addLeaf(right);
-    const inner = c.layout.addSplit(DockAxis.horizontal, [l, r]);
+    const inner = c.layout.addSplit(Axis.x, [l, r]);
     c.layout.root = c.layout.addTabs([a, h, inner]);
     c.layout.setVisible(hidden, false);
     c.focused = docA;
@@ -3205,7 +3240,7 @@ version (unittest)
     const na = c.layout.addLeaf(a, extent: 20, minExtent: 5);
     const nb = c.layout.addLeaf(b);
     const ne = c.layout.addLeaf(e, extent: 25, minExtent: 5);
-    c.layout.root = c.layout.addSplit(DockAxis.horizontal, [na, nb, ne]);
+    c.layout.root = c.layout.addSplit(Axis.x, [na, nb, ne]);
     c.arrange(Rect(0, 0, 100, 40));
     const endWas = c.paneOrigin(e);
 
@@ -3256,12 +3291,12 @@ version (unittest)
     // gesture, not the feature.
     auto c = twoPane();
     const before = c.layout.panes().length;
-    c.layout = c.layout.redocked(tree, doc, DockZone.south);
+    c.layout = c.layout.redocked(tree, doc, DockZone.bottom);
     c.layout.activate(tree);
     c.arrange(Rect(0, 0, 100, 40));
 
     assert(c.layout.panes().length == before, "no pane was lost");
-    assert(c.dividers.length == 1 && c.dividers[0].axis == DockAxis.vertical);
+    assert(c.dividers.length == 1 && c.dividers[0].axis == Axis.y);
     assert(!c.dragHint().willDock, "and no drag was ever in flight");
 }
 
@@ -3273,7 +3308,7 @@ version (unittest)
     const na = l.addLeaf(a);
     const nb = l.addLeaf(b);
     const g = l.addTabs([na, nb]);
-    l.root = l.addSplit(DockAxis.vertical, [g]);
+    l.root = l.addSplit(Axis.y, [g]);
 
     assert(l.parentOf(na) == g && l.parentOf(g) == l.root);
     assert(l.parentOf(l.root) == uint.max, "the root has no parent");
@@ -3300,7 +3335,7 @@ version (unittest)
     const s = c.layout.addLeaf(side, extent: 20);
     const m = c.layout.addLeaf(main_, weight: 2);
     const x = c.layout.addLeaf(aux);
-    c.layout.root = c.layout.addSplit(DockAxis.horizontal, [s, m, x]);
+    c.layout.root = c.layout.addSplit(Axis.x, [s, m, x]);
     c.arrange(Rect(0, 0, 100, 40));
 
     // 100 - 20 fixed - 2 dividers = 78, split 52/26.

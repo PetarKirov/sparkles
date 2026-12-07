@@ -25,12 +25,12 @@ import std.conv : text;
 
 import sparkles.input : Event, Key, KeyEvent, Point, PointerEvent;
 import sparkles.ui.components.chrome : dockHint, tabStrip;
-import sparkles.ui.components.dock : DockAxis, DockContainer, DockDrag,
+import sparkles.ui.components.dock : Axis, DockContainer, DockDrag,
     DockKind, DockLayout, dockHintRect, DockZone, PaneId, RouteKind;
 import sparkles.ui.geometry : Rect, Size, SizeSpec;
 import sparkles.ui.layout : Frame;
 import sparkles.ui.style : Slot, TextStyle;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 
 import kit;
 import scrollbars : rectOf;
@@ -76,7 +76,7 @@ DockLayout demoLayout()
     l.nodes[n].headerExtent = 1;
     l.nodes[n].title = "notes";
     const g = l.addTabs([d, n]);
-    l.root = l.addSplit(DockAxis.horizontal, [s, g]);
+    l.root = l.addSplit(Axis.x, [s, g]);
     return l;
 }
 
@@ -243,7 +243,7 @@ private uint renderNode(ref Builder b, in DockContainer c, uint idx)
         kids ~= renderNode(b, c, ch);
     }
     return b.add(Widget(
-        kind: n.axis == DockAxis.horizontal ? WidgetKind.row : WidgetKind.column,
+        kind: n.axis == Axis.x ? WidgetKind.row : WidgetKind.column,
         children: kids,
         width: SizeSpec.grow(),
     ));
@@ -290,9 +290,9 @@ private uint paneBox(ref Builder b, in DockContainer c, PaneId pane,
 }
 
 /// A divider, drawn as glyphs so it is visible on a target with no colour.
-private uint dividerBar(ref Builder b, DockAxis axis)
+private uint dividerBar(ref Builder b, Axis axis)
 {
-    const vertical = axis == DockAxis.horizontal;
+    const vertical = axis == Axis.x;
     auto cells = new uint[](vertical ? dockRows - 1 : 1);
     foreach (i; 0 .. cells.length)
         cells[i] = b.add(Widget(kind: WidgetKind.glyph,
@@ -335,10 +335,10 @@ private string zoneName(DockZone z)
     {
         case none:   return "none";
         case center: return "center · stack";
-        case north:  return "north · split above";
-        case south:  return "south · split below";
-        case west:   return "west · split left";
-        case east:   return "east · split right";
+        case top:    return "top · split above";
+        case bottom: return "bottom · split below";
+        case left:   return "left · split before";
+        case right:  return "right · split after";
     }
 }
 
@@ -381,10 +381,10 @@ bool handleCommand(ref GalleryState s, GalleryCommand cmd, ubyte arg)
         {
             // The same pure layout → layout step a drop applies, so
             // re-docking is not a pointer-only feature.
-            const zone = cmd == GalleryCommand.dockWest ? DockZone.west
-                : cmd == GalleryCommand.dockEast ? DockZone.east
+            const zone = cmd == GalleryCommand.dockWest ? DockZone.left
+                : cmd == GalleryCommand.dockEast ? DockZone.right
                     : cmd == GalleryCommand.dockNorth
-                        ? DockZone.north : DockZone.south;
+                        ? DockZone.top : DockZone.bottom;
             s.dock.layout = s.dock.layout.redocked(
                 s.dock.focused, other, zone);
             ensure(s);

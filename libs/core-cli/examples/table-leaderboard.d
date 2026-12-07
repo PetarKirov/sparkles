@@ -39,7 +39,7 @@ import sparkles.ui.components.live : stdoutLiveRegion;
 import sparkles.base.text.writers : writeInteger;
 import sparkles.ui.components.table : drawTableLines, TableBuilder, TableProps;
 import sparkles.base.styled_template : styledText, writeStyled;
-import sparkles.base.text.width : Align;
+import sparkles.base.text.width : TextAlign;
 
 struct CliParams
 {
@@ -161,7 +161,7 @@ TableProps frameProps(int tick, int ticks)
         headerRows: 1,
         title: styledText(i"{bold Leaderboard}"),
         footer: text("tick ", tick + 1, "/", ticks),
-        columnAligns: [Align.right, Align.left, Align.right, Align.left],
+        columnAligns: [TextAlign.right, TextAlign.left, TextAlign.right, TextAlign.left],
     );
 }
 

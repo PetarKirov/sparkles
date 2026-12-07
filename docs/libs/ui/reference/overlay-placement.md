@@ -44,18 +44,18 @@ The adjustments run flip, then slide, then resize. A slide stops at the
 boundary, never at `0`, and an overlay larger than the boundary pins its start
 edge.
 
-| `OverlayGeometry` field | Meaning                                                                   |
-| ----------------------- | ------------------------------------------------------------------------- |
-| `rect`                  | Where the overlay goes                                                    |
-| `side`, `alignment`     | What they resolved to                                                     |
-| `fit`                   | `fits`, `adjusted`, or `refused` — no allowed adjustment brings it inside |
-| `fired`                 | The `Adjust` bits that changed the placement                              |
-| `hasArrow`, `arrow`     | The arrow cell along the edge, from `rect`'s start, kept off the corners  |
-| `arrowCentred`          | Whether the arrow reaches the anchor's centre                             |
-| `room`                  | The room on the resolved side: the budget to lay the content out in       |
-| `anchorLocal`           | The anchor in the overlay's own cells                                     |
-| `overhang`              | How far the asked-for placement overhung each side                        |
-| `anchorHidden`          | The anchor is wholly outside `anchorClip`                                 |
+| `OverlayGeometry` field | Meaning                                                                                     |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| `rect`                  | Where the overlay goes                                                                      |
+| `side`, `alignment`     | What they resolved to                                                                       |
+| `verdict`               | a `PlaceVerdict`: `fits`, `adjusted`, or `refused` — no allowed adjustment brings it inside |
+| `fired`                 | The `Adjust` bits that changed the placement                                                |
+| `hasArrow`, `arrow`     | The arrow cell along the edge, from `rect`'s start, kept off the corners                    |
+| `arrowCentred`          | Whether the arrow reaches the anchor's centre                                               |
+| `room`                  | The room on the resolved side: the budget to lay the content out in                         |
+| `anchorLocal`           | The anchor in the overlay's own cells                                                       |
+| `overhang`              | How far the asked-for placement overhung each side                                          |
+| `anchorHidden`          | The anchor is wholly outside `anchorClip`                                                   |
 
 ## The overlay layer (`sparkles.ui.overlay.arena`)
 

@@ -47,7 +47,7 @@ import sparkles.ui.geometry : Constraints, Point, Rect;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import sparkles.ui.layout : CellMeasure, DelegateMeasure, Frame, layout, LayoutStore;
 import sparkles.ui.components.scroll_view : ScrollView;
-import sparkles.ui.state : ScrollAxis, ScrollbarState, DisclosureState, DocRow, DocRowStore, documentRows, ElementStore,
+import sparkles.ui.state : Axis, ScrollbarState, DisclosureState, DocRow, DocRowStore, documentRows, ElementStore,
     HoverTarget, hoverTargets, KeyedRect, keyedRects, selectionRects,
     sourceOffsetAt;
 import sparkles.base.term_control : PointerShape;

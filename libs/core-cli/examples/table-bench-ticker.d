@@ -50,7 +50,7 @@ import sparkles.base.text.writers : formatted;
 import sparkles.ui.components.table : drawTable, drawTableLines, TableBuilder,
     TableProps;
 import sparkles.base.styled_template : styledText, writeStyled;
-import sparkles.base.text.width : Align;
+import sparkles.base.text.width : TextAlign;
 
 struct CliParams
 {
@@ -201,7 +201,7 @@ TableProps frameProps(int budgetMs, in size_t[] minWidths)
         headerRows: 1,
         title: styledText(i"{bold Micro-benchmarks}"),
         footer: text("~", budgetMs, " ms budget each"),
-        columnAligns: [Align.left, Align.right, Align.decimal, Align.left],
+        columnAligns: [TextAlign.left, TextAlign.right, TextAlign.decimal, TextAlign.left],
         columnMinWidths: minWidths.dup,
     );
 }

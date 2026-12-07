@@ -23,7 +23,7 @@ module sparkles.ui.pixel_geometry;
 
 import sparkles.ui.canvas : FillAxis, RuleEdge, Scrollbar;
 import sparkles.ui.geometry : Insets, Rect;
-import sparkles.ui.overlay.place : Side;
+import sparkles.base.geometry : Side;
 import sparkles.ui.state : scrollbarThumb;
 import sparkles.ui.style : BorderStyle, Shadow;
 

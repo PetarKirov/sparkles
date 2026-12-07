@@ -33,7 +33,7 @@ import sparkles.ui.geometry : Insets, Point, Rect, SizeSpec;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import sparkles.ui.layout : Frame;
 import sparkles.ui.style : Slot, TextStyle;
-import sparkles.ui.widget : Alignment, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
 
 import chrome : button, column, label, row, uiLabel;
 import settings : ButtonLabels;
@@ -632,7 +632,7 @@ final class LogPage : Page
             foot ~= button(b, iconText(ActionIcon.copy), "Copy", ctx.labels, controls[LogControl.copy],
                 minRows: ctx.targetRows);
         const footer = b.add(Widget(kind: WidgetKind.row, children: foot, gap: 1,
-            alignY: Alignment.center, width: SizeSpec.grow(), padding: Insets(0, 1, 0, 1),
+            alignY: Align.center, width: SizeSpec.grow(), padding: Insets(0, 1, 0, 1),
             slot: Slot.surfaceSunken, paintBackground: true));
 
         // Measure the body with nothing in it, then fill it.

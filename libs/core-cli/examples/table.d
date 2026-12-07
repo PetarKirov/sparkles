@@ -25,7 +25,7 @@ import sparkles.ui.components.table :
     drawTable, Cell, Placement, TableProps, TableGlyphs, VAlign, stylePresets,
     validateTable, TableError;
 import sparkles.base.styled_template : styledText;
-import sparkles.base.text.width : Align;
+import sparkles.base.text.width : TextAlign;
 import sparkles.base.text.writers : interpolated;
 
 void main()
@@ -93,7 +93,7 @@ void main()
                     [Cell("Region"), Cell("Q1"), Cell("Q2")],
                     [Cell("North 🌎"), Cell("1200"), Cell("1350")],
                     [Cell("日本"), Cell("980"), Cell("1100")],
-                ], TableProps(columnAligns: [Align.left, Align.right, Align.right])),
+                ], TableProps(columnAligns: [TextAlign.left, TextAlign.right, TextAlign.right])),
             ),
             //
             // 3. Row spans (with row separators)
@@ -136,15 +136,15 @@ void main()
                     ["left", "center", "right"],
                     ["a", styledText(i"{green ✅}"), "1"],
                     ["日本語", "mid", "4200"],
-                ], TableProps(columnAligns: [Align.left, Align.center, Align.right])),
+                ], TableProps(columnAligns: [TextAlign.left, TextAlign.center, TextAlign.right])),
             ),
             Section(
-                header: "defaultAlign: right, with a single Align.left override on col 0",
+                header: "defaultAlign: right, with a single TextAlign.left override on col 0",
                 content: drawTable([
                     ["metric", "v1", "v2"],
                     ["cpu", "45", "80"],
                     ["mem 💾", "1200", "980"],
-                ], TableProps(defaultAlign: Align.right, columnAligns: [Align.left])),
+                ], TableProps(defaultAlign: TextAlign.right, columnAligns: [TextAlign.left])),
             ),
             //
             // 7. Vertical alignment
@@ -280,20 +280,20 @@ void main()
                     ["bolts", "7"],
                 ], TableProps(title: styledText(i"{bold Inventory}"),
                     footer: "2 kinds", headerRows: 1,
-                    columnAligns: [Align.left, Align.right])),
+                    columnAligns: [TextAlign.left, TextAlign.right])),
             ),
             //
             // 14. Align.decimal — a column of numbers sharing a dot position
             //
             Section(
-                header: "Align.decimal: values align on the last '.' (dotless sit left of it)",
+                header: "TextAlign.decimal: values align on the last '.' (dotless sit left of it)",
                 content: drawTable([
                     ["benchmark", "median/iter"],
                     ["parse", "1.25µs"],
                     ["render", "23.5µs"],
                     ["noop", "980ns"],
                 ], TableProps(headerRows: 1,
-                    columnAligns: [Align.left, Align.decimal])),
+                    columnAligns: [TextAlign.left, TextAlign.decimal])),
             ),
             //
             // 15. Per-cell halign/valign — overrides beat the column default
@@ -301,9 +301,9 @@ void main()
             Section(
                 header: "Per-cell align: a centered colspan banner over left/right columns",
                 content: drawTable([
-                    [Cell("Quarterly totals", colSpan: 2, halign: Align.center)],
-                    [Cell("north"), Cell("1200", halign: Align.right)],
-                    [Cell("south"), Cell("98", halign: Align.right)],
+                    [Cell("Quarterly totals", colSpan: 2, halign: TextAlign.center)],
+                    [Cell("north"), Cell("1200", halign: TextAlign.right)],
+                    [Cell("south"), Cell("98", halign: TextAlign.right)],
                 ]),
             ),
             //

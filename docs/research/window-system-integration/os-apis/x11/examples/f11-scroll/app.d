@@ -85,7 +85,7 @@ void xiSetMask(scope ubyte[] mask, int event) @nogc nothrow
 
 /// One smooth-scroll axis discovered via XIQueryDevice: XI_Motion carries the
 /// axis as an *absolute accumulating* valuator; one detent = `increment`.
-struct ScrollAxis
+struct Axis
 {
     int deviceid, number, scrollType;
     double increment;
@@ -127,7 +127,7 @@ int main()
     // -- Scroll capability dump: which devices have XIScrollClass? ------------
     // (Per the XI 2.1 smooth-scrolling spec a wheel device exposes one scroll
     // class per axis; Xvfb's virtual pointers expose none — logged honestly.)
-    ScrollAxis[16] axes;
+    Axis[16] axes;
     int nAxes;
     int nDevs;
     int masterPtr = 2; // conventional VCP id; replaced by the query below
@@ -153,7 +153,7 @@ int main()
                     cast(int)((sc.flags & XIScrollFlagNoEmulation) != 0),
                     cast(int)((sc.flags & XIScrollFlagPreferred) != 0));
                 if (nAxes < axes.length)
-                    axes[nAxes++] = ScrollAxis(d.deviceid, sc.number,
+                    axes[nAxes++] = Axis(d.deviceid, sc.number,
                         sc.scroll_type, sc.increment, double.nan);
                 ++found;
             }

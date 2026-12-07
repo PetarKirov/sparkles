@@ -18,7 +18,7 @@ import std.array : appender;
 import std.conv : text;
 
 import sparkles.base.buffer : SharedBuffer;
-import sparkles.base.text.width : CellAlign = Align;
+import sparkles.base.text.width : CellAlign = TextAlign;
 import sparkles.source_view.markdown : MdTableExtras;
 import sparkles.doc_view.table_select : serializeTable, TableCopyFormat, TableRegion;
 

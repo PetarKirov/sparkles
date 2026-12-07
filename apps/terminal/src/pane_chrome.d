@@ -22,7 +22,7 @@ import sparkles.ui.components.dock : DockFrames, PaneId;
 import sparkles.ui.geometry : Insets, Rect, SizeSpec;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import sparkles.ui.style : BorderStyle, Decoration, Slot, TextStyle;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 
 import chrome : button, label, row, uiLabel;
 import settings : ButtonLabels, PaneChrome;
@@ -158,14 +158,14 @@ WidgetTree paneToolbar(in HitBlock ids, string title, string detail, ButtonLabel
     if (detail.length)
         name ~= label(b, detail, Slot.muted);
     const titleRow = b.add(Widget(kind: WidgetKind.row, children: name, gap: 1,
-        width: SizeSpec.grow(), alignY: Alignment.center));
+        width: SizeSpec.grow(), alignY: Align.center));
     uint[] parts = [titleRow,
         button(b, "◫", "Right", labels, ids[ToolAction.splitRight], minRows: targetRows),
         button(b, "⬓", "Down", labels, ids[ToolAction.splitDown], minRows: targetRows),
         button(b, "⤢", "Zoom", labels, ids[ToolAction.zoom], minRows: targetRows),
         button(b, "×", "Close", labels, ids[ToolAction.close], minRows: targetRows)];
     return b.finish(b.add(Widget(kind: WidgetKind.row, children: parts, gap: 1,
-        padding: Insets(0, 1, 0, 1), width: SizeSpec.fixed(cols), alignY: Alignment.center,
+        padding: Insets(0, 1, 0, 1), width: SizeSpec.fixed(cols), alignY: Align.center,
         slot: Slot.surfaceRaised, paintBackground: true,
         decoration: Decoration(borderStyle: BorderStyle.solid, borderWidth: Insets(1, 1, 1, 1), borderRadius: 16))));
 }

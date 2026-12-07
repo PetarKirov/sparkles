@@ -20,7 +20,7 @@ import sparkles.ui.glyphs : ActionIcon, iconText;
 import sparkles.input.events : Key, KeyEvent, WheelEvent;
 import sparkles.ui.geometry : SizeSpec;
 import sparkles.ui.style : Slot;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 
 import chrome : band, label, row, uiLabel;
 import page_kit : hitBlock, PageClipboard, QueryField, ScrollBody, scrollSeconds, searchRow;
@@ -127,7 +127,7 @@ final class TouchGuide : Surface, Scrollable, Pasteable
                 foreach (i, c; recent)
                     chips ~= chip(b, sctx, iconOf(c.cmd), descOf(c), recentHits[i]);
                 lines ~= b.add(Widget(kind: WidgetKind.row, children: chips, gap: 1,
-                    alignY: Alignment.center));
+                    alignY: Align.center));
             }
         }
         // The logs' search row (`TPG8`), a tap on it bringing up the keyboard.
@@ -176,7 +176,7 @@ final class TouchGuide : Surface, Scrollable, Pasteable
         out uint port, out uint bar) @safe
     {
         import sparkles.ui.components.chrome : scrollbar, ScrollbarSpec;
-        import sparkles.ui.state : ScrollAxis;
+        import sparkles.ui.state : Axis;
 
         const rows = cast(int) items.length * per;
         const view = room == unknownRoom || rows <= room ? rows
@@ -185,7 +185,7 @@ final class TouchGuide : Surface, Scrollable, Pasteable
         list.viewport = view;
         port = b.add(Widget(kind: WidgetKind.column, children: items,
             width: SizeSpec.grow(), height: SizeSpec.fixed(view), clipX: true, clipY: true));
-        bar = scrollbar(b, ScrollbarSpec(axis: ScrollAxis.vertical,
+        bar = scrollbar(b, ScrollbarSpec(axis: Axis.y,
             expandPercent: list.bar.expandPercent(list.wide)), view);
         list.barNode = bar;
         return b.add(Widget(kind: WidgetKind.row, children: [port, bar],
@@ -333,7 +333,7 @@ final class TouchGuide : Surface, Scrollable, Pasteable
                 crumbHits[i], current: i + 1 == path.length);
         }
         return b.add(Widget(kind: WidgetKind.row, children: parts, gap: 1,
-            alignY: Alignment.center));
+            alignY: Align.center));
     }
 
     private uint[] levelRows(ref Builder b, in SurfaceContext sctx, ref HitRegistry hits) @safe
@@ -430,7 +430,7 @@ final class TouchGuide : Surface, Scrollable, Pasteable
         return b.add(Widget(kind: WidgetKind.row, children: parts, gap: 1,
             width: SizeSpec.grow(),
             height: sctx.targetRows > 1 ? SizeSpec.fixed(sctx.targetRows) : SizeSpec.fit_,
-            alignY: Alignment.center, hitId: hit));
+            alignY: Align.center, hitId: hit));
     }
 
     // A chip: `icon` in the cell font, which carries every icon, and `text` in
@@ -451,7 +451,7 @@ final class TouchGuide : Surface, Scrollable, Pasteable
             width: square ? SizeSpec.fixed(square) : SizeSpec.fit_,
             height: sctx.targetRows > 1 ? SizeSpec.fixed(sctx.targetRows) : SizeSpec.fit_,
             hitId: hit, slot: Slot.surfaceRaised, paintBackground: true,
-            alignY: Alignment.center,
+            alignY: Align.center,
             decoration: Decoration(borderRadius: 16, drawHeight: 32)));
     }
 
@@ -465,12 +465,12 @@ final class TouchGuide : Surface, Scrollable, Pasteable
             parts ~= uiLabel(b, text, slot, bold: current);
         if (parts.length == 1)
         {
-            b.nodes[parts[0]].alignX = Alignment.center;
+            b.nodes[parts[0]].alignX = Align.center;
             b.nodes[parts[0]].width = SizeSpec.grow();
             return parts[0];
         }
         return b.add(Widget(kind: WidgetKind.row, children: parts, gap: 1,
-            alignY: Alignment.center));
+            alignY: Align.center));
     }
 }
 

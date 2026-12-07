@@ -13,7 +13,7 @@ import sparkles.base.expected : Expected, ok, err;
 
 import sparkles.base.text.grapheme : visibleWidth;
 import sparkles.test_runner.attributes : wasm;
-import sparkles.base.text.width : Align, alignField;
+import sparkles.base.text.width : TextAlign, alignField;
 import sparkles.base.text.wrap : cellWrapPlan, CellWidth, CellExtent, WrapOptions,
     WhitespaceMode, TabPolicy, CellWrapProjection, projectWrapCells;
 import sparkles.base.text.wrap_plan : WrapPlan, WrapAffinity, WrapStatus,
@@ -61,7 +61,7 @@ private size_t[] anchorDecimalPads(in SlotGrid g, in TableProps p,
 {
     bool any = false;
     foreach (c; 0 .. g.numCols)
-        any = any || effectiveAlign(c, p) == Align.decimal;
+        any = any || effectiveAlign(c, p) == TextAlign.decimal;
     if (!any)
         return null;
 
@@ -177,7 +177,7 @@ private LineSegment[] bodyLineSegments(in TableLayout lay, size_t r, size_t t) @
             const dpad = lay.decimalPads.length ? lay.decimalPads[idx] : 0;
             if (dpad > 0 && dpad < f)
             {
-                alignField(field, lay.cellLines[idx][li - top], f - dpad, Align.right);
+                alignField(field, lay.cellLines[idx][li - top], f - dpad, TextAlign.right);
                 foreach (_; 0 .. dpad)
                     field ~= ' ';
             }
@@ -259,7 +259,7 @@ package(sparkles.ui.components.table) struct TableLayout
 {
     SlotGrid grid;
     TableProps props;
-    size_t[] decimalPads;   /// per-anchor `Align.decimal` trailing pads
+    size_t[] decimalPads;   /// per-anchor `TextAlign.decimal` trailing pads
     size_t[] widths;        /// per-column content widths
     string[][] cellLines;   /// per-anchor wrapped content lines
     CellWrapProjection[] cellProjections; /// selected source and exact visible authority
@@ -1153,7 +1153,7 @@ private void checkRender(T)(in T rendered, string expected)
 {
     // Column 0 right-aligned, column 1 centered.
     checkRender(drawTable([["a", "bb"], ["ccc", "d"]],
-            TableProps(columnAligns: [Align.right, Align.center])),
+            TableProps(columnAligns: [TextAlign.right, TextAlign.center])),
         "╭─────┬────╮\n" ~
         "│   a │ bb │\n" ~
         "│ ccc │ d  │\n" ~
@@ -1165,7 +1165,7 @@ private void checkRender(T)(in T rendered, string expected)
 {
     // A short columnAligns array: column 0 uses its entry, column 1 the default.
     checkRender(drawTable([["a", "bb"], ["ccc", "d"]],
-            TableProps(defaultAlign: Align.right, columnAligns: [Align.left])),
+            TableProps(defaultAlign: TextAlign.right, columnAligns: [TextAlign.left])),
         "╭─────┬────╮\n" ~
         "│ a   │ bb │\n" ~
         "│ ccc │  d │\n" ~
@@ -1317,7 +1317,7 @@ private void checkRender(T)(in T rendered, string expected)
     // dot column; the header (row 0) right-aligns plainly, exempt from padding.
     checkRender(drawTable([["n", "value"], ["a", "1.5"], ["b", "12.25"], ["c", "3"]],
         TableProps(headerRows: 1,
-            columnAligns: [Align.left, Align.decimal])), `
+            columnAligns: [TextAlign.left, TextAlign.decimal])), `
         ╭───┬───────╮
         │ n │ value │
         ┝━━━┿━━━━━━━┥
@@ -1333,9 +1333,9 @@ private void checkRender(T)(in T rendered, string expected)
 {
     // No dotted value in the column -> decimal degrades to plain right.
     const t = drawTable([["1", "22"], ["333", "4"]],
-        TableProps(columnAligns: [Align.decimal, Align.decimal])).toString;
+        TableProps(columnAligns: [TextAlign.decimal, TextAlign.decimal])).toString;
     const plain = drawTable([["1", "22"], ["333", "4"]],
-        TableProps(columnAligns: [Align.right, Align.right])).toString;
+        TableProps(columnAligns: [TextAlign.right, TextAlign.right])).toString;
     assert(t == plain);
 }
 
@@ -1374,7 +1374,7 @@ private void checkRender(T)(in T rendered, string expected)
     checkParity([[Cell("tall", rowSpan: 2), Cell("x")], [Cell("y")]],
         TableProps(rowSeparators: true));
     checkParity([["n", "value"], ["a", "1.5"], ["b", "12.25"]],
-        TableProps(headerRows: 1, columnAligns: [Align.left, Align.decimal]));
+        TableProps(headerRows: 1, columnAligns: [TextAlign.left, TextAlign.decimal]));
     checkParity([
         Placement(0, 0, "A", colSpan: 2),
         Placement(1, 1, "B"),
@@ -1669,9 +1669,9 @@ private struct TableChunkRange(bool lineBuffered)
     // The canonical use: a centered colspan header over left columns; a
     // per-cell right override beats the column default.
     checkRender(drawTable([
-        [Cell("Totals", colSpan: 2, halign: Align.center)],
+        [Cell("Totals", colSpan: 2, halign: TextAlign.center)],
         [Cell("alpha"), Cell("1")],
-        [Cell("beta"), Cell("2", halign: Align.right)],
+        [Cell("beta"), Cell("2", halign: TextAlign.right)],
     ]), `
         ╭───────────╮
         │  Totals   │
@@ -1682,11 +1682,11 @@ private struct TableChunkRange(bool lineBuffered)
 
     // Sparse form carries the same overrides.
     const sparse = drawTable([
-        Placement(0, 0, "Totals", colSpan: 2, halign: Align.center),
+        Placement(0, 0, "Totals", colSpan: 2, halign: TextAlign.center),
         Placement(1, 0, "alpha"), Placement(1, 1, "1"),
     ]).toString;
     const dense = drawTable([
-        [Cell("Totals", colSpan: 2, halign: Align.center)],
+        [Cell("Totals", colSpan: 2, halign: TextAlign.center)],
         [Cell("alpha"), Cell("1")],
     ]).toString;
     assert(sparse == dense);
@@ -1741,7 +1741,7 @@ private struct TableChunkRange(bool lineBuffered)
     import std.string : indexOf;
 
     // col0 right-aligned, width 6 (max "header", "ab"): row 1 renders "    ab".
-    auto mt = drawTableMapped([["header"], ["ab"]], TableProps(columnAligns: [Align.right]));
+    auto mt = drawTableMapped([["header"], ["ab"]], TableProps(columnAligns: [TextAlign.right]));
     size_t abLine;
     foreach (i, ln; mt.lines)
         if (ln.indexOf("ab") >= 0) abLine = i;

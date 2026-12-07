@@ -33,7 +33,7 @@ import std.traits : EnumMembers;
 import sparkles.base.buffer : SharedBuffer;
 import sparkles.base.term_color : Color, ColorDepth;
 import sparkles.base.term_style : TermStyle, TextAttr, UnderlineStyle, writeStyleTransition;
-import sparkles.base.text.width : Align, alignField;
+import sparkles.base.text.width : TextAlign, alignField;
 import sparkles.base.term_caps : detectTermCaps;
 import sparkles.ui.components.header : drawHeader;
 
@@ -67,7 +67,7 @@ void main()
     line.clear();
     styledField(line, TermStyle(fg: Color.fromPalette(1), attrs: TextAttr.bold),
         "Note: not all terminals support every attribute (and none support blink here).",
-        0, Align.left, depth);
+        0, TextAlign.left, depth);
     writeln(line[]);
     writeln();
 
@@ -77,11 +77,11 @@ void main()
         foreach (fg; palette)
         {
             line.clear();
-            alignField(line, fg.name, 9, Align.left);
+            alignField(line, fg.name, 9, TextAlign.left);
             foreach (m; [EnumMembers!Modifier])
             {
                 const style = styleFor(m, Color.fromPalette(fg.idx), Color.fromPalette(bg.idx));
-                styledField(line, style, modNames[m], 9, Align.left, depth);
+                styledField(line, style, modNames[m], 9, TextAlign.left, depth);
                 line ~= ' ';
             }
             writeln(line[]);
@@ -112,7 +112,7 @@ TermStyle styleFor(Modifier m, Color fg, Color bg)
 /// `style`'s SGR when `depth` allows. No allocation — written straight into
 /// `line`.
 void styledField(ref Line line, in TermStyle style, scope const(char)[] content,
-    size_t width, Align align_, ColorDepth depth)
+    size_t width, TextAlign align_, ColorDepth depth)
 {
     const w = width == 0 ? content.length : width;
     if (depth != ColorDepth.none)

@@ -16,6 +16,7 @@ public import sparkles.base.prettyprint;
 public import sparkles.base.buffer;
 public import sparkles.base.build_stamp;
 public import sparkles.base.custom_float;
+public import sparkles.base.geometry;
 public import sparkles.base.hash;
 public import sparkles.base.source_uri;
 public import sparkles.base.static_init;

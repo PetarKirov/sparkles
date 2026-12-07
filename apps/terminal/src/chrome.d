@@ -17,7 +17,7 @@ import sparkles.ui.layout : DelegateMeasure, Frame, layout;
 import sparkles.ui.state : HoverTarget, hoverTargets;
 import sparkles.ui.style : BorderStyle, Decoration, FontRole, Palette, Slot, TextStyle,
     TypeStep;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 
 import settings : ButtonLabels;
 
@@ -436,11 +436,11 @@ uint button(ref Builder b, string icon, string label, ButtonLabels mode, size_t 
     // places a narrower proportional run by its alignment).
     if (parts.length == 1)
     {
-        b.nodes[parts[0]].alignX = Alignment.center;
+        b.nodes[parts[0]].alignX = Align.center;
         b.nodes[parts[0]].width = SizeSpec.grow();
     }
     const content = parts.length == 1 ? parts[0]
-        : b.add(Widget(kind: WidgetKind.row, children: parts, gap: 1, alignY: Alignment.center));
+        : b.add(Widget(kind: WidgetKind.row, children: parts, gap: 1, alignY: Align.center));
     return b.add(Widget(
         kind: WidgetKind.panel,
         children: [content],
@@ -451,8 +451,8 @@ uint button(ref Builder b, string icon, string label, ButtonLabels mode, size_t 
         // A touch target at least `minRows` tall (`TOK7`: 48 dp on a phone),
         // the button drawn 36 dp tall in it (`TOK11`).
         height: minRows > 1 ? SizeSpec.fixed(minRows) : SizeSpec.fit_,
-        alignX: Alignment.center,
-        alignY: Alignment.center,
+        alignX: Align.center,
+        alignY: Align.center,
         hitId: hitId,
         slot: Slot.surfaceRaised,
         paintBackground: true,

@@ -29,7 +29,7 @@ import sparkles.ui.geometry : Constraints, Insets, Point, Rect, SizeSpec;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import sparkles.ui.layout : Frame, layout;
 import sparkles.ui.style : Decoration, FontRole, Slot, TextStyle, TypeStep;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 public import sparkles.ui.components.scroll_body : ScrollBody, scrollSeconds;
 import sparkles.ui.wrap : TextWrap;
 
@@ -383,7 +383,7 @@ uint header(ref Builder b, string title, in SurfaceContext ctx, size_t backHit,
         kind: WidgetKind.row,
         children: [back, name] ~ actions,
         gap: 1,
-        alignY: Alignment.center,
+        alignY: Align.center,
         width: SizeSpec.grow(),
         // Fixed: a page whose body grows (Settings) reclaims overflow from
         // whatever is not, and squeezed the bar to a row under its filter.
@@ -407,14 +407,14 @@ uint chip(ref Builder b, string label, bool on, size_t hitId, int rows = 1) @saf
     // On: the selection's fill under primary text — accent-coloured text on
     // a grey mix read poorly on the tablet.
     const text = b.add(Widget(kind: WidgetKind.text, text: (on ? "✓ " : "○ ") ~ label,
-        slot: Slot.textPrimary, alignX: Alignment.center, width: SizeSpec.grow(),
+        slot: Slot.textPrimary, alignX: Align.center, width: SizeSpec.grow(),
         textStyle: TextStyle(bold: on, fontRole: FontRole.ui, typeStep: TypeStep.label)));
     return b.add(Widget(
         kind: WidgetKind.panel,
         children: [text],
         padding: Insets(0, 1, 0, 1),
         height: rows > 1 ? SizeSpec.fixed(rows) : SizeSpec.fit_,
-        alignY: Alignment.center,
+        alignY: Align.center,
         hitId: hitId,
         slot: on ? Slot.selection : Slot.surfaceRaised,
         paintBackground: true,
@@ -449,7 +449,7 @@ uint searchField(ref Builder b, string query, bool focused, string placeholder,
         padding: Insets(0, 1, 0, 1),
         width: SizeSpec.grow(),
         height: rows > 1 ? SizeSpec.fixed(rows) : SizeSpec.fit_,
-        alignY: Alignment.center,
+        alignY: Align.center,
         hitId: hitId,
         slot: focused ? Slot.surfaceSunken : Slot.surfaceRaised,
         paintBackground: true,
@@ -635,7 +635,7 @@ Viewport scrollViewport(ref Builder b, uint content, int bodyRows, ref ScrollBod
     bool clipX = true) @safe
 {
     import sparkles.ui.components.chrome : scrollbar, ScrollbarSpec;
-    import sparkles.ui.state : ScrollAxis;
+    import sparkles.ui.state : Axis;
 
     Viewport v;
     v.rows = bodyRows;
@@ -647,7 +647,7 @@ Viewport scrollViewport(ref Builder b, uint content, int bodyRows, ref ScrollBod
         clipX: clipX,
         clipY: true,
     ));
-    v.bar = scrollbar(b, ScrollbarSpec(axis: ScrollAxis.vertical,
+    v.bar = scrollbar(b, ScrollbarSpec(axis: Axis.y,
         expandPercent: body.bar.expandPercent(body.wide)), bodyRows);
     v.view = b.add(Widget(
         kind: WidgetKind.row,

@@ -32,7 +32,7 @@ import sparkles.ui.hit_ids : HitBlock;
 import sparkles.ui.keymap : acceptsTyped, Chord, maxPathLength, normalise,
     ShiftReq;
 import sparkles.ui.style : BorderStyle, Decoration, FontRole, Slot, TextStyle, TypeStep;
-import sparkles.ui.widget : Alignment, Builder, TextSpan, Widget, WidgetKind;
+import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind;
 import sparkles.ui.wrap : TextWrap;
 
 /// Where a capture is.
@@ -317,7 +317,7 @@ uint chordCaptureView(ref Builder b, ref const ChordCapture cap, in Chord leader
                 caps ~= b.add(Widget(kind: WidgetKind.text, text: " ", slot: Slot.muted));
             caps ~= b.add(Widget(kind: WidgetKind.panel,
                 children: [b.add(Widget(kind: WidgetKind.text, text: chordLabel(c, leader),
-                    slot: Slot.textPrimary, alignX: Alignment.center,
+                    slot: Slot.textPrimary, alignX: Align.center,
                     textStyle: TextStyle(bold: true, fontRole: FontRole.uiMono, typeStep: TypeStep.body)))],
                 padding: Insets(0, 1, 0, 1), slot: Slot.surfaceRaised, paintBackground: true,
                 decoration: Decoration(borderRadius: 4)));
@@ -330,7 +330,7 @@ uint chordCaptureView(ref Builder b, ref const ChordCapture cap, in Chord leader
             width: SizeSpec.grow(),
             height: targetRows > 1 ? SizeSpec.fixed(targetRows) : SizeSpec.fit_,
             padding: Insets(0, 1, 0, 1),
-            alignX: Alignment.center, alignY: Alignment.center,
+            alignX: Align.center, alignY: Align.center,
             decoration: Decoration(borderStyle: BorderStyle.dashed, borderWidth: Insets.all(1),
                 borderSlot: Slot.accentPrimary, borderRadius: 8)));
     }
@@ -339,15 +339,15 @@ uint chordCaptureView(ref Builder b, ref const ChordCapture cap, in Chord leader
     {
         // The icon is data, the caption words (D64).
         const slot = primary ? Slot.chromeAccent : Slot.textPrimary;
-        const t = b.add(Widget(kind: WidgetKind.row, gap: 1, alignY: Alignment.center, children: [
+        const t = b.add(Widget(kind: WidgetKind.row, gap: 1, alignY: Align.center, children: [
             b.add(Widget(kind: WidgetKind.text, text: icon, slot: slot,
                 textStyle: TextStyle(bold: primary, fontRole: FontRole.uiMono, typeStep: TypeStep.label))),
             b.add(Widget(kind: WidgetKind.text, text: text, slot: slot,
                 textStyle: TextStyle(bold: primary, fontRole: FontRole.ui, typeStep: TypeStep.label)))]));
-        return b.add(Widget(kind: WidgetKind.panel, children: [t], alignX: Alignment.center,
+        return b.add(Widget(kind: WidgetKind.panel, children: [t], alignX: Align.center,
             padding: Insets(0, 1, 0, 1),
             height: targetRows > 1 ? SizeSpec.fixed(targetRows) : SizeSpec.fit_,
-            alignY: Alignment.center, hitId: hits[part],
+            alignY: Align.center, hitId: hits[part],
             slot: primary ? Slot.chromeAccent : Slot.surfaceRaised, paintBackground: true,
             decoration: Decoration(borderRadius: 8, drawHeight: 36)));
     }
@@ -365,7 +365,7 @@ uint chordCaptureView(ref Builder b, ref const ChordCapture cap, in Chord leader
             button("✕", "Cancel", CaptureHit.cancel, false),
             button("⊕", "Bind both", CaptureHit.both, false),
             button("⇄", "Swap", CaptureHit.swap, true)], gap: 1, width: SizeSpec.grow(),
-            alignX: Alignment.end));
+            alignX: Align.end));
         body_ ~= b.add(Widget(kind: WidgetKind.column, children: [warn, buttons],
             width: SizeSpec.grow(), padding: Insets(0, 1, 0, 1),
             decoration: Decoration(borderStyle: BorderStyle.solid, borderWidth: Insets.all(1),
@@ -382,7 +382,7 @@ uint chordCaptureView(ref Builder b, ref const ChordCapture cap, in Chord leader
             actions ~= button("✓", "Done", CaptureHit.done, true);
         actions ~= button("✕", "Cancel", CaptureHit.cancel, false);
         body_ ~= b.add(Widget(kind: WidgetKind.row, children: actions, gap: 1,
-            width: SizeSpec.grow(), alignX: Alignment.end));
+            width: SizeSpec.grow(), alignX: Align.end));
     }
     body_ ~= b.add(Widget(kind: WidgetKind.text,
         text: cap.want > 1

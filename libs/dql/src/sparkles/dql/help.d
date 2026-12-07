@@ -7,7 +7,7 @@ import std.stdio : stdout;
 import sparkles.base.buffer : UniqueBuffer;
 import sparkles.base.styled_template : writeStyled;
 import sparkles.base.term_color : ColorDepth;
-import sparkles.base.text.width : alignField, Align;
+import sparkles.base.text.width : alignField, TextAlign;
 
 @safe:
 
@@ -147,7 +147,7 @@ void writeDqlHelp(Writer)(ref Writer w, scope const(DqlPathDoc)[] paths,
         foreach (cat; categories)
         {
             UniqueBuffer!(char, 32) catPadded;
-            alignField(catPadded, cat, 14, Align.left);
+            alignField(catPadded, cat, 14, TextAlign.left);
             writeStyled(w, depth, i"    • {cyan $(catPadded[])} (e.g. {yellow -F \"$(cat)\"} or {yellow -F \"!$(cat)\"})\n");
         }
         writeStyled(w, depth, i"\n");
@@ -168,9 +168,9 @@ void writeDqlHelp(Writer)(ref Writer w, scope const(DqlPathDoc)[] paths,
         }
 
         UniqueBuffer!(char, 64) pBuf, tBuf, dBuf;
-        alignField(pBuf, "Path", maxPath, Align.left);
-        alignField(tBuf, "Type", maxType, Align.left);
-        alignField(dBuf, "Description", 30, Align.left);
+        alignField(pBuf, "Path", maxPath, TextAlign.left);
+        alignField(tBuf, "Type", maxType, TextAlign.left);
+        alignField(dBuf, "Description", 30, TextAlign.left);
         writeStyled(w, depth, i"  {dim $(pBuf[])  $(tBuf[])  $(dBuf[])  Example}\n");
 
         UniqueBuffer!(char, 256) divBuf;
@@ -184,9 +184,9 @@ void writeDqlHelp(Writer)(ref Writer w, scope const(DqlPathDoc)[] paths,
             pBuf.length = 0;
             tBuf.length = 0;
             dBuf.length = 0;
-            alignField(pBuf, p.path, maxPath, Align.left);
-            alignField(tBuf, p.typeName, maxType, Align.left);
-            alignField(dBuf, p.description, 30, Align.left);
+            alignField(pBuf, p.path, maxPath, TextAlign.left);
+            alignField(tBuf, p.typeName, maxType, TextAlign.left);
+            alignField(dBuf, p.description, 30, TextAlign.left);
             writeStyled(w, depth, i"  {cyan $(pBuf[])}  {blue $(tBuf[])}  $(dBuf[])  {yellow $(p.example)}\n");
             foreach (aliasPath; p.aliases)
                 writeStyled(w, depth, i"  {dim aka} {cyan $(aliasPath)}\n");
@@ -242,7 +242,7 @@ private void writeExampleLine(Writer)(ref Writer w, ColorDepth depth,
     string syntax, string explanation, string example)
 {
     UniqueBuffer!(char, 64) sBuf;
-    alignField(sBuf, syntax, 25, Align.left);
+    alignField(sBuf, syntax, 25, TextAlign.left);
     if (example.length)
         writeStyled(w, depth, i"    {cyan $(sBuf[])} $(explanation) (e.g. {yellow $(example)})\n");
     else

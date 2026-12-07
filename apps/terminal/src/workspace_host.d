@@ -21,7 +21,7 @@ import viewer_link : chromeTheme, DocViewEnv, DocViewPane, PaneKey;
 import sparkles.terminal_view.component : Scrollback, TerminalView, TerminalViewOptions;
 import sparkles.terminal_view.input : ExitBehavior;
 import sparkles.terminal_view.pool : TerminalPool;
-import sparkles.ui.components.dock : DockAxis, DockFrames, DividerFrame, PaneId;
+import sparkles.ui.components.dock : Axis, DockFrames, DividerFrame, PaneId;
 import sparkles.ui.geometry : Rect;
 
 import std.datetime.systime : Clock, SysTime;
@@ -1280,7 +1280,7 @@ struct WorkspaceHost
     */
     private void dragDivider(int mx, int my, bool down, bool pressed, int slop = 4) @safe
     {
-        int along(in DividerFrame d) const => d.axis == DockAxis.horizontal
+        int along(in DividerFrame d) const => d.axis == Axis.x
             ? (mx - panesArea.x) / cellW : (my - panesArea.y) / cellH;
 
         if (dragging < 0)
@@ -1348,7 +1348,7 @@ struct WorkspaceHost
             if (!contains(Rect(r.x - slop, r.y - slop, r.width + 2 * slop, r.height + 2 * slop),
                 mx, my))
                 continue;
-            if (dividers[i].axis == DockAxis.horizontal)
+            if (dividers[i].axis == Axis.x)
             {
                 const dist = mx < r.x ? r.x - mx : mx - r.x;
                 if (dist < bestAcross)
@@ -1375,7 +1375,7 @@ struct WorkspaceHost
     {
         if (dragging >= 0)
             return draggingCross >= 0 ? DividerHover.both
-                : dividers[dragging].axis == DockAxis.horizontal
+                : dividers[dragging].axis == Axis.x
                     ? DividerHover.across : DividerHover.down;
         if (toolbarLayer.contains(x, y) || surfaces.modal)
             return DividerHover.none;
@@ -1398,8 +1398,8 @@ struct WorkspaceHost
 
     // The rule drawn for divider rect `d` (a boundary: zero wide across its
     // axis) `width` px thick, centred on it.
-    static Rect ruleRect(in Rect d, DockAxis axis, int width) @safe pure nothrow @nogc
-        => axis == DockAxis.horizontal
+    static Rect ruleRect(in Rect d, Axis axis, int width) @safe pure nothrow @nogc
+        => axis == Axis.x
             ? Rect(d.x - width / 2, d.y, width, d.height)
             : Rect(d.x, d.y - width / 2, d.width, width);
 
@@ -1744,7 +1744,7 @@ struct WorkspaceHost
             const d = dividers[i];
             const r = dividerRects[i];
             const thick = ruleWidth * 2 + 1;
-            if (d.axis == DockAxis.horizontal)
+            if (d.axis == Axis.x)
                 fill(panesArea.x + pos * cellW - thick / 2, r.y, thick, r.height, accent);
             else
                 fill(r.x, panesArea.y + pos * cellH - thick / 2, r.width, thick, accent);
@@ -2243,7 +2243,7 @@ struct WorkspaceHost
             case TermCommand.splitRight:
             case TermCommand.splitDown:
                 const id = ws.split(c.cmd == TermCommand.splitRight
-                    ? DockAxis.horizontal : DockAxis.vertical, why);
+                    ? Axis.x : Axis.y, why);
                 if (id)
                     cast(void) create(id);
                 break;
@@ -2338,7 +2338,7 @@ struct WorkspaceHost
     bool runInNewPane(string command) @system
     {
         Refusal why;
-        const id = ws.split(DockAxis.vertical, why);
+        const id = ws.split(Axis.y, why);
         if (id == 0)
         {
             surfaces.toast(why == Refusal.tooManyPanes ? "at most 16 panes in a tab"
@@ -2428,8 +2428,8 @@ import sparkles.input : KeyEvent, PointerEvent, WheelEvent;
 {
     // ├ on the right half: a divider down the middle at x = 100, and one
     // across the right half at y = 50.
-    DividerFrame down = {axis: DockAxis.horizontal};
-    DividerFrame across = {axis: DockAxis.vertical};
+    DividerFrame down = {axis: Axis.x};
+    DividerFrame across = {axis: Axis.y};
     const DividerFrame[] ds = [down, across];
     const Rect[] rects = [Rect(100, 0, 0, 100), Rect(100, 50, 100, 0)];
     ptrdiff_t a, d;

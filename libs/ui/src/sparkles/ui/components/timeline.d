@@ -16,7 +16,7 @@ import core.time : Duration;
 import sparkles.ui.canvas : FillAxis;
 import sparkles.ui.geometry : SizeSpec;
 import sparkles.ui.style : Slot;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind;
 
 @safe:
 
@@ -79,7 +79,7 @@ uint timelineView(ref Builder b, in TimelineBar[] bars, Duration span, int label
         const fill = b.add(Widget(kind: WidgetKind.fillSpan, slot: bar.slot,
             width: SizeSpec.grow(), fillFrom: from, fillTo: to, fillAxis: FillAxis.across));
         const len = b.add(Widget(kind: WidgetKind.text, text: length[], slot: Slot.muted,
-            width: SizeSpec.fixed(lengthColumns), alignX: Alignment.end));
+            width: SizeSpec.fixed(lengthColumns), alignX: Align.end));
         rows ~= b.add(Widget(kind: WidgetKind.row, gap: 1, width: SizeSpec.grow(),
             children: [label, fill, len]));
     }

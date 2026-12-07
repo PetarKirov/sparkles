@@ -10,9 +10,9 @@ import sparkles.ui.layout : Frame;
 import sparkles.ui.components.editor : EditorViewOptions, editorLineSpans;
 import sparkles.ui.components.chrome : scrollbar,
     ScrollbarSpec;
-import sparkles.ui.state : ScrollAxis;
+import sparkles.ui.state : Axis;
 import sparkles.ui.style : BorderStyle, Decoration, Slot, TextStyle;
-import sparkles.ui.widget : Alignment, Builder, TextSpan, Widget, WidgetKind,
+import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind,
     WidgetTree;
 import sparkles.ui.wrap : TextWrap;
 
@@ -396,7 +396,7 @@ WidgetTree pickerView(size_t Capacity, size_t PromptCapacity)(
                 content: cast(long) state.rowCount,
                 viewport: cast(long) state.viewRows,
                 offset: cast(long) state.firstRow,
-                axis: ScrollAxis.vertical,
+                axis: Axis.y,
                 expandPercent: clampPercent(state.scroll.vAnim.percent),
                 hitId: hits.vBar.id),
                 cast(int) state.viewRows);
@@ -426,7 +426,7 @@ WidgetTree pickerView(size_t Capacity, size_t PromptCapacity)(
             content: cast(long) widest,
             viewport: cast(long) state.viewCols,
             offset: cast(long) state.hOffset,
-            axis: ScrollAxis.horizontal,
+            axis: Axis.x,
             // The eased expansion, as the semantic 0..100 the op carries —
             // never a pixel width, which is the bargain that let the five
             // rail-width copies be deleted.
@@ -527,7 +527,7 @@ private uint titledPanel(ref Builder builder, uint[] body,
     const titleRow = builder.add(Widget(kind: WidgetKind.row,
         children: [titleText],
         width: SizeSpec.fixed(geometry.panelCols),
-        alignX: Alignment.center));
+        alignX: Align.center));
     return builder.add(Widget(kind: WidgetKind.stack,
         children: [boxed, titleRow],
         width: SizeSpec.fixed(geometry.panelCols),

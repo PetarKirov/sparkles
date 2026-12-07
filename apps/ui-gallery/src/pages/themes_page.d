@@ -16,7 +16,7 @@ import sparkles.base.term_color : Color, RgbColor;
 import sparkles.ui.geometry : Insets, SizeSpec;
 import sparkles.ui.style : ColorScheme, schemeForBackground, Slot, TextStyle;
 import sparkles.ui.themes : builtinThemes;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind;
 
 import kit;
 import sparkles.ui.hit_ids : HitKey;
@@ -185,7 +185,7 @@ private uint scene(ref Builder b)
         label(b, "@@ hunk", Slot.diffHunk),
     ]);
     return b.add(Widget(kind: WidgetKind.column, children: rows, gap: 1,
-        width: SizeSpec.grow(), alignX: Alignment.start));
+        width: SizeSpec.grow(), alignX: Align.start));
 }
 
 /// What a press on `id` selects, or `size_t.max` when the id is not a theme row.

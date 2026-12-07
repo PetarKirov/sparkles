@@ -33,7 +33,7 @@ import sparkles.ui.components.dock : PaneId;
 import sparkles.ui.geometry : Insets, Point, Rect, SizeSpec;
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import sparkles.ui.style : Decoration, FontRole, Slot, TextStyle, TypeStep;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 
 import chrome : Layer, label, place, Place;
 import settings : ButtonLabels, SelectionMenu;
@@ -681,22 +681,22 @@ final class ActionMenu : Surface, SelfPlaced
         uint[] lines;
         if (mode != ButtonLabels.text)
             lines ~= b.add(Widget(kind: WidgetKind.text, text: look.icon, slot: slot,
-                alignX: Alignment.center, width: SizeSpec.grow(),
+                alignX: Align.center, width: SizeSpec.grow(),
                 textStyle: TextStyle(bold: bold, fontRole: FontRole.uiMono, typeStep: TypeStep.body)));
         if (mode != ButtonLabels.icon)
             lines ~= b.add(Widget(kind: WidgetKind.text, text: look.shortLabel, slot: slot,
-                alignX: Alignment.center, width: SizeSpec.grow(),
+                alignX: Align.center, width: SizeSpec.grow(),
                 textStyle: TextStyle(bold: bold, fontRole: FontRole.ui, typeStep: TypeStep.label)));
         const tall = ctx.targetRows > lines.length ? ctx.targetRows : cast(int) lines.length;
         return b.add(Widget(
             kind: WidgetKind.panel,
             children: [b.add(Widget(kind: WidgetKind.column, children: lines,
-                alignX: Alignment.center))],
+                alignX: Align.center))],
             width: width > 0 ? SizeSpec.fixed(width) : SizeSpec.fit_,
             height: SizeSpec.fixed(tall),
             padding: Insets(0, 1, 0, 1),
-            alignX: Alignment.center,
-            alignY: Alignment.center,
+            alignX: Align.center,
+            alignY: Align.center,
             hitId: cut ? 0 : hits_[a],
         ));
     }

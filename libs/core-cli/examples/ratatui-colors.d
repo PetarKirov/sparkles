@@ -31,7 +31,7 @@ import std.stdio : writeln;
 import sparkles.base.buffer : SharedBuffer;
 import sparkles.base.term_color : Color, ColorDepth, RgbColor;
 import sparkles.base.term_style : TermStyle, writeStyleTransition;
-import sparkles.base.text.width : Align, alignField;
+import sparkles.base.text.width : TextAlign, alignField;
 import sparkles.base.text.writers : writeInteger;
 import sparkles.base.term_caps : detectTermCaps;
 import sparkles.ui.components.header : drawHeader;
@@ -76,11 +76,11 @@ void renderNamed(ColorDepth depth)
         line.clear();
         num.clear();
         writeInteger(num, i);
-        alignField(line, num[], 2, Align.right);
+        alignField(line, num[], 2, TextAlign.right);
         line ~= "  ";
-        styledField(line, swatch, namedColors[i], 15, Align.center, depth);
+        styledField(line, swatch, namedColors[i], 15, TextAlign.center, depth);
         line ~= "  ";
-        styledField(line, asFg, namedColors[i], namedColors[i].length, Align.left, depth);
+        styledField(line, asFg, namedColors[i], namedColors[i].length, TextAlign.left, depth);
         writeln(line[]);
     }
 
@@ -91,21 +91,21 @@ void renderNamed(ColorDepth depth)
     writeln("Legibility — each name shown in its own color on five backgrounds:");
     static immutable int[] backgrounds = [-1, 0, 8, 7, 15]; // -1 = terminal default
     line.clear();
-    alignField(line, "", 13, Align.left);
+    alignField(line, "", 13, TextAlign.left);
     foreach (bg; backgrounds)
-        alignField(line, bg < 0 ? "Default" : namedColors[bg], 13, Align.left);
+        alignField(line, bg < 0 ? "Default" : namedColors[bg], 13, TextAlign.left);
     writeln(line[]);
     foreach (i; 0 .. 16)
     {
         const fg = Color.fromPalette(cast(ubyte) i);
         line.clear();
-        alignField(line, namedColors[i], 13, Align.left);
+        alignField(line, namedColors[i], 13, TextAlign.left);
         foreach (bg; backgrounds)
         {
             auto style = TermStyle(fg: fg);
             if (bg >= 0)
                 style.bg = Color.fromPalette(cast(ubyte) bg);
-            styledField(line, style, namedColors[i], 12, Align.left, depth);
+            styledField(line, style, namedColors[i], 12, TextAlign.left, depth);
             line ~= ' ';
         }
         writeln(line[]);
@@ -129,7 +129,7 @@ void renderIndexed(ColorDepth depth)
             const cell = TermStyle(fg: labelColor(i), bg: Color.fromPalette(i));
             num.clear();
             writeInteger(num, i);
-            styledField(line, cell, num[], 5, Align.center, depth);
+            styledField(line, cell, num[], 5, TextAlign.center, depth);
         }
         writeln(line[]);
     }
@@ -139,7 +139,7 @@ void renderIndexed(ColorDepth depth)
 /// `style`'s SGR when `depth` allows — so the padding carries the background
 /// too. No allocation: the padded text is written straight into `line`.
 void styledField(ref Line line, in TermStyle style, scope const(char)[] content,
-    size_t width, Align align_, ColorDepth depth)
+    size_t width, TextAlign align_, ColorDepth depth)
 {
     if (depth != ColorDepth.none)
         writeStyleTransition(line, TermStyle.init, style, depth);

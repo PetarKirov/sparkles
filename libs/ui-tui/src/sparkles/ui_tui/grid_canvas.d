@@ -1416,13 +1416,13 @@ column ends at the column's edge, not two cells short.
 private Point runOrigin(in DrawOp op) @safe
 {
     import sparkles.base.text.grapheme : visibleWidth;
-    import sparkles.ui.widget : Alignment;
+    import sparkles.ui.widget : Align;
 
     const slack = op.rect.width - cast(int) visibleWidth(op.text);
     if (slack <= 0)
         return op.rect.origin;
-    const align_ = cast(Alignment) op.visual.textAlign;
-    const dx = align_ == Alignment.end ? slack : align_ == Alignment.center ? slack / 2 : 0;
+    const align_ = cast(Align) op.visual.textAlign;
+    const dx = align_ == Align.end ? slack : align_ == Align.center ? slack / 2 : 0;
     return Point(op.rect.x + dx, op.rect.y);
 }
 
@@ -1433,9 +1433,9 @@ private Point runOrigin(in DrawOp op) @safe
 {
     import sparkles.ui.canvas : textRunOp;
     import sparkles.ui.style : Slot;
-    import sparkles.ui.widget : Alignment;
+    import sparkles.ui.widget : Align;
 
-    foreach (align_, x; [Alignment.start: ushort(0), Alignment.center: ushort(1), Alignment.end: ushort(2)])
+    foreach (align_, x; [Align.start: ushort(0), Align.center: ushort(1), Align.end: ushort(2)])
     {
         Grid g;
         g.resize(8, 1);

@@ -34,7 +34,7 @@ public import sparkles.input.events : formatKbdChord, formatSymbolChord;
 import sparkles.ui.geometry : Insets, SizeSpec;
 import sparkles.ui.hit_ids : HitBlock;
 import sparkles.ui.style : FontRole, Slot, TextStyle, TypeStep;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind;
 
 import sparkles.ui.keymap : Chord, ShiftReq;
 
@@ -318,7 +318,7 @@ private uint itemCell(ref Builder b, const(char)[] key, const(char)[] desc,
         slot: Slot.chromeAccent,
         textStyle: TextStyle(fontRole: FontRole.uiMono, typeStep: TypeStep.body),
         width: SizeSpec.fixed(keyWidth),
-        alignX: Alignment.end,
+        alignX: Align.end,
     ));
     const sepBuf = separatorText(st.separator);
     const sep = b.add(Widget(

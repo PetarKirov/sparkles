@@ -16,7 +16,7 @@ Successor design for `drawTable`, driven by the survey in
 | Authoring API       | Dense `Cell[][]` + `string[][]` sugar **and** sparse `Placement[]`; both lower to one HTML slot grid + shared renderer                                                                                                                                                                                                                                                                                                                                                             |
 | Config type         | New `TableProps` (replaces the `BoxProps` param — no caller passes it today)                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Glyphs              | A `TableGlyphs` struct embedded in `TableProps`, plus a mutable `TableGlyphs[string] stylePresets` registry (rounded/square/ascii/double/heavy, caller-extensible)                                                                                                                                                                                                                                                                                                                 |
-| Horizontal align    | Per-column (`TableProps.columnAligns`), `Align{inherit,left,center,right}`                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Horizontal align    | Per-column (`TableProps.columnAligns`), `TextAlign{inherit,left,center,right}`                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Vertical align      | Per-column (`TableProps.columnVAligns`), `VAlign{inherit,top,middle,bottom}`, built now                                                                                                                                                                                                                                                                                                                                                                                            |
 | Separators          | Independent toggles: `border`, `columnSeparators`, `rowSeparators`; plus `headerRows` / `headerCols` counts for a distinct rule after the header rows / stub columns                                                                                                                                                                                                                                                                                                               |
 | Wrapping / fit      | Per-column max content width **+** total-table `maxWidth` (separators & borders included); cells wrap on `\n` and width via `sparkles.base.text.wrap`; rows become multi-line                                                                                                                                                                                                                                                                                                      |
@@ -45,7 +45,7 @@ Both lower to the same internal **slot grid**, where coverage is derived from `a
 extent`, never stored.
 
 ```d
-enum Align  { inherit, left, center, right }   // horizontal, per-column
+enum TextAlign { inherit, left, center, right } // horizontal, per-column
 enum VAlign { inherit, top, middle, bottom }   // vertical, per-column
 
 struct Cell {                 // dense: Cell[][], covered slots omitted
@@ -90,7 +90,7 @@ struct TableProps {
     size_t[] columnMinWidths = null; // per-column CONTENT floor (caps still win) — keeps a
                                      // live/streaming table's geometry stable across frames
     // per-column alignment (array entry inherit or out-of-range ⇒ the default)
-    Align    defaultAlign   = Align.left;
+    TextAlign defaultAlign  = TextAlign.left;
     Align[]  columnAligns   = null;
     VAlign   defaultVAlign  = VAlign.top;
     VAlign[] columnVAligns  = null;
@@ -128,7 +128,7 @@ algorithms from data" principle).
 | cell wrapping            | `string[][] wrapCells(in SlotGrid, in size_t[], in TableProps)`                                                 | wrap each anchor on `\n` and to its field width via `sparkles.base.text.wrap`                                                   |
 | row heights              | `size_t[] resolveRowHeights(in SlotGrid, in string[][])`                                                        | per grid row = max wrapped-line count among its cells                                                                           |
 | geometry                 | `vSeg`, `hSeg`, `junctionGlyph`, `contentField`, `padTop` — `@safe pure nothrow @nogc`                          | segment presence, junction glyph, span field width, vertical offset                                                             |
-| horizontal align         | `alignField(content, F, Align)` — **from `sparkles.base.text.width`**                                           | pad content in field per column align                                                                                           |
+| horizontal align         | `alignField(content, F, TextAlign)` — **from `sparkles.base.text.width`**                                       | pad content in field per column align                                                                                           |
 | line builders            | `bodyBand(...)`, `separatorLine(...)`                                                                           | one text line each                                                                                                              |
 | top-level                | `drawTable(string[][] / Cell[][] / Placement[] / TableBuilder, TableProps = init)`, and `drawTable(ref W w, …)` | the table as a value (written into whatever consumes it; `.toString` for a string), or interleaved straight into the writer `w` |
 

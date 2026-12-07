@@ -23,7 +23,7 @@ import sparkles.base.term_control : PointerShape;
 import sparkles.input : InputCapabilities, PointerAction, PointerButton,
     PointerEvent;
 import sparkles.ui.geometry : Point, Rect;
-import sparkles.ui.state : CaptureState, ScrollAxis, ScrollbarState;
+import sparkles.ui.state : CaptureState, Axis, ScrollbarState;
 
 @safe:
 
@@ -342,11 +342,11 @@ pure nothrow @nogc:
 
     /// Converts a pointer event through the exact vertical track painters use.
     ScrollPointer vPointer(in PointerEvent p) const
-        => barPointer(p, vTrack, ScrollAxis.vertical, vLive);
+        => barPointer(p, vTrack, Axis.y, vLive);
 
     /// ditto for the horizontal track.
     ScrollPointer hPointer(in PointerEvent p) const
-        => barPointer(p, hTrack, ScrollAxis.horizontal, hLive);
+        => barPointer(p, hTrack, Axis.x, hLive);
 }
 
 /**
@@ -361,11 +361,11 @@ honest rather than a special case: the hit zone is derived from the frames the
 painter used, so it cannot drift from the drawing (`IXR27`), and the backends
 already resolve the thumb from the same rect.
 */
-ScrollPointer barPointer(in PointerEvent p, in Rect track, ScrollAxis axis,
+ScrollPointer barPointer(in PointerEvent p, in Rect track, Axis axis,
     bool live) pure nothrow @nogc
 {
     const primary = p.button == PointerButton.left;
-    const vertical = axis == ScrollAxis.vertical;
+    const vertical = axis == Axis.y;
     return ScrollPointer(
         over: live && p.action != PointerAction.leave
             && track.contains(p.pos),
@@ -418,8 +418,8 @@ per target.
 */
 struct ScrollView
 {
-    ScrollbarState v = ScrollbarState(ScrollAxis.vertical);
-    ScrollbarState h = ScrollbarState(ScrollAxis.horizontal);
+    ScrollbarState v = ScrollbarState(Axis.y);
+    ScrollbarState h = ScrollbarState(Axis.x);
     ScrollbarAnim vAnim;
     ScrollbarAnim hAnim;
 
@@ -799,7 +799,7 @@ unittest
     import sparkles.ui.components.chrome : scrollbar, ScrollbarSpec;
     import sparkles.ui.geometry : SizeSpec;
     import sparkles.ui.layout : layout;
-    import sparkles.ui.state : rectOfKey, ScrollAxis;
+    import sparkles.ui.state : rectOfKey, Axis;
     import sparkles.ui.widget : Builder, Widget, WidgetKind;
 
     enum size_t barKey = 4242;
@@ -810,7 +810,7 @@ unittest
         width: SizeSpec.fixed(7), height: SizeSpec.fixed(10)));
     const bar = scrollbar(b, ScrollbarSpec(
         content: e.content, viewport: e.viewport, offset: 0,
-        axis: ScrollAxis.vertical, key: barKey), e.track);
+        axis: Axis.y, key: barKey), e.track);
     const root = b.add(Widget(kind: WidgetKind.row, children: [spacer, bar]));
     auto tree = b.finish(root);
     auto frames = layout(tree);
@@ -825,7 +825,7 @@ unittest
     press.button = PointerButton.left;
     press.pos = Point(at.rect.x, at.rect.y + 2);
 
-    const sp = barPointer(press, at.rect, ScrollAxis.vertical, true);
+    const sp = barPointer(press, at.rect, Axis.y, true);
     assert(sp.over && sp.pressed);
     assert(sp.trackPos == 2, "track position is relative to the painted rect");
 
@@ -838,5 +838,5 @@ unittest
     // is the painted rect, not the pane's right edge.
     PointerEvent beside = press;
     beside.pos = Point(at.rect.x - 1, at.rect.y + 2);
-    assert(!barPointer(beside, at.rect, ScrollAxis.vertical, true).over);
+    assert(!barPointer(beside, at.rect, Axis.y, true).over);
 }

@@ -25,7 +25,7 @@ import sparkles.ui.geometry : Rect, SizeSpec;
 import sparkles.ui.layout : Frame;
 import sparkles.ui.components.scroll_view : ScrollExtents, ScrollPointer, ScrollView;
 import sparkles.ui.state : CaptureState, scrollbarThumbIntersectsCell;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.pixel_geometry : scrollbarMinExtentPx;
 
 @safe:

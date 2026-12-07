@@ -43,7 +43,7 @@ import sparkles.ui.pixel_geometry : arrowTriangle, borderRects, centredSpan, Cli
     scissorBoxOfStack, scrollbarMinExtentPx, scrollbarRail, shadowRect, shiftPx;
 import sparkles.ui.style : FontRole, Visual;
 import sparkles.ui.overlay.arrow : arrowCell, ArrowCell;
-import sparkles.ui.overlay.place : Side;
+import sparkles.base.geometry : Side;
 import sparkles.ui_vulkan.shading : Instance, QuadKind;
 import sparkles.ui_vulkan.text_rendering : TextRendering;
 

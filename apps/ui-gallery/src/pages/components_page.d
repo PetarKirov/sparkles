@@ -22,7 +22,7 @@ import sparkles.ui.components.scroll_view : ScrollExtents, ScrollView;
 import sparkles.ui.components.controls : ControlSize, slider;
 import sparkles.ui.state : ScrollState, scrollbarThumb;
 import sparkles.ui.style : Slot, TextStyle;
-import sparkles.ui.widget : Alignment, Builder, Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Builder, Widget, WidgetKind, WidgetTree;
 
 import kit;
 import scrollbars;
@@ -251,7 +251,7 @@ private uint glyphScrollbar(ref Builder b, in ScrollView sv,
         kind: WidgetKind.row,
         children: columns,
         width: SizeSpec.fixed(gutterCells),
-        alignX: Alignment.end,
+        alignX: Align.end,
         hitId: hitId,
     ));
 }

@@ -9,7 +9,7 @@ import sparkles.ui.components.scroll_body : ScrollBody, TouchPan, TouchStep;
 import sparkles.input : PointerEvent;
 import sparkles.ui.geometry : Insets, Point, SizeSpec;
 import sparkles.ui.style : Slot;
-import sparkles.ui.widget : Alignment, Builder, TextSpan, Widget, WidgetKind;
+import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind;
 import sparkles.fuzzy : TextRange;
 
 /// Viewport and hit routing are host policy; rows default to touch-sized targets.
@@ -63,7 +63,7 @@ PaletteView!Cmd viewCommandPalette(Cmd, size_t Capacity, size_t QueryBytes, Cont
         const closeNode = b.add(Widget(kind: WidgetKind.text, text: "✕",
             slot: Slot.muted, hitId: options.closeHit, padding: Insets(0, 1, 0, 1)));
         children ~= b.add(Widget(kind: WidgetKind.row, children: [titleNode, closeNode],
-            width: SizeSpec.grow(), alignY: Alignment.center));
+            width: SizeSpec.grow(), alignY: Align.center));
     }
     else
         children ~= b.add(Widget(kind: WidgetKind.text, text: options.title, slot: Slot.docs));
@@ -106,7 +106,7 @@ PaletteView!Cmd viewCommandPalette(Cmd, size_t Capacity, size_t QueryBytes, Cont
             if (label.length) row ~= b.add(Widget(kind: WidgetKind.text, text: label, slot: Slot.muted));
         }
         const rowNode = b.add(Widget(kind: WidgetKind.row, children: row, gap: 1,
-            padding: Insets(0, 1, 0, 1), alignY: Alignment.center,
+            padding: Insets(0, 1, 0, 1), alignY: Align.center,
             height: SizeSpec.fixed(rowH), width: SizeSpec.grow(),
             hitId: options.rowHits[result.choices.length],
             slot: index == state.selection ? Slot.selection : Slot.surface,

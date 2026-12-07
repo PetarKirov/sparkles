@@ -11,7 +11,7 @@ than the pixel ones, and no target kept the arrow inside its box.
 */
 module sparkles.ui.overlay.arrow;
 
-import sparkles.ui.overlay.place : Side;
+import sparkles.base.geometry : Side;
 
 @safe pure nothrow @nogc:
 
