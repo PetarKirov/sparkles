@@ -651,6 +651,13 @@ Expected!(string[], string) appendRecords(string gitDir, string remote, string s
         const commit = git(gitDir, commitArgs ~ tree, identityEnv());
         if (!commit.ok)
             return err!(string[])("cannot create a signed commit with " ~ signingKey);
+        // OBH8: a commit the allowed signers do not trust would end the history
+        // for every later appender, which refuses to build on it: never push one.
+        const made = historyCommits(opened.value, commit.output.strip);
+        if (made.length == 0 || !made[0].trusted)
+            return err!(string[])("refusing to push a commit signed with "
+                ~ (signingKey.length ? signingKey : "git's default signing key")
+                ~ ": the allowed signers (" ~ signersFile ~ ") do not list it; pass --signing-key with a listed key");
         const pushed = git(gitDir, ["push", "--quiet", "origin", commit.output.strip ~ ":" ~ historyRef]);
         if (pushed.ok)
         {
@@ -698,6 +705,12 @@ unittest
         RecordFiles(id, ["run.json": format(run, id, placement),
             "tasks/0.json": format(`{"tasks":[{"id":"test:base:unittest:serial","metrics":{"task.wall":%d}}]}`,
                 wall)]));
+
+    // An appender whose key the allowed signers do not list pushes nothing.
+    const unlisted = appendRecords(buildPath(root, "unlisted.git"), remote, signers,
+        [rec("gh-1-1-0123456789ab-1", "p", 10)], buildPath(root, "evil"), "append with an unlisted key");
+    assert(unlisted.hasError && unlisted.error.canFind("do not list"), unlisted.hasError ? unlisted.error : "pushed");
+    assert(!git(remoteDir, ["rev-parse", "--verify", "--quiet", historyRef]).ok, "nothing reached the remote");
 
     const appender = buildPath(root, "appender.git");
     const first = appendRecords(appender, remote, signers, [rec("gh-1-1-0123456789ab-1", "p", 10)],
