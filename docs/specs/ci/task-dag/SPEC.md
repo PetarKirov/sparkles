@@ -840,10 +840,11 @@ every other action **must** start as soon as its own commit allows. A wrong
 prediction **must** cost only time. Each package the toolchain table lists for
 other hosts (the WebAssembly modules) **must** be planned once per host it
 lists (build-graph BGH2), the rest for the build platform. A package planning
-refuses **must** build with dub in one more worktree, walked oldest first, as
-tasks of the same run, with its host's compiler when it has one. A package
-**must** count as built at a commit for a host when every link of its
-application for that host, or its dub build, succeeds there.
+refuses **must** fail at that commit, its report naming the refusal, and
+**must not** be built any other way (no dub, build-graph E7); under
+`--fail-fast` a refusal **must** end the run before anything executes. A
+package **must** count as built at a commit for a host when every link of its
+application for that host succeeds there.
 
 **CIC22: A heavy run is contained.** On Linux under systemd, `ci test`, `ci
 pipeline`, `ci commits build-each` and the example commands **must** run in a

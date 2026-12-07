@@ -402,8 +402,8 @@ the cache commands run as one-node graphs; `ci commits build-each` runs
 every commit of its range as one graph against the shared store (CIC21), a
 worktree per commit, an action a commit shares with the one before it
 waiting to reuse that one's result, each WebAssembly module planned for every
-host the toolchain table lists (build-graph E5), and any package planning
-refuses built by dub as tasks of the same run; `ci cache gc-r2` fans its
+host the toolchain table lists (build-graph E5), and a package planning
+refuses failing at that commit, never built with dub; `ci cache gc-r2` fans its
 requests out on threads.
 
 The gate's fixtures run `ci stats` over canned GitHub responses
@@ -501,10 +501,12 @@ check may sample one: its generated root module, which lies in the run
 directory, is the first source LDC is given (build graph BGA5), and the path
 AddressSanitizer stores is the last emitted one's, a source in the tree.
 
-The dub path keeps each route: the watch rounds plan `dub test` legs as
-tasks (`watch_round.d`), `ci commits build-each` builds a package planning
-refuses with dub (`each_commit.refusedUnit.byNameAndHost`), and the
-forwarding `dub` falls back to dub (`dub_forward.rules.decide`). Oracle `m12`
+The dub path keeps two routes: the watch rounds plan `dub test` legs as
+tasks (`watch_round.d`), and the forwarding `dub` falls back to dub
+(`dub_forward.rules.decide`). `ci commits build-each` keeps none: a package
+planning refuses fails at that commit
+(`each_commit.refusedUnit.byNameAndHost`,
+`each_commit.failureReport.namesTheCommitAndThePackage`). Oracle `m12`
 gives eight examples that each sleep a random time the same outcomes and the
 same transcript, times aside, over six runs at one and at eight weighted units, and a fail-fast run that cancels an
 example waiting on a child leaves none of its processes alive: the

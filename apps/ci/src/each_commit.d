@@ -262,6 +262,7 @@ struct CommitFailure
 {
     RangeCommit commit;
     string pkg;
+    string why; /// planning's refusal, when the graph would not build it
 }
 
 /// The closing report, one line per failure, oldest commit first.
@@ -276,7 +277,8 @@ string failureReport(in CommitFailure[] failures, size_t commits,
     string s = text(failures.length, " build(s) failed across ", commits,
         " commit(s):");
     foreach (f; failures)
-        s ~= text("\n  ", f.commit.sha, "  :", f.pkg, "  ", f.commit.subject);
+        s ~= text("\n  ", f.commit.sha, "  :", f.pkg, "  ", f.commit.subject,
+            f.why.length ? text("\n      refused: ", f.why) : "");
     return s;
 }
 
@@ -288,6 +290,9 @@ unittest
     const f = [CommitFailure(RangeCommit("7bf3f4b", "feat: x"), "hue")];
     assert(failureReport(f, 3, 2)
         == "1 build(s) failed across 3 commit(s):\n  7bf3f4b  :hue  feat: x");
+    const refused = [CommitFailure(RangeCommit("7bf3f4b", "feat: x"), "store", "store: BGV4")];
+    assert(failureReport(refused, 3, 2)
+        == "1 build(s) failed across 3 commit(s):\n  7bf3f4b  :store  feat: x\n      refused: store: BGV4");
 }
 
 /++

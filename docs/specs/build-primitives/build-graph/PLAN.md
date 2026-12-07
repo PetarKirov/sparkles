@@ -323,7 +323,7 @@ the build platform, and native compilation as the case where the two agree.
 - **Callers:** `--host` for `ci test --build-only` and `ci commits build-each`;
   the WebAssembly modules and their previews listed by
   `nix/packages/wasm-modules.nix`, so build-each builds them on the graph and
-  dub only what planning refuses.
+  fails a commit whose planning refuses one.
 
 Gate:
 
@@ -700,6 +700,8 @@ Gate:
   store on a second invocation.
 - No workflow, hook or Nix derivation that builds repository code starts dub,
   except the Nix backend's own builds until E4 replaces them.
+- `ci commits build-each` starts no dub process: a package planning refuses
+  fails at that commit, naming the refusal (ci CIC21).
 
 Progress, by the gate's items (`ci docs verify` names `ci examples verify`,
 the Markdown runner):
