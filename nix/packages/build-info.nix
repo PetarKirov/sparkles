@@ -7,14 +7,21 @@
   perSystem =
     { pkgs, ... }:
     let
-      # ELF `.build_info`, Mach-O `__DATA,__build_info`, PE `.bldinfo`.
+      # ELF `.build_info`, Mach-O `__BUILD_INFO,__build_info`, PE `.bldinfo`.
       # Android `.so` files are ELF even when the builder is Linux; that
       # caller passes `.build_info` itself.
+      #
+      # The Mach-O section gets a segment of its own. Added to `__DATA`,
+      # llvm-objcopy places it after the zero-fill sections and grows
+      # `__DATA` without moving `__LINKEDIT`: when the zero-fill ends on a
+      # page boundary the two segments overlap, and macOS kills the binary
+      # at exec ("ASP: Security policy would not allow process"). A new
+      # segment goes at the next free address, after every other one.
       buildInfoSectionName =
         if pkgs.stdenv.hostPlatform.isWindows then
           ".bldinfo"
         else if pkgs.stdenv.hostPlatform.isDarwin then
-          "__DATA,__build_info"
+          "__BUILD_INFO,__build_info"
         else
           ".build_info";
 
