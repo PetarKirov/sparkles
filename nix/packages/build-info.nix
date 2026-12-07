@@ -62,7 +62,22 @@
         + lib.optionalString (lib.hasInfix "," section && pkgs.stdenv.hostPlatform.isDarwin) ''
 
           PATH=${pkgs.cctools}/bin:$PATH ${pkgs.darwin.sigtool}/bin/codesign -f -s - ${target}
+          ${machoSegmentsDisjoint target}
         '';
+
+      # Fails when two segments of a Mach-O overlap in memory, the layout
+      # macOS refuses to exec (see `buildInfoSectionName`). A section's
+      # `segname` line follows its segment's `vmsize`, so `seg` is the
+      # segment's own name when `vmsize` is read.
+      machoSegmentsDisjoint = target: ''
+        llvm-objdump --macho --private-headers ${target} \
+          | ${pkgs.gawk}/bin/awk '$1 == "segname" { seg = $2 }
+              $1 == "vmaddr" { at = strtonum($2) }
+              $1 == "vmsize" && seg != "__PAGEZERO" { printf "%d %d %s\n", at, at + strtonum($2), seg }' \
+          | sort -n \
+          | ${pkgs.gawk}/bin/awk 'NR > 1 && $1 < end { printf "Mach-O segments overlap: %s ends at %#x, %s starts at %#x\n", last, end, $3, $1 > "/dev/stderr"; bad = 1 }
+              { end = $2; last = $3 } END { exit bad }'
+      '';
 
       # Direct native inputs, keyed by pname. A `dev` output is dropped
       # when that pname is already listed, whatever order the list has.
