@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/ci-minimal","series":"b9a66c891b5ca22d7ea3ac48e5855716841e0d3a0667da083a2f73d8c55ddfad","outcome":"passed","start":300,"end":5224549400,"metrics":{"task.wall":5224549100}}]}

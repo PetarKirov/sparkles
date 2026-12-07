@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:android/terminal-raylib-apk","series":"1e9937df590bf84a801a89ed38ffa10293c0da49c8539bc11ae7dcf52c94709f","outcome":"passed","start":200,"end":44332614900,"metrics":{"task.wall":44332614700}}]}

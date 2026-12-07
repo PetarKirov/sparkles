@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/editor","series":"34baab82a3d68ca3a58e141b7742215c80e11593f753fa2e34846e3283d1d571","outcome":"passed","start":400,"end":13273776900,"metrics":{"task.wall":13273776500}}]}

@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:android/hue-raylib-apk","series":"29922c27fcea15cba3da36be2e889cc1dcbd607c8ab8e808c1f768a78b04be32","outcome":"passed","start":100,"end":59102914500,"metrics":{"task.wall":59102914400}}]}
