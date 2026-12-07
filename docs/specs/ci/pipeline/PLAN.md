@@ -238,6 +238,27 @@ evaluated again. What remained of a warm plan was mostly the narinfo
 requests, one at a time; they now run sixteen at a time (CPD16): 298
 outputs in 0.35 s instead of 2.2 s, the plan byte-identical.
 
+## Pull request C — Nix outputs as task nodes
+
+| Milestone | Obligations  | Status      |
+| --------- | ------------ | ----------- |
+| P16       | CPD11, CPD20 | in progress |
+
+### P16: Nix outputs as task nodes
+
+Each output the plan finds missing becomes a task node (CPD11, CPD20): its
+prerequisites are the other missing outputs of its system whose derivation
+its own derivation's closure holds, and the outputs an edge joins pack into
+one build job, weighed together, so a chain is built once. A build job runs
+its outputs as a task graph, `ci pipeline build`: one `nix build` node per
+output, the plan's edges, a node fresh when every required cache holds its
+output, at most `maxParallelBuilds` at once, each recorded as
+`nix-build:<item>`. Local `ci pipeline` runs the same graph for the host's
+system instead of skipping the Nix builds. **Accept:** `ci-minimal` and
+`ci`, which wraps it, land in one build job; a build job whose outputs the
+cache already holds builds nothing; the plan stays byte-identical across
+repeated runs (CIP5).
+
 ## Separate efforts
 
 - **HTTP client.** HTTP/1.1 and HTTP/2 over Event Horizon in `sparkles:http`,
