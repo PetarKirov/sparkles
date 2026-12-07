@@ -275,7 +275,7 @@ immutable Duration[] fetchRetryDelays = [dur!"seconds"(2), dur!"seconds"(8), dur
 /// A GET that fails transiently ($(LREF transientFailure)) is repeated after
 /// each of $(LREF fetchRetryDelays); any other method is sent once, since
 /// repeating a write may not be safe.
-Result!T fetchAndDeserializeJson(T)(
+Result!T fetchAndDeserializeJson(T, bool bounded = false)(
     string url,
     string method = "GET",
     string body = null,
@@ -284,7 +284,7 @@ Result!T fetchAndDeserializeJson(T)(
 {
     import core.thread : Thread;
 
-    auto result = fetchAndDeserializeJsonOnce!T(url, method, body, extraHeaders);
+    auto result = fetchAndDeserializeJsonOnce!(T, bounded)(url, method, body, extraHeaders);
     if (method != "GET")
         return result;
     foreach (delay; fetchRetryDelays)
@@ -292,7 +292,7 @@ Result!T fetchAndDeserializeJson(T)(
         if (!result.hasError || !transientFailure(result.error))
             break;
         Thread.sleep(delay);
-        result = fetchAndDeserializeJsonOnce!T(url, method, body, extraHeaders);
+        result = fetchAndDeserializeJsonOnce!(T, bounded)(url, method, body, extraHeaders);
     }
     return result;
 }
@@ -303,7 +303,7 @@ Result!T fetchAndDeserializeJson(T)(
 /// functions: those throw `HTTPStatusException` on any non-2xx status *before*
 /// returning content, which would discard GitHub's explanatory error body.
 /// `perform` only throws on transport-level failures (still handled by the catch).
-private Result!T fetchAndDeserializeJsonOnce(T)(
+private Result!T fetchAndDeserializeJsonOnce(T, bool bounded)(
     string url,
     string method = "GET",
     string body = null,
@@ -313,6 +313,11 @@ private Result!T fetchAndDeserializeJsonOnce(T)(
     try
     {
         auto http = HTTP(url);
+        static if (bounded)
+        {
+            http.connectTimeout = dur!"seconds"(10);
+            http.operationTimeout = dur!"seconds"(30);
+        }
         // PATCH joins GET/POST for the issue-state writes in `link_rot`; an
         // unknown verb falls back to GET rather than silently sending a body
         // under the wrong method.
