@@ -82,6 +82,9 @@ overlay nested in another takes the higher of the two bands, so it never paints
 below its parent. An overlay is open for a frame when its node is in that
 frame's tree and visible, and its anchor has not scrolled out of view
 (`Frame.overlayHidden`). A view closes an overlay by no longer building it.
+One placement refused, with no allowed adjustment bringing it inside its
+boundary, is still placed at the best attempt; `Frame.overlayRefused` and
+`OverlayRecord.refused` say so, for the view to close it as `unplaceable`.
 
 | Symbol                            | Meaning                                                                      |
 | --------------------------------- | ---------------------------------------------------------------------------- |

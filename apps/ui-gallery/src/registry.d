@@ -199,6 +199,14 @@ enum size_t propertyPageIndex = () {
     assert(0, "the Property page left the catalog");
 }();
 
+/// The Overlays page's index: an open menu there takes Escape first.
+enum size_t overlaysPageIndex = () {
+    foreach (i, ref p; pages)
+        if (p.title == "Overlays")
+            return i;
+    assert(0, "the Overlays page left the catalog");
+}();
+
 /// The Terminal page's index — the shell needs it by name: keyboard capture
 /// applies only while that page shows, and no other page is special.
 enum size_t terminalPageIndex = () {

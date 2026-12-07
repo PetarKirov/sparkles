@@ -1465,6 +1465,9 @@ struct WorkspaceTui
         dirty = true;
     }
 
+    // A left press a pinned popup spent before the dock saw it is held.
+    private bool popupDragHeld;
+
     bool handle(in Event e) @system
     {
         // The columns palette is modal like the settings pane (`DSB3`):
@@ -1686,7 +1689,35 @@ struct WorkspaceTui
         // Everything positional — and the keys the panes own — is routed by
         // the container (DCK13): capture first, then dividers, then the
         // pane under the pointer, with coordinates already pane-local.
+        // A press a pinned popup's dismissal spends (`DSM5`) is no divider's
+        // or pane's: the dock never routes it.
+        // Its drags are the popup's too, until the release, which the dock
+        // still sees (it holds no capture to end) and which completes the
+        // dismissal below.
+        bool popupSpent;
+        e.match!((in PointerEvent p) {
+            if (p.button != PointerButton.left)
+                return;
+            if (p.action == PointerAction.press)
+                popupSpent = popupDragHeld
+                    = viewer.pressOffTextSpent(Point(p.pos.x, p.pos.y));
+            else if (p.action == PointerAction.drag)
+                popupSpent = popupDragHeld;
+            else if (p.action == PointerAction.release)
+                popupDragHeld = false;
+        }, (_) {});
+        if (popupSpent)
+            return true;
         const r = dock.handle(e);
+        // A move routed anywhere but the document (another pane, a divider,
+        // nothing) leaves the document's text.
+        if (r.kind != RouteKind.pane || r.pane != docPane)
+            e.match!((in PointerEvent p) {
+                if (p.action == PointerAction.move)
+                    viewer.pointerLeftText();
+                else if (p.button == PointerButton.left)
+                    viewer.pointerOutsideText(p.action, Point(p.pos.x, p.pos.y));
+            }, (_) {});
         // Routing refreshed both divider and bar hover from the very frames
         // paint consumes. Compose content-level fence chrome after it.
         e.match!((in PointerEvent p) {

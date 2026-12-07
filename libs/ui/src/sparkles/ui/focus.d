@@ -34,7 +34,10 @@ module sparkles.ui.focus;
 import sparkles.input.events : Key, KeyEvent;
 
 import sparkles.ui.keymap : Chord, matches;
+import sparkles.input.capability : InputCapabilities;
+import sparkles.ui.overlay.arena : eachOverlay, floats, OverlayFocus;
 import sparkles.ui.state : FocusState;
+import sparkles.ui.widget : Visibility, WidgetTree;
 
 // ---------------------------------------------------------------------------
 // Edge-aware traversal over an element order (MDL5).
@@ -78,6 +81,119 @@ FocusMove move(in FocusState f, scope const size_t[] order, int step)
     return FocusMove(FocusState(order[to]));
 }
 
+
+// ---------------------------------------------------------------------------
+// The focus order a tree implies, with its overlays spliced in (MDL4).
+// ---------------------------------------------------------------------------
+
+/**
+The focus order of `tree` (`MDL4`): every visible `focusable` widget's
+`hitId`, in tree order, with each open overlay that takes focus spliced in
+immediately after its trigger — the nearest focusable widget it hangs from.
+So an overlay can be appended last in the tree without breaking Tab: Tab from
+the trigger enters it, and Tab off its last element leaves it for whatever
+followed the trigger.
+
+An overlay whose `OverlaySpec.focus` is `contain` (a dialog) is a scope of its
+own: while the frontmost such overlay is open, the order is its elements
+only, and Tab wraps inside it (`MDL3`). A modal overlay is one too, whatever
+its focus: what it blocks takes no keys (`MDL1`), so Tab cannot land there.
+*/
+size_t[] focusTargets(F)(in WidgetTree tree, in F[] frames)
+{
+    if (!tree.nodes.length)
+        return null;
+    // Only the overlays the frame has open — the arena's walk, which drops
+    // one whose anchor scrolled away and one past the cap — take focus, and
+    // the frontmost containing one owns the whole order.
+    auto open = new bool[](tree.nodes.length);
+    uint scope_ = tree.root;
+    eachOverlay!((uint idx, uint parent, bool closing) {
+        open[idx] = !closing;
+        if (!closing && (tree.nodes[idx].overlay.focus == OverlayFocus.contain
+                || tree.nodes[idx].overlay.modal))
+            scope_ = idx;
+    })(tree, frames);
+    return orderUnder(tree, scope_, open);
+}
+
+private size_t[] orderUnder(in WidgetTree tree, uint root, scope const bool[] open)
+    @safe pure nothrow
+{
+
+    static struct Splice
+    {
+        ptrdiff_t after; // index in `order` of the trigger; -1 = before all
+        uint overlay;
+    }
+
+    size_t[] order;
+    Splice[] splices;
+
+    void walk(uint idx, ptrdiff_t trigger)
+    {
+        const node = tree.nodes[idx];
+        if (node.visibility != Visibility.visible)
+            return;
+        if (node.focusable && node.hitId != 0)
+        {
+            order ~= node.hitId;
+            trigger = cast(ptrdiff_t) order.length - 1;
+        }
+        foreach (ci; node.children)
+        {
+            if (!floats(tree, ci))
+                walk(ci, trigger);
+            else if (open[ci] && tree.nodes[ci].overlay.focus == OverlayFocus.enter)
+                splices ~= Splice(trigger, ci);
+        }
+    }
+
+    walk(root, -1);
+    // Insert from the back so earlier indices hold. A stable sort keeps the
+    // overlays of one trigger in tree order; inserting them last-first at the
+    // same index then leaves the first of them first.
+    foreach (i; 1 .. splices.length) // insertion sort: stable, and a handful
+        for (size_t j = i; j > 0 && splices[j - 1].after > splices[j].after; --j)
+        {
+            const t = splices[j - 1];
+            splices[j - 1] = splices[j];
+            splices[j] = t;
+        }
+    foreach_reverse (s; splices)
+    {
+        const at = cast(size_t)(s.after + 1);
+        order = order[0 .. at] ~ orderUnder(tree, s.overlay, open) ~ order[at .. $];
+    }
+    return order;
+}
+
+/**
+Where focus goes when an overlay closes (`MDL6`): back to `trigger`, but only
+if focus is still inside the closing overlay (`inside` is its order, from
+$(LREF focusTargets) of its subtree) or nowhere. If the application already
+moved it elsewhere, the toolkit leaves it there.
+*/
+FocusState restoredFocus(in FocusState current, scope const size_t[] inside, size_t trigger)
+    @safe pure nothrow @nogc
+{
+    if (current.focused == 0)
+        return FocusState(trigger);
+    foreach (id; inside)
+        if (id == current.focused)
+            return FocusState(trigger);
+    return current;
+}
+
+/**
+Whether an overlay opening now takes initial focus (`MDL7`). Never for a
+touch-opened one: focusing a text field in it would raise the soft keyboard,
+which takes the room the overlay was just placed in. `byPointer` says the
+opening gesture was a pointer's, not a key's.
+*/
+bool takesInitialFocus(OverlayFocus policy, bool byPointer, in InputCapabilities caps)
+    @safe pure nothrow @nogc
+    => policy != OverlayFocus.none && !(byPointer && !caps.hover);
 // ---------------------------------------------------------------------------
 // Scope-level keyboard focus.
 // ---------------------------------------------------------------------------
@@ -292,4 +408,147 @@ unittest
     assert(checkGrab(g, KeyEvent(Key.char_, ']', Mods(ctrl: true)), policy)
         == GrabVerdict.released);
     assert(!g.active, "a release chord ends it, consuming the key");
+}
+
+/// The V3 gate (`MDL4`, `MDL5`): a menu written last in the tree is spliced
+/// into the focus order right after its trigger. Tab from the trigger enters
+/// it, Tab off its last item leaves it for what followed the trigger, and
+/// Shift-Tab walks back the same way.
+@("ui.focus.focusTargets.overlaySplicedAfterItsTrigger")
+@safe unittest
+{
+    import sparkles.ui.layout : layout;
+    import sparkles.ui.overlay.arena : OverlaySpec;
+    import sparkles.ui.widget : Builder, Widget, WidgetKind;
+
+    WidgetTree treeWith(OverlayFocus focus)
+    {
+        auto b = Builder();
+        uint item(string t, size_t id)
+            => b.add(Widget(kind: WidgetKind.text, text: t, hitId: id, focusable: true));
+        const menu = b.add(Widget(kind: WidgetKind.popup, overlay: OverlaySpec(focus: focus),
+            children: [b.add(Widget(kind: WidgetKind.column,
+                children: [item("rename", 21), item("delete", 22)]))]));
+        // The trigger holds the menu as its child; the menu paints last.
+        const trigger = b.add(Widget(kind: WidgetKind.row, hitId: 2, focusable: true,
+            children: [b.add(Widget(kind: WidgetKind.text, text: "actions")), menu]));
+        return b.finish(b.add(Widget(kind: WidgetKind.column, children: [
+            item("first", 1), trigger, item("after", 3),
+            b.add(Widget(kind: WidgetKind.text, text: "not focusable", hitId: 4))])));
+    }
+
+    auto closed = treeWith(OverlayFocus.none);
+    assert(focusTargets(closed, layout(closed)) == [1, 2, 3], "a non-focusing overlay adds nothing");
+
+    auto open = treeWith(OverlayFocus.enter);
+    const order = focusTargets(open, layout(open));
+    assert(order == [1, 2, 21, 22, 3], "spliced right after its trigger");
+
+    FocusState f = FocusState(2);
+    f = move(f, order, +1).state;
+    assert(f.focused == 21, "Tab from the trigger enters the menu");
+    f = move(f, order, +1).state;
+    f = move(f, order, +1).state;
+    assert(f.focused == 3, "and Tab off its last item leaves it");
+    f = move(f, order, -1).state;
+    assert(f.focused == 22, "Shift-Tab goes back in");
+    f = move(move(f, order, -1).state, order, -1).state;
+    assert(f.focused == 2, "and back out to the trigger");
+}
+
+/// A containing overlay is the whole order while it is open (`MDL3`): Tab
+/// wraps among its buttons and never reaches the page beneath.
+/// Two menus on one trigger keep their tree order, even when a nested
+/// trigger's menu comes between them in the walk; and a menu the frame does
+/// not show, its anchor scrolled out of view, takes no focus (`MDL4`).
+@("ui.focus.focusTargets.splicesKeepTreeOrderAndFollowTheFrame")
+@safe unittest
+{
+    import sparkles.ui.geometry : SizeSpec;
+    import sparkles.ui.layout : layout;
+    import sparkles.ui.overlay.arena : OverlaySpec;
+    import sparkles.ui.widget : Builder, Widget, WidgetKind;
+
+    auto b = Builder();
+    uint item(string t, size_t id)
+        => b.add(Widget(kind: WidgetKind.text, text: t, hitId: id, focusable: true));
+    uint menu(string t, size_t id)
+        => b.add(Widget(kind: WidgetKind.popup, overlay: OverlaySpec(focus: OverlayFocus.enter),
+            children: [item(t, id)]));
+    const inner = b.add(Widget(kind: WidgetKind.row, hitId: 2, focusable: true,
+        children: [b.add(Widget(kind: WidgetKind.text, text: "inner")), menu("in", 20)]));
+    const outer = b.add(Widget(kind: WidgetKind.row, hitId: 1, focusable: true,
+        children: [inner, menu("first", 30), menu("second", 40)]));
+    // A trigger scrolled out of a one-row viewport: its menu is hidden.
+    const gone = b.add(Widget(kind: WidgetKind.row, hitId: 5, focusable: true,
+        children: [b.add(Widget(kind: WidgetKind.text, text: "below")), menu("hidden", 50)]));
+    const viewport = b.add(Widget(kind: WidgetKind.column, height: SizeSpec.fixed(1), clipY: true,
+        children: [b.add(Widget(kind: WidgetKind.text, text: "visible row")), gone]));
+    auto tree = b.finish(b.add(Widget(kind: WidgetKind.column, children: [outer, viewport])));
+    assert(focusTargets(tree, layout(tree)) == [1, 30, 40, 2, 20, 5]);
+}
+
+@("ui.focus.focusTargets.containingOverlayOwnsTheOrder")
+@safe unittest
+{
+    import sparkles.ui.layout : layout;
+    import sparkles.ui.overlay.arena : OverlaySpec;
+    import sparkles.ui.widget : Builder, Widget, WidgetKind;
+
+    auto b = Builder();
+    uint item(string t, size_t id)
+        => b.add(Widget(kind: WidgetKind.text, text: t, hitId: id, focusable: true));
+    const dlg = b.add(Widget(kind: WidgetKind.popup, overlay: OverlaySpec(focus: OverlayFocus.contain),
+        children: [b.add(Widget(kind: WidgetKind.row, children: [item("ok", 31), item("cancel", 32)]))]));
+    const page = b.add(Widget(kind: WidgetKind.row, children: [item("page", 1), dlg]));
+    auto tree = b.finish(b.add(Widget(kind: WidgetKind.column, children: [page, item("more", 2)])));
+    const order = focusTargets(tree, layout(tree));
+    assert(order == [31, 32]);
+    assert(FocusState(32).next(order).focused == 31, "Tab wraps inside it");
+}
+
+/// A modal overlay scopes the order whatever its focus (`MDL1`): Tab never
+/// lands on what it blocks.
+@("ui.focus.focusTargets.modalOverlayOwnsTheOrder")
+@safe unittest
+{
+    import sparkles.ui.layout : layout;
+    import sparkles.ui.overlay.arena : OverlaySpec;
+    import sparkles.ui.widget : Builder, Widget, WidgetKind;
+
+    auto b = Builder();
+    uint item(string t, size_t id)
+        => b.add(Widget(kind: WidgetKind.text, text: t, hitId: id, focusable: true));
+    const hint = b.add(Widget(kind: WidgetKind.popup, overlay: OverlaySpec(modal: true),
+        children: [b.add(Widget(kind: WidgetKind.text, text: "wait"))]));
+    const page = b.add(Widget(kind: WidgetKind.row, children: [item("page", 1), hint]));
+    auto tree = b.finish(b.add(Widget(kind: WidgetKind.column, children: [page, item("more", 2)])));
+    assert(focusTargets(tree, layout(tree)).length == 0, "nothing beneath it takes focus");
+}
+
+/// Restoration is guarded (`MDL6`): focus returns to the trigger only if it
+/// was still inside the closing overlay, or nowhere.
+@("ui.focus.restoredFocus.onlyFromInside")
+@safe pure nothrow @nogc
+unittest
+{
+    static immutable size_t[2] inside = [21, 22];
+    assert(restoredFocus(FocusState(22), inside[], 2).focused == 2);
+    assert(restoredFocus(FocusState(0), inside[], 2).focused == 2);
+    assert(restoredFocus(FocusState(7), inside[], 2).focused == 7,
+        "the application moved it: the toolkit does not fight it");
+}
+
+/// A touch-opened overlay takes no initial focus (`MDL7`): no soft keyboard
+/// eats the room it was just placed in.
+@("ui.focus.takesInitialFocus.notOnTouch")
+@safe pure nothrow @nogc
+unittest
+{
+    import sparkles.input.capability : mousePointer, touchPointer;
+
+    assert(takesInitialFocus(OverlayFocus.contain, true, mousePointer));
+    assert(!takesInitialFocus(OverlayFocus.contain, true, touchPointer));
+    assert(takesInitialFocus(OverlayFocus.contain, false, touchPointer), "a key opened it");
+    assert(!takesInitialFocus(OverlayFocus.none, false, mousePointer));
 }

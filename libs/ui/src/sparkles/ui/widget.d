@@ -168,6 +168,9 @@ struct Widget
 
     uint[] children;         /// child node indices (empty for leaves)
     size_t hitId;            /// hover/hit id (0 = not hit-testable)
+    /// Keyboard focus can rest here (`MDL4`): its `hitId` joins the focus
+    /// order `focusTargets` derives, in tree order.
+    bool focusable;
     /// The column, in cells from the node's left edge, of the text cursor this
     /// node shows (`EDR1` with the host cursor, ui-app `HST20`); `-1` for none.
     /// The host places its own cursor there once the tree is laid out.
@@ -214,6 +217,9 @@ struct Widget
     bool scrollsX;
 
     bool paintBackground;    /// fill `slot`'s background (box/panel/popup)
+    /// The background is a scrim at this opacity (`MDL9`): it dims what lies
+    /// under it, glyphs included, on every target. 0 = not a scrim.
+    ubyte scrimAlpha;
 
     /// The theme's syntax channel at node level (the widget twin of
     /// `TextSpan.fg`): $(B resolved) colors that bypass slot resolution, for

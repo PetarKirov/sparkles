@@ -524,6 +524,13 @@ DismissReason anchorCause(AnchorVerdict v)
 bool anchorHides(AnchorVerdict v) => v == AnchorVerdict.hidden;
 
 /**
+What placement did to an overlay this frame (`DSM1`): one no allowed
+adjustment could bring inside its boundary (`OverlayRecord.refused`, from
+`PlaceVerdict.refused`) is `unplaceable`, a close no policy refuses.
+*/
+DismissReason placementCause(bool refused) => refused ? DismissReason.unplaceable : DismissReason.none;
+
+/**
 Whether a target can offer `cause` at all (`DSM7`, `DSM10`).
 
 A terminal cannot see the window deactivate unless focus reporting was

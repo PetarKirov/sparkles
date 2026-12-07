@@ -44,7 +44,10 @@ import sparkles.ui.lantern : ltnStep = step, StepKind;
 import kit;
 import pages.split_page : dividerKey, splitMax = maxPane, splitMin = minPane;
 import pages.terminal_page : paneHeight, termPaneKey, terminalOwns = ownsId;
-import registry : claimPageHits, pages, propertyPageIndex, stepPage, terminalPageIndex;
+import pages.overlays_page : closeOverlayMenu = closeMenu, overlayMenuPainted = painted;
+import registry : claimPageHits, overlaysPageIndex, pages, propertyPageIndex, stepPage,
+    terminalPageIndex;
+import sparkles.ui.overlay : DismissReason;
 import scrollbars;
 import sparkles.base.term_color : RgbColor;
 import sparkles.ui.effect : applyThemeEffects, Builtin, EffectBinding,
@@ -585,6 +588,8 @@ struct Gallery
     */
     void paint(H)(ref H h, in WidgetTree tree, in Frame[] frames)
     {
+        // What this frame shows is on screen from here on (`DSM9`).
+        overlayMenuPainted(s);
         if (s.page != terminalPageIndex || !s.terms.any)
             return;
         auto tv = store.byId(s.terms.tabs[s.terms.active].id);
@@ -662,6 +667,19 @@ struct Gallery
             }
         }
 
+        // The Escape that closed the menu: its auto-repeat is the menu's,
+        // until a release or any other key ends the hold.
+        if (s.overlayEscapeHeld)
+        {
+            if (k.key == s.overlayEscapeKey && k.action == KeyAction.repeat)
+                return;
+            // Only its own key ends the hold (its release, or a fresh
+            // press): a modifier pressed or let go meanwhile leaves the
+            // key repeating.
+            if (k.key == s.overlayEscapeKey)
+                s.overlayEscapeHeld = false;
+        }
+
         // A release is not a second press. Terminals never send one; a window
         // does, and an app that switched on the key alone would act twice.
         if (k.action == KeyAction.release)
@@ -698,6 +716,15 @@ struct Gallery
         if (s.lantern.shown && !s.lantern.active && isDismiss(k))
         {
             s.lantern.reset();
+            return;
+        }
+        // An open menu takes Escape as a close request (`DSM3`) before it can
+        // mean quit; a policy that declines it spends the key all the same.
+        if (s.page == overlaysPageIndex && s.overlayMenuOpen && isDismiss(k))
+        {
+            cast(void) closeOverlayMenu(s, DismissReason.closeRequest);
+            s.overlayEscapeHeld = true;
+            s.overlayEscapeKey = k.key;
             return;
         }
 

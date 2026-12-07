@@ -394,7 +394,7 @@ private void emitArrow(Writer)(ref Writer w, in Visual vis, Side edge, int arrow
     put(w, "\"></div>");
 }
 
-/// The flex keyword for a per-axis $(REF Alignment, sparkles,ui,widget)
+/// The flex keyword for a per-axis $(REF Align, sparkles,base,geometry)
 /// (`align-items` and `justify-content` share the vocabulary).
 private string flexAlign(Align a)
     => a == Align.center ? "center"

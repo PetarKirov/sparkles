@@ -20,7 +20,7 @@ import sparkles.wired.policy : AnyFormat, CaseStyle, resolveCaseStyle, WireCase,
     wireNames;
 import sparkles.ui.image : ImageHandle;
 import sparkles.ui.overlay.policy : DismissReason, OutsidePress;
-import sparkles.input : InputCapabilities;
+import sparkles.input : InputCapabilities, Key;
 import sparkles.ui.geometry : Size;
 import sparkles.ui.hit_ids : HitKey, HitRegistry;
 import sparkles.ui.lantern : LanternState;
@@ -443,6 +443,17 @@ struct GalleryState
     DismissReason overlayMenuClosed;
     /// ditto
     OutsidePress overlayOutside;
+    /// ditto — opened since the last frame was painted, so no press can yet
+    /// count as outside it (`DSM9`)
+    bool overlayMenuFresh;
+    /// The held left press was the menu's (spent), not the dock's: only
+    /// then is its release the menu's too.
+    bool overlayPressSpent;
+    /// The Escape that closed the menu is still held: its auto-repeat is
+    /// the menu's, not the shell's quit.
+    bool overlayEscapeHeld;
+    /// Which key that was: only its own release ends the hold.
+    Key overlayEscapeKey;
     /// ditto — a press began on the actions button
     bool overlayButtonArmed;
     size_t themeListTop;     /// first visible row of the theme browser

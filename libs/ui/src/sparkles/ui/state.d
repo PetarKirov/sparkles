@@ -54,6 +54,9 @@ struct HoverTarget
 {
     Rect rect;
     size_t hitId;
+    /// A modal overlay's cut (`MDL1`): the pointer reaches nothing listed
+    /// before this entry, only what comes after it.
+    bool blocks;
 
     /**
     Where a target inside a viewport scrolled by a fraction of a cell
@@ -178,6 +181,10 @@ HoverTarget[] hoverTargets(in WidgetTree tree, in Frame[] frames) pure nothrow
     eachOverlay!((uint idx, uint parent, bool closing) {
         if (closing)
             return;
+        // A modal overlay cuts the list: nothing before it can be hit
+        // (`MDL1`). Derived here from the open overlays, every frame (`MDL2`).
+        if (tree.nodes[idx].overlay.modal)
+            targets ~= HoverTarget(everywhere, 0, blocks: true);
         const gap = tree.nodes[idx].overlay.gap;
         const hit = tree.nodes[idx].hitId;
         if (gap > 0 && hit != 0 && !frames[idx].overlayHidden
@@ -187,6 +194,9 @@ HoverTarget[] hoverTargets(in WidgetTree tree, in Frame[] frames) pure nothrow
     })(tree, frames);
     return targets;
 }
+
+/// The whole plane: a modal overlay's cut covers every cell (`MDL1`).
+private enum Rect everywhere = Rect(int.min / 4, int.min / 4, int.max / 2, int.max / 2);
 
 /**
 The travel corridor of an overlay `gap` cells off its anchor (`TRG12`): the
@@ -296,6 +306,8 @@ struct KeyTarget
 {
     Rect rect;
     size_t key;
+    /// A modal overlay's cut (`MDL1`), as `HoverTarget.blocks`.
+    bool blocks;
 }
 
 /// ditto
@@ -326,8 +338,11 @@ KeyTarget[] keyTargets(in WidgetTree tree, in Frame[] frames) pure nothrow
     walk(tree.root, unclipped());
     // In the order the display list paints them, as `hoverTargets` (`LYR1`).
     eachOverlay!((uint idx, uint parent, bool closing) {
-        if (!closing)
-            walk(idx, unclipped());
+        if (closing)
+            return;
+        if (tree.nodes[idx].overlay.modal)
+            targets ~= KeyTarget(everywhere, 0, blocks: true); // `MDL1`
+        walk(idx, unclipped());
     })(tree, frames);
     return targets;
 }
@@ -365,8 +380,8 @@ struct HoverState
         size_t found;
         if (ev.action != PointerAction.leave)
             foreach (t; targets)
-                if (t.hitId != 0 && t.rect.contains(ev.pos))
-                    found = t.hitId; // later target wins → topmost
+                if (t.rect.contains(ev.pos) && (t.hitId != 0 || t.blocks))
+                    found = t.hitId; // later target wins → topmost; a cut clears
         hot = found;
         return hot != previous;
     }
@@ -2039,6 +2054,303 @@ struct Timeline
                     : 100 - 100 * elapsedMs / cfg.fadeOutMs;
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Hover intent: warm-up, rest and cool-down (`STM14`, popup `TRG6`–`TRG10`).
+// ---------------------------------------------------------------------------
+
+/**
+The hover-intent machine (`STM14`): a warm-up before an overlay opens, and a
+cool-down before it closes.
+
+It is not `Timeline` (`TRG6`). A warming overlay must be $(I absent) — out of
+the display and hit lists — and `Timeline.fadeIn` already reports
+`visible`; a warm-up cancelled from `fadeIn` would play a full-opacity fade
+out; and on a terminal nothing steps a `Timeline` at all. So the reveal fade
+starts only once this machine says `open`.
+
+Every deadline is absolute (`TRG9`): the instant a phase was armed plus its
+delay, never "now plus the delay" recomputed each step. The rest gate is
+hit-id stability: the pointer moving inside the anchor keeps the warm-up
+armed; moving to another anchor re-arms it. Time is a parameter, never read
+(`TRG10`), so a test asserts which deadline was armed.
+*/
+struct DwellState
+{
+    /// Where the machine is.
+    enum Phase : ubyte
+    {
+        idle,    /// nothing hovered, nothing open
+        warming, /// resting on `hit`; opens at the deadline
+        open,    /// the overlay for `hit` is open
+        cooling, /// the pointer left `hit`'s open overlay; closes at the deadline
+    }
+
+    /// The delays, in milliseconds. Zero disables a phase outright rather
+    /// than arming a zero-length timer (`TRG8`).
+    struct Config
+    {
+        int warmupMs = 500;  ///
+        int cooldownMs = 300; ///
+    }
+
+    Phase phase;   ///
+    size_t hit;    /// the anchor this phase is about
+    long armedAt;  /// when the current timer was armed
+
+@safe pure nothrow @nogc:
+
+    /// Whether the overlay is in the display and hit lists.
+    bool visible() const => phase == Phase.open || phase == Phase.cooling;
+
+    /// The armed deadline, absolute; `long.max` when nothing is armed.
+    long deadline(in Config cfg) const
+    {
+        final switch (phase)
+        {
+            case Phase.idle, Phase.open: return long.max;
+            case Phase.warming: return armedAt + cfg.warmupMs;
+            case Phase.cooling: return armedAt + cfg.cooldownMs;
+        }
+    }
+
+    /**
+    The pointer rests on `hitId` (0 = no anchor) at `nowMs`. `skipWarmup` is
+    the cool-down arbiter's answer ($(LREF WarmupArbiter)): a neighbour closed
+    a moment ago, so this one opens at once.
+    */
+    DwellState hovered(size_t hitId, long nowMs, in Config cfg, bool skipWarmup = false) const
+    {
+        final switch (phase)
+        {
+            case Phase.idle:
+                if (hitId == 0)
+                    return this;
+                if (cfg.warmupMs <= 0 || skipWarmup)
+                    return DwellState(Phase.open, hitId, nowMs);
+                return DwellState(Phase.warming, hitId, nowMs);
+            case Phase.warming:
+                if (hitId == hit)
+                    return this; // the rest gate holds: the deadline stands
+                return DwellState.init.hovered(hitId, nowMs, cfg, skipWarmup);
+            case Phase.open:
+                if (hitId == hit)
+                    return this;
+                // Straight onto another anchor: it hands over at once, as it
+                // would from `cooling` — the reader is already reading tips.
+                // Cooling here would drop the new anchor, and a pointer
+                // holding still on it sends nothing more to recover it.
+                if (hitId != 0)
+                    return DwellState(Phase.open, hitId, nowMs);
+                if (cfg.cooldownMs <= 0)
+                    return DwellState.init;
+                return DwellState(Phase.cooling, hit, nowMs);
+            case Phase.cooling:
+                if (hitId == hit)
+                    return DwellState(Phase.open, hit, armedAt); // back before it closed
+                if (hitId == 0)
+                    return this;
+                // Another anchor while this one cools: it hands over at once.
+                return DwellState(Phase.open, hitId, nowMs);
+        }
+    }
+
+    /// Time reached `nowMs`: a deadline that has passed fires.
+    DwellState ticked(long nowMs, in Config cfg) const
+    {
+        if (nowMs < deadline(cfg))
+            return this;
+        final switch (phase)
+        {
+            case Phase.idle, Phase.open: return this;
+            case Phase.warming: return DwellState(Phase.open, hit, deadline(cfg));
+            case Phase.cooling: return DwellState.init;
+        }
+    }
+
+    /// How long until the armed deadline, for the host's wake (`wakeIn`);
+    /// `long.max` when nothing is armed.
+    long wakeAfter(long nowMs, in Config cfg) const
+    {
+        const d = deadline(cfg);
+        return d == long.max ? long.max : (d > nowMs ? d - nowMs : 0);
+    }
+}
+
+/**
+The cross-instance cool-down (`TRG7`): two integers, no per-widget state.
+After one hover overlay closes, another opened within `skipWindowMs` skips
+its warm-up, so a reader sweeping along a toolbar sees each tip at once.
+*/
+struct WarmupArbiter
+{
+    long lastClosedMs = long.min; /// when the last overlay closed
+    int skipWindowMs = 300;       /// zero disables the skip (`TRG8`)
+
+@safe pure nothrow @nogc:
+
+    /// Whether an overlay opening at `nowMs` skips its warm-up.
+    bool skips(long nowMs) const
+        => skipWindowMs > 0 && lastClosedMs != long.min && nowMs - lastClosedMs < skipWindowMs;
+
+    /// An overlay closed at `nowMs`.
+    WarmupArbiter closed(long nowMs) const => WarmupArbiter(nowMs, skipWindowMs);
+}
+
+/**
+The timing a target can honour (`TRG6`): with no frame clock, as on a
+terminal, every timed behaviour collapses to its event-scoped equivalent —
+open on the hover event, close on the leave event, no fade — and the
+collapse is declared, not hidden.
+*/
+struct DwellTiming
+{
+    DwellState.Config dwell;  ///
+    Timeline.Config reveal;   ///
+    bool collapsed;           /// the delays were zeroed: there is no clock to run them
+
+    /// The timing for a target with or without a frame clock.
+    static DwellTiming on(bool frameClock, DwellState.Config dwell, Timeline.Config reveal)
+        @safe pure nothrow @nogc
+    {
+        if (frameClock)
+            return DwellTiming(dwell, reveal, false);
+        reveal.fadeInMs = 0;
+        reveal.fadeOutMs = 0;
+        return DwellTiming(DwellState.Config(0, 0), reveal, true);
+    }
+}
+
+/// The warm-up is an armed, absolute deadline (`TRG6`, `TRG9`, `TRG10`):
+/// asserted as a value, with time a parameter, so nothing has to wait.
+@("ui.state.dwell.warmupIsAnArmedDeadline")
+@safe pure nothrow @nogc
+unittest
+{
+    const cfg = DwellState.Config(warmupMs: 500, cooldownMs: 300);
+    auto d = DwellState.init.hovered(7, 1000, cfg);
+    assert(d.phase == DwellState.Phase.warming && !d.visible, "warming is absent, not faded in");
+    assert(d.deadline(cfg) == 1500 && d.wakeAfter(1000, cfg) == 500, "the host is asked to wake then");
+
+    // Resting on the same anchor does not re-arm it: the deadline is absolute.
+    d = d.hovered(7, 1400, cfg);
+    assert(d.deadline(cfg) == 1500);
+    assert(d.ticked(1499, cfg).phase == DwellState.Phase.warming);
+    d = d.ticked(1500, cfg);
+    assert(d.phase == DwellState.Phase.open && d.visible);
+
+    // Leaving arms the cool-down; coming back before it fires cancels it.
+    d = d.hovered(0, 2000, cfg);
+    assert(d.phase == DwellState.Phase.cooling && d.visible && d.deadline(cfg) == 2300);
+    assert(d.hovered(7, 2100, cfg).phase == DwellState.Phase.open);
+    assert(d.ticked(2300, cfg).phase == DwellState.Phase.idle);
+
+    // The rest gate is hit-id stability: another anchor re-arms from now.
+    auto w = DwellState.init.hovered(7, 0, cfg).hovered(8, 200, cfg);
+    assert(w.hit == 8 && w.deadline(cfg) == 700);
+    // Leaving while warming cancels with nothing shown: no fade-out to play.
+    assert(w.hovered(0, 300, cfg) == DwellState.init);
+
+    // From one open anchor straight onto another, the pointer then still:
+    // the new one is open, with no event left to deliver.
+    auto o = DwellState.init.hovered(7, 0, cfg).ticked(500, cfg).hovered(8, 900, cfg);
+    assert(o.phase == DwellState.Phase.open && o.hit == 8);
+    assert(o.ticked(5000, cfg) == o, "nothing armed takes it away");
+}
+
+/// Zero disables a phase; it never arms a zero-length timer (`TRG8`).
+@("ui.state.dwell.zeroDisables")
+@safe pure nothrow @nogc
+unittest
+{
+    const instant = DwellState.Config(warmupMs: 0, cooldownMs: 0);
+    auto d = DwellState.init.hovered(3, 50, instant);
+    assert(d.phase == DwellState.Phase.open && d.deadline(instant) == long.max);
+    assert(d.hovered(0, 60, instant) == DwellState.init, "closes on the leave event itself");
+}
+
+/// The cross-instance cool-down is two integers (`TRG7`): a neighbour that
+/// closed a moment ago lets the next one skip its warm-up.
+@("ui.state.dwell.arbiterSkipsWarmup")
+@safe pure nothrow @nogc
+unittest
+{
+    const cfg = DwellState.Config(warmupMs: 500, cooldownMs: 0);
+    WarmupArbiter arb;
+    assert(!arb.skips(0), "nothing has closed yet");
+    arb = arb.closed(1000);
+    assert(arb.skips(1200) && !arb.skips(1300));
+    assert(DwellState.init.hovered(4, 1200, cfg, arb.skips(1200)).phase == DwellState.Phase.open);
+    assert(!WarmupArbiter(1000, 0).skips(1001), "a zero window is no skip (`TRG8`)");
+    static assert(WarmupArbiter.sizeof == long.sizeof + long.sizeof, "two integers, no more");
+}
+
+/// Without a frame clock every timed behaviour collapses to its event, and
+/// says so (`TRG6`): the terminal opens on the hover event and closes on the
+/// leave event, with no fade.
+@("ui.state.dwell.terminalCollapsesTiming")
+@safe pure nothrow @nogc
+unittest
+{
+    const dwell = DwellState.Config(warmupMs: 500, cooldownMs: 300);
+    const reveal = Timeline.Config(fadeInMs: 150, fadeOutMs: 150, holdUntilDismissed: true);
+    const gui = DwellTiming.on(true, dwell, reveal);
+    assert(!gui.collapsed && gui.dwell == dwell && gui.reveal == reveal);
+    const tui = DwellTiming.on(false, dwell, reveal);
+    assert(tui.collapsed, "declared, not silent");
+    assert(tui.dwell.warmupMs == 0 && tui.dwell.cooldownMs == 0);
+    assert(tui.reveal.fadeInMs == 0 && tui.reveal.fadeOutMs == 0 && tui.reveal.holdUntilDismissed);
+    const d = DwellState.init.hovered(9, 0, tui.dwell);
+    assert(d.visible && d.deadline(tui.dwell) == long.max, "nothing armed: nothing to wake for");
+}
+
+/// A modal overlay cuts both hit lists (`MDL1`, `MDL2`): beneath it nothing
+/// takes the pointer or a click, and the cut is gone with the overlay.
+@("ui.state.hoverTargets.modalCutsBelow")
+@safe unittest
+{
+    import sparkles.ui.layout : layout;
+    import sparkles.ui.overlay.arena : OverlaySpec;
+    import sparkles.ui.widget : Builder, Widget, WidgetKind;
+
+    WidgetTree treeWith(bool modal, bool closing = false)
+    {
+        auto b = Builder();
+        const pop = b.add(Widget(kind: WidgetKind.popup, hitId: 9, key: 90,
+            overlay: OverlaySpec(modal: modal, closing: closing),
+            children: [b.add(Widget(kind: WidgetKind.text, text: "dialog"))]));
+        const under = b.add(Widget(kind: WidgetKind.text, text: "under the dialog",
+            hitId: 1, key: 10));
+        const anchor = b.add(Widget(kind: WidgetKind.row, children: [
+            b.add(Widget(kind: WidgetKind.text, text: "a")), pop]));
+        return b.finish(b.add(Widget(kind: WidgetKind.column, children: [anchor, under,
+            b.add(Widget(kind: WidgetKind.text, text: "below")),
+            b.add(Widget(kind: WidgetKind.text, text: "below"))])));
+    }
+
+    // The base text sits on row 1, beside the overlay (which covers x 0..5).
+    enum x = 10, y = 1;
+    auto plain = treeWith(false);
+    auto plainFrames = layout(plain);
+    assert(hitAt(hoverTargets(plain, plainFrames), x, y) == 1);
+    assert(keyAt(keyTargets(plain, plainFrames), Point(x, y)) == 10);
+
+    auto modal = treeWith(true);
+    auto modalFrames = layout(modal);
+    const targets = hoverTargets(modal, modalFrames);
+    assert(hitAt(targets, x, y) == 0, "beneath a modal overlay nothing is hot");
+    assert(keyAt(keyTargets(modal, modalFrames), Point(x, y)) == 0);
+    HoverState h;
+    h.update(PointerEvent(action: PointerAction.move, pos: Point(x, y)),
+        hoverTargets(plain, plainFrames));
+    assert(h.hot == 1, "without the modal the same point is hot");
+    h.update(PointerEvent(action: PointerAction.move, pos: Point(x, y)), targets);
+    assert(h.hot == 0, "HoverState honours the cut too");
+    assert(hitAt(targets, 1, 1) == 9 || hitAt(targets, 1, 2) == 9, "the overlay itself is hit");
+
+    auto leaving = treeWith(true, closing: true);
+    assert(hitAt(hoverTargets(leaving, layout(leaving)), x, y) == 1, "a closing one cuts nothing");
 }
 
 @("ui.state.timeline.timedFlash")

@@ -55,6 +55,7 @@ the native and raylib arms do on Android when `RunConfig.touchGestures` is not
 | `OutsidePress`                     | The two-phase outside test over its own `PressState`: press and release both outside fire it            |
 | `closeRequestOf(key)`              | Escape or back, on the press only                                                                       |
 | `anchorCause(v)`, `anchorHides(v)` | An anchor `gone` closes the overlay; one scrolled away hides it                                         |
+| `placementCause(refused)`          | A placement no adjustment could fit (`OverlayRecord.refused`) is `unplaceable`                          |
 | `detectable(cause, caps)`          | Whether a target can offer the cause at all: a terminal never sees the pointer leave its window         |
 | `cascade(arena, id, into)`         | The overlay and every open overlay inside it, in arena order                                            |
 
