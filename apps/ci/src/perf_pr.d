@@ -9,6 +9,7 @@ it when read ($(LREF figuresOf), OBJ5), so a new view needs no new record.
 module perf_pr;
 
 import cache_home : cacheHome;
+import ci_stats : transientFailure;
 import std.algorithm.iteration : filter, map, sum, uniq;
 import std.algorithm.searching : any, canFind, maxElement, minElement, startsWith;
 import std.algorithm.sorting : sort;
@@ -216,12 +217,16 @@ private struct GhWorkflowJobs
 }
 
 // Query all attempts together. An older response without job attempt numbers
-// needs the per-attempt endpoints to assign jobs on a rerun.
+// needs the per-attempt endpoints to assign jobs on a rerun. A page GitHub keeps
+// answering with a server error (5xx, after the fetch's own retries) is asked
+// again at half the page size, down to 25: a run retried several times has a
+// long listing, and its later pages of 100 time out on GitHub's side (#797 and
+// #800 failed every time at 100 and succeed at 50).
 private Result!(PrJob[]) fetchRunJobs(alias fetchJson)(string base, in GhPrRun run, string[string] auth)
 {
     PrJob[] result;
     bool[long] seen;
-    enum pageSize = 100;
+    uint pageSize = 100;
     foreach (attempt; 0 .. run.runAttempt + 1)
     {
         const query = attempt == 0 ? format("%s/actions/runs/%d/jobs?filter=all&", base, run.id)
@@ -231,6 +236,12 @@ private Result!(PrJob[]) fetchRunJobs(alias fetchJson)(string base, in GhPrRun r
         {
             auto jobs = fetchJson!GhWorkflowJobs(format("%sper_page=%d&page=%d", query, pageSize, page),
                 "GET", null, auth);
+            if (jobs.hasError && pageSize > 25 && transientFailure(jobs.error))
+            {
+                pageSize /= 2;
+                page = 0; // from the first page again; `seen` drops what was read
+                continue;
+            }
             if (jobs.hasError)
                 return err!(PrJob[])(jobs.error ~ format(" (workflow run %d, attempt %s, job page %d)",
                     run.id, attempt ? attempt.to!string : "all", page));
@@ -700,6 +711,9 @@ version (unittest)
         const key = at < 0 ? url : url[at + "/repos/o/r/".length .. $];
         if (auto page = key in savedPages)
         {
+            // A saved "!502" stands for a server error that outlasted the retries.
+            if ((*page).length && (*page)[0] == '!')
+                return err!T("GitHub API HTTP " ~ (*page)[1 .. $] ~ ": {\"message\": \"Server Error\"}");
             auto decoded = fromJSON!T(*page);
             return decoded.hasError ? err!T("bad page " ~ key) : ok!string(decoded.value);
         }
@@ -766,6 +780,18 @@ version (unittest)
     savedPages.remove(secondAttempt);
     auto combined = fetchPrRecord!savedPage("o/r", 7, "t");
     assert(combined.hasValue && combined.value == r);
+
+    // A page GitHub keeps answering with a 5xx is asked again at half the page
+    // size (#797, #800): the listing at 50 gives the same record.
+    savedPages["actions/runs/2/jobs?filter=all&per_page=50&page=1"] = savedPages[allJobs];
+    savedPages[allJobs] = "!502";
+    auto halved = fetchPrRecord!savedPage("o/r", 7, "t");
+    assert(halved.hasValue && halved.value == r, halved.hasError ? halved.error : "");
+    savedPages.remove("actions/runs/2/jobs?filter=all&per_page=50&page=1");
+    savedPages["actions/runs/2/jobs?filter=all&per_page=25&page=1"] = "!502";
+    savedPages["actions/runs/2/jobs?filter=all&per_page=50&page=1"] = "!502";
+    auto down = fetchPrRecord!savedPage("o/r", 7, "t");
+    assert(down.hasError && down.error.canFind("HTTP 502"), "it stops at 25 and says why");
     const text = encode(r);
     foreach (secret; ["secret title", "someone", "GitHub Actions 42", "pc-of-someone", "feat/x"])
         assert(text.indexOf(secret) < 0, secret ~ " reached the record");
