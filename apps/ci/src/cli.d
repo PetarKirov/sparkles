@@ -273,6 +273,10 @@ struct PipelineCommand
         @(Option(`dry-run`, description: "Print the build graph's plan, its sanitized tests included, and run nothing."))
         bool dryRun;
 
+        @(Option(`nix-builds`, description: "Also build this host system's Nix outputs the caches lack, "
+            ~ "as CI's build jobs do (pipeline P16). Off by default: it can take an hour."))
+        bool nixBuilds;
+
         @(Flatten) HistoryOptions history;
         @(Flatten) ContainmentOptions containment;
 
@@ -292,7 +296,7 @@ struct PipelineCommand
                 historyTip: historyTip, historyRemote: history.historyRemote, from: from, failFast: failFast,
                 jobs: jobs.length ? parseCapacity(jobs) : 0, interlaced: interlaced,
                 determinismSample: determinismSample.length ? parseCapacity(determinismSample) : 4,
-                dryRun: dryRun)))(containment, dryRun);
+                dryRun: dryRun, nixBuilds: nixBuilds)))(containment, dryRun);
         }
 }
 
@@ -389,6 +393,33 @@ struct PipelineCommand
                 return runUtilization(samples, r, id.to!long, at.to!long, output, record);
             catch (ConvException)
                 return failRun("--run-id and --attempt take numbers", 2);
+        }
+    }
+
+    @(Command("build",
+        shortDescription: "Build a plan's build job: its Nix outputs as a task graph (pipeline P16)",
+        description: "Reads build job --job from the plan document --plan, runs `nix build` for each of its "
+        ~ "outputs through ci/with-cache.sh, each after the outputs it needs (the plan's `after`), at most "
+        ~ "the job's maxParallelBuilds at once, and records each build as nix-build:<item>.",
+    ))
+    struct Build
+    {
+        @(Option(`plan`, description: "The plan document `ci pipeline plan --output` wrote."))
+        string plan;
+
+        @(Option(`job`, description: "The build job's id, as the plan names it: `x86_64-linux 1`."))
+        string job;
+
+        @(Option(`max-jobs`, description: "Each `nix build`'s --max-jobs (default: auto)."))
+        string maxJobs = "auto";
+
+        RunExpected!void run()
+        {
+            import pipeline_build : runPipelineBuild;
+
+            if (!plan.length || !job.length)
+                return failRun("build needs --plan and --job", 2);
+            return runPipelineBuild(plan, job, maxJobs);
         }
     }
 

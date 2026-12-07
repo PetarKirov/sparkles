@@ -325,6 +325,16 @@ jobs:
           trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
           substituters: ${{ vars.SUBSTITUTERS }}
 
+      - name: Download the plan
+        if: ${{ !matrix.noop }}
+        uses: actions/download-artifact@v8
+        with:
+          name: pipeline-plan
+          path: ${{ runner.temp }}/plan
+
+      # The job's outputs as a task graph (pipeline P16): each after the
+      # outputs it needs, as the plan's `after` says, each recorded as
+      # nix-build:<item> for the next plan's packing.
       - name: Build & push the planned outputs
         if: ${{ !matrix.noop }}
         env:
@@ -333,18 +343,15 @@ jobs:
           R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           NIX_R2_SIGNING_KEY: ${{ secrets.NIX_R2_SIGNING_KEY }}
           INSTALLABLES: ${{ matrix.installables }}
-          ITEMS: ${{ matrix.items }}
+          JOB_ID: ${{ matrix.id }}
           MAX_JOBS: ${{ matrix.maxParallelBuilds }}
         run: |
-          read -ra installables <<< "$INSTALLABLES"
-          read -ra items <<< "$ITEMS"
-          system=$(nix eval --impure --raw --expr builtins.currentSystem)
-          : > "$RUNNER_TEMP/built"
           status=0
+          nix run .#ci-minimal -- pipeline build --plan "$RUNNER_TEMP/plan/plan.json" --job "$JOB_ID" \
+            --max-jobs "$MAX_JOBS" || status=1
+          read -ra installables <<< "$INSTALLABLES"
+          : > "$RUNNER_TEMP/built"
           for i in "${!installables[@]}"; do
-            nix run .#ci-minimal -- perf record "nix-build:${items[$i]}" --placement "nix-build-$system" -- \
-              ci/with-cache.sh nix build --no-link --print-build-logs --max-jobs "$MAX_JOBS" \
-              "${installables[$i]}" || status=1
             nix build --no-link --print-out-paths "${installables[$i]}" >> "$RUNNER_TEMP/built" 2>/dev/null || true
           done
           exit $status

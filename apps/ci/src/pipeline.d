@@ -60,6 +60,7 @@ struct PipelineRequest
     bool interlaced;    ///
     uint determinismSample = 4; ///
     bool dryRun;        /// the build graph's plan, printed; nothing run
+    bool nixBuilds;     /// also build this system's missing Nix outputs (P16)
 }
 
 /// One job of `ci.yml`, and what the pipeline did for it.
@@ -449,10 +450,18 @@ RunExpected!void runPipeline(in PipelineRequest r)
         record("extracted-tests", runTestCommand(TestCommand(specialModes: SpecialModes.all,
             failFast: r.failFast, placement: r.placement)));
 
+    if (mode == "all" && r.nixBuilds && !r.dryRun)
+    {
+        import pipeline_build : runLocalNixBuilds;
+
+        record("nix-build", runLocalNixBuilds(root, r.historyRemote));
+    }
+    else if (mode == "all")
+        skip("nix-build", "this system's Nix outputs the caches lack: pass --nix-builds (P16)");
+
     // What the pipeline does not run here, and why.
     foreach (job, why; [
         "platform": "other host systems: macOS, Windows and aarch64 run their placements there",
-        "nix-build": "Nix builds of the packages: the Nix backend (build graph E4)",
         "nix-build-android": "Android's Nix builds: the Nix backend",
         "static-apps": "static application builds: the Nix backend",
         "shader-reproducibility": "shader builds on two systems: the Nix backend",
