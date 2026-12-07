@@ -370,6 +370,12 @@ private size_t[2] check(Target t, string[] delegate(string code, string query, s
 {
     if (!onPath("bazel"))
         return skipTest("bazel is not on PATH");
+    // A runner's `bazel` is often bazelisk, which resolves a Bazel version
+    // over the network before it runs anything, and panics when Google's
+    // version list holds a name it cannot parse ("gcloud", 2026-12-07).
+    const probe = execute(["bazel", "--version"]);
+    if (probe.status != 0)
+        return skipTest(text("bazel is on PATH but does not start: ", probe.output.splitter('\n').front));
     size_t accepted;
     foreach (query; corpus)
     {
