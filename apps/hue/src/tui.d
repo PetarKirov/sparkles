@@ -338,6 +338,9 @@ struct PreviewTui
     private bool hoverAnnounced;
     // Where the open popup painted, in pane cells: hover hysteresis.
     private Rect hoverPopupRect;
+    // A left press the popup took: its drags and its release are the
+    // popup's too, never a selection in the text beneath.
+    private bool popupGesture;
 
     /**
     The terminal's declared input (`TRG1`): resolves the popup's trigger
@@ -361,6 +364,57 @@ struct PreviewTui
             showToast(msg);
     }
 
+    /// The pointer moved onto another pane: no token is under it, which
+    /// ends a hover popup (`DSM7`).
+    void pointerLeftText() @safe pure nothrow @nogc
+    {
+        hoverTrig.hovered(0, false);
+        syncHover();
+    }
+
+    /// A left press or release routed off the document (a divider, another
+    /// pane) is outside the popup: it arms and completes its dismissal
+    /// (`DSM4`).
+    /// `at` is the window cell: a release another pane's capture routed
+    /// may still end on the popup, which then stays.
+    void pointerOutsideText(PointerAction action, Point at) @safe
+    {
+        if (!showPreview || !tw.code.length)
+            return;
+        const local = Point(at.x - originX, at.y);
+        const onPop = local.y >= 1 && local.y <= bodyRows() && hoverPopupRect.contains(local);
+        // Over the text, the token there: a release over the trigger's own
+        // token keeps its popup, as one routed through the document does.
+        const node = local.y >= 1 && local.y <= bodyRows() && !onPop
+            && local.x >= 0 && local.x < width ? hoverNodeAt(local) : 0;
+        if (action == PointerAction.press)
+            cast(void) hoverTrig.pressed(node, onPop);
+        else if (action == PointerAction.release)
+            cast(void) hoverTrig.released(node, onPop);
+        syncHover();
+    }
+
+    /// A left press off the document (a divider, another pane) that a
+    /// pinned popup's dismissal spends (`DSM5`): true when it was, and the
+    /// dock must not see it.
+    bool pressOffTextSpent(Point at) @safe pure nothrow @nogc
+    {
+        if (!showPreview || !tw.code.length)
+            return false;
+        const local = Point(at.x - originX, at.y);
+        // Only a press on the text itself is the document's to route; the
+        // scrollbars, like a divider, would act before the viewer sees it.
+        const contentWidth = externalScroll ? width : width - 1;
+        if (local.x >= 0 && local.x < contentWidth && local.y >= 1
+            && local.y <= bodyRows())
+            return false;
+        if (!hoverTrig.spends(0, false))
+            return false;
+        cast(void) hoverTrig.pressed(0, false);
+        syncHover();
+        return true;
+    }
+
     /// The popup's trigger state, for tests and the recording (`DSM2`).
     ref const(TwoslashTrigger) hoverTrigger() const return @safe pure nothrow @nogc
         => hoverTrig;
@@ -369,9 +423,12 @@ struct PreviewTui
     private void syncHover() @safe pure nothrow @nogc
     {
         const was = hoverSel;
+        // No frame clock here: the timing collapsed, so what is open shows
+        // on the event itself (`TRG6`).
+        const vis = hoverTrig.visible(0, false);
         hoverSel = -1;
         foreach (i, ni; hoverNodes)
-            if (ni + 1 == hoverTrig.shown)
+            if (ni + 1 == vis)
                 hoverSel = cast(int) i;
         if (hoverSel != was)
             hoverExpanded = null;
@@ -1135,7 +1192,9 @@ struct PreviewTui
         const at = place(PlaceRequest(anchor: Rect(rs[0].x, cast(int)(rs[0].y - top), rs[0].width, 1),
             content: box.size, gap: 1, adjust: Adjust.slide), Rect(0, 0, width, height));
         const ox = at.rect.x, oy = at.rect.y;
-        hoverPopupRect = Rect(originX + ox, oy, at.rect.width, at.rect.height);
+        // Pane-local, as the pointer events the dock delivers are.
+        hoverPopupRect = Rect(ox, oy, at.rect.width, at.rect.height);
+        hoverTrig.painted(); // `DSM9`: a press can now be told inside from out
         paintGrid(g, pageBg, ops, originX + ox, oy,
             Rect(-ox, -oy, width, height));
     }
@@ -2087,13 +2146,51 @@ struct PreviewTui
             linkHover = showPreview && vm.linkAt(docPointOf(e.pos)) !is null;
             // Bare motion is hover here (`TRG11`): the popup follows it, and
             // stays while the pointer is on the popup itself.
-            if (showPreview && tw.code.length && hoverTrig.hoverServed
-                && e.pos.y >= 1 && e.pos.y <= rows)
+            // Off the text rows (the header, the status line) no token is
+            // under it, which ends hover too.
+            if (showPreview && tw.code.length && hoverTrig.hoverServed)
             {
                 const p = Point(e.pos.x, e.pos.y);
-                hoverTrig.hovered(hoverNodeAt(p), hoverPopupRect.contains(p));
+                const onText = e.pos.y >= 1 && e.pos.y <= rows;
+                // The status line paints over the popup's foot.
+                hoverTrig.hovered(onText ? hoverNodeAt(p) : 0,
+                    onText && hoverPopupRect.contains(p));
                 syncHover();
             }
+        }
+        // The release that completes an outside press (`DSM4`): one that
+        // began outside the popup and ends outside it closes it.
+        if (e.button == PointerButton.left && e.action == PointerAction.release
+            && showPreview && tw.code.length)
+        {
+            const p = Point(e.pos.x, e.pos.y);
+            // The header and the status line paint over the popup.
+            const onText = e.pos.y >= 1 && e.pos.y <= rows;
+            if (hoverTrig.released(onText ? hoverNodeAt(p) : 0,
+                    onText && hoverPopupRect.contains(p)))
+                syncHover();
+        }
+        // A fresh press ends whatever gesture the popup held: its release
+        // may have gone to a modal.
+        if (e.button == PointerButton.left && e.action == PointerAction.press)
+        {
+            popupGesture = false;
+            // Off the text rows (the header, the status line) is outside the
+            // popup too: the press arms its dismissal (`DSM4`).
+            if (showPreview && tw.code.length && (e.pos.y < 1 || e.pos.y > rows))
+            {
+                const spent = hoverTrig.pressed(0, false);
+                syncHover();
+                if (spent)
+                    return popupGesture = true; // its drag is the popup's too
+            }
+        }
+        if (popupGesture && e.button == PointerButton.left)
+        {
+            if (e.action == PointerAction.release)
+                popupGesture = false;
+            if (e.action == PointerAction.drag || e.action == PointerAction.release)
+                return true;
         }
         if (formatPreviewRulerDragging(vm) && e.button == PointerButton.left
             && (e.action == PointerAction.drag
@@ -2188,14 +2285,20 @@ struct PreviewTui
                 && tw.code.length)
             {
                 // Tap-to-pin where hover is not served (`TRG3`); a click
-                // elsewhere closes an open popup (`DSM4`), and is spent on
-                // it only where the popup was pinned (`DSM5`).
+                // elsewhere arms an outside press the release completes
+                // (`DSM4`), spent on it only where the popup was pinned
+                // (`DSM5`).
                 const p = Point(e.pos.x, e.pos.y);
                 const spent = hoverTrig.pressed(hoverNodeAt(p),
                     hoverPopupRect.contains(p));
                 syncHover();
-                if (spent)
+                // A press on the popup is the popup's: it sits over the
+                // text, which must not take it as a selection's start.
+                if (spent || (hoverSel >= 0 && hoverPopupRect.contains(p)))
+                {
+                    popupGesture = true;
                     return true;
+                }
             }
             if (e.action == PointerAction.press)
             {
@@ -3068,13 +3171,18 @@ unittest
     t.handle(at(PointerButton.left, PointerAction.release, tokenAt));
     t.handle(at(PointerButton.left, PointerAction.press, tokenAt));
     t.handle(at(PointerButton.left, PointerAction.release, tokenAt));
+    assert(popupShown);
     assert(t.handle(at(PointerButton.left, PointerAction.press, away)), "spent closing");
-    assert(!popupShown && t.hoverTrigger.lastReason == DismissReason.outsidePress);
+    t.handle(at(PointerButton.left, PointerAction.release, tokenAt));
+    assert(popupShown, "a press dragged back onto its token does not close it (`DSM4`)");
+    assert(t.handle(at(PointerButton.left, PointerAction.press, away)));
     t.handle(at(PointerButton.left, PointerAction.release, away));
+    assert(!popupShown && t.hoverTrigger.lastReason == DismissReason.outsidePress);
 
     // With bare motion negotiated the same popup opens by hover, and
     // leaving the token closes it (`TRG11`, `DSM7`).
     t.inputCapabilities(cellPointer);
+    assert(t.hoverTrigger.timing.collapsed, "no frame clock: no delays, and it says so");
     t.handle(at(PointerButton.none, PointerAction.move, tokenAt));
     assert(popupShown && t.hoverTrigger.cause == OpenCause.hover);
     t.handle(at(PointerButton.none, PointerAction.move, away));

@@ -55,6 +55,18 @@ enum OverlayBand : ubyte
 }
 
 /**
+How an overlay takes keyboard focus (`MDL3`). There is no default shared
+across surface kinds: a tooltip, a menu and a dialog each name theirs
+(`sparkles.ui.overlay.surfaces`).
+*/
+enum OverlayFocus : ubyte
+{
+    none,    /// never focused: a tooltip, a hover card
+    enter,   /// in the focus order right after its trigger; Tab leaves it (`MDL4`)
+    contain, /// the whole focus order while open; Tab wraps inside it (a dialog)
+}
+
+/**
 What a view declares about one overlay, on its node (`Widget.overlay`). Every
 field is a value (`POP4`); the placement fields are $(REF PlaceRequest,
 sparkles,ui,overlay,place)'s, and layout makes the request from them.
@@ -83,6 +95,12 @@ struct OverlaySpec
     /// Why it is closing (`DSM2`): the reason the dismissal plan named, so a
     /// recording can assert the close as a value. `none` while open.
     DismissReason reason;
+    /// Blocks the pointer from everything beneath it (`MDL1`): the hit lists
+    /// cut below its entries. Derived from the open overlays each frame
+    /// (`MDL2`), never held as a flag elsewhere.
+    bool modal;
+    /// How it takes keyboard focus (`MDL3`); each surface preset says.
+    OverlayFocus focus;
 }
 
 /// The most overlays one frame holds (`POP7`). An overlay past it is not in
@@ -210,6 +228,12 @@ struct OverlayRecord
     size_t key;               /// its node's `Widget.key`, for finding it next frame
     OpenCause cause;          /// what opened it (`TRG5`)
     DismissReason reason;     /// why it is closing (`DSM2`); `none` while open
+    bool modal;               /// it blocks what lies beneath it (`MDL1`)
+    /// Placement refused it: `rect` is the best attempt (`Frame.overlayRefused`).
+    bool refused;
+    /// The band it asked for; `band` may be a parent's, higher. Keys go by
+    /// this one: a tooltip inside a notification is still a tooltip.
+    OverlayBand ownBand;
 }
 
 /**
@@ -303,6 +327,15 @@ records in paint order, each with its parent, band and rect. `gen` is the
 frame's generation; a host counting frames passes its count, so a handle kept
 from an earlier frame reads as stale.
 */
+// A frame type without the verdict (a test's bare rects) was never refused.
+private bool refusedOf(F)(in F f)
+{
+    static if (__traits(hasMember, F, "overlayRefused"))
+        return f.overlayRefused;
+    else
+        return false;
+}
+
 OverlayArena overlayArena(F)(in WidgetTree tree, in F[] frames, uint gen = 1)
 if (__traits(compiles, (in F f) { Rect r = f.rect; }))
 in (frames.length == tree.nodes.length, "frames must be the layout of exactly this tree")
@@ -320,11 +353,45 @@ in (frames.length == tree.nodes.length, "frames must be the layout of exactly th
         const band = p >= 0 && a.store[p].band > own ? a.store[p].band : own;
         a.store[a.count] = OverlayRecord(OverlayId(a.count, a.gen), idx, p, band,
             frames[idx].rect, closing, tree.nodes[idx].key, tree.nodes[idx].overlay.cause,
-            tree.nodes[idx].overlay.reason);
+            tree.nodes[idx].overlay.reason, tree.nodes[idx].overlay.modal,
+            refusedOf(frames[idx]), own);
         ++a.count;
     })(tree, frames);
     a.overflowed = openOverlays(tree, frames) > a.count;
     return a;
+}
+
+/**
+The overlays a key is offered to, front to back, before the base view
+(`LYR11`), written to `into`; returns how many.
+
+First refusal: the frontmost overlay sees the key first, and one that does
+not bind it passes it to the next, and the last to the base view, so an
+unbound key falls through instead of being swallowed. Only the bands that
+take focus are offered keys (`popup`, `notify`): a tooltip or an adornment
+never sees one, nor does an overlay animating out (`LYR10`). A modal overlay
+ends the order: nothing beneath it, the base view included, is offered the
+key, and `cutByModal` says so.
+*/
+size_t keyOrder(in OverlayArena arena, ref OverlayId[maxOverlays] into, out bool cutByModal)
+    @safe pure nothrow @nogc
+{
+    size_t n;
+    foreach_reverse (ref r; arena[])
+    {
+        if (r.closing)
+            continue;
+        // A modal overlay cuts the order whatever its band, as it cuts the
+        // hit lists (`MDL1`); only a band that takes focus is offered keys.
+        if (r.ownBand == OverlayBand.popup || r.ownBand == OverlayBand.notify)
+            into[n++] = r.id;
+        if (r.modal)
+        {
+            cutByModal = true;
+            break;
+        }
+    }
+    return n;
 }
 
 // ---------------------------------------------------------------------------
@@ -464,6 +531,13 @@ version (unittest)
     assert(a.isWithin(a.idOf(2), a.idOf(3)) && !a.isWithin(a.idOf(3), a.idOf(2)));
     assert(a.topmost(OverlayBand.hint) == a.idOf(1));
     assert(!a.topmost(OverlayBand.adorn), "nothing paints in adorn");
+
+    // Keys go by the band it asked for: the adorn still takes none.
+    OverlayId[maxOverlays] order;
+    bool cut;
+    const n = keyOrder(a, order, cut);
+    assert(n == 2 && order[0] == a.idOf(2) && order[1] == a.idOf(4),
+        "the notify and the menu take keys; the adorn and the hint do not");
 }
 
 /// A handle is generational (`LYR3`): one kept from an earlier frame is stale,
@@ -719,4 +793,66 @@ version (unittest)
     const a = overlayArena(tree, layout(tree));
     assert(a[a.idOf(1)].cause == OpenCause.hover && a[a.idOf(1)].reason == DismissReason.none);
     assert(a[a.idOf(2)].closing && a[a.idOf(2)].reason == DismissReason.outsidePress);
+}
+
+/// Keys go to the frontmost overlay first and fall through to the next and
+/// then the base view (`LYR11`); tooltips never see them, and a modal
+/// overlay ends the order.
+@("overlay.arena.keyOrderFirstRefusal")
+@safe unittest
+{
+    import sparkles.ui.layout : layout;
+
+    auto b = Builder();
+    uint anchor;
+    const menu = popupOf(b, "menu", OverlaySpec(band: OverlayBand.popup), key: 1);
+    const tip = popupOf(b, "tip", OverlaySpec(band: OverlayBand.hint), key: 2);
+    const toast = popupOf(b, "toast", OverlaySpec(band: OverlayBand.notify), key: 3);
+    auto tree = anchoredTree(b, [menu, tip, toast], anchor);
+    const a = overlayArena(tree, layout(tree));
+
+    OverlayId[maxOverlays] order;
+    bool cut;
+    const n = keyOrder(a, order, cut);
+    assert(n == 2 && order[0] == a.idOf(3) && order[1] == a.idOf(1), "front to back, no tooltip");
+    assert(!cut, "the base view is offered what nobody binds");
+
+    auto b2 = Builder();
+    uint anchor2;
+    const under = popupOf(b2, "menu", OverlaySpec(band: OverlayBand.popup), key: 1);
+    const dlg = popupOf(b2, "dialog", OverlaySpec(band: OverlayBand.popup, modal: true), key: 4);
+    auto tree2 = anchoredTree(b2, [under, dlg], anchor2);
+    const a2 = overlayArena(tree2, layout(tree2));
+    const n2 = keyOrder(a2, order, cut);
+    assert(n2 == 1 && order[0] == a2.idOf(4) && cut, "nothing beneath a modal one");
+
+    // A modal hint takes no keys, but cuts the order as it cuts the hit lists.
+    auto b3 = Builder();
+    uint anchor3;
+    const below = popupOf(b3, "menu", OverlaySpec(band: OverlayBand.popup), key: 1);
+    const veil = popupOf(b3, "veil", OverlaySpec(band: OverlayBand.hint, modal: true), key: 5);
+    auto tree3 = anchoredTree(b3, [below, veil], anchor3);
+    const a3 = overlayArena(tree3, layout(tree3));
+    assert(keyOrder(a3, order, cut) == 0 && cut, "a modal hint offers nothing beneath it");
+}
+
+/// A placement no adjustment can fit is recorded as refused, which the
+/// policy names `unplaceable` (`DSM1`).
+@("overlay.arena.recordsRefusedPlacement")
+@safe unittest
+{
+    import sparkles.ui.layout : layout;
+    import sparkles.ui.geometry : SizeSpec;
+    import sparkles.ui.overlay.policy : placementCause;
+
+    auto b = Builder();
+    uint anchor;
+    const fits = popupOf(b, "ok", OverlaySpec.init, key: 1);
+    const wide = b.add(Widget(kind: WidgetKind.popup, key: 2,
+        overlay: OverlaySpec(adjust: Adjust.none), width: SizeSpec.fixed(400),
+        children: [b.add(Widget(kind: WidgetKind.text, text: "far too wide"))]));
+    auto tree = anchoredTree(b, [fits, wide], anchor);
+    const a = overlayArena(tree, layout(tree));
+    assert(!a[a.idOf(1)].refused && placementCause(a[a.idOf(1)].refused) == DismissReason.none);
+    assert(a[a.idOf(2)].refused && placementCause(a[a.idOf(2)].refused) == DismissReason.unplaceable);
 }

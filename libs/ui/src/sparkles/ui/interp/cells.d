@@ -240,6 +240,16 @@ struct CellGrid
 
     // --- isCanvas primitives ---
 
+    // An opaque scrim's erasure: no glyph, no line, no link; colours kept.
+    private static void eraseGlyph(ref Cell c) @safe pure nothrow @nogc
+    {
+        c.glyph = ' ';
+        c.cluster = null;
+        c.continuation = c.zeroPrefix = false;
+        c.underline = c.curly = c.strikethrough = false;
+        c.linkId = 0;
+    }
+
     /**
     Composites `v.bg` (respecting its alpha) over the cells of `r`, then draws
     the box chrome the cell grid can express:
@@ -275,6 +285,24 @@ struct CellGrid
                         auto c = &at(x, y);
                         c.bg = blend(c.hasBg ? c.bg : pageBg, v.bg, v.bgAlpha);
                         c.hasBg = true;
+                        // A scrim dims the glyph too, as on the other targets
+                        // (`MDL9`); a tint leaves it. (An underline here is
+                        // drawn in the glyph's colour, so it dims with it.)
+                        if (v.scrim && v.bgAlpha == 0xFF)
+                        {
+                            // Opaque, it erases the glyph: no text is left
+                            // for a writer to emit beneath it.
+                            // A wide glyph half under it goes whole: its
+                            // other half is blanked, colours kept.
+                            if (c.continuation && inBounds(x - 1, y))
+                                eraseGlyph(at(x - 1, y));
+                            if (inBounds(x + 1, y) && at(x + 1, y).continuation)
+                                eraseGlyph(at(x + 1, y));
+                            eraseGlyph(*c);
+                            c.fg = v.bg;
+                        }
+                        else if (v.scrim)
+                            c.fg = blend(c.fg, v.bg, v.bgAlpha);
                     }
 
         if (v.border.any && !v.insideGlyphFrame && !v.pixelsOnly) // a pixel target's frame
@@ -739,6 +767,40 @@ static assert(isCanvas!CellGrid);
     grid.fillRect(Rect(0, 0, 1, 1), Visual(bg: RgbColor(255, 255, 255), bgAlpha: 128, hasBg: true));
     const b = grid.at(0, 0).bg;
     assert(b.r >= 126 && b.r <= 128);
+}
+
+/// A scrim dims the glyph as well as the ground (`MDL9`); a tint of the
+/// same alpha leaves it as it was.
+@("ui.cells.scrimDimsTheGlyphToo")
+@safe unittest
+{
+    auto grid = CellGrid(2, 1, RgbColor(0xf0, 0xf0, 0xf0), RgbColor(0x30, 0x30, 0x30));
+    grid.fillRect(Rect(0, 0, 1, 1),
+        Visual(bg: RgbColor(0, 0, 0), bgAlpha: 0x99, hasBg: true, scrim: true));
+    grid.fillRect(Rect(1, 0, 1, 1), Visual(bg: RgbColor(0, 0, 0), bgAlpha: 0x99, hasBg: true));
+    assert(grid.at(0, 0).fg.r < 0x80, "under the scrim the glyph recedes");
+    assert(grid.at(1, 0).fg.r == 0xf0, "a tint leaves it");
+}
+
+/// An opaque scrim erases what it covers: the glyph, its link and lines, and
+/// both halves of a wide glyph it covers only half of (`MDL9`).
+@("ui.cells.opaqueScrimErases")
+@safe unittest
+{
+    auto grid = CellGrid(3, 1, RgbColor(0xf0, 0xf0, 0xf0), RgbColor(0x30, 0x30, 0x30));
+    grid.at(0, 0).glyph = '界';
+    grid.at(1, 0).continuation = true;
+    grid.at(2, 0).glyph = 'x';
+    grid.at(2, 0).linkId = 1;
+    grid.at(2, 0).strikethrough = true;
+    grid.fillRect(Rect(1, 0, 2, 1),
+        Visual(bg: RgbColor(0, 0, 0), bgAlpha: 0xFF, hasBg: true, scrim: true));
+    assert(grid.at(0, 0).glyph == ' ' && !grid.at(1, 0).continuation,
+        "half covered, the wide glyph goes whole");
+    assert(grid.at(0, 0).bg == RgbColor(0x30, 0x30, 0x30) || !grid.at(0, 0).hasBg,
+        "the uncovered half keeps its ground");
+    assert(grid.at(2, 0).glyph == ' ' && grid.at(2, 0).linkId == 0
+        && !grid.at(2, 0).strikethrough, "no link or line is left to emit");
 }
 
 /// A run of linked cells is wrapped in one OSC 8 pair, closed before the row

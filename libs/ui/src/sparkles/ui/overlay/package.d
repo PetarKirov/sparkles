@@ -10,3 +10,4 @@ public import sparkles.ui.overlay.arena;
 public import sparkles.ui.overlay.arrow;
 public import sparkles.ui.overlay.place;
 public import sparkles.ui.overlay.policy;
+public import sparkles.ui.overlay.surfaces;

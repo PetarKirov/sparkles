@@ -535,6 +535,11 @@ struct Visual
     RgbColor bg;          /// background RGB (valid only when `hasBg`)
     ubyte bgAlpha = 0xFF; /// background opacity
     bool hasBg;           /// paint a background rectangle?
+    /// The translucent background is a scrim (`MDL9`): it dims what it
+    /// covers, glyphs included. A GPU or HTML composite does that by itself;
+    /// a cell canvas, whose fill blends only the cell's background, dims the
+    /// glyph's foreground by the same alpha.
+    bool scrim;
     ushort styleBits;     /// packed `TextAttr` flags (bold/italic/strikethrough/…)
 
     // --- box chrome (resolved from a widget's Decoration) ---

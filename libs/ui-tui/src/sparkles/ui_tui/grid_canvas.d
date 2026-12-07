@@ -604,9 +604,35 @@ struct GridCanvas
                     {
                         auto c = &cell(x, y);
                         c.style.bg = Color.fromRgb(blend(cellBg(c.style), v.bg, v.bgAlpha));
+                        // A scrim dims the glyph too, as a GPU composite
+                        // would (`MDL9`); a tint leaves it legible.
+                        if (v.scrim && !opaque)
+                        {
+                            c.style.fg = Color.fromRgb(blend(toRgb(c.style.fg, effects.pageFg),
+                                v.bg, v.bgAlpha));
+                            // An underline with a colour of its own recedes
+                            // with the glyph it decorates.
+                            if (c.style.underlineColor != Color.init)
+                                c.style.underlineColor = Color.fromRgb(blend(
+                                    toRgb(c.style.underlineColor, effects.pageFg), v.bg, v.bgAlpha));
+                        }
                         if (opaque)
                         {
-                            c.setCodepoint(' ', 1, c.style, c.linkId);
+                            // A wide glyph half under it goes whole: the
+                            // other half is blanked in its own style.
+                            if (c.width == 0 && inBounds(x - 1, y))
+                            {
+                                auto lead = &cell(x - 1, y);
+                                lead.setCodepoint(' ', 1, lead.style, 0);
+                            }
+                            else if (c.width == 2 && inBounds(x + 1, y))
+                            {
+                                auto tail = &cell(x + 1, y);
+                                tail.setCodepoint(' ', 1, tail.style, 0);
+                            }
+                            // No link survives under it either (OSC 8 would
+                            // still wrap the blanks).
+                            c.setCodepoint(' ', 1, c.style, 0);
                             // …and its DECORATION goes too. An underline is
                             // an attribute of the cell, not of the character
                             // in it, so blanking the glyph alone leaves the
@@ -1238,6 +1264,28 @@ static assert(isCanvas!GridCanvas);
     // Blended toward the tint but still mostly the original dark grey.
     assert(bg != Color.fromRgb(0x30, 0x30, 0x30));
     assert(bg.rgb.r > 0x30 && bg.rgb.r < 0x50);
+}
+
+/// A scrim dims the glyph as well as the ground (`MDL9`), as a GPU or HTML
+/// composite does; a tint of the same alpha leaves the glyph as it was.
+@("tui_canvas.scrimDimsTheGlyphToo")
+@safe unittest
+{
+    Grid g;
+    g.resize(2, 1);
+    foreach (x; 0 .. 2)
+    {
+        g[cast(ushort) x, 0].style.fg = Color.fromRgb(0xf0, 0xf0, 0xf0);
+        g[cast(ushort) x, 0].style.bg = Color.fromRgb(0x30, 0x30, 0x30);
+    }
+    auto canvas = GridCanvas(&g, RgbColor(0, 0, 0));
+    canvas.fillRect(Rect(0, 0, 1, 1),
+        Visual(bg: RgbColor(0, 0, 0), bgAlpha: 0x99, hasBg: true, scrim: true));
+    canvas.fillRect(Rect(1, 0, 1, 1),
+        Visual(bg: RgbColor(0, 0, 0), bgAlpha: 0x99, hasBg: true));
+    assert(g[0, 0].style.fg.rgb.r < 0x80, "under the scrim the glyph recedes");
+    assert(g[1, 0].style.fg == Color.fromRgb(0xf0, 0xf0, 0xf0), "under a tint it does not");
+    assert(g[0, 0].style.bg == g[1, 0].style.bg, "the ground darkens the same either way");
 }
 
 @("tui_canvas.offScreenRunsCostAlmostNothing")

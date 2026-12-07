@@ -36,7 +36,7 @@ import sparkles.ui.geometry : Constraints, Insets, Point, Rect, Size, SizeSpec;
 import sparkles.ui.image : cellPixelsOf, imageCells;
 import sparkles.ui.overlay.arena : floats;
 import sparkles.base.geometry : Side;
-import sparkles.ui.overlay.place : PlaceRequest, solvePlacement = place;
+import sparkles.ui.overlay.place : PlaceRequest, PlaceVerdict, solvePlacement = place;
 import sparkles.ui.style : BorderStyle, TextStyle;
 import sparkles.ui.widget : Align, Visibility, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.wrap : TextSpan, TextWrap, wrapLines, wrapSpans, sharedWrapSpans, spanLineWidth,
@@ -77,6 +77,10 @@ struct Frame
     /// viewport — so it is not open this frame: not painted, not hit, not in
     /// the arena. Whether it is also dismissed is the view's policy.
     bool overlayHidden;
+    /// For an overlay: no allowed adjustment brought it inside the boundary
+    /// (`PlaceVerdict.refused`), so its rect is only the best attempt. The
+    /// arena carries it, and the policy names it `unplaceable` (`DSM1`).
+    bool overlayRefused;
 }
 
 /// Default cell-profile measurement. Backend cell-to-pixel metrics do not
@@ -1028,6 +1032,7 @@ if (isTextMeasure!TM)
                 arrow: tree.nodes[ci].decoration.arrow, anchorClip: clip), boundary);
             at = g.rect;
             frames[ci].overlayHidden = g.anchorHidden;
+            frames[ci].overlayRefused = g.verdict == PlaceVerdict.refused;
             frames[ci].overlaySide = g.side;
             if (g.hasArrow)
                 frames[ci].overlayArrow = g.arrow;

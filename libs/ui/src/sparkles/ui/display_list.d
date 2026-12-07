@@ -197,6 +197,12 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
         }
         if (node.hasBorderOverride)
             vis.border.color = node.borderOverride;
+        if (node.scrimAlpha != 0 && node.paintBackground)
+        {
+            vis.bgAlpha = node.scrimAlpha; // `MDL9`
+            vis.hasBg = true;
+            vis.scrim = true;
+        }
     }
     // `EFX5`: the bracket is emitted HERE, by the display list, so every
     // consumer of the op stream — the GPU painter, the cell grid, the HTML

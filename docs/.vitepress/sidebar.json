@@ -2382,6 +2382,10 @@
             "link": "/libs/ui/reference/overlay-triggers-and-dismissal"
           },
           {
+            "text": "Overlay timing, focus and modal surfaces",
+            "link": "/libs/ui/reference/overlay-timing-and-focus"
+          },
+          {
             "text": "Backends",
             "link": "/specs/ui/backends"
           },

@@ -29,7 +29,7 @@ import core.time : dur, Duration, MonoTime, usecs;
 // applies the notch multiplier itself (INP12).
 import sparkles.base.term_control : PointerShape;
 import sparkles.code_instrumentation : CoveragePlan;
-import sparkles.input.events : Event, FocusEvent, GestureEvent, Key, KeyEvent,
+import sparkles.input.events : Event, FocusEvent, GestureEvent, Key, KeyAction, KeyEvent,
     linesPerNotch, match, Mods, Point, PointerAction, PointerButton,
     PasteEvent, PointerEvent, WheelEvent;
 import sparkles.input.frame : InputFrame, foldFrame;
@@ -1762,6 +1762,18 @@ int runGui(GuiArgs guiArgs) @system
     // untouched: the helpers below are the only seam.
     bool touchTap, touchLongPress;
     float touchPinch = 0;
+    // This frame's press went to the type popup: the press that dismisses a
+    // pinned popup is spent on it, so no pane under it acts on it (`DSM5`).
+    bool pressSpent;
+    // As the frame began, before its keys ran: a modal owned the pointer;
+    // a type popup was on screen.
+    bool pointerModal, popupWasOnScreen;
+    // The Back that closed a popup is still held: its repeats are spent.
+    bool backHeldByPopup;
+    // The pixel row below the document's last text row, this frame.
+    int popupDocBottom = int.max;
+    // The last pointer event left the window: no token is under it.
+    bool pointerOut;
 
     // A tap is the touch spelling of a click; a long-press starts a
     // selection (drag-extends via the existing machinery).
@@ -1773,8 +1785,132 @@ int runGui(GuiArgs guiArgs) @system
     // needs a press-down seam distinct from "a tap happened", which is what
     // the shared scrollbar component (IXB1) will provide; adding a second
     // ad-hoc one here is what the component exists to stop.
-    bool clickPressed() => touchTarget ? touchTap : inp.fin.leftPressed;
-    bool selectStartPressed() => touchTarget ? touchLongPress : inp.fin.leftPressed;
+    // Neither a press the popup spent nor one an open modal owns (`pointerModal`)
+    // reaches the frame-level readers.
+    bool clickPressed() => !pressSpent && !pointerModal
+        && (touchTarget ? touchTap : inp.fin.leftPressed);
+    bool selectStartPressed() => !pressSpent && !pointerModal
+        && (touchTarget ? touchLongPress : inp.fin.leftPressed);
+
+    // The popup's token belongs to one twoslash document: another one (the
+    // explorer opened a file, `]` stepped to the next) means its anchor is
+    // gone (`DSM8`). Checked before every use of the node index.
+    void syncPopupDoc()
+    {
+        if (vm.tw.code.ptr !is pop.doc.ptr || vm.tw.code.length != pop.doc.length)
+        {
+            pop.trig.anchorGone();
+            pop.hotNode = 0;
+            pop.havePopup = false;
+        }
+        pop.doc = vm.tw.code;
+    }
+
+    // The twoslash hover node under pixel `mp` (+1; 0 = none): pointer →
+    // byte (the identity channel) → hover node.
+    size_t twoslashNodeAt(in PointF mp, int gutterPx, int cellW, int cellH,
+        int dhx, int pinned, int docY0)
+    {
+        size_t over = 0;
+        // The gutter, the header above the first row, and the scrollbar
+        // gutter past the text's right clip edge hold no token.
+        // The right edge in whole cells, as the renderer clips the text.
+        const textRight = gutterPx
+            + (docRightPx() - scrollGutterColsV * cellW - gutterPx) / cellW * cellW;
+        if (mp.x < gutterPx || mp.y < docY0 || mp.x >= textRight
+            || mp.y >= popupDocBottom)
+            return 0;
+        const off = sourceOffsetAt(vm.tree, vm.frames,
+            Point(contentColOf(cast(int) mp.x, gutterPx, cellW, dhx, pinned),
+                cast(int)(vm.top + cast(long)((mp.y - docY0) / cellH))));
+        if (off >= 0)
+            foreach (ni, ref const n; vm.tw.nodes)
+                if (n.type == NodeType.hover && off >= cast(long) n.start
+                    && off < cast(long)(n.start + n.length))
+                    over = ni + 1;
+        return over;
+    }
+
+    // Whether the type popup can be on screen: only the twoslash preview
+    // shows it, so a popup pinned there and hidden by another view neither
+    // takes a press nor answers Back.
+    bool popupShowing() => vm.showPreview && vm.tw.code.length && tsCache !is null;
+    // Whether a popup was actually drawn last frame: what Back and Escape
+    // close. A pinned token whose tip is still pending draws nothing.
+    bool popupOnScreen() => popupShowing() && pop.havePopup;
+    // Whether the popup routes the pointer this frame: modal settings and
+    // the picker own it first, and a touch long-press starts a selection.
+    bool popupTakesPointer() => popupShowing() && !settingsPane.active
+        && !(!filePicker.empty && filePicker.get.state.active)
+        && !(touchTarget && inp.fin.longPress);
+
+    // The twoslash node under the window pixel `at`, with the document's
+    // current geometry: what the event drain and the bar's look-ahead share.
+    size_t popupNodeAt(in PointF at, int docY0)
+    {
+        const cw = fonts.cellW(), ch = fonts.cellH();
+        const dhx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
+        return twoslashNodeAt(at, treePx() + cw + gutterCols() * cw, cw, ch,
+            dhx, dhx > 0 ? vm.pinnedCols : 0, docY0);
+    }
+
+    // The type popup's pass over the frame's drain, ahead of every other
+    // pointer reader — the bar, the dock, the frame-level click readers —
+    // at each event's own position. Where the popup was pinned, the press
+    // that dismisses it is spent on it (`DSM5`): `evSpent` marks it for the
+    // dock's drain to skip, `pressSpent` keeps the frame-level readers off
+    // it when it was the drain's last press, and the answer says whether the
+    // last press on the bar (at or below `barTop`) was spent. Releases
+    // complete the outside press (`DSM4`).
+    bool[] evSpent;
+    bool popupRouted; // whether this frame's pass routed the pointer
+    // A left press the modal guard dropped, or an open modal took, is still
+    // held: once no modal is open, its drags reach nothing beneath.
+    bool modalPressDropped;
+    bool routePopupPointer(int docY0, int barTop)
+    {
+        pressSpent = false;
+        pointerModal = settingsPane.active
+            || (!filePicker.empty && filePicker.get.state.active);
+        popupWasOnScreen = popupOnScreen();
+        evSpent.length = evBuf.length;
+        evSpent[] = false;
+        syncPopupDoc();
+        popupRouted = popupTakesPointer();
+        if (!popupRouted)
+        {
+            foreach (e; evBuf)
+                e.match!((in PointerEvent p) { pointerOut = p.action == PointerAction.leave; },
+                    (_) {});
+            return false;
+        }
+        bool barSpent;
+        foreach (i, e; evBuf)
+            e.match!((in PointerEvent p) {
+                // The pointer left the window: nothing is hovered (`DSM7`).
+                pointerOut = p.action == PointerAction.leave;
+                if (p.button != PointerButton.left)
+                    return;
+                const at = PointF(p.pos.x, p.pos.y);
+                const onBar = p.pos.y >= barTop;
+                // The bar paints over a popup's foot: there it is the bar.
+                const onPop = !onBar && pop.onPopup(at);
+                const node = onBar ? 0 : popupNodeAt(at, docY0);
+                if (p.action == PointerAction.press)
+                {
+                    // A popup scrolled out of the window still closes, but
+                    // spends nothing the reader could not see it take.
+                    const s = pop.trig.pressed(node, onPop) && popupWasOnScreen;
+                    evSpent[i] = s;
+                    pressSpent = s;
+                    if (onBar)
+                        barSpent = s;
+                }
+                else if (p.action == PointerAction.release)
+                    pop.trig.released(node, onPop);
+            }, (_) {});
+        return barSpent;
+    }
 
     // The bottom toolbar's product policy: which segments exist and what
     // they do. The geometry, the hit test and the press contract are the
@@ -2049,19 +2185,10 @@ int runGui(GuiArgs guiArgs) @system
         // hysteresis so moving down into the open popup keeps it open.
         if (vm.showPreview && vm.tw.code.length && tsCache !is null)
         {
+            syncPopupDoc(); // the frame's input may have opened another document
             const mp = inp.fin.pos;
-            size_t overNode = 0;
-            if (mp.x >= gutterPx)
-            {
-                const off = sourceOffsetAt(vm.tree, vm.frames,
-                    Point(contentColOf(cast(int) mp.x, gutterPx, cellW, dhx, pinned),
-                        cast(int)(vm.top + cast(long)((mp.y - docY0) / cellH))));
-                if (off >= 0)
-                    foreach (ni, ref const n; vm.tw.nodes)
-                        if (n.type == NodeType.hover && off >= cast(long) n.start
-                            && off < cast(long)(n.start + n.length))
-                            overNode = ni + 1;
-            }
+            size_t overNode = pointerOut ? 0
+                : twoslashNodeAt(mp, gutterPx, cellW, cellH, dhx, pinned, docY0);
             // The resolved trigger decides (`TRG1`): the pointer where hover
             // is served — moving down into the open popup keeps it — and a
             // tap that pins it where it is not (`TRG3`), which the first
@@ -2072,15 +2199,12 @@ int runGui(GuiArgs guiArgs) @system
                 if (const msg = pop.trig.notice)
                     showToast(msg);
             }
-            if (pop.trig.shown > vm.tw.nodes.length)
-                pop.trig.anchorGone(); // `DSM8`: the document changed under it
-            const overPopup = pop.hotNode != 0 && pop.havePopup
-                && mp.x >= pop.hotPopup.x && mp.x <= pop.hotPopup.x + pop.hotPopup.width
-                && mp.y >= pop.hotPopup.y && mp.y <= pop.hotPopup.y + pop.hotPopup.height;
-            if (clickPressed())
-                pop.trig.pressed(overNode, overPopup);
-            pop.trig.hovered(overNode, overPopup);
-            overNode = pop.trig.shown;
+            // Presses were the trigger's before any pane saw them
+            // (`stepFrame`); what is left here is hover.
+            pop.trig.hovered(overNode, !pointerOut && pop.onPopup(mp));
+            // Hover intent (`TRG6`): a hover-opened popup shows once its
+            // warm-up passes and lingers through its cool-down.
+            overNode = pop.trig.visible(nowMs(), !pointerOut && pop.onPopup(mp));
             bool forced = false;
             if (pop.forceHover >= 0)
             {
@@ -2117,10 +2241,23 @@ int runGui(GuiArgs guiArgs) @system
                 const n = vm.tw.nodes[pop.hotNode - 1];
                 auto rects = selectionRects(vm.tree, vm.frames,
                     n.start, n.start + n.length);
-                if (rects.length)
+                // An anchor scrolled out of the document's rows draws no
+                // popup, as the arena drops one (`LYR`): it is not on
+                // screen, so it takes nothing, until scrolled back.
+                // The text pans by this frame's offset past the pinned
+                // columns, as the document paints it (`dhx`, `pinned`); a
+                // token panned behind them or past the whole-cell right
+                // clip draws none.
+                const tokenCol = rects.length ? rects[0].x : 0;
+                const sx = tokenCol < pinned ? tokenCol : tokenCol - dhx;
+                const textCols = (docRight - cast(int) rightPad - gutterPx) / cellW;
+                if (rects.length && rects[0].y >= vm.top
+                    && cast(int)(docY0 + (rects[0].y - vm.top) * cellH) < popupDocBottom
+                    && (tokenCol < pinned || tokenCol + rects[0].width > dhx + pinned)
+                    && sx < textCols)
                 {
                     const r = rects[0];
-                    const hx = gutterPx + r.x * cellW;
+                    const hx = gutterPx + (sx > pinned || tokenCol < pinned ? sx : pinned) * cellW;
                     const hy = cast(int)(docY0 + (r.y - vm.top) * cellH);
                     const hw = r.width * cellW;
                     const uy = hy + cellH - 2;
@@ -2153,7 +2290,15 @@ int runGui(GuiArgs guiArgs) @system
                         pop.expandedRegions, pop.popupKeys);
                     // Zero width ⇒ a lazy node drew no popup (nothing to keep
                     // the pointer inside yet).
-                    pop.havePopup = pop.hotPopup.width > 0;
+                    // …and one wholly outside the window (scrolled past)
+                    // is not on screen for Back or Escape to close.
+                    // The touch toolbar paints over the window's foot.
+                    const visH = touchTarget && !inputMode ? screenH - cellH : screenH;
+                    pop.havePopup = pop.hotPopup.width > 0
+                        && pop.hotPopup.x < screenW && pop.hotPopup.x + pop.hotPopup.width > 0
+                        && pop.hotPopup.y < visH && pop.hotPopup.y + pop.hotPopup.height > 0;
+                    if (pop.havePopup)
+                        pop.trig.painted(); // `DSM9`: its rect is current
                 }
             }
         }
@@ -2840,6 +2985,12 @@ int runGui(GuiArgs guiArgs) @system
         // the block's old position, so this is a pure move.
         const inputMode = inp.mode != Mode.normal;
 
+        // The type popup routes the drain's presses before anything below
+        // reads one (see `routePopupPointer`).
+        popupDocBottom = docY0 + docRows * cellH; // below it: the scrollbar gutter
+        const barPressSpent = routePopupPointer(docY0,
+            touchTarget && !inputMode ? screenH - cellH : int.max);
+
         // The bottom band a touch target's toolbar owns while it is drawn. Both
         // panes' horizontal scrollbars anchor above it, so one press cannot
         // be consumed by two handlers: their zone (`screenH - hIdleH - 4`)
@@ -2882,8 +3033,9 @@ int runGui(GuiArgs guiArgs) @system
             // The gesture ANCHOR in the bar's cell space: a tap is a release
             // within the slop radius of its press, and slop can exceed half a
             // segment on a narrow screen, so the anchor is what was aimed at.
-            Point barCell(in PointF p) => Point(
-                cast(int)(p.x / cellW), cast(int)((p.y - toolbarY) / cellH));
+            // Floored, so a press just above the bar is row -1, not row 0.
+            Point barCell(in PointF p) => Point(cast(int)(p.x / cellW),
+                p.y < toolbarY ? -1 : cast(int)((p.y - toolbarY) / cellH));
 
             // hue no longer DRIVES a recogniser — the arm's event source
             // (`RaylibEvents`, `WsiInput`) owns the one in `sparkles:input`, and a second would recognise every gesture
@@ -2900,10 +3052,17 @@ int runGui(GuiArgs guiArgs) @system
                 HoverState hh;
                 hh.update(PointerEvent(action: PointerAction.move,
                     pos: cell), barTargets);
-                if (inp.fin.leftPressed)
-                    toolbarPress = toolbarPress.pressed(hh.hot);
-                if (inp.fin.leftReleased)
-                    toolbarPress = toolbarPress.released(hh.hot);
+                // A press a pinned popup spent is not the bar's (`DSM5`), and
+                // modal settings or the picker own the pointer while open.
+                if (pointerModal)
+                    toolbarPress = toolbarPress.cancelled();
+                else
+                {
+                    if (inp.fin.leftPressed && !barPressSpent)
+                        toolbarPress = toolbarPress.pressed(hh.hot);
+                    if (inp.fin.leftReleased)
+                        toolbarPress = toolbarPress.released(hh.hot);
+                }
             }
 
             // A long-press that drags presses the left button too: that press
@@ -2961,12 +3120,32 @@ int runGui(GuiArgs guiArgs) @system
             }
         }
 
-        // The system back button, where the target has one: close the
-        // explorer, else leave (the activity finishes). A hover popup needs no
-        // case of its own — on touch it follows the pointer, and the pointer
-        // is wherever the last tap landed, so tapping elsewhere already
-        // dismisses it.
-        if (keyBuf.hasKey(Key.back))
+        // The system back button, where the target has one: close an open
+        // type popup first (`DSM3`), then the explorer, else leave (the
+        // activity finishes).
+        // A popup on screen when the frame began takes Back, even if a tap in
+        // the same drain has closed it since: the reader aimed Back at it.
+        // A modal in front of it takes Back first.
+        // Back acts on its press, and on a repeat only while no popup it
+        // closed holds it: a hold that closed a popup does not go on to
+        // close the explorer or leave. Its release ends that hold.
+        bool backPressed, backRepeated, backReleased;
+        foreach (k; keyBuf)
+            if (k.key == Key.back)
+            {
+                backPressed |= k.action == KeyAction.press;
+                backRepeated |= k.action == KeyAction.repeat;
+                backReleased |= k.action == KeyAction.release;
+            }
+        if (backPressed)
+            backHeldByPopup = false;
+        const backNow = backPressed || (backRepeated && !backHeldByPopup);
+        if (backNow && popupWasOnScreen && !pointerModal)
+        {
+            pop.trig.closeRequested();
+            backHeldByPopup = true;
+        }
+        else if (backNow && !pointerModal)
         {
             if (pn.treeVisible)
                 toggleExplorer();
@@ -2975,6 +3154,8 @@ int runGui(GuiArgs guiArgs) @system
                 // half this is a value the loop reads, not a jump.
                 return false;
         }
+        if (backReleased)
+            backHeldByPopup = false;
 
 
         // Reflow when the window width in columns changes. A view laid out as
@@ -3401,7 +3582,7 @@ int runGui(GuiArgs guiArgs) @system
                 }
                 // Escape or back closes an open type popup before it means
                 // anything else (`DSM3`).
-                if (isDismiss(kev) && pop.trig.closeRequested())
+                if (isDismiss(kev) && popupOnScreen() && pop.trig.closeRequested())
                     continue;
                 // `DCM6`: an armed submission takes `y`; any other key
                 // disarms it, as a discard does in the terminal.
@@ -4001,8 +4182,39 @@ int runGui(GuiArgs guiArgs) @system
         commitDockOffsets();
         bool dockPressConsumed;
         PaneId dockPressPane;
-        foreach (e; evBuf)
+        foreach (ei, e; evBuf)
         {
+            // A press the type popup spent (`routePopupPointer`) is no pane's.
+            if (ei < evSpent.length && evSpent[ei])
+                continue;
+            // A press or a wheel notch a modal owned when the frame began goes
+            // nowhere if a key in the same drain has closed the modal since:
+            // it was aimed at the modal, not at what lies beneath it. Moves
+            // and releases still pass, so a drag the dock holds can end.
+            // The drag of a left press dropped so goes with it, across frames,
+            // until that button's release, which passes.
+            const modalGone = !settingsPane.active
+                && !(!filePicker.empty && filePicker.get.state.active);
+            if (e.match!((in PointerEvent p) {
+                    if (p.button == PointerButton.left && p.action == PointerAction.release)
+                        return modalPressDropped = false;
+                    if (modalPressDropped && modalGone && p.action == PointerAction.drag)
+                        return true;
+                    if (!pointerModal || !modalGone || p.action != PointerAction.press)
+                    {
+                        // A fresh left press means the earlier one ended, its
+                        // release perhaps lost to another window. One an open
+                        // modal takes is the modal's: should the modal close
+                        // while it is held, its drags reach nothing beneath.
+                        if (p.button == PointerButton.left && p.action == PointerAction.press)
+                            modalPressDropped = !modalGone;
+                        return false;
+                    }
+                    if (p.button == PointerButton.left)
+                        modalPressDropped = true;
+                    return true;
+                }, (in WheelEvent w) => pointerModal && modalGone, (_) => false))
+                continue;
             // The settings pane is modal: its overlay owns every pointer
             // and wheel event before the dock can route one beneath it.
             if (settingsPane.active)
@@ -4111,6 +4323,7 @@ int runGui(GuiArgs guiArgs) @system
         // Text starts after the tree pane (when visible), the 1-cell left
         // padding, and the line-number gutter.
         const gutterPx = treePx() + padX + gcols * cellW;
+
 
         // The format-preview ruler's shape contribution (`RUL3`): pixel →
         // fractional document column is the only GUI-side arithmetic; hover
@@ -4563,7 +4776,7 @@ int runGui(GuiArgs guiArgs) @system
             // The popup's geometry is last frame's, which is what the reader
             // aimed at; keys are cell-relative to the box.
             bool popupClicked;
-            if (pop.havePopup && pop.popupKeys.length && clickPressed()
+            if (popupRouted && pop.havePopup && pop.popupKeys.length && clickPressed()
                 && mp.x >= pop.hotPopup.x && mp.x <= pop.hotPopup.x + pop.hotPopup.width
                 && mp.y >= pop.hotPopup.y && mp.y <= pop.hotPopup.y + pop.hotPopup.height)
             {
@@ -4654,7 +4867,8 @@ int runGui(GuiArgs guiArgs) @system
             if (hadInput)
                 settleUntil = MonoTime.currTime + settleAfterInput;
             if (MonoTime.currTime < settleUntil || crt.enabled || vm.layoutPending
-                || flash.toast.visible || flash.copiedFlash.visible || pop.fade.visible)
+                || flash.toast.visible || flash.copiedFlash.visible || pop.fade.visible
+                || pop.trig.wakeAfter(nowMs()) != long.max)
                 h.requestFrame();
         }
         return true;
@@ -4686,7 +4900,7 @@ int runGui(GuiArgs guiArgs) @system
             // What the target's input offers, now that it is open: a
             // touchscreen puts up the action bar and the soft keyboard.
             caps = surface.capabilities;
-            pop.trig = TwoslashTrigger.on(caps);
+            pop.trig = TwoslashTrigger.on(caps, frameClock: true);
 
             // The registry the CRT's id resolves in, bound once: the host
             // borrows it for the run.
@@ -4998,6 +5212,9 @@ private enum fadeCfg = revealTimeline(Timeline.Config(fadeInMs: 300), twoslashTr
 /// A frame duration in Timeline milliseconds. Takes the seconds rather than
 /// reading a clock, so it stays a pure conversion and the window stays the one
 /// thing that knows how long a frame took.
+// The monotonic clock in milliseconds: hover intent's deadlines are on it.
+private long nowMs() @safe nothrow @nogc => (MonoTime.currTime - MonoTime.zero).total!"msecs";
+
 private int frameMs(float seconds) @safe pure nothrow @nogc
     => cast(int)(seconds * 1000);
 

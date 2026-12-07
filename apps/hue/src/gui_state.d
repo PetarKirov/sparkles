@@ -270,6 +270,15 @@ struct HoverPopup
     TwoslashTrigger trig;
     /// The trigger resolution was toasted (`TRG4`).
     bool announced;
+    /// The twoslash source the open popup's token belongs to: another one
+    /// means the document changed under it (`DSM8`).
+    string doc;
+
+    /// Whether pixel `p` is on the popup drawn last frame.
+    bool onPopup(T)(in T p) const
+        => hotNode != 0 && havePopup
+            && p.x >= hotPopup.x && p.x <= hotPopup.x + hotPopup.width
+            && p.y >= hotPopup.y && p.y <= hotPopup.y + hotPopup.height;
 }
 
 /// The live-resize relayout debounce (M15 GROUP-W of the GuiState hoist):
