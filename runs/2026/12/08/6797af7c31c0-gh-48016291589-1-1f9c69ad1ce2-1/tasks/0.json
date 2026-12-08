@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-ui-sdl3-vulkan-triangle","series":"1377e4d99dc205403b857f0a37bf68d61a21844dd63ff62595fd4d7a9836e4d3","outcome":"passed","start":1404897852000,"end":1409950464300,"metrics":{"task.wall":5052612300}}]}

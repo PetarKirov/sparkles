@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-core-cli-ratatui-modifiers","series":"83efc26373e73879091aa4b2dbbdb8c6b14d37a8eb2e42f1f1b59668193c17d2","outcome":"passed","start":1379255028200,"end":1389732519400,"metrics":{"task.wall":10477491200}}]}
