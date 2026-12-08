@@ -232,6 +232,9 @@ version (linux)
 struct MemoryPeaks
 {
     MemoryPeak[string] peaks; ///
+    /// Peaks measured elsewhere (`seedPeaks`), predicted for an action this
+    /// host has no record of; never saved, never a limit.
+    MemoryPeak[string] seed;
 
     /**
     Parses `text`: one `<bytes> <identity>` per line, ` killed` after it when
@@ -305,13 +308,15 @@ struct MemoryPeaks
     }
 
     /// The prediction for the action `taskId`: its recorded peak, else its
-    /// kind's default (CIC23).
+    /// seeded one, else its kind's default (CIC23).
     ulong predict(string taskId) const @safe pure
     {
         import std.algorithm.searching : canFind, startsWith;
 
         if (auto known = memoryIdentity(taskId) in peaks)
             return known.bytes;
+        if (auto seeded = memoryIdentity(taskId) in seed)
+            return seeded.bytes;
         // Measured on pc2-local, the repository's 86 test roots: a test
         // root's compile peaks at 0.6 GiB at the median, 1.4 at the 75th
         // percentile, 3.8 at the 90th, 8.5 at most. The default is the 75th
@@ -1907,15 +1912,61 @@ string peaksPath(string cacheDir) @safe pure => text(cacheDir, "/memory/peaks-v"
     assert(timingsPath("/c") == text("/c/timings-v", timingsFormat));
 }
 
-/// Reads the recorded peaks; none when the file is missing or unreadable.
+/// Reads the recorded peaks, none when the file is missing or unreadable,
+/// over the seed (`seedPeaks`).
 MemoryPeaks loadPeaks(string cacheDir) @safe
 {
     import std.file : readText;
 
+    MemoryPeaks p;
     try
-        return MemoryPeaks.parse(recordsText(peaksPath(cacheDir), text(cacheDir, "/memory/peaks-v", peaksFormat - 1)));
+        p = MemoryPeaks.parse(recordsText(peaksPath(cacheDir), text(cacheDir, "/memory/peaks-v", peaksFormat - 1)));
     catch (Exception)
-        return MemoryPeaks.init;
+        p = MemoryPeaks.init;
+    p.seed = seedPeaks();
+    return p;
+}
+
+/**
+The peaks the repository's compiles and links measured on a developer's
+x86-64 Linux host (`memory_peaks_seed`, which
+`apps/ci/tools/memory-peaks-seed.d` writes), which a
+run predicts for an action its own host has no record of. Without them a
+fresh host's first run, a new CI placement's included, predicted every test
+root's compile at 1.5 GiB, and those that need up to 9 ran four at once and
+outgrew a 16 GiB runner. A compile's peak depends little on the host;
+recorded peaks replace these as each action runs.
+*/
+MemoryPeak[string] seedPeaks() @safe pure
+{
+    import memory_peaks_seed : memoryPeaksSeed;
+
+    return MemoryPeaks.parse(memoryPeaksSeed).peaks;
+}
+
+@("run_resources.seedPeaks")
+@safe unittest
+{
+    import std.algorithm.searching : startsWith;
+
+    const seed = seedPeaks();
+    assert(seed.length > 100, "the repository's compiles and links");
+    foreach (k, v; seed)
+        assert(!v.killed && (k.startsWith("link:") || k.startsWith("compile:")), k);
+
+    // A record of the host's own wins; the seed fills what it lacks, and
+    // charges no cold margin, but sets no limit either.
+    MemoryPeaks p;
+    p.seed = ["compile:sparkles.hue:test-root:ldc": MemoryPeak(9 * gib)];
+    import sparkles.build_primitives.task.model : taskId;
+
+    TaskNode[] nodes = [TaskNode(id: taskId("compile", "sparkles.hue", "test-root", "ldc", "0123456789ab").value)];
+    predict(nodes, p);
+    assert(nodes[0].resources.memoryBytes == 9 * gib && !nodes[0].resources.memoryMeasured);
+    assert(nodes[0].resources.coldBytes == 0);
+    p.peaks["compile:sparkles.hue:test-root:ldc"] = MemoryPeak(7 * gib);
+    predict(nodes, p);
+    assert(nodes[0].resources.memoryBytes == 7 * gib && nodes[0].resources.memoryMeasured);
 }
 
 /**
@@ -2127,8 +2178,9 @@ void predict(TaskNode[] nodes, const ref MemoryPeaks peaks) @safe
         // A scope's kill bounds the need from below, and sets no limit.
         n.resources.memoryMeasured = known && known.bytes && !known.oom;
         // TDM18: one with no record is charged conservatively while it
-        // runs.
-        n.resources.coldBytes = n.resources.memoryMeasured ? 0 : coldCharge(n.id.text);
+        // runs; a seeded one is predicted at what it measured elsewhere.
+        const seeded = memoryIdentity(n.id.text) in peaks.seed;
+        n.resources.coldBytes = n.resources.memoryMeasured || seeded ? 0 : coldCharge(n.id.text);
     }
 }
 
