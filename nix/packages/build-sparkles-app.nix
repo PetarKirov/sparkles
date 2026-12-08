@@ -36,7 +36,6 @@
         sourceFor
         sourceForWith
         needsUiShaders
-        uiShaderDirs
         needsUiVulkanShaders
         placeUiShaders
         placeUiVulkanShaders
@@ -75,7 +74,6 @@
               "sourceDirs"
               "extraSources"
               "appDir"
-              "generatesShaders"
               "links"
               "stampBuildInfo"
               "checkBuildInfo"
@@ -188,7 +186,7 @@
 
                 # `extraSources`: repo-relative files the app string-imports from
                 # outside its source dirs.
-                src = args.src or (sourceForWith (srcDirs ++ uiShaderDirs srcDirs) (args.extraSources or [ ]));
+                src = args.src or (sourceForWith srcDirs (args.extraSources or [ ]));
                 sourceRoot = args.sourceRoot or "${finalAttrs.src.name}/${appDir}";
 
                 nativeBuildInputs =
@@ -213,8 +211,7 @@
                   + lib.optionalString (needsUiShaders srcDirs) (
                     placeUiShaders "$NIX_BUILD_TOP/${finalAttrs.src.name}"
                   )
-                  # Not into a build that generates them: that is their source.
-                  + lib.optionalString (needsUiVulkanShaders srcDirs && !(args.generatesShaders or false)) (
+                  + lib.optionalString (needsUiVulkanShaders srcDirs) (
                     placeUiVulkanShaders "$NIX_BUILD_TOP/${finalAttrs.src.name}"
                   );
 
@@ -341,7 +338,7 @@
           ndk = config.legacyPackages.androidNdk;
           # The JNI shim sits outside every source path (libs/android/dub.sdl).
           srcDirs = sparklesSrcClosure appDir ++ [ "libs/android/c" ];
-          src = sourceForWith (srcDirs ++ uiShaderDirs srcDirs) extraSources;
+          src = sourceForWith srcDirs extraSources;
           pkgConfig = config.packages.android-pkg-config;
         in
         pkgs.buildDubPackage {
