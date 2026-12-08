@@ -334,9 +334,13 @@ struct Sched
             ~ "parked on sparkles.base.sync primitives, whose records and wakes "
             ~ "would outlive the scheduler (fiber-parker.md EFP21)\n", _lotSleepers);
         if (_abortedBy !is null)
-            fprintf(stderr, "event-horizon: the defect: %.*s at %.*s:%zu\n",
+        {
+            const kind = typeid(_abortedBy).name;
+            fprintf(stderr, "event-horizon: the defect: %.*s: %.*s at %.*s:%zu\n",
+                cast(int) kind.length, kind.ptr,
                 cast(int) _abortedBy.msg.length, _abortedBy.msg.ptr,
                 cast(int) _abortedBy.file.length, _abortedBy.file.ptr, _abortedBy.line);
+        }
     }
 
     /// Tier-A access (buffer pools, capability probing, raw submits).
@@ -1251,12 +1255,15 @@ private:
         auto thrown = t.call(Fiber.Rethrow.no);
         cast(void) installParker(outer);
         _running = null;
-        assert(thrown is null, "the fiber shell catches all Throwables");
+        // The shell catches what its body throws. What escapes the shell is
+        // a defect of the shell's own (EFP2's check, or a scope's exit hook)
+        // and ends the run as itself: an assertion here would replace it, and
+        // the abandonment report would name the assertion, not the cause.
         if (t.state == Fiber.State.TERM)
         {
             --_liveFibers;
             t._body = null;
-            auto defect = t.pendingDefect;
+            auto defect = thrown !is null ? thrown : t.pendingDefect;
             t.pendingDefect = null;
             t.nextFree = _freeHead;
             _freeHead = t;
@@ -2017,4 +2024,34 @@ unittest
     catch (AssertError e)
         caught = e.msg.idup;
     assert(caught == "the defect", caught);
+}
+
+@("sched.defect.escapingTheShellEndsTheRunAsItself")
+@system
+unittest
+{
+    import core.exception : AssertError;
+    import sparkles.event_horizon.cause : FiberContext;
+
+    // A scope's exit hook runs in the shell, after its `catch`: what it
+    // throws escapes the shell. The run ends with that, not with an
+    // assertion about the shell that would hide it.
+    static void throwingExit(void*, FiberContext*, Throwable) nothrow
+    {
+        throw new AssertError("the exit hook's defect");
+    }
+
+    string caught;
+    try
+    {
+        Sched s;
+        schedOrSkip(s);
+        cast(void) s.run(() {
+            assert(!s.spawn(() { s.currentContext().onExitFn = &throwingExit; }).hasError);
+            s.yieldNow();
+        });
+    }
+    catch (AssertError e)
+        caught = e.msg.idup;
+    assert(caught == "the exit hook's defect", caught);
 }
