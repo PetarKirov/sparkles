@@ -1277,9 +1277,19 @@ static assert(isCanvas!GridCanvas);
         return sw.peek.total!"usecs";
     }
 
+    // Each cost is the fastest of several alternating trials: the tests
+    // run in parallel on a shared runner, and a trial another test slowed
+    // down measures that test, not this loop. Preemption only adds time.
     enum ushort viewport = 40;
-    const small = paintCost(document(200), viewport);
-    const large = paintCost(document(4000), viewport);
+    const smallDoc = document(200), largeDoc = document(4000);
+    long small = long.max, large = long.max;
+    foreach (_; 0 .. 7)
+    {
+        const s = paintCost(smallDoc, viewport);
+        const l = paintCost(largeDoc, viewport);
+        small = s < small ? s : small;
+        large = l < large ? l : large;
+    }
 
     // 20× the document through the same viewport. The remaining cost is the
     // per-op walk and its row test, so allow generous headroom — the point is
