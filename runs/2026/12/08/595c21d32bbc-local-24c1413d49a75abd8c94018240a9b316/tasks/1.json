@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:hue:unittest:parallel","series":"2dd71fc4fddb664d97a2e0ea41c25f25af8c8d96c97cf33657180ec0134158e3","outcome":"passed","start":45144401000,"end":46509781200,"metrics":{"task.wall":1365380200}}]}
