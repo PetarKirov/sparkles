@@ -259,8 +259,9 @@ build runner drives `--listen` test binaries (Zig `master` at 8e8cf3835a96,
 `lib/compiler/Maker/Step/Run.zig`): a longer deadline for any reply between
 tests. A deadline that passes is TRP27's end between commands.
 
-**Leaning:** (B), once a worker is seen hanging between tests. The per-test
-clock, the other half of the original entry, is TRP29.
+**Resolved:** (B), with the test's own limit as the deadline:
+[TRP30](./process-model.md). The per-test clock, the other half of the
+original entry, is TRP29.
 
 ## Validation cross-references
 

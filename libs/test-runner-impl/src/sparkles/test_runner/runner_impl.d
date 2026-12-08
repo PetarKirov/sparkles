@@ -58,9 +58,14 @@ int runnerMain(string binary, string[] druntimeOptions, string[] args)
     import sparkles.test_runner.pool : retireSpare, startFirstWorker, WorkerLaunch;
 
     testBinary = binary;
+    // The first worker's handshake is held to the reply limit too (TRP30),
+    // so `--test-timeout` is read before it; a bad command line is reported
+    // once the handshake is done.
+    const early = parseRunnerOptions([binary] ~ args);
+    const replyLimit = early.error.length ? Duration.zero : early.options.testTimeout.seconds;
     try
         firstWorker = startFirstWorker(WorkerLaunch(binary, druntimeOptions,
-            (string text) { stderr.write(text); stderr.flush(); }));
+            (string text) { stderr.write(text); stderr.flush(); }, replyLimit));
     catch (ProtocolError e)
     {
         stderr.writeln("error: ", e.msg);

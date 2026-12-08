@@ -142,7 +142,8 @@ private auto parseInto(ref string[] args, ref RunnerOptions options)
             &options.onlySlow,
         "test-timeout",
             "Fail a test still running after this many seconds, killing its " ~
-            "worker; the tests after it run on a new one (0 = no limit)",
+            "worker; the tests after it run on a new one. A worker silent that " ~
+            "long outside a test fails the run (0 = no limit)",
             &options.testTimeout,
         "bench",
             "Run @benchmark tests (ns/iter statistics) and @workload tests " ~

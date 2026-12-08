@@ -422,6 +422,24 @@ test: a Windows CI job once spent its whole 40 minutes in one. The clock
 starts at `started`, not at the `run` command, so a loaded host's delay in
 scheduling the worker counts against no test.
 
+**TRP30: A worker silent outside a test.** With `--test-timeout=S` and `S`
+above zero, a worker **must** reply within `S` seconds whenever no test of
+its runs: its `hello` and listing after it starts, a test's `started` frame
+after the runner's `run`, and its end after `exit`. Past that, the runner
+**must** kill it and fail the run as after a crash between commands (TRP27),
+saying that it was silent, where, and for how long. A test's own time,
+from `started` to its result, is TRP29's and not limited by this. Without
+the option, or with `S` zero, a worker has no such limit.
+
+_Rationale:_ TRP29's clock starts at `started`, so a worker hung in its
+module constructors, between a `run` and its `started`, or in its module
+destructors once asked to exit, would hold the run with no test named. The
+same `S` serves: replying is far quicker than any test, so a limit generous
+enough for a test is generous enough for a reply, and one option is one
+number to choose. This is the second of Zig's two clocks, as its build
+runner drives `--listen` test binaries (Zig `master` at 8e8cf3835a96,
+`lib/compiler/Maker/Step/Run.zig`).
+
 ## 5. Scheduling and coverage
 
 **TRS1: Workers.** For a runtime run, the runner **must** start at most `T`
@@ -690,6 +708,7 @@ Each scenario names the requirements it falsifies and its oracle.
 | A test writes a `result` frame with none of its members to the frames channel: the run fails with a protocol error, piped and on a terminal                                                         | TRP9               | Wall time, exit status and the error line                                            |
 | A worker exits on its own after its last test, before `exit`: the run fails with its status and its unattributed output                                                                             | TRP27              | The runner's output and exit status                                                  |
 | A worker closes its commands channel between tests, or ends before a test's `started`: the run fails with its status, and the runner reports it rather than dying of `SIGPIPE`                      | TRP27              | The runner's error and exit status, and that no test is blamed                       |
+| With `--test-timeout`, a worker silent before its handshake, between `run` and `started`, or after `exit` is killed at the limit: the run fails naming where it was silent, and no test is blamed   | TRP30              | The runner's error, exit status and wall time                                        |
 | Every test passes, then the worker aborts in a module destructor once asked to exit, at once or six seconds later: the run fails with the signal                                                    | TRP22              | The runner's output and exit status                                                  |
 | Every `-t` from 1 to 8 runs the same tests with the same results                                                                                                                                    | TRS1, TRS2, TRP17  | The per-test statuses, compared across `-t`                                          |
 | A `@serial` test asserts no other test is running                                                                                                                                                   | TRS2               | A process-shared count of running tests, in a fixture directory                      |
@@ -719,6 +738,7 @@ unverified.
 | TRP5       | partial    | `sparkles.test_runner.entry.installHarnessHandlers`; the macOS handler unverified                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | TRP6–TRP28 | partial    | `sparkles.test_runner.session` transcript tests; `sparkles.test_runner.client` scripted-worker tests, which drive `run` and `exit` themselves (TRP22: a late abort; TRP27: a write to closed commands, an end before `started`; TRP28: a descendant holding the pipes); `sparkles.test_runner.scenarios_test` (mismatch, output, crash, abort on exit at once and late, a malformed frame piped and on a terminal, a test reading standard input, a crash while a child holds the pipes); TRP16's `usage` is not sent yet |
 | TRP29      | partial    | `sparkles.test_runner.client` (`client.run.aTestPastItsLimitTimesOut`: a scripted worker that starts its test and sleeps fails as `timed out` after the limit, and its worker is dead; a test within the limit is untouched); `sparkles.test_runner.options` parses `--test-timeout`; no scenario runs a real test binary into the limit yet                                                                                                                                                                              |
+| TRP30      | partial    | `sparkles.test_runner.client` (`client.replyLimit.aSilentWorkerOutsideATestIsKilled`: scripted workers silent before their handshake, between `run` and `started`, and after `exit` are killed at the limit and fail the run with no test blamed; a test running past the reply limit is untouched); `runnerMain` reads `--test-timeout` before the first worker's handshake; no scenario runs a real test binary into the limit yet                                                                                      |
 | TRL1–TRL5  | partial    | `sparkles.test_runner.scenarios_test` (a bad `SPARKLES_TEST_RUNNER`, the launcher)                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | TRS1–TRS4  | partial    | `sparkles.test_runner.pool.startTestWorkers`, `sparkles.test_runner.pool.workersWanted`; `-t 1` and `-t N` legs of `ci test`                                                                                                                                                                                                                                                                                                                                                                                              |
 | TRS5       | partial    | `sparkles.test_runner.pool.retire`; `ci test` coverage listings; the covered-line comparison not run                                                                                                                                                                                                                                                                                                                                                                                                                      |

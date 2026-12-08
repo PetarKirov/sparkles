@@ -18,6 +18,9 @@ struct WorkerLaunch
     string binary;
     string[] druntimeOptions;
     StrayHandler onStray;
+    /// How long a worker may stay silent outside a test (TRP30); zero is no
+    /// limit. `--test-timeout` sets it to the test's limit.
+    Duration replyLimit;
 }
 
 private __gshared WorkerLaunch launch;
@@ -46,7 +49,7 @@ Worker startFirstWorker(WorkerLaunch how)
     exitLock = new Object;
     spareLock = new Object;
     callerMerges = how.druntimeOptions.canFind!(o => o.canFind("merge:1"));
-    spare = new Worker(how.binary, how.druntimeOptions, how.onStray);
+    spare = new Worker(how.binary, how.druntimeOptions, how.onStray, how.replyLimit);
     firstListing = spare.listing;
     return spare;
 }
@@ -61,7 +64,8 @@ Worker takeWorker()
             spare = null;
             return w;
         }
-    auto w = new Worker(launch.binary, launch.druntimeOptions, launch.onStray);
+    auto w = new Worker(launch.binary, launch.druntimeOptions, launch.onStray,
+        launch.replyLimit);
     if (w.listing != firstListing)
     {
         w.exit(coverageMerge: true);
