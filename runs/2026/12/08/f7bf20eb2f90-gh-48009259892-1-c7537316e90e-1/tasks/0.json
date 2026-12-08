@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:wasm-modules","series":"0347121b4fc55d2a5a4ad9eedf556f07138a720707200b8a25569fd1e97f9d52","outcome":"passed","start":2064080847800,"end":2070514659800,"metrics":{"task.wall":6433812000}}]}

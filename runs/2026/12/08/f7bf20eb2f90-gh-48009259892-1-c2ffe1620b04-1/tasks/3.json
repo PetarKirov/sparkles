@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-build-primitives-gitignore_listing","series":"7eaa3f2db3e5606ead510b9825ecad9f60ae6b0577ea6c4ceb0b07f7cfbadf0e","outcome":"passed","start":457200,"end":276723031400,"metrics":{"task.wall":276722574200}}]}

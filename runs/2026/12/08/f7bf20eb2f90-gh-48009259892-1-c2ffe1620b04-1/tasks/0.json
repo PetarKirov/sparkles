@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-core-cli-prompts","series":"139035ad2a1f978e160e3c4f10bc2b4e517f514d2faba0f72fada453cc5608f2","outcome":"passed","start":395743981500,"end":519107633500,"metrics":{"task.wall":123363652000}}]}

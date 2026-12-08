@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-vulkan-wsi-native-surface-smoke","series":"12491c525354ce79e8e02a350d8ea6ddb9377fc6f7babc530812d206cf94754f","outcome":"passed","start":600885926200,"end":605936729100,"metrics":{"task.wall":5050802900}}]}

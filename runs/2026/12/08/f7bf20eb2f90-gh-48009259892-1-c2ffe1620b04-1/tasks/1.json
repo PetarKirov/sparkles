@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/terminal","series":"3559bf46de05e57ad0591344c413968e2196ed3279aa3a4422c32db18dfeb677","outcome":"passed","start":978635901900,"end":1441694826600,"metrics":{"task.wall":463058924700}}]}

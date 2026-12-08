@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-core-cli-ratatui-colors-rgb","series":"62120858471cd2ead7c7e78dd7bc9a4105d9efbcabcf451e2e00c66ddbb9684e","outcome":"passed","start":293953988400,"end":299010576900,"metrics":{"task.wall":5056588500}}]}

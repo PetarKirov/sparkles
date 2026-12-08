@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-core-cli-live-tasklist","series":"f2dd84bb86878efbd4d730a95a244acac1fe070fed01e061b47c39d40d64b65b","outcome":"passed","start":288901723400,"end":293953986100,"metrics":{"task.wall":5052262700}}]}

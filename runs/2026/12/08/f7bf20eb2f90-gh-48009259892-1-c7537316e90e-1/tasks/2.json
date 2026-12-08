@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:static-apps/terminal-static","series":"4689101cd38c25e732b3ad5305ccc941cc081b741983dfacefcc902264312071","outcome":"passed","start":1309804286700,"end":1707012394700,"metrics":{"task.wall":397208108000}}]}
