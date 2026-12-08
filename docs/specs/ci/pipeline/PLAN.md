@@ -16,21 +16,21 @@ cites.
 Branch `ci/pipeline-plan`. Milestones P1 to P13, in order; the pull request
 is measured on its own runs (P12) before it merges.
 
-| Milestone | Obligations                            | Status    |
-| --------- | -------------------------------------- | --------- |
-| P1        | CPD2                                   | done      |
-| P2        | CIP11 prerequisite                     | done      |
-| P3        | CIP17                                  | done      |
-| P4        | CPD15                                  | done      |
-| P5        | CIP1, CIP2, CIP4 to CIP8, CIP10, CIP11 | done      |
-| P6        | CIP3, CIP13                            | done      |
-| P7        | CIP9, CIP12, CIP14 to CIP19, CIP24     | done      |
-| P8        | CIP20 to CIP23                         | done      |
-| P9        | CIP26                                  | done      |
-| P10       | CIP25                                  | done      |
-| P11       | slow tests in shards (CIP6)            | done      |
-| P12       | CIP27                                  | partial   |
-| P13       | CPD12, CPD14                           | in review |
+| Milestone | Obligations                            | Status  |
+| --------- | -------------------------------------- | ------- |
+| P1        | CPD2                                   | done    |
+| P2        | CIP11 prerequisite                     | done    |
+| P3        | CIP17                                  | done    |
+| P4        | CPD15                                  | done    |
+| P5        | CIP1, CIP2, CIP4 to CIP8, CIP10, CIP11 | done    |
+| P6        | CIP3, CIP13                            | done    |
+| P7        | CIP9, CIP12, CIP14 to CIP19, CIP24     | done    |
+| P8        | CIP20 to CIP23                         | done    |
+| P9        | CIP26                                  | done    |
+| P10       | CIP25                                  | done    |
+| P11       | slow tests in shards (CIP6)            | done    |
+| P12       | CIP27                                  | partial |
+| P13       | CPD12, CPD14                           | done    |
 
 ### P1: One specification area
 
@@ -196,6 +196,18 @@ helper that forces many attributes with errors isolated per attribute. Open
 the three C API proposals of CPD12. **Accept:** the nix library's tests pass
 on both configurations; a test forces 100 attributes from 4 registered
 threads.
+
+**Result:** `sparkles:nix` links Determinate Nix 3.24.5 by default
+(`determinate-nix-src` in `flake.nix`) and upstream Nix as its
+`unittest-upstream` configuration, which CI tests on its own. The
+[specification](../../nix/SPEC.md) covers multi-threaded evaluation:
+`GcThreadGuard` (`libs/nix/src/sparkles/nix/gc.d`) binds
+`GC_register_my_thread`, and `forceAttrPaths` (`sparkles.nix.force`) forces
+many attribute paths on the evaluator's threads with each path's error its
+own. `nix.force.registeredThreads.hundredAttrsFourThreads` forces 100
+attributes from 4 registered threads. The three C API proposals are drafted
+in [c-api-proposals.md](../../nix/c-api-proposals.md) for the owner to file
+with NixOS/nix and Determinate; none has been filed yet.
 
 P13 belongs to pull request A so that pull request B starts from it.
 
