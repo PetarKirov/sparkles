@@ -78,6 +78,11 @@
         # changes with every commit and stays unpinned.
         test-runner = config.packages.test-runner;
       }
+      // lib.optionalAttrs (config.packages ? shader-compile-pinned) {
+        # The shader compiler at its pinned revision, which builds the
+        # prebuilt shaders (nix/packages/shader-compile.nix). Linux and macOS.
+        shader-compile-pinned = config.packages.shader-compile-pinned;
+      }
       // lib.optionalAttrs (config.packages ? snix-castore) {
         # Snix's castore CLI, the content identity's oracle in the `ci` shell
         # (Linux). It is a test tool, not a compiler, but it is planned and

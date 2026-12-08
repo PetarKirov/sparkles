@@ -32,11 +32,9 @@
         manifestFileset
         libsClosure
         refsIn
-        shaderCompileDirs
         placeVulkanWsiShaders
         needsUiShaders
         needsUiVulkanShaders
-        uiShaderDirs
         placeUiShaders
         placeUiVulkanShaders
         ;
@@ -129,23 +127,19 @@
         libName:
         fs.toSource {
           inherit root;
-          fileset = fs.unions (
-            [
-              # Dub validates every sub-package declared in the root `dub.sdl`,
-              # so all sibling manifests must be present even when only one
-              # example is being built.
-              manifestFileset
-              # Library sources the examples link against via
-              # `dependency "sparkles:<lib>" path="../../.."`, transitively — see
-              # `libSourcesFor`.
-              (libSourcesFor libName)
-              # The full `examples/` subtree — this brings in the shared
-              # `views/` string-import assets alongside the script itself.
-              (fromRoot "libs/${libName}/examples")
-            ]
-            ++ lib.optionals (selectsVulkanWsiShaders libName) (map fromRoot shaderCompileDirs)
-            ++ map fromRoot (uiShaderDirs (libSourceDirsFor libName))
-          );
+          fileset = fs.unions ([
+            # Dub validates every sub-package declared in the root `dub.sdl`,
+            # so all sibling manifests must be present even when only one
+            # example is being built.
+            manifestFileset
+            # Library sources the examples link against via
+            # `dependency "sparkles:<lib>" path="../../.."`, transitively — see
+            # `libSourcesFor`.
+            (libSourcesFor libName)
+            # The full `examples/` subtree — this brings in the shared
+            # `views/` string-import assets alongside the script itself.
+            (fromRoot "libs/${libName}/examples")
+          ]);
         };
 
       # Arguments shared by an example and by the deps bundle it inherits.

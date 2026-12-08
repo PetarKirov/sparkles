@@ -23,6 +23,15 @@
 # build does the same by itself (sparkles:ui's `gpu-effects` pre-generate step),
 # and Nix builds it once as `.#ui-shaders` (./ui-shaders.nix). It builds wherever dlang.nix defines
 # `ldc-vulkan` (Linux and macOS), and takes that package's platforms.
+#
+# `shader-compile-pinned` is the same tool built from the revision
+# nix/shader-compile-pin.json names, as the test runner is pinned
+# (nix/packages/test-runner.nix). The prebuilt shaders run it, so they depend
+# on the tool's toolchain and the shaders' own package, never on the tool's
+# sources: before, a change to `sparkles:build-primitives`, whose resolver the
+# tool uses, rebuilt every shader output and every app that places them. Move
+# the pin as the test runner's is moved (`rev` a commit of `main`, `hash`
+# from `nix flake prefetch`) when the tool's output should change.
 { lib, ... }:
 {
   perSystem =
@@ -32,6 +41,32 @@
       pkgs,
       ...
     }:
+    let
+      pin = lib.importJSON ../shader-compile-pin.json;
+      # Fetched at evaluation, like the test runner's pinned tree.
+      pinnedSrc =
+        builtins.fetchTree {
+          type = "github";
+          owner = "PetarKirov";
+          repo = "sparkles";
+          inherit (pin) rev;
+          narHash = pin.hash;
+        }
+        // {
+          name = "source";
+        };
+      wrapToolchain = exe: ''
+        wrapProgram ${exe} \
+          --prefix PATH : ${
+            lib.makeBinPath [
+              config.packages.ldc2-vulkan
+              pkgs.spirv-tools
+              pkgs.spirv-cross
+              pkgs.glslang
+            ]
+          }
+      '';
+    in
     {
       packages = {
         # A symlink, not a wrapper script: LDC finds its `ldc2.conf` (and so
@@ -47,20 +82,26 @@
           pname = "shader-compile";
           version = "0.1.0";
 
-          postFixup = ''
-            wrapProgram $out/bin/${finalAttrs.pname} \
-              --prefix PATH : ${
-                lib.makeBinPath [
-                  config.packages.ldc2-vulkan
-                  pkgs.spirv-tools
-                  pkgs.spirv-cross
-                  pkgs.glslang
-                ]
-              }
-          '';
+          postFixup = wrapToolchain "$out/bin/${finalAttrs.pname}";
 
           meta = {
             description = "Compile a dub package's single-source D shaders to the GLSL sparkles:ui-raylib loads";
+            mainProgram = finalAttrs.pname;
+            inherit (inputs'.dlang-nix.packages.ldc-vulkan.meta) platforms;
+          };
+        });
+
+        shader-compile-pinned = config.legacyPackages.buildSparklesApp (finalAttrs: {
+          pname = "shader-compile";
+          version = "pin-${builtins.substring 0 12 pin.rev}";
+          appDir = "apps/shader-compile";
+          src = pinnedSrc;
+          sourceRoot = "${pinnedSrc.name}/apps/shader-compile";
+          # The pinned tree's own lock, read at evaluation.
+          dubLock = lib.importJSON "${pinnedSrc}/nix/dub-lock.json";
+          postFixup = wrapToolchain "$out/bin/${finalAttrs.pname}";
+          meta = {
+            description = "shader-compile at the revision nix/shader-compile-pin.json names, which builds the prebuilt shaders";
             mainProgram = finalAttrs.pname;
             inherit (inputs'.dlang-nix.packages.ldc-vulkan.meta) platforms;
           };

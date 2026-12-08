@@ -707,7 +707,12 @@ Hooks run on commit and may modify or block it; each bypasses with
       is committed: the `gpu-effects` build (anything on `ui-raylib`) re-derives the GLSL
       when its inputs change, and needs `ldc2-vulkan` (the dev and CI shells have it). `@compute`
       modules hold no string literals (a test name is one), so their tests live
-      in a host-only module.
+      in a host-only module. Nix's prebuilt shaders (`.#ui-shaders` and its
+      siblings) run `shader-compile` from the revision in
+      `nix/shader-compile-pin.json`, and Nix app builds get a stand-in that
+      only checks their stamp: a change to the tool reaches Nix's shaders when
+      the pin moves, and a change to `sparkles:build-primitives` rebuilds
+      neither the shaders nor the apps that only place them.
 
 ## Dependencies
 

@@ -25,11 +25,7 @@
       ...
     }:
     let
-      inherit (config.legacyPackages.sparklesSources) libsClosure srcClosure;
-
-      # The shader compiler and its own closure: every build that runs its
-      # pre-generate step builds the tool, to compile or to read the stamp.
-      shaderCompileDirs = srcClosure "apps/shader-compile";
+      inherit (config.legacyPackages.sparklesSources) libsClosure sourceForWith;
 
       # Copies a generated-shaders package, with its `prebuilt` stamp, into
       # `libs/<lib>/generated/shaders/` of the source tree at `rootDir`.
@@ -39,7 +35,9 @@
           lib',
           exts,
         }:
-        rootDir: ''
+        rootDir:
+        stubShaderCompile rootDir
+        + ''
           chmod -R u+w "${rootDir}"
           install -d "${rootDir}/libs/${lib'}/generated/shaders"
           cp ${lib.concatMapStringsSep " " (ext: "${package}/*.${ext}") exts} ${package}/.stamp \
@@ -47,7 +45,10 @@
         '';
 
       # The output of `shader-compile` for the package `libs/<lib>`, whose
-      # device-only entry points (if any) are in `extraDirs`.
+      # device-only entry points (if any) are in `extraDirs`. The tool is the
+      # pinned one (`shader-compile-pinned`), so the output depends on the
+      # package's closure (sources and recipes), the device entry points and
+      # the toolchain the tool's wrapper names: not on the tool's sources.
       prebuiltShaders =
         {
           pname,
@@ -55,41 +56,75 @@
           extraDirs ? [ ],
           description,
         }:
-        config.legacyPackages.buildSparklesApp (finalAttrs: {
+        pkgs.stdenvNoCC.mkDerivation {
           inherit pname;
           version = "0.1.0";
-
-          # The tool, and what it resolves to find the unit: the package's
-          # closure (sources and recipes) plus its device-only entry points.
-          sourceDirs = shaderCompileDirs ++ extraDirs ++ libsClosure [ lib' ];
-          sourceRoot = "${finalAttrs.src.name}/apps/shader-compile";
-          generatesShaders = true;
-
-          nativeBuildInputs = [
-            config.packages.ldc2-vulkan
-            pkgs.spirv-tools
-            pkgs.spirv-cross
-            pkgs.glslang
-          ];
-
-          installPhase = ''
-            runHook preInstall
-            build/shader-compile --package=../../libs/${lib'} --out=$out --quiet
+          src = sourceForWith (extraDirs ++ libsClosure [ lib' ]) [ ];
+          nativeBuildInputs = [ config.packages.shader-compile-pinned ];
+          dontConfigure = true;
+          buildPhase = ''
+            runHook preBuild
+            export HOME=$TMPDIR
+            shader-compile --package=libs/${lib'} --out=$out --quiet
             # Taken as fresh wherever it is copied: the output is this
             # derivation's, not the copy's to re-derive.
             echo prebuilt > $out/.stamp
-            runHook postInstall
+            runHook postBuild
           '';
-
-          # Generated files only; nothing to scrub, and no compiler reference
-          # to assert against.
-          disallowedReferences = [ ];
-
+          dontInstall = true;
+          dontFixup = true;
           meta = {
             inherit description;
             platforms = lib.platforms.linux ++ lib.platforms.darwin;
           };
-        });
+        };
+
+      # What a build that places the shaders gets as `apps/shader-compile`:
+      # the pre-generate step (`$DUB run --root=…/apps/shader-compile -- …
+      # --if-stale`) runs it, and the placed `prebuilt` stamp is all it has
+      # to find. Standing in for the tool keeps its sources, and
+      # `sparkles:build-primitives` with them, out of every app's inputs.
+      stubShaderCompile = rootDir: ''
+        chmod -R u+w "${rootDir}/apps/shader-compile" 2>/dev/null || true
+        rm -rf "${rootDir}/apps/shader-compile"
+        install -d "${rootDir}/apps/shader-compile/stub"
+        cp ${shaderCompileStub}/dub.sdl "${rootDir}/apps/shader-compile/dub.sdl"
+        cp ${shaderCompileStub}/app.d "${rootDir}/apps/shader-compile/stub/app.d"
+      '';
+      shaderCompileStub = pkgs.symlinkJoin {
+        name = "shader-compile-stub";
+        paths = [
+          (pkgs.writeTextDir "dub.sdl" ''
+            name "shader-compile"
+            targetType "executable"
+            sourcePaths "stub"
+            mainSourceFile "stub/app.d"
+          '')
+          (pkgs.writeTextDir "app.d" ''
+            // Stands in for shader-compile where Nix placed prebuilt shaders
+            // (nix/packages/ui-shaders.nix): the output directory must hold them.
+            import std.algorithm.searching : startsWith;
+            import std.file : exists, readText;
+            import std.stdio : stderr;
+            import std.string : strip;
+
+            int main(string[] args)
+            {
+                foreach (a; args[1 .. $])
+                    if (a.startsWith("--out="))
+                    {
+                        const stamp = a["--out=".length .. $] ~ "/.stamp";
+                        if (stamp.exists && stamp.readText.strip == "prebuilt")
+                            return 0;
+                        stderr.writeln("shader-compile (Nix stand-in): no prebuilt shaders at ", stamp);
+                        return 1;
+                    }
+                stderr.writeln("shader-compile (Nix stand-in): no --out");
+                return 1;
+            }
+          '')
+        ];
+      };
     in
     {
       # Where a build's source tree gets the generated shaders. sparkles:ui's
@@ -110,9 +145,6 @@
         needsUiShaders =
           srcDirs: builtins.elem "libs/ui-raylib/src" srcDirs || builtins.elem "libs/ui-vulkan/src" srcDirs;
         needsUiVulkanShaders = srcDirs: builtins.elem "libs/ui-vulkan/src" srcDirs;
-        inherit shaderCompileDirs;
-        uiShaderDirs =
-          srcDirs: lib.optionals (needsUiShaders srcDirs || needsUiVulkanShaders srcDirs) shaderCompileDirs;
         placeUiShaders = placeShaders {
           package = config.packages.ui-shaders;
           lib' = "ui";
