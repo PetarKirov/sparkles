@@ -29,9 +29,14 @@
 # (nix/packages/test-runner.nix). The prebuilt shaders run it, so they depend
 # on the tool's toolchain and the shaders' own package, never on the tool's
 # sources: before, a change to `sparkles:build-primitives`, whose resolver the
-# tool uses, rebuilt every shader output and every app that places them. Move
-# the pin as the test runner's is moved (`rev` a commit of `main`, `hash`
-# from `nix flake prefetch`) when the tool's output should change.
+# tool uses, rebuilt every shader output and every app that places them.
+#
+# `checks.shader-compile-agrees` (./ui-shaders.nix, a CI target) fails when the
+# working tree's tool writes other shaders than the pinned one, so a change to
+# the tool's output moves the pin in the same pull request: `rev` the pushed
+# commit that changes it (GitHub keeps a pull request's commits fetchable),
+# `hash` from `nix flake prefetch --json github:PetarKirov/sparkles/<rev>`.
+# A change that keeps the output needs no move.
 { lib, ... }:
 {
   perSystem =
