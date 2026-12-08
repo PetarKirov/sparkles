@@ -80,6 +80,11 @@ final class Worker
     private bool reaping; // the frames reader left its channel: it alone kills and reaps
     private Thread framesReader;
     private Thread outputReader;
+    /// How long the worker may stay silent outside a test (TRP30); zero is
+    /// no limit.
+    private Duration replyLimit;
+    /// Whether it stayed silent past `replyLimit` and was killed for it.
+    private bool silentPastLimit;
 
     /// Whether the process has ended.
     bool dead;
@@ -93,12 +98,19 @@ final class Worker
     Starts `binary` as a worker and completes the handshake. `druntimeOptions`
     are passed through (TRS5). Throws `ProtocolError` on a version mismatch or
     a binary that does not speak the protocol.
+
+    With a `replyLimit` above zero, the worker must reply within it whenever
+    no test is running: its handshake, a test's `started` frame, its end once
+    asked to exit (TRP30). Past it the worker is killed and `WorkerDied`
+    thrown, with `outsideCommand` set: no test is to blame.
     */
-    this(string binary, string[] druntimeOptions, StrayHandler onStray)
+    this(string binary, string[] druntimeOptions, StrayHandler onStray,
+        Duration replyLimit = Duration.zero)
     {
         import std.process : Config, pipeProcess, Redirect;
 
         this.onStray = onStray;
+        this.replyLimit = replyLimit;
         mutex = new Mutex;
         changed = new Condition(mutex);
         session = WorkerSession(binary);
@@ -119,8 +131,16 @@ final class Worker
         outputReader.isDaemon = true;
         outputReader.start();
 
-        foreach (ref e; await((ref RunnerEvent e) => e.kind == EventKind.workerReady))
-            cast(void) e;
+        try
+            foreach (ref e; await((ref RunnerEvent e) => e.kind == EventKind.workerReady,
+                    replyClock: true))
+                cast(void) e;
+        catch (WorkerDied e)
+            throw silentPastLimit ? silentEnd(e.ending, "before its handshake") : e;
+        catch (ProtocolError e)
+            // The session takes an end before the listing for a binary that
+            // does not speak the protocol; this one was killed for silence.
+            throw silentPastLimit ? silentEnd("was killed", "before its handshake") : e;
     }
 
     /// Sends a bench or probe command and returns its frames, up to and
@@ -162,16 +182,29 @@ final class Worker
         bool timedOut;
         try
             foreach (ref e; await((ref RunnerEvent e) => e.kind == EventKind.testFinished,
-                    diesAfterResult: true, limit: limit, timedOut: &timedOut))
+                    diesAfterResult: true, limit: limit, timedOut: &timedOut, replyClock: true))
                 if (e.kind == EventKind.testFinished)
                     result = e.result;
         catch (WorkerDied e)
+        {
             // The session blames a test only once it has started: an end
             // before that raced the command, and no test is to blame.
+            if (silentPastLimit)
+                throw silentEnd(e.ending, "before the test started");
             throw e.outsideCommand ? e : WorkerDied.outside(e.ending, "between tests");
+        }
         if (timedOut && result.thrown.length && result.thrown[0].type == "worker crashed")
             result.thrown = [timedOutThrown(limit)];
         return result;
+    }
+
+    /// The end of a worker killed for its silence outside a test (TRP30).
+    private WorkerDied silentEnd(string ending, string when)
+    {
+        import std.conv : text;
+
+        return WorkerDied.outside(ending, text("after it sent nothing for ", replyLimit,
+            " ", when, " (--test-timeout)"));
     }
 
     /// What a test that ran past `limit` failed with.
@@ -217,11 +250,32 @@ final class Worker
         {
             // Already gone: its status is all that is left.
         }
-        // However long it takes: a worker that is still exiting may yet fail
-        // the run, as a module destructor that aborts late does (TRP22).
-        synchronized (mutex)
-            while (!session.over)
-                changed.wait();
+        // However long it takes, up to the reply limit (TRP30): a worker that
+        // is still exiting may yet fail the run, as a module destructor that
+        // aborts late does (TRP22).
+        {
+            import core.time : MonoTime;
+
+            const deadline = MonoTime.currTime + replyLimit;
+            synchronized (mutex)
+                while (!session.over)
+                {
+                    if (replyLimit <= Duration.zero)
+                    {
+                        changed.wait();
+                        continue;
+                    }
+                    const now = MonoTime.currTime;
+                    if (now < deadline)
+                    {
+                        cast(void) changed.wait(deadline - now);
+                        continue;
+                    }
+                    silentPastLimit = true;
+                    killLocked();
+                    changed.wait();
+                }
+        }
         dead = true;
         stop(); // one that broke the protocol is still running: TRP9
         RunnerEvent[] batch;
@@ -236,6 +290,8 @@ final class Worker
                 onStray(e.text ~ "\n");
             else if (e.kind == EventKind.protocolError)
                 throw new ProtocolError(e.text);
+            else if (e.kind == EventKind.workerEnded && silentPastLimit)
+                throw silentEnd(e.text, "once asked to exit");
             else if (e.kind == EventKind.workerEnded && !e.expected)
                 throw WorkerDied.outside(e.text, "between tests");
             else if (e.kind == EventKind.workerEnded && e.text != describeEnding(0))
@@ -403,17 +459,23 @@ final class Worker
     crash. An end that follows a command that finished is left queued: the
     worker ended between commands, which the next command or `exit` reports
     (TRP27).
+
+    With `replyClock`, the worker must send `done`'s event, or a test's
+    `started`, within the reply limit; past it, it is killed (TRP30). With a
+    `limit`, a test still running that long after its `started` is killed
+    (TRP29).
     */
     private RunnerEvent[] await(scope bool delegate(ref RunnerEvent) done,
         bool diesAfterResult = false, Duration limit = Duration.zero,
-        bool* timedOut = null)
+        bool* timedOut = null, bool replyClock = false)
     {
         import core.time : MonoTime;
 
         RunnerEvent[] taken;
         bool finished;
-        bool armed;
-        MonoTime deadline;
+        bool armed = replyClock && replyLimit > Duration.zero;
+        bool testClock; // the armed clock is the test's, not the reply's
+        MonoTime deadline = MonoTime.currTime + replyLimit;
         for (;;)
         {
             RunnerEvent[] batch;
@@ -433,9 +495,13 @@ final class Worker
                         continue;
                     }
                     // Past the limit: the kill ends the test as a crash
-                    // would, and the session reports it (TRP26).
+                    // would, and the session reports it (TRP26); or ends a
+                    // silent worker between commands (TRP30).
                     armed = false;
-                    *timedOut = true;
+                    if (testClock)
+                        *timedOut = true;
+                    else
+                        silentPastLimit = true;
                     killLocked();
                 }
                 batch = queue;
@@ -467,9 +533,11 @@ final class Worker
                     throw new WorkerDied(e.text, null);
                 }
                 taken ~= e;
-                if (e.kind == EventKind.testStarted && limit > Duration.zero && timedOut !is null)
+                if (e.kind == EventKind.testStarted)
                 {
-                    armed = true;
+                    // The test runs: its own clock, if any, replaces the reply's.
+                    armed = limit > Duration.zero && timedOut !is null;
+                    testClock = armed;
                     deadline = MonoTime.currTime + limit;
                 }
                 if (done(e))
@@ -951,6 +1019,72 @@ unittest
         assert(quick.run(0, mainThread: false, limit: 10.seconds).succeeded);
         assert(!quick.dead);
         quick.exit(coverageMerge: false);
+    }
+}
+
+@("client.replyLimit.aSilentWorkerOutsideATestIsKilled")
+@system
+unittest
+{
+    version (Posix)
+    {
+        import core.time : MonoTime, msecs, seconds;
+        import std.algorithm.searching : canFind;
+
+        string strays;
+        const began = MonoTime.currTime;
+
+        // Silent before its handshake: the worker is killed, and no test is
+        // to blame (TRP30).
+        import std.file : write;
+
+        const mute = scriptedWorker("silentHello", "");
+        write(mute, "#!/bin/sh\nexec sleep 30\n");
+        try
+        {
+            cast(void) new Worker(mute, null, (string text) { strays ~= text; }, 300.msecs);
+            assert(0, "a worker that never says hello is not started");
+        }
+        catch (WorkerDied e)
+            assert(e.outsideCommand && e.msg.canFind("before its handshake"), e.msg);
+
+        // Silent after `run`, before the test's `started`.
+        auto w = new Worker(scriptedWorker("silentRun", "read -r command
+exec sleep 30"),
+            null, (string text) { strays ~= text; }, 300.msecs);
+        try
+        {
+            cast(void) w.run(0, mainThread: false);
+            assert(0, "a test that never started has no result");
+        }
+        catch (WorkerDied e)
+        {
+            assert(e.outsideCommand && e.msg.canFind("before the test started"), e.msg);
+            assert(e.msg.canFind("--test-timeout"), e.msg);
+        }
+        assert(w.dead);
+        w.stop();
+
+        // Silent once asked to exit: it does not hold the run.
+        auto x = new Worker(scriptedWorker("silentExit", serveOneRun ~ "\nexec sleep 30"),
+            null, (string text) { strays ~= text; }, 300.msecs);
+        assert(x.run(0, mainThread: false).succeeded);
+        try
+        {
+            x.exit(coverageMerge: false);
+            assert(0, "a worker killed for its silence did not exit cleanly");
+        }
+        catch (WorkerDied e)
+            assert(e.outsideCommand && e.msg.canFind("once asked to exit"), e.msg);
+        assert(MonoTime.currTime - began < 20.seconds, "each silence ended at its limit");
+
+        // A test may run past the reply limit: only its own limit binds it.
+        auto slow = new Worker(scriptedWorker("slowTest",
+            "read -r command\ncat \"$D/started\"\nsleep 1\ncat \"$D/ran\" | tail -n +2\n"
+            ~ "cat \"$D/sentinel\" >&2\nread -r command"),
+            null, (string text) { strays ~= text; }, 300.msecs);
+        assert(slow.run(0, mainThread: false).succeeded);
+        slow.exit(coverageMerge: false);
     }
 }
 
