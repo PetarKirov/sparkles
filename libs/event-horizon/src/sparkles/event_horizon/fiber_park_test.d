@@ -779,7 +779,7 @@ unittest
         ["EH_ABANDON_CHILD": "1"]);
     assert(r.status == 42, r.output);
     assert(r.output.canFind("with 1 fiber(s) parked"), r.output);
-    assert(r.output.canFind("the defect: the defect at "), r.output);
+    assert(r.output.canFind("the defect: core.exception.AssertError: the defect at "), r.output);
 }
 
 // ── a shutdown requested during a run (EFP21) ───────────────────────────────
