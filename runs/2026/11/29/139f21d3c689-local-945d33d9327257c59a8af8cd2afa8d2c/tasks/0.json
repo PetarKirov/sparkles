@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:build-primitives:unittest:parallel","series":"1e06ee53096fdedee5c188fa419f7607115115ebe36afdb67f5b36facb2658a0","outcome":"passed","start":14537907200,"end":26141476900,"metrics":{"task.wall":11603569700}}]}

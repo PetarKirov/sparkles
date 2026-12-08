@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:dbus:unittest:parallel","series":"c616af28e6142915d8a3e820d988b90ebe01d85b809fe303e229bd123809afb5","outcome":"passed","start":1011473100,"end":1091924300,"metrics":{"task.wall":80451200}}]}

@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:dmd-lsp:unittest:parallel","series":"ac3efa2cc7dd1b65a114cc23815002afb44c9981a7047f92bf96e861bdeb3693","outcome":"passed","start":14692643200,"end":17799857700,"metrics":{"task.wall":3107214500}}]}
