@@ -710,9 +710,12 @@ Hooks run on commit and may modify or block it; each bypasses with
       in a host-only module. Nix's prebuilt shaders (`.#ui-shaders` and its
       siblings) run `shader-compile` from the revision in
       `nix/shader-compile-pin.json`, and Nix app builds get a stand-in that
-      only checks their stamp: a change to the tool reaches Nix's shaders when
-      the pin moves, and a change to `sparkles:build-primitives` rebuilds
-      neither the shaders nor the apps that only place them.
+      only checks their stamp: a change to `sparkles:build-primitives`
+      rebuilds neither the shaders nor the apps that only place them. CI's
+      `checks.<system>.shader-compile-agrees` fails when the working tree's
+      tool writes other shaders than the pinned one: move the pin, in the
+      same pull request, to the pushed commit that changed the output
+      (`nix/packages/shader-compile.nix` says how).
 
 ## Dependencies
 

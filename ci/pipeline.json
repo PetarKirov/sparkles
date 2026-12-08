@@ -192,6 +192,11 @@
       "systems": ["x86_64-linux"]
     },
     {
+      "name": "shader-compile-agrees",
+      "attr": "checks.{system}.shader-compile-agrees",
+      "systems": ["x86_64-linux"]
+    },
+    {
       "name": "wasm-modules",
       "attr": "checks.{system}.wasm-modules",
       "systems": ["x86_64-linux", "aarch64-linux"]

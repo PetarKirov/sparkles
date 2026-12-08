@@ -49,18 +49,20 @@
       # pinned one (`shader-compile-pinned`), so the output depends on the
       # package's closure (sources and recipes), the device entry points and
       # the toolchain the tool's wrapper names: not on the tool's sources.
+      # `shader-compile-agrees` builds the same with the working tree's tool.
       prebuiltShaders =
         {
           pname,
           lib',
           extraDirs ? [ ],
           description,
+          tool ? config.packages.shader-compile-pinned,
         }:
         pkgs.stdenvNoCC.mkDerivation {
           inherit pname;
           version = "0.1.0";
           src = sourceForWith (extraDirs ++ libsClosure [ lib' ]) [ ];
-          nativeBuildInputs = [ config.packages.shader-compile-pinned ];
+          nativeBuildInputs = [ tool ];
           dontConfigure = true;
           buildPhase = ''
             runHook preBuild
@@ -125,6 +127,27 @@
           '')
         ];
       };
+
+      # Each package's shader set, by the package that builds it.
+      shaderSets = {
+        ui-shaders = {
+          pname = "ui-shaders";
+          lib' = "ui";
+          extraDirs = [ "libs/ui/shaders" ];
+          description = "sparkles:ui's effect fragment shaders, GLSL and SPIR-V generated from their single-source D";
+        };
+        vulkan-wsi-shaders = {
+          pname = "vulkan-wsi-shaders";
+          lib' = "vulkan-wsi";
+          description = "sparkles:vulkan-wsi's triangle shaders, SPIR-V generated from their D";
+        };
+        ui-vulkan-shaders = {
+          pname = "ui-vulkan-shaders";
+          lib' = "ui-vulkan";
+          extraDirs = [ "libs/ui-vulkan/shaders" ];
+          description = "sparkles:ui-vulkan's canvas shaders, SPIR-V generated from their D";
+        };
+      };
     in
     {
       # Where a build's source tree gets the generated shaders. sparkles:ui's
@@ -165,24 +188,46 @@
         };
       };
 
-      packages = {
-        ui-shaders = prebuiltShaders {
-          pname = "ui-shaders";
-          lib' = "ui";
-          extraDirs = [ "libs/ui/shaders" ];
-          description = "sparkles:ui's effect fragment shaders, GLSL and SPIR-V generated from their single-source D";
-        };
-        vulkan-wsi-shaders = prebuiltShaders {
-          pname = "vulkan-wsi-shaders";
-          lib' = "vulkan-wsi";
-          description = "sparkles:vulkan-wsi's triangle shaders, SPIR-V generated from their D";
-        };
-        ui-vulkan-shaders = prebuiltShaders {
-          pname = "ui-vulkan-shaders";
-          lib' = "ui-vulkan";
-          extraDirs = [ "libs/ui-vulkan/shaders" ];
-          description = "sparkles:ui-vulkan's canvas shaders, SPIR-V generated from their D";
-        };
-      };
+      packages = lib.mapAttrs (_: prebuiltShaders) shaderSets;
+
+      # Whether the working tree's `shader-compile` writes what the pinned one
+      # wrote, for every shader set. Nix's apps place the pinned tool's
+      # shaders while a developer's build runs the working tree's, so a change
+      # to the tool's output, or to `sparkles:build-primitives`' resolver it
+      # uses, fails here until the pin moves (nix/shader-compile-pin.json).
+      checks.shader-compile-agrees =
+        pkgs.runCommand "shader-compile-agrees"
+          {
+            meta.platforms = lib.platforms.linux ++ lib.platforms.darwin;
+          }
+          ''
+            status=0
+            ${lib.concatStrings (
+              lib.mapAttrsToList (
+                name: set:
+                let
+                  current = prebuiltShaders (
+                    set
+                    // {
+                      pname = "${name}-current";
+                      tool = config.packages.shader-compile;
+                    }
+                  );
+                in
+                ''
+                  if ! diff -r --exclude=.stamp ${config.packages.${name}} ${current}; then
+                    echo "${name}: the working tree's shader-compile writes other shaders than the pinned one" >&2
+                    status=1
+                  fi
+                ''
+              ) shaderSets
+            )}
+            if [ "$status" != 0 ]; then
+              echo "Nix's prebuilt shaders come from the tool nix/shader-compile-pin.json names:" >&2
+              echo "move the pin to a commit with this change (docs/guidelines/AGENTS.md, Pitfalls)." >&2
+              exit 1
+            fi
+            touch $out
+          '';
     };
 }
