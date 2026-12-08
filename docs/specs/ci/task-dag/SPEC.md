@@ -926,7 +926,13 @@ after a kill, in a later run, replaces the kill, and a kill replaces only a
 smaller record; within one run a kill stands over a success of the same
 identity, a coverage compile's over its plain fallback's. Runs
 sharing the cache merge their peaks under a lock on the file, and a run that
-measured nothing new writes nothing. A test leg narrowed to fewer tests than its whole leg
+measured nothing new writes nothing. An action the record does not hold is predicted at
+the peak `ci` carries for it, measured on a developer's host
+(`apps/ci/src/memory_peaks_seed.d`, `seedPeaks`: the repository's
+compiles and links), and only then at its kind's default: a fresh host's
+first run otherwise took every test root's compile at 1.5 GiB and admitted
+four of those needing up to 9 at once. A seeded prediction is charged no
+cold margin, sets no limit and is never written to the record. A test leg narrowed to fewer tests than its whole leg
 (`ci test :base -- -i Buffer`, any options after `--`, or `--slow --tests`
 choosing some) records neither its peak nor its wall time: it runs other
 tests than its leg under the same identity, and a filtered leg's small peak
