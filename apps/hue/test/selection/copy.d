@@ -188,25 +188,22 @@ unittest
     g.resize(80, 24);
     adapter.t.paint(g);
 
-    // Verify top-right notification box contains border and "Copied to clipboard"
-    bool foundTopBorder = false;
+    // The window's chip at the top right: one filled row under the
+    // header, the ✓ beside the message, no frame.
     bool foundMessage = false;
-    bool foundBottomBorder = false;
+    bool foundFrame = false;
     foreach (y; 0 .. 5)
     {
         string rowText;
         foreach (x; 40 .. 80)
             rowText ~= g[cast(ushort) x, cast(ushort) y].grapheme;
-        if (rowText.canFind("┌") && rowText.canFind("┐"))
-            foundTopBorder = true;
         if (rowText.canFind("Copied to clipboard") && rowText.canFind("✓"))
             foundMessage = true;
-        if (rowText.canFind("└") && rowText.canFind("┘"))
-            foundBottomBorder = true;
+        if (rowText.canFind("┌") || rowText.canFind("└"))
+            foundFrame = true;
     }
-    assert(foundTopBorder, "Notification box top border was not found near top right");
     assert(foundMessage, "Notification box content with 'Copied to clipboard' was not found near top right");
-    assert(foundBottomBorder, "Notification box bottom border was not found near top right");
+    assert(!foundFrame, "the chip has no frame");
 
     // Advance toast past hold duration
     adapter.t.tickToast(2000.msecs);

@@ -285,7 +285,7 @@ struct WorkspaceTui
             {
                 viewer.originX = f.rect.x;
                 viewer.resize(f.rect.width, f.rect.height);
-                viewerRows = f.rect.height > 2 ? f.rect.height - 2 : 1;
+                viewerRows = viewer.docViewRows;
             }
         if (!treeVisible)
             tree.width = 0; // the paint/hit helpers read this as "no pane"
@@ -375,7 +375,7 @@ struct WorkspaceTui
         dock.contentExtent(treePane, tree.contentCols,
             tree.tv.scrollExtent() + tree.chromeRows);
         dock.contentExtent(docPane, viewer.vm.contentCols,
-            viewer.vm.scrollExtent() + 2);
+            viewer.vm.scrollExtent() + 1); // the header; no status row
         dock.contentExtent(inspPane, insp.tv.contentCols,
             insp.tv.scrollExtent() + insp.tv.chromeRows);
     }
@@ -1398,7 +1398,8 @@ struct WorkspaceTui
             viewer.showToast("dub configuration not saved: " ~ wrote.error);
             return;
         }
-        viewer.showToast("dub configuration: " ~ (config.length ? config : "default"));
+        viewer.showToast("dub configuration: " ~ (config.length ? config : "default"),
+            success: true);
         restartLive();
     }
 
@@ -3724,6 +3725,12 @@ unittest
     assert(w.handle(Event(WheelEvent(dy: -linesPerNotch, pos: Point(60, 5)))));
     w.paint(g);
     assert(row(1)[w.viewer.originX .. $].canFind("int line00;"), row(1));
+
+    // All the way down the dock's bar: the last line sits on the pane's last
+    // row, not one past it — the extent counts the header and nothing else.
+    w.dock.scrollBy(WorkspaceTui.docPane, 0, 1000);
+    assert(w.dock.offsetV(WorkspaceTui.docPane)
+        == w.viewer.docRows - w.viewer.docViewRows, "scrolled past the end");
 }
 
 @("workspace.liveTypes.payloadAttachesAndTipResolves")
