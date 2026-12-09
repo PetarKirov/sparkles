@@ -607,6 +607,9 @@ struct PreviewTui
         height = h;
     }
 
+    /// The pane's width in cells, as last resized.
+    int paneWidth() const @safe pure nothrow @nogc => width;
+
     /// The text waiting to reach the system clipboard, if any (cleared by the
     /// take). The frame hands it to the host, which knows how this target
     /// carries one — OSC 52 on a terminal, the window system's own call in a
