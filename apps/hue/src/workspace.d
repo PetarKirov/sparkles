@@ -43,7 +43,10 @@ import sparkles.ui.components.dock : Axis, DockContainer, PaneId, Route, RouteKi
 import sparkles.ui.hit_ids : HitRegistry;
 import sparkles.ui.layout : Frame;
 import sparkles.ui.widget : WidgetTree;
+import sparkles.ui.crt : CrtEffect;
+import sparkles.ui.effect : EffectId, EffectRegistry;
 import sparkles.ui.geometry : Point, Rect, Size;
+import crt_config : applyCrtCapture, applyCrtConfig;
 import sparkles.ui.style : Slot;
 
 import sparkles.doc_view.ansi_model : BackgroundMode;
@@ -614,7 +617,12 @@ struct WorkspaceTui
     void syncConfigDerived() @safe
     {
         if (cfg is null)
+        {
+            applyCrtCapture(crt, capture);
             return;
+        }
+        applyCrtConfig(crt, cfg.resolved.appearance.crt,
+            cfg.resolved.appearance.pointer, capture);
         import core.time : msecs;
 
         const l = cfg.resolved.lantern;
@@ -2143,6 +2151,22 @@ struct WorkspaceTui
     /// ditto
     private bool fullscreenAsk;
 
+    /**
+    The CRT (`CRT7`, `EFX21`, hue plan `H3`): an effect on the frame's
+    root, resolved through the registry the host binds. Where the host runs
+    effects (a window), F12 toggles it and the frame is bracketed; a
+    terminal has none, so there F12 stays inert. The pointer it draws is
+    placed to the pixel (`HST22`), and a system pointer's events are mapped
+    through the glass before they are routed.
+    */
+    CrtEffect crt;
+    /// ditto
+    private EffectRegistry fxRegistry;
+    /// ditto
+    private EffectId crtEffect;
+    /// ditto
+    private bool crtRegistered, hostRunsEffects, effectClockPinned, pointerHidden;
+
     /// What one `fontBigger`/`fontSmaller` moves the font, in pixels.
     enum fontStepPx = 2;
     /// The smallest font a step goes to, as in `runGui`.
@@ -2360,6 +2384,41 @@ struct WorkspaceTui
                 dirty = true;
             }
         }
+        if (!crtRegistered)
+        {
+            crtEffect = fxRegistry.register(CrtEffect.effectRecord());
+            crtRegistered = true;
+        }
+        const(EffectRegistry)* fxP = &fxRegistry;
+        // The tube is a pass over the canvas a window paints: a terminal
+        // binds effects too (its tier-0 ones), but paints cells.
+        static if (__traits(compiles, h.effects(fxP, pageFg))
+            && !__traits(compiles, h.grid))
+        {
+            h.effects(fxP, pageFg);
+            hostRunsEffects = true;
+            // A capture pins the clock, so the tube's roll and flicker
+            // are at one phase in every run (`DBG1`).
+            static if (__traits(compiles, h.pinEffectClock(1.0f)))
+                if (capture.screenshotPath.length && !effectClockPinned)
+                {
+                    h.pinEffectClock(1.0f);
+                    effectClockPinned = true;
+                }
+            // `PTR1`: the effect declares whether it draws the pointer;
+            // the window owns whether one is on screen.
+            const hide = crt.enabled && crt.drawsOwnPointer;
+            static if (__traits(compiles, h.pointerVisible(true)))
+                if (hide != pointerHidden)
+                    h.pointerVisible(!hide);
+            pointerHidden = hide;
+            // The tube animates: every frame draws while it is on.
+            if (crt.enabled)
+            {
+                dirty = true;
+                h.wakeIn(16.msecs);
+            }
+        }
         static if (__traits(compiles, h.toggleFullscreen()))
         {
             hostFullscreens = h.fullscreenSupported;
@@ -2406,7 +2465,10 @@ struct WorkspaceTui
         }
         PointerShape shape;
         if (takeCursorShape(shape))
+        {
             h.pointerShape(shape);
+            crt.pointerShape = shape; // the shape the tube draws
+        }
 
         // `HST16`: the lantern panel's remainder, capped by the live oracle's
         // tick and by a git refresh in flight — a deadline that moves every
@@ -2439,13 +2501,44 @@ struct WorkspaceTui
             viewer.inputCapabilities(h.capabilities);
         if (e.match!((in ResizeEvent _) => true, _ => false))
             return;
-        if (!handle(e))
+        // F12 in any mode, as in the window's own loop (`CRT7`).
+        if (hostRunsEffects && e.match!((in KeyEvent k) => k.key == Key.f12, _ => false))
+        {
+            crt.toggle();
+            return;
+        }
+        if (!handle(throughGlass(h, e)))
             h.quit();
         if (clipSeam !is null)
         {
             e.match!((in KeyEvent _) { serveFields(); }, (_) {});
             clipSeam.serve(h);
         }
+    }
+
+    // A system pointer over the curved tube is seen where the glass puts
+    // it: its position maps back onto the flat cells before routing
+    // (`PTR2`), from the pixel the window measured (`HST22`).
+    private Event throughGlass(H)(ref H h, in Event e)
+    {
+        static if (__traits(compiles, h.pointerPixels, h.pixels, h.cellWidth))
+        {
+            if (!(hostRunsEffects && crt.enabled && crt.systemPointer))
+                return e;
+            const px = h.pixels;
+            const raw = h.pointerPixels;
+            const cw = h.cellWidth, ch = h.cellHeight;
+            if (px.width <= 0 || px.height <= 0 || cw <= 0 || ch <= 0)
+                return e;
+            const u = crt.mapPointerToUi(raw.x, raw.y, px.width, px.height);
+            const cell = Point(cast(int)(u.x / cw), cast(int)(u.y / ch));
+            return e.match!(
+                (in PointerEvent p) { PointerEvent q = p; q.pos = cell; return Event(q); },
+                (in WheelEvent w) { WheelEvent q = w; q.pos = cell; return Event(q); },
+                (_) => e);
+        }
+        else
+            return e;
     }
 
     /// The renderer, inside the frame the host opened (`HST13`): hue's own
@@ -2471,7 +2564,25 @@ struct WorkspaceTui
             const sz = h.size;
             auto target = CanvasTarget!(typeof(canvas))(canvas,
                 cast(ushort) sz.width, cast(ushort) sz.height, pageFg, pageBg);
+            // `EFX21`: the CRT brackets the frame's root, every cell of
+            // the window, the partial one at the edge included.
+            const crtOn = hostRunsEffects && crt.enabled;
+            static if (__traits(compiles, canvas.pushEffect(Rect.init, crtEffect)))
+                if (crtOn)
+                    canvas.pushEffect(Rect(0, 0, sz.width + 1, sz.height + 1), crtEffect);
             paint(target);
+            static if (__traits(compiles, canvas.popEffect()))
+                if (crtOn)
+                {
+                    // This frame's values, and the bracket closes.
+                    static if (__traits(compiles, h.pointerPixels, h.pixels))
+                    {
+                        const px = h.pixels;
+                        const ptr = h.pointerPixels;
+                        crt.writeParams(fxRegistry, crtEffect, px.width, px.height, ptr.x, ptr.y);
+                    }
+                    canvas.popEffect();
+                }
         }
         // The frame's hyperlink destinations, so the terminal itself makes the
         // preview's link text clickable (`MDP26`). The view stamped each link's
@@ -3110,6 +3221,79 @@ unittest
     t.handle(r, Event(KeyEvent(Key.f11)));
     cast(void) t.view(r);
     assert(r.fontSizeRequests.length == 0 && !r.fullscreenToggled);
+}
+
+@("workspace.crtBracketsTheFrameWhereTheHostRunsEffects")
+@system
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import sparkles.input.gesture : PointF;
+    import sparkles.ui.canvas : OpKind;
+    import sparkles.ui_app.record : RecordingHost;
+
+    // `CRT7`/`EFX21` on the window arm: F12 toggles the tube, which brackets
+    // the frame's root; a host without effects (a terminal) leaves F12 inert.
+    static struct FxHost
+    {
+        RecordingHost rec;
+        alias rec this;
+        const(EffectRegistry)* bound;
+        bool visible = true;
+        void effects(const(EffectRegistry)* r, RgbColor) { bound = r; }
+        void pointerVisible(bool v) { visible = v; }
+        PointF pointerPixels() const => PointF(40, 30);
+        Size pixels() const => Size(800, 480);
+        int cellWidth() const => 10;
+        int cellHeight() const => 20;
+    }
+
+    WorkspaceTui w;
+    auto tmp = fixtureWorkspace(w, "hue-workspace-crt");
+    FxHost h;
+    h.size = Size(80, 24);
+    cast(void) w.view(h);
+    assert(h.bound !is null, "the registry is bound");
+
+    OpKind[] kinds()
+    {
+        h.canvas.ops.length = 0;
+        w.paint(h, WidgetTree.init, null);
+        OpKind[] ks;
+        foreach (ref op; h.canvas.ops)
+            ks ~= op.kind;
+        return ks;
+    }
+    assert(!kinds().canFind(OpKind.pushEffect), "off: no bracket");
+
+    w.handle(h, Event(KeyEvent(Key.f12)));
+    assert(w.crt.enabled, "F12 turns it on");
+    cast(void) w.view(h);
+    const on = kinds();
+    assert(on[0] == OpKind.pushEffect && on[$ - 1] == OpKind.popEffect,
+        "the bracket holds the whole frame");
+    assert(h.visible == !w.crt.drawsOwnPointer, "the window's pointer yields to the tube's");
+
+    w.handle(h, Event(KeyEvent(Key.f12)));
+    cast(void) w.view(h);
+    assert(!w.crt.enabled && !kinds().canFind(OpKind.pushEffect), "F12 turns it off");
+    assert(h.visible, "and the pointer comes back");
+
+    // A host painting cells (a terminal): F12 is not the CRT's.
+    static struct CellHost
+    {
+        RecordingHost rec;
+        alias rec this;
+        Grid grid;
+    }
+
+    WorkspaceTui t;
+    auto tmp2 = fixtureWorkspace(t, "hue-workspace-crt-plain");
+    CellHost r;
+    r.size = Size(80, 24);
+    cast(void) t.view(r);
+    t.handle(r, Event(KeyEvent(Key.f12)));
+    assert(!t.crt.enabled, "inert on cells");
 }
 
 @("workspace.captureSeedsAndTheSettledShot")
