@@ -2725,12 +2725,18 @@ struct WorkspaceTui
         {
             import cell_target : CanvasTarget;
 
-            // A host hands its canvas out by pointer (a window) or as a
-            // field (the recorder); the target holds a pointer either way.
+            // A host hands its canvas out by pointer (the native window), as
+            // a field (the recorder) or as a value made for the frame (the
+            // raylib window); the target holds a pointer either way.
             static if (is(typeof(&h.canvas) == P*, P))
                 auto canvas = &h.canvas; // a field
-            else
+            else static if (is(typeof(h.canvas()) == Q*, Q))
                 auto canvas = h.canvas; // a method handing out a pointer
+            else
+            {
+                auto frameCanvas = h.canvas(); // a value, for this frame
+                auto canvas = &frameCanvas;
+            }
             const sz = h.size;
             auto target = CanvasTarget!(typeof(canvas))(canvas,
                 cast(ushort) sz.width, cast(ushort) sz.height, pageFg, pageBg);
@@ -2806,10 +2812,11 @@ WorkspaceExit runWorkspace(string target, bool isDir, WorkspaceDoc initial,
     size_t endLine = 0, size_t endCol = 0,
     bool window = false, GuiOptions gui = GuiOptions.init,
     NativeOptions native = NativeOptions.init, bool ansiCopyStrip = false,
-    GuiCapture capture = GuiCapture.init) @system
+    GuiCapture capture = GuiCapture.init, bool codeLineNumbers = true) @system
 {
     WorkspaceTui w;
     w.capture = capture;
+    w.viewer.codeLineNumbers = codeLineNumbers;
     w.viewer.ansiCopyStrip = ansiCopyStrip;
     if (window)
         w.useWindowFields();
