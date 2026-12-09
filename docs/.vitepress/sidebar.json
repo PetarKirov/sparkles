@@ -1390,6 +1390,10 @@
             "link": "/specs/ci/pipeline/decisions"
           },
           {
+            "text": "Output specification",
+            "link": "/specs/ci/output/SPEC"
+          },
+          {
             "text": "Commands specification",
             "link": "/specs/ci/task-dag/SPEC"
           },
