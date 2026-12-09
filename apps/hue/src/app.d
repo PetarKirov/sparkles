@@ -30,7 +30,6 @@ import std.stdio : stderr, write;
 import std.string : chompPrefix;
 import std.sumtype : match, SumType;
 
-import sparkles.base.driver_libc : reexecOntoDriverGlibc;
 import sparkles.syntax;
 import sparkles.syntax.md.model : MdDoc;
 import sparkles.source_view.markdown : OverflowPolicy, ScrollOverflow,
@@ -217,26 +216,11 @@ int executeView(in HueCli root, in View view)
     }
 
 
-    // `FPR10`: fork the format zygote for the interactive views while the
-    // process is still single-threaded (the fork-safety window). A refusal
-    // is quiet — the preview falls back to its worker-thread backend.
-    version (HueDmdFmt)
-        if (backend == Backend.gui || backend == Backend.tui)
-        {
-            import format_dmd : startFormatForkServer;
-
-            auto forkSpan = traceSpan!"formatFork"();
-            cast(void) startFormatForkServer();
-        }
-
     // The CLI is already merged into the effective config as its highest
     // layer, so this projection carries every flag AND the file layers.
     auto opt = viewRenderOptionsOf(eff);
     opt.native = root.native; // not a config layer: a run's diagnostics
 
-    SourceSet docSet;
-    bool haveSet;
-    string dirTarget;
     if (isDirectoryPath(target))
     {
         version (Posix)
@@ -244,12 +228,12 @@ int executeView(in HueCli root, in View view)
             // as in the terminal.
             if (backend == Backend.tui || backend == Backend.gui)
             {
-                import workspace : runWorkspace, WorkspaceDoc, WorkspaceExit;
+                import workspace : runWorkspace, WorkspaceDoc, WorkspaceExit, WorkspaceStart;
 
                 const window = backend == Backend.gui;
                 auto themeSet = sortedThemes(opt.theme, opt.groupThemes);
                 auto pl = &pipeline;
-                const exit = runWorkspace(target, isDir: true, WorkspaceDoc.init,
+                const exit = runWorkspace(target, isDir: true,
                     delegate WorkspaceDoc(string path) @system
                         => pl.load(path),
                     themeSet.names, themeSet.themes, themeSet.idx, labels,
@@ -263,27 +247,22 @@ int executeView(in HueCli root, in View view)
                     configStore: &gStore,
                     codeLineNumbers: opt.codeLineNumbers,
                     window: window, gui: windowGuiOptions(),
-                    native: opt.native, capture: windowCapture(window));
+                    native: opt.native, capture: windowCapture(window),
+                    prepare: (Backend, ref WorkspaceStart) { forkFormatZygote(); return true; });
                 // A terminal that would not enter raw mode drew nothing: fall
                 // through and print the directory as a stream gets it (`MOD5`).
                 // A window that would not open has nothing to fall back to.
                 if (exit != WorkspaceExit.terminalRefused || window)
                     return exit == WorkspaceExit.ok ? 0 : 1;
             }
-        if (backend == Backend.gui)
-        {
-            dirTarget = target;
-        }
-        else
-        {
-            return runDirectoryTarget(target, forceTwoslash, opt.theme, view.sink.html, "");
-        }
+        return runDirectoryTarget(target, forceTwoslash, opt.theme, view.sink.html, "");
     }
 
-    Document doc;
-    if (dirTarget.length == 0)
+    // Loaded where the sink says: at once for a one-shot sink, in the
+    // run's prepare phase for the workspace (hue plan `H4`).
+    Document loadView() @system
     {
-        try
+        Document doc;
         {
             if (target == "-" || (target.length == 0 && !isTerminal(StdStream.stdin)))
             {
@@ -308,30 +287,24 @@ int executeView(in HueCli root, in View view)
                     : pipeline.fromSource("", "app.d", import("app.d"),
                         view.language.length ? canonicalLanguage(view.language) : "d");
         }
-        catch (Exception e)
+
+        // `FMV8`: the one-shot sinks render the FORMATTED buffer — synchronous,
+        // through the standard pipeline, no ruler drawn.
+        if (view.formatPreview && (backend == Backend.ansi || backend == Backend.html))
         {
-            stderr.writeln("hue: ", e.msg);
-            return 1;
+            import format_preview : formatDocumentForSink;
+
+            if (const err = formatDocumentForSink(pipeline, doc,
+                    view.formatWidth, view.formatter))
+                throw new Exception(err);
         }
+
+        trace(i"document");
+        return doc;
     }
 
-    // `FMV8`: the one-shot sinks render the FORMATTED buffer — synchronous,
-    // through the standard pipeline, no ruler drawn.
-    if (view.formatPreview && (backend == Backend.ansi || backend == Backend.html))
-    {
-        import format_preview : formatDocumentForSink;
-
-        if (const err = formatDocumentForSink(pipeline, doc,
-                view.formatWidth, view.formatter))
-        {
-            stderr.writeln("hue: ", err);
-            return 1;
-        }
-    }
-
-    trace(i"document");
-    return renderDocument(backend, opt, doc, labels, theme, registry, cache,
-        haveSet ? &docSet : null, &pipeline, dirTarget, loc);
+    return renderDocument(backend, opt, &loadView, labels, theme, registry, cache,
+        &pipeline, loc);
 }
 
 int executeDiff(in HueCli root, in Diff diff)
@@ -355,9 +328,9 @@ int executeDiff(in HueCli root, in Diff diff)
     auto opt = viewRenderOptionsOf(eff);
     opt.native = root.native; // not a config layer: a run's diagnostics
 
-    Document doc;
-    try
+    Document loadDiff() @system
     {
+        Document doc;
         import std.file : exists, isFile;
 
         static bool isFilePath(string p) @system
@@ -387,15 +360,11 @@ int executeDiff(in HueCli root, in Diff diff)
                 ? pipeline.loadGitDiffPreview(revspec, diff.staged, filters)
                 : pipeline.loadGitDiff(revspec, diff.staged, filters);
         }
-    }
-    catch (Exception e)
-    {
-        stderr.writeln("hue: ", e.msg);
-        return 1;
+        return doc;
     }
 
-    return renderDocument(backend, opt, doc, labels, theme, registry, cache,
-        null, &pipeline, null);
+    return renderDocument(backend, opt, &loadDiff, labels, theme, registry, cache,
+        &pipeline);
 }
 
 int executePr(in HueCli root, in Pr pr)
@@ -419,18 +388,17 @@ int executePr(in HueCli root, in Pr pr)
     auto opt = viewRenderOptionsOf(eff);
     opt.native = root.native; // not a config layer: a run's diagnostics
 
-    Document doc;
-    try
+    // The fetch is a network round trip: the workspace makes it once, in the
+    // run's prepare phase (hue plan `H4`).
+    Document loadPr() @system
     {
+        Document doc;
         import forge_client : fetchPullRequest;
         import std.conv : text;
 
         auto fetched = fetchPullRequest(pr.pr);
         if (fetched.hasError)
-        {
-            stderr.writeln("hue: ", fetched.error.toString());
-            return 1;
-        }
+            throw new Exception(fetched.error.toString());
         const got = fetched.value;
         doc = pipeline.fromPatchSource(null,
             text(got.repo.owner, "/", got.repo.name, " #",
@@ -443,15 +411,11 @@ int executePr(in HueCli root, in Pr pr)
         doc.diffSession.threads = prThreads(registry, got.threads);
         if (got.threadsNote.length)
             warning(i"review threads unavailable: $(got.threadsNote)");
-    }
-    catch (Exception e)
-    {
-        stderr.writeln("hue: ", e.msg);
-        return 1;
+        return doc;
     }
 
-    return renderDocument(backend, opt, doc, labels, theme, registry, cache,
-        null, &pipeline, null);
+    return renderDocument(backend, opt, &loadPr, labels, theme, registry, cache,
+        &pipeline);
 }
 
 /// Resolves a theme by name or file against `labels`, warning and falling back to
@@ -1052,27 +1016,66 @@ int executeConfig(in HueCli root, in ConfigCmd cmd)
     }
 }
 
-private int renderDocument(Backend backend, in ViewRenderOptions opt, ref Document doc,
+/**
+Renders the document `load` produces on `backend`. The one-shot sinks load it
+at once; the workspace loads it in the run's prepare phase (hue plan `H4`,
+`HST21`), once the window is past the glibc decision, so a re-exec never
+reads standard input or fetches a pull request twice. A loader that throws
+has its message printed and the run fails.
+*/
+private int renderDocument(Backend backend, in ViewRenderOptions opt,
+    scope Document delegate() @system load,
     in LabelSet labels, in ResolvedTheme theme, ref GrammarRegistry registry,
-    ref TsConfigCache cache, scope SourceSet* docSet,
-    scope DocumentPipeline* pipeline, string dirTarget,
+    ref TsConfigCache cache, scope DocumentPipeline* pipeline,
     const SourceLoc loc = SourceLoc.init)
 {
+    if (backend == Backend.gui || backend == Backend.tui)
+        // The window runs the workspace, as the terminal does.
+        return runTuiSink(opt, load, labels, theme, cache, pipeline, loc,
+            window: backend == Backend.gui);
+
+    Document doc;
+    if (!loadOrSay(load, doc))
+        return 1;
     final switch (backend)
     {
         case Backend.gui:
-            // hue plan `H4`: the window runs the workspace, as the terminal does.
-            return runTuiSink(opt, doc, labels, theme, cache,
-                docSet, pipeline, loc, window: true);
+        case Backend.tui:
+            assert(0, "the workspace's, above");
         case Backend.html:
             return runHtmlSink(doc, theme, registry, cache,
                 opt.diffLayout, opt.gutter, opt.lineNumbers, loc,
                 opt.diffShowFormatting, opt.diffChrome);
-        case Backend.tui:
-            return runTuiSink(opt, doc, labels, theme, cache,
-                docSet, pipeline, loc);
         case Backend.ansi:
             return runAnsiSink(opt, doc, theme, cache, loc);
+    }
+}
+
+// A loader's document, or its failure said on standard error.
+private bool loadOrSay(scope Document delegate() @system load, out Document doc) @system
+{
+    try
+        doc = load();
+    catch (Exception e)
+    {
+        stderr.writeln("hue: ", e.msg);
+        return false;
+    }
+    return true;
+}
+
+// `FPR10`: fork the format zygote for the interactive views while the
+// process is still single-threaded (the fork-safety window) — in the run's
+// prepare phase, so a re-exec does not leave one behind. A refusal is
+// quiet: the preview falls back to its worker-thread backend.
+private void forkFormatZygote() @system
+{
+    version (HueDmdFmt)
+    {
+        import format_dmd : startFormatForkServer;
+
+        auto forkSpan = traceSpan!"formatFork"();
+        cast(void) startFormatForkServer();
     }
 }
 
@@ -1337,10 +1340,6 @@ private ReviewSession openReview(ref Document doc, DocumentPipeline* pipeline,
 }
 int main(string[] args)
 {
-    // Before anything opens a driver: run on the drivers' glibc when theirs
-    // is newer than the one this program was built with (Linux only).
-    reexecOntoDriverGlibc();
-
     version (Android)
     {
         import android_glue : loadDebugEnv;
@@ -1807,24 +1806,31 @@ version (Posix)
     }
 }
 
-private int runTuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet labels,
-    in ResolvedTheme theme, ref TsConfigCache cache,
-    scope SourceSet* docSet, scope DocumentPipeline* pipeline = null,
+private int runTuiSink(in ViewRenderOptions opt, scope Document delegate() @system load,
+    in LabelSet labels, in ResolvedTheme theme, ref TsConfigCache cache,
+    scope DocumentPipeline* pipeline = null,
     const SourceLoc loc = SourceLoc.init, bool window = false) @system
 {
-    import sparkles.docs.source_set : SourceSet;
-
-    if (doc.kind == ContentKind.twoslash && tryTwoslashCapture(doc, theme, cache))
-        return 0;
-
+    Document doc;
     auto themeSet = sortedThemes(opt.theme, opt.groupThemes);
 
+    // No terminal to run in: the document printed whole.
+    int printed()
+    {
+        if (!loadOrSay(load, doc))
+            return 1;
+        if (doc.kind == ContentKind.twoslash && tryTwoslashCapture(doc, theme, cache))
+            return 0;
+        return runAnsiSink(opt, doc, theme, cache, loc);
+    }
+
     version (Android)
-        if (!window) // no terminal to run in
-            return runAnsiSink(opt, doc, theme, cache, loc);
+        if (!window)
+            return printed();
     version (Posix)
     {
-        import workspace : runWorkspace, WorkspaceDoc, WorkspaceExit, WsLoader;
+        import workspace : runWorkspace, WorkspaceDoc, WorkspaceExit, WorkspaceStart,
+            WsLoader;
 
         WsLoader loader;
         if (pipeline !is null)
@@ -1833,10 +1839,28 @@ private int runTuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet l
             loader = delegate WorkspaceDoc(string path) @system
                 => pl.load(path);
         }
-        auto reloadDiff = diffReloader(pipeline, doc);
-        auto review = openReview(doc, pipeline, reloadDiff);
+        // The run's prepare phase (`HST21`): the formatter's zygote, then
+        // the document and what reloads and reviews it.
+        bool captured; // the twoslash QA hook printed instead
+        bool prepare(Backend, ref WorkspaceStart start) @system
+        {
+            forkFormatZygote();
+            if (!loadOrSay(load, doc))
+                return false;
+            if (doc.kind == ContentKind.twoslash && tryTwoslashCapture(doc, theme, cache))
+            {
+                captured = true;
+                return false;
+            }
+            start.doc = doc;
+            start.path = doc.path;
+            start.reloadDiff = diffReloader(pipeline, doc);
+            start.review = openReview(doc, pipeline, start.reloadDiff);
+            return true;
+        }
+
         const capture = windowCapture(window);
-        const exit = runWorkspace(doc.path, isDir: false, doc,
+        const exit = runWorkspace(null, isDir: false,
             loader, themeSet.names, themeSet.themes, themeSet.idx, labels,
             &cache, opt.include.dup, opt.exclude.dup, opt.treeWidth,
             opt.tabWidth, opt.listWhitespace, liveTypes: !opt.noLiveTypes,
@@ -1845,8 +1869,6 @@ private int runTuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet l
             codeMaxLines: opt.codeMaxLines,
             tableOverflow: parseOverflow(opt.tableOverflow, "--table-overflow"),
             tableMaxLines: opt.tableMaxLines,
-            reloadDiff: reloadDiff,
-            review: review,
             formatPreview: opt.formatPreview,
             formatWidth: opt.formatWidth,
             formatterName: opt.formatter,
@@ -1859,7 +1881,9 @@ private int runTuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet l
             codeLineNumbers: opt.codeLineNumbers,
             window: window, gui: windowGuiOptions(),
             native: opt.native, ansiCopyStrip: opt.ansiCopy == AnsiCopyMode.strip,
-            capture: capture);
+            capture: capture, prepare: &prepare);
+        if (captured)
+            return 0;
         // `MOD5`: a terminal that would not enter raw mode (a hung-up tty
         // still answers `isatty`) drew nothing, so the file is printed whole,
         // as on a platform with no terminal arm.
@@ -1868,9 +1892,7 @@ private int runTuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet l
         return exit == WorkspaceExit.ok ? 0 : 1;
     }
     else
-    {
-        return runAnsiSink(opt, doc, theme, cache, loc);
-    }
+        return printed();
 }
 
 /// The raylib window (a build without it reports rather than falls through —

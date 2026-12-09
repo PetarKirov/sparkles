@@ -33,7 +33,8 @@ import cell_target : GridTarget, isCellTarget;
 import sparkles.ui_tui : CellStyle, Color, Grid;
 import sparkles.ui_app.backend : Backend, BackendPolicy;
 import sparkles.ui_app.gui_options : GuiOptions, NativeOptions;
-import sparkles.ui_app.host : PointerUnit, RunConfig, TouchGestures;
+import sparkles.ui_app.host : noSetup, noShutdown, PointerUnit, quitOnClose, RunConfig,
+    TouchGestures;
 import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui_app.run : run, RunOutcome;
 import sparkles.input : EndOfInput, Event, isEndOfInput, isNoEvent, Key,
@@ -2770,6 +2771,22 @@ struct WorkspaceTui
 }
 
 /**
+What a caller's prepare phase hands $(LREF runWorkspace) (hue plan `H4`):
+the opening document, what reloads a diff after a patch is applied
+(`DST2`), and the review session drafting comments on it (`DCM5`).
+*/
+struct WorkspaceStart
+{
+    WorkspaceDoc doc; ///
+    string path; /// the document's file; empty for standard input or the self-view
+    WorkspaceDoc delegate() @system reloadDiff; ///
+    ReviewSession review; ///
+}
+
+/// ditto: the phase itself, given the arm the run chose.
+alias WorkspacePrepare = bool delegate(Backend arm, ref WorkspaceStart start) @system;
+
+/**
 How $(LREF runWorkspace) ended. `terminalRefused` is the one a caller can still
 recover from: the terminal would not enter raw mode (a hung-up tty answers
 `isatty` but fails `tcgetattr`), so nothing was drawn and the document can be
@@ -2785,10 +2802,15 @@ enum WorkspaceExit
 /**
 Runs the workspace until the user quits. `target` is a file (tree hidden,
 rooted at its directory, revealed at the file), a directory (tree focused),
-or empty (the embedded self-view: `initial` supplies the document). One
-terminal session, one loop — the panes swap content, never the screen.
+or empty (the embedded self-view: the prepared document is the one shown).
+One terminal session, one loop — the panes swap content, never the screen.
+
+`prepare` is the run's prepare phase (`HST21`, hue plan `H4`): called once
+the arm is chosen and, for the window, the glibc decision made, it does
+the caller's once-only effects and hands over the opening document. A
+`false` ends the run as failed, the caller having said why.
 */
-WorkspaceExit runWorkspace(string target, bool isDir, WorkspaceDoc initial,
+WorkspaceExit runWorkspace(string target, bool isDir,
     WsLoader loadDoc,
     const(string)[] names, immutable(Theme)[] themes, size_t themeIdx,
     LabelSet labels, TsConfigCache* cache,
@@ -2800,8 +2822,6 @@ WorkspaceExit runWorkspace(string target, bool isDir, WorkspaceDoc initial,
     int codeMaxLines = -1,
     OverflowPolicy tableOverflow = OverflowPolicy.init,
     int tableMaxLines = -1,
-    WorkspaceDoc delegate() @system reloadDiff = null,
-    ReviewSession review = null,
     bool formatPreview = false, int formatWidth = 0,
     string formatterName = null,
     TableCopyMode tableCopyMode = TableCopyMode.detect,
@@ -2812,7 +2832,8 @@ WorkspaceExit runWorkspace(string target, bool isDir, WorkspaceDoc initial,
     size_t endLine = 0, size_t endCol = 0,
     bool window = false, GuiOptions gui = GuiOptions.init,
     NativeOptions native = NativeOptions.init, bool ansiCopyStrip = false,
-    GuiCapture capture = GuiCapture.init, bool codeLineNumbers = true) @system
+    GuiCapture capture = GuiCapture.init, bool codeLineNumbers = true,
+    WorkspacePrepare prepare = null) @system
 {
     WorkspaceTui w;
     w.capture = capture;
@@ -2835,120 +2856,133 @@ WorkspaceExit runWorkspace(string target, bool isDir, WorkspaceDoc initial,
         warning(i"unknown gutter channel in `$(gutter)`; showing what was recognized");
     if (!lineNumbers)
         w.viewer.vm.lineNumbers = false;
-    // `DST2`: after a patch is applied the diff on screen is stale — the rows
-    // just staged are no longer part of it. Only the host owns the loader
-    // that produced the document, so it hands one back.
-    if (reloadDiff !is null)
-        w.viewer.onStaged = () @system {
-            auto fresh = reloadDiff();
-            w.viewer.setDocument(fresh.title, fresh.source, fresh.events,
-                fresh.preview, startPreview: true, fresh.twoslash, fresh.lang,
-                fresh.diffDoc, fresh.diffSides, fresh.diffSession,
-                fresh.diffEmphasis, fresh.coverage, fresh.hasCoverage);
-            w.viewer.docNote = fresh.dsvNote;
-            w.dsvModel = fresh.dsvModel; // `DSN7`: adopt, do not re-resolve
+    // What depends on the opening document, which the caller's prepare
+    // phase loads (hue plan `H4`): once the run is past the glibc
+    // decision, so a re-exec never loads it, reads standard input or
+    // fetches a pull request twice.
+    void setUp(ref WorkspaceStart start) @system
+    {
+        auto initial = start.doc;
+        if (!isDir)
+            target = start.path;
+        auto reloadDiff = start.reloadDiff;
+        auto review = start.review;
+
+        // `DST2`: after a patch is applied the diff on screen is stale — the rows
+        // just staged are no longer part of it. Only the host owns the loader
+        // that produced the document, so it hands one back.
+        if (reloadDiff !is null)
+            w.viewer.onStaged = () @system {
+                auto fresh = reloadDiff();
+                w.viewer.setDocument(fresh.title, fresh.source, fresh.events,
+                    fresh.preview, startPreview: true, fresh.twoslash, fresh.lang,
+                    fresh.diffDoc, fresh.diffSides, fresh.diffSession,
+                    fresh.diffEmphasis, fresh.coverage, fresh.hasCoverage);
+                w.viewer.docNote = fresh.dsvNote;
+                w.dsvModel = fresh.dsvModel; // `DSN7`: adopt, do not re-resolve
+                w.viewer.dsvCopy = w.dsvModel !is null
+                    ? DsvCopy.of(w.dsvModel, fresh.dsvInfo)
+                    : DsvCopy.of(fresh.dsvText, fresh.dsvInfo);
+                w.viewer.tableFmt = resolveTableCopy(w.tableCopyMode,
+                    fresh.dsvInfo.present);
+                w.dsvBrowser = DsvBrowser.init;
+                w.dsvPalOpen = false;
+                w.wireDsvHooks();
+            };
+        w.viewer.review = review; // `DCM5`
+        w.liveTypes = liveTypes;
+        // `DVL3`: the layout the reviewer asked for on the command line; `s`
+        // toggles it, and a narrow pane degrades it at render time.
+        w.viewer.vm.diffLayout = diffLayout;
+        // `NAV5`: what a terminal resize re-finds at the top of the pane.
+        w.viewer.vm.anchorMode = scrollAnchor;
+        // A large document is laid out around the pane: a terminal resize costs
+        // what the pane shows, and `view` settles the rest over later passes.
+        w.viewer.vm.windowed = true;
+        w.viewer.vm.codeOverflow = codeOverflow;
+        w.viewer.vm.codeMaxLines = codeMaxLines;
+        w.viewer.vm.tableOverflow = tableOverflow;
+        w.viewer.vm.tableMaxLines = tableMaxLines;
+        w.buildLayout(treeWidth);
+        w.viewer.tabWidth = tabWidth < 1 ? 1 : tabWidth;
+        w.viewer.listWhitespace = listWhitespace;
+        w.tree.includeGlobs = includeGlobs;
+        w.tree.excludeGlobs = excludeGlobs;
+
+        // The tree pane state (built even while hidden — [ / ] navigate it).
+        w.tree.root = isDir ? target : (target.length ? dirName(target) : ".");
+        w.tree.themeValue = &themes[themeIdx < themes.length ? themeIdx : 0];
+        w.tree.theme = resolveTheme(*w.tree.themeValue, labels);
+        w.pageFg = w.tree.pageFg = toRgb(w.tree.theme.defaults.fg,
+            RgbColor(0xcc, 0xcc, 0xcc));
+        w.pageBg = w.tree.pageBg = toRgb(w.tree.theme.defaults.bg,
+            RgbColor(0x1e, 0x1e, 0x1e));
+
+        // The viewer pane session (theme list, shared across documents).
+        w.viewer.names = names;
+        w.viewer.themes = themes;
+        w.viewer.labels = labels;
+        w.viewer.cache = cache;
+        w.viewer.setTheme(themeIdx);
+
+        w.treeVisible = isDir;
+        w.treeFocused = isDir;
+        w.lastThemeIdx = themeIdx;
+        // Built once, below: `reveal` rebuilds on its own, so building here too
+        // meant the opening frame walked the directory twice over.
+        if (!isDir && initial.title.length)
+        {
+            // The already-loaded document (no second read); reveal it in the
+            // (hidden) tree so `e` opens onto it highlighted.
+            w.viewer.setDocument(initial.title, initial.source, initial.events,
+                initial.preview, startPreview: true, initial.twoslash,
+                initial.lang, initial.diffDoc, initial.diffSides,
+                initial.diffSession, initial.diffEmphasis,
+                initial.coverage, initial.hasCoverage);
+            w.viewer.docNote = initial.dsvNote;
+            w.viewer.vm.docPath = isDir ? null : target;
+            // `FMV8`: --format-preview starts the session on the opening file.
+            if (formatPreview)
+                w.viewer.showNotice(formatPreviewStart(w.viewer.vm,
+                    formatWidth, formatterName));
+            // `DSN7`: adopt the model the pipeline already built. The
+            // bytes-taking overload would resolve a throwaway one and parse the
+            // whole file again — 116 ms of the opening frame on a 73 MB document,
+            // for a parse that had just finished.
+            w.dsvModel = initial.dsvModel;
             w.viewer.dsvCopy = w.dsvModel !is null
-                ? DsvCopy.of(w.dsvModel, fresh.dsvInfo)
-                : DsvCopy.of(fresh.dsvText, fresh.dsvInfo);
-            w.viewer.tableFmt = resolveTableCopy(w.tableCopyMode,
-                fresh.dsvInfo.present);
+                ? DsvCopy.of(w.dsvModel, initial.dsvInfo)
+                : DsvCopy.of(initial.dsvText, initial.dsvInfo);
+            w.viewer.tableFmt = resolveTableCopy(tableCopyMode,
+                initial.dsvInfo.present);
             w.dsvBrowser = DsvBrowser.init;
             w.dsvPalOpen = false;
             w.wireDsvHooks();
-        };
-    w.viewer.review = review; // `DCM5`
-    w.liveTypes = liveTypes;
-    // `DVL3`: the layout the reviewer asked for on the command line; `s`
-    // toggles it, and a narrow pane degrades it at render time.
-    w.viewer.vm.diffLayout = diffLayout;
-    // `NAV5`: what a terminal resize re-finds at the top of the pane.
-    w.viewer.vm.anchorMode = scrollAnchor;
-    // A large document is laid out around the pane: a terminal resize costs
-    // what the pane shows, and `view` settles the rest over later passes.
-    w.viewer.vm.windowed = true;
-    w.viewer.vm.codeOverflow = codeOverflow;
-    w.viewer.vm.codeMaxLines = codeMaxLines;
-    w.viewer.vm.tableOverflow = tableOverflow;
-    w.viewer.vm.tableMaxLines = tableMaxLines;
-    w.buildLayout(treeWidth);
-    w.viewer.tabWidth = tabWidth < 1 ? 1 : tabWidth;
-    w.viewer.listWhitespace = listWhitespace;
-    w.tree.includeGlobs = includeGlobs;
-    w.tree.excludeGlobs = excludeGlobs;
-
-    // The tree pane state (built even while hidden — [ / ] navigate it).
-    w.tree.root = isDir ? target : (target.length ? dirName(target) : ".");
-    w.tree.themeValue = &themes[themeIdx < themes.length ? themeIdx : 0];
-    w.tree.theme = resolveTheme(*w.tree.themeValue, labels);
-    w.pageFg = w.tree.pageFg = toRgb(w.tree.theme.defaults.fg,
-        RgbColor(0xcc, 0xcc, 0xcc));
-    w.pageBg = w.tree.pageBg = toRgb(w.tree.theme.defaults.bg,
-        RgbColor(0x1e, 0x1e, 0x1e));
-
-    // The viewer pane session (theme list, shared across documents).
-    w.viewer.names = names;
-    w.viewer.themes = themes;
-    w.viewer.labels = labels;
-    w.viewer.cache = cache;
-    w.viewer.setTheme(themeIdx);
-
-    w.treeVisible = isDir;
-    w.treeFocused = isDir;
-    w.lastThemeIdx = themeIdx;
-    // Built once, below: `reveal` rebuilds on its own, so building here too
-    // meant the opening frame walked the directory twice over.
-    if (!isDir && initial.title.length)
-    {
-        // The already-loaded document (no second read); reveal it in the
-        // (hidden) tree so `e` opens onto it highlighted.
-        w.viewer.setDocument(initial.title, initial.source, initial.events,
-            initial.preview, startPreview: true, initial.twoslash,
-            initial.lang, initial.diffDoc, initial.diffSides,
-            initial.diffSession, initial.diffEmphasis,
-            initial.coverage, initial.hasCoverage);
-        w.viewer.docNote = initial.dsvNote;
-        w.viewer.vm.docPath = isDir ? null : target;
-        // `FMV8`: --format-preview starts the session on the opening file.
-        if (formatPreview)
-            w.viewer.showNotice(formatPreviewStart(w.viewer.vm,
-                formatWidth, formatterName));
-        // `DSN7`: adopt the model the pipeline already built. The
-        // bytes-taking overload would resolve a throwaway one and parse the
-        // whole file again — 116 ms of the opening frame on a 73 MB document,
-        // for a parse that had just finished.
-        w.dsvModel = initial.dsvModel;
-        w.viewer.dsvCopy = w.dsvModel !is null
-            ? DsvCopy.of(w.dsvModel, initial.dsvInfo)
-            : DsvCopy.of(initial.dsvText, initial.dsvInfo);
-        w.viewer.tableFmt = resolveTableCopy(tableCopyMode,
-            initial.dsvInfo.present);
-        w.dsvBrowser = DsvBrowser.init;
-        w.dsvPalOpen = false;
-        w.wireDsvHooks();
-        w.syncTreeSession();
-        w.startDiffTypes();
-        if (target.length)
-            w.tree.reveal(target); // the one build of the opening frame
+            w.syncTreeSession();
+            w.startDiffTypes();
+            if (target.length)
+                w.tree.reveal(target); // the one build of the opening frame
+            else
+                w.tree.rebuild();
+            if (target.length)
+                w.startLive(target, initial.twoslash.code.length != 0);
+        }
+        else if (!isDir && target.length)
+        {
+            w.openDoc(target); // reveals, and so builds
+        }
         else
+        {
             w.tree.rebuild();
-        if (target.length)
-            w.startLive(target, initial.twoslash.code.length != 0);
-    }
-    else if (!isDir && target.length)
-    {
-        w.openDoc(target); // reveals, and so builds
-    }
-    else
-    {
-        w.tree.rebuild();
-    }
+        }
 
-    w.initialLine = initialLine;
-    w.initialCol = initialCol;
-    w.endLine = endLine;
-    w.endCol = endCol;
-    if (initialLine > 0)
-        w.applyInitialLocation();
+        w.initialLine = initialLine;
+        w.initialCol = initialCol;
+        w.endLine = endLine;
+        w.endCol = endCol;
+        if (initialLine > 0)
+            w.applyInitialLocation();
+    }
 
 
     // The terminal session is a block of its own: the live-types notice must
@@ -2996,17 +3030,28 @@ WorkspaceExit runWorkspace(string target, bool isDir, WorkspaceDoc initial,
             cfg.touchGestures = TouchGestures.all;
         }
 
+        bool prepared(Backend arm) @system
+        {
+            WorkspaceStart start;
+            if (prepare !is null && !prepare(arm, start))
+                return false;
+            setUp(start);
+            return true;
+        }
+
         final switch (run!(
             (ref h) { cast(void) w.view(h); },
             (ref h, in Event e) { w.handle(h, e); },
             (ref h) { w.paint(h, WidgetTree.init, null); },
+            noSetup, noShutdown, quitOnClose,
+            (Backend arm) => prepared(arm),
         )(cfg, policy))
         {
             case RunOutcome.ok:
                 break;
             case RunOutcome.openFailed:
                 return WorkspaceExit.terminalRefused; // nothing was drawn
-            case RunOutcome.prepareFailed: // no prepare phase
+            case RunOutcome.prepareFailed: // the caller said why
             case RunOutcome.noBackend:
             case RunOutcome.notInteractive:
                 return WorkspaceExit.failed;
