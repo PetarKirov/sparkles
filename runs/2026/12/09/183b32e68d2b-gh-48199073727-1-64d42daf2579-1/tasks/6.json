@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:dql:sanitize:parallel","series":"cce806c087fd4f548119994609c59e71ebb618d775574434f681293f5399e4dd","outcome":"passed","start":398546751000,"end":398662483400,"metrics":{"task.wall":115732400}}]}
