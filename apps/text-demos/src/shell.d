@@ -3,7 +3,7 @@ The demo app: a tab bar of pages, each a pretext demo redone on
 `sparkles:text-layout`, painted in pixels on the Vulkan canvas.
 
 Keys: `1`–`9`, `0` pick a page, `[`/`]` step through them, `h` toggles the
-timing readout (frame CPU time and the page's own layout time).
+timing readout: the frame's CPU time, then the page's own layout time.
 */
 module shell;
 
@@ -155,23 +155,43 @@ final class Demos
     {
         kit.fill(0, 0, width, tabHeight, rgb(0x14110f));
         kit.fill(0, tabHeight - 1, width, 1, rgb(0x2d2925));
-        const st = Style(Family.serif, 15, 500);
+        const hudStyle = Style(Family.mono, 12);
+        const hudText = hud ? format!"frame %.2f ms · %.1f µs"(frameMicros_ / 1000, layoutMicros_) : "";
+        // The tabs take what the readout leaves; past that, their type and
+        // padding shrink together (down to 11 px) so every page stays reachable.
+        const room = width - 28 - (hud ? kit.width(hudText, hudStyle) + 24 : 0);
+        // The row as it will be drawn, at scale `f`.
+        double rowWidth(double f)
+        {
+            double w = 0;
+            foreach (p; pages)
+                w += kit.width(p.name, Style(Family.serif, 15 * f, 500)) + 24 * f;
+            return w;
+        }
+        double fit = 1;
+        foreach (_; 0 .. 3) // widths are not quite linear in size (rounding): settle
+        {
+            const w = rowWidth(fit);
+            if (w <= room)
+                break;
+            fit = max(11.0 / 15, fit * room / w);
+        }
+        const st = Style(Family.serif, 15 * fit, 500);
+        const pad = 10 * fit;
         double x = 14;
         tabs_.length = pages.length;
         foreach (i, p; pages)
         {
-            const w = kit.width(p.name, st) + 20;
+            const w = kit.width(p.name, st) + 2 * pad;
             tabs_[i] = HitBox(x, 6, w, tabHeight - 12);
             if (i == current)
                 kit.rounded(x, 7, w, tabHeight - 14, 6, rgb(0x2a2520));
-            kit.text(p.name, st, x + 10, 28, i == current ? rgb(0xd99c6b) : rgb(0xa39a8f));
-            x += w + 4;
+            kit.text(p.name, st, x + pad, kit.baselineIn(6, tabHeight - 12, st),
+                i == current ? rgb(0xd99c6b) : rgb(0xa39a8f));
+            x += w + 4 * fit;
         }
         if (hud)
-        {
-            const text = format!"frame %.2f ms · layout %.1f µs"(frameMicros_ / 1000, layoutMicros_);
-            kit.textRight(text, Style(Family.mono, 12), width - 14, 27, rgb(0x6c645b));
-        }
+            kit.textRight(hudText, hudStyle, width - 14, 27, rgb(0x6c645b));
     }
 
     /// Routes keys to the shell, the rest to the page.
