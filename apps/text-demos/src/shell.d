@@ -26,6 +26,7 @@ Page[] allPages()
     import pages.dynamic_layout : DynamicLayout;
     import pages.editorial : Editorial;
     import pages.ellipsis : Ellipsis;
+    import pages.justification : Justification;
     import pages.rich_note : RichNote;
 
     return [
@@ -33,6 +34,7 @@ Page[] allPages()
         new DynamicLayout,
         new Ascii,
         new Editorial,
+        new Justification,
         new RichNote,
         new Ellipsis,
     ];

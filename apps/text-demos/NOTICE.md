@@ -19,6 +19,10 @@ and demo strings are adapted from pretext's `pages/demos/`:
 - **Rich Text** (`src/pages/rich_note.d`): the note's items, fonts and
   paddings are pretext's (`pages/demos/rich-note.model.ts`); the custom emoji
   and the image are original drawings.
+- **Justification Comparison** (`src/pages/justification.d`,
+  `src/pages/justification_model.d`): the paragraphs, the hyphenator and its
+  exceptions, pretext's DP scoring, the metrics and the river colours are
+  pretext's (`pages/demos/justification-comparison.*.ts`).
 - **Ellipsis** (`src/pages/ellipsis.d`): the texts and the clamp, middle and
   "more" algorithms are pretext's (`pages/demos/ellipsis.model.ts`).
 
