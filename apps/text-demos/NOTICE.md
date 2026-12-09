@@ -1,8 +1,9 @@
 # Notices
 
-The demos port pretext (`chenglou/pretext`) by Cheng Lou,
-MIT-licensed: their layouts, constants and algorithms, and the demo text and
-data noted below.
+The demos in this app are ports of the demo pages of
+[pretext](https://github.com/chenglou/pretext) by Cheng Lou and the Pretext
+contributors, released under the MIT License. Layout constants, algorithms
+and demo strings are adapted from pretext's `pages/demos/`:
 
 - **Editorial Engine** (`src/pages/editorial_text.d`): the essay, pull quotes
   and headline are pretext's (`pages/demos/editorial-engine.ts`, MIT). The
@@ -12,3 +13,30 @@ data noted below.
   1841), in the public domain, as in Project Gutenberg's ebook 2944. Pretext's
   own essay and logos are not used; the two emblems are original shapes drawn
   by `src/emblems.d`.
+- **Variable Typographic ASCII** (`src/pages/ascii.d`, `src/pages/ascii_model.d`): the palette, glyph matching and particle
+  simulation of `variable-typographic-ascii.ts`; the original demo is by
+  @somnai_dreams.
+
+```text
+MIT License
+
+Copyright (c) 2026 Pretext contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
