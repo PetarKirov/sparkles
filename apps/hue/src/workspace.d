@@ -60,7 +60,7 @@ import sparkles.doc_view.dsv_view : adaptDsv, DsvCopy, DsvModel, dsvStatusNote, 
 import sparkles.source_view.markdown : TableScroll;
 import explorer : ExplorerTui;
 import field_clipboard : FieldClipboardSeam;
-import gui_state : GuiCapture;
+import gui_state : GuiCapture, ResizeDebounce;
 import sparkles.ui.editor.field : FieldSetup, RequestClipboard;
 import sparkles.ui.editor.keys : windowTarget;
 import inspector_pane : InspectorPane;
@@ -263,7 +263,7 @@ struct WorkspaceTui
 
     /// Recomputes the pane geometry for the current terminal size: the
     /// container tiles the area, the panes are told the rects it produced.
-    void arrange(int w, int h) @system
+    void arrange(int w, int h, bool relayoutNow = true) @system
     {
         width = w;
         height = h;
@@ -310,7 +310,14 @@ struct WorkspaceTui
             tree.width = 0; // the paint/hit helpers read this as "no pane"
         if (treeVisible)
             tree.rebuild();
-        viewer.relayout();
+        if (relayoutNow || viewer.paneWidth == laidOutWidth)
+        {
+            viewer.relayout();
+            laidOutWidth = viewer.paneWidth;
+            relayoutPending = false;
+        }
+        else
+            relayoutPending = true;
         if (initialLine > 0 && !initialLocApplied)
         {
             applyInitialLocation();
@@ -2036,6 +2043,20 @@ struct WorkspaceTui
     window's loop did, and the run ends one frame after it.
     */
     GuiCapture capture;
+
+    /**
+    The live-resize debounce (window arm, as `runGui` had it): a drag
+    changes the width almost every frame, and a view built whole (a diff,
+    twoslash) re-wraps only once the width has held for
+    `ResizeDebounce.settleFrames` passes, painting the slightly stale
+    lines meanwhile. A view laid out as a window costs what the pane
+    shows, so it follows the drag; a terminal's resizes are discrete.
+    */
+    private ResizeDebounce resizeDebounce;
+    /// ditto
+    private int laidOutWidth = -1;
+    /// ditto
+    private bool relayoutPending;
     private bool seeded;
     private int shotFrames, shotSettledAt = -1, shotAt = -1;
     /// ditto: a worker that never settles must not hang the capture.
@@ -2431,7 +2452,22 @@ struct WorkspaceTui
         const sz = h.size;
         if (sz.width != width || sz.height != height)
         {
-            arrange(sz.width, sz.height);
+            enum window = !__traits(compiles, h.grid);
+            arrange(sz.width, sz.height,
+                relayoutNow: !window || viewer.vm.laysOutWindow);
+            dirty = true;
+        }
+        if (relayoutPending)
+        {
+            if (resizeDebounce.step(viewer.paneWidth, laidOutWidth))
+            {
+                viewer.relayout();
+                laidOutWidth = viewer.paneWidth;
+                relayoutPending = false;
+                commitPaneScrolls();
+            }
+            else
+                h.wakeIn(16.msecs); // count the frames the width holds
             dirty = true;
         }
 
@@ -3292,6 +3328,53 @@ unittest
     cast(void) t.view(r);
     t.handle(r, Event(KeyEvent(Key.f12)));
     assert(!t.crt.enabled, "inert on cells");
+}
+
+@("workspace.windowResizeDebouncesAWholeLayout")
+@system
+unittest
+{
+    import sparkles.ui_app.record : RecordingHost;
+
+    // A window drag sweeps widths: a view built whole re-wraps once the width
+    // holds, a windowed one at once; a terminal (a grid) at once either way.
+    WorkspaceTui w;
+    auto tmp = fixtureWorkspace(w, "hue-workspace-debounce");
+    RecordingHost h;
+    h.size = Size(80, 24);
+    cast(void) w.view(h);
+    assert(!w.relayoutPending);
+
+    w.viewer.vm.windowed = false; // as a diff or twoslash lays out
+    foreach (cols; [78, 76, 74])
+    {
+        h.size = Size(cols, 24);
+        cast(void) w.view(h);
+        assert(w.relayoutPending, "deferred while the width moves");
+    }
+    const swept = w.laidOutWidth;
+    foreach (_; 0 .. ResizeDebounce.settleFrames + 1)
+        cast(void) w.view(h);
+    assert(!w.relayoutPending && w.laidOutWidth != swept,
+        "laid out once the width held");
+
+    w.viewer.vm.windowed = true;
+    h.size = Size(70, 24);
+    cast(void) w.view(h);
+    assert(!w.relayoutPending, "a windowed view follows the drag");
+
+    static struct CellHost
+    {
+        RecordingHost rec;
+        alias rec this;
+        Grid grid;
+    }
+
+    w.viewer.vm.windowed = false;
+    CellHost t;
+    t.size = Size(60, 24);
+    cast(void) w.view(t);
+    assert(!w.relayoutPending, "a terminal's resize is discrete");
 }
 
 @("workspace.captureSeedsAndTheSettledShot")
