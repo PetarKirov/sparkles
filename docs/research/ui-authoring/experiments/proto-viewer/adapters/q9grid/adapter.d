@@ -106,6 +106,16 @@ private static immutable Item[6] tools6 = [Item(1, "Copy"), Item(2, "Paste"), It
 private enum longLabel = "a rather long label that the column cuts short";
 private enum para = "Layout decides what fits: this paragraph is clamped to three lines at the width it is "
     ~ "given, and the button below it appears only when the clamp actually hides something.";
+/// The scroll page's paragraphs: about scrolling (`para` is the popups
+/// page's clamped paragraph, and it says so).
+static immutable string[3] scrollParas = [
+    "This area scrolls when its content is taller than the window: then a bar appears at its right "
+        ~ "edge, and the wheel moves the content under it.",
+    "The bar is decided once, at the full width: when the content overflows there, the bar stays, and "
+        ~ "the text wraps a little narrower beside it.",
+    "Below is a 16:9 box. Its height follows its width, so a wider window makes it taller: the case where "
+        ~ "a bar decided at the narrower width would flicker on and off.",
+];
 
 private immutable model.MemberRow[] memberRows = () {
     model.MemberRow[] r;
@@ -225,8 +235,10 @@ struct Proto
             case Page.scroll:
                 // the window is the scroll area: the text wraps at its width, the bar is at its edge
                 return ui.box(layout: Lay(w: Sizing.grow, h: Sizing.grow), children:
-                    ui.autoScroll(children: ui.text(text: para), ui.text(text: para), ui.text(text: para),
-                        ui.aspectBox()));
+                    ui.autoScroll(children: ui.box(layout: Lay(dir: Dir.column,
+                        gap: cast(ushort) (unit == Unit.px ? 12 : 1), w: Sizing.grow), children:
+                        ui.text(text: scrollParas[0], wrap: Wrap.words), ui.text(text: scrollParas[1], wrap: Wrap.words),
+                        ui.text(text: scrollParas[2], wrap: Wrap.words), ui.aspectBox())));
             case Page.flip:
                 return ui.box(layout: Lay(dir: Dir.row, gap: cast(ushort) (unit == Unit.px ? 24 : 2),
                     w: Sizing.grow, h: Sizing.grow), children:
