@@ -24,6 +24,7 @@ import sparkles.doc_view.dsv_view : DsvCopy, serializeGridCopy;
 import core.time : Duration, msecs;
 import input_line : InputState, LineStep, Mode;
 import keymap : Binding, bindingsAt, Chord, Command, InputMode, KeyContext;
+import sparkles.ui.keymap : KeyCommand;
 import gui_state : GuiCapture;
 import lantern : defaultDelay, LanternState, ltnStep = step, ltnTick = tick,
     untilShown, LtnStepKind = StepKind;
@@ -578,6 +579,11 @@ struct PreviewTui
 
     /// The pane is consuming typed text (the workspace must not steal keys).
     bool inputActive() const @safe pure nothrow @nogc => inp.mode != Mode.normal;
+
+    /// Whether there is something for `copySelection` to copy: a selection,
+    /// or the inspector's extent.
+    bool hasSelection() const @system pure nothrow @nogc
+        => sel.active || vm.hasInspectExtent;
 
     /// Selects the theme by index (the workspace initializes the pane; the
     /// first `relayout` resolves it).
@@ -1832,8 +1838,6 @@ struct PreviewTui
     */
     private bool handleKey(in KeyEvent e) @system
     {
-        const rows = bodyRows();
-
         // `DST4`: an armed discard is answered before anything else looks at
         // the key. `y` goes through; ANY other key disarms, so a reviewer who
         // reaches for something else has already said no.
@@ -1890,7 +1894,18 @@ struct PreviewTui
         if (st.kind != LtnStepKind.execute)
             return true;
 
-        final switch (st.cmd.cmd)
+        return runCommand(st.cmd);
+    }
+
+    /**
+    Runs one bound command, as a key bound to it would (`false`: quit).
+    The keys reach it through the key guide; the touch action bar
+    (hue plan `H3`) calls it with the command a segment stands for.
+    */
+    bool runCommand(in KeyCommand!Command c) @system
+    {
+        const rows = bodyRows();
+        final switch (c.cmd)
         {
             case Command.none:
             case Command.dismiss:
@@ -2080,7 +2095,7 @@ struct PreviewTui
             case Command.foldOpen:     foldAt(FoldOp.open); break;
             case Command.foldOpenAll:  setAllFolds(false); break;
             case Command.foldCloseAll: setAllFolds(true); break;
-            case Command.foldLevel:    foldToLevel(st.cmd.arg); break;
+            case Command.foldLevel:    foldToLevel(c.arg); break;
 
             case Command.diffToggleLayout:     toggleDiffLayout(); break;
             case Command.diffToggleGap:        toggleDiffGap(); break;
@@ -2251,6 +2266,9 @@ struct PreviewTui
         }
         return true;
     }
+
+    /// ditto
+    bool runCommand(Command c) @system => runCommand(KeyCommand!Command(c));
 
     /// The facts the table may consult, assembled from this viewer's state.
     /// One place, so a binding's gate cannot mean something different here

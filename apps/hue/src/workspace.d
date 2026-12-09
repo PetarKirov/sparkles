@@ -33,19 +33,23 @@ import cell_target : GridTarget, isCellTarget;
 import sparkles.ui_tui : CellStyle, Color, Grid;
 import sparkles.ui_app.backend : Backend, BackendPolicy;
 import sparkles.ui_app.gui_options : GuiOptions, NativeOptions;
-import sparkles.ui_app.host : PointerUnit, RunConfig;
+import sparkles.ui_app.host : PointerUnit, RunConfig, TouchGestures;
 import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui_app.run : run, RunOutcome;
 import sparkles.input : EndOfInput, Event, isEndOfInput, isNoEvent, Key,
     KeyEvent, linesPerNotch, match, mousePointer, NoEvent, PasteEvent, PointerAction,
-    PointerButton, PointerEvent, ResizeEvent, WheelEvent;
+    PointerButton, PointerEvent, ResizeEvent, WheelEvent, Gesture, GestureEvent;
 import sparkles.ui.components.dock : Axis, DockContainer, PaneId, Route, RouteKind;
-import sparkles.ui.hit_ids : HitRegistry;
-import sparkles.ui.layout : Frame;
-import sparkles.ui.widget : WidgetTree;
+import sparkles.ui.components.chrome : actionBar;
+import sparkles.ui.display_list : buildDisplayList;
+import sparkles.ui.editor.soft_keyboard : KeyboardAsk, SoftKeyboard;
+import sparkles.ui.hit_ids : HitKey, HitRegistry;
+import sparkles.ui.state : HoverState, hoverTargets, PressState;
+import sparkles.ui.layout : Frame, layout;
+import sparkles.ui.widget : Builder, Visibility, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.crt : CrtEffect;
 import sparkles.ui.effect : EffectId, EffectRegistry;
-import sparkles.ui.geometry : Point, Rect, Size;
+import sparkles.ui.geometry : Point, Rect, Size, SizeSpec;
 import crt_config : applyCrtCapture, applyCrtConfig;
 import sparkles.ui.style : Slot;
 
@@ -60,6 +64,7 @@ import sparkles.doc_view.dsv_view : adaptDsv, DsvCopy, DsvModel, dsvStatusNote, 
 import sparkles.source_view.markdown : TableScroll;
 import explorer : ExplorerTui;
 import field_clipboard : FieldClipboardSeam;
+import keymap : Command;
 import gui_state : GuiCapture, ResizeDebounce;
 import sparkles.ui.editor.field : FieldSetup, RequestClipboard;
 import sparkles.ui.editor.keys : windowTarget;
@@ -281,7 +286,7 @@ struct WorkspaceTui
         treeToolbar = treeVisible && tree.searching;
         dock.layout.nodes[dock.layout.nodeOf(treePane)].toolbarExtent =
             treeToolbar ? 1 : 0;
-        dock.arrange(Rect(0, 0, w, h));
+        dock.arrange(Rect(0, 0, w, touch ? h - 1 : h));
 
         tree.tv.scrollGutterV = 0;
         tree.tv.scrollGutterH = 0;
@@ -594,6 +599,12 @@ struct WorkspaceTui
                 g.vrule(d.rect.x, d.rect.y, d.rect.height, div);
         }
         paintDockScrollbars(g);
+        if (touch && height > 0)
+        {
+            auto t = barTree();
+            g.ops(pageBg, buildDisplayList(t, layout(t), tree.palette, pageFg, pageBg),
+                0, height - 1, Rect(0, 0, width, 1));
+        }
         // The document's input line, across the bottom row as the window
         // draws it, over the bar gutter.
         if (height > 0)
@@ -1545,6 +1556,34 @@ struct WorkspaceTui
             }
         }
 
+        if (touch)
+        {
+            bool took, quit;
+            e.match!(
+                (in PointerEvent p) { took = barPointer(p); },
+                (in GestureEvent g) {
+                    // Which gesture zooms, and by how much, is hue's: the
+                    // window's ±2 px steps.
+                    if (g.gesture == Gesture.pinch && g.scale != 1 && hostZooms)
+                        fontStepAsk += g.scale > 1 ? fontStepPx : -fontStepPx;
+                    took = g.gesture == Gesture.pinch;
+                },
+                (in KeyEvent k) {
+                    if (k.key != Key.back)
+                        return;
+                    took = true;
+                    if (treeVisible)
+                        toggleExplorerPane();
+                    else
+                        quit = true;
+                },
+                (_) {});
+            if (quit)
+                return false;
+            if (took)
+                return true;
+        }
+
         // The columns palette is modal like the settings pane (`DSB3`):
         // its keys resolve through the one binding table's `dsvPalette`
         // scope; everything else is swallowed while it is open.
@@ -2171,6 +2210,83 @@ struct WorkspaceTui
     private bool fullscreenAsk;
 
     /**
+    Touch (hue plan `H3`, as the window's loop had it), where the host has
+    no hover (a touchscreen): the action bar across the bottom row — theme
+    back and forward, the view, the explorer, and copy while something is
+    selected, else the line numbers — which an input line takes over; the
+    soft keyboard following an editor's focus (`EDI9`); a pinch stepping
+    the font; Back closing the explorer, else leaving. A tap and a drag
+    arrive as a press and wheel steps, so the panes need nothing else.
+    */
+    private bool touch;
+    /// ditto
+    private SoftKeyboard fieldKeyboard;
+    /// ditto: the press in flight over the bar (`STM10`).
+    private PressState barPress;
+    /// ditto
+    enum barSegments = 5;
+    /// ditto
+    enum barHitKey = HitKey("hue.toolbar");
+
+    private string[barSegments] barLabels() const @system pure nothrow @nogc
+        => ["◀ thm", "thm ▶", "view", "tree", viewer.hasSelection ? "copy" : "ln №"];
+
+    // The bar's widgets on the bottom row, collapsed while an input line
+    // owns it: built for the paint and the hit test alike, so a segment
+    // is where it is drawn.
+    private WidgetTree barTree() @system
+    {
+        auto b = Builder();
+        const labels = barLabels();
+        const bar = actionBar(b, labels[], hitRegistry.block(barHitKey, barSegments), barPress);
+        if (viewer.inputActive)
+            b.nodes[bar].visibility = Visibility.collapsed;
+        Widget col = Widget(kind: WidgetKind.column, children: [bar],
+            width: SizeSpec.fixed(width));
+        return b.finish(b.add(col));
+    }
+
+    // A press or release on the bottom row, while the bar shows: true when
+    // the bar took it.
+    private bool barPointer(in PointerEvent p) @system
+    {
+        if (!touch || p.pos.y != height - 1 || viewer.inputActive
+            || p.button != PointerButton.left
+            || (p.action != PointerAction.press && p.action != PointerAction.release))
+            return false;
+        auto t = barTree();
+        auto frames = layout(t);
+        HoverState hot;
+        hot.update(PointerEvent(action: PointerAction.move, pos: Point(p.pos.x, 0)),
+            hoverTargets(t, frames));
+        barPress = p.action == PointerAction.press
+            ? barPress.pressed(hot.hot) : barPress.released(hot.hot);
+        size_t segment;
+        if (hitRegistry.block(barHitKey, barSegments).indexOf(barPress.activated, segment))
+        {
+            final switch (segment)
+            {
+                case 0: cast(void) viewer.runCommand(Command.themePrev); break;
+                case 1: cast(void) viewer.runCommand(Command.themeNext); break;
+                case 2: cast(void) viewer.runCommand(Command.toggleView); break;
+                case 3: toggleExplorerPane(); break;
+                case 4:
+                    cast(void) viewer.runCommand(viewer.hasSelection
+                        ? Command.copySelection : Command.toggleLineNumbers);
+                    break;
+            }
+            barPress = barPress.cancelled();
+        }
+        return true;
+    }
+
+    // Whether an editor has focus, for the soft keyboard (`EDI9`).
+    private bool fieldEditing() const @safe pure nothrow @nogc
+        => viewer.inputActive || tree.searching
+            || (!picker.empty && picker.get.state.active)
+            || (settings.active && (settings.textEditing || settings.tv.searching));
+
+    /**
     The CRT (`CRT7`, `EFX21`, hue plan `H3`): an effect on the frame's
     root, resolved through the registry the host binds. Where the host runs
     effects (a window), F12 toggles it and the frame is bracketed; a
@@ -2449,6 +2565,26 @@ struct WorkspaceTui
             }
         }
 
+        static if (!__traits(compiles, h.grid) && __traits(compiles, h.capabilities.hover))
+        {
+            const wasTouch = touch;
+            touch = !h.capabilities.hover;
+            if (touch != wasTouch && width > 0)
+            {
+                arrange(width, height);
+                dirty = true;
+            }
+            // Only the edges act, so a keyboard the user put away stays
+            // away; a desktop has a keyboard of its own.
+            static if (__traits(compiles, h.textInput(true)))
+                if (touch)
+                    final switch (fieldKeyboard.update(fieldEditing()))
+                    {
+                        case KeyboardAsk.none: break;
+                        case KeyboardAsk.show: h.textInput(true); break;
+                        case KeyboardAsk.hide: h.textInput(false); break;
+                    }
+        }
         const sz = h.size;
         if (sz.width != width || sz.height != height)
         {
@@ -2848,6 +2984,9 @@ WorkspaceExit runWorkspace(string target, bool isDir, WorkspaceDoc initial,
             cfg.targetFps = 60;
             cfg.pointerUnit = PointerUnit.cells;
             cfg.fontSizePxOverride = capture.fontSizePx;
+            // Taps, drags as scrolls, long-presses and pinches on a
+            // touchscreen, through the shared recogniser (`IXB8`).
+            cfg.touchGestures = TouchGestures.all;
         }
 
         final switch (run!(
@@ -3328,6 +3467,77 @@ unittest
     cast(void) t.view(r);
     t.handle(r, Event(KeyEvent(Key.f12)));
     assert(!t.crt.enabled, "inert on cells");
+}
+
+@("workspace.touchActionBarKeyboardPinchAndBack")
+@system
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import sparkles.ui_app.record : RecordingHost;
+
+    // A host without hover is a touchscreen: the bar takes the bottom row,
+    // the soft keyboard follows an editor, a pinch steps the font and Back
+    // closes the explorer, then leaves.
+    static struct TouchHost
+    {
+        RecordingHost rec;
+        alias rec this;
+        bool[] keyboard;
+        void textInput(bool on) { keyboard ~= on; }
+    }
+
+    WorkspaceTui w;
+    auto tmp = fixtureWorkspace(w, "hue-workspace-touch");
+    TouchHost h;
+    h.size = Size(80, 24);
+    h.capabilities.hover = false;
+    h.fontSizePxValue = 20;
+    cast(void) w.view(h);
+    assert(w.touch);
+
+    Grid g;
+    g.resize(80, 24);
+    string row(ushort y)
+    {
+        string s;
+        foreach (x; 0 .. g.cols)
+            s ~= g[cast(ushort) x, y].grapheme;
+        return s;
+    }
+    w.paint(g);
+    assert(row(23).canFind("thm ▶") && row(23).canFind("tree"), row(23));
+
+    // A tap on `tree` toggles the explorer.
+    int treeX = -1;
+    foreach (x; 0 .. g.cols - 3)
+        if (treeX < 0 && g[cast(ushort) x, 23].grapheme == "t" && g[cast(ushort)(x + 1), 23].grapheme == "r")
+            treeX = x;
+    const was = w.treeVisible;
+    foreach (a; [PointerAction.press, PointerAction.release])
+        assert(w.handle(Event(PointerEvent(action: a, button: PointerButton.left,
+            pos: Point(treeX, 23)))));
+    assert(w.treeVisible != was, "the tap toggled the explorer");
+
+    // The soft keyboard follows the search line's focus, edges only.
+    w.treeFocused = false;
+    w.handle(h, Event(KeyEvent(Key.char_, '/')));
+    cast(void) w.view(h);
+    w.handle(h, Event(KeyEvent(Key.escape)));
+    cast(void) w.view(h);
+    assert(h.keyboard == [true, false], "shown for the field, put away after");
+
+    // A pinch steps the font.
+    w.handle(h, Event(GestureEvent(gesture: Gesture.pinch, scale: 1.4f)));
+    cast(void) w.view(h);
+    assert(h.fontSizePx == 20 + WorkspaceTui.fontStepPx, "a pinch out zooms in");
+
+    // Back closes the explorer, then leaves.
+    if (!w.treeVisible)
+        w.toggleExplorerPane();
+    assert(w.handle(Event(KeyEvent(Key.back))));
+    assert(!w.treeVisible, "Back closed the explorer");
+    assert(!w.handle(Event(KeyEvent(Key.back))), "then leaves");
 }
 
 @("workspace.windowResizeDebouncesAWholeLayout")
