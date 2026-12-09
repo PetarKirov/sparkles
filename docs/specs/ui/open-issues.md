@@ -127,7 +127,7 @@ What is left is the ownership, and the audit is what showed it is not mechanical
 
 1. **Retained consumers store the list, not a scope-local copy.** `ViewerModel`
    holds `DrawOp[] ops` as a member and rebuilds it on demand; `explorer.d`,
-   `tui.d`, `twoslash_tui.d` and `gui.d` do likewise. Each must own the _sink_
+   `tui.d` and `twoslash_tui.d` do likewise. Each must own the _sink_
    rather than a slice of one — a change to what the type owns, not to a call.
 2. **The widget arena is the same change, wider.** `WidgetTree.nodes` is a slice
    consumers hold, so moving the `Builder` arena onto a buffer makes every holder
@@ -137,9 +137,8 @@ What is left is the ownership, and the audit is what showed it is not mechanical
    are derived, borrowed per-frame data, and the type should say so rather than
    leaving it to a comment.
 
-Most of this converges on `gui.d`, which is excluded from hue's test build — so
-the conversion wants doing one consumer at a time against a green build, not as a
-sweep. The `@nogc` path being additive is what makes that possible: a new consumer
+The conversion wants doing one consumer at a time against a green build, not as
+a sweep. The `@nogc` path being additive is what makes that possible: a new consumer
 (the application host, the diagram app) takes it immediately, while a retained one
 moves when its ownership is settled.
 

@@ -423,7 +423,7 @@ routing concept; nothing above it can be tested without the arena.
 | `libs/ui-raylib/src/sparkles/ui_raylib/raylib_canvas.d`           | `PLC10`                                                                 |
 | `libs/input/src/sparkles/input/capability.d`                      | `TRG2`, `TRG11`                                                         |
 | `libs/twoslash/src/sparkles/twoslash/render_widgets.d`            | `PLC4` (`clampOrigin` deleted), `PLC10`                                 |
-| `apps/hue/src/gui.d`, `tui.d`, `twoslash_tui.d`                   | adoption sites — `PLC4`, `TRG1`, `TRG3`                                 |
+| `apps/hue/src/workspace.d`, `tui.d`, `twoslash_tui.d`             | adoption sites — `PLC4`, `TRG1`, `TRG3`                                 |
 | `apps/ui-gallery/src/pages/` _(new overlay page)_                 | `POP8`                                                                  |
 
 ## Relationship to existing specs

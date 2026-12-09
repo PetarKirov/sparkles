@@ -11,12 +11,12 @@ lands, its requirement status is reconciled, and the closing commit is recorded.
 **Status:** open. **Requirements:** [`UIA5`](./ui-architecture.md#hues-consumption-uia),
 [`MIG9`](../ui/migration.md), `PRN1`, `PRN7`.
 
-`ViewerModel` is the document-pipeline Whole, but `runGui` still owns mutable
-`Panes`, `InputState`, `Flashes`, `HoverPopup`, `ResizeDebounce` and
-`SelectionDrag` peers beside it. Nested functions capture and mutate several of
-those values. The state is grouped better than the original free-local frame
-loop, but there is still no object representing the GUI view state as a whole and
-no single transition surface over it.
+`ViewerModel` is the document-pipeline Whole, but the old window loop owned
+mutable `Panes`, `InputState`, `Flashes`, `HoverPopup`, `ResizeDebounce` and
+`SelectionDrag` peers beside it, and nested functions captured and mutated
+several of those values. That loop is gone (hue plan `H4`): every window runs
+`WorkspaceTui` through `runWorkspace`, as the terminal does. Whether that
+aggregate meets the criterion below has not been checked.
 
 The implementation must introduce one GUI-state aggregate that owns those
 groups, including `ViewerModel`, and expose state changes as methods or pure

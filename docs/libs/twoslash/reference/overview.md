@@ -102,5 +102,6 @@ lay out and paint:
   width, the syntax-colored `signatureSpans`, and the expanded signature runs.
 
 `hue --gui --twoslash <nodes.json>` opens the payload as a document:
-`sparkles:doc-view` builds it with `viewTwoslashDocumentInto`, and
-`gui.drawPopup` paints `viewHoverPopup` on mouse-over (`version(HueGui)`).
+`sparkles:doc-view` builds it with `viewTwoslashDocumentInto`, and hue's
+viewer pane (`tui.paintHoverPopup`) paints `viewHoverPopup` on mouse-over, in
+the window and the terminal alike.

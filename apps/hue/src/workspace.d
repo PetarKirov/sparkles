@@ -2302,6 +2302,8 @@ struct WorkspaceTui
     private EffectId crtEffect;
     /// ditto
     private bool crtRegistered, hostRunsEffects, effectClockPinned, pointerHidden;
+    private string windowTitled; // the document the window's title names (`WIN1`)
+    private bool windowTitleSet;
 
     /// What one `fontBigger`/`fontSmaller` moves the font, in pixels.
     enum fontStepPx = 2;
@@ -2555,6 +2557,16 @@ struct WorkspaceTui
                 h.wakeIn(16.msecs);
             }
         }
+        // `WIN1`: a window is titled by the document it shows; a terminal
+        // keeps the title its user gave it.
+        static if (!__traits(compiles, h.grid) && __traits(compiles, h.title("")))
+            if (!windowTitleSet || viewer.title != windowTitled)
+            {
+                windowTitled = viewer.title;
+                windowTitleSet = true;
+                h.title(windowTitled.length
+                    ? "sparkles:hue — " ~ windowTitled : "sparkles:hue");
+            }
         static if (__traits(compiles, h.toggleFullscreen()))
         {
             hostFullscreens = h.fullscreenSupported;
@@ -2768,6 +2780,41 @@ struct WorkspaceTui
         static if (__traits(compiles, h.links))
             h.links = viewer.vm.mdLinkTable.uris;
     }
+}
+
+// The raylib window: a window build that is not the native arm's.
+version (HueGuiVulkan)
+    private enum raylibArm = false;
+else version (HueGui)
+    private enum raylibArm = true;
+else
+    private enum raylibArm = false;
+
+static if (raylibArm)
+{
+import core.stdc.stdarg : va_list;
+
+/// Bridges raylib's `TraceLog` output into `sparkles.base.logger` (hue spec
+/// `NFR7`). raylib hands over a printf-style format and its `va_list`; this
+/// renders it into a stack buffer and emits it at $(B trace) level, so its
+/// chatter obeys hue's log level — silent under the default warning threshold
+/// (`DEG1`) — instead of going straight to stderr. `RunConfig.traceSink`
+/// installs it before the window is created.
+extern (C) private void raylibTraceLog(int logLevel, const(char)* text, va_list args)
+    @nogc nothrow
+{
+    import core.stdc.stdio : vsnprintf;
+    import sparkles.base.logger : trace;
+    import sparkles.ui_raylib : traceLevelTag;
+
+    char[1024] buf = void;
+    const written = () @trusted { return vsnprintf(buf.ptr, buf.length, text, args); }();
+    if (written <= 0)
+        return;
+    const len = written < cast(int) buf.length ? cast(size_t) written : buf.length - 1;
+    const msg = () @trusted { return cast(const(char)[]) buf[0 .. len]; }();
+    trace(i"raylib[$(traceLevelTag(logLevel))]: $(msg)");
+}
 }
 
 /**
@@ -3028,6 +3075,8 @@ WorkspaceExit runWorkspace(string target, bool isDir,
             // Taps, drags as scrolls, long-presses and pinches on a
             // touchscreen, through the shared recogniser (`IXB8`).
             cfg.touchGestures = TouchGestures.all;
+            static if (raylibArm)
+                cfg.traceSink = &raylibTraceLog;
         }
 
         bool prepared(Backend arm) @system
@@ -3415,6 +3464,9 @@ unittest
     WindowHost h;
     h.size = Size(80, 24);
     cast(void) w.view(h); // learns what the host can do
+    assert(h.titles == ["sparkles:hue — " ~ w.viewer.title], "titled by its document (`WIN1`)");
+    cast(void) w.view(h);
+    assert(h.titles.length == 1, "once, until the document changes");
 
     w.handle(h, charEvent('=', Mods(ctrl: true)));
     cast(void) w.view(h);
