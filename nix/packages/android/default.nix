@@ -40,6 +40,7 @@ in
     ./sdk.nix
     ./shaping.nix
     ./terminal.nix
+    ./text-demos.nix
     ./text-lab.nix
     ./editor.nix
     ./examples.nix
@@ -128,6 +129,9 @@ in
         # The text lab's APK: its own closure (the Vulkan canvas, no
         # tree-sitter), otherwise built by nothing in CI.
         text-lab-apk = config.packages.text-lab-apk;
+        # Pretext's demos: the text-layout stack (sparkles:text-layout) and
+        # std.parallelism's pool cross-compiled, otherwise built by nothing.
+        text-demos-apk = config.packages.text-demos-apk;
         # The fileset explorer on the native arm, the repository as its root.
         fileset-explorer-apk = config.packages.fileset-explorer-apk;
       };

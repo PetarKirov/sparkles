@@ -1,0 +1,120 @@
+/**
+The text demos' command line, shared by both entries: the desktop `main`
+(app.d) and the Android activity (android_entry.d). Its own module because
+dub leaves a library's app.d out as a program's main.
+*/
+module cli;
+
+import sparkles.core_cli.args : Command, failRun, Flatten, Option, ranOk, RunExpected;
+import sparkles.ui_app.gui_options : GuiOptions, NativeOptions;
+import sparkles.ui_app.host : FramePacing, PointerUnit, RunConfig;
+import sparkles.ui_app.run : asRunResult;
+import sparkles.ui_app.run_app : runApp;
+
+import shell : Demos;
+
+/// The demos from `args`, as `main` receives them; the process's exit status.
+int run(string[] args)
+{
+    import core.time : MonoTime;
+    import pages.markdown_chat : chatAppStart;
+    import sparkles.core_cli.args : runCli;
+
+    chatAppStart = MonoTime.currTime;
+    return runCli!TextDemos(args);
+}
+
+/// The demos of pretext (chenglou/pretext), on sparkles:text-layout.
+@(Command("text-demos",
+    shortDescription: "Pretext's text-layout demos, natively: measured, laid out and drawn on the Vulkan canvas.",
+))
+struct TextDemos
+{
+    @(Option("page", description: "Open this page (a name prefix: accordion, bubbles, …).", placeholder: "NAME"))
+    string page;
+
+    @(Option("list", description: "Print the pages and exit."))
+    bool list;
+
+    @(Option("font-dir", description: "Where the faces are (default: $SPARKLES_FONTS_PATH).", placeholder: "DIR"))
+    string fontDir;
+
+    @(Option("shot", description: "Capture a screenshot here after --shot-frames refreshes, then quit.", placeholder: "PATH"))
+    string shot;
+
+    @(Option("shot-frames", description: "Frames to run before --shot captures."))
+    int shotFrames = 30;
+
+    @(Option("no-hud", description: "Hide the timing readout."))
+    bool noHud;
+
+    @(Option("chat-messages", description: "Messages in the Markdown Chat's thread (default 10000).", placeholder: "N"))
+    size_t chatMessages = 10_000;
+
+    @(Option("chat-threads", description: "Markdown Chat: threads preparing the messages (0: one per 12,500 messages).", placeholder: "N"))
+    uint chatThreads = 0;
+
+    @(Option("chat-at", description: "Markdown Chat: open on this message instead of the last.", placeholder: "N"))
+    size_t chatAt = size_t.max;
+
+    @(Option("chat-stress", description: "Markdown Chat: sweep the chat's width from the start and print the worst frames."))
+    bool chatStress;
+
+    @Flatten("GUI Options")
+    GuiOptions gui;
+
+    @Flatten("Native Window Options")
+    NativeOptions native;
+
+    RunExpected!void run()
+    {
+        import std.process : environment;
+        import std.stdio : writefln;
+
+        const faces = fontDir.length ? fontDir : environment.get("SPARKLES_FONTS_PATH", "");
+        auto demos = new Demos(faces);
+        if (list)
+        {
+            foreach (p; demos.pages)
+                writefln("%-26s %s", p.name, p.blurb);
+            return ranOk();
+        }
+        if (!demos.kit.ready)
+            return failRun("no NotoSans.ttf/NotoSerif.ttf in the font directory: pass --font-dir");
+        if (page.length && !demos.select(page))
+            return failRun("no page named " ~ page);
+        demos.shotPath = shot;
+        demos.shotFrames = shotFrames;
+        demos.hud = !noHud;
+        {
+            import pages.markdown_chat : chatMessageCount, chatStress_ = chatStress;
+            chatMessageCount = chatMessages;
+            chatStress_ = chatStress;
+            import pages.markdown_chat : chatThreads_ = chatThreads;
+            chatThreads_ = chatThreads;
+            import pages.markdown_chat : chatAt_ = chatAt;
+            chatAt_ = chatAt;
+        }
+
+        RunConfig cfg = {
+            title: "text-demos",
+            gui: gui,
+            native: native,
+            motion: true, // hover, drag
+            pointerUnit: PointerUnit.pixels,
+            // A game loop: every page animates or may, and a frame count
+            // (`--shot-frames`) is then a count of refreshes.
+            pacing: FramePacing.display,
+        };
+        if (!cfg.gui.noGui && !cfg.gui.tui)
+            cfg.gui.gui = true;
+        // On Android there is no fontconfig: the window's own faces (the
+        // title bar's, the interface's) come from the same extracted bundle,
+        // which `--font-dir` names to the demos (the shared option of that
+        // name is shadowed by theirs).
+        version (Android)
+            if (!cfg.gui.fontDir.length)
+                cfg.gui.fontDir = [faces];
+        return asRunResult(runApp(demos, cfg), "text-demos");
+    }
+}
