@@ -28,6 +28,7 @@ Page[] allPages()
     import pages.editorial : Editorial;
     import pages.ellipsis : Ellipsis;
     import pages.justification : Justification;
+    import pages.masonry : Masonry;
     import pages.rich_note : RichNote;
 
     return [
@@ -39,6 +40,7 @@ Page[] allPages()
         new Justification,
         new RichNote,
         new Ellipsis,
+        new Masonry,
     ];
 }
 

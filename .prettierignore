@@ -45,3 +45,6 @@ docs/research/*/experiments/**/probes/*.json
 
 # The research experiments' HTML fixtures, which browsers lay out as written.
 docs/research/*/experiments/**/*.html
+
+# Demo data ported from pretext, kept in pretty-format-json's form.
+apps/text-demos/assets/shower-thoughts.json
