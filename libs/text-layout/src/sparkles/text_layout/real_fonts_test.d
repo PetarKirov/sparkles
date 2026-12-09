@@ -1,0 +1,83 @@
+/**
+`sparkles:text-layout` over the bundled fonts (`$SPARKLES_FONTS_PATH`):
+real shaping, variable instances, fallback across scripts, bidi.
+*/
+module sparkles.text_layout.real_fonts_test;
+
+version (unittest):
+
+import std.file : exists, read;
+import std.math : abs;
+import std.path : buildPath;
+import std.process : environment;
+
+import sparkles.font.errors : Tag;
+import sparkles.font.instance : UserCoordinate;
+import sparkles.text_layout;
+
+private const(ubyte)[] bundled(string name) @system
+{
+    const dir = environment.get("SPARKLES_FONTS_PATH");
+    assert(dir.length, "SPARKLES_FONTS_PATH is not set: run inside the dev shell");
+    const path = buildPath(dir, name);
+    assert(exists(path), path ~ " is missing from the font bundle");
+    return cast(const(ubyte)[]) read(path);
+}
+
+@("text_layout.realFonts.weightsAndSizes")
+@system unittest
+{
+    auto e = new TextEngine;
+    const sans = bundled("NotoSans.ttf");
+    UserCoordinate[1] bold = [UserCoordinate(Tag("wght"), 700 << 16)];
+    const regular = e.openFace(sans).value;
+    const heavy = e.openFace(sans, 0, bold[]).value;
+    assert(regular != heavy);
+    assert(e.openFace(sans).value == regular); // same instance, same id
+    const text = "The quick brown fox jumps over the lazy dog";
+    const w16 = e.width(Font(FontStack(regular), 16), text);
+    const w32 = e.width(Font(FontStack(regular), 32), text);
+    assert(w16 > 250 && w16 < 400);
+    assert(abs(w32 - 2 * w16) < 1e-3, "widths scale linearly with size");
+    assert(e.width(Font(FontStack(heavy), 16), text) > w16, "a heavier instance is wider");
+    // Kerning: shaped "AV" is narrower than "A" + "V".
+    const f = Font(FontStack(regular), 100);
+    assert(e.width(f, "AV") < e.width(f, "A") + e.width(f, "V"));
+}
+
+@("text_layout.realFonts.fallbackAndBidi")
+@system unittest
+{
+    auto e = new TextEngine;
+    const latin = e.openFace(bundled("NotoSans.ttf")).value;
+    const arabic = e.openFace(bundled("NotoSansArabic.ttf")).value;
+    const cjk = e.openFace(bundled("NotoSansCJK-VF.otf.ttc"), 2).value;
+    const emoji = e.openFace(bundled("NotoColorEmoji.ttf"), 0, null, FaceRole.emoji).value;
+    const font = Font(FontStack(latin, arabic, cjk, emoji), 16);
+    Prepared p;
+    assert(prepare(*e, p, "AGI 春天到了. بدأت الرحلة 🚀", font).hasValue);
+    bool sawLatin, sawCjk, sawArabic, sawEmoji;
+    foreach (ref pc; p.pieces)
+    {
+        const t = p.text[pc.start .. pc.end];
+        if (t == "AGI") sawLatin = pc.face == 0 && pc.level == 0;
+        if (t == "春") sawCjk = pc.face == 2;
+        if (t == "بدأت") sawArabic = pc.face == 1 && pc.level == 1;
+        if (t == "🚀") sawEmoji = pc.face == 3;
+    }
+    assert(sawLatin && sawCjk && sawArabic && sawEmoji);
+    // One line: the Arabic words come out in visual order, right to left.
+    LineRange line;
+    assert(nextLine(p, 10_000, Cursor.init, line));
+    size_t first = size_t.max, second = size_t.max, i;
+    lineRuns!((LineRun r) {
+        if (r.text == "بدأت") first = i;
+        if (r.text == "الرحلة") second = i;
+        ++i;
+    })(p, line);
+    assert(second < first, "the second Arabic word is drawn left of the first");
+    // Wrapping keeps every scalar: lines tile the text.
+    size_t bytes;
+    walkLines!((in LineRange l) { bytes += lineText(p, l).length; })(p, 60);
+    assert(bytes + 5 >= p.text.length); // spaces hang at wraps
+}

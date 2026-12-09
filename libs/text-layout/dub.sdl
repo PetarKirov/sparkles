@@ -18,6 +18,8 @@ subConfiguration "sparkles:font" "engine"
 
 configuration "library" {
     targetType "library"
+    // Tests over the bundled fonts: only the test build compiles them.
+    excludedSourceFiles "src/sparkles/text_layout/real_fonts_test.d"
 }
 
 configuration "unittest" {
