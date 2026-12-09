@@ -83,11 +83,11 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
         const c0 = s == line.start.segment ? line.start.cluster : 0;
         const c1 = s == line.end.segment ? line.end.cluster : p.clusterCount(s);
         const space = kind == SegmentKind.space || kind == SegmentKind.preservedSpace || kind == SegmentKind.tab;
-        const r = p.pieceRange(s);
-        foreach (k; r[0] .. r[1])
+        const np = p.pieceCount(s);
+        foreach (k; 0 .. np)
         {
-            const pc = p.pieces[k];
-            const pEnd = k + 1 < r[1] ? p.pieces[k + 1].firstCluster : p.clusterCount(s);
+            const pc = p.piece(s, k);
+            const pEnd = k + 1 < np ? p.piece(s, k + 1).firstCluster : p.clusterCount(s);
             const a = pc.firstCluster > c0 ? pc.firstCluster : c0;
             const b = pEnd < c1 ? pEnd : c1;
             if (a >= b && !(space || kind == SegmentKind.box))
@@ -204,7 +204,8 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
             const kind = p.kinds[sp.segment];
             const w = sp.width + (kind == SegmentKind.tab ? 0 : stretch);
             if (options.keepSpaces)
-                onRun(LineRun(p.text[p.pieces[sp.piece].start .. p.pieces[sp.piece].end], item, noFace, sp.level,
+                onRun(LineRun(p.text[p.piece(sp.segment, sp.piece).start .. p.piece(sp.segment, sp.piece).end], item,
+                    noFace, sp.level,
                     x, w, false, false, false, false));
             x += w;
             continue;
@@ -216,7 +217,7 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
         const box = p.kinds[sp.segment] == SegmentKind.box;
         const from = p.clusterStart(sp.segment, sp.fromCluster);
         const to = p.clusterStart(sp.segment, sp.toCluster);
-        const pc = p.pieces[sp.piece];
+        const pc = p.piece(sp.segment, sp.piece);
         const a = from > pc.start ? from : pc.start;
         const b = to < pc.end ? to : pc.end;
         onRun(LineRun(box ? null : p.text[a .. b > a ? b : a], item, pc.face, sp.level, x, sp.width, box, false,

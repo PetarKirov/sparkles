@@ -126,6 +126,9 @@ enum SegmentFlag : ubyte
     mandatory = 2,
     /// The segment holds more than one grapheme cluster, and may be split between them.
     splittable = 4,
+    /// The segment is drawn as one piece spanning all of it, kept as its face
+    /// and level only (most segments are: a word in one face, or a space).
+    onePiece = 8,
 }
 
 /// Where a piece draws nothing (white space, controls).
@@ -162,6 +165,13 @@ struct ItemInfo
 /**
 A prepared paragraph: parallel arrays layout walks without allocating.
 Move-only; reuse one value across `prepare` calls to reuse its storage.
+
+The slices its accessors and `lineText` return are views into that
+storage, bounded by the value's lifetime, and valid until it is next
+prepared, cleared or compacted. `clear` keeps the storage, so a view kept
+past it reads stale bytes, never freed ones. `compact` frees and moves it,
+which no `@safe` code can rule out a view still pointing into, so it is
+`@system`: its caller attests that no view is held.
 */
 struct Prepared
 {
@@ -175,7 +185,8 @@ struct Prepared
     package Vec!uint clusterEnds_;
     package Vec!float clusterAdvances_;
     package Vec!uint pieceIndex_;
-    package Vec!Piece pieces_;
+    package Vec!Piece pieces_; // only segments without `onePiece`
+    package Vec!ubyte segFaces_, segLevels_; // per segment, for `onePiece`
     package Vec!ItemInfo itemInfo_;
     package float tabStop_ = 0;
     package ubyte baseLevel_;
@@ -206,8 +217,6 @@ struct Prepared
     const(SegmentKind)[] kinds() const return => kinds_[];
     /// Per segment: `SegmentFlag` bits.
     const(ubyte)[] flags() const return => flags_[];
-    /// The drawable runs; segment `i`'s are `pieces[pieceRange(i)]`.
-    const(Piece)[] pieces() const return => pieces_[];
     /// Per item: its font, padding and range.
     const(ItemInfo)[] itemInfo() const return => itemInfo_[];
     /// The paragraph's base level: 0 left-to-right, 1 right-to-left.
@@ -223,8 +232,15 @@ struct Prepared
     const(char)[] segmentText(size_t i) const return => text_[starts_[i] .. starts_[i + 1]];
     /// The item segment `i` belongs to.
     size_t itemOf(size_t i) const => multiItem_ ? items_[i] : 0;
-    /// Segment `i`'s pieces, as indices into `pieces`.
-    size_t[2] pieceRange(size_t i) const => [pieceIndex_[i], pieceIndex_[i + 1]];
+    /// How many pieces segment `i` is drawn as.
+    size_t pieceCount(size_t i) const
+        => flags_[i] & SegmentFlag.onePiece ? 1 : pieceIndex_[i + 1] - pieceIndex_[i];
+
+    /// Piece `k` of segment `i`, left to right in logical order.
+    Piece piece(size_t i, size_t k) const
+        => flags_[i] & SegmentFlag.onePiece
+            ? Piece(starts_[i], starts_[i + 1], 0, 0, widths_[i], segFaces_[i], segLevels_[i])
+            : pieces_[pieceIndex_[i] + k];
 
     /// Grapheme clusters in segment `i`.
     uint clusterCount(size_t i) const
@@ -271,6 +287,8 @@ struct Prepared
         clusterAdvances_.clear(releaseStorage: false);
         pieceIndex_.clear(releaseStorage: false);
         pieces_.clear(releaseStorage: false);
+        segFaces_.clear(releaseStorage: false);
+        segLevels_.clear(releaseStorage: false);
         itemInfo_.clear(releaseStorage: false);
         tabStop_ = 0;
         baseLevel_ = 0;
@@ -289,7 +307,37 @@ struct Prepared
         => text_.capacity + starts_.capacity * 4 + widths_.capacity * 4 + kinds_.capacity + flags_.capacity
             + items_.capacity * 2 + (clusterIndex_.capacity + clusterEnds_.capacity + clusterAdvances_.capacity
             + pieceIndex_.capacity + chunkSegment_.capacity + chunkOf_.capacity) * 4
-            + pieces_.capacity * Piece.sizeof + itemInfo_.capacity * ItemInfo.sizeof + chunks_.capacity * Chunk.sizeof;
+            + pieces_.capacity * Piece.sizeof + segFaces_.capacity + segLevels_.capacity + itemInfo_.capacity * ItemInfo.sizeof + chunks_.capacity * Chunk.sizeof;
+
+    /**
+    Gives back the storage the paragraph's arrays grew past their lengths
+    (growth rounds each up to a power of two), at the cost of a reallocation
+    each: for a paragraph kept long after it was prepared, as every message of
+    a long chat history is. Preparing into it again grows them as usual.
+
+    `@system`: the arrays move, and an empty one is freed, so every view taken
+    from the paragraph dangles. Call it only while none is held.
+    */
+    void compact() @system
+    {
+        text_.shrinkToFit();
+        starts_.shrinkToFit();
+        widths_.shrinkToFit();
+        kinds_.shrinkToFit();
+        flags_.shrinkToFit();
+        items_.shrinkToFit();
+        clusterIndex_.shrinkToFit();
+        clusterEnds_.shrinkToFit();
+        clusterAdvances_.shrinkToFit();
+        pieceIndex_.shrinkToFit();
+        pieces_.shrinkToFit();
+        segFaces_.shrinkToFit();
+        segLevels_.shrinkToFit();
+        itemInfo_.shrinkToFit();
+        chunks_.shrinkToFit();
+        chunkSegment_.shrinkToFit();
+        chunkOf_.shrinkToFit();
+    }
 
     /// Whether lines can be filled chunk by chunk (see `Chunk`).
     bool chunked() const => chunks_.length != 0;
@@ -504,6 +552,11 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
     auto kinds = p.kinds_[];
     auto flags = p.flags_[];
     auto itemsOf = p.items_[];
+    p.segFaces_.length = segCount;
+    p.segLevels_.length = segCount;
+    // No segment has more clusters than scalars.
+    p.clusterEnds_.reserve(n);
+    p.clusterAdvances_.reserve(n);
     foreach (seg; 0 .. segCount)
     {
         const k0 = segTok[seg], k1 = segTok[seg + 1];
@@ -555,6 +608,21 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
         case SegmentKind.hardBreak:
             break;
         }
+        // One piece spanning the segment is kept as its face and level.
+        ubyte face = noFace, level = levels[k0];
+        if (p.pieces_.length == pieceIndex[seg] + 1)
+        {
+            const pc = p.pieces_[$ - 1];
+            if (pc.start == start && pc.end == end && pc.firstCluster == 0 && pc.x == 0 && pc.width == w)
+            {
+                face = pc.face;
+                level = pc.level;
+                p.pieces_.length = p.pieces_.length - 1;
+                f |= SegmentFlag.onePiece;
+            }
+        }
+        p.segFaces_[seg] = face;
+        p.segLevels_[seg] = level;
         widths[seg] = w;
         flags[seg] = f;
     }
@@ -565,6 +633,8 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
     p.hasBidi_ = p.baseLevel_ != 0;
     foreach (ref pc; p.pieces_[])
         p.hasBidi_ |= (pc.level & 1) != 0;
+    foreach (i, l; p.segLevels_[])
+        p.hasBidi_ |= (p.flags_[i] & SegmentFlag.onePiece) && (l & 1) != 0;
     return layoutOk(cast(size_t) segCount);
 }
 
@@ -781,6 +851,38 @@ version (unittest)
     assert(prepare(e, p, "a b", f).value == 3 && p.text == "a b");
 }
 
+///
+@("text_layout.prepare.compact")
+@system nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "a paragraph kept for long, words and words and words", f).hasValue);
+    const before = p.bytes;
+    p.compact();
+    assert(p.bytes <= before && p.length == 19 && p.widths[0] == 5);
+    assert(prepare(e, p, "prepared again", f).hasValue && p.text == "prepared again");
+}
+
+@("text_layout.prepare.views.compactIsSystem")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "abc", f).hasValue);
+    const view = p.text;
+    // `clear` keeps the storage: a view kept past it still points into the
+    // paragraph's own live block.
+    p.clear();
+    assert(p.text_.capacity >= 3 && p.text_[].ptr is view.ptr);
+    // `compact` would free it under the view, so `@safe` code cannot call it.
+    static assert(!__traits(compiles, () @safe { p.compact(); }));
+}
+
 @("text_layout.prepare.preWrap")
 @safe nothrow @nogc unittest
 {
@@ -807,6 +909,21 @@ version (unittest)
     assert(prepare(e, p, "春天到了", f).value == 4); // UAX #14 breaks between ideographs
     PrepareOptions o = { wordBreak: WordBreak.keepAll };
     assert(prepare(e, p, "春天到了", f, o).value == 1);
+}
+
+@("text_layout.prepare.pieces")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "ab cd", f).hasValue);
+    // One face, one level: each segment is one piece, kept without a Piece.
+    assert(p.flags[0] & SegmentFlag.onePiece && p.pieceCount(0) == 1);
+    const pc = p.piece(0, 0);
+    assert(pc.start == 0 && pc.end == 2 && pc.width == 10 && pc.face == 0);
+    assert(p.piece(1, 0).face == noFace && p.piece(1, 0).width == 5);
 }
 
 @("text_layout.prepare.hyphens")
@@ -873,7 +990,7 @@ version (unittest)
     Prepared p;
     assert(prepare(e, p, "abc אבג def", f).hasValue);
     assert(p.hasBidi && p.baseLevel == 0);
-    assert(p.pieces[p.pieceRange(2)[0]].level == 1);
+    assert(p.piece(2, 0).level == 1 && p.pieceCount(2) == 1);
     assert(prepare(e, p, "שלום world", f).hasValue);
     assert(p.baseLevel == 1);
     PrepareOptions measureOnly = { resolveBidi: false };
