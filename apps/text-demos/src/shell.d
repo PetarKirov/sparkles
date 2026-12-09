@@ -22,10 +22,12 @@ import kit;
 Page[] allPages()
 {
     import pages.accordion : Accordion;
+    import pages.dynamic_layout : DynamicLayout;
     import pages.editorial : Editorial;
 
     return [
         cast(Page) new Accordion,
+        new DynamicLayout,
         new Editorial,
     ];
 }
