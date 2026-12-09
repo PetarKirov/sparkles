@@ -130,9 +130,47 @@ All ten of pretext's demo pages were rebuilt as pages of the
 (`dub run :text-demos -- --page <name>`), drawn on the Vulkan canvas. Each
 page shows its layout time per frame in the tab bar.
 
-| Demo      | Port                                                            | What it needed beyond pretext's API             |
-| --------- | --------------------------------------------------------------- | ----------------------------------------------- |
-| Accordion | [`accordion.d`](../../../apps/text-demos/src/pages/accordion.d) | Nothing: `layout()` heights, a CSS `ease` tween |
+| Demo                       | Port                                                                      | Layout per frame¹                           | What it needed beyond pretext's API                                                                                                                                       |
+| -------------------------- | ------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Accordion                  | [`accordion.d`](../../../apps/text-demos/src/pages/accordion.d)           | 3 µs                                        | Nothing: `layout()` heights, a CSS `ease` tween                                                                                                                           |
+| Bubbles                    | [`bubbles.d`](../../../apps/text-demos/src/pages/bubbles.d)               | 11–13 µs                                    | `lineStats` binary search; right-to-left bubbles in visual order                                                                                                          |
+| Dynamic Layout             | [`dynamic_layout.d`](../../../apps/text-demos/src/pages/dynamic_layout.d) | 106–145 µs                                  | `nextLine` per slot; hulls from rasters ([`wrap_geometry.d`](../../../apps/text-demos/src/wrap_geometry.d)); public-domain text and original emblems instead of pretext's |
+| Variable Typographic ASCII | [`ascii.d`](../../../apps/text-demos/src/pages/ascii.d)                   | 6 µs rows; 0.2–0.8 ms drawing               | Widths of real `wght` 300/500/800 instances and true italics; ink from `sparkles:font`'s own rasterizer, not a canvas readback                                            |
+| Editorial Engine           | [`editorial.d`](../../../apps/text-demos/src/pages/editorial.d)           | 15 µs (pretext: "under 0.5 ms")             | Every slot filled per band around moving circles                                                                                                                          |
+| Justification Comparison   | [`justification.d`](../../../apps/text-demos/src/pages/justification.d)   | greedy 17–24 µs; Knuth–Plass 2.7 ms         | Optimal breaking in the library ([`justify.d`](../../../libs/text-layout/src/sparkles/text_layout/justify.d), base's exact solver); `lineRuns` justification              |
+| Rich Text                  | [`rich_note.d`](../../../apps/text-demos/src/pages/rich_note.d)           | 50–80 µs                                    | `prepareInline` items, boxes and padding; runs' `itemStart`/`itemEnd` for chips and pills; lines grown to their tallest box                                               |
+| Markdown Chat              | [`markdown_chat.d`](../../../apps/text-demos/src/pages/markdown_chat.d)   | 1–3 µs scrolling; 3.9 ms worst resize (10k) | A Markdown subset parser; heights from line counts only; `Prepared.compact()` and sparse indexes to cut memory                                                            |
+| Ellipsis                   | [`ellipsis.d`](../../../apps/text-demos/src/pages/ellipsis.d)             | 14–22 µs                                    | Clamp, middle and "more" cuts from `nextLine` at chosen widths; the Arabic card in visual order, which pretext leaves to the browser                                      |
+| Masonry                    | [`masonry.d`](../../../apps/text-demos/src/pages/masonry.d)               | 102 µs² for 1,904 cards                     | Nothing: `layout()` heights for every card, every frame                                                                                                                   |
+
+¹ From the app's timing readout, checked build, under Xvfb with the lavapipe
+software renderer on a loaded host; text layout only, not drawing.
+² Measured offline with `corpus-bench.d` over the cards; in the app under load
+it reads 0.7 ms.
+
+### Two workloads measured against pretext
+
+**Masonry's 1,904 cards** (Noto Sans, Chromium 156 against `corpus-bench`, ns
+per UTF-16 unit): laying out every card at one width takes 239 µs in pretext
+and **102 µs** in sparkles; preparing them takes 596 → **238** ns/unit new and
+103 → **89** seen.
+
+**The Markdown chat** (pretext's figures from
+[`markdown-chat.md`](https://github.com/chenglou/pretext/blob/6ed1edd294698374ab2fb0d3eb36276527084879/pages/demos/markdown-chat.md),
+Chrome 153 on an M5 Max; sparkles' under Xvfb and lavapipe on x86-64, so
+the comparison is indicative, not like for like):
+
+| Messages | First message on screen   | Memory              | Worst resize frame              |
+| -------- | ------------------------- | ------------------- | ------------------------------- |
+| 10,000   | 0.65–0.74 s → 0.96 s³     | 48 MB → **39.9 MB** | 7.9–13.1 ms → **3.9 ms** layout |
+| 100,000  | 4.9–5.4 s → **2.3–2.5 s** | 402 MB → **373 MB** | ~55 ms → **7.5 ms** layout      |
+
+³ Of which about 0.6 s is creating the window and the Vulkan device under
+lavapipe; the chat's own work (generating, parsing and preparing 10,000
+messages) is 0.39 s. At 100,000 messages preparation runs on 8 threads, each
+with its own `TextEngine`; on one thread it takes 4.6 s. Memory counts the
+prepared paragraphs and width caches, where pretext's counts its JavaScript
+heap.
 
 ## Gaps and next steps
 
