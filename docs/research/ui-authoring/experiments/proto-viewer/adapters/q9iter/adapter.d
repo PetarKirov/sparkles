@@ -233,7 +233,8 @@ struct Proto
                     ui.virtualRows(rows: rows, surfaceH: h, minRowH: unit == Unit.px ? 16 : 1,
                         estimate: unit == Unit.px ? 40 : 2));
             case Page.scroll:
-                return ui.box(layout: Lay(w: Sizing.fixed(unit == Unit.px ? 420 : 40), h: Sizing.fixed(unit == Unit.px ? 300 : 12)), children:
+                // the window is the scroll area: the text wraps at its width, the bar is at its edge
+                return ui.box(layout: Lay(w: Sizing.grow, h: Sizing.grow), children:
                     ui.autoScroll(children: ui.text(text: para), ui.text(text: para), ui.text(text: para),
                         ui.aspectBox()));
             case Page.flip:
