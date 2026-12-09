@@ -232,10 +232,14 @@ int executeView(in HueCli root, in View view)
     {
         version (Android) {}
         else version (Posix)
-            if (backend == Backend.tui)
+            // hue plan `H3`: a directory opens the workspace in the window
+            // too, with `--workspace-window`.
+            if (backend == Backend.tui
+                || (backend == Backend.gui && opt.workspaceWindow))
             {
                 import workspace : runWorkspace, WorkspaceDoc, WorkspaceExit;
 
+                const window = backend == Backend.gui;
                 auto themeSet = sortedThemes(opt.theme, opt.groupThemes);
                 auto pl = &pipeline;
                 const exit = runWorkspace(target, isDir: true, WorkspaceDoc.init,
@@ -249,7 +253,9 @@ int executeView(in HueCli root, in View view)
                     tableOverflow: parseOverflow(opt.tableOverflow, "--table-overflow"),
                     tableMaxLines: opt.tableMaxLines,
                     tableCopyMode: opt.tableCopy,
-                    configStore: &gStore);
+                    configStore: &gStore,
+                    window: window, gui: guiOptionsOf(effectiveConfig()),
+                    native: opt.native, capture: windowCapture(window));
                 // A terminal that would not enter raw mode drew nothing: fall
                 // through and print the directory as a stream gets it (`MOD5`).
                 if (exit != WorkspaceExit.terminalRefused)
@@ -1756,6 +1762,22 @@ private string stylesheetLink(string href) @safe pure
 
 /// The interactive terminal (alt screen). Posix gets the full-screen viewers;
 /// elsewhere the theme-selection previewer (no raw-termios TUI) fills in.
+version (Posix)
+{
+    import gui_state : GuiCapture;
+
+    // The window's capture hooks (`CLI6`), parsed here so the frame code
+    // never reads the environment; a terminal reads none.
+    private GuiCapture windowCapture(bool window) @safe
+    {
+        import std.process : environment;
+
+        return window
+            ? GuiCapture.fromEnv((string name, string fallback) => environment.get(name, fallback))
+            : GuiCapture.init;
+    }
+}
+
 private int runTuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet labels,
     in ResolvedTheme theme, ref TsConfigCache cache,
     scope SourceSet* docSet, scope DocumentPipeline* pipeline = null,
@@ -1785,13 +1807,7 @@ private int runTuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet l
         }
         auto reloadDiff = diffReloader(pipeline, doc);
         auto review = openReview(doc, pipeline, reloadDiff);
-        // The window's capture hooks (`CLI6`); a terminal reads none.
-        import gui_state : GuiCapture;
-        import std.process : environment;
-
-        const capture = window
-            ? GuiCapture.fromEnv((string name, string fallback) => environment.get(name, fallback))
-            : GuiCapture.init;
+        const capture = windowCapture(window);
         const exit = runWorkspace(doc.path, isDir: false, doc,
             loader, themeSet.names, themeSet.themes, themeSet.idx, labels,
             &cache, opt.include.dup, opt.exclude.dup, opt.treeWidth,

@@ -575,8 +575,7 @@ struct WorkspaceTui
             div.fg = Color.fromRgb(treeFocused
                 ? tree.accent : toRgb(tree.theme.defaults.fg, pageFg));
             foreach (ref d; dock.dividers)
-                foreach (y; d.rect.y .. d.rect.y + d.rect.height)
-                    g.putText(cast(ushort) d.rect.x, cast(ushort) y, "│", div);
+                g.vrule(d.rect.x, d.rect.y, d.rect.height, div);
         }
         viewer.paint(g);
         if (inspVisible)
@@ -585,8 +584,7 @@ struct WorkspaceTui
             CellStyle div = page;
             div.fg = Color.fromRgb(toRgb(tree.theme.defaults.fg, pageFg));
             foreach (ref d; dock.dividers)
-                foreach (y; d.rect.y .. d.rect.y + d.rect.height)
-                    g.putText(cast(ushort) d.rect.x, cast(ushort) y, "│", div);
+                g.vrule(d.rect.x, d.rect.y, d.rect.height, div);
         }
         paintDockScrollbars(g);
         // The document's input line, across the bottom row as the window
