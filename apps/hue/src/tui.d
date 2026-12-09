@@ -1751,6 +1751,13 @@ struct PreviewTui
         }
         if (c.toast.length)
             showToast(c.toast, success: true);
+        // `HUE_GUI_HOVER`: the Nth hover span's popup, open.
+        // Opened by the application, not a trigger: no hover exit closes it.
+        if (c.forceHover >= 0 && c.forceHover < cast(int) hoverNodes.length)
+        {
+            hoverTrig.open(hoverNodes[c.forceHover] + 1, OpenCause.none);
+            syncHover();
+        }
     }
 
     /// Apply an event; returns false to quit.
