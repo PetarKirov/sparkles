@@ -22,9 +22,11 @@ import kit;
 Page[] allPages()
 {
     import pages.accordion : Accordion;
+    import pages.editorial : Editorial;
 
     return [
         cast(Page) new Accordion,
+        new Editorial,
     ];
 }
 
