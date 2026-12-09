@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:android/fileset-explorer-apk","series":"526ab59b21a356e1515f6f05ba7a9d430adcd5adfc44be11d29ef0bb7dce7f21","outcome":"passed","start":35200,"end":93586615900,"metrics":{"task.wall":93586580700}}]}

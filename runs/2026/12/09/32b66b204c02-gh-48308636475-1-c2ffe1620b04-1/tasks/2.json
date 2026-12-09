@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/devshell-ci","series":"471cd50b0d736c0d8bc278443dc54551323c5bef6337c121049f11f1a2652c11","outcome":"passed","start":40669298400,"end":81473506800,"metrics":{"task.wall":40804208400}}]}
