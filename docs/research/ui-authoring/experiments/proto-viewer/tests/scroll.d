@@ -87,3 +87,46 @@ private const(SceneOp)[] fillsOf(ref Scene scene, Rgba colour)
     const boxes = fillsOf(scene, 0x2a2e3eff); // the 16:9 box, Slot.surface
     assert(boxes.length == 1 && boxes[0].y + boxes[0].h == 31, format("the 16:9 box is at %s", boxes));
 }
+
+/// The page's prose wraps at spaces, with a gap between paragraphs, and says
+/// what the page shows. (It wrapped anywhere — "paragrap" / "h" — the core's
+/// `Wrap.chars` default; its three copies of the popups page's paragraph ran
+/// together, and that paragraph promised a line clamp and a "Show more"
+/// button, which live on the popups page.)
+@("viewer.scroll.proseWrapsAtSpaces")
+@system unittest
+{
+    import std.algorithm : canFind;
+    import std.array : join;
+    import adapter : scrollParas;
+
+    foreach (w; [85, 30])
+    {
+        Proto p;
+        assert(p.open("scroll"));
+        auto scene = frames(p, w, 60, 2);
+        string[][uint] lines;
+        Box[uint] boxes;
+        uint[] order;
+        foreach (ref op; scene.ops)
+            if (op.op == OpCode.text && op.node != uint.max)
+            {
+                if (op.node !in lines)
+                    order ~= op.node;
+                lines[op.node] ~= op.text.idup;
+            }
+            else if (op.op == OpCode.tag)
+                boxes[op.node] = Box(op.x, op.y, op.w, op.h);
+        assert(order.length == scrollParas.length, format("%s: %s paragraphs", w, order.length));
+        foreach (i, n; order)
+        {
+            assert(lines[n].join(" ") == scrollParas[i], format("%s: %s", w, lines[n]));
+            assert(!scrollParas[i].canFind("clamp"));
+            if (i)
+            {
+                const a = boxes[order[i - 1]], b = boxes[n];
+                assert(b.y >= a.y + a.h + 1, format("%s: no gap between %s and %s", w, a, b));
+            }
+        }
+    }
+}
