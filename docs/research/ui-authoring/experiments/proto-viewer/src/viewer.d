@@ -541,7 +541,9 @@ struct Viewer(P)
 
         // the page, the area outside the surface, the scene
         fill(canvas, 0, 0, winW, winH, outsideBg, cw, ch, true);
-        fill(canvas, 0, 0, s.w * toUnitX, s.h * toUnitY, pageBg, cw, ch, true);
+        const page = pageArea(s.w * toUnitX, fixedW > 0 || sweep.length, winW,
+            s.h * toUnitY, fixedH > 0, winH);
+        fill(canvas, 0, 0, page[0], page[1], pageBg, cw, ch, true);
         lowerScene(canvas, tm, toUnitX, toUnitY);
         if (golden.length)
             drawGolden(canvas, toUnitX, toUnitY);
@@ -938,6 +940,29 @@ struct Viewer(P)
             }
         }
     }
+}
+
+/**
+The page's background, `[w, h]` in device units, for a surface `surfaceW` ×
+`surfaceH` in a window `winW` × `winH`. A side the window sets (no `--width`,
+`--height` or `--sweep` fixing it) is the window's: a cell surface is the
+window's whole cells, and the part of a cell left over at its right and
+bottom is page too, not "outside" (it showed as a dark strip at the edge of
+any window that is not a whole number of cells). A side fixed smaller than
+the window leaves the rest outside, as it should be seen.
+*/
+int[2] pageArea(int surfaceW, bool fixedW, int winW, int surfaceH, bool fixedH, int winH) @safe pure nothrow @nogc
+    => [fixedW ? surfaceW : winW, fixedH ? surfaceH : winH];
+
+///
+@("viewer.pageArea")
+@safe pure nothrow @nogc unittest
+{
+    // a 670 x 435 px window in 11 x 24 px cells: 60 x 18 cells, 10 and 3 px over
+    assert(pageArea(60 * 11, false, 670, 18 * 24, false, 435) == [670, 435]);
+    // --width 40: the rest of the width is outside the surface
+    assert(pageArea(40 * 11, true, 670, 18 * 24, false, 435) == [440, 435]);
+    assert(pageArea(660, false, 670, 300, true, 435) == [670, 300]);
 }
 
 /**
