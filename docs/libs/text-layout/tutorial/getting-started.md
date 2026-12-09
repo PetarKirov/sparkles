@@ -1,0 +1,66 @@
+# Prepare a paragraph and lay it out
+
+Add `sparkles:text-layout` as a DUB dependency. A `TextEngine` owns faces;
+open them from font bytes you keep alive, one face per instance of a variable
+font:
+
+```d
+import std.file : read;
+import sparkles.font.errors : Tag;
+import sparkles.font.instance : UserCoordinate;
+import sparkles.text_layout;
+
+auto engine = new TextEngine;
+auto sans = cast(const(ubyte)[]) read("NotoSans.ttf");
+auto arabic = cast(const(ubyte)[]) read("NotoSansArabic.ttf");
+UserCoordinate[1] semibold = [UserCoordinate(Tag("wght"), 600 << 16)];
+
+const body = engine.openFace(sans).value;
+const heading = engine.openFace(sans, 0, semibold[]).value;
+const fallback = engine.openFace(arabic).value;
+const font = Font(FontStack(body, fallback), 16); // 16 px, Arabic falls back
+```
+
+Prepare once. The `Prepared` value is yours; prepare into it again when the
+text changes and its storage is reused:
+
+```d
+Prepared p;
+const segments = prepare(*engine, p, "Ship it — بدأت الرحلة 🚀 today.", font);
+assert(segments.hasValue);
+```
+
+Lay it out as often as you like, at any width:
+
+```d
+const m = layout(p, 320, 22);       // m.lineCount, m.height
+const s = lineStats(p, 320);        // s.maxLineWidth: shrink-wrap a bubble to it
+const natural = naturalWidth(p);    // the width with no wrapping at all
+```
+
+To draw, walk the lines and their runs. `lineText` is a slice of the prepared
+text; `lineRuns` gives each run in visual order with its offset from the
+line's left edge, so mixed-direction lines need no further work:
+
+```d
+walkLines!((in LineRange line) {
+    lineRuns!((LineRun run) {
+        // draw run.text in face p.itemInfo[run.item].font.stack.faces[run.face]
+        // at x + run.x, right to left when run.rtl
+    })(p, line);
+})(p, 320);
+```
+
+Flowing text around an obstacle means giving each line its own width, from
+the cursor where the last one ended:
+
+```d
+LineRange line;
+for (Cursor at; nextLine(p, y < imageBottom ? 200 : 320, at, line); at = line.end)
+    y += 22;
+```
+
+Styled runs, chips and inline objects make one paragraph with
+`prepareInline`: each `InlineItem` has its own font, may be atomic (never
+broken inside), may carry padding charged on every line it reaches, or may be
+a box of a given width.

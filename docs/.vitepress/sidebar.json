@@ -777,6 +777,33 @@
         ]
       },
       {
+        "text": "text-layout",
+        "link": "/libs/text-layout/",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Tutorial",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "Prepare and lay out",
+                "link": "/libs/text-layout/tutorial/getting-started"
+              }
+            ]
+          },
+          {
+            "text": "Explanation",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "What is prepared",
+                "link": "/libs/text-layout/explanation/design"
+              }
+            ]
+          }
+        ]
+      },
+      {
         "text": "recovery",
         "link": "/libs/recovery/",
         "collapsed": true,
@@ -8869,6 +8896,15 @@
               }
             ]
           }
+        ]
+      },
+      {
+        "text": "Text Layout",
+        "collapsed": true,
+        "link": "/research/text-layout/",
+        "items": [
+          { "text": "Pretext", "link": "/research/text-layout/pretext/" },
+          { "text": "Comparison", "link": "/research/text-layout/comparison" }
         ]
       },
       {

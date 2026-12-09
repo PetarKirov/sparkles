@@ -1,0 +1,165 @@
+# Pretext and sparkles: text layout compared
+
+**Last reviewed:** December 9, 2026
+
+[Pretext](./pretext/index.md) predicts a browser's wrapping from
+canvas-measured segment widths. `sparkles` owns every layer below a line of
+text: UTF and Unicode algorithms in `sparkles:base`, font parsing, variable
+instances, rasterization and HarfBuzz shaping in `sparkles:font`, and the
+Vulkan canvas that draws the glyphs. Since December 2026 it also has
+`sparkles:text-layout`, a paragraph engine with pretext's prepare-once,
+lay-out-by-arithmetic shape. This page sets the two side by side on features,
+on performance measured on one machine, and on the porting of pretext's ten
+demo pages, which is the practical test of "at least as capable".
+
+## Questions
+
+| #   | Question                                                          | Answer                                                        |
+| --- | ----------------------------------------------------------------- | ------------------------------------------------------------- |
+| Q1  | Which features does each have, and which does neither?            | [Feature matrix](#feature-matrix)                             |
+| Q2  | Is sparkles faster on the work pretext does?                      | [Performance](#performance): yes on layout, prepare and lines |
+| Q3  | Can every pretext demo be built natively, and what did that take? | [Demo ports](#demo-ports)                                     |
+| Q4  | What does sparkles still lack?                                    | [Gaps and next steps](#gaps-and-next-steps)                   |
+
+## Feature matrix
+
+Pretext's column comes from its [deep-dive](./pretext/index.md). The sparkles
+column cites code in this repository.
+
+| Capability                            | pretext 1.0.0                                    | sparkles                                                                                                                                                                    |
+| ------------------------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Line break opportunities              | Ported Blink/WebKit/Gecko tables (browser-exact) | UAX #14 rev 57, Unicode 18, untailored ([`line_break.d`](../../../libs/base/src/sparkles/base/text/line_break.d)); 80,131 conformance boundaries pass                       |
+| Dictionary scripts (Thai, Lao, Khmer) | `Intl.Segmenter`                                 | **No**: LB1 resolves SA to AL, so no breaks inside words                                                                                                                    |
+| Grapheme clusters                     | Engine ICU tables                                | UAX #29, streaming, SIMD ([`grapheme.d`](../../../libs/base/src/sparkles/base/text/grapheme.d))                                                                             |
+| White space `normal` / `pre-wrap`     | Yes / yes                                        | Yes / yes ([`prepare.d`](../../../libs/text-layout/src/sparkles/text_layout/prepare.d))                                                                                     |
+| `word-break: keep-all`                | Yes                                              | Yes (letters and ideographs kept together)                                                                                                                                  |
+| `overflow-wrap: break-word`           | Always on                                        | Always on: a word moves to a new line first, then breaks between clusters                                                                                                   |
+| Soft hyphens                          | Yes                                              | Yes; the hyphen is counted and drawn                                                                                                                                        |
+| Automatic hyphenation                 | No                                               | Liang matcher in base ([`hyphenation.d`](../../../libs/base/src/sparkles/base/text/hyphenation.d)) but **no patterns shipped**                                              |
+| Tabs                                  | `pre-wrap`, tab-size 8                           | `pre-wrap`, configurable stops                                                                                                                                              |
+| Letter spacing                        | Yes, per engine quirk                            | Yes, per cluster                                                                                                                                                            |
+| Shaping                               | Canvas, per segment                              | HarfBuzz through `sparkles:font`, per segment, in design units (one shaping serves every size)                                                                              |
+| Variable fonts                        | Only through a CSS font string                   | Any axis value per face (`TextEngine.openFace(bytes, index, coordinates)`)                                                                                                  |
+| Font fallback                         | The browser's (unobservable)                     | Explicit per-grapheme stacks with emoji presentation, cached per cluster                                                                                                    |
+| Bidi                                  | **None**: line counts only                       | UAX #9 rev 52 levels in `prepare`, L1/L2 visual order in [`lineRuns`](../../../libs/text-layout/src/sparkles/text_layout/paint.d); 582,553 conformance records pass         |
+| Justification                         | No (the demo implements its own)                 | `lineRuns(PaintOptions(justify))` stretches inner spaces; base has an exact Knuth–Plass solver ([`wrap_solver.d`](../../../libs/base/src/sparkles/base/text/wrap_solver.d)) |
+| Optimal / balanced breaking           | No                                               | Base solvers: greedy, balanced, Knuth–Plass with alternatives; text-layout's `OptimalBreaker` wires in Knuth–Plass alone, one plan per paragraph                            |
+| Variable line widths (flow around)    | `layoutNextLineRange`                            | `nextLine(p, width, cursor)`                                                                                                                                                |
+| Rich inline                           | Items, boxes, padding, `gapBefore` painting      | `prepareInline`: items, boxes, atomic items, padding; runs carry `itemStart`/`itemEnd` for decorations                                                                      |
+| Line text without copying             | Range APIs, then build strings                   | `lineText` returns a slice of the prepared text                                                                                                                             |
+| Errors and allocation                 | Throws; GC                                       | `nothrow @nogc`, `LayoutResult` errors, caller-owned reusable `Prepared`                                                                                                    |
+| Runs outside a browser                | Needs an injected canvas                         | Native everywhere sparkles builds (Linux, macOS, Windows, Android); no canvas needed                                                                                        |
+| Draws the text                        | No (DOM or canvas)                               | Vulkan canvas flow faces draw what was measured ([`canvas.d`](../../../libs/ui-vulkan/src/sparkles/ui_vulkan/canvas.d) `flowFace`/`flowTextPx`)                             |
+| Browser-exact prediction              | **Yes** (its purpose)                            | Not a goal: sparkles lays text out and draws it itself, so there is nothing to predict                                                                                      |
+
+## Performance
+
+Both engines were run over the same four corpora from pretext's repository
+(English, Chinese, Arabic, Hindi, split into paragraphs at blank lines), on
+one machine (x86-64, Linux 6.18). The rows match pretext's own bench: `prepare` of
+new text, `prepare` of text already seen (a list preparing its rows again),
+`layout` (count lines) averaged over ten widths, and all lines with their text at 320 px.
+Times are nanoseconds per UTF-16 code unit, so a 1,000-character message
+costs a thousand times the figure.
+
+### With real fonts and real measurement
+
+Pretext ran in Chromium 156 headless and measured with the canvas
+([`experiments/chromium-bench`](./pretext/experiments/chromium-bench/run.sh)).
+Sparkles ran
+[`corpus-bench.d`](../../../libs/text-layout/examples/corpus-bench.d) built
+`checked` with LDC and shaped with HarfBuzz. Both used Noto Serif with the
+Noto Arabic, Devanagari and CJK faces as fallbacks.
+
+| Corpus (units) | `prepare` new   | `prepare` seen      | `layout`        | lines + text    |
+| -------------- | --------------- | ------------------- | --------------- | --------------- |
+| English (266k) | 357 → **203**   | 108 → **90**        | 0.79 → **0.46** | 5.84 → **0.92** |
+| Chinese (5.5k) | 2,877 → **627** | 290 → **184**       | 1.95 → **0.70** | 24.6 → **1.87** |
+| Arabic (106k)  | 802 → **540**   | **93** → 152 (100¹) | 0.70 → **0.33** | 5.79 → **0.56** |
+| Hindi (24k)    | 938 → **502**   | 105 → 108           | 0.80 → **0.23** | 5.27 → **0.57** |
+
+Each cell is pretext → sparkles; bold marks the faster. ¹ With
+`PrepareOptions.resolveBidi` off: pretext never resolves bidi, and sparkles
+spends about a third of an Arabic re-preparation on UAX #9 levels it uses to
+draw lines in visual order.
+
+### With a stand-in measurer
+
+Pretext's pure-JavaScript cost, with canvas taken out, ran under Node 24 with a
+deterministic stand-in (0.55 em per scalar, 1.1 em for ideographs and emoji)
+([`experiments/node-bench`](./pretext/experiments/node-bench/bench.ts)).
+Sparkles used a fixed-advance face with the same widths.
+
+| Corpus  | `prepare` new | `prepare` seen | `layout`        | lines + text   |
+| ------- | ------------- | -------------- | --------------- | -------------- |
+| English | 160 → **128** | **70** → 88    | 0.80 → **0.47** | 5.0 → **0.85** |
+| Chinese | 360 → **288** | 180 → **157**  | 1.9 → **0.63**  | 10 → **1.9**   |
+| Arabic  | **150** → 201 | **70** → 153   | 0.80 → **0.33** | 7 → **0.60**   |
+| Hindi   | **130** → 199 | **70** → 114   | 0.80 → **0.15** | 6 → **0.57**   |
+
+These rows time preparation with a cheap measurer on both sides, not analysis
+alone. On each cache miss pretext still calls the injected `measureText`,
+which parses the font size from a string, walks the segment by scalar and
+builds a metrics object; sparkles sums the fixed face's advances. Neither
+harness times measurement separately, so a difference here belongs to
+analysis (UAX #14, UAX #29, UAX #9 and decoding, over base's tables against
+pretext's ports) and the stand-in's cost together. Over the real-font
+numbers, those costs disappear into the measurement savings.
+
+### Why the hot path is faster
+
+`layout` is the operation a resize, a virtualized scroll or an animation
+repeats. A plain paragraph (no padding, hyphens, tabs or forced breaks) gets
+one `Chunk {content, trail}` per break opportunity at preparation. Counting
+lines is then one add and one compare per word over an array of float pairs
+([`countLines`](../../../libs/text-layout/src/sparkles/text_layout/layout.d)).
+Every other case falls back to the general segment walker, and a test checks
+that both give identical lines at 499 widths. `lineText` copies nothing.
+
+### Memory
+
+A prepared paragraph holds 39–45 bytes per UTF-16 unit for Latin, Arabic and
+Devanagari, and 88 for Chinese (one segment per ideograph). Pretext's Markdown
+chat reports 48 MB of JavaScript heap for 10,000 messages; the
+[chat port](#demo-ports) reports its own figure.
+
+## Demo ports
+
+All ten of pretext's demo pages were rebuilt as pages of the
+[`text-demos`](../../../apps/text-demos/src/shell.d) application
+(`dub run :text-demos -- --page <name>`), drawn on the Vulkan canvas. Each
+page shows its layout time per frame in the tab bar.
+
+| Demo      | Port                                                            | What it needed beyond pretext's API             |
+| --------- | --------------------------------------------------------------- | ----------------------------------------------- |
+| Accordion | [`accordion.d`](../../../apps/text-demos/src/pages/accordion.d) | Nothing: `layout()` heights, a CSS `ease` tween |
+
+## Gaps and next steps
+
+What sparkles lacks against pretext, or against what a document engine needs:
+
+- **Dictionary line breaking** for Thai, Lao, Khmer and Myanmar. Pretext uses
+  `Intl.Segmenter`; base's UAX #14 has no dictionary.
+- **Language tailoring** of line breaking (CSS `line-break: strict/loose`,
+  Japanese and Chinese punctuation rules, Blink's CJK punctuation kerning).
+  Pretext ports them; sparkles is untailored UAX #14.
+- **Hyphenation patterns.** The Liang matcher exists in base, but no language
+  ships, so automatic hyphenation (`hyphens: auto`, which pretext also lacks)
+  is one data file away.
+- **Carets, hit-testing and selection** over bidi text (the spec's TL-M4).
+  Neither engine has them; sparkles has the visual maps to build them.
+- **Re-preparing scripts that need bidi.** Pretext skips UAX #9; sparkles' bidi
+  costs about 50 ns/unit in Arabic and can be turned off for measurement only.
+- **Shaping across segment boundaries.** Both engines shape segments in
+  isolation. Sparkles has HarfBuzz's unsafe-to-break flags, so it could reshape
+  only the boundaries that need it, as the specification's contextual
+  measurement (TL-016) asks.
+
+## Sources
+
+- [Pretext deep-dive](./pretext/index.md) and its sources.
+- [`docs/specs/text-layout/`](../../specs/text-layout/SPEC.md): the contract
+  `sparkles:text-layout` grows into.
+- Harnesses: [`corpus-bench.d`](../../../libs/text-layout/examples/corpus-bench.d),
+  [`node-bench`](./pretext/experiments/node-bench/bench.ts),
+  [`chromium-bench`](./pretext/experiments/chromium-bench/run.sh).

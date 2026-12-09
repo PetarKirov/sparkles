@@ -88,6 +88,8 @@ export default withMermaid(
       /\.nix$/,
       /\.sdl$/,
       /\/sample\//,
+      // The pretext benchmark harnesses: scripts, not pages.
+      /\/research\/text-layout\/pretext\/experiments\//,
       /\/sample$/,
       /\/example\//,
       /\/text-conformance\//,

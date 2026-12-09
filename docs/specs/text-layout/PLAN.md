@@ -32,18 +32,34 @@ font integration are separate gates; passing one does not imply another.
 | Owner approves owned text foundations and this seam | passed (scope discussion, 2026-10-04)                                       | —                                                                                                            |
 | Independent contract review of the specification    | passed through TL-038 ([testing](./testing.md#independent-contract-review)) | a recheck covers TL-039–TL-058, split from reviewed text, and TL-052's cell-grid reordering rule             |
 | Owner acceptance of the specification               | pending                                                                     | the owner records acceptance after Stage 0's exit gate                                                       |
-| `libs/font` exists with real shaping                | absent                                                                      | [font M4](../font/PLAN.md#m4-shaping) and [font M7](../font/PLAN.md#m7-discovery-and-fallback) are delivered |
-| `libs/text-layout` exists                           | absent                                                                      | TL-M1 delivers its first executable operation                                                                |
+| `libs/font` exists with real shaping                | passed (font M4 and M7 delivered)                                           | [font M4](../font/PLAN.md#m4-shaping) and [font M7](../font/PLAN.md#m7-discovery-and-fallback) are delivered |
+| `libs/text-layout` exists                           | passed (2026-12-09, a shaped-flow slice; see below)                         | TL-M1 delivers its first executable operation                                                                |
 
 | Slice                                                   | State                                         | Delivery prerequisite                                                                           |
 | ------------------------------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | Stage 0: contract review and bounded feasibility        | contract review complete; feasibility pending | Repaired-trace review recorded in testing.md; experiments require actual base/font capabilities |
 | TL-M1: fixed-object plan and projections                | not started                                   | Stage 0; actual base rich primitive/solver APIs                                                 |
 | TL-M2: analysis and cell-grid paragraph integration     | not started                                   | Actual base owned Unicode/cell behavior and conformance                                         |
-| TL-M3: real shaped-flow paragraphs                      | not started                                   | Actual font M2/M4/M7; contextual measurement feasibility                                        |
+| TL-M3: real shaped-flow paragraphs                      | in progress (first slice delivered)           | Actual font M2/M4/M7; contextual measurement feasibility                                        |
 | TL-M4: source/visual interaction and consumer cutover   | not started                                   | TL-M2/TL-M3 for each enabled mode                                                               |
 | TL-M5: publication typography and object composition    | not started                                   | TL-M3/TL-M4; actual font publication capabilities                                               |
 | TL-M6: alternatives, fragmentation and page/export seam | not started                                   | Actual base exact alternatives; TL-M5 for enabled typography                                    |
+
+**The first shaped-flow slice (2026-12-09).** By the owner's decision, a
+pixel paragraph engine was delivered ahead of TL-M1 and TL-M2 to give
+`sparkles` a counterpart to pretext's prepare/layout split
+([comparison](../../research/text-layout/comparison.md)). `libs/text-layout`
+prepares paragraphs over base's UAX #14, #29 and #9 and font's HarfBuzz shaping
+(real faces, variable instances, per-grapheme fallback), lays them out by
+arithmetic at fixed or varying widths, and yields lines' runs in visual order.
+It follows TL-001's ownership rules. It does not yet implement TL-004's
+snapshot identities, TL-007's atomic publication (a failed call leaves the
+destination empty rather than unchanged), TL-009's declared limits, or the
+contextual measurement across segment boundaries of TL-016. Those remain open
+in TL-M3, and the slice is not a TL-M1 deliverable. Evidence:
+`libs/text-layout` tests (including `real_fonts_test.d` over the bundled
+fonts), `libs/text-layout/examples/corpus-bench.d`, and the ten demo pages of
+`apps/text-demos`.
 
 Package dependencies and delivery dependencies are different. The proposed package
 imports base and font. TL-M1's fixed-object operations must execute without loading

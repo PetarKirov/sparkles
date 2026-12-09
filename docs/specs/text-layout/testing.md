@@ -378,14 +378,15 @@ arithmetic case and an engine failure that would otherwise appear as zero glyphs
 
 ## 3. Evidence ledger
 
-| Requirement area                   | Scenario IDs | Status     | Evidence and remaining gap                                                                    |
-| ---------------------------------- | ------------ | ---------- | --------------------------------------------------------------------------------------------- |
-| Plan/projection/ownership          | P1–P5, R1    | unverified | Planned; no text-layout package exists ([plan gates](./PLAN.md#_1-progress-and-dependencies)) |
-| Base analysis and cell integration | A1–A4, C1    | unverified | Planned; dependency conformance and historical cell probes are not integration proof          |
-| Real contextual shaping and caches | S1–S6, R1    | unverified | Planned; real font M2/M4/M7 and a pinned font corpus required                                 |
-| Source/visual interaction          | I1–I4, C1    | unverified | Planned; no real-font caret/reflow consumer capture supplied                                  |
-| Publication typography             | U1–U5        | unverified | Planned; actual vertical/elongation/math capabilities and host integration required           |
-| Alternatives/page/export seam      | F1–F5        | unverified | Planned; no complete alternative search or host handoff executed                              |
+| Requirement area                   | Scenario IDs | Status     | Evidence and remaining gap                                                                                                                                                                                                                                                       |
+| ---------------------------------- | ------------ | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Shaped-flow slice (TL-M3, first)   | none         | delivered  | `libs/text-layout` tests, `libs/text-layout/src/sparkles/text_layout/real_fonts_test.d` over the bundled fonts, `libs/text-layout/examples/corpus-bench.d`, the ten `apps/text-demos` pages ([the slice](./PLAN.md#_1-progress-and-dependencies)); none of them a scenario below |
+| Plan/projection/ownership          | P1–P5, R1    | unverified | The slice is ahead of TL-M1 and runs none of these; TL-004, TL-007 and TL-009 remain open                                                                                                                                                                                        |
+| Base analysis and cell integration | A1–A4, C1    | unverified | Planned; dependency conformance and historical cell probes are not integration proof                                                                                                                                                                                             |
+| Real contextual shaping and caches | S1–S6, R1    | unverified | The slice shapes real fonts, but not across segment boundaries (TL-016); a pinned font corpus is required                                                                                                                                                                        |
+| Source/visual interaction          | I1–I4, C1    | unverified | Planned; no real-font caret/reflow consumer capture supplied                                                                                                                                                                                                                     |
+| Publication typography             | U1–U5        | unverified | Planned; actual vertical/elongation/math capabilities and host integration required                                                                                                                                                                                              |
+| Alternatives/page/export seam      | F1–F5        | unverified | Planned; no complete alternative search or host handoff executed                                                                                                                                                                                                                 |
 
 Specification revisions carry no behavioral evidence. Documentation build and link
 checks never change a behavioral row to verified.
