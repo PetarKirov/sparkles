@@ -159,7 +159,7 @@ final class Demos
         const hudText = hud ? format!"frame %.2f ms · %.1f µs"(frameMicros_ / 1000, layoutMicros_) : "";
         // The tabs take what the readout leaves; past that, their type and
         // padding shrink together (down to 11 px) so every page stays reachable.
-        const room = width - 28 - (hud ? kit.width(hudText, hudStyle) + 24 : 0);
+        double room = width - 28 - (hud ? kit.width(hudText, hudStyle) + 24 : 0);
         // The row as it will be drawn, at scale `f`.
         double rowWidth(double f)
         {
@@ -176,6 +176,40 @@ final class Demos
                 break;
             fit = max(11.0 / 15, fit * room / w);
         }
+        // Too narrow for the tabs and the readout at the smallest type: the
+        // pages stay reachable and the readout yields.
+        bool showHud = hud;
+        if (hud && rowWidth(fit) > room)
+        {
+            showHud = false;
+            room = width - 28;
+            fit = 1;
+            foreach (_; 0 .. 3)
+            {
+                const w = rowWidth(fit);
+                if (w <= room)
+                    break;
+                fit = max(11.0 / 15, fit * room / w);
+            }
+        }
+        // Narrower still: the current page between ‹ and ›, which step through
+        // the pages (the hit boxes of the previous and next tabs).
+        if (rowWidth(fit) > room + 1)
+        {
+            const cst = Style(Family.serif, 15, 500);
+            tabs_.length = pages.length;
+            tabs_[] = HitBox.init;
+            const prev = (current + pages.length - 1) % pages.length, next = (current + 1) % pages.length;
+            tabs_[prev] = HitBox(0, 0, 48, tabHeight);
+            tabs_[next] = HitBox(width - 48, 0, 48, tabHeight);
+            kit.textCentred("‹", Style(Family.serif, 22, 500), 24, kit.baselineIn(0, tabHeight, Style(Family.serif, 22, 500)),
+                rgb(0xa39a8f));
+            kit.textCentred("›", Style(Family.serif, 22, 500), width - 24,
+                kit.baselineIn(0, tabHeight, Style(Family.serif, 22, 500)), rgb(0xa39a8f));
+            const label = format!"%s  %s/%s"(pages[current].name, current + 1, pages.length);
+            kit.textCentred(label, cst, width / 2, kit.baselineIn(6, tabHeight - 12, cst), rgb(0xd99c6b));
+            return;
+        }
         const st = Style(Family.serif, 15 * fit, 500);
         const pad = 10 * fit;
         double x = 14;
@@ -190,7 +224,7 @@ final class Demos
                 i == current ? rgb(0xd99c6b) : rgb(0xa39a8f));
             x += w + 4 * fit;
         }
-        if (hud)
+        if (showHud)
             kit.textRight(hudText, hudStyle, width - 14, 27, rgb(0x6c645b));
     }
 
