@@ -345,6 +345,16 @@ struct TextEngine
 
     private Unique!FlowFace[maxFaces] faces_;
     private ubyte count_;
+    // The face a lone scalar takes in a stack: direct-mapped, by (scalar, stack).
+    private static struct FaceSlot
+    {
+        ulong stack;
+        char[12] bytes;
+        ubyte length = ubyte.max; // ubyte.max: empty
+        ubyte face;
+    }
+    private enum faceSlots = 1024;
+    private FaceSlot[faceSlots] faceCache_;
     package Scratch scratch;
 
     @disable this(this);
@@ -362,7 +372,12 @@ struct TextEngine
 
         if (coordinates.length > maxFaceCoordinates)
             return layoutErr!FaceId(LayoutErrorKind.invalidArgument, coordinates.length);
-        ulong hash = hashOf(bytes) ^ (ulong(index) << 56);
+        // Identity, not content: the borrowed storage, its length, and its
+        // first and last 4 KiB (a 20 MiB collection is not hashed whole).
+        enum probe = 4096;
+        ulong hash = hashOf(bytes.length) ^ (ulong(index) << 56);
+        hash = hashOf(bytes[0 .. bytes.length < probe ? bytes.length : probe], hash);
+        hash = hashOf(bytes[bytes.length < probe ? 0 : bytes.length - probe .. $], hash);
         foreach (c; coordinates)
             hash = hashOf(c.value, hashOf(c.tag.value, hash));
         foreach (i; 0 .. count_)
@@ -484,6 +499,32 @@ struct TextEngine
             return 0;
         }
 
+        /**
+        `faceFor`, remembered for clusters of up to 12 bytes (nearly all
+        of them: a Devanagari conjunct, an emoji with its modifier): what
+        preparing a paragraph asks once per cluster.
+        */
+        ubyte faceForCached(in Font font, scope const(char)[] cluster) pure
+        {
+            if (!cluster.length || cluster.length > FaceSlot.bytes.length)
+                return faceFor(font, cluster);
+            ulong key = font.stack.count_;
+            foreach (id; font.stack.faces)
+                key = key * 0x100000001b3 ^ id.value;
+            ulong h = key;
+            foreach (c; cluster)
+                h = (h ^ c) * 0x100000001b3;
+            auto slot = &faceCache_[(h ^ (h >> 29)) & (faceSlots - 1)];
+            if (slot.length == cluster.length && slot.stack == key && slot.bytes[0 .. cluster.length] == cluster)
+                return slot.face;
+            const f = faceFor(font, cluster);
+            slot.stack = key;
+            slot.length = cast(ubyte) cluster.length;
+            slot.bytes[0 .. cluster.length] = cluster[];
+            slot.face = f;
+            return f;
+        }
+
         /// The advance of `text` drawn in `font` as one run, in pixels, fallback included.
         float width(in Font font, scope const(char)[] text)
         {
@@ -496,7 +537,7 @@ struct TextEngine
             size_t clusters;
             foreach (c; byGraphemeCluster(text))
             {
-                const f = faceFor(font, c.slice);
+                const f = faceForCached(font, c.slice);
                 if (f != runFace)
                 {
                     if (runFace != ubyte.max)
@@ -521,6 +562,7 @@ struct TextEngine
         /// Forgets every face's measured widths.
         void clearCaches()
         {
+            faceCache_[] = FaceSlot.init;
             foreach (i; 0 .. count_)
                 faces_[i].get.cache_.clear();
         }

@@ -12,7 +12,7 @@
 /**
 Measures `sparkles:text-layout` over whole corpora, reporting the same rows
 as the pretext comparison's Node script
-(`docs/research/text-layout/experiments/pretext-node-bench/bench.ts`), per
+(`docs/research/text-layout/pretext/experiments/node-bench/bench.ts`), per
 UTF-16 code unit so the two read side by side:
 
 ```
@@ -46,10 +46,17 @@ import sparkles.text_layout;
 void main(string[] args)
 {
     string[] fonts, corpora;
+    size_t prepareRounds; // `--prepare-only N`: re-prepare N times and stop (for profiling)
+    PrepareOptions options; // `--no-bidi`: measure only, as pretext's prepare() does
     for (size_t i = 1; i < args.length; ++i)
     {
+        import std.conv : to;
         if (args[i] == "--font" && i + 1 < args.length)
             fonts ~= args[++i];
+        else if (args[i] == "--no-bidi")
+            options.resolveBidi = false;
+        else if (args[i] == "--prepare-only" && i + 1 < args.length)
+            prepareRounds = args[++i].to!size_t;
         else
             corpora ~= args[i];
     }
@@ -87,13 +94,29 @@ void main(string[] args)
         auto prepared = new Prepared[paras.length];
         auto t0 = MonoTime.currTime;
         foreach (i, p; paras)
-            prepare(*engine, prepared[i], p, font).value;
+            prepare(*engine, prepared[i], p, font, options).value;
         const tNew = (MonoTime.currTime - t0).total!"nsecs";
-        // Seen: every word cached; storage reused.
+        // Seen: every word cached, each paragraph into a new `Prepared`,
+        // as pretext's `prepare` returns a new result.
+        auto again = new Prepared[paras.length];
         t0 = MonoTime.currTime;
         foreach (i, p; paras)
-            prepare(*engine, prepared[i], p, font).value;
+            prepare(*engine, again[i], p, font, options).value;
         const tSeen = (MonoTime.currTime - t0).total!"nsecs";
+        // Reused: seen again, into the storage of the last run, which
+        // pretext has no form of.
+        t0 = MonoTime.currTime;
+        foreach (i, p; paras)
+            prepare(*engine, again[i], p, font, options).value;
+        const tReused = (MonoTime.currTime - t0).total!"nsecs";
+        if (prepareRounds)
+        {
+            foreach (r; 0 .. prepareRounds)
+                foreach (i, p; paras)
+                    prepare(*engine, prepared[i], p, font, options).value;
+            writefln("%s: %s re-prepare rounds", baseName(path), prepareRounds);
+            continue;
+        }
 
         static immutable float[10] widths = [200, 240, 280, 320, 360, 400, 480, 560, 640, 720];
         size_t lines;
@@ -121,8 +144,8 @@ void main(string[] args)
             memory += p.bytes;
 
         writefln("%-36s paras=%5d units=%7d  prepare(new)=%7.1f ns/unit  prepare(seen)=%6.1f ns/unit"
-            ~ "  layout=%5.2f ns/unit (%7.1f µs/corpus)  lines+text=%5.2f ns/unit  mem=%5.1f B/unit  [%d %d]",
-            baseName(path), paras.length, units, tNew / double(units), tSeen / double(units),
+            ~ "  prepare(reused)=%6.1f ns/unit  layout=%5.2f ns/unit (%7.1f µs/corpus)  lines+text=%5.2f ns/unit  mem=%5.1f B/unit  [%d %d]",
+            baseName(path), paras.length, units, tNew / double(units), tSeen / double(units), tReused / double(units),
             tLayout / units, tLayout / 1000, tLines / units, double(memory) / units, lines % 7, bytes % 7);
     }
 }

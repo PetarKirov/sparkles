@@ -58,6 +58,13 @@ struct PrepareOptions
     BidiDirection direction = BidiDirection.automatic;
     /// Tab stops every `tabSize` spaces of the first item's font (`pre-wrap`).
     float tabSize = 8;
+    /**
+    Resolve UAX #9 levels, so `lineRuns` puts mixed-direction lines in
+    visual order. A caller that only measures (counts lines, sizes boxes)
+    can turn it off: widths and breaks do not depend on it, and every piece
+    is then level 0.
+    */
+    bool resolveBidi = true;
 }
 
 /**
@@ -399,6 +406,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
     s.levels[][] = 0;
     p.baseLevel_ = options.direction == BidiDirection.rtl ? 1 : 0;
     bool anyRtl = options.direction == BidiDirection.rtl;
+    if (options.resolveBidi)
     foreach (ref t; tokens)
     {
         const c = bidiClass(t.scalar);
@@ -409,7 +417,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
             break;
         }
     }
-    if (anyRtl)
+    if (anyRtl && options.resolveBidi)
     {
         const r = resolveLevels(*s, options.direction, p.baseLevel_);
         if (r != UnicodeStatus.ok)
@@ -480,14 +488,22 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
     const segCount = n ? segTok.length - 1 : 0;
 
     // 5. Segments, measured.
-    p.starts_.length = 0;
-    p.clusterIndex_.length = 0;
-    p.pieceIndex_.length = 0;
-    p.starts_.reserve(segCount + 1);
-    p.widths_.reserve(segCount);
-    p.kinds_.reserve(segCount);
-    p.flags_.reserve(segCount);
-    p.items_.reserve(segCount);
+    // Sized once and written by index: the per-segment arrays.
+    p.starts_.length = segCount + 1;
+    p.clusterIndex_.length = segCount + 1;
+    p.pieceIndex_.length = segCount + 1;
+    p.widths_.length = segCount;
+    p.kinds_.length = segCount;
+    p.flags_.length = segCount;
+    p.items_.length = segCount;
+    p.pieces_.reserve(segCount + segCount / 4);
+    auto starts = p.starts_[];
+    auto clusterIndex = p.clusterIndex_[];
+    auto pieceIndex = p.pieceIndex_[];
+    auto widths = p.widths_[];
+    auto kinds = p.kinds_[];
+    auto flags = p.flags_[];
+    auto itemsOf = p.items_[];
     foreach (seg; 0 .. segCount)
     {
         const k0 = segTok[seg], k1 = segTok[seg + 1];
@@ -507,11 +523,11 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
         }
         else
             f |= SegmentFlag.breakAfter;
-        p.starts_ ~= start;
-        p.items_ ~= item;
-        p.kinds_ ~= kind;
-        p.clusterIndex_ ~= cast(uint) p.clusterEnds_.length;
-        p.pieceIndex_ ~= cast(uint) p.pieces_.length;
+        starts[seg] = start;
+        itemsOf[seg] = item;
+        kinds[seg] = kind;
+        clusterIndex[seg] = cast(uint) p.clusterEnds_.length;
+        pieceIndex[seg] = cast(uint) p.pieces_.length;
 
         const info = p.itemInfo_[item];
         float w = 0;
@@ -519,7 +535,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
         {
         case SegmentKind.text:
             w = measureSegment(engine, p, info.font, start, end, k0);
-            if (p.clusterIndex_[seg] != p.clusterEnds_.length && !items[item].atomic)
+            if (clusterIndex[seg] != p.clusterEnds_.length && !items[item].atomic)
                 f |= SegmentFlag.splittable;
             break;
         case SegmentKind.space:
@@ -539,12 +555,12 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
         case SegmentKind.hardBreak:
             break;
         }
-        p.widths_ ~= w;
-        p.flags_ ~= f;
+        widths[seg] = w;
+        flags[seg] = f;
     }
-    p.starts_ ~= cast(uint) text.length;
-    p.clusterIndex_ ~= cast(uint) p.clusterEnds_.length;
-    p.pieceIndex_ ~= cast(uint) p.pieces_.length;
+    starts[segCount] = cast(uint) text.length;
+    clusterIndex[segCount] = cast(uint) p.clusterEnds_.length;
+    pieceIndex[segCount] = cast(uint) p.pieces_.length;
     buildChunks(p);
     p.hasBidi_ = p.baseLevel_ != 0;
     foreach (ref pc; p.pieces_[])
@@ -659,7 +675,7 @@ private float measureSegment(ref TextEngine engine, ref Prepared p, in Font font
         while (tok + 1 < tokens.length && tokens[tok + 1].start <= at)
             ++tok;
         at += cast(uint) c.slice.length;
-        s.clusters ~= ClusterSlot(at, engine.faceFor(font, c.slice), levels[tok]);
+        s.clusters ~= ClusterSlot(at, engine.faceForCached(font, c.slice), levels[tok]);
     }
     const cs = s.clusters[];
     const many = cs.length > 1;
@@ -860,6 +876,8 @@ version (unittest)
     assert(p.pieces[p.pieceRange(2)[0]].level == 1);
     assert(prepare(e, p, "שלום world", f).hasValue);
     assert(p.baseLevel == 1);
+    PrepareOptions measureOnly = { resolveBidi: false };
+    assert(prepare(e, p, "abc אבג def", f, measureOnly).hasValue && !p.hasBidi);
 }
 
 @("text_layout.prepare.errors")
