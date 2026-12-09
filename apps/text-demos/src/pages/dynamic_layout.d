@@ -22,7 +22,7 @@ import sparkles.input : Event, match, PointerAction, PointerEvent;
 import sparkles.text_layout;
 import sparkles.ui.image : ImageHandle;
 
-import emblems : DropShadow, Emblem, paintEmblem;
+import emblems : DropShadow, Emblem, EmblemMasks, paintEmblem, paintTurned;
 import kit;
 import pages.dynamic_layout_text : bodyText, creditText, headlineText;
 import raster : Raster, Stop;
@@ -90,8 +90,10 @@ private struct EmblemState
     Spin spin;
     Point[] layoutHull, hitHull; // normalized
     Point[] layoutPlaced, hitPlaced; // this frame's
-    // The drawn raster: redrawn when its size or angle changes.
+    // The drawn raster: redrawn when its size or angle changes, by turning
+    // masks sampled once per size.
     ubyte[] pixels;
+    EmblemMasks masks;
     ImageHandle image;
     int side;
     double drawnAngle = double.nan;
@@ -419,10 +421,13 @@ final class DynamicLayout : Page
         if (side != e.side || e.angle != e.drawnAngle)
         {
             const fresh = e.pixels.length == 0;
-            if (side != e.side)
-                e.pixels = new ubyte[side * side * 4];
             const s = DropShadow(look.shadow.dy * scale, look.shadow.blur * scale, look.shadow.colour, look.shadow.alpha);
-            paintEmblem(look.shape, e.pixels, side, e.rect.width / 2 * scale, e.angle, look.colour, s);
+            if (side != e.side)
+            {
+                e.pixels = new ubyte[side * side * 4];
+                e.masks = EmblemMasks.of(look.shape, side, e.rect.width / 2 * scale, s);
+            }
+            paintTurned(e.masks, e.pixels, e.angle, look.colour, s);
             if (fresh)
                 e.image = kit.addImage(e.pixels, side, side);
             else
