@@ -38,3 +38,27 @@ private struct FakeHost
     v.handle(h, Event(KeyEvent(key: Key.f2))); // not a page change
     assert(h.titles.length == 3);
 }
+
+/// The HUD fits a 60-cell window whole, in its bottom-right corner, and in a
+/// narrower one starts at its left edge: it was placed 96 cells in from the
+/// right, so an 85-cell window cut its start off and a 30-cell one showed
+/// little more than blank card.
+@("viewer.host.hudInsideTheWindow")
+@system unittest
+{
+    import viewer : placeCard;
+    import waist : Surface, Unit, codePoints;
+
+    Viewer!Proto v;
+    ViewerCli cli;
+    cli.page = "subgrid-cards";
+    assert(v.configure(cli) is null);
+    size_t widest;
+    foreach (l; v.hudLines(Surface(1280, 1024, Unit.cells)))
+        widest = codePoints(l) > widest ? codePoints(l) : widest;
+    assert(widest <= 56);
+    const w = cast(int) widest + 2;
+    assert(placeCard(85, w, 85) == 85 - w);
+    assert(placeCard(60, w, 60) == 60 - w);
+    assert(placeCard(30, w, 30) == 0);
+}

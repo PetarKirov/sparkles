@@ -548,7 +548,7 @@ struct Viewer(P)
         if (inspect)
             drawInspector(canvas, toUnitX, toUnitY, winW, winH);
         if (hud)
-            drawHud(canvas, s, winW, winH, cw, ch);
+            drawHud(canvas, s, winW, winH);
 
         if (dumpFile.isOpen)
         {
@@ -865,10 +865,8 @@ struct Viewer(P)
         {
             const cw = cellW_, ch = cellH_;
             const w = cast(int) (widest + 2) * cw, h = cast(int) (lines.length + 1) * ch;
-            if (x + w > winW)
-                x = winW - w > 0 ? winW - w : 0;
-            if (y + h > winH)
-                y = winH - h > 0 ? winH - h : 0;
+            x = placeCard(x, w, winW);
+            y = placeCard(y, h, winH);
             fill(c, x, y, w, h, 0x0b0c10e8, 1, 1);
             c.outlinePx(x, y, w, h, v4of(0xffcc00ff));
             foreach (i, l; lines)
@@ -877,10 +875,8 @@ struct Viewer(P)
         else
         {
             const w = cast(int) widest + 2, h = cast(int) lines.length;
-            if (x + w > winW)
-                x = winW - w > 0 ? winW - w : 0;
-            if (y + h > winH)
-                y = winH - h > 0 ? winH - h : 0;
+            x = placeCard(x, w, winW);
+            y = placeCard(y, h, winH);
             fill(c, x, y, w, h, 0x0b0c10ff, 1, 1);
             foreach (i, l; lines)
                 c.textRun(Point(x + 1, y + cast(int) i), l, Visual(fg: rgbOf(0xffcc00ff), bg: rgbOf(0x0b0c10ff),
@@ -888,26 +884,28 @@ struct Viewer(P)
         }
     }
 
-    private void drawHud(C)(C* c, in Surface s, int winW, int winH, int cw, int ch)
+    /// The HUD's lines: short ones (at most 56 code points), so the card fits
+    /// a window of 60 cells whole and a narrower one shows each line's start.
+    string[] hudLines(in Surface s) const
     {
-        string[] lines = [
+        return [
             format("%s · %s  (%s/%s)  %s %s×%s", P.name, pageName, page + 1, P.pages.length,
                 s.unit == Unit.px ? "px" : "cells", s.w, s.h),
-            format("frame %s  proto %.2f ms  build %.3f  layout %.3f (avg %.3f)  paint %.3f ms  %s nodes",
-                frameNo, frameMs, report.buildNs / 1e6, report.layoutNs / 1e6, avgLayoutMs,
-                report.paintNs / 1e6, report.nodes),
+            format("frame %s  proto %.2f ms  %s nodes", frameNo, frameMs, report.nodes),
+            format("build %.3f  layout %.3f (avg %.3f)  paint %.3f ms", report.buildNs / 1e6,
+                report.layoutNs / 1e6, avgLayoutMs, report.paintNs / 1e6),
             format("clock %s ms  %s%s", cast(int) clockMs, paused ? "paused" : format("×%g", speed),
                 golden.length ? format("  golden: %s/%s mismatched", goldenMismatches, golden.length) : ""),
-            "F2 inspect  F3 hud  F4 px/cells  F5/F6 page  F7 pause  F8 step  F9/F10 speed  Ctrl-Q quit",
+            "F2 inspect  F3 hud  F4 px/cells  F5/F6 page",
+            "F7 pause  F8 step  F9/F10 speed  Ctrl-Q quit",
         ];
-        static if (pixelCanvas!C)
-        {
-            const w = 96 * cw;
-            card(c, lines, winW - w, winH - cast(int) (lines.length + 1) * ch, winW, winH);
-        }
-        else
-            card(c, lines, winW - 96, winH - cast(int) lines.length, winW, winH);
     }
+
+    // The HUD in the window's bottom-right corner: `card` moves it in from the
+    // corner by its own size. (It was asked for 96 cells in from the right,
+    // which put it off the window's left edge in a narrower window.)
+    private void drawHud(C)(C* c, in Surface s, int winW, int winH)
+        => card(c, hudLines(s), winW, winH, winW, winH);
 
     // ── the golden overlay ──────────────────────────────────────────────────
 
@@ -940,6 +938,29 @@ struct Viewer(P)
             }
         }
     }
+}
+
+/**
+Where a card of `size` goes along one axis of a window `win` long, asked for
+at `at`: moved back as far as it must to end inside the window, but never
+before its start. A card longer than the window starts at 0, so what is cut
+off is its end, not its beginning.
+*/
+int placeCard(int at, int size, int win) @safe pure nothrow @nogc
+{
+    if (at + size > win)
+        at = win - size;
+    return at < 0 ? 0 : at;
+}
+
+///
+@("viewer.placeCard")
+@safe pure nothrow @nogc unittest
+{
+    assert(placeCard(10, 20, 100) == 10);   // fits where asked
+    assert(placeCard(100, 20, 100) == 80);  // past the end: flush with it
+    assert(placeCard(-5, 20, 100) == 0);    // before the start
+    assert(placeCard(100, 120, 100) == 0);  // longer than the window: its start shows
 }
 
 // ── text, drawn as it was measured ──────────────────────────────────────────
