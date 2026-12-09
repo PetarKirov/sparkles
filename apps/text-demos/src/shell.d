@@ -157,9 +157,14 @@ final class Demos
         kit.fill(0, tabHeight - 1, width, 1, rgb(0x2d2925));
         const hudStyle = Style(Family.mono, 12);
         const hudText = hud ? format!"frame %.2f ms · %.1f µs"(frameMicros_ / 1000, layoutMicros_) : "";
-        // The tabs take what the readout leaves; past that, their type and
-        // padding shrink together (down to 11 px) so every page stays reachable.
-        double room = width - 28 - (hud ? kit.width(hudText, hudStyle) + 24 : 0);
+        // Every choice here depends on the width alone, so a resize in one
+        // direction moves through the states once: the tabs at full size
+        // with the readout; without it; their type and padding shrinking
+        // together (down to 11 px); then the compact bar. The readout
+        // reserves the room of its widest text, not of what it shows this
+        // frame: its digits come and go and would flip the row between
+        // states. Widths are linear in the size, so the fit is a ratio.
+        enum minFit = 11.0 / 15;
         // The row as it will be drawn, at scale `f`.
         double rowWidth(double f)
         {
@@ -168,33 +173,14 @@ final class Demos
                 w += kit.width(p.name, Style(Family.serif, 15 * f, 500)) + 24 * f;
             return w;
         }
-        double fit = 1;
-        foreach (_; 0 .. 3) // widths are not quite linear in size (rounding): settle
-        {
-            const w = rowWidth(fit);
-            if (w <= room)
-                break;
-            fit = max(11.0 / 15, fit * room / w);
-        }
-        // Too narrow for the tabs and the readout at the smallest type: the
-        // pages stay reachable and the readout yields.
-        bool showHud = hud;
-        if (hud && rowWidth(fit) > room)
-        {
-            showHud = false;
-            room = width - 28;
-            fit = 1;
-            foreach (_; 0 .. 3)
-            {
-                const w = rowWidth(fit);
-                if (w <= room)
-                    break;
-                fit = max(11.0 / 15, fit * room / w);
-            }
-        }
+        const fullRow = rowWidth(1);
+        const hudRoom = kit.width("frame 000.00 ms · 0000.0 µs", hudStyle) + 24;
+        const showHud = hud && fullRow <= width - 28 - hudRoom;
+        const room = width - 28 - (showHud ? hudRoom : 0);
+        const fit = max(minFit, min(1.0, room / fullRow));
         // Narrower still: the current page between ‹ and ›, which step through
         // the pages (the hit boxes of the previous and next tabs).
-        if (rowWidth(fit) > room + 1)
+        if (fullRow * minFit > room)
         {
             const cst = Style(Family.serif, 15, 500);
             tabs_.length = pages.length;
