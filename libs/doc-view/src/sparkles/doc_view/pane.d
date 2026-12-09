@@ -1522,7 +1522,7 @@ version (unittest)
     string[] runs;
     foreach (ref op; c.ops)
         op.payload.match!((in TextRun t) { runs ~= t.text.idup; }, (in _) {});
-    assert(runs.canFind("Title") && runs.canFind("Hello") && runs.canFind("world"),
+    assert(runs.canFind!(r => r.canFind("Title")) && runs.canFind!(r => r.canFind("Hello pixel world")),
         "the document's text reaches the canvas");
     assert(pane.docRows == 300 / 20 - 1, "the rows under the header");
 }
