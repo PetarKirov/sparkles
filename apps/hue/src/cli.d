@@ -123,9 +123,6 @@ struct RenderSinkOptions
     @(Option("ansi", description: "Output formatted ANSI escapes (shorthand for --backend=ansi)."))
     bool ansi;
 
-    @(Option("workspace-window", description: "--gui: open the window on the workspace the terminal runs, rather than the window's own frame (in development: hue plan H2)."))
-    bool workspaceWindow;
-
     Backend resolveBackend(in GuiOptions guiOpt) const
     {
         Backend forced;
@@ -188,7 +185,6 @@ struct ViewRenderOptions
     int formatWidth = 0;         /// ruler column (0 = discover)
     string formatter;            /// preferred formatter name
     ScrollAnchorMode scrollAnchor = ScrollAnchorMode.segment; /// `NAV5`: what a re-layout pins
-    bool workspaceWindow;        /// `--workspace-window`: the window runs the workspace (hue plan `H2`)
 }
 
 // ── Subcommands ─────────────────────────────────────────────────────────────

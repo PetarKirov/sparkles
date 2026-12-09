@@ -160,7 +160,17 @@ int executeView(in HueCli root, in View view)
     // Android has no directory to browse by default: the process runs in `/`,
     // and `runGuiSink` roots the explorer at the extracted sample docs only
     // when no target names one (`AND8`).
-    version (Android) {}
+    version (Android)
+    {
+        import std.file : exists;
+        import android_glue : androidDataDir;
+        import android_paths : docsDir;
+
+        if (rawTarget.length == 0 && backend == Backend.gui)
+            if (const dd = docsDir(androidDataDir()))
+                if (dd.exists)
+                    rawTarget = dd;
+    }
     else if (rawTarget.length == 0 && backend.interactionTier >= InteractionTier.interactive)
         rawTarget = ".";
 
@@ -223,19 +233,16 @@ int executeView(in HueCli root, in View view)
     // layer, so this projection carries every flag AND the file layers.
     auto opt = viewRenderOptionsOf(eff);
     opt.native = root.native; // not a config layer: a run's diagnostics
-    opt.workspaceWindow = view.sink.workspaceWindow;
 
     SourceSet docSet;
     bool haveSet;
     string dirTarget;
     if (isDirectoryPath(target))
     {
-        version (Android) {}
-        else version (Posix)
-            // hue plan `H3`: a directory opens the workspace in the window
-            // too, with `--workspace-window`.
-            if (backend == Backend.tui
-                || (backend == Backend.gui && opt.workspaceWindow))
+        version (Posix)
+            // hue plan `H4`: a directory opens the workspace, in the window
+            // as in the terminal.
+            if (backend == Backend.tui || backend == Backend.gui)
             {
                 import workspace : runWorkspace, WorkspaceDoc, WorkspaceExit;
 
@@ -254,11 +261,13 @@ int executeView(in HueCli root, in View view)
                     tableMaxLines: opt.tableMaxLines,
                     tableCopyMode: opt.tableCopy,
                     configStore: &gStore,
-                    window: window, gui: guiOptionsOf(effectiveConfig()),
+                    codeLineNumbers: opt.codeLineNumbers,
+                    window: window, gui: windowGuiOptions(),
                     native: opt.native, capture: windowCapture(window));
                 // A terminal that would not enter raw mode drew nothing: fall
                 // through and print the directory as a stream gets it (`MOD5`).
-                if (exit != WorkspaceExit.terminalRefused)
+                // A window that would not open has nothing to fall back to.
+                if (exit != WorkspaceExit.terminalRefused || window)
                     return exit == WorkspaceExit.ok ? 0 : 1;
             }
         if (backend == Backend.gui)
@@ -345,7 +354,6 @@ int executeDiff(in HueCli root, in Diff diff)
 
     auto opt = viewRenderOptionsOf(eff);
     opt.native = root.native; // not a config layer: a run's diagnostics
-    opt.workspaceWindow = diff.sink.workspaceWindow;
 
     Document doc;
     try
@@ -1053,12 +1061,9 @@ private int renderDocument(Backend backend, in ViewRenderOptions opt, ref Docume
     final switch (backend)
     {
         case Backend.gui:
-            // hue plan `H2`: the workspace in the window, beside `runGui`.
-            if (opt.workspaceWindow && dirTarget.length == 0)
-                return runTuiSink(opt, doc, labels, theme, cache,
-                    docSet, pipeline, loc, window: true);
-            return runGuiSink(opt, doc, labels, theme, cache,
-                docSet, pipeline, dirTarget, loc);
+            // hue plan `H4`: the window runs the workspace, as the terminal does.
+            return runTuiSink(opt, doc, labels, theme, cache,
+                docSet, pipeline, loc, window: true);
         case Backend.html:
             return runHtmlSink(doc, theme, registry, cache,
                 opt.diffLayout, opt.gutter, opt.lineNumbers, loc,
@@ -1767,14 +1772,38 @@ version (Posix)
     import gui_state : GuiCapture;
 
     // The window's capture hooks (`CLI6`), parsed here so the frame code
-    // never reads the environment; a terminal reads none.
-    private GuiCapture windowCapture(bool window) @safe
+    // never reads the environment; a terminal reads none. On Android a
+    // relative screenshot path lands in the app's data directory.
+    private GuiCapture windowCapture(bool window) @system
     {
         import std.process : environment;
 
-        return window
-            ? GuiCapture.fromEnv((string name, string fallback) => environment.get(name, fallback))
-            : GuiCapture.init;
+        if (!window)
+            return GuiCapture.init;
+        auto c = GuiCapture.fromEnv((string name, string fallback) => environment.get(name, fallback));
+        version (Android)
+        {
+            import android_glue : androidDataDir;
+
+            if (c.screenshotPath.length && c.screenshotPath[0] != '/')
+                c.screenshotPath = androidDataDir() ~ "/" ~ c.screenshotPath;
+        }
+        return c;
+    }
+
+    // The window's settings from the effective config; Android reads its
+    // faces from the bundle's defaults.
+    private GuiOptions windowGuiOptions() @system
+    {
+        GuiOptions gui = guiOptionsOf(effectiveConfig());
+        version (Android)
+        {
+            gui.font = defaultGuiFont;
+            gui.fontBold = defaultGuiFontFamily;
+            gui.fontItalic = defaultGuiFontFamily;
+            gui.fontBoldItalic = defaultGuiFontFamily;
+        }
+        return gui;
     }
 }
 
@@ -1791,10 +1820,9 @@ private int runTuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet l
     auto themeSet = sortedThemes(opt.theme, opt.groupThemes);
 
     version (Android)
-    {
-        return runAnsiSink(opt, doc, theme, cache, loc);
-    }
-    else version (Posix)
+        if (!window) // no terminal to run in
+            return runAnsiSink(opt, doc, theme, cache, loc);
+    version (Posix)
     {
         import workspace : runWorkspace, WorkspaceDoc, WorkspaceExit, WsLoader;
 
@@ -1828,13 +1856,14 @@ private int runTuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet l
             configStore: &gStore,
             initialLine: loc.line, initialCol: loc.col,
             endLine: loc.endLine, endCol: loc.endCol,
-            window: window, gui: guiOptionsOf(effectiveConfig()),
+            codeLineNumbers: opt.codeLineNumbers,
+            window: window, gui: windowGuiOptions(),
             native: opt.native, ansiCopyStrip: opt.ansiCopy == AnsiCopyMode.strip,
             capture: capture);
         // `MOD5`: a terminal that would not enter raw mode (a hung-up tty
         // still answers `isatty`) drew nothing, so the file is printed whole,
         // as on a platform with no terminal arm.
-        if (exit == WorkspaceExit.terminalRefused)
+        if (exit == WorkspaceExit.terminalRefused && !window)
             return runAnsiSink(opt, doc, theme, cache, loc);
         return exit == WorkspaceExit.ok ? 0 : 1;
     }
