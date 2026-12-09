@@ -23,6 +23,7 @@ Page[] allPages()
 {
     import pages.accordion : Accordion;
     import pages.ascii : Ascii;
+    import pages.bubbles : Bubbles;
     import pages.dynamic_layout : DynamicLayout;
     import pages.editorial : Editorial;
     import pages.ellipsis : Ellipsis;
@@ -31,6 +32,7 @@ Page[] allPages()
 
     return [
         cast(Page) new Accordion,
+        new Bubbles,
         new DynamicLayout,
         new Ascii,
         new Editorial,

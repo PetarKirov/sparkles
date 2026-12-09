@@ -25,6 +25,9 @@ and demo strings are adapted from pretext's `pages/demos/`:
   pretext's (`pages/demos/justification-comparison.*.ts`).
 - **Ellipsis** (`src/pages/ellipsis.d`): the texts and the clamp, middle and
   "more" algorithms are pretext's (`pages/demos/ellipsis.model.ts`).
+- **Bubbles** (`src/pages/bubbles.d`) and **Masonry** (`src/pages/masonry.d`):
+  the chat messages and `assets/shower-thoughts.json` (1,904 cards) are
+  pretext's (`pages/demos/bubbles.html`, `pages/demos/masonry/`).
 
 ```text
 MIT License
