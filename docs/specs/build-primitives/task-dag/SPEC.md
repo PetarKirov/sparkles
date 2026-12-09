@@ -831,7 +831,9 @@ outcomes, output and notices.
 
 A heartbeat **may** report aggregate `completed/total` progress to stderr during
 a long silent run. It carries no task output, is disabled when stderr is not
-independently writable, and is omitted from machine-readable output.
+independently writable, and is omitted from machine-readable output. `ci`
+requires one after 10 silent seconds, repeated as the wait doubles
+([`ci` output CIO1](../../ci/output/SPEC.md#_2-requirements)).
 
 ### 7.4 `--interlaced`
 
