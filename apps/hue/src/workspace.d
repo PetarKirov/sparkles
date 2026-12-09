@@ -3113,6 +3113,10 @@ WorkspaceExit runWorkspace(string target, bool isDir,
             cfg.targetFps = 60;
             cfg.pointerUnit = PointerUnit.cells;
             cfg.fontSizePxOverride = capture.fontSizePx;
+            // Everything is laid out in cells of the user's font, so the
+            // interface face follows it: a popup's docs read at their scale
+            // of the code beside them, and zoom with it (`GLY10`).
+            cfg.uiFollowsCellFont = true;
             // Taps, drags as scrolls, long-presses and pinches on a
             // touchscreen, through the shared recogniser (`IXB8`).
             cfg.touchGestures = TouchGestures.all;
