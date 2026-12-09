@@ -16,6 +16,11 @@ and demo strings are adapted from pretext's `pages/demos/`:
 - **Variable Typographic ASCII** (`src/pages/ascii.d`, `src/pages/ascii_model.d`): the palette, glyph matching and particle
   simulation of `variable-typographic-ascii.ts`; the original demo is by
   @somnai_dreams.
+- **Rich Text** (`src/pages/rich_note.d`): the note's items, fonts and
+  paddings are pretext's (`pages/demos/rich-note.model.ts`); the custom emoji
+  and the image are original drawings.
+- **Ellipsis** (`src/pages/ellipsis.d`): the texts and the clamp, middle and
+  "more" algorithms are pretext's (`pages/demos/ellipsis.model.ts`).
 
 ```text
 MIT License

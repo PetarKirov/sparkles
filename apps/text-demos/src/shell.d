@@ -25,12 +25,14 @@ Page[] allPages()
     import pages.ascii : Ascii;
     import pages.dynamic_layout : DynamicLayout;
     import pages.editorial : Editorial;
+    import pages.rich_note : RichNote;
 
     return [
         cast(Page) new Accordion,
         new DynamicLayout,
         new Ascii,
         new Editorial,
+        new RichNote,
     ];
 }
 
