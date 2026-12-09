@@ -39,7 +39,7 @@ import sparkles.ui_app.run : run, RunOutcome;
 import sparkles.input : EndOfInput, Event, isEndOfInput, isNoEvent, Key,
     KeyEvent, linesPerNotch, match, mousePointer, NoEvent, PointerAction,
     PointerButton, PointerEvent, ResizeEvent, WheelEvent;
-import sparkles.ui.components.dock : Axis, DockContainer, PaneId, RouteKind;
+import sparkles.ui.components.dock : Axis, DockContainer, PaneId, Route, RouteKind;
 import sparkles.ui.hit_ids : HitRegistry;
 import sparkles.ui.layout : Frame;
 import sparkles.ui.widget : WidgetTree;
@@ -242,6 +242,12 @@ struct WorkspaceTui
             dock.layout.nodes[leaf].scrollGutterV = 1;
             dock.layout.nodes[leaf].scrollGutterH = 1;
         }
+        // The explorer and the document each wear one header row, and the
+        // container reserves it (`DCK10`), so their bars start below it as
+        // the window's do. The panes still paint their own header; the
+        // inspector's header is its component's, so it reserves nothing.
+        dock.layout.nodes[t].headerExtent = 1;
+        dock.layout.nodes[d].headerExtent = 1;
         dock.layout.root = dock.layout.addSplit(Axis.x,
             [t, d, ins]);
         dock.layout.setVisible(inspPane, false);
@@ -273,7 +279,7 @@ struct WorkspaceTui
             if (f.pane == treePane)
             {
                 tree.width = f.rect.width;
-                tree.resize(f.rect.height);
+                tree.resize(f.rect.height + f.rect.y);
             }
             else if (f.pane == inspPane)
             {
@@ -284,7 +290,7 @@ struct WorkspaceTui
             else
             {
                 viewer.originX = f.rect.x;
-                viewer.resize(f.rect.width, f.rect.height);
+                viewer.resize(f.rect.width, f.rect.height + f.rect.y);
                 viewerRows = viewer.docViewRows;
             }
         if (!treeVisible)
@@ -373,11 +379,41 @@ struct WorkspaceTui
         // first line past the last full screen must survive the round trip
         // through the container's own clamp.
         dock.contentExtent(treePane, tree.contentCols,
-            tree.tv.scrollExtent() + tree.chromeRows);
+            tree.tv.scrollExtent() + tree.chromeRows - headerRowsOf(treePane));
         dock.contentExtent(docPane, viewer.vm.contentCols,
-            viewer.vm.scrollExtent() + 1); // the header; no status row
+            viewer.vm.scrollExtent() + 1 - headerRowsOf(docPane));
         dock.contentExtent(inspPane, insp.tv.contentCols,
             insp.tv.scrollExtent() + insp.tv.chromeRows);
+    }
+
+    /// The header rows the container reserved above `pane`'s content
+    /// (`DCK10`): the panes are arranged from row 0, so it is where the
+    /// content starts.
+    private int headerRowsOf(PaneId pane) const @safe pure nothrow @nogc
+    {
+        foreach (ref const f; dock.paneFrames)
+            if (f.pane == pane)
+                return f.rect.y;
+        return 0;
+    }
+
+    /// A routed event in its pane's own rows. The container hands out
+    /// positions local to the content under the reserved header, and the
+    /// panes count their header as row 0.
+    private Event paneLocal(in Route r) const @safe
+    {
+        const hdr = headerRowsOf(r.pane);
+        if (hdr == 0)
+            return r.event;
+        return r.event.match!((in PointerEvent p) {
+            PointerEvent q = p;
+            q.pos.y += hdr;
+            return Event(q);
+        }, (in WheelEvent w) {
+            WheelEvent q = w;
+            q.pos.y += hdr;
+            return Event(q);
+        }, (_) => r.event);
     }
 
     private void applyDockScrolls() @safe pure nothrow @nogc
@@ -411,9 +447,9 @@ struct WorkspaceTui
         if (r.kind != RouteKind.pane)
             return false;
         if (r.pane == docPane)
-            viewer.handle(r.event);
+            viewer.handle(paneLocal(r));
         else if (r.pane == treePane && treeVisible)
-            tree.handle(r.event);
+            tree.handle(paneLocal(r));
         else if (r.pane == inspPane && inspVisible)
         {
             insp.handle(r.event, viewer.vm);
@@ -1773,7 +1809,7 @@ struct WorkspaceTui
         }
         if (r.kind == RouteKind.none)
             return true;
-        const ev = r.event;
+        const ev = paneLocal(r);
 
         // A wheel remains pane policy, but the outer offset is container
         // state. The document gets first refusal for a nested fence; the two
