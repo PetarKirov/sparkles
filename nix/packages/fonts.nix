@@ -34,7 +34,7 @@
           {
             nativeBuildInputs = [ pkgs.fontconfig ];
             meta = {
-              description = "Bundled monospace, Roboto interface, Noto Sans Unicode fallback and Noto Color Emoji fonts with .charset sidecars";
+              description = "Bundled monospace, Roboto interface, Noto Sans Unicode fallback, Noto Serif and Noto Color Emoji fonts with .charset sidecars";
               platforms = lib.platforms.all;
             };
           }
@@ -87,6 +87,12 @@
               \( -name 'NotoMusic*' -o -name 'NotoSerifTibetan*' \) \
               \( -name '*-Regular.*' -o ! -name '*-*' \) \
               -exec cp '{}' $out/fonts/ \;
+            # Proportional text (sparkles:text-layout and its demos): Noto Sans's
+            # italic and Noto Serif's roman and italic, all variable in `wght`
+            # and `wdth`, so one file serves every weight.
+            for f in NotoSans-Italic.ttf NotoSerif.ttf NotoSerif-Italic.ttf; do
+              cp ${pkgs.noto-fonts}/share/fonts/noto/$f $out/fonts/
+            done
             # CJK is a separate Noto package. Keep the collection: the catalog
             # selects its regional member and the renderer retains that index.
             cp ${pkgs.noto-fonts-cjk-sans}/share/fonts/opentype/noto-cjk/NotoSansCJK-VF.otf.ttc \
@@ -115,7 +121,7 @@
             DejaVu Sans Mono: Bitstream Vera + Arev.
             Roboto: OFL-1.1, https://github.com/googlefonts/roboto-3-classic.
             Uiua386: MIT.
-            Noto Sans Unicode fallback fonts: OFL-1.1, https://notofonts.github.io.
+            Noto Sans Unicode fallback fonts and Noto Serif: OFL-1.1, https://notofonts.github.io.
             Noto Sans CJK: OFL-1.1, https://notofonts.github.io.
             Noto Color Emoji: OFL-1.1, https://github.com/googlefonts/noto-emoji.
             Original Noto license and copyright notices accompany this bundle in licenses/.
