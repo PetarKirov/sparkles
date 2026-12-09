@@ -375,6 +375,13 @@ Things to look at:
   for cells. The Q9 pages are therefore shown in cells by default.
 - **The dashboard in cells is empty.** Its `px` track sizes become that many
   cells. The prototype ran it on the GUI backend only.
+- **`scroll-cells-*`** (both cores): the scroll area is the window, so its text
+  wraps at the window's width and its bar is at the window's right edge. Its
+  three paragraphs wrap at spaces, a cell apart. It was a fixed 40 × 12 cells
+  of the popups page's paragraph, wrapped mid-word, which promised a clamp
+  this page never built. The thumb, at `scrollY × h / contentH` rounded down,
+  can stop a cell short of the bottom at the end of the content; that is the
+  core's rounding, in both cores.
 
 ## The hand-made golden
 
