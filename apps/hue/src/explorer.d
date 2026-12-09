@@ -605,9 +605,10 @@ struct ExplorerTui
         page.bg = Color.fromRgb(pageBg);
         g.fillRect(0, 0, cast(ushort)(width < g.cols ? width : g.cols),
             g.rows, page);
+        syncChrome();
         const scrollFrame = tv.scrollFrame();
 
-        // Header + tree + status through one widget pipeline. The tree is
+        // Header + tree through one widget pipeline. The tree is
         // viewport-sliced (guides are per-row, so slicing is safe).
         auto b = Builder();
         const name = b.add(Widget(kind: WidgetKind.text, text: root,
@@ -651,27 +652,39 @@ struct ExplorerTui
             palette, pageFg, pageBg),
             0, scrollFrame.content.y);
 
-        // The status bar pinned to the bottom row (its own one-row pipeline).
-        auto sb = Builder();
-        const status = sb.add(Widget(kind: WidgetKind.text,
-            text: searching ? text("/", query, "▏")
-                : text("⏎ open · / filter · H", showHidden ? "✓" : "",
-                    " hidden · I", showIgnored ? "✓" : "",
-                    " ignored · r refresh · q quit"),
-            slot: searching ? Slot.inherit : Slot.gutter));
-        const bar = headerBar(sb, [status], null, null);
-        Widget barCol = Widget(kind: WidgetKind.column, children: [bar],
-            width: SizeSpec.fixed(width));
-        auto bt = sb.finish(sb.add(barCol));
-        g.ops(pageBg, buildDisplayList(bt, layout(bt),
-            palette, pageFg, pageBg),
-            0, height > 0 ? height - 1 : 0);
+        // The live filter's input line, under the header while it is open,
+        // as the window's toolbar row: the gutter colour behind the page's.
+        if (searching && height > 2)
+        {
+            import std.conv : to;
+            import std.range : take;
 
+            CellStyle line;
+            line.fg = Color.fromRgb(pageBg);
+            line.bg = Color.fromRgb(mix(pageFg, pageBg, 0.5));
+            const cols = cast(ushort)(width < g.cols ? width : g.cols);
+            g.fillRect(0, 1, cols, 1, line);
+            g.putText(0, 1, text("/", query, "▏").take(cols).to!string, line);
+        }
+    }
+
+    /**
+    The pane's chrome rows, as the window's tree pane wears them
+    (`UIA13`): the header, and the filter's line under it while it is
+    open. No status row: the tree takes the pane's last row.
+    */
+    int chromeRowsNow() const @safe pure nothrow @nogc => searching ? 2 : 1;
+
+    // The tree's frame follows the chrome the pane wears now.
+    private void syncChrome() @safe pure nothrow @nogc
+    {
+        tv.chromeRows = tv.headerRows = chromeRowsNow;
     }
 
     // Returns false to quit the explorer (picked empty = quit for good).
     bool handle(in Event e) @system
     {
+        syncChrome();
         if (searching)
             return handleSearch(e);
         return e.match!(
@@ -1092,7 +1105,7 @@ unittest
     assert(x.data.nodes[x.rows[1].node].value.name == "app.d");
     assert(x.data.nodes[x.rows[1].node].value.iconFg == fileIcon("y.d").fg);
 
-    // Paint: header, guides, labels, status all through the widget pipeline.
+    // Paint: header, guides and labels through the widget pipeline.
     Grid g;
     g.resize(50, 8);
     HitRegistry hits;
@@ -1108,7 +1121,7 @@ unittest
     assert(row(1).canFind("src"), row(1));
     assert(row(2).canFind("app.d"), row(2));
     assert(row(3).canFind("notes.md"), row(3));
-    assert(row(7).canFind("filter"), row(7)); // the status bar hints
+    assert(!row(7).canFind("filter"), row(7)); // no status row (`UIA13`)
 
     // The live filter: "app" keeps the match and the dir on the way to it.
     x.filterStart();
@@ -1204,7 +1217,7 @@ unittest
     x.themeValue = &dark;
     x.theme = resolveTheme(dark, LabelSet.standard());
     x.width = 50;
-    x.height = 8; // bodyRows = 6 < 12 rows → the scrollbar is live
+    x.height = 8; // bodyRows = 7 < 12 rows → the scrollbar is live
     x.rebuild();
     assert(cast(long) x.rows.length > x.bodyRows);
 
@@ -1226,7 +1239,8 @@ unittest
     assert(!x.sb.dragging);
 
     // A press ON the handle grabs it in place — no jump — and the drag
-    // then moves it relative to the grab point.
+    // then moves it relative to the grab point (two cells: one rounds back
+    // to the same row on this track).
     import sparkles.ui.state : scrollbarThumb;
     const t0 = scrollbarThumb(x.rows.length, x.bodyRows, x.top, x.bodyRows);
     const inThumb = cast(int) t0.start + (t0.extent > 1 ? 1 : 0);
@@ -1235,10 +1249,10 @@ unittest
         action: PointerAction.press, pos: Point(49, inThumb + 1)))));
     assert(x.top == before, "a click on the handle must not move it");
     assert(x.handle(Event(PointerEvent(button: PointerButton.left,
-        action: PointerAction.drag, pos: Point(49, inThumb + 2)))));
+        action: PointerAction.drag, pos: Point(49, inThumb + 3)))));
     assert(x.top > before, "the drag moved the thumb relative to the grab");
     assert(x.handle(Event(PointerEvent(button: PointerButton.left,
-        action: PointerAction.release, pos: Point(49, inThumb + 2)))));
+        action: PointerAction.release, pos: Point(49, inThumb + 3)))));
 
     // Off the scrollbar, a press is still a row click.
     const want = x.top + 1;
@@ -1267,7 +1281,7 @@ unittest
     x.themeValue = &dark;
     x.theme = resolveTheme(dark, LabelSet.standard());
     x.width = 50;
-    x.height = 8; // bodyRows = 6 < 12 rows → there is somewhere to scroll
+    x.height = 8; // bodyRows = 7 < 12 rows → there is somewhere to scroll
     x.rebuild();
 
     // A wheel notch moves the VIEW and leaves the cursor alone — the same
@@ -1310,14 +1324,14 @@ unittest
     // A press on the horizontal bar's row grabs it (never a row click);
     // dragging right scrolls the columns; release ends the grab.
     assert(x.handle(Event(PointerEvent(button: PointerButton.left,
-        action: PointerAction.press, pos: Point(2, cast(int) x.height - 2)))));
+        action: PointerAction.press, pos: Point(2, cast(int) x.height - 1)))));
     assert(x.hsb.dragging);
     assert(x.sel == 0, "the bar row is not a tree row");
     assert(x.handle(Event(PointerEvent(button: PointerButton.left,
-        action: PointerAction.drag, pos: Point(12, cast(int) x.height - 2)))));
+        action: PointerAction.drag, pos: Point(12, cast(int) x.height - 1)))));
     assert(x.hsb.offset > 0, "the drag scrolled the columns");
     assert(x.handle(Event(PointerEvent(button: PointerButton.left,
-        action: PointerAction.release, pos: Point(12, cast(int) x.height - 2)))));
+        action: PointerAction.release, pos: Point(12, cast(int) x.height - 1)))));
     assert(!x.hsb.dragging);
 }
 

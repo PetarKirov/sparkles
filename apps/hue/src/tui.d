@@ -1301,23 +1301,34 @@ struct PreviewTui
         paintBar(g, 0, [name], [mid], [pos], b, focused);
     }
 
+    /// Whether the host draws the input line ($(LREF paintInputLineAt))
+    /// across its own bottom row, as the window does across its width.
+    bool hostPaintsInputLine;
+
     /// The input line, over the pane's last row while a prompt is open —
     /// `/query` and its match count, `:line`, the DSV filter's `⌕` — as
     /// the window draws it: the gutter colour behind the page's. With no
     /// prompt the row is the document's.
     private void paintInputLine(T)(ref T g) @system
     {
-        import std.conv : text;
+        if (!hostPaintsInputLine && height >= 2)
+            paintInputLineAt(g, originX, height - 1, width);
+    }
 
-        if (!(searching || filtering || gotoing) || height < 2)
+    /// ditto, `cols` wide at cell (`x`, `y`) of `g`.
+    void paintInputLineAt(T)(ref T g, int x, int y, int cols) @system
+    {
+        import std.conv : text, to;
+        import std.range : take;
+
+        if (!(searching || filtering || gotoing) || cols <= 0)
             return;
-        const y = cast(ushort)(height - 1);
         const line = filtering ? text("⌕ ", inp.shown)
             : gotoing ? text(":", inp.shown)
             : text("/", inp.shown, "   ", vm.matches.length, " matches");
         const bar = cellStyle(pageBg, true, vm.gutterFg, 0);
-        g.fillRect(cast(ushort) originX, y, cast(ushort) width, 1, bar);
-        g.putText(cast(ushort) originX, y, line, bar);
+        g.fillRect(cast(ushort) x, cast(ushort) y, cast(ushort) cols, 1, bar);
+        g.putText(cast(ushort) x, cast(ushort) y, line.take(cols).to!string, bar);
     }
 
     // A cell scrollbar in the last column across the body rows, sized/positioned

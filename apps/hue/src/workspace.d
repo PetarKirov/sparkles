@@ -272,11 +272,17 @@ struct WorkspaceTui
         // divider hands its BEFORE node (the document) a fixed extent — the
         // gallery's reflexCentre finding — so it re-zeroes on every arrange.
         dock.layout.nodes[dock.layout.nodeOf(docPane)].extent = 0;
+        // The explorer's filter line is its toolbar row while it is open,
+        // under the header, where the window's is (`DCK10`).
+        treeToolbar = treeVisible && tree.searching;
+        dock.layout.nodes[dock.layout.nodeOf(treePane)].toolbarExtent =
+            treeToolbar ? 1 : 0;
         dock.arrange(Rect(0, 0, w, h));
 
         tree.tv.scrollGutterV = 0;
         tree.tv.scrollGutterH = 0;
         viewer.externalScroll = true;
+        viewer.hostPaintsInputLine = true;
         insp.externalScroll = true;
         foreach (ref f; dock.paneFrames)
             if (f.pane == treePane)
@@ -371,6 +377,8 @@ struct WorkspaceTui
 
     private Rect inspRect;
     private int viewerRows = 1;
+    /// Whether the explorer's toolbar row is reserved (its filter is open).
+    private bool treeToolbar;
 
     // Pane models still own cursor/reveal policy; the dock owns the resulting
     // offsets and every pointer interaction with their outer bars. Chrome is
@@ -382,7 +390,7 @@ struct WorkspaceTui
         // first line past the last full screen must survive the round trip
         // through the container's own clamp.
         dock.contentExtent(treePane, tree.contentCols,
-            tree.tv.scrollExtent() + tree.chromeRows - headerRowsOf(treePane));
+            tree.tv.scrollExtent() + tree.chromeRowsNow - headerRowsOf(treePane));
         dock.contentExtent(docPane, viewer.vm.contentCols,
             viewer.vm.scrollExtent() + 1 - headerRowsOf(docPane));
         dock.contentExtent(inspPane, insp.tv.contentCols,
@@ -577,6 +585,10 @@ struct WorkspaceTui
                     g.putText(cast(ushort) d.rect.x, cast(ushort) y, "│", div);
         }
         paintDockScrollbars(g);
+        // The document's input line, across the bottom row as the window
+        // draws it, over the bar gutter.
+        if (height > 0)
+            viewer.paintInputLineAt(g, 0, height - 1, width);
         paintPicker(g);
         paintSettings(g);
         paintDsvPalette(g);
@@ -1873,6 +1885,8 @@ struct WorkspaceTui
         if (toTree && treeVisible)
         {
             const alive = tree.handle(ev);
+            if (tree.searching != treeToolbar)
+                arrange(width, height); // the filter opened or closed
             if (tree.pickerRequested) // `<leader>ff` with the tree focused
             {
                 tree.pickerRequested = false;
@@ -3015,11 +3029,56 @@ unittest
     assert(r.fontSizeRequests.length == 0 && !r.fullscreenToggled);
 }
 
+@("workspace.explorerFilterIsAToolbarUnderTheHeader")
+@system
+unittest
+{
+    import std.algorithm.searching : startsWith;
+    import sparkles.input : charEvent;
+
+    // The window's tree pane wears no status row, and its live filter is
+    // a toolbar row under the header that the dock reserves, so the bars
+    // start below it (`DCK10`). The terminal's is now the same pane.
+    WorkspaceTui w;
+    auto tmp = fixtureWorkspace(w, "hue-workspace-filter-toolbar");
+    w.treeVisible = true;
+    w.treeFocused = true;
+    w.arrange(80, 24);
+    Rect treeRect()
+    {
+        foreach (ref f; w.dock.paneFrames)
+            if (f.pane == WorkspaceTui.treePane)
+                return f.rect;
+        assert(0, "no tree pane");
+    }
+    assert(treeRect.y == 1, "the header is reserved");
+
+    w.handle(charEvent('/'));
+    w.handle(charEvent('a'));
+    assert(treeRect.y == 2, "the filter's row is reserved under the header");
+    Grid g;
+    g.resize(80, 24);
+    w.paint(g);
+    string cells(ushort y, int cols)
+    {
+        string s;
+        foreach (x; 0 .. cols)
+            s ~= g[cast(ushort) x, y].grapheme;
+        return s;
+    }
+    assert(cells(1, treeRect.width).startsWith("/a"), cells(1, treeRect.width));
+    assert(w.dock.scrollFrameOf(WorkspaceTui.treePane).vTrack.y >= 2,
+        "the bar starts below the filter");
+
+    w.handle(Event(KeyEvent(Key.escape)));
+    assert(treeRect.y == 1, "closing the filter gives the row back");
+}
+
 @("workspace.windowFieldsReadTheClipboardByRequest")
 @system
 unittest
 {
-    import std.algorithm.searching : canFind;
+    import std.algorithm.searching : canFind, startsWith;
     import sparkles.input : charEvent, pasteChunks;
     import sparkles.input.events : Mods;
     import sparkles.ui.editor.keys : windowCommandMods;
@@ -3053,9 +3112,9 @@ unittest
             s ~= g[cast(ushort) x, y].grapheme;
         return s;
     }
-    // The input line is the viewer's last row, above the dock's bar gutter.
-    assert(row(22).canFind("/alpha"), "the answer is the query: " ~ row(22));
-    assert(row(22).canFind("1 matches"), "and it searched: " ~ row(22));
+    // The input line is the window's bottom row, across its width.
+    assert(row(23).startsWith("/alpha"), "the answer is the query: " ~ row(23));
+    assert(row(23).canFind("1 matches"), "and it searched: " ~ row(23));
 
     // A copy in a field goes to the host too: select the query, copy it.
     w.handle(h, charEvent('a', windowCommandMods));
@@ -3078,7 +3137,7 @@ unittest
         t.handle(r, e);
     assert(r.clipboardReads.length == 0, "a terminal's field reads nothing");
     t.paint(g);
-    assert(row(22).canFind("/beta"), row(22));
+    assert(row(23).startsWith("/beta"), row(23));
 }
 
 @("workspace.settingsPaneOpensEditsSaves")
