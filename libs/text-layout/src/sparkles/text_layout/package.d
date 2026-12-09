@@ -1,0 +1,30 @@
+/**
+Pixel paragraph layout: prepare a paragraph once — Unicode analysis, line
+break opportunities, font fallback, bidi levels and shaped widths — then lay
+it out at any width by arithmetic alone.
+
+The pipeline:
+$(OL
+    $(LI A $(REF TextEngine, sparkles,text_layout,font) owns faces (opened
+    from font bytes at any variable-font instance) and their measured-width
+    caches.)
+    $(LI $(REF prepare, sparkles,text_layout,prepare) /
+    $(REF prepareInline, sparkles,text_layout,prepare) fill a caller-owned
+    $(REF Prepared, sparkles,text_layout,prepare).)
+    $(LI $(REF nextLine, sparkles,text_layout,layout) and its wrappers
+    (`layout`, `lineStats`, `walkLines`, `naturalWidth`, `lineText`) break
+    lines at fixed or varying widths.)
+    $(LI $(REF lineRuns, sparkles,text_layout,paint) yields a line's runs in
+    visual order, justified if asked, for a painter.)
+)
+
+Everything is `nothrow @nogc`; failures are `LayoutResult`s.
+Design: `docs/specs/text-layout/`.
+*/
+module sparkles.text_layout;
+
+public import sparkles.text_layout.errors;
+public import sparkles.text_layout.font;
+public import sparkles.text_layout.layout;
+public import sparkles.text_layout.paint;
+public import sparkles.text_layout.prepare;

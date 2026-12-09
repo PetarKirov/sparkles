@@ -1,0 +1,547 @@
+/**
+Line layout over a prepared paragraph: pure arithmetic over its segment
+widths, with no measuring, no allocation and no text copied.
+
+Every operation is built on $(LREF nextLine): from a cursor, it fills one
+line of a given width as CSS does with `overflow-wrap: break-word`: a line
+ends at its last break opportunity that fits; spaces at its end hang past it
+without counting; a soft hyphen it ends at shows a hyphen and counts it; a
+word too wide for a line of its own breaks between grapheme clusters; an
+atomic item or object too wide for any line overflows its own line. Widths
+can change from line to line, which is how text flows around obstacles.
+
+`layout` and `lineStats` count; `walkLines` reports every line; `lineText`
+returns a line's bytes as a slice of the prepared text.
+*/
+module sparkles.text_layout.layout;
+
+import sparkles.text_layout.prepare : noChunk, Prepared, SegmentFlag, SegmentKind, WhiteSpace;
+
+/// A position in a prepared paragraph: a segment and a cluster within it.
+struct Cursor
+{
+    uint segment;
+    /// Grapheme clusters of `segment` already behind the cursor; 0 at a segment's start.
+    uint cluster;
+
+    /// Cursors order by position.
+    int opCmp(in Cursor rhs) const @safe pure nothrow @nogc
+        => segment != rhs.segment ? (segment < rhs.segment ? -1 : 1)
+            : cluster != rhs.cluster ? (cluster < rhs.cluster ? -1 : 1) : 0;
+}
+
+/// One line: where it starts and ends, and how wide it is.
+struct LineRange
+{
+    /// Inclusive start, exclusive end.
+    Cursor start, end;
+    /// The advance of what the line shows, in pixels: hanging spaces left
+    /// out, a soft-hyphen break's hyphen and items' padding counted.
+    float width = 0;
+    /// The line ends at a soft hyphen, which shows as a hyphen.
+    bool hyphenated;
+    /// The line ends at a forced break (or the paragraph's end) rather than a wrap.
+    bool forced;
+}
+
+/// A line count and the height it takes.
+struct LayoutMetrics
+{
+    size_t lineCount;
+    float height = 0;
+}
+
+/// A line count and the widest line.
+struct LineStats
+{
+    size_t lineCount;
+    float maxLineWidth = 0;
+}
+
+/// How far past `maxWidth` a line may run and still fit: rounding, not room.
+enum float fitEpsilon = 1.0f / 128;
+
+/**
+Fills one line no wider than `maxWidth` from `start`. False when `start` is
+at the paragraph's end: there is no line.
+*/
+bool nextLine(ref const Prepared p, float maxWidth, Cursor start, out LineRange line) @safe pure nothrow @nogc
+{
+    // Fast path: whole chunks, one add and one compare each.
+    if (start.cluster == 0 && start.segment < p.chunkOf_.length)
+    {
+        const first = p.chunkOf_[start.segment];
+        if (first != noChunk)
+        {
+            const chunks = p.chunks_[];
+            const limit = maxWidth + fitEpsilon;
+            size_t i = first;
+            float w = 0, shown = 0;
+            while (i < chunks.length)
+            {
+                const c = chunks[i];
+                const next = w + c.content;
+                if (next > limit)
+                    break;
+                shown = next;
+                w = next + c.trail;
+                ++i;
+            }
+            if (i > first || first == chunks.length)
+            {
+                if (first == chunks.length)
+                    return false;
+                line.start = start;
+                line.end = Cursor(p.chunkSegment_[i], 0);
+                line.width = shown;
+                line.forced = i == chunks.length;
+                return true;
+            }
+            // A chunk wider than the line: the general path splits it.
+        }
+        else if (start.segment >= p.length)
+            return false;
+    }
+    return nextLineGeneral(p, maxWidth, start, line);
+}
+
+// `nextLine` segment by segment: every case the chunks do not cover.
+private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start, out LineRange line)
+    @safe pure nothrow @nogc
+{
+    const n = p.length;
+    const widths = p.widths;
+    const kinds = p.kinds;
+    const flags = p.flags;
+    const limit = maxWidth + fitEpsilon;
+    const pre = p.options.whiteSpace == WhiteSpace.preWrap;
+    uint i = start.segment;
+    uint c = start.cluster;
+    if (c == 0)
+        while (i < n && kinds[i] == SegmentKind.space) // collapsible spaces never start a line
+            ++i;
+    if (i >= n)
+        return false;
+    line.start = Cursor(i, c);
+
+    float w = 0;          // everything so far, trailing spaces included
+    float shown = 0;      // without the spaces that would hang
+    Cursor brk = Cursor(uint.max, 0);
+    float brkWidth = 0;
+    bool brkHyphen;
+    size_t lastItem = size_t.max;
+    bool content;         // the line holds something visible
+
+    // The width a pre-wrap line ending in spaces reports: they count while they fit.
+    float hangWidth() => pre ? (w <= limit ? w : (shown > maxWidth ? shown : maxWidth)) : shown;
+
+    for (; i < n; ++i, c = 0)
+    {
+        const kind = kinds[i];
+        const f = flags[i];
+        final switch (kind)
+        {
+        case SegmentKind.hardBreak:
+            line.end = Cursor(i + 1, 0);
+            line.width = hangWidth();
+            line.forced = true;
+            return true;
+        case SegmentKind.space:
+        case SegmentKind.preservedSpace:
+            w += widths[i];
+            break;
+        case SegmentKind.tab:
+            const stop = p.tabStop;
+            w = stop > 0 ? (cast(int) ((w + fitEpsilon) / stop) + 1) * stop : w;
+            break;
+        case SegmentKind.zeroWidthBreak:
+            break;
+        case SegmentKind.softHyphen:
+            if (f & SegmentFlag.breakAfter)
+            {
+                const hyphen = p.itemInfo[p.itemOf(i)].hyphenWidth;
+                if (shown + hyphen <= limit)
+                {
+                    brk = Cursor(i + 1, 0);
+                    brkWidth = shown + hyphen;
+                    brkHyphen = true;
+                }
+            }
+            continue;
+        case SegmentKind.text:
+        case SegmentKind.box:
+            const item = p.itemOf(i);
+            const extra = item != lastItem ? p.itemInfo[item].extraWidth : 0;
+            const segW = c ? widths[i] - p.clusterPrefix(i, c) : widths[i];
+            if (w + extra + segW <= limit)
+            {
+                w += extra + segW;
+                shown = w;
+                lastItem = item;
+                content = true;
+                break;
+            }
+            // It does not fit.
+            if (brk.segment != uint.max)
+            {
+                line.end = brk;
+                line.width = brkWidth;
+                line.hyphenated = brkHyphen;
+                return true;
+            }
+            if (f & SegmentFlag.splittable)
+            {
+                // Break between clusters: as many as fit, one at least on an empty line.
+                const base = p.clusterPrefix(i, c);
+                const count = p.clusterCount(i);
+                uint k = c;
+                while (k < count && w + extra + p.clusterPrefix(i, k + 1) - base <= limit)
+                    ++k;
+                if (k == c && !content)
+                    k = c + 1;
+                if (k > c)
+                {
+                    line.end = k >= count ? Cursor(i + 1, 0) : Cursor(i, k);
+                    line.width = w + extra + p.clusterPrefix(i, k) - base;
+                    return true;
+                }
+            }
+            else if (!content)
+            {
+                // An unbreakable piece wider than any line: it overflows its own.
+                line.end = Cursor(i + 1, 0);
+                line.width = w + extra + segW;
+                return true;
+            }
+            line.end = Cursor(i, c);
+            line.width = shown;
+            return true;
+        }
+        if (f & SegmentFlag.mandatory)
+        {
+            line.end = Cursor(i + 1, 0);
+            line.width = hangWidth();
+            line.forced = true;
+            return true;
+        }
+        if (f & SegmentFlag.breakAfter)
+        {
+            brk = Cursor(i + 1, 0);
+            brkWidth = kind == SegmentKind.preservedSpace || kind == SegmentKind.tab ? hangWidth() : shown;
+            brkHyphen = false;
+        }
+    }
+    line.end = Cursor(cast(uint) n, 0);
+    line.width = hangWidth();
+    line.forced = true;
+    return true;
+}
+
+/// The line count at `maxWidth`, and its height at `lineHeight` per line.
+LayoutMetrics layout(ref const Prepared p, float maxWidth, float lineHeight) @safe pure nothrow @nogc
+{
+    const lines = countLines(p, maxWidth);
+    return LayoutMetrics(lines, lines * lineHeight);
+}
+
+/// The line count at `maxWidth`, and the widest line.
+LineStats lineStats(ref const Prepared p, float maxWidth) @safe pure nothrow @nogc
+{
+    LineStats s;
+    LineRange line;
+    for (Cursor at; nextLine(p, maxWidth, at, line); at = line.end)
+    {
+        ++s.lineCount;
+        if (line.width > s.maxLineWidth)
+            s.maxLineWidth = line.width;
+    }
+    return s;
+}
+
+/// The line count at `maxWidth`.
+size_t countLines(ref const Prepared p, float maxWidth) @safe pure nothrow @nogc
+{
+    size_t lines;
+    if (p.chunked)
+    {
+        // The hot loop: a line is chunks while their content fits.
+        const chunks = p.chunks_[];
+        const n = chunks.length;
+        const limit = maxWidth + fitEpsilon;
+        size_t i;
+        while (i < n)
+        {
+            float w = chunks[i].content;
+            if (w > limit)
+            {
+                // Too wide for any line: split it, until a line ends on a chunk again.
+                Cursor at = Cursor(p.chunkSegment_[i], 0);
+                LineRange line;
+                do
+                {
+                    if (!nextLineGeneral(p, maxWidth, at, line))
+                        return lines;
+                    ++lines;
+                    at = line.end;
+                }
+                while (at.cluster != 0 || at.segment < p.length && p.chunkOf_[at.segment] == noChunk);
+                i = at.segment < p.length ? p.chunkOf_[at.segment] : n;
+                continue;
+            }
+            ++lines;
+            w += chunks[i].trail;
+            ++i;
+            while (i < n)
+            {
+                const next = w + chunks[i].content;
+                if (next > limit)
+                    break;
+                w = next + chunks[i].trail;
+                ++i;
+            }
+        }
+        return lines;
+    }
+    LineRange line;
+    for (Cursor at; nextLine(p, maxWidth, at, line); at = line.end)
+        ++lines;
+    return lines;
+}
+
+/**
+Calls `onLine(line)` for every line at `maxWidth`, in order; returns the
+line count. Attributes infer from `onLine`.
+*/
+size_t walkLines(alias onLine)(ref const Prepared p, float maxWidth)
+{
+    size_t lines;
+    LineRange line;
+    for (Cursor at; nextLine(p, maxWidth, at, line); at = line.end)
+    {
+        ++lines;
+        onLine(line);
+    }
+    return lines;
+}
+
+/**
+The width of the widest line when only forced breaks apply (CSS
+max-content): spaces before a newline count.
+*/
+float naturalWidth(ref const Prepared p) @safe pure nothrow @nogc
+{
+    float best = 0, w = 0;
+    size_t lastItem = size_t.max;
+    foreach (i; 0 .. p.length)
+    {
+        const kind = p.kinds[i];
+        if (kind == SegmentKind.hardBreak || p.flags[i] & SegmentFlag.mandatory)
+        {
+            if (kind != SegmentKind.hardBreak)
+                w += p.widths[i];
+            if (w > best)
+                best = w;
+            w = 0;
+            lastItem = size_t.max;
+            continue;
+        }
+        if (kind == SegmentKind.tab)
+        {
+            const stop = p.tabStop;
+            w = stop > 0 ? (cast(int) ((w + fitEpsilon) / stop) + 1) * stop : w;
+            continue;
+        }
+        if (kind == SegmentKind.text || kind == SegmentKind.box)
+        {
+            const item = p.itemOf(i);
+            if (item != lastItem)
+                w += p.itemInfo[item].extraWidth;
+            lastItem = item;
+        }
+        w += p.widths[i];
+    }
+    return w > best ? w : best;
+}
+
+/**
+The bytes `line` shows: a slice of the prepared text, hanging white space
+and the break itself left out. A hyphenated line's hyphen is not in it
+(`line.hyphenated` says to draw one).
+*/
+const(char)[] lineText(return ref const Prepared p, in LineRange line) @safe pure nothrow @nogc
+{
+    const from = p.clusterStart(line.start.segment, line.start.cluster);
+    size_t endSeg = line.end.segment;
+    uint to = line.end.cluster ? p.clusterStart(endSeg, line.end.cluster) : p.starts[endSeg];
+    // Drop what hangs or is invisible at the end.
+    while (endSeg > line.start.segment && line.end.cluster == 0)
+    {
+        const k = p.kinds[endSeg - 1];
+        const hangs = k == SegmentKind.space || k == SegmentKind.hardBreak || k == SegmentKind.softHyphen
+            || k == SegmentKind.zeroWidthBreak || (k == SegmentKind.preservedSpace && !line.forced);
+        if (!hangs)
+            break;
+        --endSeg;
+        to = p.starts[endSeg];
+    }
+    return p.text[from .. to > from ? to : from];
+}
+
+version (unittest)
+{
+    import sparkles.text_layout.font : fixedSetup, Font, TextEngine;
+    import sparkles.text_layout.prepare : InlineItem, prepare, prepareInline, PrepareOptions;
+
+    // Lines of `text` at `width`, joined with '|' into `out_`.
+    private const(char)[] lines(ref TextEngine e, ref Prepared p, float width, return ref char[256] out_)
+        @safe nothrow @nogc
+    {
+        size_t n;
+        LineRange line;
+        for (Cursor at; nextLine(p, width, at, line); at = line.end)
+        {
+            if (n)
+                out_[n++] = '|';
+            const t = lineText(p, line);
+            out_[n .. n + t.length] = t[];
+            n += t.length;
+            if (line.hyphenated)
+                out_[n++] = '-';
+        }
+        return out_[0 .. n];
+    }
+}
+
+@("text_layout.layout.greedy")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar
+    Prepared p;
+    assert(prepare(e, p, "the quick brown fox", f).hasValue);
+    char[256] buf;
+    assert(lines(e, p, 50, buf) == "the quick|brown fox");
+    assert(lines(e, p, 45, buf) == "the quick|brown fox");
+    assert(lines(e, p, 44, buf) == "the|quick|brown|fox");
+    assert(layout(p, 50, 20) == LayoutMetrics(2, 40));
+    const s = lineStats(p, 50);
+    assert(s.lineCount == 2 && s.maxLineWidth == 45);
+    assert(naturalWidth(p) == 95);
+}
+
+@("text_layout.layout.breakWord")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "a supercalifragilistic b", f).hasValue);
+    char[256] buf;
+    // The long word moves to its own line first, then breaks between clusters.
+    assert(lines(e, p, 30, buf) == "a|superc|alifra|gilist|ic b");
+    // Narrower than one cluster: one per line, never an empty line.
+    assert(lines(e, p, 1, buf) == "a|s|u|p|e|r|c|a|l|i|f|r|a|g|i|l|i|s|t|i|c|b");
+}
+
+@("text_layout.layout.softHyphen")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "aa hy­phen­ation", f).hasValue);
+    char[256] buf;
+    assert(lines(e, p, 45, buf) == "aa hy-|phen\u00ADation");
+    assert(lines(e, p, 40, buf) == "aa hy-|phen-|ation");
+    LineRange first;
+    assert(nextLine(p, 45, Cursor.init, first) && first.hyphenated && first.width == 30);
+}
+
+@("text_layout.layout.preWrap")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    PrepareOptions o = { whiteSpace: WhiteSpace.preWrap };
+    assert(prepare(e, p, "ab  cd\n\nx\ty", f, o).hasValue);
+    char[256] buf;
+    assert(lines(e, p, 100, buf) == "ab  cd||x\ty");
+    assert(countLines(p, 100) == 3);
+    // A tab advances to the next stop: 8 spaces of 5 px.
+    LineRange line;
+    Cursor at;
+    foreach (_; 0 .. 3)
+    {
+        assert(nextLine(p, 100, at, line));
+        at = line.end;
+    }
+    assert(line.width == 45);
+}
+
+@("text_layout.layout.variableWidths")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "one two three four five", f).hasValue);
+    // Narrow first line (an obstacle), wide afterwards.
+    LineRange a, b;
+    assert(nextLine(p, 20, Cursor.init, a) && lineText(p, a) == "one");
+    assert(nextLine(p, 200, a.end, b) && lineText(p, b) == "two three four five");
+    assert(!nextLine(p, 200, b.end, b));
+}
+
+@("text_layout.layout.inlineExtra")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    InlineItem[3] items = [InlineItem.of("ab ", f), InlineItem.of("chip", f, true, 10), InlineItem.of(" cd", f)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    LineRange line;
+    assert(nextLine(p, 1000, Cursor.init, line) && line.width == 10 + 5 + 30 + 5 + 10);
+    char[256] buf;
+    assert(lines(e, p, 45, buf) == "ab chip|cd");
+    assert(lines(e, p, 20, buf) == "ab|chip|cd"); // the chip overflows its own line whole
+}
+
+@("text_layout.layout.fastPathAgrees")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared fast, slow;
+    enum text = "A paragraph with supercalifragilisticexpialidocious words, 春天到了 and "
+        ~ "punctuation ! (brackets) “quotes” — dashes — 1,234.5 numbers, and more words.";
+    assert(prepare(e, fast, text, f).hasValue && fast.chunked);
+    assert(prepare(e, slow, text, f).hasValue);
+    slow.chunkOf_.clear(releaseStorage: false); // the general path only
+    foreach (w; 1 .. 500)
+    {
+        LineRange a, b;
+        Cursor at;
+        for (;;)
+        {
+            const more = nextLine(fast, w * 0.75f, at, a);
+            assert(more == nextLine(slow, w * 0.75f, at, b));
+            if (!more)
+                break;
+            assert(a.end == b.end && a.width == b.width && a.forced == b.forced);
+            at = a.end;
+        }
+        size_t general;
+        for (Cursor c; nextLine(slow, w * 0.75f, c, b); c = b.end)
+            ++general;
+        assert(countLines(fast, w * 0.75f) == general);
+    }
+}

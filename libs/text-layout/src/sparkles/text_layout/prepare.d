@@ -1,0 +1,877 @@
+/**
+Paragraph preparation: the one-time pass that later layouts only do
+arithmetic over.
+
+`prepare` (one font) and `prepareInline` (styled items and fixed-width
+boxes laid out as one paragraph) normalize white space as CSS `white-space:
+normal` or `pre-wrap` does, find the line-break opportunities of UAX #14
+(base's `lineOpportunities`), cut the text into $(I segments) — the units a
+line is filled with — and measure each in its font. A segment holding
+several grapheme clusters keeps each cluster's cumulative advance, so a word
+wider than its line breaks between clusters (`overflow-wrap: break-word`)
+without being measured again. Each segment is drawn as $(I pieces): maximal
+runs in one face of the font's fallback stack and at one bidi embedding
+level, the level resolved by UAX #9 (base's `resolveBidiParagraph`) whenever
+the text holds right-to-left scalars.
+
+The result lands in parallel arrays of a caller-owned $(LREF Prepared),
+which keeps its storage between calls: re-preparing an edited paragraph into
+the same value allocates nothing once its arrays are large enough. A failed
+call leaves `dst` empty, never partly filled. Everything is `nothrow @nogc`.
+*/
+module sparkles.text_layout.prepare;
+
+import sparkles.base.text.bidi : BidiDirection, BidiWorkspace, resolveBidiParagraph;
+import sparkles.base.text.grapheme : byGraphemeCluster;
+import sparkles.base.text.line_break : lineOpportunities;
+import sparkles.base.text.unicode_algorithm : UnicodeBoundaryKind, UnicodeStatus;
+import sparkles.base.text.unicode_tables : BidiClass, bidiClass, GeneralCategory, generalCategory;
+import sparkles.base.text.utf : decodePrefix, UtfMode;
+
+import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
+import sparkles.text_layout.font : ClusterSlot, Font, TextEngine;
+import sparkles.text_layout.run_cache : Vec;
+
+/// CSS `white-space`, as far as paragraph layout needs it.
+enum WhiteSpace : ubyte
+{
+    /// Runs of spaces, tabs and newlines collapse to one space.
+    normal,
+    /// Spaces, tabs and newlines are kept: newlines break, tabs advance to stops.
+    preWrap,
+}
+
+/// CSS `word-break`.
+enum WordBreak : ubyte
+{
+    normal,
+    /// No break between letters (ideographs included); only at spaces and punctuation.
+    keepAll,
+}
+
+/// Paragraph-wide options.
+struct PrepareOptions
+{
+    WhiteSpace whiteSpace;
+    WordBreak wordBreak;
+    /// The paragraph direction; `automatic` takes it from the first strong scalar.
+    BidiDirection direction = BidiDirection.automatic;
+    /// Tab stops every `tabSize` spaces of the first item's font (`pre-wrap`).
+    float tabSize = 8;
+}
+
+/**
+One item of an inline paragraph: text in a font, or, with `box` set, an
+object `boxWidth` pixels wide (an image, a custom emoji, a formula).
+*/
+struct InlineItem
+{
+    const(char)[] text;
+    Font font;
+    /// Laid out whole, as CSS `display: inline-block`: no break inside; a
+    /// line may break on either side.
+    bool atomic;
+    /// Padding and borders around the item, charged on every line the item
+    /// reaches (`box-decoration-break: clone`).
+    float extraWidth = 0;
+    /// An object rather than text.
+    bool box;
+    /// The object's width (its margin box), for a `box` item.
+    float boxWidth = 0;
+
+    @safe pure nothrow @nogc:
+
+    /// A text item.
+    static InlineItem of(const(char)[] text, Font font, bool atomic = false, float extraWidth = 0)
+        => InlineItem(text, font, atomic, extraWidth);
+
+    /// An object `width` pixels wide; `font` sets the spaces around it.
+    static InlineItem object(float width, Font font)
+        => InlineItem(null, font, true, 0, true, width);
+}
+
+/// What a segment is, which decides how a line treats it.
+enum SegmentKind : ubyte
+{
+    text,
+    /// A collapsible space: hangs past the end of a line, dropped at a line's start.
+    space,
+    /// A `pre-wrap` space run: kept, but hangs where the line wraps.
+    preservedSpace,
+    /// A `pre-wrap` tab: advances to the next tab stop.
+    tab,
+    /// U+00AD: invisible, unless a line breaks after it, then a hyphen.
+    softHyphen,
+    /// U+200B: invisible, a break opportunity.
+    zeroWidthBreak,
+    /// A `pre-wrap` newline: ends its line.
+    hardBreak,
+    /// An inline object.
+    box,
+}
+
+/// Bits of `Prepared.flags`.
+enum SegmentFlag : ubyte
+{
+    /// A line may end after this segment.
+    breakAfter = 1,
+    /// A line must end after this segment.
+    mandatory = 2,
+    /// The segment holds more than one grapheme cluster, and may be split between them.
+    splittable = 4,
+}
+
+/// Where a piece draws nothing (white space, controls).
+enum ubyte noFace = ubyte.max;
+
+/// A run inside a segment in one face and at one bidi level.
+struct Piece
+{
+    /// Byte range in `Prepared.text`.
+    uint start, end;
+    /// The piece's first grapheme cluster within its segment.
+    uint firstCluster;
+    /// Offset from the segment's start, and advance, in pixels.
+    float x = 0, width = 0;
+    /// Position in the item font's stack; `noFace` for white space and boxes.
+    ubyte face = noFace;
+    /// UAX #9 embedding level.
+    ubyte level;
+}
+
+/// What a paragraph knows about one of its items.
+struct ItemInfo
+{
+    Font font;
+    /// Padding charged on each line the item reaches.
+    float extraWidth = 0;
+    /// The item's byte range in `Prepared.text`.
+    uint start, end;
+    /// The advances of a hyphen and of a space in the item's font.
+    float hyphenWidth = 0, spaceWidth = 0;
+    bool box, atomic;
+}
+
+/**
+A prepared paragraph: parallel arrays layout walks without allocating.
+Move-only; reuse one value across `prepare` calls to reuse its storage.
+*/
+struct Prepared
+{
+    package Vec!char text_;
+    package Vec!uint starts_;
+    package Vec!float widths_;
+    package Vec!SegmentKind kinds_;
+    package Vec!ubyte flags_;
+    package Vec!ushort items_;
+    package Vec!uint clusterIndex_;
+    package Vec!uint clusterEnds_;
+    package Vec!float clusterAdvances_;
+    package Vec!uint pieceIndex_;
+    package Vec!Piece pieces_;
+    package Vec!ItemInfo itemInfo_;
+    package float tabStop_ = 0;
+    package ubyte baseLevel_;
+    package bool hasBidi_;
+    package bool multiItem_;
+    // The fast path's units: one per break opportunity, when every segment
+    // is plain text, a collapsible space or a zero-width break (no padding,
+    // hyphens, tabs or forced breaks). `chunkOf_[segment]` is the chunk a
+    // segment starts, or `noChunk`.
+    package Vec!Chunk chunks_;
+    package Vec!uint chunkSegment_;
+    package Vec!uint chunkOf_;
+    package PrepareOptions options_;
+
+    @disable this(this);
+
+    @safe pure nothrow @nogc:
+
+    /// The normalized text; every byte range below is into it.
+    const(char)[] text() const return => text_[];
+    /// Segment count.
+    size_t length() const => widths_.length;
+    /// Per segment: start byte; one more entry for the text's end.
+    const(uint)[] starts() const return => starts_[];
+    /// Per segment: advance in pixels (tabs, breaks and soft hyphens: 0).
+    const(float)[] widths() const return => widths_[];
+    /// Per segment: what it is.
+    const(SegmentKind)[] kinds() const return => kinds_[];
+    /// Per segment: `SegmentFlag` bits.
+    const(ubyte)[] flags() const return => flags_[];
+    /// The drawable runs; segment `i`'s are `pieces[pieceRange(i)]`.
+    const(Piece)[] pieces() const return => pieces_[];
+    /// Per item: its font, padding and range.
+    const(ItemInfo)[] itemInfo() const return => itemInfo_[];
+    /// The paragraph's base level: 0 left-to-right, 1 right-to-left.
+    ubyte baseLevel() const => baseLevel_;
+    /// Whether any piece is right-to-left.
+    bool hasBidi() const => hasBidi_;
+    /// The options the paragraph was prepared with.
+    PrepareOptions options() const => options_;
+    /// The tab stop interval, in pixels.
+    float tabStop() const => tabStop_;
+
+    /// Segment `i`'s text.
+    const(char)[] segmentText(size_t i) const return => text_[starts_[i] .. starts_[i + 1]];
+    /// The item segment `i` belongs to.
+    size_t itemOf(size_t i) const => multiItem_ ? items_[i] : 0;
+    /// Segment `i`'s pieces, as indices into `pieces`.
+    size_t[2] pieceRange(size_t i) const => [pieceIndex_[i], pieceIndex_[i + 1]];
+
+    /// Grapheme clusters in segment `i`.
+    uint clusterCount(size_t i) const
+    {
+        const n = clusterIndex_[i + 1] - clusterIndex_[i];
+        return n ? n : 1;
+    }
+
+    /// The advance of segment `i`'s first `k` clusters, in pixels.
+    float clusterPrefix(size_t i, uint k) const
+    {
+        if (k == 0)
+            return 0;
+        const first = clusterIndex_[i];
+        const n = clusterIndex_[i + 1] - first;
+        if (n == 0 || k >= n)
+            return widths_[i];
+        return clusterAdvances_[first + k - 1];
+    }
+
+    /// The byte where segment `i`'s cluster `k` starts.
+    uint clusterStart(size_t i, uint k) const
+    {
+        if (k == 0)
+            return starts_[i];
+        const first = clusterIndex_[i];
+        const n = clusterIndex_[i + 1] - first;
+        if (n == 0 || k >= n)
+            return starts_[i + 1];
+        return clusterEnds_[first + k - 1];
+    }
+
+    /// Empties the paragraph, keeping its storage.
+    void clear()
+    {
+        text_.clear(releaseStorage: false);
+        starts_.clear(releaseStorage: false);
+        widths_.clear(releaseStorage: false);
+        kinds_.clear(releaseStorage: false);
+        flags_.clear(releaseStorage: false);
+        items_.clear(releaseStorage: false);
+        clusterIndex_.clear(releaseStorage: false);
+        clusterEnds_.clear(releaseStorage: false);
+        clusterAdvances_.clear(releaseStorage: false);
+        pieceIndex_.clear(releaseStorage: false);
+        pieces_.clear(releaseStorage: false);
+        itemInfo_.clear(releaseStorage: false);
+        tabStop_ = 0;
+        baseLevel_ = 0;
+        hasBidi_ = multiItem_ = false;
+        options_ = PrepareOptions.init;
+        chunks_.clear(releaseStorage: false);
+        chunkSegment_.clear(releaseStorage: false);
+        chunkOf_.clear(releaseStorage: false);
+        starts_ ~= 0u;
+        clusterIndex_ ~= 0u;
+        pieceIndex_ ~= 0u;
+    }
+
+    /// Bytes of storage the paragraph holds.
+    size_t bytes() const
+        => text_.capacity + starts_.capacity * 4 + widths_.capacity * 4 + kinds_.capacity + flags_.capacity
+            + items_.capacity * 2 + (clusterIndex_.capacity + clusterEnds_.capacity + clusterAdvances_.capacity
+            + pieceIndex_.capacity + chunkSegment_.capacity + chunkOf_.capacity) * 4
+            + pieces_.capacity * Piece.sizeof + itemInfo_.capacity * ItemInfo.sizeof + chunks_.capacity * Chunk.sizeof;
+
+    /// Whether lines can be filled chunk by chunk (see `Chunk`).
+    bool chunked() const => chunks_.length != 0;
+}
+
+/// Prepares `text` in `font` into `dst`: the segment count, or why not.
+LayoutResult!size_t prepare(ref TextEngine engine, ref Prepared dst, scope const(char)[] text, in Font font,
+    in PrepareOptions options = PrepareOptions.init) @safe nothrow @nogc
+{
+    InlineItem[1] one = [InlineItem.of(text, font)];
+    // `prepareInline` borrows the items only for the call.
+    auto r = () @trusted { return prepareInline(engine, dst, one[], options); }();
+    dst.multiItem_ = false;
+    return r;
+}
+
+/**
+Prepares `items` as one paragraph into `dst`: the segment count, or why not.
+In `white-space: normal` the spaces between items collapse as between
+words, and an atomic item's own leading and trailing spaces are dropped.
+*/
+LayoutResult!size_t prepareInline(ref TextEngine engine, ref Prepared dst, scope const(InlineItem)[] items,
+    in PrepareOptions options = PrepareOptions.init) @safe nothrow @nogc
+{
+    dst.clear();
+    auto r = prepareImpl(engine, dst, items, options);
+    if (r.hasError)
+        dst.clear();
+    return r;
+}
+
+private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, scope const(InlineItem)[] items,
+    in PrepareOptions options) @safe nothrow @nogc
+{
+    if (items.length > ushort.max)
+        return layoutErr!size_t(LayoutErrorKind.tooManyItems, items.length);
+    foreach (i, ref it; items)
+    {
+        if (!(it.font.size > 0 && it.font.size < float.infinity) || !(it.extraWidth >= 0)
+            || it.box && !(it.boxWidth >= 0 && it.boxWidth < float.infinity)
+            || !(it.font.letterSpacing > -float.infinity && it.font.letterSpacing < float.infinity))
+            return layoutErr!size_t(LayoutErrorKind.invalidArgument, i);
+        if (!it.font.stack.length)
+            return layoutErr!size_t(LayoutErrorKind.emptyStack, i);
+        foreach (id; it.font.stack.faces)
+            if (!engine.has(id))
+                return layoutErr!size_t(LayoutErrorKind.unknownFace, i);
+    }
+    auto s = &engine.scratch;
+    p.options_ = options;
+    p.multiItem_ = true;
+    const pre = options.whiteSpace == WhiteSpace.preWrap;
+
+    // 1. Normalized text and item ranges.
+    size_t total;
+    foreach (ref it; items)
+        total += it.box ? 3 : it.text.length;
+    if (total >= uint.max)
+        return layoutErr!size_t(LayoutErrorKind.textTooLong, total);
+    p.text_.reserve(total);
+    foreach (ref it; items)
+    {
+        ItemInfo info;
+        info.font = it.font;
+        info.extraWidth = it.extraWidth;
+        info.box = it.box;
+        info.atomic = it.atomic;
+        info.start = cast(uint) p.text_.length;
+        if (it.box)
+            p.text_ ~= "￼";
+        else if (pre)
+            appendPreWrap(p.text_, it.text);
+        else
+            appendCollapsed(p.text_, it.text, it.atomic);
+        info.end = cast(uint) p.text_.length;
+        info.hyphenWidth = engine.width(it.font, "-");
+        info.spaceWidth = engine.width(it.font, " ");
+        p.itemInfo_ ~= info;
+    }
+    if (items.length)
+        p.tabStop_ = options.tabSize * p.itemInfo_[0].spaceWidth;
+    const text = p.text_[];
+
+    // 2. Tokens and UAX #14 opportunities.
+    s.tokens.length = text.length;
+    const dec = decodePrefix(text, s.tokens[], UtfMode.replacement);
+    if (dec.written > text.length)
+        return layoutErr!size_t(LayoutErrorKind.invalidArgument);
+    s.tokens.length = dec.written;
+    const n = s.tokens.length;
+    const tokens = s.tokens[];
+    s.bounds.length = n + 1;
+    s.lineBreak.length = n;
+    const lb = lineOpportunities(tokens, s.bounds[], s.lineBreak[]);
+    if (lb.status != UnicodeStatus.ok)
+        return layoutErr!size_t(lb.status);
+    const bounds = s.bounds[];
+
+    // The item of each token.
+    s.tokenItem.length = n;
+    {
+        size_t it;
+        foreach (k, ref t; tokens)
+        {
+            while (it + 1 < items.length && t.start >= p.itemInfo_[it].end)
+                ++it;
+            s.tokenItem[k] = cast(ushort) it;
+        }
+    }
+    const tokenItem = s.tokenItem[];
+
+    // 3. Bidi levels per token, by paragraph (pre-wrap newlines separate them).
+    s.levels.length = n;
+    s.levels[][] = 0;
+    p.baseLevel_ = options.direction == BidiDirection.rtl ? 1 : 0;
+    bool anyRtl = options.direction == BidiDirection.rtl;
+    foreach (ref t; tokens)
+    {
+        const c = bidiClass(t.scalar);
+        if (c == BidiClass.R || c == BidiClass.AL || c == BidiClass.RLE || c == BidiClass.RLO
+            || c == BidiClass.RLI)
+        {
+            anyRtl = true;
+            break;
+        }
+    }
+    if (anyRtl)
+    {
+        const r = resolveLevels(*s, options.direction, p.baseLevel_);
+        if (r != UnicodeStatus.ok)
+            return layoutErr!size_t(r);
+    }
+    const levels = s.levels[];
+
+    // 4. Segment boundaries, as token indices.
+    SegmentKind kindOf(size_t k)
+    {
+        if (items[tokenItem[k]].box)
+            return SegmentKind.box;
+        // An atomic item is one segment of text, as an inline-block is laid
+        // out whole: its white space neither hangs nor stretches, so it is
+        // measured and drawn with the rest. Its first scalar must not decide
+        // what the whole item is.
+        if (items[tokenItem[k]].atomic)
+            return SegmentKind.text;
+        const c = tokens[k].scalar;
+        if (c == ' ')
+            return pre ? SegmentKind.preservedSpace : SegmentKind.space;
+        if (c == '\t' && pre)
+            return SegmentKind.tab;
+        if (c == '\n' && pre)
+            return SegmentKind.hardBreak;
+        if (c == 0xAD)
+            return SegmentKind.softHyphen;
+        if (c == 0x200B)
+            return SegmentKind.zeroWidthBreak;
+        return SegmentKind.text;
+    }
+    static bool single(SegmentKind k) => k == SegmentKind.tab || k == SegmentKind.hardBreak
+        || k == SegmentKind.softHyphen || k == SegmentKind.zeroWidthBreak;
+    bool letterish(size_t k)
+    {
+        const gc = generalCategory(tokens[k].scalar);
+        return gc >= GeneralCategory.L && gc <= GeneralCategory.Lu
+            || gc >= GeneralCategory.M && gc <= GeneralCategory.Mn
+            || gc >= GeneralCategory.N && gc <= GeneralCategory.No;
+    }
+    bool keptAll(size_t k) => options.wordBreak == WordBreak.keepAll
+        && bounds[k].kind == UnicodeBoundaryKind.allowed && letterish(k - 1) && letterish(k);
+
+    s.segmentTokens.clear(releaseStorage: false);
+    s.segmentTokens ~= 0u;
+    foreach (k; 1 .. n)
+    {
+        const itA = tokenItem[k - 1], itB = tokenItem[k];
+        bool cut;
+        if (itA != itB)
+            cut = true;
+        else if (items[itA].atomic)
+            cut = false;
+        else
+        {
+            const ka = kindOf(k - 1), kb = kindOf(k);
+            if (ka != kb || single(ka) || single(kb))
+                cut = true;
+            else if (bounds[k].kind != UnicodeBoundaryKind.prohibited)
+                cut = !keptAll(k);
+        }
+        if (cut)
+            s.segmentTokens ~= cast(uint) k;
+    }
+    if (n)
+        s.segmentTokens ~= cast(uint) n;
+    const segTok = s.segmentTokens[];
+    const segCount = n ? segTok.length - 1 : 0;
+
+    // 5. Segments, measured.
+    p.starts_.length = 0;
+    p.clusterIndex_.length = 0;
+    p.pieceIndex_.length = 0;
+    p.starts_.reserve(segCount + 1);
+    p.widths_.reserve(segCount);
+    p.kinds_.reserve(segCount);
+    p.flags_.reserve(segCount);
+    p.items_.reserve(segCount);
+    foreach (seg; 0 .. segCount)
+    {
+        const k0 = segTok[seg], k1 = segTok[seg + 1];
+        const item = tokenItem[k0];
+        const start = cast(uint) tokens[k0].start;
+        const end = k1 < n ? cast(uint) tokens[k1].start : cast(uint) text.length;
+        const kind = kindOf(k0);
+        ubyte f;
+        if (k1 < n)
+        {
+            const b = bounds[k1].kind;
+            const itemEdge = tokenItem[k1] != item && (items[item].atomic || items[tokenItem[k1]].atomic);
+            if (b == UnicodeBoundaryKind.mandatory || kind == SegmentKind.hardBreak)
+                f |= SegmentFlag.breakAfter | SegmentFlag.mandatory;
+            else if (itemEdge || b == UnicodeBoundaryKind.allowed && !keptAll(k1))
+                f |= SegmentFlag.breakAfter;
+        }
+        else
+            f |= SegmentFlag.breakAfter;
+        p.starts_ ~= start;
+        p.items_ ~= item;
+        p.kinds_ ~= kind;
+        p.clusterIndex_ ~= cast(uint) p.clusterEnds_.length;
+        p.pieceIndex_ ~= cast(uint) p.pieces_.length;
+
+        const info = p.itemInfo_[item];
+        float w = 0;
+        final switch (kind)
+        {
+        case SegmentKind.text:
+            w = measureSegment(engine, p, info.font, start, end, k0);
+            if (p.clusterIndex_[seg] != p.clusterEnds_.length && !items[item].atomic)
+                f |= SegmentFlag.splittable;
+            break;
+        case SegmentKind.space:
+        case SegmentKind.preservedSpace:
+            w = info.spaceWidth * (end - start);
+            p.pieces_ ~= Piece(start, end, 0, 0, w, noFace, levels[k0]);
+            break;
+        case SegmentKind.tab:
+            p.pieces_ ~= Piece(start, end, 0, 0, 0, noFace, levels[k0]);
+            break;
+        case SegmentKind.box:
+            w = items[item].boxWidth;
+            p.pieces_ ~= Piece(start, end, 0, 0, w, noFace, levels[k0]);
+            break;
+        case SegmentKind.softHyphen:
+        case SegmentKind.zeroWidthBreak:
+        case SegmentKind.hardBreak:
+            break;
+        }
+        p.widths_ ~= w;
+        p.flags_ ~= f;
+    }
+    p.starts_ ~= cast(uint) text.length;
+    p.clusterIndex_ ~= cast(uint) p.clusterEnds_.length;
+    p.pieceIndex_ ~= cast(uint) p.pieces_.length;
+    buildChunks(p);
+    p.hasBidi_ = p.baseLevel_ != 0;
+    foreach (ref pc; p.pieces_[])
+        p.hasBidi_ |= (pc.level & 1) != 0;
+    return layoutOk(cast(size_t) segCount);
+}
+
+/**
+A run between two break opportunities, for the fast path: `content` is its
+advance through its last visible segment, `trail` the collapsible spaces
+after that, which hang at a line's end.
+*/
+struct Chunk
+{
+    float content = 0, trail = 0;
+}
+
+/// `Prepared.chunkOf_` for a segment that starts no chunk.
+package enum uint noChunk = uint.max;
+
+private void buildChunks(ref Prepared p) @safe pure nothrow @nogc
+{
+    const n = p.length;
+    if (!n || p.options_.whiteSpace != WhiteSpace.normal)
+        return;
+    foreach (ref it; p.itemInfo_[])
+        if (it.extraWidth != 0)
+            return;
+    foreach (i; 0 .. n)
+    {
+        const k = p.kinds_[i];
+        if (!(k == SegmentKind.text || k == SegmentKind.space || k == SegmentKind.zeroWidthBreak
+                || k == SegmentKind.box) || (p.flags_[i] & SegmentFlag.mandatory) && i + 1 < n)
+            return;
+    }
+    p.chunkOf_.length = n;
+    p.chunkOf_[][] = noChunk;
+    float content = 0, trail = 0;
+    uint first = 0;
+    foreach (i; 0 .. n)
+    {
+        const k = p.kinds_[i];
+        if (k == SegmentKind.space)
+            trail += p.widths_[i];
+        else if (k != SegmentKind.zeroWidthBreak)
+        {
+            content += trail + p.widths_[i];
+            trail = 0;
+        }
+        if (p.flags_[i] & SegmentFlag.breakAfter)
+        {
+            p.chunkOf_[first] = cast(uint) p.chunks_.length;
+            p.chunks_ ~= Chunk(content, trail);
+            p.chunkSegment_ ~= first;
+            content = trail = 0;
+            first = cast(uint) i + 1;
+        }
+    }
+    p.chunkSegment_ ~= cast(uint) n;
+}
+
+private bool collapsible(char c) @safe pure nothrow @nogc
+    => c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+
+private void appendCollapsed(ref Vec!char buf, scope const(char)[] s, bool atomic) @safe pure nothrow @nogc
+{
+    if (atomic)
+    {
+        while (s.length && collapsible(s[0]))
+            s = s[1 .. $];
+        while (s.length && collapsible(s[$ - 1]))
+            s = s[0 .. $ - 1];
+    }
+    foreach (c; s)
+    {
+        if (!collapsible(c))
+            buf ~= c;
+        else if (buf.length && buf[$ - 1] != ' ') // never leading, never doubled
+            buf ~= ' ';
+    }
+}
+
+private void appendPreWrap(ref Vec!char buf, scope const(char)[] s) @safe pure nothrow @nogc
+{
+    foreach (i, c; s)
+    {
+        if (c == '\r')
+        {
+            if (i + 1 < s.length && s[i + 1] == '\n')
+                continue;
+            buf ~= '\n';
+        }
+        else
+            buf ~= c == '\f' ? ' ' : c;
+    }
+}
+
+// Cuts `text[start .. end]` into pieces by face and level, measures each,
+// and records per-cluster cumulative advances when the segment holds more
+// than one cluster. Returns the segment's advance in pixels.
+private float measureSegment(ref TextEngine engine, ref Prepared p, in Font font, uint start, uint end, size_t k0)
+    @safe nothrow @nogc
+{
+    auto s = &engine.scratch;
+    const tokens = s.tokens[];
+    const levels = s.levels[];
+    s.clusters.clear(releaseStorage: false);
+    size_t tok = k0;
+    uint at = start;
+    foreach (c; byGraphemeCluster(p.text_[start .. end]))
+    {
+        while (tok + 1 < tokens.length && tokens[tok + 1].start <= at)
+            ++tok;
+        at += cast(uint) c.slice.length;
+        s.clusters ~= ClusterSlot(at, engine.faceFor(font, c.slice), levels[tok]);
+    }
+    const cs = s.clusters[];
+    const many = cs.length > 1;
+    float x = 0;
+    uint clusterNo;
+    size_t i;
+    while (i < cs.length)
+    {
+        size_t j = i + 1;
+        while (j < cs.length && cs[j].face == cs[i].face && cs[j].level == cs[i].level)
+            ++j;
+        const pStart = i ? cs[i - 1].end : start;
+        const pEnd = cs[j - 1].end;
+        const id = font.stack.faces[cs[i].face];
+        const scale = engine.scale(id, font.size);
+        const r = engine.face(id).measure(p.text_[pStart .. pEnd]);
+        const count = cast(uint) (j - i);
+        const w = cast(float) (r.advance * scale) + font.letterSpacing * count;
+        if (many)
+        {
+            if (r.clusterEnds.length == count)
+                foreach (q; 0 .. count)
+                {
+                    p.clusterEnds_ ~= pStart + r.clusterEnds[q];
+                    p.clusterAdvances_ ~= x + cast(float) (r.clusterAdvances[q] * scale) + font.letterSpacing * (q + 1);
+                }
+            else if (count == 1)
+            {
+                p.clusterEnds_ ~= pEnd;
+                p.clusterAdvances_ ~= x + w;
+            }
+            else // the face clustered differently from base: spread evenly
+                foreach (q; 0 .. count)
+                {
+                    p.clusterEnds_ ~= cs[i + q].end;
+                    p.clusterAdvances_ ~= x + w * (q + 1) / count;
+                }
+        }
+        p.pieces_ ~= Piece(pStart, pEnd, clusterNo, x, w, cs[i].face, cs[i].level);
+        x += w;
+        clusterNo += count;
+        i = j;
+    }
+    return x;
+}
+
+private UnicodeStatus resolveLevels(ref Scratch s, BidiDirection direction, ref ubyte baseLevel)
+    @safe nothrow @nogc
+{
+    const tokens = s.tokens[];
+    size_t from;
+    bool first = true;
+    while (from < tokens.length)
+    {
+        size_t to = from;
+        while (to < tokens.length && tokens[to].scalar != '\n')
+            ++to;
+        if (to < tokens.length)
+            ++to; // the separator ends its paragraph
+        const part = tokens[from .. to];
+        s.bidiCells.length = part.length;
+        s.bidiSequence.length = part.length;
+        s.bidiVisual.length = part.length;
+        BidiWorkspace ws;
+        ws.cells = s.bidiCells[];
+        ws.sequence = s.bidiSequence[];
+        ws.visualToLogical = s.bidiVisual[];
+        const r = resolveBidiParagraph(part, direction, ws);
+        if (r.outcome.status != UnicodeStatus.ok)
+            return r.outcome.status;
+        foreach (k, ref c; r.paragraph.cells)
+            s.levels[from + k] = c.level == ubyte.max ? r.paragraph.baseLevel : c.level;
+        if (first)
+            baseLevel = r.paragraph.baseLevel;
+        first = false;
+        from = to;
+    }
+    return UnicodeStatus.ok;
+}
+
+private alias Scratch = typeof(TextEngine.scratch);
+
+version (unittest)
+{
+    import sparkles.text_layout.font : fixedSetup;
+}
+
+@("text_layout.prepare.words")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "hello  world\tagain", f).value == 5);
+    assert(p.text == "hello world again"); // collapsed
+    assert(p.kinds[1] == SegmentKind.space);
+    assert(p.widths[0] == 25 && p.widths[1] == 5);
+    assert(!(p.flags[0] & SegmentFlag.breakAfter) && p.flags[1] & SegmentFlag.breakAfter);
+    assert(p.flags[0] & SegmentFlag.splittable);
+    assert(p.clusterPrefix(0, 2) == 10 && p.clusterStart(0, 2) == 2);
+    // Re-preparing reuses the value.
+    assert(prepare(e, p, "a b", f).value == 3 && p.text == "a b");
+}
+
+@("text_layout.prepare.preWrap")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    PrepareOptions o = { whiteSpace: WhiteSpace.preWrap };
+    assert(prepare(e, p, "a  b\n\tc\r\nd", f, o).hasValue);
+    assert(p.text == "a  b\n\tc\nd");
+    with (SegmentKind)
+        assert(p.kinds == [text, preservedSpace, text, hardBreak, tab, text, hardBreak, text]);
+    assert(p.widths[1] == 10);
+    assert(p.flags[3] & SegmentFlag.mandatory);
+}
+
+@("text_layout.prepare.cjkAndKeepAll")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "春天到了", f).value == 4); // UAX #14 breaks between ideographs
+    PrepareOptions o = { wordBreak: WordBreak.keepAll };
+    assert(prepare(e, p, "春天到了", f, o).value == 1);
+}
+
+@("text_layout.prepare.hyphens")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "hy­phen well-known", f).hasValue);
+    assert(p.kinds[1] == SegmentKind.softHyphen && p.flags[1] & SegmentFlag.breakAfter);
+    assert(p.segmentText(4) == "well-" && p.segmentText(5) == "known");
+}
+
+@("text_layout.prepare.inline.atomicAndBox")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    InlineItem[4] items = [
+        InlineItem.of("Ship ", f),
+        InlineItem.of(" @maya ", f, true, 8),
+        InlineItem.of("'s note ", f),
+        InlineItem.object(20, f),
+    ];
+    assert(prepareInline(e, p, items[]).hasValue);
+    assert(p.text == "Ship @maya's note ￼");
+    assert(p.segmentText(2) == "@maya");
+    assert(p.flags[2] & SegmentFlag.breakAfter); // either side of an atomic item
+    assert(!(p.flags[2] & SegmentFlag.splittable));
+    assert(p.kinds[$ - 1] == SegmentKind.box && p.widths[$ - 1] == 20);
+    assert(p.itemOf(2) == 1);
+}
+
+@("text_layout.prepare.inline.atomicLeadingWhiteSpace")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    PrepareOptions o = { whiteSpace: WhiteSpace.preWrap };
+    // An atomic item is one text segment whatever its first scalar: a
+    // leading pre-wrap space, soft hyphen or zero-width space must not turn
+    // the whole item into white space and drop its glyphs.
+    foreach (text; [" foo", "­foo", "​foo"])
+    {
+        InlineItem[2] items = [InlineItem.of("a", f), InlineItem.of(text, f, true)];
+        assert(prepareInline(e, p, items[], o).value == 2);
+        assert(p.kinds[1] == SegmentKind.text && p.segmentText(1) == text);
+        assert(p.widths[1] == 20 && p.piece(1, 0).face == 0);
+        assert(!(p.flags[1] & SegmentFlag.splittable));
+    }
+}
+
+@("text_layout.prepare.bidi")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "abc אבג def", f).hasValue);
+    assert(p.hasBidi && p.baseLevel == 0);
+    assert(p.pieces[p.pieceRange(2)[0]].level == 1);
+    assert(prepare(e, p, "שלום world", f).hasValue);
+    assert(p.baseLevel == 1);
+}
+
+@("text_layout.prepare.errors")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "x", Font.init).error.kind == LayoutErrorKind.emptyStack);
+    Font bad = f;
+    bad.size = -1;
+    assert(prepare(e, p, "x", bad).error.kind == LayoutErrorKind.invalidArgument);
+    assert(p.length == 0);
+}

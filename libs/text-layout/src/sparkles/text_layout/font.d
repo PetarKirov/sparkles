@@ -1,0 +1,627 @@
+/**
+Faces, fallback stacks, and the engine that owns them.
+
+A $(LREF TextEngine) owns up to $(LREF TextEngine.maxFaces) faces, each one
+face of a font file at one point of its design space (variable-font
+coordinates), shaped through `sparkles:font`'s engine. A face measures in
+$(B design units): a width it caches holds at every pixel size, so a
+paragraph prepared at 16 px and again at 20 px shapes each word once.
+
+A $(LREF FontStack) is a primary face and its fallbacks, chosen per grapheme
+cluster by coverage; a $(LREF Font) is a stack at a pixel size with an
+optional letter spacing, the value an inline item names. Both are plain
+values of face ids: they hold no pointers, and copy freely.
+
+A fixed-advance face measures every scalar at a constant advance without a
+file: the deterministic stand-in tests and benchmarks use, the counterpart of
+pretext's injected `OffscreenCanvas`.
+
+Everything here is `nothrow @nogc`; failures are $(LREF LayoutResult)s.
+*/
+module sparkles.text_layout.font;
+
+import sparkles.base.text.grapheme : byGraphemeCluster;
+import sparkles.base.text.utf : decodeToken, UtfMode;
+import sparkles.base.unique : makeUnique, Unique;
+import sparkles.font.cluster_shaping : ClusterGlyph, ClusterShaper, closeClusterShaper, maxClusterGlyphs,
+    openClusterShaper, shapeCluster;
+import sparkles.font.cmap : CharMap, charMap;
+import sparkles.font.errors : FontError, Tag;
+import sparkles.font.face : Face, openFace;
+import sparkles.font.instance : Instance, InstanceSize, instance, UserCoordinate;
+import sparkles.font.tables : hhea;
+import sparkles.font.units : Ppem;
+
+import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
+import sparkles.text_layout.run_cache : CachedRun, RunCache, runHash, Vec;
+
+/// A face of a `TextEngine`.
+struct FaceId
+{
+    ubyte value = ubyte.max;
+
+    /// Whether this names a face at all.
+    bool valid() const @safe pure nothrow @nogc => value != ubyte.max;
+}
+
+/// A face's vertical metrics, in design units (`hhea`).
+struct FaceMetrics
+{
+    int ascender;  /// above the baseline, positive
+    int descender; /// below the baseline, positive
+    int lineGap;   /// extra leading the face recommends
+}
+
+/// How a face is used beyond plain coverage.
+enum FaceRole : ubyte
+{
+    text,
+    /// Preferred for clusters that ask for emoji presentation.
+    emoji,
+}
+
+/// The most variation coordinates a face keeps.
+enum maxFaceCoordinates = 8;
+
+/**
+One face at one instance. Owned by a `TextEngine` at a stable address (its
+shaper points at its instance); read through `TextEngine.face`.
+*/
+struct FlowFace
+{
+    private const(ubyte)[] bytes_;
+    private uint index_;
+    private Face face_;
+    private Instance instance_;
+    private CharMap cmap_;
+    private bool hasCmap_;
+    private ClusterShaper* shaper_;
+    private ushort unitsPerEm_ = 1000;
+    private FaceMetrics metrics_;
+    private double fixedAdvance_ = double.nan;
+    private FaceRole role_;
+    private ulong contentHash_;
+    private UserCoordinate[maxFaceCoordinates] coordinates_;
+    private ubyte coordinateCount_;
+    private RunCache cache_;
+
+    @disable this(this);
+
+    ~this() @safe nothrow @nogc
+    {
+        // The shaper is this face's own, opened by `openFace`; nothing else
+        // closes it.
+        if (shaper_ !is null)
+            () @trusted { closeClusterShaper(shaper_); }();
+        shaper_ = null;
+    }
+
+    @safe pure nothrow @nogc
+    {
+        /// The design units per em.
+        ushort unitsPerEm() const => unitsPerEm_;
+        /// The face's vertical metrics, in design units.
+        FaceMetrics metrics() const => metrics_;
+        /// The bytes the face was opened from (empty for a fixed-advance face).
+        const(ubyte)[] bytes() const => bytes_;
+        /// The face index within its file.
+        uint index() const => index_;
+        /// The variation coordinates the face was opened at.
+        const(UserCoordinate)[] coordinates() const return => coordinates_[0 .. coordinateCount_];
+        /// A hash of (bytes, index, coordinates) that samples the bytes (their
+        /// length and first and last 4 KiB): equal for two same-length files
+        /// that differ only between, so it keys a face with its storage, not
+        /// content wherever it is (a renderer given it must not match other
+        /// storage by it, as `VulkanCanvas.flowFace` does not).
+        ulong contentHash() const => contentHash_;
+        /// How the face is used.
+        FaceRole role() const => role_;
+        /// Whether this is a fixed-advance stand-in.
+        bool isFixed() const => fixedAdvance_ == fixedAdvance_;
+        /// Distinct runs measured so far.
+        size_t cachedRuns() const => cache_.length;
+        /// Bytes the measured-width cache holds.
+        size_t cacheBytes() const => cache_.bytes;
+
+        /// Whether the face maps `cp` (default ignorables count as mapped).
+        bool covers(dchar cp) const
+        {
+            if (isFixed || ignorable(cp))
+                return true;
+            return hasCmap_ && cmap_.glyph(cp) != 0;
+        }
+
+        /// Whether the face maps every scalar of `cluster`.
+        bool coversCluster(scope const(char)[] cluster) const
+        {
+            while (cluster.length)
+            {
+                const d = decodeToken(cluster);
+                if (!d.result.consumed || !covers(d.token.scalar))
+                    return false;
+                cluster = cluster[d.result.consumed .. $];
+            }
+            return true;
+        }
+    }
+
+    /**
+    Measures `text`, a run this face covers, as shaped with automatic
+    direction: its advance and, when it holds more than one grapheme
+    cluster, each cluster's end and cumulative advance, in design units.
+    Cached by text; the view is valid until the face measures another run.
+    */
+    CachedRun measure(scope const(char)[] text) @safe nothrow @nogc
+    {
+        const hash = runHash(text);
+        CachedRun hit;
+        if (cache_.find(text, hash, hit))
+            return hit;
+        enum inlineClusters = 64;
+        uint[inlineClusters] endsInline;
+        float[inlineClusters] advInline;
+        Vec!uint endsHeap;
+        Vec!float advHeap;
+        size_t count;
+        void record(uint end, float advance) @safe nothrow @nogc
+        {
+            if (count < inlineClusters && !endsHeap.length)
+            {
+                endsInline[count] = end;
+                advInline[count] = advance;
+            }
+            else
+            {
+                if (!endsHeap.length)
+                {
+                    endsHeap ~= endsInline[0 .. count];
+                    advHeap ~= advInline[0 .. count];
+                }
+                endsHeap ~= end;
+                advHeap ~= advance;
+            }
+            ++count;
+        }
+        const total = isFixed ? measureFixed(text, &record) : measureShaped(text, &record);
+        const(uint)[] ends = endsHeap.length ? endsHeap[] : endsInline[0 .. count];
+        const(float)[] adv = advHeap.length ? advHeap[] : advInline[0 .. count];
+        if (count <= 1)
+        {
+            ends = null;
+            adv = null;
+        }
+        return cache_.insert(text, hash, total, ends, adv);
+    }
+
+    private alias Record = void delegate(uint, float) @safe nothrow @nogc;
+
+    private double measureFixed(scope const(char)[] text, scope Record record) const @safe nothrow @nogc
+    {
+        double pen = 0;
+        uint at;
+        foreach (c; byGraphemeCluster(text))
+        {
+            // Every scalar advances, a mark or a vowel sign too (as a
+            // canvas measuring scalar by scalar would): `कि` is two.
+            for (size_t i = 0; i < c.slice.length;)
+            {
+                const d = decodeToken(c.slice[i .. $], UtfMode.replacement);
+                const cp = d.token.scalar;
+                pen += (cp >= 0x2E80 && cp < 0xFFFF) || cp >= 0x1F000 ? 2 * fixedAdvance_ : fixedAdvance_;
+                i += d.result.consumed ? d.result.consumed : 1;
+            }
+            at += cast(uint) c.slice.length;
+            record(at, cast(float) pen);
+        }
+        return pen;
+    }
+
+    // Shapes in chunks of whole clusters below the engine's per-call glyph
+    // bound, attributing each glyph's advance to the cluster holding its
+    // source byte.
+    private double measureShaped(scope const(char)[] text, scope Record record) @safe nothrow @nogc
+    {
+        enum chunkBytes = 3 * maxClusterGlyphs / 2;
+        ClusterGlyph[maxClusterGlyphs] glyphs;
+        uint[64] clusterEnd;
+        double[64] clusterAdv;
+        double pen = 0;
+        size_t chunkStart;
+        auto clusters = byGraphemeCluster(text);
+        while (chunkStart < text.length)
+        {
+            size_t n;
+            size_t chunkEnd = chunkStart;
+            while (!clusters.empty && n < clusterEnd.length)
+            {
+                const len = clusters.front.slice.length;
+                if (n && chunkEnd + len - chunkStart > chunkBytes)
+                    break;
+                chunkEnd += len;
+                clusterEnd[n] = cast(uint) chunkEnd;
+                clusterAdv[n] = 0;
+                ++n;
+                clusters.popFront();
+            }
+            if (!n)
+                break;
+            // `shaper_` is this face's live shaper (null shapes nothing), and
+            // the call writes at most `glyphs.length` glyphs into the local.
+            const got = () @trusted {
+                return shapeCluster(shaper_, text[chunkStart .. chunkEnd], unitsPerEm_, 1, glyphs[]);
+            }();
+            if (!got) // more glyphs than one call shapes, or an engine failure: half an em per cluster
+                foreach (i; 0 .. n)
+                    clusterAdv[i] = unitsPerEm_ / 2.0;
+            foreach (ref g; glyphs[0 .. got])
+            {
+                const at = chunkStart + g.cluster;
+                size_t k;
+                while (k + 1 < n && clusterEnd[k] <= at)
+                    ++k;
+                clusterAdv[k] += g.advance;
+            }
+            foreach (i; 0 .. n)
+            {
+                pen += clusterAdv[i];
+                record(clusterEnd[i], cast(float) pen);
+            }
+            chunkStart = chunkEnd;
+        }
+        return pen;
+    }
+}
+
+/// Whether `cp` is a default-ignorable, joining or modifier scalar no face needs to map alone.
+bool ignorable(dchar cp) @safe pure nothrow @nogc
+    => cp == 0x200B || cp == 0x200C || cp == 0x200D || cp == 0x2060 || cp == 0xFEFF
+        || (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0xE0100 && cp <= 0xE01EF)
+        || (cp >= 0xE0020 && cp <= 0xE007F) || cp == 0x00AD || (cp >= 0x1F3FB && cp <= 0x1F3FF)
+        || cp == 0x20E3;
+
+/// Whether a cluster asks for emoji presentation: a pictograph, or VS16.
+bool emojiPresentation(scope const(char)[] cluster) @safe pure nothrow @nogc
+{
+    while (cluster.length)
+    {
+        const d = decodeToken(cluster);
+        if (!d.result.consumed)
+            return false;
+        const cp = d.token.scalar;
+        if (cp == 0xFE0F || (cp >= 0x1F000 && cp <= 0x1FAFF)
+            || (cp >= 0x2600 && cp <= 0x27BF && cp != 0x2713 && cp != 0x2714))
+            return true;
+        cluster = cluster[d.result.consumed .. $];
+    }
+    return false;
+}
+
+/// A primary face and up to seven fallbacks, in order.
+struct FontStack
+{
+    /// The most faces one stack names.
+    enum capacity = 8;
+
+    private FaceId[capacity] ids_;
+    private ubyte count_;
+
+    @safe pure nothrow @nogc:
+
+    /// A stack of `faces`, primary first (at most `capacity`; extra are ignored).
+    this(scope const(FaceId)[] faces...)
+    {
+        foreach (f; faces)
+            if (count_ < capacity && f.valid)
+                ids_[count_++] = f;
+    }
+
+    /// The faces, primary first.
+    const(FaceId)[] faces() const return => ids_[0 .. count_];
+    /// How many faces.
+    size_t length() const => count_;
+    /// The primary face.
+    FaceId primary() const => count_ ? ids_[0] : FaceId.init;
+}
+
+/// A stack at a pixel size: what an inline item is set in.
+struct Font
+{
+    FontStack stack;
+    /// Pixels per em.
+    float size = 16;
+    /// Extra advance after every grapheme cluster, in pixels (CSS `letter-spacing`).
+    float letterSpacing = 0;
+}
+
+/**
+The faces a paragraph engine measures with, and the scratch preparation
+reuses between paragraphs. Non-copyable; keep one per thread (shaping
+objects are not shared).
+*/
+struct TextEngine
+{
+    /// Face slots per engine.
+    enum maxFaces = 64;
+
+    private Unique!FlowFace[maxFaces] faces_;
+    private ubyte count_;
+    package Scratch scratch;
+
+    @disable this(this);
+
+    /**
+    Opens face `index` of `bytes` at `coordinates` (user-space axis values;
+    empty for the default instance). The bytes are borrowed and must outlive
+    the engine. Opening the same (bytes, index, coordinates) twice returns the
+    same id.
+    */
+    LayoutResult!FaceId openFace(const(ubyte)[] bytes, uint index = 0,
+        scope const(UserCoordinate)[] coordinates = null, FaceRole role = FaceRole.text) @safe nothrow @nogc
+    {
+        import sparkles.font.face : fontOpenFace = openFace;
+
+        if (coordinates.length > maxFaceCoordinates)
+            return layoutErr!FaceId(LayoutErrorKind.invalidArgument, coordinates.length);
+        ulong hash = hashOf(bytes) ^ (ulong(index) << 56);
+        foreach (c; coordinates)
+            hash = hashOf(c.value, hashOf(c.tag.value, hash));
+        foreach (i; 0 .. count_)
+            if (faces_[i].get.contentHash_ == hash && faces_[i].get.bytes_ is bytes)
+                return layoutOk(FaceId(cast(ubyte) i));
+        if (count_ == maxFaces)
+            return layoutErr!FaceId(LayoutErrorKind.tooManyFaces, count_);
+
+        auto owner = makeUnique!FlowFace();
+        if (!owner)
+            return layoutErr!FaceId(LayoutErrorKind.invalidArgument);
+        auto f = owner.ptr;
+        f.bytes_ = bytes;
+        f.index_ = index;
+        f.role_ = role;
+        f.contentHash_ = hash;
+        f.coordinates_[0 .. coordinates.length] = coordinates[];
+        f.coordinateCount_ = cast(ubyte) coordinates.length;
+        auto opened = fontOpenFace(bytes, index);
+        if (opened.hasError)
+            return layoutErr!FaceId(opened.error, count_);
+        f.face_ = opened.value;
+        f.unitsPerEm_ = f.face_.unitsPerEm;
+        // Shaping at one pixel per design unit makes the shaper's pixels
+        // design units: a width then scales to any size by multiplication.
+        const ppem = Ppem.fromInteger(f.unitsPerEm_);
+        if (ppem.hasError)
+            return layoutErr!FaceId(ppem.error, count_);
+        auto inst = instance(f.face_, InstanceSize.pixels(ppem.value), coordinates);
+        if (inst.hasError)
+            return layoutErr!FaceId(inst.error, count_);
+        f.instance_ = inst.value;
+        auto cm = charMap(f.face_);
+        if (!cm.hasError)
+        {
+            f.cmap_ = cm.value;
+            f.hasCmap_ = true;
+        }
+        const hh = hhea(f.face_);
+        if (!hh.hasError)
+            f.metrics_ = FaceMetrics(hh.value.ascender, -cast(int) hh.value.descender, hh.value.lineGap);
+        // The shaper keeps a pointer to the instance: the face is heap-owned
+        // at a stable address, and its destructor closes the shaper first.
+        f.shaper_ = () @trusted { return openClusterShaper(&f.instance_); }();
+        if (f.shaper_ is null)
+            return layoutErr!FaceId(LayoutErrorKind.shapingUnavailable, count_);
+        faces_[count_] = owner.move();
+        return layoutOk(FaceId(count_++));
+    }
+
+    /**
+    A face without a file: every scalar advances `advance` design units of an
+    em of `unitsPerEm`, ideographs and emoji twice that; every scalar is
+    covered. For tests and benchmarks.
+    */
+    LayoutResult!FaceId fixedFace(double advance, ushort unitsPerEm = 1000, FaceRole role = FaceRole.text)
+        @safe nothrow @nogc
+    {
+        if (!(advance >= 0) || unitsPerEm == 0)
+            return layoutErr!FaceId(LayoutErrorKind.invalidArgument);
+        if (count_ == maxFaces)
+            return layoutErr!FaceId(LayoutErrorKind.tooManyFaces, count_);
+        auto owner = makeUnique!FlowFace();
+        if (!owner)
+            return layoutErr!FaceId(LayoutErrorKind.invalidArgument);
+        auto f = owner.ptr;
+        f.fixedAdvance_ = advance;
+        f.unitsPerEm_ = unitsPerEm;
+        f.role_ = role;
+        f.metrics_ = FaceMetrics(unitsPerEm * 4 / 5, unitsPerEm / 5, 0);
+        f.contentHash_ = 0x5eed_0000_0000 ^ (cast(ulong) (advance * 64) << 8) ^ count_;
+        faces_[count_] = owner.move();
+        return layoutOk(FaceId(count_++));
+    }
+
+    @safe nothrow @nogc
+    {
+        /// How many faces are open.
+        size_t faceCount() const pure => count_;
+
+        /// Whether `id` names a face of this engine.
+        bool has(FaceId id) const pure => id.value < count_;
+
+        /// Face `id`. It must be valid (`has`).
+        ref inout(FlowFace) face(FaceId id) inout pure return
+        in (has(id))
+            => faces_[id.value].get;
+
+        /// Pixels per design unit of face `id` at `size` px.
+        float scale(FaceId id, float size) const pure
+            => size / faces_[id.value].get.unitsPerEm_;
+
+        /// The primary face's ascender at `font`'s size, in pixels.
+        float ascent(in Font font) const pure
+            => font.stack.length ? face(font.stack.primary).metrics_.ascender * scale(font.stack.primary, font.size) : 0;
+
+        /// The primary face's descender at `font`'s size, positive, in pixels.
+        float descent(in Font font) const pure
+            => font.stack.length ? face(font.stack.primary).metrics_.descender * scale(font.stack.primary, font.size) : 0;
+
+        /**
+        The position in `font.stack` of the face `cluster` draws in: the first
+        emoji face that maps it when it asks for emoji presentation, else the
+        first text face that maps it, else any face that does, else the primary.
+        */
+        ubyte faceFor(in Font font, scope const(char)[] cluster) const pure
+        {
+            const ids = font.stack.faces;
+            if (emojiPresentation(cluster))
+                foreach (i, id; ids)
+                    if (face(id).role_ == FaceRole.emoji && face(id).coversCluster(cluster))
+                        return cast(ubyte) i;
+            foreach (i, id; ids)
+                if (face(id).role_ != FaceRole.emoji && face(id).coversCluster(cluster))
+                    return cast(ubyte) i;
+            foreach (i, id; ids)
+                if (face(id).coversCluster(cluster))
+                    return cast(ubyte) i;
+            return 0;
+        }
+
+        /// The advance of `text` drawn in `font` as one run, in pixels, fallback included.
+        float width(in Font font, scope const(char)[] text)
+        {
+            if (!font.stack.length)
+                return 0;
+            float w = 0;
+            size_t runStart;
+            ubyte runFace = ubyte.max;
+            size_t at;
+            size_t clusters;
+            foreach (c; byGraphemeCluster(text))
+            {
+                const f = faceFor(font, c.slice);
+                if (f != runFace)
+                {
+                    if (runFace != ubyte.max)
+                        w += runWidth(font, runFace, text[runStart .. at]);
+                    runStart = at;
+                    runFace = f;
+                }
+                at += c.slice.length;
+                ++clusters;
+            }
+            if (runFace != ubyte.max)
+                w += runWidth(font, runFace, text[runStart .. at]);
+            return w + font.letterSpacing * clusters;
+        }
+
+        private float runWidth(in Font font, ubyte k, scope const(char)[] text)
+        {
+            const id = font.stack.faces[k];
+            return cast(float) (faces_[id.value].get.measure(text).advance * scale(id, font.size));
+        }
+
+        /// Forgets every face's measured widths.
+        void clearCaches()
+        {
+            foreach (i; 0 .. count_)
+                faces_[i].get.cache_.clear();
+        }
+    }
+}
+
+// Preparation scratch, reused across paragraphs (see `prepare`).
+package struct Scratch
+{
+    import sparkles.base.text.bidi : BidiCell;
+    import sparkles.base.text.line_break : LineBreakWorkspaceEntry;
+    import sparkles.base.text.unicode_algorithm : UnicodeBoundary;
+    import sparkles.base.text.utf : UtfToken;
+
+    Vec!UtfToken tokens;
+    Vec!UnicodeBoundary bounds;
+    Vec!LineBreakWorkspaceEntry lineBreak;
+    Vec!ushort tokenItem;
+    Vec!ubyte levels;
+    Vec!uint segmentTokens;
+    Vec!BidiCell bidiCells;
+    Vec!size_t bidiSequence;
+    Vec!size_t bidiVisual;
+    Vec!ClusterSlot clusters;
+}
+
+package struct ClusterSlot
+{
+    uint end;
+    ubyte face;
+    ubyte level;
+}
+
+/**
+An engine with one fixed-advance face (advance `advance` em) and its font at
+`size` px: the package's tests' setup. A template outside `version
+(unittest)`, so a dependent's build sees the same package (BGV4).
+*/
+package void fixedSetup()(ref TextEngine e, out Font font, float size = 10, double advance = 0.5)
+{
+    const id = e.fixedFace(advance * 1000).value;
+    font = Font(FontStack(id), size);
+}
+
+@("text_layout.font.trustBoundary")
+@safe pure nothrow @nogc unittest
+{
+    // Only the calls into the shaping seam are trusted, never a whole function.
+    static bool safe(alias fn)()
+    {
+        foreach (a; __traits(getFunctionAttributes, fn))
+            if (a == "@trusted" || a == "@system")
+                return false;
+        return true;
+    }
+    static assert(safe!(FlowFace.measureShaped)());
+    static assert(safe!(FlowFace.__dtor)());
+    static assert(safe!(TextEngine.openFace)());
+    static assert(safe!(TextEngine.fixedFace)());
+}
+
+@("text_layout.font.fixedFace.measure")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    const id = e.fixedFace(500).value;
+    const r = e.face(id).measure("abc");
+    assert(r.advance == 1500);
+    assert(r.clusterEnds == [1, 2, 3]);
+    assert(r.clusterAdvances == [500f, 1000f, 1500f]);
+    assert(e.face(id).measure("abc").advance == 1500 && e.face(id).cachedRuns == 1);
+    assert(e.face(id).measure("é").clusterEnds.length == 0); // one cluster keeps no table
+    assert(e.face(id).measure("春").advance == 1000);       // ideographs are twice as wide
+    // Every scalar advances, not every cluster: `कि` is one cluster of two,
+    // and `é` written with a combining accent is two scalars too.
+    const ki = e.face(id).measure("कि");
+    assert(ki.advance == 1000 && ki.clusterEnds.length == 0);
+    assert(e.face(id).measure("ké").advance == 1500);
+    const font = Font(FontStack(id), 10);
+    assert(e.width(font, "abc") == 15);
+}
+
+@("text_layout.font.faceFor.emojiFirst")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    const text = e.fixedFace(500).value;
+    const emoji = e.fixedFace(600, 1000, FaceRole.emoji).value;
+    const font = Font(FontStack(text, emoji), 16);
+    assert(e.faceFor(font, "a") == 0);
+    assert(e.faceFor(font, "🚀") == 1);
+    assert(e.faceFor(font, "✅") == 1);
+}
+
+@("text_layout.font.limits")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    foreach (i; 0 .. TextEngine.maxFaces)
+        assert(e.fixedFace(500 + i).hasValue);
+    const full = e.fixedFace(1);
+    assert(full.hasError && full.error.kind == LayoutErrorKind.tooManyFaces);
+    assert(e.fixedFace(double.nan).error.kind == LayoutErrorKind.invalidArgument);
+}
