@@ -145,11 +145,8 @@ final class Demos
             if (painted_ == shotFrames)
                 h.screenshot(shotPath);
             if (painted_ > shotFrames + 10)
-                h.quit();
-            h.requestFrame();
+                return h.quit();
         }
-        else if (frame_.animating || hud)
-            h.requestFrame();
     }
 
     private void drawTabs(double width)
@@ -227,7 +224,6 @@ final class Demos
         );
         if (!mine)
             pages[current].event(frame_, inCss(e, kit.scale));
-        h.requestFrame();
     }
 }
 

@@ -5,7 +5,7 @@ import sparkles.base.driver_libc : reexecOntoDriverGlibc;
 import sparkles.base.logger : LogLevel;
 import sparkles.core_cli.args : Command, failRun, Flatten, Option, ranOk, runCli, RunExpected;
 import sparkles.ui_app.gui_options : GuiOptions, NativeOptions;
-import sparkles.ui_app.host : PointerUnit, RunConfig;
+import sparkles.ui_app.host : FramePacing, PointerUnit, RunConfig;
 import sparkles.ui_app.run : asRunResult;
 import sparkles.ui_app.run_app : runApp;
 
@@ -32,7 +32,7 @@ struct TextDemos
     @(Option("font-dir", description: "Where the faces are (default: $SPARKLES_FONTS_PATH).", placeholder: "DIR"))
     string fontDir;
 
-    @(Option("shot", description: "Capture a screenshot here after --shot-frames frames, then quit.", placeholder: "PATH"))
+    @(Option("shot", description: "Capture a screenshot here after --shot-frames refreshes, then quit.", placeholder: "PATH"))
     string shot;
 
     @(Option("shot-frames", description: "Frames to run before --shot captures."))
@@ -73,6 +73,9 @@ struct TextDemos
             native: native,
             motion: true, // hover, drag
             pointerUnit: PointerUnit.pixels,
+            // A game loop: every page animates or may, and a frame count
+            // (`--shot-frames`) is then a count of refreshes.
+            pacing: FramePacing.display,
         };
         if (!cfg.gui.noGui && !cfg.gui.tui)
             cfg.gui.gui = true;
