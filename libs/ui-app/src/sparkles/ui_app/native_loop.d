@@ -44,6 +44,7 @@ import sparkles.input : ColorSchemeEvent, Event, InputCapabilities, InputTextPoo
     touchPointer;
 import sparkles.ui.canvas : DrawOp;
 import sparkles.ui.effect : EffectRegistry;
+import sparkles.input.gesture : PointF;
 import sparkles.ui.geometry : Size;
 import sparkles.ui.image : ImageRegistry;
 import sparkles.ui_app.backend : Backend;
@@ -1047,6 +1048,15 @@ struct NativeHost
     int cellWidth() const scope @safe pure nothrow @nogc => session_.font.cellW;
     /// ditto
     int cellHeight() const scope @safe pure nothrow @nogc => session_.font.cellH;
+
+    /**
+    Where the pointer last was, in device pixels from the cells' origin
+    (`HST22`), whatever unit its events arrive in: an application laid out
+    in cells still places a pointer an effect draws — the CRT's — to the
+    pixel, and maps a position through it at full precision.
+    */
+    PointF pointerPixels() const scope @safe pure nothrow @nogc
+        => input_ is null ? PointF.init : PointF(input_.pointerX, input_.pointerY);
 
     /// ditto
     void fontSize(int px) @system => session_.setFontSize(px);
