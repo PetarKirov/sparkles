@@ -611,7 +611,8 @@ struct ExplorerTui
         // Header + tree through one widget pipeline. The tree is
         // viewport-sliced (guides are per-row, so slicing is safe).
         auto b = Builder();
-        const name = b.add(Widget(kind: WidgetKind.text, text: root,
+        // The root's own name, as the window titles it (hue plan `H3`).
+        const name = b.add(Widget(kind: WidgetKind.text, text: baseName(root),
             slot: focused ? Slot.chromeAccent : Slot.gutter,
             textStyle: TextStyle(bold: focused)));
         import std.conv : text;

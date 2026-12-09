@@ -25,7 +25,7 @@ names on its canvas.
 module cell_target;
 
 import sparkles.base.term_color : RgbColor;
-import sparkles.ui.canvas : DrawOp;
+import sparkles.ui.canvas : DrawOp, RuleEdge;
 import sparkles.ui.geometry : Point, Rect;
 import sparkles.ui_tui : CellStyle, Color, Grid, paintGrid;
 
@@ -38,6 +38,7 @@ enum isCellTarget(T) = is(typeof((ref T t, ref Grid src) {
     t.ops(RgbColor.init, (const(DrawOp)[]).init, 0, 0, Rect.init);
     t.tintBg(0, 0, Color.init);
     t.ruleCell(0, 0, CellStyle.init);
+    t.vrule(0, 0, 1, CellStyle.init);
     t.blit(src, 0, 0, Rect.init);
 }));
 
@@ -81,6 +82,13 @@ struct GridTarget
             grid.putText(cast(ushort) x, cast(ushort) y, "│", st);
         else
             at.style.fg = st.fg;
+    }
+
+    /// A divider down `h` cells from `(x, y)`: a `│` in each.
+    void vrule(int x, int y, int h, in CellStyle st) @safe
+    {
+        foreach (row; y .. y + h)
+            grid.putText(cast(ushort) x, cast(ushort) row, "│", st);
     }
 
     /// `src`'s cells copied in at `(dx, dy)`, keeping only the cells that land
@@ -334,6 +342,17 @@ struct CanvasTarget(C)
     /// The rule's glyph over the cell at `(x, y)`.
     void ruleCell(int x, int y, in CellStyle st)
         => canvas.textRun(Point(x, y), "│", Visual(fg: fgOf(st)));
+
+    /// A divider down `h` cells from `(x, y)`: the hairline a window
+    /// draws where the canvas has one, else a `│` in each cell.
+    void vrule(int x, int y, int h, in CellStyle st)
+    {
+        static if (__traits(compiles, canvas.rule(Rect.init, RuleEdge.centerX, Visual.init)))
+            canvas.rule(Rect(x, y, 1, h), RuleEdge.centerX, Visual(fg: fgOf(st)));
+        else
+            foreach (row; y .. y + h)
+                canvas.textRun(Point(x, row), "│", Visual(fg: fgOf(st)));
+    }
 
     /// `src`'s cells painted at `(dx, dy)`, keeping to `bounds` (surface cells).
     void blit(ref Grid src, int dx, int dy, in Rect bounds)
