@@ -259,9 +259,10 @@ struct GlyphRequest
     /// The cells the cluster takes, in pixels: a colour glyph larger than them
     /// is drawn smaller to fit, as the raylib arm fits it. 0 fits nothing.
     int fitWidth, fitHeight;
-    /// The interface face's type step the cluster draws in (`UVK20`), or -1
-    /// for the cell font and its fallbacks.
-    byte interfaceStep = -1;
+    /// The interface face's step the cluster draws in (`UVK20`) — a type
+    /// step, a free size or a flow face's size — or -1 for the cell font and
+    /// its fallbacks.
+    short interfaceStep = -1;
 }
 
 /// The most glyphs one cluster is drawn as: the font seam's cap
@@ -335,6 +336,48 @@ enum bool hasInterfaceFace(S) = shapesClusters!S && is(typeof((ref S s) {
 bool shownCodepoint(uint cp) @safe pure nothrow @nogc
     => cp != 0x200C && cp != 0x200D && !(cp >= 0xFE00 && cp <= 0xFE0F)
         && !(cp >= 0xE0020 && cp <= 0xE007F) && !(cp >= 0xE0100 && cp <= 0xE01EF);
+
+/**
+`direction`, or — where it is `automatic` — `rtl` when the first strong
+character of `text` (bidi class `L`, `R` or `AL`) is right to left: the
+direction a flow run is shaped and laid out in. Otherwise `automatic`, which
+leaves each piece's direction to the shaper's script guess.
+*/
+ClusterDirection resolvedFlowDirection(scope const(char)[] text, ClusterDirection direction)
+    @safe pure nothrow @nogc
+{
+    import sparkles.base.text.unicode_tables : BidiClass, bidiClass;
+    import sparkles.base.text.utf : decodeToken;
+
+    if (direction != ClusterDirection.automatic)
+        return direction;
+    while (text.length)
+    {
+        const decoded = decodeToken(text);
+        if (!decoded.result.consumed)
+            break;
+        const cls = bidiClass(cast(dchar) decoded.token.scalar);
+        if (cls == BidiClass.L)
+            break;
+        if (cls == BidiClass.R || cls == BidiClass.AL)
+            return ClusterDirection.rtl;
+        text = text[decoded.result.consumed .. $];
+    }
+    return ClusterDirection.automatic;
+}
+
+///
+@("ui_vulkan.painter.resolvedFlowDirection")
+@safe pure nothrow @nogc
+unittest
+{
+    assert(resolvedFlowDirection("hello", ClusterDirection.automatic) == ClusterDirection.automatic);
+    assert(resolvedFlowDirection("123 مرحبا", ClusterDirection.automatic)
+        == ClusterDirection.rtl, "digits are weak: Arabic is the first strong character");
+    assert(resolvedFlowDirection("שלום", ClusterDirection.automatic) == ClusterDirection.rtl);
+    assert(resolvedFlowDirection("abc ש", ClusterDirection.automatic) == ClusterDirection.automatic);
+    assert(resolvedFlowDirection("ש", ClusterDirection.ltr) == ClusterDirection.ltr);
+}
 
 /// An image source with no images: every image is the placeholder.
 struct NoImages
@@ -721,6 +764,56 @@ if (isImageSource!Images)
         return InterfaceStep.init;
     }
 
+    /**
+    The width `text` takes in the face of flow step `step`
+    (`VulkanCanvas.flowSizeStep`), in pixels, unrounded: the sum of the
+    advances its pieces are shaped to, in `direction` (`automatic` resolves
+    to right to left where the text's first strong character is, as
+    `resolvedFlowDirection` says). Unlike `interfaceWidthPx` it ignores
+    `interfaceFaces`: a flow face is asked for by name. Negative when the
+    source has no such step or no cell font is bound.
+    */
+    double flowWidthPx(int step, scope const(char)[] text,
+        ClusterDirection direction = ClusterDirection.automatic)
+    {
+        static if (drawsText && hasInterfaceFace!GlyphSource)
+        {
+            if (textReady && step >= 0)
+            {
+                const s = images.interfaceStep(step);
+                if (s.present)
+                    return interfaceRun(text, step, s, false, 0, 0, v4(0), v4(0), draw: false,
+                        resolvedFlowDirection(text, direction));
+            }
+        }
+        return -1;
+    }
+
+    /**
+    `text` in the face of flow step `step`, drawn as `flowWidthPx` measures
+    it: its glyph box's top-left at (`x`, `top`) device pixels from the frame
+    origin plus any open offset, its baseline `interfaceStep(step).ascent`
+    below `top`. Right to left, its glyphs occupy [`x`, `x` + advance) in
+    visual order. Returns the advance, unrounded, or -1 where nothing is
+    drawn.
+    */
+    double flowTextPx(int step, scope const(char)[] text, int x, int top, vec4 colour,
+        ClusterDirection direction = ClusterDirection.automatic)
+    {
+        static if (drawsText && hasInterfaceFace!GlyphSource)
+        {
+            if (textReady && step >= 0)
+            {
+                const s = images.interfaceStep(step);
+                if (s.present)
+                    return interfaceRun(text, step, s, false, m_.originX + shiftX_ + x,
+                        m_.originY + shiftY_ + top, colour, v4(0), draw: true,
+                        resolvedFlowDirection(text, direction));
+            }
+        }
+        return -1;
+    }
+
     /// A label in device pixels from (`x`, `y`), one cell per cluster.
     void labelPx(scope const(char)[] text, int x, int y, vec4 colour, vec4 background = v4(0, 0, 0, 0))
     {
@@ -945,18 +1038,31 @@ if (isImageSource!Images)
             (`x`, `top`); drawn when `draw`, else only measured. Returns its
             advance in pixels, unrounded. Clusters the face maps are shaped in
             runs of up to `maxClusterQuads` code points, so kerning holds
-            within each; one it lacks — an icon, a script it does not cover —
-            is shaped alone in the cell font's faces and their fallbacks, on
-            the run's baseline, advancing by its own advance. Bold without a
-            bold face is the regular face drawn twice, a pixel apart.
+            within each; a longer run is cut after its last space where it
+            has one, else at a cluster boundary. One it lacks — an icon, a
+            script it does not cover — is shaped alone in the cell font's
+            faces and their fallbacks, on the run's baseline, advancing by its
+            own advance. Bold without a bold face is the regular face drawn
+            twice, a pixel apart. `direction` is the shaping direction of
+            every piece; right to left, the pieces are laid from the run's
+            right end leftwards, so the run still occupies
+            [`x`, `x` + advance) in visual order.
             */
             private double interfaceRun(scope const(char)[] text, int step, in InterfaceStep s,
-                bool bold, int x, int top, vec4 colour, vec4 background, bool draw)
+                bool bold, int x, int top, vec4 colour, vec4 background, bool draw,
+                ClusterDirection direction = ClusterDirection.automatic)
             {
                 const style = bold ? FaceStyle.bold : FaceStyle.regular;
                 const doubled = draw && bold && !s.bold;
+                // Right to left, each piece is placed from the run's end:
+                // its total is measured first.
+                const mirrored = draw && direction == ClusterDirection.rtl;
+                const total = mirrored ? interfaceRun(text, step, s, bold, 0, 0, colour, background,
+                    false, direction) : 0;
                 double pen = 0;
                 static int nearest(double v) => cast(int)(v >= 0 ? v + 0.5 : v - 0.5);
+                // The left edge of a piece `width` wide at the pen.
+                int leftOf(double width) => x + nearest(mirrored ? total - pen - width : pen);
 
                 // `cps` shaped through `request`'s faces from the pen: false
                 // when the source could not.
@@ -966,14 +1072,14 @@ if (isImageSource!Images)
                     GlyphQuad[maxClusterQuads] quads;
                     size_t count;
                     const outcome = images.resolveCluster(ClusterRequest(cps, request, &advance,
-                        !draw), quads[], count);
+                        !draw, direction), quads[], count);
                     if (outcome == GlyphOutcome.full)
                         report.anotherFrame = true;
                     if (outcome != GlyphOutcome.drawn)
                         return false;
                     if (draw)
                     {
-                        const at = x + nearest(pen);
+                        const at = leftOf(advance);
                         foreach (ref q; quads[0 .. count])
                         {
                             emitQuad(at, top, s.size, q, request, s.ascent);
@@ -987,16 +1093,21 @@ if (isImageSource!Images)
 
                 uint[maxClusterQuads] run;
                 size_t n;
-                void flush()
+                size_t cut; // the run's length after its last space, or 0
+                void flushFirst(size_t count)
                 {
-                    if (!n)
+                    if (!count)
                         return;
                     auto request = GlyphRequest(cast(dchar) run[0], style, false, colour, background);
-                    request.interfaceStep = cast(byte) step;
-                    if (!place(run[0 .. n], request))
+                    request.interfaceStep = cast(short) step;
+                    if (!place(run[0 .. count], request))
                         report.count(Degradation.glyphMiss);
-                    n = 0;
+                    foreach (i; count .. n)
+                        run[i - count] = run[i];
+                    n -= count;
+                    cut = 0;
                 }
+                void flush() { flushFirst(n); }
 
                 foreach (c; byGraphemeCluster(text))
                 {
@@ -1013,9 +1124,16 @@ if (isImageSource!Images)
                     if (mapped)
                     {
                         if (n + cps.length > run.length)
-                            flush();
+                        {
+                            // After the last space, so a word shapes whole.
+                            flushFirst(cut ? cut : n);
+                            if (n + cps.length > run.length)
+                                flush();
+                        }
                         run[n .. n + cps.length] = cps[];
                         n += cps.length;
+                        if (cps.length == 1 && cps[0] == ' ')
+                            cut = n;
                         continue;
                     }
                     flush();
@@ -1025,7 +1143,7 @@ if (isImageSource!Images)
                     if (place(cps, request))
                         continue;
                     if (draw)
-                        glyphAt(x + nearest(pen), top, s.size, request, s.ascent);
+                        glyphAt(leftOf(cellsPx), top, s.size, request, s.ascent);
                     pen += cellsPx;
                 }
                 flush();
@@ -1841,6 +1959,9 @@ version (unittest)
         alias base this;
         int lastStep = -2; // the step of the last interface request
         bool lastMeasureOnly;
+        ClusterDirection lastDirection;
+        size_t calls; // interface requests, and the code points of the first few
+        size_t[8] lengths;
 
         InterfaceStep interfaceStep(int) const @safe pure nothrow @nogc
             => InterfaceStep(true, 14, 11, false);
@@ -1854,6 +1975,10 @@ version (unittest)
                 return GlyphOutcome.noGlyph;
             lastStep = r.first.interfaceStep;
             lastMeasureOnly = r.measureOnly;
+            lastDirection = r.direction;
+            if (calls < lengths.length)
+                lengths[calls] = r.cps.length;
+            ++calls;
             double pen = 0;
             foreach (cp; r.cps)
             {
@@ -1942,6 +2067,57 @@ unittest
     p.textRunIn(Rect(0, 4, 8, 1), "W", v);
     assert(p.report[Degradation.missingFace] == 2);
     assert(p.interfaceWidthPx("W", 0, false) < 0, "and nothing to measure by");
+}
+
+/// A flow run longer than one shaping call is shaped in pieces: cut after
+/// its last space that fits, so words shape whole, else at a cluster
+/// boundary; its width is the pieces' advances summed.
+@("ui_vulkan.painter.aLongFlowRunIsShapedInPieces")
+@safe pure nothrow @nogc
+unittest
+{
+    Painter!FakeInterface p;
+    p.begin(Size(200, 100), metrics10x20);
+    // Ten words of six `i` and a space: 70 code points, a space at every 7th.
+    enum words = "iiiiii iiiiii iiiiii iiiiii iiiiii iiiiii iiiiii iiiiii iiiiii iiiiii ";
+    assert(p.flowWidthPx(70, words) == 60 * 3 + 10 * 7);
+    assert(p.images.calls == 2 && p.images.lengths[0] == 63 && p.images.lengths[1] == 7,
+        "cut after the ninth word's space");
+    assert(p.images.lastStep == 70 && p.images.lastMeasureOnly);
+
+    // No space: cut where the call is full.
+    p.images.calls = 0;
+    enum letters = "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii";
+    static assert(letters.length == 70);
+    assert(p.flowWidthPx(70, letters) == 70 * 3);
+    assert(p.images.calls == 2 && p.images.lengths[0] == 64 && p.images.lengths[1] == 6);
+}
+
+/// Right to left, a flow run's pieces are laid from its right end, so the
+/// run keeps [x, x + advance) in visual order; a cluster the face lacks
+/// takes its cell in that order too.
+@("ui_vulkan.painter.aRightToLeftFlowRunIsLaidFromItsEnd")
+@safe pure nothrow @nogc
+unittest
+{
+    Painter!FakeInterface p;
+    p.begin(Size(200, 100), metrics10x20); // origin (5, 3)
+    const top = 3 + 11 - 5;
+    // `W` 7 px, the icon a 10 px cell, `W` 7 px: 24 px, the first `W` rightmost.
+    assert(p.flowTextPx(70, "W★W", 0, 0, v4(1, 1, 1, 1), ClusterDirection.rtl) == 24);
+    assert(p.images.lastDirection == ClusterDirection.rtl);
+    assert(p.instances.length == 3);
+    assert(boxIs(p.instances[0], 5 + 17 + 1, top, 4, 6), "the first W, at the right end");
+    assert(boxIs(p.instances[1], 5 + 7 + 1, top, 4, 6), "the icon's cell, in the middle");
+    assert(boxIs(p.instances[2], 5 + 0 + 1, top, 4, 6), "the last W, at x");
+
+    // Left to right, the same run reads from x.
+    assert(p.flowTextPx(70, "W★W", 0, 0, v4(1, 1, 1, 1), ClusterDirection.ltr) == 24);
+    assert(boxIs(p.instances[3], 5 + 1, top, 4, 6));
+    assert(boxIs(p.instances[5], 5 + 17 + 1, top, 4, 6));
+    // Hebrew resolves to right to left by itself.
+    cast(void) p.flowWidthPx(70, "\u05E9\u05DC");
+    assert(p.images.lastDirection == ClusterDirection.rtl);
 }
 
 @("ui_vulkan.painter.anEmojiClusterDrawsInColour")

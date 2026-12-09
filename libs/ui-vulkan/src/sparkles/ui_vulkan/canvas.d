@@ -310,6 +310,33 @@ struct VulkanCanvas(B)
     private uint[freeSizes] freeAsked_;
     private uint freeClock_;
     private enum firstFreeStep = TypeStep.max + 1;
+    // Flow faces (`flowFace`): faces an application binds by handle, each at
+    // a reference em, and their steps at exact ems (`flowSizeStep`), past
+    // the free sizes, the least recently asked for replaced first. Both
+    // tables are sized once, at the first binding, so pointers into them
+    // hold.
+    private static struct FlowBinding
+    {
+        CellFace face;
+        UserCoordinate[maxFlowAxes] coordinates;
+        size_t axes;
+    }
+    private static struct FlowStep
+    {
+        InterfaceStep step;
+        int face = -1;
+        int size64;
+        uint asked;
+    }
+    private enum maxFlowAxes = 16;
+    private enum maxFlowFaces = 64;
+    private enum flowSizes = 64;
+    private UniqueBuffer!FlowBinding flowFaces_;
+    private size_t flowFaceCount_;
+    private UniqueBuffer!CellFace flowStepFaces_;
+    private FlowStep[flowSizes] flowSteps_;
+    private uint flowClock_;
+    private enum firstFlowStep = firstFreeStep + freeSizes;
     private UniqueBuffer!GpuImage[2] atlasImages_; // the coverage sheet's pages, the colour sheet's
     private UniqueBuffer!ulong[2] atlasGenerations_;
     private Pipelines coveragePipelines_;
@@ -326,7 +353,9 @@ struct VulkanCanvas(B)
     // Shapers by face serial, made on demand (`ShaperSlot`).
     static if (canShape)
     {
-        private ShaperSlot[16] shapers_;
+        // Room for a page of flow faces besides the cell and interface
+        // fonts; a slot is made only when its face is first shaped.
+        private ShaperSlot[32] shapers_;
         // Sized to hold a screenful of distinct clusters: text-lab's two
         // specimen panels overflow 256, and then shape every cluster again
         // each frame (`shape` zone on 117 of 120 frames; 31 M instructions a
@@ -335,6 +364,8 @@ struct VulkanCanvas(B)
         // Interface runs, apart: a screen of labels must not evict the cell
         // font's shaped clusters, nor they its labels.
         private PreparedRuns!256 interfaceRuns_;
+        // Flow runs, apart again: a page of words in several faces.
+        private PreparedRuns!1024 flowRuns_;
         private bool preparingGlyphs_;
         private uint rasterWorkers_ = 2;
         private CoverageMode coverageMode_;
@@ -743,6 +774,7 @@ struct VulkanCanvas(B)
         {
             preparedRuns_.clear();
             interfaceRuns_.clear();
+            flowRuns_.clear();
         }
         foreach (i, ref e; images_[])
         {
@@ -957,6 +989,7 @@ struct VulkanCanvas(B)
     InterfaceStep interfaceStep(int step) const @safe pure nothrow @nogc
         => step >= 0 && step < interfaceSteps_.length ? interfaceSteps_[step]
             : step >= firstFreeStep && step < firstFreeStep + freeSizes ? freeSteps_[step - firstFreeStep]
+            : step >= firstFlowStep && step < firstFlowStep + flowSizes ? flowSteps_[step - firstFlowStep].step
             : InterfaceStep.init;
 
     /**
@@ -1076,11 +1109,231 @@ struct VulkanCanvas(B)
     {
         if (step >= firstFreeStep && step < firstFreeStep + freeSizes)
             return freeSteps_[step - firstFreeStep].present ? &freeFaces_[step - firstFreeStep] : null;
+        if (step >= firstFlowStep && step < firstFlowStep + flowSizes)
+            return flowSteps_[step - firstFlowStep].step.present
+                ? &flowStepFaces_[][step - firstFlowStep] : null;
         if (step < 0 || step >= interfaceSteps_.length || !interfaceSteps_[step].present)
             return null;
         return bold && interfaceFaces_[step][1].bytes.length ? &interfaceFaces_[step][1]
             : &interfaceFaces_[step][0];
     }
+
+    /**
+    Binds a flow face: any face an application lays proportional text out
+    in itself — another family, a weight of a variable file (`coordinates`,
+    e.g. `wght` 300, 500, 800), an italic file, a colour emoji face — and
+    measures and draws by handle (`flowSizeStep`, `flowWidthPx`,
+    `flowTextPx`). `bytes` are borrowed and must outlive every use of the
+    handle; `index` picks a collection member; `contentHash` is the bytes'
+    identity where the caller already knows it (0: the canvas hashes them).
+
+    Returns a handle ≥ 0, or -1 when the bytes hold no usable face, more
+    than 16 coordinates are given, no shaping engine is linked, or
+    `maxFlowFaces` (64) are bound already. Binding the same storage (or the
+    same content), member and coordinates again returns the same handle;
+    content seen again at another address is rebound to it, the handle's
+    steps dropped. Each handle is its own atlas face (its own serial), so
+    weights of one file never share glyphs. Handles are never unbound.
+    */
+    int flowFace(const(ubyte)[] bytes, uint index, scope const(UserCoordinate)[] coordinates,
+        ulong contentHash = 0) @system
+    {
+        static if (!canShape)
+            return -1;
+        else
+        {
+            if (!bytes.length || coordinates.length > maxFlowAxes)
+                return -1;
+            if (!flowFaces_.length)
+            {
+                flowFaces_.length = maxFlowFaces;
+                flowStepFaces_.length = flowSizes;
+            }
+            auto bound = flowFaces_[][0 .. flowFaceCount_];
+            bool sameMember(in FlowBinding b)
+                => b.face.face.index == index && b.axes == coordinates.length
+                    && b.coordinates[0 .. b.axes] == coordinates;
+            // The same storage: found without hashing the bytes.
+            foreach (i, ref b; bound)
+                if (b.face.bytes.ptr == bytes.ptr && b.face.bytes.length == bytes.length && sameMember(b)
+                        && (!contentHash || b.face.contentHash == contentHash))
+                    return cast(int) i;
+            const hash = contentHash ? contentHash : contentHashOf(bytes);
+            const em = Ppem.fromInteger(16).value; // a reference em: steps size it
+            // Another face of the same storage lends its parsed tables.
+            CellFace* previous;
+            foreach (ref b; bound)
+                if (b.face.bytes.ptr == bytes.ptr && b.face.bytes.length == bytes.length
+                        && b.face.face.index == index && b.face.contentHash == hash)
+                {
+                    previous = &b.face;
+                    break;
+                }
+            auto face = CellFace.open(bytes, em, index, coordinates, previous, hash);
+            if (!face.bytes.length)
+                return -1;
+            // The same content at another address: the caller's earlier
+            // bytes may be gone, so the handle moves to these.
+            foreach (i, ref b; bound)
+                if (b.face.contentHash == hash && b.face.bytes.length == bytes.length && sameMember(b))
+                {
+                    face.serial = b.face.serial;
+                    b.face = face;
+                    foreach (j, ref st; flowSteps_)
+                        if (st.face == cast(int) i)
+                        {
+                            st = FlowStep.init;
+                            flowStepFaces_[][j] = CellFace.init;
+                        }
+                    pruneShapers();
+                    return cast(int) i;
+                }
+            if (flowFaceCount_ == maxFlowFaces)
+                return -1;
+            face.serial = ++faceSerial_;
+            auto b = &flowFaces_[][flowFaceCount_];
+            b.face = face;
+            b.axes = coordinates.length;
+            b.coordinates[0 .. coordinates.length] = coordinates[];
+            return cast(int) flowFaceCount_++;
+        }
+    }
+
+    /**
+    A step that draws flow face `face` at exactly `size64` / 64 pixels per
+    em: what `flowWidthPx` measures with and `flowTextPx` draws with, through
+    the same shaping, so what is measured is what is drawn. Its glyph box
+    and baseline (`interfaceStep(step)`: `size` the `hhea` ascender-to-
+    descender span, `ascent` the baseline below the box's top, both rounded
+    to the pixel) place it. The canvas keeps `flowSizes` (64) of them and
+    replaces the least recently asked for, so a step returned earlier may
+    name another (face, size) later: ask each frame. -1 for an unbound
+    handle, a size ≤ 0, or a face without `hhea`.
+    */
+    int flowSizeStep(int face, int size64) @system
+    {
+        static if (!canShape)
+            return -1;
+        else
+        {
+            import sparkles.base.text.layout_units : I128, Rational, U128;
+            import sparkles.font : hhea;
+
+            if (face < 0 || face >= flowFaceCount_ || size64 <= 0)
+                return -1;
+            ++flowClock_;
+            size_t victim;
+            foreach (i, ref st; flowSteps_)
+            {
+                if (st.step.present && st.face == face && st.size64 == size64)
+                {
+                    st.asked = flowClock_;
+                    return cast(int) (firstFlowStep + i);
+                }
+                if (!flowSteps_[victim].step.present)
+                    continue;
+                if (!st.step.present || st.asked < flowSteps_[victim].asked)
+                    victim = i;
+            }
+            const em = Ppem.fromRational(Rational(I128(U128(cast(ulong) size64, 0)), U128(64, 0)));
+            if (!em.hasValue)
+                return -1;
+            auto binding = &flowFaces_[][face];
+            auto base = &binding.face;
+            auto opened = CellFace.open(base.bytes, em.value, base.face.index,
+                binding.coordinates[0 .. binding.axes], base, base.contentHash);
+            const hh = opened.bytes.length ? hhea(opened.face) : typeof(hhea(opened.face)).init;
+            if (!opened.bytes.length || !hh.hasValue)
+                return -1;
+            opened.serial = base.serial; // its glyphs, at another em: the atlas keys them by it
+            const upem = double(opened.face.unitsPerEm) * 64;
+            const ascent = hh.value.ascender * size64 / upem;
+            const span = (long(hh.value.ascender) - hh.value.descender) * size64 / upem;
+            flowStepFaces_[][victim] = opened;
+            flowSteps_[victim] = FlowStep(InterfaceStep(true, cast(int) (span + 0.5),
+                cast(int) (ascent + 0.5), false), face, size64, flowClock_);
+            return cast(int) (firstFlowStep + victim);
+        }
+    }
+
+    /**
+    The `hhea` ascender, descender (positive, below the baseline) and line
+    gap of flow step `step`'s face at its em, in 1/64 px, unrounded to the
+    pixel — what a layout places baselines by. All zero for a step that is
+    not a live flow step.
+    */
+    int[3] flowSizeMetrics(int step) @system
+    {
+        import sparkles.font : hhea;
+
+        if (!isFlowStep(step))
+            return [0, 0, 0];
+        const i = step - firstFlowStep;
+        auto face = &flowStepFaces_[][i];
+        const hh = hhea(face.face);
+        if (!hh.hasValue)
+            return [0, 0, 0];
+        const upem = long(face.face.unitsPerEm);
+        const size64 = long(flowSteps_[i].size64);
+        return [cast(int) (hh.value.ascender * size64 / upem),
+            cast(int) (-long(hh.value.descender) * size64 / upem),
+            cast(int) (hh.value.lineGap * size64 / upem)];
+    }
+
+    /**
+    The width `text` takes at flow step `step`, in pixels, unrounded: the
+    sum of the shaped advances `flowTextPx` places it by. Runs past the
+    shaper's per-call limit (`maxClusterQuads` code points) are shaped in
+    pieces, cut after a space where possible, else at a grapheme boundary;
+    a cluster the face does not map is measured in the cell font and its
+    fallbacks, as an interface run's is. `direction` is the shaping
+    direction (`automatic`: right to left where the first strong character
+    is, see `resolvedFlowDirection`; no bidi reordering inside the run —
+    pass runs of one direction). Measures without drawing, so it may be
+    called outside a frame; needs a bound cell font. Negative for a step
+    that is not a live flow step.
+    */
+    double flowWidthPx(int step, scope const(char)[] text,
+        ClusterDirection direction = ClusterDirection.automatic) @system
+        => isFlowStep(step) ? painter_.flowWidthPx(step, text, direction) : -1;
+
+    /**
+    `text` at flow step `step`, its glyph box's top-left at (`x`, `top`)
+    device pixels from the frame origin (plus any open offset): the baseline
+    is `interfaceStep(step).ascent` pixels below `top` (`flowTextAtBaselinePx`
+    takes the baseline instead). Drawn as `flowWidthPx` measures it, the pen
+    starting at whole pixel `x` and each shaped piece placed at its
+    unrounded pen rounded to the pixel; right to left, its glyphs occupy
+    [`x`, `x` + advance) in visual order. A colour face's glyphs draw in
+    their own colours, centred in the glyph box. Returns the advance,
+    unrounded, or -1 where nothing is drawn. Only between `beginFrame` and
+    `endFrame`.
+    */
+    double flowTextPx(int step, scope const(char)[] text, int x, int top, vec4 colour,
+        ClusterDirection direction = ClusterDirection.automatic) @system
+    in (inFrame_, "drawing outside a frame")
+        => isFlowStep(step) ? painter_.flowTextPx(step, text, x, top, colour, direction) : -1;
+
+    /// ditto, its baseline at `baseline` device pixels from the frame origin.
+    double flowTextAtBaselinePx(int step, scope const(char)[] text, int x, int baseline, vec4 colour,
+        ClusterDirection direction = ClusterDirection.automatic) @system
+    in (inFrame_, "drawing outside a frame")
+        => isFlowStep(step) ? flowTextPx(step, text, x, baseline - interfaceStep(step).ascent, colour,
+            direction) : -1;
+
+    /// Whether flow face `face` has a glyph for `cp`: false for an unbound
+    /// handle. For an application picking the face a cluster draws in.
+    bool flowMaps(int face, dchar cp) @system
+        => face >= 0 && face < flowFaceCount_ && flowFaces_[][face].face.map.glyph(cp) != 0;
+
+    /// Whether `step` is a live flow step (`flowSizeStep`).
+    bool isFlowStep(int step) const @safe pure nothrow @nogc
+        => step >= firstFlowStep && step < firstFlowStep + flowSizes
+            && flowSteps_[step - firstFlowStep].step.present;
+
+    // The atlas serial of flow face `face`, for tests.
+    package uint flowSerial(int face) @system
+        => face >= 0 && face < flowFaceCount_ ? flowFaces_[][face].face.serial : 0;
 
     /**
     Prepares an exact specimen face independently of the interface font.
@@ -1502,7 +1755,9 @@ struct VulkanCanvas(B)
                 return shapeCluster(shaper, text[0 .. encoded.written],
                     face.ppem.numerator, face.ppem.denominator, output, r.direction);
             }
-            // The two caches differ in size, so not in type.
+            // The caches differ in size, so not in type.
+            if (r.first.interfaceStep >= firstFlowStep)
+                return flowRuns_.prepare(face.serial, face.ppem, face.inst.coords, r.cps, &shape, r.direction);
             return r.first.interfaceStep >= 0
                 ? interfaceRuns_.prepare(face.serial, face.ppem, face.inst.coords, r.cps, &shape, r.direction)
                 : preparedRuns_.prepare(face.serial, face.ppem, face.inst.coords, r.cps, &shape, r.direction);
@@ -1528,6 +1783,8 @@ struct VulkanCanvas(B)
                 foreach (ref step; interfaceFaces_)
                     foreach (ref face; step) check(face);
                 foreach (ref face; freeFaces_) check(face);
+                foreach (ref binding; flowFaces_[]) check(binding.face);
+                foreach (ref face; flowStepFaces_[]) check(face);
                 if (!bound) slot.release();
             }
         }
@@ -2977,5 +3234,173 @@ static if (canShape)
             handle = null;
             tried = false;
         }
+    }
+}
+
+version (unittest) static if (canShape)
+{
+    // An uncreated canvas wired to measure through its painter, as `create`
+    // wires it: shaping and measuring need no device.
+    private void wireForMeasuring(B)(ref VulkanCanvas!B c) @system
+    {
+        c.painter_.images = CanvasImages(&c.resolveImage, &c.resolveGlyph, &c.textMetrics_,
+            &c.resolveCluster, &c.interfaceStep, &c.interfaceMaps);
+    }
+
+    private const(ubyte)[] testFont(string name) @system
+    {
+        import std.file : read;
+        import std.path : buildPath;
+        import std.process : environment;
+
+        const root = environment.get("SPARKLES_FONTS_PATH");
+        assert(root.length, "SPARKLES_FONTS_PATH is unset: run inside `nix develop`");
+        return cast(const(ubyte)[]) read(buildPath(root, name));
+    }
+}
+
+/// A flow face is one handle per (content, member, coordinates): bound again
+/// it is the same handle, at another address too; each weight of a variable
+/// file is its own atlas face; at least 32 bind, and past the table nothing.
+@("ui_vulkan.canvas.flowFaceHandles")
+@system unittest
+{
+    static if (canShape)
+    {
+        import std.format : format;
+        import std.math : abs;
+        const sans = testFont("NotoSans.ttf");
+        VulkanCanvas!DeviceMemoryBackend canvas;
+        scope (exit) foreach (ref slot; canvas.shapers_) slot.release();
+        UserCoordinate[1] wght(int w) => [UserCoordinate(Tag("wght"), w << 16)];
+
+        const light = canvas.flowFace(sans, 0, wght(300), 0);
+        const medium = canvas.flowFace(sans, 0, wght(500), 0);
+        const heavy = canvas.flowFace(sans, 0, wght(800), 0);
+        assert(light == 0 && medium == 1 && heavy == 2);
+        assert(canvas.flowFace(sans, 0, wght(500), 0) == medium, "bound again: the same handle");
+        assert(canvas.flowFace(sans, 0, null, 0) == 3, "the default instance is another");
+        const serials = [canvas.flowSerial(light), canvas.flowSerial(medium), canvas.flowSerial(heavy)];
+        assert(serials[0] && serials[0] != serials[1] && serials[1] != serials[2] && serials[0] != serials[2],
+            "each weight its own atlas face");
+
+        // The same content at another address: the same handle, its bytes moved.
+        const copy = sans.dup;
+        assert(canvas.flowFace(copy, 0, wght(800), 0) == heavy);
+        assert(canvas.flowFaces_[][heavy].face.bytes.ptr == copy.ptr);
+        assert(canvas.flowSerial(heavy) == serials[2]);
+
+        // Not a face; an unbound handle; a size of nothing.
+        static immutable ubyte[16] junk;
+        assert(canvas.flowFace(junk[], 0, null, 0) < 0);
+        assert(canvas.flowFace(null, 0, null, 0) < 0);
+        assert(canvas.flowSizeStep(99, 16 * 64) < 0 && canvas.flowSizeStep(-1, 16 * 64) < 0);
+        assert(canvas.flowSizeStep(light, 0) < 0);
+
+        // Steps: one per (face, size), asked again the same.
+        const a = canvas.flowSizeStep(light, 18 * 64 + 32);
+        const b = canvas.flowSizeStep(heavy, 18 * 64 + 32);
+        const c = canvas.flowSizeStep(light, 37 * 64);
+        assert(a >= 0 && b >= 0 && c >= 0 && a != b && a != c && b != c);
+        assert(canvas.flowSizeStep(light, 18 * 64 + 32) == a);
+        assert(canvas.isFlowStep(a) && !canvas.isFlowStep(0));
+        const m = canvas.flowSizeMetrics(a);
+        assert(m[0] > 0 && m[1] > 0 && abs(m[0] / 64.0 - canvas.interfaceStep(a).ascent) < 1);
+
+        // More (face, size) pairs than slots: every step still names its own.
+        foreach (i; 0 .. 100)
+        {
+            const st = canvas.flowSizeStep(i % 2 ? light : heavy, 10 * 64 + i * 16);
+            assert(st >= 0 && canvas.flowSizeMetrics(st)[0] == (10 * 64 + i * 16) * 1069 / 1000);
+        }
+
+        // At least 32 faces; past the table, none.
+        int bound = 4;
+        foreach (w; 0 .. 100)
+        {
+            const h = canvas.flowFace(sans, 0, wght(101 + w), 0);
+            if (h < 0)
+                break;
+            assert(h == bound++);
+        }
+        assert(bound == 64 && bound >= 32);
+        assert(canvas.flowFace(sans, 0, wght(300), 0) == light, "a bound face is still found");
+    }
+}
+
+/// What a flow step measures is what its face's shaper reports: the
+/// advances summed, at the step's exact em, for each weight its own; a run
+/// longer than one shaping call is its words' widths; right to left too.
+@("ui_vulkan.canvas.flowWidthIsTheShapersAdvance")
+@system unittest
+{
+    static if (canShape)
+    {
+        import std.format : format;
+        import std.math : abs;
+        import sparkles.font.cluster_shaping : ClusterGlyph, shapeCluster;
+
+        const mono = testFont("DejaVuSansMono.ttf");
+        const sans = testFont("NotoSans.ttf");
+        const arabic = testFont("NotoSansArabic.ttf");
+        const emoji = testFont("NotoColorEmoji.ttf");
+        VulkanCanvas!DeviceMemoryBackend canvas;
+        scope (exit) foreach (ref slot; canvas.shapers_) slot.release();
+        wireForMeasuring(canvas);
+        UserCoordinate[1] wght(int w) => [UserCoordinate(Tag("wght"), w << 16)];
+        const light = canvas.flowFace(sans, 0, wght(300), 0);
+        const heavy = canvas.flowFace(sans, 0, wght(800), 0);
+        const step = canvas.flowSizeStep(light, 18 * 64 + 32);
+        assert(canvas.flowWidthPx(step, "Hello") < 0, "no cell font: nothing measures");
+        assert(canvas.cellFont(mono, 18, TextMetrics(ascent: 16)));
+
+        enum text = "Wavy AVATAR line";
+        double shaped(int st, string s, ClusterDirection dir = ClusterDirection.automatic)
+        {
+            auto face = &canvas.flowStepFaces_[][st - canvas.firstFlowStep];
+            ClusterGlyph[64] glyphs;
+            const n = shapeCluster(canvas.shaperFor(face), s, face.ppem.numerator, face.ppem.denominator,
+                glyphs[], dir);
+            assert(n > 0);
+            double sum = 0;
+            foreach (g; glyphs[0 .. n])
+                sum += g.advance;
+            return sum;
+        }
+        const w = canvas.flowWidthPx(step, text);
+        assert(w > 0 && w == shaped(step, text), format("%s vs %s", w, shaped(step, text)));
+        const bold = canvas.flowSizeStep(heavy, 18 * 64 + 32);
+        assert(canvas.flowWidthPx(bold, text) > w + 4, "the heavier weight is wider");
+        const twice = canvas.flowSizeStep(light, 37 * 64);
+        assert(abs(canvas.flowWidthPx(twice, text) - 2 * w) < 1);
+        assert(canvas.flowWidthPx(0, text) < 0, "an interface step is not a flow step");
+
+        // A run past one shaping call: its words, each shaped whole.
+        enum word = "lorem ";
+        string many;
+        double words = 0;
+        foreach (_; 0 .. 30)
+        {
+            many ~= word;
+            words += canvas.flowWidthPx(step, word);
+        }
+        assert(many.length > 64 * 2);
+        assert(abs(canvas.flowWidthPx(step, many) - words) < 0.01,
+            format("%s vs %s", canvas.flowWidthPx(step, many), words));
+
+        // Arabic, shaped right to left (resolved from its first strong letter).
+        const ar = canvas.flowFace(arabic, 0, null, 0);
+        const arStep = canvas.flowSizeStep(ar, 24 * 64);
+        enum salam = "السلام عليكم";
+        const rtl = canvas.flowWidthPx(arStep, salam, ClusterDirection.rtl);
+        assert(rtl > 0 && rtl == shaped(arStep, salam, ClusterDirection.rtl));
+        assert(canvas.flowWidthPx(arStep, salam) == rtl);
+
+        // A colour face binds and measures like any other.
+        const em = canvas.flowFace(emoji, 0, null, 0);
+        assert(em >= 0 && canvas.flowFaces_[][em].face.colour);
+        assert(canvas.flowMaps(em, '\U0001F600') && !canvas.flowMaps(em, 'q'));
+        const emStep = canvas.flowSizeStep(em, 20 * 64);
+        assert(canvas.flowWidthPx(emStep, "\U0001F600\U0001F680") > 30);
     }
 }

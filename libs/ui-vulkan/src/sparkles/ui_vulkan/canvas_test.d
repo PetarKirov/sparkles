@@ -1956,6 +1956,108 @@ private ubyte[] twoColourImage()
     assert(abs(rig.canvas.interfaceWidthPx("Wavy line", again, false) - large) < 0.01);
 }
 
+/// Flow faces drawn (`flowTextAtBaselinePx`): each weight of a variable file
+/// at its own exact em, on the baseline asked for, its ink ending where the
+/// measured advance says; a colour emoji face in its colours; Arabic right
+/// to left inside [x, x + advance).
+@("ui_vulkan.canvas.flowFacesDrawWhatTheyMeasure")
+@system unittest
+{
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    import std.file : read;
+    import std.path : buildPath;
+    import std.process : environment;
+    import sparkles.font : Tag, UserCoordinate;
+    import sparkles.font.cluster_shaping : ClusterDirection;
+    import sparkles.shaders : v4;
+    import sparkles.ui_vulkan.painter : TextMetrics;
+
+    const dir = environment.get("SPARKLES_FONTS_PATH");
+    assert(dir !is null, "SPARKLES_FONTS_PATH is unset: run inside `nix develop`");
+    const mono = cast(const(ubyte)[]) read(dir.buildPath("DejaVuSansMono.ttf"));
+    const sans = cast(const(ubyte)[]) read(dir.buildPath("NotoSans.ttf"));
+    const arabic = cast(const(ubyte)[]) read(dir.buildPath("NotoSansArabic.ttf"));
+    const emoji = cast(const(ubyte)[]) read(dir.buildPath("NotoColorEmoji.ttf"));
+    enum W = 360, H = 120;
+    auto rig = new Rig;
+    rig.open("ui-vulkan-flow-faces", W, H);
+    scope (success)
+        rig.close();
+    assert(rig.canvas.cellFont(mono, 18, TextMetrics(ascent: 16)));
+    UserCoordinate[1] wght(int w) => [UserCoordinate(Tag("wght"), w << 16)];
+    const light = rig.canvas.flowFace(sans, 0, wght(300), 0);
+    const heavy = rig.canvas.flowFace(sans, 0, wght(800), 0);
+    const ar = rig.canvas.flowFace(arabic, 0, null, 0);
+    const em = rig.canvas.flowFace(emoji, 0, null, 0);
+    assert(light >= 0 && heavy >= 0 && ar >= 0 && em >= 0);
+    enum size64 = 18 * 64 + 32;
+    enum text = "Wavy line";
+    enum salam = "\u0627\u0644\u0633\u0644\u0627\u0645";
+    const lightW = rig.canvas.flowWidthPx(rig.canvas.flowSizeStep(light, size64), text);
+    const heavyW = rig.canvas.flowWidthPx(rig.canvas.flowSizeStep(heavy, size64), text);
+    const arW = rig.canvas.flowWidthPx(rig.canvas.flowSizeStep(ar, 24 * 64), salam, ClusterDirection.rtl);
+    assert(lightW > 0 && heavyW > lightW && arW > 0);
+
+    double[4] drawn;
+    int lightAscent;
+    FrameReport report;
+    const fg = v4(1, 1, 1, 1);
+    const frame = rig.draw((ref Canvas c) {
+        const l = c.flowSizeStep(light, size64);
+        lightAscent = c.interfaceStep(l).ascent;
+        drawn[0] = c.flowTextAtBaselinePx(l, text, 10, 30, fg);
+        drawn[1] = c.flowTextAtBaselinePx(c.flowSizeStep(heavy, size64), text, 10, 80, fg);
+        drawn[2] = c.flowTextAtBaselinePx(c.flowSizeStep(em, 24 * 64), "\U0001F600", 220, 34, fg);
+        drawn[3] = c.flowTextAtBaselinePx(c.flowSizeStep(ar, 24 * 64), salam, 220, 90, fg,
+            ClusterDirection.rtl);
+    }, FrameMetrics(cellW: 11, cellH: 22), black, report);
+    assert(drawn[0] == lightW && drawn[1] == heavyW && drawn[3] == arW, "drawn is measured");
+    assert(drawn[2] > 15);
+
+    // The inked box of a region: left, top, right, bottom (exclusive), and
+    // the ink summed; and whether any pixel there is coloured.
+    long[5] ink(int x0, int y0, int x1, int y1)
+    {
+        long[5] box = [int.max, int.max, 0, 0, 0];
+        foreach (y; y0 .. y1)
+            foreach (x; x0 .. x1)
+            {
+                const p = pixel(frame, W, x, y);
+                const v = p[0] > p[1] ? p[0] : p[1];
+                if (v == 0)
+                    continue;
+                box[0] = x < box[0] ? x : box[0];
+                box[1] = y < box[1] ? y : box[1];
+                box[2] = x + 1 > box[2] ? x + 1 : box[2];
+                box[3] = y + 1 > box[3] ? y + 1 : box[3];
+                box[4] += v;
+            }
+        return box;
+    }
+    const a = ink(0, 0, 200, 50), b = ink(0, 50, 200, H);
+    assert(abs(a[2] - (10 + lightW)) < 3 && abs(b[2] - (10 + heavyW)) < 3,
+        format("ink ends at %s and %s; measured %s and %s", a[2], b[2], 10 + lightW, 10 + heavyW));
+    assert(a[0] >= 9 && a[0] < 14, format("ink starts at %s", a[0]));
+    // On the baseline: the caps above it, the `y` below, the box inside the step's.
+    assert(a[1] >= 30 - lightAscent - 1 && a[1] < 30 - 8 && a[3] > 31 && a[3] < 30 + 8,
+        format("ink rows %s .. %s around baseline 30", a[1], a[3]));
+    assert(b[4] > a[4] * 5 / 4, "the heavier weight inks more");
+
+    bool coloured;
+    foreach (y; 0 .. 50)
+        foreach (x; 210 .. W)
+        {
+            const p = pixel(frame, W, x, y);
+            coloured |= abs(int(p[0]) - p[2]) > 60 || abs(int(p[1]) - p[2]) > 60;
+        }
+    assert(coloured, "the emoji draws in its own colours");
+
+    const r = ink(200, 50, W, H);
+    assert(r[0] >= 219 && r[2] <= 220 + arW + 2 && r[0] < 224 && r[2] > 220 + arW - 4,
+        format("Arabic ink %s .. %s for [220, %s)", r[0], r[2], 220 + arW));
+}
+
 /// Measuring an interface run (`interfaceWidthPx`, a host's layout) shapes
 /// into the canvas's malloc-backed caches and allocates no GC memory — the
 /// fact a host relies on to hand the measurement to a `@nogc` wrap solver.
