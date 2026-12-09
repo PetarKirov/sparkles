@@ -1071,6 +1071,70 @@ pure nothrow @nogc
         }
     }
 
+    static if (hasHeap && unique)
+    {
+        /**
+         * Gives back the heap slots past `length`: a buffer done growing then
+         * holds exactly what it holds. Growth rounds capacity up to a power of
+         * two, so a value kept long after it was built (a prepared paragraph of
+         * a long history) can otherwise carry up to half its block unused.
+         *
+         * The block is reallocated to `length` slots and may move; an empty
+         * buffer gives its block back as `clear` does. Inline storage and
+         * shared blocks are left alone. Appending afterwards grows as usual.
+         */
+        void shrinkToFit() scope @safe
+        {
+            if (!onHeap || capacity == _length)
+                return;
+            if (_length == 0)
+            {
+                releaseStorage(); // even a heap-only policy, which `clear` keeps the block of
+                static if (hasInline)
+                    _lenBits = 0;
+                return;
+            }
+            // The slots past `length` still hold what a shrinking `length`
+            // left there, for the block's disposal to destroy; both paths
+            // below give them back without it.
+            static if (hasElaborateDestructor!T)
+                foreach (ref dropped; (() @trusted => _block[_length .. $])())
+                    destroy!false(dropped);
+            static if (hasIndirections!T)
+            {
+                // `realloc` would move the elements out of the GC root before
+                // the new block is one (see `reallocateBlock`), so the new
+                // block is allocated and registered first. The kept elements
+                // are then MOVED into it bit for bit — not assigned, which
+                // would run an `opAssign` or postblit on a value that only
+                // changes address — and the old block is freed without the
+                // destruction `dispose` would run over the moved-from slots.
+                T[] nb = allocateBlock(_length);
+                () @trusted {
+                    import core.stdc.string : memcpy;
+
+                    memcpy(cast(void*) nb.ptr, cast(const void*) _block.ptr,
+                        _length * T.sizeof);
+                    removeBlockRange(_block.ptr);
+                    Allocator.instance.deallocate(cast(void[]) _block);
+                    _block = nb;
+                }();
+            }
+            else
+            {
+                const ok = () @trusted {
+                    void[] raw = _block;
+                    if (!Allocator.instance.reallocate(raw, _length * T.sizeof))
+                        return false;
+                    _block = cast(T[]) raw;
+                    return true;
+                }();
+                if (!ok)
+                    assert(false, "Buffer: reallocation failed");
+            }
+        }
+    }
+
     static if (!unique)
     {
         /**
@@ -2114,6 +2178,122 @@ unittest
     assert(buf.length == 2);
     buf.length = 0;
     assert(buf.empty);
+}
+
+///
+@("Buffer.shrinkToFit")
+@safe pure nothrow @nogc
+unittest
+{
+    HeapBuffer!(int, Storage.unique) buf;
+    foreach (i; 0 .. 100)
+        buf ~= i;
+    assert(buf.capacity == 128);
+    buf.shrinkToFit();
+    assert(buf.capacity == 100 && buf.length == 100 && buf[0] == 0 && buf[99] == 99);
+    buf ~= 100; // grows again as usual
+    assert(buf.length == 101 && buf[100] == 100);
+    buf.clear(releaseStorage: false);
+    buf.shrinkToFit();
+    assert(buf.length == 0 && !buf.onHeap); // an empty buffer holds no block
+    buf ~= 7;
+    assert(buf.length == 1 && buf[0] == 7);
+
+    // Inline storage is left alone.
+    UniqueBuffer!(int, 8) small;
+    small ~= 1;
+    small.shrinkToFit();
+    assert(small.capacity == 8 && small[0] == 1);
+}
+
+// The slots `shrinkToFit` gives back still hold the values a shrinking
+// `length` left there, which the block's disposal would have destroyed: a
+// pointer-free element with a destructor is destroyed, not dropped.
+@("Buffer.shrinkToFit.destroysDropped")
+@safe nothrow @nogc
+unittest
+{
+    // The buffer is `pure`, so the count is kept in `debug` statements (test
+    // builds are debug builds), which purity does not see.
+    static int live;
+    static struct Tracked
+    {
+        int x;
+        this(int x) @safe nothrow @nogc { this.x = x; debug ++live; }
+        this(this) @safe nothrow @nogc { debug if (x) ++live; }
+        ~this() @safe nothrow @nogc { debug if (x) --live; }
+    }
+    static assert(!hasIndirections!Tracked && hasElaborateDestructor!Tracked);
+
+    static void check(B)()
+    {
+        {
+            B b;
+            b.reserve(4);
+            b ~= Tracked(1);
+            b ~= Tracked(2);
+            b.length = 1; // keeps slot 1's value for the block to destroy
+            b.shrinkToFit();
+            assert(b.length == 1 && b[0].x == 1);
+        }
+        assert(live == 0, "a dropped slot was never destroyed");
+    }
+
+    check!(HeapBuffer!(Tracked, Storage.unique))();
+    check!(UniqueBuffer!(Tracked, 2))();
+}
+
+// Giving back slots moves the elements kept, it does not copy them: an element
+// with indirections, whose block is a GC root, keeps its value bit for bit —
+// no assignment hook runs on it — stays reachable across the move, and only
+// the dropped slots are destroyed.
+@("Buffer.shrinkToFit.relocatesRetained")
+@system nothrow
+unittest
+{
+    import core.memory : GC;
+
+    static int destroyed;
+    static struct Hooked
+    {
+        string name;
+        int generation;
+        int id;
+        ref Hooked opAssign(ref Hooked rhs) return @safe pure nothrow @nogc
+        {
+            name = rhs.name;
+            generation = rhs.generation + 1;
+            id = rhs.id;
+            return this;
+        }
+        ~this() @safe pure nothrow @nogc { debug if (id) ++destroyed; }
+    }
+    static assert(hasIndirections!Hooked && hasElaborateAssign!Hooked);
+
+    static void check(B)()
+    {
+        destroyed = 0;
+        {
+            B b;
+            b.reserve(4);
+            b ~= Hooked("alpha".idup, 0, 1);
+            b ~= Hooked("beta".idup, 0, 2);
+            b ~= Hooked("gamma".idup, 0, 3);
+            b.length = 2; // keeps slot 2's value for the block to destroy
+            const generation = b[0].generation;
+            const destroyedBefore = destroyed;
+            b.shrinkToFit();
+            GC.collect();
+            assert(b.length == 2 && b.capacity == 2);
+            assert(b[0].generation == generation, "the retained element was assigned");
+            assert(b[0].name == "alpha" && b[1].name == "beta");
+            debug assert(destroyed - destroyedBefore == 1,
+                "only the dropped slot is destroyed");
+        }
+    }
+
+    check!(HeapBuffer!(Hooked, Storage.unique))();
+    check!(UniqueBuffer!(Hooked, 2))();
 }
 
 @("Buffer.reserve")
