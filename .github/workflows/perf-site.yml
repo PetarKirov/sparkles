@@ -11,6 +11,8 @@ on:
   workflow_call:
   pull_request:
     paths:
+      - 'apps/ci/src/bounded_call.d'
+      - 'apps/ci/src/perf_history.d'
       - 'apps/ci/src/perf_pr.d'
       - 'apps/ci/src/perf_site.d'
       - 'apps/ci/src/views/**'
