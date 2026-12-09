@@ -142,8 +142,7 @@ struct PreviewTui
 
     An external bar owner must measure against the rows the document
     actually occupies, and those move with the pane's chrome: a bare pane
-    has neither header nor status bar, so its body starts at row 0 and is
-    two rows taller. Hosts asked with a literal `Rect(0, 1, w, rows - 2)`
+    has no header, so its body starts at row 0 and is one row taller. Hosts asked with a literal `Rect(0, 1, w, rows - 2)`
     before this, which put the horizontal bar two rows above the body's
     bottom the moment `bareChrome` was set.
     */
@@ -207,7 +206,7 @@ struct PreviewTui
     {
         import sparkles.ui.state : sourceOffsetAt;
 
-        const bodyRows = height > 2 ? height - 2 : 1;
+        const bodyRows = this.bodyRows();
         if (p.y < bodyTop || p.y >= bodyTop + bodyRows
             || vm.rows.length == 0)
             return -1;
@@ -219,7 +218,7 @@ struct PreviewTui
         const hx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
         const pinned = hx > 0 ? vm.pinnedCols : 0;
         const off = sourceOffsetAt(vm.tree, vm.frames,
-            Point(p.x < pinned ? p.x : p.x + hx, cast(int) line));
+            Point(p.x - padX < pinned ? p.x - padX : p.x - padX + hx, cast(int) line));
         if (off >= 0)
             return off;
         const r = vm.rows[cast(size_t) line];
@@ -253,9 +252,19 @@ struct PreviewTui
     private bool clipReady;
 
     /// `DST2`/`DST4`: the answer to the reviewer's last write action, shown
-    /// in the status bar until the next keystroke. A write that reports
-    /// nothing is indistinguishable from a key that is not bound.
-    private string notice;
+    /// in the toast, as the window shows it (`UIA13`); it reads back until
+    /// the next keystroke. A write that reports nothing is indistinguishable
+    /// from a key that is not bound.
+    private string notice_;
+    /// ditto
+    private string notice() const @safe pure nothrow @nogc => notice_;
+    /// ditto
+    private void notice(string msg) @safe pure nothrow @nogc
+    {
+        notice_ = msg;
+        if (msg.length)
+            showToast(msg);
+    }
     /// `DST4`: a discard is armed but not yet confirmed. Destroying work
     /// takes two deliberate keystrokes, and the second is `y` — never the
     /// same key again, so a repeated `X` cannot run away with the file.
@@ -295,13 +304,16 @@ struct PreviewTui
     // ── In-app notification toast (e.g. copy feedback) ──────────────────────
     private Timeline toast;
     private string toastMsg;
+    private bool toastSuccess;
     private static immutable Timeline.Config toastCfg = Timeline.Config(holdMs: 1600);
 
-    /// Show an in-app notification box near the top right.
-    void showToast(string msg) @safe pure nothrow @nogc
+    /// Show an in-app notification box near the top right; a `success`
+    /// wears the `✓`, as in the window.
+    void showToast(string msg, bool success = false) @safe pure nothrow @nogc
     {
         toast = Timeline.triggered(toastCfg);
         toastMsg = msg;
+        toastSuccess = success;
     }
 
     /// Whether the notification toast is currently visible.
@@ -405,8 +417,7 @@ struct PreviewTui
         const local = Point(at.x - originX, at.y);
         // Only a press on the text itself is the document's to route; the
         // scrollbars, like a divider, would act before the viewer sees it.
-        const contentWidth = externalScroll ? width : width - 1;
-        if (local.x >= 0 && local.x < contentWidth && local.y >= 1
+        if (local.x >= 0 && local.x < padX + contentWidth && local.y >= 1
             && local.y <= bodyRows())
             return false;
         if (!hoverTrig.spends(0, false))
@@ -441,8 +452,11 @@ struct PreviewTui
     private size_t hoverNodeAt(Point pos) @safe
     {
         const hx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
+        // The document starts `padX` columns in and `bodyTop` rows down.
+        if (pos.x < padX)
+            return 0;
         const off = sourceOffsetAt(mdTree, mdFrames,
-            Point(pos.x + hx, cast(int)(top + (pos.y - 1))));
+            Point(pos.x - padX + hx, cast(int)(top + (pos.y - bodyTop))));
         if (off >= 0)
             foreach (ni; hoverNodes)
                 if (off >= cast(long) tw.nodes[ni].start
@@ -566,7 +580,6 @@ struct PreviewTui
         // both backends and an inline copy of it is a second thing to click.
         vm.foldColumn = vm.foldColumn && !bareChrome;
         vm.inlineFoldMarker = !vm.foldColumn;
-        const contentWidth = externalScroll ? width : width - 1;
         vm.widthCols = contentWidth < 8 ? 8 : contentWidth;
         vm.viewRows = bodyRows();
         vm.applyTheme(themeIdx);
@@ -602,11 +615,22 @@ struct PreviewTui
     private int bodyTop() const @safe pure nothrow @nogc
         => bareChrome ? 0 : 1;
 
+    /// The column the document starts on: one cell of page background
+    /// before it, as in the window (`UIA13`), and none for a bare pane.
+    private int padX() const @safe pure nothrow @nogc
+        => bareChrome ? 0 : 1;
+
+    /// Columns the document is laid out in: the pane, minus the left pad
+    /// and the last column when the pane paints its own scrollbar.
+    private int contentWidth() const @safe pure nothrow @nogc
+        => (externalScroll ? width : width - 1) - padX;
+
     /// Rows the document body occupies: the pane, minus whatever chrome it
-    /// is wearing (header + status, or neither).
+    /// is wearing (the header, or nothing). The last row is the document's:
+    /// an open prompt's input line is drawn over it, as in the window.
     private int bodyRows() const @safe pure nothrow @nogc
     {
-        const chromeRows = bareChrome ? 0 : 2;
+        const chromeRows = bareChrome ? 0 : 1;
         return height > chromeRows ? height - chromeRows : 1;
     }
 
@@ -744,7 +768,7 @@ struct PreviewTui
         }
         writeClipboard(ansiCopyStrip ? stripSgr(source[a .. b]) : source[a .. b]);
         sel = Selection!long.cleared;
-        showToast("Copied to clipboard");
+        showToast("Copied to clipboard", success: true);
     }
 
     // Queue `text` for the system clipboard. The PAYLOAD, not a sequence:
@@ -894,53 +918,34 @@ struct PreviewTui
         if (!externalScroll)
             paintScrollbar(g);
         if (!bareChrome)
-            paintStatus(g);
+            paintInputLine(g);
         paintLantern(g);
         paintToast(g);
     }
 
-    /// The in-app notification box, rendered near the top right when active.
+    /**
+    The in-app notification, near the top right while it shows: the
+    window's chip on both arms (hue plan `H3`) — a filled row under the
+    header, two cells in from the edge, the ✓ only for a success.
+    */
     private void paintToast(T)(ref T g) @system
     {
         if (!toast.visible || toastMsg.length == 0)
             return;
-        const ushort iconCols = 2;
+        const ushort iconCols = toastSuccess ? 2 : 0;
         const boxW = cast(ushort)(iconCols + toastMsg.length + 4);
-        const boxH = cast(ushort) 3;
-        if (width < boxW + 2 || height < boxH + 1)
+        if (width < boxW + 2 || height < 3)
             return;
         const boxX = cast(ushort)(originX + width - boxW - 2);
         const boxY = cast(ushort) 1;
 
-        const borderCol = toRgb(theme[theme.labels.resolve("markup.link")].fg, pageFg);
-        CellStyle frameStyle;
-        frameStyle.fg = Color.fromRgb(borderCol);
-        frameStyle.bg = Color.fromRgb(mix(pageBg, pageFg, 0.15));
-
-        CellStyle textStyle;
-        textStyle.fg = Color.fromRgb(pageFg);
-        textStyle.bg = frameStyle.bg;
-
-        CellStyle iconStyle;
-        iconStyle.fg = frameStyle.fg;
-        iconStyle.bg = frameStyle.bg;
-
-        g.fillRect(boxX, boxY, boxW, boxH, frameStyle);
-
-        g.putText(boxX, boxY, "┌", frameStyle);
-        foreach (x; 1 .. boxW - 1)
-            g.putText(cast(ushort)(boxX + x), boxY, "─", frameStyle);
-        g.putText(cast(ushort)(boxX + boxW - 1), boxY, "┐", frameStyle);
-
-        g.putText(boxX, cast(ushort)(boxY + 1), "│", frameStyle);
-        g.putText(cast(ushort)(boxX + 2), cast(ushort)(boxY + 1), "✓ ", iconStyle);
-        g.putText(cast(ushort)(boxX + 2 + iconCols), cast(ushort)(boxY + 1), toastMsg, textStyle);
-        g.putText(cast(ushort)(boxX + boxW - 1), cast(ushort)(boxY + 1), "│", frameStyle);
-
-        g.putText(boxX, cast(ushort)(boxY + 2), "└", frameStyle);
-        foreach (x; 1 .. boxW - 1)
-            g.putText(cast(ushort)(boxX + x), cast(ushort)(boxY + 2), "─", frameStyle);
-        g.putText(cast(ushort)(boxX + boxW - 1), cast(ushort)(boxY + 2), "┘", frameStyle);
+        CellStyle style;
+        style.fg = Color.fromRgb(pageFg);
+        style.bg = Color.fromRgb(mix(pageBg, pageFg, 0.15));
+        g.fillRect(boxX, boxY, boxW, 1, style);
+        if (toastSuccess)
+            g.putText(cast(ushort)(boxX + 2), boxY, "✓ ", style);
+        g.putText(cast(ushort)(boxX + 2 + iconCols), boxY, toastMsg, style);
     }
 
     /// A host-supplied status notice (workspace startup messages — e.g. a
@@ -972,7 +977,7 @@ struct PreviewTui
     /// the body starts at row 1 under the header, and the content is shifted
     /// left by the horizontal bar's offset when it overflows (`IXB2`).
     private Point docPointOf(in Point paneCell) const @safe pure nothrow @nogc
-        => Point(paneCell.x + (vm.hOverflows() ? cast(int) vm.hsb.offset : 0),
+        => Point(paneCell.x - padX + (vm.hOverflows() ? cast(int) vm.hsb.offset : 0),
             cast(int)(top + (paneCell.y - 1)));
 
     /// The format-preview ruler (`RUL1`). A vertical `rule` op is a silent
@@ -985,9 +990,8 @@ struct PreviewTui
         if (col < 0)
             return;
         const hx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
-        const x = originX + col - hx;
-        const contentWidth = externalScroll ? width : width - 1;
-        if (x < originX || x >= originX + contentWidth)
+        const x = originX + padX + col - hx;
+        if (x < originX + padX || x >= originX + padX + contentWidth)
             return;
         const rows = bodyRows();
         CellStyle ruler = cellStyle(pageFg, true, pageBg, 0);
@@ -1038,7 +1042,6 @@ struct PreviewTui
         const rows = bodyRows();
         const hx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
         const pinned = hx > 0 ? vm.pinnedCols : 0;
-        const contentWidth = externalScroll ? width : width - 1;
         // Two passes when the content is scrolled sideways past a pinned
         // gutter: the chrome is inside the document tree, so panning the whole
         // op list would carry the line numbers off the left edge with the code.
@@ -1046,9 +1049,9 @@ struct PreviewTui
         // from `pinned` on is document — so neither pass filters anything. With
         // `hx == 0`, `pinned` is 0 and this is the single pass it was.
         if (pinned > 0)
-            g.ops(pageBg, mdOps, originX, cast(int)(bodyTop - top),
+            g.ops(pageBg, mdOps, originX + padX, cast(int)(bodyTop - top),
                 Rect(0, cast(int) top, pinned, rows));
-        g.ops(pageBg, mdOps, originX - hx, cast(int)(bodyTop - top),
+        g.ops(pageBg, mdOps, originX + padX - hx, cast(int)(bodyTop - top),
             Rect(pinned + hx, cast(int) top, contentWidth - pinned, rows));
 
         // The horizontal bar (IXB2): the last body row, when wide content
@@ -1060,10 +1063,10 @@ struct PreviewTui
 
             auto hb = Builder();
             const bar = scrollbar(hb, vm.hsb, vm.contentCols, vm.widthCols,
-                width - 1);
+                contentWidth);
             auto hbt = hb.finish(bar);
             g.ops(pageBg, buildDisplayList(hbt, layout(hbt),
-                vm.palette, pageFg, pageBg), originX, height - 2);
+                vm.palette, pageFg, pageBg), originX + padX, bodyTop + rows - 1);
         }
         // The inspector's extent tint (TSI2): the selected CST node's rects,
         // through the same identity channel the search matches use — a
@@ -1078,7 +1081,7 @@ struct PreviewTui
                     continue;
                 foreach (x; r.x - hx .. r.x - hx + r.width)
                     if (x >= 0 && x < contentWidth)
-                        g.tintBg(originX + x, cast(int) gy, inspFill);
+                        g.tintBg(originX + padX + x, cast(int) gy, inspFill);
             }
         }
 
@@ -1101,7 +1104,7 @@ struct PreviewTui
                     continue;
                 foreach (x; r.x - hx .. r.x - hx + r.width)
                     if (x >= 0 && x < contentWidth)
-                        g.tintBg(originX + x, cast(int) gy, fill);
+                        g.tintBg(originX + padX + x, cast(int) gy, fill);
             }
         }
 
@@ -1114,7 +1117,7 @@ struct PreviewTui
             if (gy < bodyTop || gy >= bodyTop + rows)
                 continue;
             foreach (x; 0 .. (contentWidth > 0 ? contentWidth : 0))
-                g.tintBg(originX + x, cast(int) gy, selFill);
+                g.tintBg(originX + padX + x, cast(int) gy, selFill);
         }
     }
 
@@ -1167,7 +1170,7 @@ struct PreviewTui
         // Without this the popup grows to whatever the signature measures and
         // walks off the pane.
         const pal = defaultTwoslashPalette(schemeForBackground(pageBg));
-        const avail = width - rs[0].x - 1;
+        const avail = width - (rs[0].x + padX) - 1;
         // Through the *registry* overload: the ddoc is markdown, and without
         // it the popup shows `### Examples` and fence markers as literal text
         // while the document one pane over renders them properly. The theme
@@ -1197,7 +1200,7 @@ struct PreviewTui
         // The popup sits one row below the anchor's row (`PLC4`: the slide
         // stops at the pane's edge).
         const box = frames[tree.root].rect;
-        const at = place(PlaceRequest(anchor: Rect(rs[0].x, cast(int)(rs[0].y - top), rs[0].width, 1),
+        const at = place(PlaceRequest(anchor: Rect(rs[0].x + padX, cast(int)(rs[0].y - top), rs[0].width, 1),
             content: box.size, gap: 1, adjust: Adjust.slide), Rect(0, 0, width, height));
         const ox = at.rect.x, oy = at.rect.y;
         // Pane-local, as the pointer events the dock delivers are.
@@ -1231,37 +1234,38 @@ struct PreviewTui
         const name = b.add(Widget(kind: WidgetKind.text, text: title,
             slot: focused ? Slot.chromeAccent : Slot.gutter,
             textStyle: TextStyle(bold: focused)));
+        // The window's centre segment (`UIA13`): the theme, then the format
+        // preview's chip (`FMV7`), a DSV grid's `DSK5` readout, or the mode.
+        const fchip = formatPreviewChip(vm);
+        const preview = showPreview && model.present;
         const mid = b.add(Widget(kind: WidgetKind.text, text: text(
-            names[themeIdx], " (", themeIdx + 1, "/", names.length, ")  ·  ",
-            (showPreview && model.present) ? "preview"
-            : vm.plainSyntax ? "plain" : "raw",
-            docNote.length ? "  ·  " : "", docNote)));
+            names[themeIdx], " · ",
+            fchip.length ? fchip
+            : preview && docNote.length ? docNote
+            : preview ? "preview"
+            : vm.plainSyntax ? "plain" : "raw"), slot: Slot.gutter));
         const pos = b.add(Widget(kind: WidgetKind.text,
             text: text(top + 1, "/", lineCount), slot: Slot.gutter));
         paintBar(g, 0, [name], [mid], [pos], b, focused);
     }
 
-    private void paintStatus(T)(ref T g) @system
+    /// The input line, over the pane's last row while a prompt is open —
+    /// `/query` and its match count, `:line`, the DSV filter's `⌕` — as
+    /// the window draws it: the gutter colour behind the page's. With no
+    /// prompt the row is the document's.
+    private void paintInputLine(T)(ref T g) @system
     {
         import std.conv : text;
 
-        const y = height > 0 ? height - 1 : 0;
-        auto b = Builder();
-        // A notice outranks the key hints: it is the answer to what the
-        // reviewer just did, and the hints are always true anyway.
-        // Chip precedence: a live query, then a notice, then the format
-        // preview's formatter · width · error chip (`FMV7`), then the hints.
-        const fchip = formatPreviewChip(vm);
-        const line = b.add(Widget(kind: WidgetKind.text,
-            text: filtering ? text("⌕ ", inp.shown)
-                : gotoing ? text(":", inp.shown)
-                : searching ? text("/", inp.shown)
-                : notice.length ? notice
-                : fchip.length ? fchip
-                : "scroll ↑↓ · ←→ theme · Tab raw/preview · / search · za fold · drag+y copy · q quit",
-            slot: searching || filtering || gotoing || notice.length || fchip.length
-                ? Slot.inherit : Slot.gutter));
-        paintBar(g, y, [line], null, null, b);
+        if (!(searching || filtering || gotoing) || height < 2)
+            return;
+        const y = cast(ushort)(height - 1);
+        const line = filtering ? text("⌕ ", inp.shown)
+            : gotoing ? text(":", inp.shown)
+            : text("/", inp.shown, "   ", vm.matches.length, " matches");
+        const bar = cellStyle(pageBg, true, vm.gutterFg, 0);
+        g.fillRect(cast(ushort) originX, y, cast(ushort) width, 1, bar);
+        g.putText(cast(ushort) originX, y, line, bar);
     }
 
     // A cell scrollbar in the last column across the body rows, sized/positioned
@@ -2167,7 +2171,8 @@ struct PreviewTui
         // the clamp are the session's (`RUL8`). A bare move — which every
         // other branch here ignores — arms the hover shape; a press on the
         // ruler grabs; the grab's drag/release retarget the width.
-        const rulerColF = cast(double)(e.pos.x - originX
+        const cx = e.pos.x - padX; // the pane cell's document column
+        const rulerColF = cast(double)(cx
             + (vm.hOverflows() ? cast(int) vm.hsb.offset : 0));
         if (e.button == PointerButton.none && e.action == PointerAction.move)
         {
@@ -2259,7 +2264,7 @@ struct PreviewTui
             && e.action == PointerAction.drag
             && vm.barGrabbing)
         {
-            barDrag(Point(e.pos.x + (vm.hOverflows()
+            barDrag(Point(cx + (vm.hOverflows()
                 ? cast(int) vm.hsb.offset : 0),
                 cast(int)(top + (e.pos.y - bodyTop))));
             return true;
@@ -2268,14 +2273,14 @@ struct PreviewTui
         // grab owns the pointer, like every scrollbar grab.
         if (!externalScroll && e.button == PointerButton.left
             && ((e.action == PointerAction.press && vm.hOverflows()
-                    && e.pos.y == rows && e.pos.x >= 0 && e.pos.x < width - 1)
+                    && e.pos.y == rows && cx >= 0 && cx < contentWidth)
                 || (e.action == PointerAction.drag && vm.hsb.dragging)))
         {
             vm.hsb = e.action == PointerAction.press && !vm.hsb.dragging
-                ? vm.hsb.pressed(e.pos.x, vm.contentCols, vm.widthCols,
-                    width - 1)
-                : vm.hsb.dragged(e.pos.x, vm.contentCols, vm.widthCols,
-                    width - 1);
+                ? vm.hsb.pressed(cx, vm.contentCols, vm.widthCols,
+                    contentWidth)
+                : vm.hsb.dragged(cx, vm.contentCols, vm.widthCols,
+                    contentWidth);
             return true;
         }
         // A scrollbar grab OWNS the pointer: the press must land on the
@@ -2334,7 +2339,7 @@ struct PreviewTui
             }
             if (e.action == PointerAction.press)
             {
-                const p = Point(e.pos.x + hx, cast(int) line);
+                const p = Point(cx + hx, cast(int) line);
                 // Each kind of control is its own block of the registry's,
                 // so a target's id decodes to one kind and one source offset.
                 foreach_reverse (ref const t; mdTargets)
@@ -2651,7 +2656,7 @@ unittest
     t.names = names[];
     t.themes = themes[];
     t.width = 40;
-    t.height = 8; // bodyRows = 6; the h-bar row is y == 6
+    t.height = 8; // bodyRows = 7; the h-bar row is y == 7
     t.relayout();
 
     // Markdown documents in preview mode suppress document-level horizontal scroll:
@@ -2668,7 +2673,7 @@ unittest
     // A press on the bar's row grabs it; the drag scrolls the columns and
     // owns the pointer; release ends the grab.
     assert(t.handle(Event(PointerEvent(button: PointerButton.left,
-        action: PointerAction.press, pos: Point(2, 6)))));
+        action: PointerAction.press, pos: Point(2, 7)))));
     assert(t.vm.hsb.dragging);
     assert(t.handle(Event(PointerEvent(button: PointerButton.left,
         action: PointerAction.drag, pos: Point(30, 3)))));
@@ -3348,15 +3353,16 @@ version (HueDmdFmt)
     }
     assert(t.vm.source == "int a;\nint b;\n");
 
-    // RUL1: the ruler column paints — `│` in a blank cell at doc column 60.
+    // RUL1: the ruler column paints — `│` in a blank cell at doc column 60,
+    // which is pane cell 61 behind the left pad.
     Grid g;
     g.resize(80, 10);
     t.paint(g);
-    assert(g[60, 1].grapheme == "│", "no ruler glyph at the width column");
+    assert(g[61, 1].grapheme == "│", "no ruler glyph at the width column");
 
     // RUL6: a bare move over the ruler arms the hover shape; off it, not.
     assert(t.handle(Event(PointerEvent(button: PointerButton.none,
-        action: PointerAction.move, pos: Point(60, 2)))));
+        action: PointerAction.move, pos: Point(61, 2)))));
     assert(t.rulerHovering);
     t.handle(Event(PointerEvent(button: PointerButton.none,
         action: PointerAction.move, pos: Point(20, 2))));
@@ -3365,10 +3371,10 @@ version (HueDmdFmt)
     // RUL2: press on the ruler grabs; the drag retargets through the clamp;
     // release ends the grab.
     assert(t.handle(Event(PointerEvent(button: PointerButton.left,
-        action: PointerAction.press, pos: Point(60, 2)))));
+        action: PointerAction.press, pos: Point(61, 2)))));
     assert(formatPreviewRulerDragging(t.vm));
     assert(t.handle(Event(PointerEvent(button: PointerButton.left,
-        action: PointerAction.drag, pos: Point(50, 2)))));
+        action: PointerAction.drag, pos: Point(51, 2)))));
     assert(formatSession(t.vm).rulerCol == 50);
     assert(t.handle(Event(PointerEvent(button: PointerButton.left,
         action: PointerAction.release, pos: Point(50, 2)))));
@@ -3559,7 +3565,7 @@ unittest
 
     g.resize(40, 8);
     t.paint(g);
-    assert(row(1).startsWith("1 "), row(1));
+    assert(row(1).startsWith(" 1 "), row(1));
     assert(row(3).canFind("ZZZ"), row(3));
 
     // Scroll past the whole gutter and then some. The numbers stay put; the
@@ -3569,9 +3575,9 @@ unittest
 
     g.resize(40, 8);
     t.paint(g);
-    assert(row(1).startsWith("1 "), row(1));
-    assert(row(2).startsWith("2 "), row(2));
-    assert(row(3).startsWith("3 "), row(3));
+    assert(row(1).startsWith(" 1 "), row(1));
+    assert(row(2).startsWith(" 2 "), row(2));
+    assert(row(3).startsWith(" 3 "), row(3));
     // And the chrome is chrome, not a stale copy of it: the code beside the
     // numbers is the scrolled text, so the two cameras really are separate.
     assert(row(3).canFind("ZZZ"), row(3));
