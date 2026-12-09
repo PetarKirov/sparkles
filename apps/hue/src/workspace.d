@@ -14,7 +14,7 @@ module workspace;
 version (Posix):
 
 import core.time : Duration;
-import core.time : msecs;
+import core.time : MonoTime, msecs;
 import std.path : dirName;
 import format_preview : formatPreviewPump, formatPreviewRulerDragging,
     formatPreviewStart;
@@ -37,7 +37,7 @@ import sparkles.ui_app.host : noSetup, noShutdown, PointerUnit, quitOnClose, Run
     TouchGestures;
 import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui_app.run : run, RunOutcome;
-import sparkles.input : EndOfInput, Event, isEndOfInput, isNoEvent, Key,
+import sparkles.input : EndOfInput, Event, isEndOfInput, isNoEvent, Key, KeyAction,
     KeyEvent, linesPerNotch, match, mousePointer, NoEvent, PasteEvent, PointerAction,
     PointerButton, PointerEvent, ResizeEvent, WheelEvent, Gesture, GestureEvent;
 import sparkles.ui.components.dock : Axis, DockContainer, PaneId, Route, RouteKind;
@@ -1559,9 +1559,16 @@ struct WorkspaceTui
 
         if (touch)
         {
-            bool took, quit;
+            // A modal (settings, the picker, the columns palette) owns the
+            // frame's presses, the toolbar's included, and Back, which
+            // closes it as Escape does; an on-screen type popup takes Back
+            // before the explorer or the app does (`DSM3`).
+            const modal = settings.active || dsvPalOpen
+                || (!picker.empty && picker.get.state.active);
+            bool took, quit, asEscape;
+            KeyEvent escape;
             e.match!(
-                (in PointerEvent p) { took = barPointer(p); },
+                (in PointerEvent p) { took = !modal && barPointer(p); },
                 (in GestureEvent g) {
                     // Which gesture zooms, and by how much, is hue's: the
                     // window's ±2 px steps.
@@ -1572,13 +1579,28 @@ struct WorkspaceTui
                 (in KeyEvent k) {
                     if (k.key != Key.back)
                         return;
+                    if (modal)
+                    {
+                        asEscape = true;
+                        escape = k;
+                        escape.key = Key.escape;
+                        return;
+                    }
+                    if (viewer.takesDismiss(k))
+                        return; // the viewer closes the popup
                     took = true;
+                    // A held Back steps once: its repeats, and its release
+                    // where the target reports one, are spent.
+                    if (k.action != KeyAction.press)
+                        return;
                     if (treeVisible)
                         toggleExplorerPane();
                     else
                         quit = true;
                 },
                 (_) {});
+            if (asEscape)
+                return handle(Event(escape));
             if (quit)
                 return false;
             if (took)
@@ -2557,6 +2579,16 @@ struct WorkspaceTui
                 h.wakeIn(16.msecs);
             }
         }
+        // Hover intent's warm-up and cool-down end on their own: the frame
+        // that crosses one redraws, and the host wakes for it (`TRG10`).
+        static if (!__traits(compiles, h.grid))
+        {
+            if (viewer.tickHover(clockMs()))
+                dirty = true;
+            const hoverWake = viewer.hoverWakeAfter;
+            if (hoverWake != long.max)
+                h.wakeIn((hoverWake > 0 ? hoverWake : 1).msecs);
+        }
         // `WIN1`: a window is titled by the document it shows; a terminal
         // keeps the title its user gave it.
         static if (!__traits(compiles, h.grid) && __traits(compiles, h.title("")))
@@ -2672,16 +2704,25 @@ struct WorkspaceTui
         return WidgetTree.init;
     }
 
+    // Milliseconds on the monotonic clock: hover intent's time (`TRG10`).
+    private static long clockMs() @safe nothrow @nogc
+        => (MonoTime.currTime - MonoTime.zero).total!"msecs";
+
     /// One event. A resize is not routed — the next `view` re-measures against
     /// the host's size and re-arranges, which is where that knowledge lives.
     void handle(H)(ref H h, in Event e)
     {
         sawEvent = true;
         dirty = true;
-        // The popup's trigger resolves against what this terminal negotiated
-        // (`TRG1`): hover with bare motion, a pinning click without.
+        // The popup's trigger resolves against what this target declares
+        // (`TRG1`): hover with bare motion, a pinning click without. A
+        // window has a frame clock, so hover intent keeps its timing there
+        // (`TRG6`), read at each event and each frame.
+        enum window = !__traits(compiles, h.grid);
         static if (__traits(compiles, h.capabilities))
-            viewer.inputCapabilities(h.capabilities);
+            viewer.inputCapabilities(h.capabilities, frameClock: window);
+        static if (window)
+            viewer.tickHover(clockMs());
         if (e.match!((in ResizeEvent _) => true, _ => false))
             return;
         // F12 in any mode, as in the window's own loop (`CRT7`).
@@ -3636,11 +3677,33 @@ unittest
     cast(void) w.view(h);
     assert(h.fontSizePx == 20 + WorkspaceTui.fontStepPx, "a pinch out zooms in");
 
-    // Back closes the explorer, then leaves.
+    // Back closes the explorer (held, it steps once), then leaves.
     if (!w.treeVisible)
         w.toggleExplorerPane();
     assert(w.handle(Event(KeyEvent(Key.back))));
     assert(!w.treeVisible, "Back closed the explorer");
+    assert(w.handle(Event(KeyEvent(key: Key.back, action: KeyAction.repeat))),
+        "its repeats are spent");
+    assert(w.handle(Event(KeyEvent(key: Key.back, action: KeyAction.release))));
+    assert(!w.treeVisible, "…and stepped once");
+
+    // A modal owns Back, which closes it as Escape does, and its presses,
+    // the toolbar's included.
+    import std.path : buildPath;
+    auto store = new ConfigStore;
+    store.resolved = HueConfig.init;
+    store.fileValue = HueConfig.init;
+    store.userFilePath = buildPath(tmp.dir, "config.json");
+    w.cfg = store;
+    w.openSettings();
+    assert(w.settings.active);
+    const treeWas = w.treeVisible;
+    foreach (a; [PointerAction.press, PointerAction.release])
+        w.handle(Event(PointerEvent(action: a, button: PointerButton.left,
+            pos: Point(treeX, 23))));
+    assert(w.treeVisible == treeWas, "the toolbar is under the modal");
+    assert(w.handle(Event(KeyEvent(Key.back))));
+    assert(!w.settings.active, "Back closed the settings pane");
     assert(!w.handle(Event(KeyEvent(Key.back))), "then leaves");
 }
 
