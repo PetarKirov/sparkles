@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:android/hue-apk","series":"b910d694ec3f8d86943fb2a06a527430e121188551ba44b8340f3acb7dd24d6a","outcome":"passed","start":260908760700,"end":300043263300,"metrics":{"task.wall":39134502600}}]}
