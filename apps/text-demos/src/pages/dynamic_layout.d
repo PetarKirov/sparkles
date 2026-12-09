@@ -310,17 +310,43 @@ final class DynamicLayout : Page
             round(lineHeight * 0.26 * gap));
         const rightObstacle = BandObstacle(emblems_[Side.right].layoutPlaced, null, round(lineHeight * 0.28 * gap),
             round(lineHeight * 0.12 * gap));
-        // The slider's card, in the lower right, and the text kept off it.
-        const cardWidth = min(280.0, pageWidth - 2 * gutter), cardHeight = 60.0;
-        gapCard_ = Rect(pageWidth - gutter * 0.5 - cardWidth, pageHeight - gutter * 0.5 - cardHeight, cardWidth,
-            cardHeight);
+        // The slider's card: in the lower right, in the rightmost span the
+        // emblems (and their gap) leave free in its band, narrowed to fit;
+        // the text is then kept off the card.
+        const cardHeight = 60.0, cardTop = pageHeight - gutter * 0.5 - cardHeight;
+        enum cardMinWidth = 180.0, cardMaxWidth = 280.0;
+        blocked_.length = 0;
+        blocked_.assumeSafeAppend;
+        leftObstacle.intervals(cardTop, cardTop + cardHeight, blocked_);
+        rightObstacle.intervals(cardTop, cardTop + cardHeight, blocked_);
+        const cardSlots = carveTextLineSlots(Interval(gutter * 0.5, pageWidth - gutter * 0.5), blocked_,
+            minSlotWidth);
+        Interval cardSlot = Interval(gutter * 0.5, pageWidth - gutter * 0.5);
+        bool found;
+        foreach_reverse (sl; cardSlots[]) // the rightmost that holds the card at its narrowest
+            if (sl.width >= cardMinWidth)
+            {
+                cardSlot = sl;
+                found = true;
+                break;
+            }
+        if (!found) // none does: the widest there is
+            foreach (sl; cardSlots[])
+                if (!found || sl.width > cardSlot.width)
+                {
+                    cardSlot = sl;
+                    found = true;
+                }
+        const cardWidth = min(cardMaxWidth, cardSlot.width);
+        gapCard_ = Rect(cardSlot.right - cardWidth, cardTop, cardWidth, cardHeight);
         Rect[1] cardRect = [gapCard_];
         const cardObstacle = BandObstacle(null, cardRect[], round(lineHeight * 0.5), round(lineHeight * 0.25));
 
         // Headline, credit, then the body (dynamic-layout.ts:639-780).
         headlineLines_.length = 0;
         headlineLines_.assumeSafeAppend;
-        const BandObstacle[1] headlineObstacles = [leftObstacle];
+        // The title routes around both emblems, at the gap the slider sets.
+        const BandObstacle[2] headlineObstacles = [leftObstacle, rightObstacle];
         layoutColumn(headline_, Cursor.init, headlineRegion, headlineLineHeight, headlineObstacles[], Side.left,
             headlineLines_);
         headlineRects_.length = 0;
@@ -338,8 +364,7 @@ final class DynamicLayout : Page
         blocked_.length = 0;
         blocked_.assumeSafeAppend;
         leftObstacle.intervals(creditRegion.y, creditRegion.y + creditRegion.height, blocked_);
-        if (narrow)
-            rightObstacle.intervals(creditRegion.y, creditRegion.y + creditRegion.height, blocked_);
+        rightObstacle.intervals(creditRegion.y, creditRegion.y + creditRegion.height, blocked_);
         const creditSlots = carveTextLineSlots(Interval(creditRegion.x, creditRegion.x + creditRegion.width),
             blocked_, minSlotWidth);
         // When no slot fits, the credit is not drawn rather than drawn over an emblem.
