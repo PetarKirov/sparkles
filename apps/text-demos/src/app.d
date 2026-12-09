@@ -13,6 +13,9 @@ import shell : Demos;
 
 int main(string[] args)
 {
+    import core.time : MonoTime;
+    import pages.markdown_chat : chatAppStart;
+    chatAppStart = MonoTime.currTime;
     reexecOntoDriverGlibc();
     return runCli!TextDemos(args);
 }
@@ -41,6 +44,18 @@ struct TextDemos
     @(Option("no-hud", description: "Hide the timing readout."))
     bool noHud;
 
+    @(Option("chat-messages", description: "Messages in the Markdown Chat's thread (default 10000).", placeholder: "N"))
+    size_t chatMessages = 10_000;
+
+    @(Option("chat-threads", description: "Markdown Chat: threads preparing the messages (0: one per 12,500 messages).", placeholder: "N"))
+    uint chatThreads = 0;
+
+    @(Option("chat-at", description: "Markdown Chat: open on this message instead of the last.", placeholder: "N"))
+    size_t chatAt = size_t.max;
+
+    @(Option("chat-stress", description: "Markdown Chat: sweep the chat's width from the start and print the worst frames."))
+    bool chatStress;
+
     @Flatten("GUI Options")
     GuiOptions gui;
 
@@ -66,6 +81,15 @@ struct TextDemos
         demos.shotPath = shot;
         demos.shotFrames = shotFrames;
         demos.hud = !noHud;
+        {
+            import pages.markdown_chat : chatMessageCount, chatStress_ = chatStress;
+            chatMessageCount = chatMessages;
+            chatStress_ = chatStress;
+            import pages.markdown_chat : chatThreads_ = chatThreads;
+            chatThreads_ = chatThreads;
+            import pages.markdown_chat : chatAt_ = chatAt;
+            chatAt_ = chatAt;
+        }
 
         RunConfig cfg = {
             title: "text-demos",

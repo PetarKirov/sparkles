@@ -28,6 +28,16 @@ and demo strings are adapted from pretext's `pages/demos/`:
 - **Bubbles** (`src/pages/bubbles.d`) and **Masonry** (`src/pages/masonry.d`):
   the chat messages and `assets/shower-thoughts.json` (1,904 cards) are
   pretext's (`pages/demos/bubbles.html`, `pages/demos/masonry/`).
+- **Markdown Chat** (`src/chat_data.d`, `src/chat_markdown.d`,
+  `src/chat_model.d`, `src/pages/markdown_chat.d`): the 44 seed messages,
+  the right-to-left message and the message generator are pretext's
+  (`pages/demos/markdown-chat.data.ts`); `assets/markdown-chat/seed-sentences.txt`
+  is derived from them by pretext's sentence filter. The other files in
+  `assets/markdown-chat/` are the sentences pretext's filters keep from
+  public-domain texts in pretext's corpora: F. Scott Fitzgerald, _The Great
+  Gatsby_ (1925); Abu al-ʿAlāʾ al-Maʿarrī, _Risālat al-Ghufrān_ (11th
+  century); Premchand, _Idgah_ (1933; the author died in 1936); Lu Xun, _故乡_
+  (_My Old Home_, 1921; the author died in 1936).
 
 ```text
 MIT License

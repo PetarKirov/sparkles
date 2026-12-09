@@ -28,6 +28,7 @@ Page[] allPages()
     import pages.editorial : Editorial;
     import pages.ellipsis : Ellipsis;
     import pages.justification : Justification;
+    import pages.markdown_chat : MarkdownChat;
     import pages.masonry : Masonry;
     import pages.rich_note : RichNote;
 
@@ -39,6 +40,7 @@ Page[] allPages()
         new Editorial,
         new Justification,
         new RichNote,
+        new MarkdownChat,
         new Ellipsis,
         new Masonry,
     ];

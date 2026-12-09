@@ -10,7 +10,8 @@ targetPath "build"
 
 dflags "-preview=in" "-preview=dip1000"
 
-// Demo data, compiled in (Masonry's cards).
+// Demo data, compiled in: Masonry's cards and the Markdown chat's corpora
+// (pretext's MIT data and public-domain prose; see NOTICE.md).
 stringImportPaths "assets"
 
 dependency "sparkles:base" path="../.."

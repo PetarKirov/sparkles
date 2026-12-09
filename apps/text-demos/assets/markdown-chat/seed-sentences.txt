@@ -1,0 +1,47 @@
+The real pressure starts once a chat bubble stops being one paragraph.
+Parse markdown somewhere else.
+Normalize it into blocks and inline runs.
+That is the whole reason to keep the primitive low-level and composable.
+Okay, but the design matters too.
+The left side should feel lighter and more editorial, while my side can stay bubble-y.
+I also want code fences, quotes, and lists to show up often enough that the 10k-thread run actually teaches us something.
+The assistant side is the real stress test because it keeps hitting headings, bullets, quotes, code fences, and occasional long explanations.
+A product chat is full of little status updates.
+Can we keep top-level bullets flush?
+I do not want them shoved way in from the left like an old email client.
+The top-level list should read almost like paragraph rhythm with markers, not like a nested document outline.
+Nested lists can still step in when they actually nest.
+I want a structured status block too.
+It does not need table syntax if we are not really rendering tables here.
+What about images or chips?
+Even if they are fake, I want to know the primitive can hold an atomic thing.
+I still think the width negotiation matters more than the parser.
+If widths are wrong, everything feels fake.
+The parser is just an upstream producer.
+The hard contract is: once width and fonts are known, the layout layer should answer height exactly enough that virtualization never has to ask the DOM for help.
+Give me one answer that feels more structured, almost like a mini design review.
+The human side reads well as compact bubbles.
+The assistant side reads better as content on a surface with room to breathe.
+That split also maps nicely to the measurement model because user messages are usually short and AI responses are much more likely to hit rich block transitions.
+And one answer that feels operational, like we are handing this to another engineer.
+"paragraphLeaf": "rich-text-inline-flow",
+"virtualization": "exact-height-first",
+"openRisk": "long-scroll-device-smoke"
+We should probably include a short answer too, otherwise every assistant message looks essay-shaped.
+Short answers are a useful canary because they should not inherit giant block spacing or overbuilt chrome.
+Try a message with HTML-ish content too.
+Not because we love it, just because users paste odd things.
+If it comes through as a block token, we can still route it through a plain-text or code-like presentation instead of pretending we have a full browser renderer.
+I also want more than one quote style in the loop.
+Otherwise we are tuning for a single canned example.
+Can you make one answer about search or citations?
+AI chats have that vibe a lot now.
+A citation-heavy answer is mostly the same inline problem with a little more link density:
+I want at least one answer that uses nested bullets so we can see whether the second level still reads okay.
+Can we include a very plain human message too?
+Real threads have those.
+That is one of the better parts of the demo right now: width changes recompute every height and re-render only the visible window.
+One last thing: mention the hypothesis space.
+I still care a lot about not painting ourselves into a corner.
+The good version of this alpha API is not “we solved rich text.”
+It is “we found a low-level paragraph leaf that keeps the hypothesis space open for a richer block model above it.”
