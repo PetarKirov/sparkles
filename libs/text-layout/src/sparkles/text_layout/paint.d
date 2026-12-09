@@ -10,7 +10,8 @@ right-to-left run is drawn shaped right-to-left in `[x, x + width)`.
 Pretext leaves this to the browser; a painter here gets it ready to draw.
 
 With a `justify` width, the line's inner spaces stretch to fill it (CSS
-`text-align: justify`), except on a line that ends at a forced break.
+`text-align: justify`), or shrink to it when the line is wider (as an
+optimal break may set it), except on a line that ends at a forced break.
 */
 module sparkles.text_layout.paint;
 
@@ -48,7 +49,7 @@ struct LineRun
 /// Options for `lineRuns`.
 struct PaintOptions
 {
-    /// Stretch inner spaces so the line is this wide; NaN for none.
+    /// Stretch (or shrink) inner spaces so the line is this wide; NaN for none.
     float justify = float.nan;
     /// Keep runs of white space (e.g. to draw selection or debug overlays).
     bool keepSpaces;
@@ -182,9 +183,13 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
     float stretch = 0;
     if (options.justify == options.justify && !line.forced && innerSpaces)
     {
+        // Shrinking too, as an optimal break may ask; never past zero-width spaces.
+        float spaceWidth = 0;
+        foreach (ref sp; spans[0 .. count])
+            if (sp.space && p.kinds[sp.segment] != SegmentKind.tab)
+                spaceWidth += sp.width;
         const room = options.justify - line.width;
-        if (room > 0)
-            stretch = room / innerSpaces;
+        stretch = room > -spaceWidth ? room / innerSpaces : -spaceWidth / innerSpaces;
     }
     float x = 0;
     foreach (vi; 0 .. count)

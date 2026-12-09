@@ -14,6 +14,8 @@ $(OL
     $(LI $(REF nextLine, sparkles,text_layout,layout) and its wrappers
     (`layout`, `lineStats`, `walkLines`, `naturalWidth`, `lineText`) break
     lines at fixed or varying widths.)
+    $(LI $(REF OptimalBreaker, sparkles,text_layout,justify) breaks a
+    paragraph by Knuth and Plass's total-fit algorithm instead.)
     $(LI $(REF lineRuns, sparkles,text_layout,paint) yields a line's runs in
     visual order, justified if asked, for a painter.)
 )
@@ -25,6 +27,7 @@ module sparkles.text_layout;
 
 public import sparkles.text_layout.errors;
 public import sparkles.text_layout.font;
+public import sparkles.text_layout.justify;
 public import sparkles.text_layout.layout;
 public import sparkles.text_layout.paint;
 public import sparkles.text_layout.prepare;

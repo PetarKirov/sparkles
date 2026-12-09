@@ -32,6 +32,9 @@ enum LayoutErrorKind : ubyte
     unicodeFailure,
     /// An argument outside its domain (a negative or non-finite size, …).
     invalidArgument,
+    /// The optimal line breaker found no way to set the paragraph (`at` is
+    /// base's `WrapStatus`).
+    noFeasibleBreaks,
 }
 
 /// A failure, with the item or byte offset it concerns where one does.

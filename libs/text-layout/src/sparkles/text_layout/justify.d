@@ -1,0 +1,736 @@
+/**
+Optimal line breaking: a prepared paragraph broken by Knuth and Plass's
+total-fit algorithm, the one TeX uses, instead of line by line.
+
+`OptimalBreaker.breakLines` lowers a $(REF Prepared, sparkles,text_layout,prepare)
+paragraph to boxes, glue and penalties and hands it to base's exact
+Knuth–Plass solver (`sparkles.base.text.wrap_solver`, `WrapSolver.knuthPlass`):
+$(UL
+    $(LI a text segment or an inline object is a box;)
+    $(LI a collapsible space is glue that stretches by `spaceStretch` and
+    shrinks by `spaceShrink` of its width (TeX's ½ and ⅓ by default);)
+    $(LI a soft hyphen is a discretionary break: a flagged penalty of
+    `hyphenPenalty` whose pre-break material is a hyphen in its item's font;)
+    $(LI any other break opportunity is a penalty of 0; a forced break ends a
+    paragraph-like run whose last line is set ragged.)
+)
+Each line's demerits are `(linePenalty + badness)² + penalty²`, plus
+`adjacentDemerits` between lines whose fitness classes are not adjacent,
+`doubleHyphenDemerits` for two hyphenated lines in a row and
+`finalHyphenDemerits` for a hyphen on the next-to-last line; badness is
+`100·|r|³` of the line's adjustment ratio `r`, capped at 10 000. The search
+minimizes the paragraph's total. A first pass admits lines up to
+`tolerance` badness, as TeX's `\tolerance` does; if no paragraph fits, looser
+passes follow (a ratio of twice the first, at least 2.5, then 10), and an
+emergency pass admits any ratio. A unit wider than its line on its own (a
+word or object) is set overfull rather than broken between clusters; a line
+with no space to stretch is set underfull only where a unit cannot share its
+line (in the emergency pass, wherever it helps). Bounding the passes bounds
+the search: the solver keeps a state per line count, which multiplies when
+every short line is admissible.
+
+The lines come back as $(REF LineRange, sparkles,text_layout,layout)s that
+$(REF lineRuns, sparkles,text_layout,paint) justifies with
+`PaintOptions(justify: width)`, stretching or shrinking inner spaces, with
+each line's ratio, badness, fitness and demerits beside it.
+
+The solver measures each candidate line through a provider that reads
+prefix sums of the paragraph's widths, so trying a line costs O(1) and a
+line that cannot fit is skipped before the solver assembles it.
+
+Everything is `nothrow @nogc`; the breaker keeps its storage between calls.
+*/
+module sparkles.text_layout.justify;
+
+import sparkles.base.text.wrap_solver;
+
+import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
+import sparkles.text_layout.layout : Cursor, LineRange;
+import sparkles.text_layout.prepare : Prepared, SegmentFlag, SegmentKind, WhiteSpace;
+import sparkles.text_layout.run_cache : Vec;
+
+/// Fitness classes, from TeX: how much a line is stretched or shrunk.
+alias Fitness = WrapFitness;
+
+/// What the optimum costs: TeX's parameters, with TeX's defaults.
+struct JustifyOptions
+{
+    /// How far a space may stretch and shrink, as fractions of its width.
+    float spaceStretch = 0.5f, spaceShrink = 1.0f / 3;
+    /// The largest badness a line may have in the first pass (`\tolerance`).
+    float tolerance = 200;
+    /// The penalty for breaking at a soft hyphen (`\hyphenpenalty`).
+    int hyphenPenalty = 50;
+    /// Added to every line's badness before squaring (`\linepenalty`).
+    uint linePenalty = 10;
+    /// Between lines whose fitness classes are not adjacent (`\adjdemerits`).
+    uint adjacentDemerits = 10_000;
+    /// For two hyphenated lines in a row (`\doublehyphendemerits`).
+    uint doubleHyphenDemerits = 10_000;
+    /// For a hyphenated next-to-last line (`\finalhyphendemerits`).
+    uint finalHyphenDemerits = 5_000;
+}
+
+/// One line of an optimal paragraph.
+struct OptimalLine
+{
+    /// The line, as `nextLine` would report it: `width` is its natural width
+    /// (hyphen included), `forced` marks a paragraph's last line.
+    LineRange range;
+    /// The adjustment ratio: positive stretches the spaces (1 = by
+    /// `spaceStretch`), negative shrinks them (−1 = by `spaceShrink`); 0 on a
+    /// ragged last line.
+    float ratio = 0;
+    /// `100·|ratio|³`, capped at 10 000; 0 on a ragged last line.
+    float badness = 0;
+    /// The line's fitness class.
+    Fitness fitness = Fitness.decent;
+    /// What the line adds to the paragraph's total.
+    double demerits = 0;
+    /// The line is wider than its width (a unit too wide to fit at all).
+    bool overfull;
+}
+
+/// The breaker's report on its last paragraph.
+struct OptimalStats
+{
+    /// The paragraph's total demerits.
+    double demerits = 0;
+    /// Whether the first pass found nothing within `tolerance`.
+    bool secondPass;
+    /// Passes run: 1 within `tolerance`, 2 within twice its ratio (at
+    /// least 2.5), 3 within a ratio of 10, 4 the emergency pass that
+    /// admits any ratio.
+    uint passes;
+    /// Solver states explored.
+    size_t states;
+}
+
+/**
+Breaks paragraphs optimally. Holds the lowered paragraph, the solver's
+scratch and the lines; move-only. Reuse one across calls to reuse storage.
+*/
+struct OptimalBreaker
+{
+    private enum double unit = 4096; // fixed-point steps per pixel
+
+    // The lowered paragraph.
+    private Vec!WrapPrimitive primitives_;
+    private Vec!WrapEndpoint endpoints_;
+    private Vec!SourceRecord records_;
+    private Vec!WrapPrimitive hyphens_;     // each soft-hyphen endpoint's pre-break hyphen
+    private Vec!uint endpointSegment_;      // segment count consumed by each endpoint
+    // Prefix sums per segment boundary: natural width, stretch, shrink.
+    private Vec!double width_, space_, stretch_, shrink_;
+    private Vec!uint nextContent_;          // first segment ≥ i that is not a space
+    private Vec!uint firstEndpoint_;        // first endpoint whose end > i
+    private Vec!WrapGeometry geometry_;
+    // Solver storage.
+    private Vec!WrapSearchState states_;
+    private Vec!size_t selected_, ranked_, ordering_, temporary_;
+    private Vec!ulong ids_, temporaryIds_;
+    private Vec!WrapPrimitive candidatePrimitives_;
+    private Vec!MeasuredGlue candidateGlues_, glues_;
+    private Vec!long glueWidths_;
+    private Vec!SourceRecord sourceTransforms_, projectionRecords_, planRecords_;
+    private Vec!WrapLine projectionLines_, planLines_;
+    private Vec!WrapFragment projectionFragments_, planFragments_;
+    private Vec!CellStyleSnapshot projectionStyles_, planStyles_;
+    private size_t gluesUsed_;
+    private bool emergency_;
+    private bool gluesFull_;
+    private Vec!OptimalLine lines_;
+    private const(Prepared)* p_;
+    private OptimalStats stats_;
+
+    @disable this(this);
+
+    /// The report on the last paragraph broken.
+    OptimalStats stats() const @safe pure nothrow @nogc => stats_;
+
+    /**
+    Breaks `p` into lines `maxWidth` wide. The lines borrow the breaker's
+    storage until its next call.
+    */
+    LayoutResult!(const(OptimalLine)[]) breakLines(ref const Prepared p, float maxWidth,
+        in JustifyOptions options = JustifyOptions.init) return @safe nothrow @nogc
+    {
+        float[1] one = [maxWidth];
+        return breakLines(p, one[], options);
+    }
+
+    /**
+    Breaks `p` into lines as wide as `widths`, one per line, the last
+    repeating: how a paragraph flows around an obstacle.
+    */
+    LayoutResult!(const(OptimalLine)[]) breakLines(ref const Prepared p, scope const(float)[] widths,
+        in JustifyOptions options = JustifyOptions.init) return @safe nothrow @nogc
+    {
+        lines_.clear(releaseStorage: false);
+        stats_ = OptimalStats.init;
+        if (!widths.length)
+            return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.invalidArgument);
+        foreach (w; widths)
+            if (!(w >= 0 && w < float.infinity))
+                return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.invalidArgument);
+        if (p.options.whiteSpace != WhiteSpace.normal)
+            return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.invalidArgument);
+        if (!(options.spaceStretch >= 0 && options.spaceShrink >= 0 && options.spaceShrink <= 1
+                && options.tolerance >= 0 && options.hyphenPenalty >= -10_000 && options.hyphenPenalty <= 10_000))
+            return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.invalidArgument);
+        if (!p.length)
+            return layoutOk!(const(OptimalLine)[])(lines_[]);
+
+        p_ = () @trusted { return &p; }();
+        scope (exit) p_ = null;
+        lower(p, options);
+        geometry_.clear(releaseStorage: false);
+        foreach (w; widths)
+            geometry_ ~= WrapGeometry(capacity: units(w));
+
+        // TeX's tolerance is a badness, 100·r³: the ratio it allows is its cube root.
+        import std.math : cbrt;
+        const r = cbrt(options.tolerance / 100.0);
+        // Then looser passes before the emergency one: a looser bound lets
+        // more lines through, and the solver's search grows with them.
+        const double[4] ladder = [r, r * 2 > 2.5 ? r * 2 : 2.5, r > 10 ? r : 10, double.infinity];
+        WrapPlan plan;
+        WrapResult result;
+        foreach (i, bound; ladder)
+        {
+            stats_.passes = cast(uint) i + 1;
+            stats_.secondPass = i > 0;
+            emergency_ = bound == double.infinity;
+            const tolerance = bound == double.infinity ? WrapRatio(1UL << 40, 1)
+                : WrapRatio(cast(ulong) (bound * 1_000_000 + 0.5), 1_000_000);
+            result = solve(plan, options, tolerance);
+            if (result.status != WrapStatus.noFeasiblePlan)
+                break;
+        }
+        if (!result.succeeded)
+            return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.noFeasibleBreaks, result.status);
+        stats_.demerits = plan.objective.negativeCost ? -cast(double) plan.objective.costLow
+            : cast(double) plan.objective.costLow + plan.objective.costHigh * 18_446_744_073_709_551_616.0;
+
+        // The plan's lines, back as cursors.
+        uint from = 0;
+        Fitness previous;
+        bool previousFlagged, hasPrevious;
+        foreach (ref const pl; plan.lines)
+        {
+            const e = endpoints_[pl.endpointOrdinal];
+            const endSeg = endpointSegment_[pl.endpointOrdinal];
+            OptimalLine line;
+            const start = nextContent_[from] < endSeg ? nextContent_[from] : from;
+            line.range.start = Cursor(start, 0);
+            line.range.end = Cursor(endSeg, 0);
+            line.range.width = cast(float) naturalWidth(from, pl.endpointOrdinal);
+            line.range.hyphenated = e.flagged;
+            line.range.forced = e.tag == OpportunityTag.forced;
+            line.overfull = pl.overfull;
+            line.fitness = pl.fitness;
+            const ratio = pl.adjustment.denominator ? cast(double) pl.adjustment.numerator / pl.adjustment.denominator : 0;
+            line.ratio = cast(float) (pl.adjustment.negative ? -ratio : ratio);
+            const ragged = e.paragraphEnd && !pl.overfull && pl.adjustment.numerator == 0;
+            double badness = pl.overfull ? 10_000 : ragged ? 0 : 100 * ratio * ratio * ratio;
+            if (badness > 10_000)
+                badness = 10_000;
+            line.badness = cast(float) badness;
+            // TeX's demerits, as the solver charges them.
+            import std.math : ceil;
+            const b = pl.overfull || ragged ? badness : ceil(badness - 1e-9);
+            double d = (options.linePenalty + b) * (options.linePenalty + b);
+            if (e.tag == OpportunityTag.optional)
+                d += cast(double) e.penalty * e.penalty;
+            if (hasPrevious)
+            {
+                const diff = cast(int) line.fitness - cast(int) previous;
+                if (diff > 1 || diff < -1)
+                    d += options.adjacentDemerits;
+                if (previousFlagged && e.flagged)
+                    d += options.doubleHyphenDemerits;
+                if (previousFlagged && e.paragraphEnd)
+                    d += options.finalHyphenDemerits;
+            }
+            line.demerits = d;
+            previous = line.fitness;
+            previousFlagged = e.flagged;
+            hasPrevious = !e.paragraphEnd;
+            lines_ ~= line;
+            from = endSeg;
+        }
+        return layoutOk!(const(OptimalLine)[])(lines_[]);
+    }
+
+    // Lowers `p` to primitives and endpoints, and the prefix sums the provider reads.
+    private void lower(ref const Prepared p, in JustifyOptions o) @safe nothrow @nogc
+    {
+        const n = p.length;
+        primitives_.clear(releaseStorage: false);
+        endpoints_.clear(releaseStorage: false);
+        records_.clear(releaseStorage: false);
+        hyphens_.clear(releaseStorage: false);
+        endpointSegment_.clear(releaseStorage: false);
+        width_.clear(releaseStorage: false);
+        space_.clear(releaseStorage: false);
+        stretch_.clear(releaseStorage: false);
+        shrink_.clear(releaseStorage: false);
+        nextContent_.clear(releaseStorage: false);
+        firstEndpoint_.clear(releaseStorage: false);
+
+        // Soft hyphens first: endpoints borrow their hyphens, so this array must not move later.
+        size_t softBreaks;
+        foreach (i; 0 .. n)
+            if (p.kinds[i] == SegmentKind.softHyphen && p.flags[i] & SegmentFlag.breakAfter && i + 1 < n)
+                ++softBreaks;
+        hyphens_.reserve(softBreaks);
+
+        width_ ~= 0.0;
+        space_ ~= 0.0;
+        stretch_ ~= 0.0;
+        shrink_ ~= 0.0;
+        size_t lastItem = size_t.max;
+        foreach (i; 0 .. n)
+        {
+            const kind = p.kinds[i];
+            const start = p.starts[i], end = p.starts[i + 1];
+            const w = p.widths[i];
+            WrapPrimitive prim;
+            prim.id = i + 1;
+            prim.dimension = WrapDimension.physical;
+            prim.fragment = WrapFragment(kind: FragmentKind.bytes, sourceStart: start,
+                sourceEnd: end, provenance: ProvenanceKind.original);
+            double dw = 0, ds = 0, dk = 0;
+            final switch (kind)
+            {
+            case SegmentKind.text:
+            case SegmentKind.box:
+                prim.kind = PrimitiveKind.box;
+                dw = w;
+                // An item's padding, charged where it starts (a line that starts
+                // inside the item pays it again: see `naturalWidth`).
+                const item = p.itemOf(i);
+                if (item != lastItem)
+                    dw += p.itemInfo[item].extraWidth;
+                lastItem = item;
+                prim.advance = units(dw);
+                break;
+            case SegmentKind.space:
+                prim.kind = PrimitiveKind.glue;
+                prim.fragment.kind = FragmentKind.glue;
+                dw = w;
+                ds = w * o.spaceStretch;
+                dk = w * o.spaceShrink;
+                prim.advance = units(dw);
+                prim.stretch = units(ds);
+                prim.shrink = units(dk) < prim.advance ? units(dk) : prim.advance;
+                break;
+            case SegmentKind.softHyphen:
+                prim.kind = PrimitiveKind.discretionary;
+                break;
+            case SegmentKind.zeroWidthBreak:
+                prim.kind = PrimitiveKind.penalty;
+                break;
+            case SegmentKind.preservedSpace:
+            case SegmentKind.tab:
+            case SegmentKind.hardBreak:
+                assert(false, "pre-wrap is refused before lowering");
+            }
+            primitives_ ~= prim;
+            records_ ~= SourceRecord(start, end, ProvenanceKind.original, i);
+            width_ ~= width_[$ - 1] + dw;
+            space_ ~= space_[$ - 1] + (kind == SegmentKind.space ? dw : 0);
+            stretch_ ~= stretch_[$ - 1] + ds;
+            shrink_ ~= shrink_[$ - 1] + dk;
+
+            const f = p.flags[i];
+            const last = i + 1 == n;
+            if (!(f & SegmentFlag.breakAfter) && !last)
+                continue;
+            WrapEndpoint e;
+            e.end = i + 1;
+            e.contentEnd = kind == SegmentKind.space ? i : i + 1;
+            e.sourceEnd = end;
+            e.alternativeId = endpoints_.length + 1;
+            if (last || f & SegmentFlag.mandatory)
+            {
+                e.tag = OpportunityTag.forced;
+                e.paragraphEnd = true;
+                e.terminal = last;
+            }
+            else if (kind == SegmentKind.softHyphen)
+            {
+                e.origin = OpportunityOrigin.discretionary;
+                e.flagged = true;
+                e.penalty = o.hyphenPenalty;
+                WrapPrimitive hyphen;
+                hyphen.kind = PrimitiveKind.box;
+                hyphen.id = n + 1 + hyphens_.length;
+                hyphen.dimension = WrapDimension.physical;
+                hyphen.advance = units(p.itemInfo[p.itemOf(i)].hyphenWidth);
+                hyphen.fragment = WrapFragment(kind: FragmentKind.bytes, bytes: "-", sourceStart: end, sourceEnd: end,
+                    anchor: end, provenance: ProvenanceKind.synthetic, reason: SyntheticReason.hyphen);
+                hyphens_ ~= hyphen;
+                e.pre = hyphens_[][$ - 1 .. $];
+            }
+            if (kind == SegmentKind.softHyphen && (last || f & SegmentFlag.mandatory))
+                primitives_[$ - 1].opportunity = OpportunityTag.forced;
+            endpoints_ ~= e;
+            endpointSegment_ ~= cast(uint) (i + 1);
+        }
+        // A discretionary or penalty with no endpoint of its own cannot be taken.
+        {
+            size_t k;
+            foreach (i; 0 .. n)
+            {
+                while (k < endpoints_.length && endpoints_[k].end < i + 1)
+                    ++k;
+                auto prim = &primitives_[i];
+                if ((prim.kind == PrimitiveKind.penalty || prim.kind == PrimitiveKind.discretionary)
+                    && !(k < endpoints_.length && endpoints_[k].end == i + 1))
+                    prim.opportunity = OpportunityTag.forbidden;
+            }
+        }
+        // The first content segment at or after each boundary, and the first endpoint past it.
+        nextContent_.length = n + 1;
+        nextContent_[n] = cast(uint) n;
+        foreach_reverse (i; 0 .. n)
+            nextContent_[i] = p.kinds[i] == SegmentKind.space ? nextContent_[i + 1] : cast(uint) i;
+        firstEndpoint_.length = n + 1;
+        {
+            size_t k;
+            foreach (i; 0 .. n + 1)
+            {
+                while (k < endpoints_.length && endpoints_[k].end <= i)
+                    ++k;
+                firstEndpoint_[i] = cast(uint) k;
+            }
+        }
+    }
+
+    private static long units(double px) @safe pure nothrow @nogc => cast(long) (px * unit + 0.5);
+
+    // The natural width of the line from boundary `from` to endpoint `e`: its
+    // content, the padding of an item it starts inside, and a hyphen.
+    private double naturalWidth(size_t from, size_t e) const @safe nothrow @nogc
+    {
+        const ep = endpoints_[e];
+        const start = nextContent_[from];
+        const end = ep.contentEnd;
+        if (end <= start)
+            return ep.pre.length ? ep.pre[0].advance / unit : 0;
+        double w = width_[end] - width_[start];
+        // An item the line starts inside pays its padding on this line too.
+        const p = p_;
+        if (p !is null)
+        {
+            const item = p.itemOf(start);
+            if (start > 0 && p.itemOf(start - 1) == item && p.itemInfo[item].extraWidth != 0)
+            {
+                bool earlier;
+                foreach_reverse (j; 0 .. start)
+                {
+                    if (p.itemOf(j) != item)
+                        break;
+                    if (p.kinds[j] == SegmentKind.text || p.kinds[j] == SegmentKind.box)
+                        earlier = true;
+                }
+                if (earlier)
+                    w += p.itemInfo[item].extraWidth;
+            }
+        }
+        if (ep.pre.length)
+            w += ep.pre[0].advance / unit;
+        return w;
+    }
+
+    private WrapResult solve(ref WrapPlan plan, in JustifyOptions o, WrapRatio tolerance) @safe nothrow @nogc
+    {
+        const records = primitives_.length + hyphens_.length + 4;
+        size_t stateCap = endpoints_.length * 32 + 256;
+        size_t glueCap = stateCap * 4;
+        WrapResult r;
+        foreach (attempt; 0 .. 12)
+        {
+            grow(records, stateCap, glueCap);
+            gluesUsed_ = 0;
+            gluesFull_ = false;
+            const input = MeasurableInput(SourceSnapshot(p_.text), primitives_[], endpoints_[], records_[],
+                WrapDimension.physical);
+            WrapProvider provider;
+            provider.exact = true;
+            provider.measure = &measure;
+            const options = WrapSolverOptions(solver: WrapSolver.knuthPlass, stretchTolerance: tolerance,
+                terminal: TerminalAdjustment.ragged, linePenalty: o.linePenalty, fitnessDemerit: o.adjacentDemerits,
+                consecutiveDiscretionaryDemerit: o.doubleHyphenDemerits,
+                terminalDiscretionaryDemerit: o.finalHyphenDemerits);
+            enum all = size_t.max;
+            const limits = WrapLimits(all, all, all, all, all, all, all, all);
+            WrapSolverScratch scratch;
+            scratch.states = states_[];
+            scratch.selected = selected_[];
+            scratch.ranked = ranked_[];
+            scratch.ordering = ordering_[];
+            scratch.temporary = temporary_[];
+            scratch.ids = ids_[];
+            scratch.temporaryIds = temporaryIds_[];
+            scratch.candidatePrimitives = candidatePrimitives_[];
+            scratch.candidateGlues = candidateGlues_[];
+            scratch.glueWidths = glueWidths_[];
+            scratch.sourceTransforms = sourceTransforms_[];
+            scratch.projection = WrapProjectionScratch(projectionLines_[], projectionFragments_[],
+                projectionRecords_[], projectionStyles_[]);
+            auto storage = WrapPlanStorage(planLines_[], planFragments_[], planRecords_[], planStyles_[]);
+            r = trySolveWrap(input, WrapGeometrySequence(geometry_[], true), provider, options, limits, scratch,
+                storage, plan);
+            stats_.states = plan.usage.states;
+            if (r.status == WrapStatus.callbackFailure && gluesFull_)
+                glueCap *= 2;
+            else if (r.status == WrapStatus.needScratch)
+                stateCap *= 2;
+            else
+                return r;
+        }
+        return r;
+    }
+
+    private void grow(size_t records, size_t states, size_t glues) @safe nothrow @nogc
+    {
+        static void size(V)(ref V v, size_t n)
+        {
+            if (v.length < n)
+                v.length = n;
+        }
+        size(states_, states);
+        size(ranked_, states);
+        size(ordering_, states);
+        size(temporary_, states);
+        size(selected_, records);
+        size(ids_, records);
+        size(temporaryIds_, records);
+        size(candidatePrimitives_, 4);
+        size(candidateGlues_, 4);
+        size(glueWidths_, 8);
+        size(sourceTransforms_, records);
+        size(projectionLines_, endpoints_.length + 1);
+        size(projectionFragments_, 4);
+        size(projectionRecords_, records * 2);
+        size(projectionStyles_, 1);
+        size(planLines_, endpoints_.length + 1);
+        size(planFragments_, 4);
+        size(planRecords_, records * 2);
+        size(planStyles_, 1);
+        size(glues_, glues);
+    }
+
+    // The solver's measure: one candidate line, from prefix sums.
+    private WrapResult measure(const ref MeasurableInput input, WrapCandidate key, WrapGeometry geometry,
+        size_t remainingWork, ref WrapMeasurement m) @safe nothrow @nogc
+    {
+        const from = key.start.primitive;
+        const e = key.endpoint;
+        const ep = endpoints_[e];
+        const start = nextContent_[from];
+        const end = ep.contentEnd > start ? ep.contentEnd : start;
+        const natural = units(naturalWidth(from, e));
+        long glue = units(space_[end] - space_[start]);
+        long stretch = units(stretch_[end] - stretch_[start]);
+        long shrink = units(shrink_[end] - shrink_[start]);
+        if (glue < 0)
+            glue = 0;
+        if (shrink > glue)
+            shrink = glue;
+        m = WrapMeasurement.init;
+        m.work = 1;
+        m.opaqueMaterialization = true;
+        m.materializationId = 1;
+        // A paragraph's last line is set ragged, so it must fit unshrunk.
+        if ((ep.paragraphEnd ? natural : natural - shrink) > geometry.capacity)
+        {
+            // Too wide even shrunk: a single unit is set overfull; a longer
+            // candidate is no line at all, skipped before the solver costs it.
+            if (firstEndpoint_[start] != e)
+            {
+                m.safeBreak = false;
+                return WrapResult.init;
+            }
+            m.allowOverfull = true;
+            // Set ragged, a last line is not shrunk by paint either: offered
+            // shrink, the solver would count it fitting at a width it is
+            // never drawn at.
+            if (ep.paragraphEnd)
+                shrink = 0;
+        }
+        // A line with nothing to stretch can still be set, as underfull, when
+        // it must be: a single unit too wide to share its line with the next
+        // (in the emergency pass, any single unit: so that pass always succeeds).
+        // One unit of stretch makes its ratio finite and its badness the worst.
+        // (Admitting every underfull line would let the solver's states, one
+        // per line count, multiply.)
+        if (stretch == 0 && natural < geometry.capacity && firstEndpoint_[start] == e)
+        {
+            const next = e + 1;
+            if (emergency_ || next >= endpoints_.length || ep.paragraphEnd || units(naturalWidth(from, next))
+                    - units(shrink_[endpoints_[next].contentEnd] - shrink_[start]) > geometry.capacity)
+                stretch = 1;
+        }
+        if (gluesUsed_ == glues_.length)
+        {
+            gluesFull_ = true;
+            return WrapResult(status: WrapStatus.callbackFailure);
+        }
+        auto g = &glues_[gluesUsed_];
+        *g = MeasuredGlue(glue, stretch, shrink, glue - shrink, long.max, 0);
+        m.natural = natural;
+        m.stretch = stretch;
+        m.shrink = shrink;
+        m.glues = glues_[][gluesUsed_ .. gluesUsed_ + 1];
+        ++gluesUsed_;
+        return WrapResult.init;
+    }
+}
+
+version (unittest)
+{
+    import sparkles.text_layout.font : fixedSetup, Font, TextEngine;
+    import sparkles.text_layout.layout : lineText, nextLine;
+    import sparkles.text_layout.paint : lineRuns, LineRun, PaintOptions;
+    import sparkles.text_layout.prepare : prepare;
+}
+
+///
+@("text_layout.justify.breakLines.shrinks")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar, spaces too
+    Prepared p;
+    assert(prepare(e, p, "aaaa bbbb cc", f).hasValue);
+    OptimalBreaker kp;
+    // 44 px: "aaaa bbbb" is 45 px, and fits with its space shrunk by 1 px.
+    const lines = kp.breakLines(p, 44).value;
+    assert(lines.length == 2);
+    assert(lineText(p, lines[0].range) == "aaaa bbbb" && lineText(p, lines[1].range) == "cc");
+    // Shrunk by more than half its shrinkability: a tight line.
+    assert(lines[0].ratio < -0.59 && lines[0].ratio > -0.61 && lines[0].fitness == Fitness.tight);
+    assert(lines[1].range.forced && lines[1].ratio == 0 && lines[1].badness == 0);
+    // Painted justified, the space shrinks and the line is 44 px wide.
+    float[2] xs;
+    size_t n;
+    const w = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, lines[0].range, PaintOptions(44));
+    assert(n == 2 && xs[1] > 23.99 && xs[1] < 24.01 && w > 43.99 && w < 44.01);
+    // Greedy cannot shrink: it sets "aaaa" alone.
+    LineRange greedy;
+    assert(nextLine(p, 44, Cursor.init, greedy) && lineText(p, greedy) == "aaaa");
+}
+
+///
+@("text_layout.justify.breakLines.beatsGreedy")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    // Greedy sets "aa bb cc" and "dd eeeeee", both stretched by twice their
+    // stretchability; shrinking the first line's spaces does better.
+    assert(prepare(e, p, "aa bb cc dd eeeeee ff gg", f).hasValue);
+    OptimalBreaker kp;
+    const lines = kp.breakLines(p, 50).value;
+    assert(lineText(p, lines[0].range) == "aa bb cc dd" && lines[0].ratio < 0);
+    double total = 0;
+    foreach (ref l; lines)
+    {
+        total += l.demerits;
+        assert(l.ratio <= 2.0001f);
+    }
+    // The lines' demerits add up to the solver's total.
+    assert(total > kp.stats.demerits - 2 && total < kp.stats.demerits + 2);
+    LineRange greedy;
+    assert(nextLine(p, 50, Cursor.init, greedy) && lineText(p, greedy) == "aa bb cc");
+}
+
+///
+@("text_layout.justify.breakLines.hyphens")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "aa hy­phen­ation and more", f).hasValue);
+    OptimalBreaker kp;
+    const lines = kp.breakLines(p, 40).value;
+    bool hyphenated;
+    foreach (ref l; lines)
+        hyphenated |= l.range.hyphenated;
+    assert(hyphenated);
+    // Consecutive, covering the paragraph.
+    assert(lines[0].range.start == Cursor.init && lines[$ - 1].range.end == Cursor(cast(uint) p.length, 0));
+    foreach (i; 1 .. lines.length)
+        assert(lines[i].range.start >= lines[i - 1].range.end);
+}
+
+///
+@("text_layout.justify.breakLines.overfull")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "a supercalifragilistic word", f).hasValue);
+    OptimalBreaker kp;
+    const lines = kp.breakLines(p, 50).value;
+    assert(lines.length == 3);
+    assert(lineText(p, lines[1].range) == "supercalifragilistic" && lines[1].overfull);
+    assert(kp.stats.secondPass); // "a" alone is underfull: only the second pass sets it
+    assert(kp.breakLines(p, -1).error.kind == LayoutErrorKind.invalidArgument);
+}
+
+// A paragraph's last line is set ragged, so one too wide for its line is
+// overfull: it is not shrunk to fit, since paint will not shrink it either.
+// LB14 keeps "( a" whole, 15 px against 14.
+@("text_layout.justify.breakLines.raggedLastLineOverfull")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "( a", f).hasValue);
+    OptimalBreaker kp;
+    const lines = kp.breakLines(p, 14).value;
+    assert(lines.length == 1 && lines[0].range.forced);
+    const painted = lineRuns!((LineRun r) {})(p, lines[0].range, PaintOptions(14));
+    assert(painted == 15 && lines[0].range.width == 15);
+    assert(lines[0].overfull && lines[0].badness == 10_000);
+}
+
+@("text_layout.justify.breakLines.everyWidth")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    enum text = "The Knuth-Plass algorithm, developed by Donald Knuth and Michael Plass for the TeX "
+        ~ "type­set­ting system in 1981, remains the gold stan­dard for para­graph "
+        ~ "op­ti­mi­za­tion.";
+    assert(prepare(e, p, text, f).hasValue);
+    OptimalBreaker kp;
+    foreach (w; 60 .. 400)
+    {
+        const lines = kp.breakLines(p, w).value;
+        Cursor at;
+        foreach (ref l; lines)
+        {
+            assert(l.range.start >= at);
+            at = l.range.end;
+            const painted = lineRuns!((LineRun r) {})(p, l.range, PaintOptions(w));
+            assert(l.overfull || painted <= w + 0.01f);
+        }
+        assert(at == Cursor(cast(uint) p.length, 0));
+    }
+}
