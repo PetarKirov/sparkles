@@ -150,10 +150,10 @@ private enum uint none = uint.max;
 
 // ── the adapter ─────────────────────────────────────────────────────────────
 
-/// The q9-grid prototype, as the viewer hosts it.
+/// The q9-iter prototype, as the viewer hosts it.
 struct Proto
 {
-    enum string name = "q9-grid";
+    enum string name = "q9-iter";
     static const(PageInfo)[] pages() @safe pure nothrow @nogc => pageList;
 
     private Ui* ui;
