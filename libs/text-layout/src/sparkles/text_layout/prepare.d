@@ -182,9 +182,14 @@ struct Prepared
     package Vec!ubyte flags_;
     package Vec!ushort items_;
     package Vec!uint clusterIndex_;
-    package Vec!uint clusterEnds_;
+    package Vec!uint clusterEnds_; // only segments with a cluster of several bytes
+    // Sparse indexes, sorted by segment: the segments whose cluster ends are
+    // stored (`clusterEnds_` from `endStarts_[j]`), and those drawn as several
+    // pieces (`pieces_[pieceStarts_[j] .. pieceStarts_[j + 1]]`). Everywhere
+    // else a cluster is one byte, and a segment one piece or none.
+    package Vec!uint endSegments_, endStarts_;
+    package Vec!uint pieceSegments_, pieceStarts_;
     package Vec!float clusterAdvances_;
-    package Vec!uint pieceIndex_;
     package Vec!Piece pieces_; // only segments without `onePiece`
     package Vec!ubyte segFaces_, segLevels_; // per segment, for `onePiece`
     package Vec!ItemInfo itemInfo_;
@@ -234,13 +239,33 @@ struct Prepared
     size_t itemOf(size_t i) const => multiItem_ ? items_[i] : 0;
     /// How many pieces segment `i` is drawn as.
     size_t pieceCount(size_t i) const
-        => flags_[i] & SegmentFlag.onePiece ? 1 : pieceIndex_[i + 1] - pieceIndex_[i];
+    {
+        if (flags_[i] & SegmentFlag.onePiece)
+            return 1;
+        const j = find(pieceSegments_[], i);
+        return j == size_t.max ? 0 : pieceStarts_[j + 1] - pieceStarts_[j];
+    }
 
     /// Piece `k` of segment `i`, left to right in logical order.
     Piece piece(size_t i, size_t k) const
         => flags_[i] & SegmentFlag.onePiece
             ? Piece(starts_[i], starts_[i + 1], 0, 0, widths_[i], segFaces_[i], segLevels_[i])
-            : pieces_[pieceIndex_[i] + k];
+            : pieces_[pieceStarts_[find(pieceSegments_[], i)] + k];
+
+    // Where `segment` is in a sparse index, or size_t.max.
+    private static size_t find(const(uint)[] segments, size_t segment)
+    {
+        size_t lo = 0, hi = segments.length;
+        while (lo < hi)
+        {
+            const mid = (lo + hi) / 2;
+            if (segments[mid] < segment)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        return lo < segments.length && segments[lo] == segment ? lo : size_t.max;
+    }
 
     /// Grapheme clusters in segment `i`.
     uint clusterCount(size_t i) const
@@ -270,7 +295,8 @@ struct Prepared
         const n = clusterIndex_[i + 1] - first;
         if (n == 0 || k >= n)
             return starts_[i + 1];
-        return clusterEnds_[first + k - 1];
+        const j = find(endSegments_[], i);
+        return j == size_t.max ? starts_[i] + k : clusterEnds_[endStarts_[j] + k - 1];
     }
 
     /// Empties the paragraph, keeping its storage.
@@ -285,7 +311,10 @@ struct Prepared
         clusterIndex_.clear(releaseStorage: false);
         clusterEnds_.clear(releaseStorage: false);
         clusterAdvances_.clear(releaseStorage: false);
-        pieceIndex_.clear(releaseStorage: false);
+        endSegments_.clear(releaseStorage: false);
+        endStarts_.clear(releaseStorage: false);
+        pieceSegments_.clear(releaseStorage: false);
+        pieceStarts_.clear(releaseStorage: false);
         pieces_.clear(releaseStorage: false);
         segFaces_.clear(releaseStorage: false);
         segLevels_.clear(releaseStorage: false);
@@ -299,14 +328,14 @@ struct Prepared
         chunkOf_.clear(releaseStorage: false);
         starts_ ~= 0u;
         clusterIndex_ ~= 0u;
-        pieceIndex_ ~= 0u;
     }
 
     /// Bytes of storage the paragraph holds.
     size_t bytes() const
         => text_.capacity + starts_.capacity * 4 + widths_.capacity * 4 + kinds_.capacity + flags_.capacity
             + items_.capacity * 2 + (clusterIndex_.capacity + clusterEnds_.capacity + clusterAdvances_.capacity
-            + pieceIndex_.capacity + chunkSegment_.capacity + chunkOf_.capacity) * 4
+            + endSegments_.capacity + endStarts_.capacity + pieceSegments_.capacity + pieceStarts_.capacity
+            + chunkSegment_.capacity + chunkOf_.capacity) * 4
             + pieces_.capacity * Piece.sizeof + segFaces_.capacity + segLevels_.capacity + itemInfo_.capacity * ItemInfo.sizeof + chunks_.capacity * Chunk.sizeof;
 
     /**
@@ -329,7 +358,10 @@ struct Prepared
         clusterIndex_.shrinkToFit();
         clusterEnds_.shrinkToFit();
         clusterAdvances_.shrinkToFit();
-        pieceIndex_.shrinkToFit();
+        endSegments_.shrinkToFit();
+        endStarts_.shrinkToFit();
+        pieceSegments_.shrinkToFit();
+        pieceStarts_.shrinkToFit();
         pieces_.shrinkToFit();
         segFaces_.shrinkToFit();
         segLevels_.shrinkToFit();
@@ -539,21 +571,18 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
     // Sized once and written by index: the per-segment arrays.
     p.starts_.length = segCount + 1;
     p.clusterIndex_.length = segCount + 1;
-    p.pieceIndex_.length = segCount + 1;
     p.widths_.length = segCount;
     p.kinds_.length = segCount;
     p.flags_.length = segCount;
     p.items_.length = segCount;
-    p.pieces_.reserve(segCount + segCount / 4);
+    p.segFaces_.length = segCount;
+    p.segLevels_.length = segCount;
     auto starts = p.starts_[];
     auto clusterIndex = p.clusterIndex_[];
-    auto pieceIndex = p.pieceIndex_[];
     auto widths = p.widths_[];
     auto kinds = p.kinds_[];
     auto flags = p.flags_[];
     auto itemsOf = p.items_[];
-    p.segFaces_.length = segCount;
-    p.segLevels_.length = segCount;
     // No segment has more clusters than scalars.
     p.clusterEnds_.reserve(n);
     p.clusterAdvances_.reserve(n);
@@ -579,8 +608,8 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
         starts[seg] = start;
         itemsOf[seg] = item;
         kinds[seg] = kind;
-        clusterIndex[seg] = cast(uint) p.clusterEnds_.length;
-        pieceIndex[seg] = cast(uint) p.pieces_.length;
+        clusterIndex[seg] = cast(uint) p.clusterAdvances_.length;
+        const endBase = p.clusterEnds_.length, pieceBase = p.pieces_.length;
 
         const info = p.itemInfo_[item];
         float w = 0;
@@ -588,7 +617,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
         {
         case SegmentKind.text:
             w = measureSegment(engine, p, info.font, start, end, k0);
-            if (clusterIndex[seg] != p.clusterEnds_.length && !items[item].atomic)
+            if (clusterIndex[seg] != p.clusterAdvances_.length && !items[item].atomic)
                 f |= SegmentFlag.splittable;
             break;
         case SegmentKind.space:
@@ -610,7 +639,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
         }
         // One piece spanning the segment is kept as its face and level.
         ubyte face = noFace, level = levels[k0];
-        if (p.pieces_.length == pieceIndex[seg] + 1)
+        if (p.pieces_.length == pieceBase + 1)
         {
             const pc = p.pieces_[$ - 1];
             if (pc.start == start && pc.end == end && pc.firstCluster == 0 && pc.x == 0 && pc.width == w)
@@ -621,14 +650,33 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
                 f |= SegmentFlag.onePiece;
             }
         }
+        if (p.pieces_.length > pieceBase)
+        {
+            p.pieceSegments_ ~= cast(uint) seg;
+            p.pieceStarts_ ~= cast(uint) pieceBase;
+        }
+        // Cluster ends one byte apart are not kept.
+        if (p.clusterEnds_.length > endBase)
+        {
+            bool bytes = true;
+            foreach (q, e; p.clusterEnds_[endBase .. $])
+                bytes &= e == start + q + 1;
+            if (bytes)
+                p.clusterEnds_.length = endBase;
+            else
+            {
+                p.endSegments_ ~= cast(uint) seg;
+                p.endStarts_ ~= cast(uint) endBase;
+            }
+        }
         p.segFaces_[seg] = face;
         p.segLevels_[seg] = level;
         widths[seg] = w;
         flags[seg] = f;
     }
     starts[segCount] = cast(uint) text.length;
-    clusterIndex[segCount] = cast(uint) p.clusterEnds_.length;
-    pieceIndex[segCount] = cast(uint) p.pieces_.length;
+    clusterIndex[segCount] = cast(uint) p.clusterAdvances_.length;
+    p.pieceStarts_ ~= cast(uint) p.pieces_.length;
     buildChunks(p);
     p.hasBidi_ = p.baseLevel_ != 0;
     foreach (ref pc; p.pieces_[])
@@ -924,6 +972,20 @@ version (unittest)
     const pc = p.piece(0, 0);
     assert(pc.start == 0 && pc.end == 2 && pc.width == 10 && pc.face == 0);
     assert(p.piece(1, 0).face == noFace && p.piece(1, 0).width == 5);
+}
+
+@("text_layout.prepare.sparseClusterEnds")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    // "abc" keeps no ends (one byte each); "déf" keeps them.
+    assert(prepare(e, p, "abc déf", f).hasValue);
+    assert(p.clusterStart(0, 2) == 2);
+    assert(p.clusterStart(2, 1) == 5 && p.clusterStart(2, 2) == 7);
+    assert(p.segmentText(2) == "déf" && p.clusterPrefix(2, 2) == 10);
 }
 
 @("text_layout.prepare.hyphens")

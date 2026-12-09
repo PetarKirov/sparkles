@@ -57,8 +57,10 @@ private const(ubyte)[] bundled(string name) @system
     Prepared p;
     assert(prepare(*e, p, "AGI 春天到了. بدأت الرحلة 🚀", font).hasValue);
     bool sawLatin, sawCjk, sawArabic, sawEmoji;
-    foreach (ref pc; p.pieces)
+    foreach (i; 0 .. p.length)
+    foreach (k; 0 .. p.pieceCount(i))
     {
+        const pc = p.piece(i, k);
         const t = p.text[pc.start .. pc.end];
         if (t == "AGI") sawLatin = pc.face == 0 && pc.level == 0;
         if (t == "春") sawCjk = pc.face == 2;
