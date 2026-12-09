@@ -44,9 +44,8 @@ dependency "sparkles:tui" path="../.."
 // The sparkles:ui → sparkles:tui bridge (GridCanvas), extracted from the old
 // in-app src/tui_canvas.d.
 dependency "sparkles:ui-tui" path="../.."
-// The shared event vocabulary and its per-frame fold (`sparkles.input.frame`,
-// which `gui.d` drives). Declared rather than inherited through `sparkles:ui`
-// (`PKG2`).
+// The shared event vocabulary. Declared rather than inherited through
+// `sparkles:ui` (`PKG2`).
 dependency "sparkles:input" path="../.."
 // The application host's terminal arm (M17): the ring-driven input source
 // (`sparkles.ui_app.event_source`) the workspace loop's event-horizon arm
@@ -93,8 +92,8 @@ configuration "android" {
 // MoltenVK, Win32), and sparkles:doc-view's ansi-fence decoder (compiled
 // because this configuration links sparkles:ghostty), so a stock
 // `dub build :hue` and the installed binary have `--gui` and the markdown preview
-// out of the box, with no raylib in the closure. `gui_surface` is the seam: the
-// same `gui.d`, the arm's host and canvas behind it. Pulls libghostty-vt.
+// out of the box, with no raylib in the closure. The window runs the workspace
+// the terminal runs (hue plan `H4`). Pulls libghostty-vt.
 configuration "application" {
     targetType "executable"
 
@@ -115,9 +114,9 @@ configuration "application" {
     versions "HueDmdFmt"
 }
 
-// The raylib window (src/gui.d through `sparkles:ui-raylib`), kept beside the
-// native arm until it is retired: `dub build :hue -c raylib`. Pulls raylib (a
-// system dependency) + libghostty-vt. It alone draws the CRT for now.
+// The raylib window (the workspace on `sparkles:ui-app`'s raylib arm), kept
+// beside the native arm until it is retired: `dub build :hue -c raylib`. Pulls
+// raylib (a system dependency) + libghostty-vt.
 configuration "raylib" {
     targetType "executable"
 
@@ -148,13 +147,11 @@ configuration "raylib" {
 //
 // Be clear about how little that checks, though. On a host `version (Android)`
 // is false, so android_glue.d collapses to an empty module and NONE of the
-// Android code paths in app.d/gui.d are analysed — this builds the same module
+// Android code paths in app.d are analysed — this builds the same module
 // set as `raylib`, emitted as a dynamicLibrary. The nix build is the only
 // compiler that ever sees the gated code.
-// The Posix TUI modules (tui.d, workspace.d, twoslash_tui.d) stay in the
-// source set — on the Android *triple* the app never imports them
-// (`version (Android)` gates in app.d), so the module-graph-driven nix build
-// skips them; on a *host* type-check they compile as on desktop.
+// The workspace (workspace.d, tui.d) is the window on Android too (hue plan
+// `H4`), so the module-graph-driven nix build compiles it for the triple.
 configuration "android-raylib" {
     targetType "dynamicLibrary"
 
@@ -173,7 +170,7 @@ configuration "android-raylib" {
 
 // Raylib-/ghostty-free terminal-only build (BLD2) — the minimal-closure variant
 // for headless installs. It still ships the markdown preview: sparkles:doc-view's model is raylib- and
-// ghostty-free. Only the raylib window (gui.d) is excluded, and with no
+// ghostty-free. No window arm is compiled in, and with no
 // sparkles:ghostty in the closure the library leaves its off-screen-VT
 // ansi-fence decoder out — `--gui` errors cleanly, and ` ```ansi `
 // fences degrade to stripped plain text (no VT). Build with
@@ -189,7 +186,6 @@ configuration "no-gui" {
     dependency "sparkles:dmd-fmt" path="../.."
     versions "HueDmdFmt"
 
-    excludedSourceFiles "src/gui.d"
 }
 
 // Optimized unittest build for `@benchmark` runs. `unittests` is load-bearing
@@ -198,11 +194,11 @@ configuration "no-gui" {
 
 configuration "unittest" {
     targetType "library"
-    // gui.d (raylib) is excluded so `dub test :hue` links no GL/window. The
+    // app.d (the program) is excluded, and no window arm is linked. The
     // document pipeline is sparkles:doc-view's (tested there); its
     // ansi-fence decoder drives an off-screen VT, so the test build links
     // libghostty-vt (headless, no window).
-    excludedSourceFiles "src/app.d" "src/gui.d" "test/fixtures/*"
+    excludedSourceFiles "src/app.d" "test/fixtures/*"
 
     // The off-screen VT behind sparkles:doc-view's ansi-fence decoder.
     dependency "sparkles:ghostty" path="../.."

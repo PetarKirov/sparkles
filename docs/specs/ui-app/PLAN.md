@@ -32,8 +32,9 @@ it does not duplicate the native platform or renderer milestones.
 
 ## Raising test coverage is an objective, not a side effect
 
-Three application modules are excluded from their unittest builds because they link
-a window or hold `main`: `apps/hue/src/gui.d` (2536 lines), `apps/hue/src/app.d`
+At the plan's start, three application modules were excluded from their unittest
+builds because they linked a window or held `main`: `apps/hue/src/gui.d` (2536
+lines; deleted since, hue plan `H4`), `apps/hue/src/app.d`
 (934) and `apps/terminal/src/app.d` (1340) — **4810 lines** invisible to both the
 test suite and any coverage measurement. Almost none of it is untestable in
 principle: folding input, routing a pointer, composing chrome, encoding a keystroke
@@ -186,11 +187,11 @@ the contract surfaces before hue's GUI module is touched.
 
 ### Excluded-surface targets (`TST4`)
 
-| Module                    | At exclusion count | Now (2026-08-09) | Target | What leaves                                                                              |
-| ------------------------- | ------------------ | ---------------- | ------ | ---------------------------------------------------------------------------------------- |
-| `apps/hue/src/gui.d`      | 2536               | 3162             | ≤ 1200 | frame assembly, chrome composition, hit routing, pointer-shape composition, wheel policy |
-| `apps/hue/src/app.d`      | 934                | 1325             | ≤ 500  | backend policy assembly, CLI→request mapping, document/sink selection                    |
-| `apps/terminal/src/app.d` | 1340               | 114              | ≤ 700  | **met** by the `terminal-view` extraction — the shell is CLI parse → `runApp`            |
+| Module                    | At exclusion count | Now (2026-08-09) | Target | What leaves                                                                   |
+| ------------------------- | ------------------ | ---------------- | ------ | ----------------------------------------------------------------------------- |
+| `apps/hue/src/gui.d`      | 2536               | 3162             | ≤ 1200 | **met** by deletion (hue plan `H4`): every window runs the tested workspace   |
+| `apps/hue/src/app.d`      | 934                | 1325             | ≤ 500  | backend policy assembly, CLI→request mapping, document/sink selection         |
+| `apps/terminal/src/app.d` | 1340               | 114              | ≤ 700  | **met** by the `terminal-view` extraction — the shell is CLI parse → `runApp` |
 
 A target that cannot be met is a finding to record, not a number to move. Note the
 hue numbers moved **up** while the extraction work waited — the GUI module kept

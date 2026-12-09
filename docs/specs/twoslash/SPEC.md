@@ -232,10 +232,11 @@ Widgets name semantic `Slot`s and leave colors to the twoslash palette, so
 every backend resolves them from one source. A widget derived from node `i`
 carries `hitId == i + 1`, which lets a backend map a pointer back to its node.
 
-In hue's GUI, `sparkles:doc-view`'s `ViewerModel` builds the document with
-`viewTwoslashDocumentInto` and the raylib canvas paints it on the monospace
-grid. Hovering a marked token opens the popup from `viewHoverPopup`, which
-`gui.drawPopup` paints at the token — the GPU analogue of CSS `:hover`.
+In hue's window, `sparkles:doc-view`'s `ViewerModel` builds the document with
+`viewTwoslashDocumentInto` and the workspace paints it on the window's
+monospace cell grid. Hovering a marked token opens the popup from
+`viewHoverPopup`, which `tui.paintHoverPopup` paints at the token — the
+window's analogue of CSS `:hover`.
 
 ## 6. Data source & hermeticity
 

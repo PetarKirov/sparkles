@@ -346,7 +346,7 @@ than treating the presence of source identifiers as a passing integration test.
 [cli]: ../../../../apps/hue/src/cli.d
 [viewer-model]: ../../../../libs/doc-view/src/sparkles/doc_view/viewer_model.d
 [hue-app]: ../../../../apps/hue/src/app.d
-[gui]: ../../../../apps/hue/src/gui.d
+[gui]: https://github.com/PetarKirov/sparkles/blob/32b66b204c0234b73abd62933bfb5dc307ab9736/apps/hue/src/gui.d
 [hue-tui]: ../../../../apps/hue/src/tui.d
 [component]: ../../../../libs/terminal-view/src/sparkles/terminal_view/component.d
 [terminal-core]: ../../../../libs/terminal-view/src/sparkles/terminal_view/core.d

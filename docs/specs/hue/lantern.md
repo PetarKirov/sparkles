@@ -157,7 +157,7 @@ are covered in [`../ui/keymap.md`](../ui/keymap.md); this table keeps hue's own.
 | -------------------------- | ---------------------------------------------------------------------------- | ----------------------- |
 | `apps/hue/src/keymap.d`    | `Command`, `Scope_`, `KeyContext` (the hooks), `hueBindings`, bound wrappers | `KEY1`, `KEY8`, `LMP*`  |
 | `apps/hue/src/lantern.d`   | `step` bound to `hueBindings`; hue's policy tests through the machine        | `KEY1`                  |
-| `apps/hue/src/gui.d`       | the `final switch` dispatch; the panel paint; `HUE_GUI_LANTERN`              | `KEY11`, `LTN5`         |
+| `apps/hue/src/gui_state.d` | `GuiCapture` (`HUE_GUI_LANTERN`, seeded by `tui.d`'s `seedCapture`)          | `LTN5`                  |
 | `apps/hue/src/tui.d`       | `handleKey`, `keyContext`, `paintLantern`, `untilLanternShown`               | `KEY11`, `LTN4`, `LTN5` |
 | `apps/hue/src/explorer.d`  | `handleKey`, `handleCommand`, `collapseOrUp`                                 | `KEY11`, `LMP6`         |
 | `apps/hue/src/workspace.d` | the loop's second deadline; `tickLantern`                                    | `LTN4`                  |

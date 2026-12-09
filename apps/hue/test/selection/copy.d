@@ -2,7 +2,8 @@
 BDD integration tests for selection copy (`SEL4` / `TSL2`).
 
 Tests that the copy keys (`y`, and Cmd+C in its producer encodings) reliably copy
-the selected source text across both TUI and GUI modes via a shared test body.
+the selected source text. The window runs the same viewer as the terminal (hue
+plan `H4`), so one adapter covers both arms.
 */
 module test.selection.copy;
 
@@ -18,11 +19,7 @@ import sparkles.ui.theme : Theme;
 import sparkles.ui.themes : builtinDark;
 
 import sparkles.doc_view.preview_model : PreviewModel;
-import gui_state : Regime, SelectionDrag;
-import keymap : Command, InputMode, KeyContext;
-import lantern : LanternState, step, StepKind;
 import tui : PreviewTui;
-import sparkles.doc_view.viewer_model : ViewerModel;
 
 /// Common interface adapter for TUI mode.
 struct TuiModeAdapter
@@ -74,62 +71,6 @@ struct TuiModeAdapter
 }
 
 /// Common interface adapter for GUI mode.
-struct GuiModeAdapter
-{
-    static immutable(Theme)[1] themes = [builtinDark];
-    static immutable string[1] names = ["dark"];
-    ViewerModel vm;
-    SelectionDrag drag;
-    LanternState lantern;
-    string clip;
-    bool clipReady;
-
-    void open(string text)
-    {
-        auto doc = MdDoc(MdBlock(kind: MdBlockKind.document, children: [
-            MdBlock(kind: MdBlockKind.paragraph, inlines: [
-                MdInline(kind: MdInlineKind.text, span: Span(0, text.length))]),
-        ]), text);
-
-        vm.title = "sample.md";
-        vm.source = text;
-        vm.preview = PreviewModel(present: true, doc: doc);
-        vm.labels = LabelSet.standard();
-        vm.names = names[];
-        vm.themes = themes[];
-        vm.showPreview = true;
-        vm.relayout(80);
-    }
-
-    void select(long minOffset, long maxOffset)
-    {
-        drag.regime = Regime.text;
-        drag.anchorLo = minOffset;
-        drag.anchorHi = minOffset;
-        drag.headLo = maxOffset;
-        drag.headHi = maxOffset;
-    }
-
-    bool sendKey(in KeyEvent k)
-    {
-        const ctx = KeyContext(mode: InputMode.normal);
-        const st = step(lantern, k, ctx);
-        if (st.kind == StepKind.execute && st.cmd.cmd == Command.copySelection)
-        {
-            if (drag.regime == Regime.text && drag.selMax() > drag.selMin()
-                && drag.selMax() <= vm.source.length)
-            {
-                clip = vm.source[cast(size_t) drag.selMin() .. cast(size_t) drag.selMax()].dup;
-                clipReady = true;
-            }
-            return true;
-        }
-        return false;
-    }
-
-    string clipboard() const => clip;
-}
-
 /// Replayable test body for selection copy across producers (`SEL4` / `TSL2`).
 void testSelectionCopyAcrossProducers(Mode)()
 {
@@ -162,12 +103,6 @@ void testSelectionCopyAcrossProducers(Mode)()
 unittest
 {
     testSelectionCopyAcrossProducers!TuiModeAdapter();
-}
-
-@("selection.copy.gui")
-unittest
-{
-    testSelectionCopyAcrossProducers!GuiModeAdapter();
 }
 
 @("selection.copy.notificationBox")

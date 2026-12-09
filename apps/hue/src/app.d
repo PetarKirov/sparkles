@@ -1827,6 +1827,15 @@ private int runTuiSink(in ViewRenderOptions opt, scope Document delegate() @syst
     version (Android)
         if (!window)
             return printed();
+    // `--gui` is explicit intent: a build without the window says so
+    // rather than falling through to the terminal.
+    version (HueGui) {}
+    else if (window)
+    {
+        stderr.writeln("hue: this build has no GUI support (built with " ~
+            "-c no-gui); use the default build: dub build :hue");
+        return 1;
+    }
     version (Posix)
     {
         import workspace : runWorkspace, WorkspaceDoc, WorkspaceExit, WorkspaceStart,
@@ -1893,133 +1902,6 @@ private int runTuiSink(in ViewRenderOptions opt, scope Document delegate() @syst
     }
     else
         return printed();
-}
-
-/// The raylib window (a build without it reports rather than falls through —
-/// `--gui` is explicit intent).
-private int runGuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet labels,
-    in ResolvedTheme theme, ref TsConfigCache cache,
-    scope SourceSet* docSet, scope DocumentPipeline* pipeline,
-    string treeRoot = null, const SourceLoc loc = SourceLoc.init) @system
-{
-    import sparkles.docs.source_set : SourceSet;
-
-    version (HueGui)
-    {
-        import gui : GuiArgs, LoadedDoc, runGui;
-
-        const startInTree = treeRoot.length != 0;
-
-        version (Android)
-        {
-            import std.file : exists;
-
-            import android_glue : androidDataDir;
-            import android_paths : docsDir;
-
-            if (treeRoot.length == 0)
-            {
-                const dd = docsDir(androidDataDir());
-                if (dd.exists)
-                    treeRoot = dd;
-            }
-        }
-
-        LoadedDoc loadDoc(string path) @system
-            => pipeline.load(path);
-
-        auto themeSet = sortedThemes(opt.theme, opt.groupThemes);
-        // Rebuilt from the effective config rather than dup-copied from the
-        // `in` view: identical value (that is where `opt.gui` came from),
-        // and the Android arm below needs it mutable.
-        GuiOptions gui = guiOptionsOf(effectiveConfig());
-        version (Android)
-        {
-            gui.font = defaultGuiFont;
-            gui.fontBold = defaultGuiFontFamily;
-            gui.fontItalic = defaultGuiFontFamily;
-            gui.fontBoldItalic = defaultGuiFontFamily;
-        }
-
-        import std.process : environment;
-        import gui_state : GuiCapture;
-
-        auto capture = GuiCapture.fromEnv(
-            (string name, string fallback) => environment.get(name, fallback));
-        version (Android)
-        {
-            import android_glue : androidDataDir;
-
-            if (capture.screenshotPath.length && capture.screenshotPath[0] != '/')
-                capture.screenshotPath = androidDataDir() ~ "/" ~ capture.screenshotPath;
-        }
-
-        auto guiReload = diffReloader(pipeline, doc);
-        auto guiReview = openReview(doc, pipeline, guiReload);
-        return runGui(GuiArgs(
-            title: doc.title,
-            source: doc.source,
-            events: doc.events,
-            labels: labels,
-            names: themeSet.names,
-            themes: themeSet.themes,
-            startIdx: themeSet.idx,
-            preview: doc.preview,
-            gui: gui,
-            native: opt.native,
-            lineNumbers: opt.lineNumbers,
-            gutter: opt.gutter,
-            codeLineNumbers: opt.codeLineNumbers,
-            ansiCopyStrip: opt.ansiCopy == AnsiCopyMode.strip,
-            tableCopy: resolveTableCopy(opt.tableCopy,
-                doc.kind == ContentKind.dsv),
-            tableCopyMode: opt.tableCopy,
-            dsvText: doc.dsvText,
-            dsvInfo: doc.dsvInfo,
-            dsvNote: doc.dsvNote,
-            codeOverflow: parseOverflow(opt.codeOverflow, "--code-overflow"),
-            codeMaxLines: opt.codeMaxLines,
-            tableOverflow: parseOverflow(opt.tableOverflow, "--table-overflow"),
-            tableMaxLines: opt.tableMaxLines,
-            set: docSet,
-            loadDoc: &loadDoc,
-            reloadDiff: guiReload,
-            review: guiReview,
-            tsCache: &cache,
-            twoslash: doc.twoslash,
-            docPath: doc.path,
-            startInTree: startInTree,
-            treeRoot: treeRoot,
-            docLang: doc.lang,
-            includeGlobs: opt.include.dup,
-            excludeGlobs: opt.exclude.dup,
-            formatPreview: opt.formatPreview,
-            formatWidth: opt.formatWidth,
-            formatterName: opt.formatter,
-            scrollAnchor: opt.scrollAnchor,
-            treeWidth: opt.treeWidth,
-            tabWidth: opt.tabWidth,
-            listWhitespace: opt.listWhitespace,
-            liveTypes: !opt.noLiveTypes,
-            initialDiff: doc.diffDoc,
-            initialDiffSides: doc.diffSides,
-            initialDiffSession: doc.diffSession,
-            initialCoverage: doc.coverage,
-            initialHasCoverage: doc.hasCoverage,
-            capture: capture,
-            configStore: &gStore,
-            initialLine: loc.line,
-            initialCol: loc.col,
-            initialEndLine: loc.endLine,
-            initialEndCol: loc.endCol,
-        ));
-    }
-    else
-    {
-        stderr.writeln("hue: this build has no GUI support (built with " ~
-            "-c no-gui); use the default build: dub build :hue");
-        return 1;
-    }
 }
 
 /// Sorted theme names + the parallel theme values the previewer/GUI index per
