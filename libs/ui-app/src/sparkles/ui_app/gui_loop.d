@@ -36,7 +36,7 @@ import sparkles.ui.geometry : Size;
 import sparkles.ui_app.backend : Backend;
 import sparkles.ui_app.gui_setup : GuiRequest, GuiSession, openGuiSession;
 import sparkles.ui_app.host : FrameOps, HostState, canReadClipboard, isHost, noDraw, noSetup,
-    noShutdown, PointerUnit, RunConfig, TouchGestures, withRealSize;
+    noShutdown, PointerUnit, raylibFrameMustDraw, RunConfig, TouchGestures, withRealSize;
 import sparkles.base.term_color : RgbColor;
 import raylib : GetTime;
 import sparkles.ui.effect : EffectRegistry;
@@ -365,9 +365,10 @@ bool runGui(alias present, alias handle, alias draw = noDraw,
 
         // A surface that was not there last frame (Android re-attaching the
         // activity's window) holds nothing the application drew: its first
-        // frame draws even if the application would skip it (`skipFrame`).
+        // frame draws even if the application would skip it (`skipFrame`),
+        // and so does every frame `FramePacing.display` paces.
         const surface = session.window.surfaceReady;
-        host.beginFrameState(mustDraw: surface && !hadSurface);
+        host.beginFrameState(mustDraw: raylibFrameMustDraw(cfg.pacing, surface, hadSurface));
         hadSurface = surface;
         present(host);
 

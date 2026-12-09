@@ -212,6 +212,13 @@ struct RunConfig
     cannot be a `setup` errand: by then it is too late.
     */
     BackendTraceSink traceSink;
+
+    /**
+    When the window arm draws: on demand, or every refresh (`FramePacing`).
+    Last, so a positional initialiser written before it existed still
+    fills the fields it named.
+    */
+    FramePacing pacing;
 }
 
 /**
@@ -245,6 +252,67 @@ enum PointerUnit : ubyte
 {
     cells,  /// the toolkit's unit, and what a widget tree is laid out in
     pixels, /// device pixels, for an application painting its own surface
+}
+
+/**
+When a window arm ticks the application.
+
+`events` is the default and what a terminal emulator or an editor wants on a
+battery: nothing is drawn until something happens — input, a resize, a
+`requestFrame`, a `wakeIn` deadline — and an idle window costs nothing. Each
+of those draws a frame, so a burst of pointer motion draws a burst of frames,
+as many as the window system delivers events (capped by the display's pacing).
+
+`display` is the classic game loop, for animation: one frame every refresh
+the window can present, whether or not anything changed. Input received
+between two refreshes is handed to the application before the next frame
+and draws no frame of its own, so over a run the frame rate is the
+display's, whatever the input does. The CPU then races to sleep until the
+next refresh.
+
+What paces the loop decides how closely a tick follows a refresh. The
+compositor's frame callbacks (Wayland), or a present wait for the last
+present to be shown (X11 with `VK_KHR_present_wait`), give one tick per
+refresh. Without either, X11 falls back to a FIFO swapchain, which paces by
+its queue: the loop runs ahead by as many frames as the swapchain has images
+free to acquire, then one frame a refresh. Ticks and frame counts then lead
+the refreshes shown by up to that queue's depth, so on that path a frame
+count measures time only to within those frames.
+
+The raylib window arm ticks at `RunConfig.targetFps` under either pacing;
+`display` there refuses `skipFrame`, so every tick with a surface is drawn.
+
+The terminal arm ignores it: a terminal is always paced by its input.
+*/
+enum FramePacing : ubyte
+{
+    events,  /// draw when something happens (the default)
+    display, /// draw every refresh, input folded into the next frame
+}
+
+/**
+Whether the raylib window arm's frame draws whatever the application asks
+($(LREF HostState.skipFrame) refused): the first frame onto a surface that
+was not there the frame before, and, under `FramePacing.display`, every
+frame with a surface. That arm already ticks once a refresh (at
+`RunConfig.targetFps`); `display` is what keeps each tick a drawn frame.
+*/
+package bool raylibFrameMustDraw(FramePacing pacing, bool surface, bool hadSurface)
+    @safe pure nothrow @nogc
+    => surface && (!hadSurface || pacing == FramePacing.display);
+
+///
+@("ui_app.host.raylibFrameMustDraw")
+@safe pure nothrow @nogc
+unittest
+{
+    // On demand: only a fresh surface's first frame must draw.
+    assert(raylibFrameMustDraw(FramePacing.events, surface: true, hadSurface: false));
+    assert(!raylibFrameMustDraw(FramePacing.events, surface: true, hadSurface: true));
+    // Every refresh: every frame with a surface draws.
+    assert(raylibFrameMustDraw(FramePacing.display, surface: true, hadSurface: true));
+    // No surface, nothing to draw on, whatever the pacing.
+    assert(!raylibFrameMustDraw(FramePacing.display, surface: false, hadSurface: true));
 }
 
 /// How touch contacts are interpreted on a touchscreen target.

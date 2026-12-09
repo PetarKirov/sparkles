@@ -255,6 +255,15 @@ deadlines become a coalesced `FrameReady` event. Event Horizon `Ticker` is used 
 where the platform has no usable frame signal or a caller explicitly asks for a capped
 cadence. Missed frame ticks are skipped, never replayed.
 
+An application that draws every refresh (`FramePacing.display`) is paced by
+the first of these that the window offers: the compositor's frame callbacks
+(Wayland), or a wait for the last present to be shown (X11 with
+`VK_KHR_present_wait`), each one tick per refresh. Without either, X11 uses a
+FIFO swapchain, which is paced by its queue, not by a refresh clock. The loop
+draws ahead while the swapchain has images free to acquire, and FIFO then
+blocks it to one frame per refresh. Ticks and frame counts lead the refreshes
+shown by up to the queue's depth, and they never overtake it.
+
 When a frame reached the display is reported separately, as presentation feedback
 (`PRF13` of [the profiling specification](../profiling/SPEC.md)). A backend that can
 report it offers `canReportPresentation` and `requestPresentationFeedback(window,

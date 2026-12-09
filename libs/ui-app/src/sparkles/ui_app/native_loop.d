@@ -50,7 +50,7 @@ import sparkles.ui.image : ImageRegistry;
 import sparkles.ui_app.backend : Backend;
 import sparkles.ui_app.gui_options : defaultGuiFont, FontRequest, WindowCells, WindowSystem;
 import sparkles.ui_app.interface_font : InterfaceMeasure, uiFontFamilyOf, uiStepSizes, xHeightRatio;
-import sparkles.ui_app.host : HostState, isHost, noDraw, noSetup, noShutdown, PointerUnit,
+import sparkles.ui_app.host : FramePacing, HostState, isHost, noDraw, noSetup, noShutdown, PointerUnit,
     quitOnClose, RunConfig, TouchGestures, withRealSize;
 import sparkles.ui_app.lifecycle : Failure, FrameResult, Lifecycle, Rebuild, Surface;
 import sparkles.ui_app.frame_title : fitTitle, TitleFace, titleCssPx, titleCssPxOf,
@@ -1686,6 +1686,34 @@ private struct Gpu
 }
 
 /**
+The present mode a loop's swapchain asks for. Wayland's frame callbacks,
+AppKit's display link and Android's choreographer pace a loop themselves;
+X11 presents at once. Drawing every refresh there (`FramePacing.display`),
+mailbox would replace a queued frame rather than wait for the display, so
+the loop would draw several frames a refresh, unseen, and a frame count
+would not be a refresh count. It asks for FIFO, which the spec guarantees
+and which blocks the next acquire until the display takes a frame; where
+present wait is offered the loop also waits on the last present (`PRF13`),
+which FIFO keeps at one a refresh. Otherwise the swapchain picks (mailbox
+where offered).
+*/
+package VkPresentModeKHR loopPresentMode(bool paced, FramePacing pacing) @safe pure nothrow @nogc
+    => !paced && pacing == FramePacing.display ? VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR : anyPresentMode;
+
+///
+@("ui_app.native_loop.loopPresentMode.displayPacedByFifoWhereNothingElsePaces")
+@safe pure nothrow @nogc unittest
+{
+    with (FramePacing)
+    {
+        assert(loopPresentMode(false, display) == VkPresentModeKHR.VK_PRESENT_MODE_FIFO_KHR);
+        assert(loopPresentMode(false, events) == anyPresentMode);
+        assert(loopPresentMode(true, display) == anyPresentMode);
+        assert(loopPresentMode(true, events) == anyPresentMode);
+    }
+}
+
+/**
 Where the frame schedule's presentation times come from, in `OPL13`'s order:
 the swapchain's present timing, the window system's presentation feedback,
 Android's display timing, then the completion of a present wait — the second
@@ -2349,14 +2377,16 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
         const before = gpu.swapchain.handle;
         bool ok;
         cast(void) nativeIo(() {
+            const mode = loopPresentMode(paced, cfg.pacing);
             auto updated = Swapchain.recreate(gpu.swapchain, gpu.vk, window, force,
-                minAlloc: room, growOnly: roomy);
+                minAlloc: room, preferredPresentMode: mode, growOnly: roomy);
             // The room is a guess the device may not afford (the whole
             // output, on a large one): the window's own size is tried
             // before the rebuild fails. The failed swapchain is gone
             // either way, so this one is made afresh.
             if (updated.hasError && room != PhysicalSize.init)
-                updated = Swapchain.recreate(gpu.swapchain, gpu.vk, window, true);
+                updated = Swapchain.recreate(gpu.swapchain, gpu.vk, window, true,
+                    minAlloc: PhysicalSize.init, preferredPresentMode: mode);
             ok = !updated.hasError;
             if (!ok)
                 whyNot(i"the native arm could not build a swapchain: $(updated.error)");
@@ -3161,7 +3191,10 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
     enum stalledAfter = 10.seconds;
     MonoTime lastProgress = MonoTime.currTime;
     uint stressStep;
-    bool drawsContinuously() => resizeStress || resizeDrag
+    // `FramePacing.display` draws every refresh, as a scripted run does: one
+    // frame a pass, the swapchain or compositor pacing it, input drained
+    // between passes without frames of its own.
+    bool drawsContinuously() => resizeStress || resizeDrag || cfg.pacing == FramePacing.display
         || (cfg.native.debugging.frames > 0 && presented < cfg.native.debugging.frames);
     bool shotAsked;
     void stressAndBudget()
@@ -3317,7 +3350,9 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
             // X11 presents at once: a loop drawing continuously would draw
             // frames mailbox never shows. Wait until the last present is
             // shown, so it draws one a refresh and each is shown, its
-            // display time stamped as the wait ends (`PRF13`).
+            // display time stamped as the wait ends (`PRF13`). Without
+            // present wait, `FramePacing.display` asks for FIFO instead
+            // (`loopPresentMode`).
             if (!paced && gpu.up && gpu.presentsWaitable)
                 cast(void) waitForNewest(gpu.presentWait, gpu.vk, 50.msecs,
                     (ulong id, MonoTime at) { onShown(id - 1, at, Duration.zero); });
