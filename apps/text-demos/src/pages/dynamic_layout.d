@@ -57,10 +57,35 @@ private immutable EmblemLook[2] looks = [
     EmblemLook(Emblem.star, accent, DropShadow(24, 32, 0x8c5634, 0.18), 1, 6, 5),
 ];
 
+// What the headline's size was fitted to.
+private struct FitKey
+{
+    Rect region;
+    double pageWidth = -1, cap = 0, gap = 0;
+    Rect[2] emblems;
+    double[2] angles = 0;
+}
+
 private struct Placed
 {
     double x = 0, y = 0;
     LineRange line;
+    /// The width the line was offered, in the paragraph's units.
+    float slot = 0;
+}
+
+/**
+Whether a headline laid out as `lines`, its layout ending at `end`, fits:
+every line breaks between words and keeps within its slot, and the lines
+reach the headline's end (a region too short for one line fits nothing).
+*/
+private bool headlineFits(ref const Prepared p, in Placed[] lines, Cursor end) @safe pure nothrow @nogc
+{
+    foreach (ref l; lines)
+        if (l.line.end.cluster != 0 || l.line.width > l.slot + fitEpsilon)
+            return false;
+    LineRange rest;
+    return !nextLine(p, float.infinity, end, rest);
 }
 
 /// An obstacle a line band meets: a polygon, or a set of rectangles.
@@ -116,7 +141,9 @@ final class DynamicLayout : Page
     private Rect gapCard_;
 
     // The headline size, cached by what it was fitted to.
-    private double fitWidth_ = -1, fitPage_ = -1, fitSize_ = 0, preparedSize_ = 0;
+    private FitKey fitKey_;
+    private double fitSize_ = 0, preparedSize_ = 0;
+    private Placed[] probeLines_;
 
     private Placed[] headlineLines_, bodyLines_;
     private Rect[] headlineRects_;
@@ -154,37 +181,50 @@ final class DynamicLayout : Page
         ready_ = true;
     }
 
-    // The largest headline size whose lines at `width` break only between words (dynamic-layout.ts:440-458).
-    private double fitHeadlineFontSize(Kit kit, double headlineWidth, double pageWidth)
+    /*
+    The largest headline size whose lines break only between words
+    (dynamic-layout.ts:440-458), with two changes. Pretext fits whole
+    pixels to the open column, but the lines beside an emblem are narrower:
+    a word that fits the column can split there, and as a resize scales
+    the size and the emblem together, the line sits on that edge and its
+    break flips back and forth. Here the size is continuous and fitted to
+    the title as laid out around the emblems. Widths are linear in the
+    size (text-layout keeps them in design units), so one preparation at
+    `probeSize` answers every size with its slot widths scaled by
+    `probeSize / size`.
+    */
+    private double fitHeadlineFontSize(Kit kit, in FitKey key, const(BandObstacle)[] obstacles)
     {
-        if (headlineWidth == fitWidth_ && pageWidth == fitPage_)
+        enum probeSize = 64.0;
+        if (key == fitKey_)
             return fitSize_;
-        int low = cast(int) ceil(max(22.0, pageWidth * 0.026));
-        int high = cast(int) floor(min(94.4, max(55.2, pageWidth * 0.055)));
-        int best = low;
-        while (low <= high)
+        if (probe_.length == 0)
+            kit.prepare(probe_, headlineText, headlineStyle(probeSize));
+        double low = max(22.0, key.pageWidth * 0.026);
+        double high = max(low, min(key.cap, 94.4, max(55.2, key.pageWidth * 0.055)));
+        bool fits(double size)
         {
-            const size = (low + high) / 2;
-            kit.prepare(probe_, headlineText, headlineStyle(size));
-            if (!breaksInsideWord(probe_, headlineWidth))
-            {
-                best = size;
-                low = size + 1;
-            }
-            else
-                high = size - 1;
+            probeLines_.length = 0;
+            probeLines_.assumeSafeAppend;
+            const end = layoutColumn(probe_, Cursor.init, key.region, size * 0.92, obstacles, Side.left,
+                probeLines_, probeSize / size);
+            return headlineFits(probe_, probeLines_, end);
         }
-        fitWidth_ = headlineWidth;
-        fitPage_ = pageWidth;
+        double best = low;
+        if (fits(high))
+            best = high;
+        else
+            foreach (_; 0 .. 20)
+            {
+                const size = (low + high) / 2;
+                if (fits(size))
+                    best = low = size;
+                else
+                    high = size;
+            }
+        fitKey_ = key;
         fitSize_ = best;
         return best;
-    }
-
-    private static bool breaksInsideWord(ref const Prepared p, double maxWidth)
-    {
-        bool found;
-        walkLines!((in LineRange l) { found |= l.end.cluster != 0; })(p, cast(float) maxWidth);
-        return found;
     }
 
     /**
@@ -193,7 +233,7 @@ final class DynamicLayout : Page
     outside edge (dynamic-layout.ts:262-329). Appends to `dst`.
     */
     private Cursor layoutColumn(ref const Prepared p, Cursor cursor, Rect region, double lineHeight,
-        const(BandObstacle)[] obstacles, Side side, ref Placed[] dst)
+        const(BandObstacle)[] obstacles, Side side, ref Placed[] dst, double widthScale = 1)
     {
         double lineTop = region.y;
         while (lineTop + lineHeight <= region.y + region.height)
@@ -218,9 +258,10 @@ final class DynamicLayout : Page
                     slot = c;
             }
             LineRange line;
-            if (!nextLine(p, cast(float) slot.width, cursor, line))
+            const width = cast(float) (slot.width * widthScale);
+            if (!nextLine(p, width, cursor, line))
                 break;
-            dst ~= Placed(round(slot.left), round(lineTop), line);
+            dst ~= Placed(round(slot.left), round(lineTop), line, width);
             cursor = line.end;
             lineTop += lineHeight;
         }
@@ -255,7 +296,7 @@ final class DynamicLayout : Page
         const t0 = MonoTime.currTime;
         // The spread's geometry (dynamic-layout.ts:531-637).
         const narrow = pageWidth < narrowBreakpoint;
-        double gutter, centerGap, columnWidth, headlineFontSize, creditGap, copyGap;
+        double gutter, centerGap, columnWidth, creditGap, copyGap, headlineCap = double.infinity;
         Rect headlineRegion;
         if (narrow)
         {
@@ -263,7 +304,7 @@ final class DynamicLayout : Page
             centerGap = 0;
             columnWidth = round(min(pageWidth - gutter * 2, narrowColumnMaxWidth));
             const headlineTop = 28.0, headlineWidth = pageWidth - gutter * 2;
-            headlineFontSize = min(48.0, fitHeadlineFontSize(kit, headlineWidth, pageWidth));
+            headlineCap = 48;
             creditGap = round(max(12.0, lineHeight * 0.5));
             copyGap = round(max(18.0, lineHeight * 0.7));
             const rightSize = round(min(92.0, pageWidth * 0.23, pageHeight * 0.11));
@@ -280,7 +321,6 @@ final class DynamicLayout : Page
             columnWidth = round((pageWidth - gutter * 2 - centerGap) / 2);
             const headlineTop = round(max(42.0, pageWidth * 0.04, hintPillSafeTop));
             const headlineWidth = round(min(pageWidth - gutter * 2, max(columnWidth, pageWidth * 0.5)));
-            headlineFontSize = fitHeadlineFontSize(kit, headlineWidth, pageWidth);
             creditGap = round(max(14.0, lineHeight * 0.6));
             copyGap = round(max(20.0, lineHeight * 0.9));
             const shrinkT = max(0.0, min(1.0, (960 - pageWidth) / 260));
@@ -291,12 +331,6 @@ final class DynamicLayout : Page
                 pageHeight - gutter - leftSize + round(leftSize * 0.2), leftSize, leftSize);
             emblems_[Side.right].rect = Rect(pageWidth - round(rightSize * 0.69), -round(rightSize * 0.22),
                 rightSize, rightSize);
-        }
-        const headlineLineHeight = round(headlineFontSize * 0.92);
-        if (headlineFontSize != preparedSize_)
-        {
-            kit.prepare(headline_, headlineText, headlineStyle(headlineFontSize));
-            preparedSize_ = headlineFontSize;
         }
 
         // The emblems' hulls where they stand this frame (dynamic-layout.ts:504-529).
@@ -347,6 +381,19 @@ final class DynamicLayout : Page
         headlineLines_.assumeSafeAppend;
         // The title routes around both emblems, at the gap the slider sets.
         const BandObstacle[2] headlineObstacles = [leftObstacle, rightObstacle];
+        // Refitted when what it was fitted to changes, but not mid-spin:
+        // the title would breathe with the emblem.
+        const spinning = emblems_[0].spin.start >= 0 || emblems_[1].spin.start >= 0;
+        const fitKey = FitKey(headlineRegion, pageWidth, headlineCap, gap,
+            [emblems_[0].rect, emblems_[1].rect], [emblems_[0].angle, emblems_[1].angle]);
+        const headlineFontSize = spinning && fitSize_ > 0 ? fitSize_
+            : fitHeadlineFontSize(kit, fitKey, headlineObstacles[]);
+        const headlineLineHeight = headlineFontSize * 0.92;
+        if (headlineFontSize != preparedSize_)
+        {
+            kit.prepare(headline_, headlineText, headlineStyle(headlineFontSize));
+            preparedSize_ = headlineFontSize;
+        }
         layoutColumn(headline_, Cursor.init, headlineRegion, headlineLineHeight, headlineObstacles[], Side.left,
             headlineLines_);
         headlineRects_.length = 0;
@@ -546,4 +593,29 @@ final class DynamicLayout : Page
             (in _) {},
         );
     }
+}
+
+@("pages.dynamic_layout.headlineFits")
+@system unittest
+{
+    TextEngine e;
+    Prepared p;
+    assert(prepare(e, p, "Dynamic layout", Font(FontStack(e.fixedFace(500).value), 10)).hasValue);
+    // A region too short for a line places none: nothing of the title shows.
+    assert(!headlineFits(p, null, Cursor.init));
+    // Both words, each on a line of its own within its slot.
+    Placed[] lines;
+    Cursor at;
+    LineRange line;
+    while (nextLine(p, 40, at, line))
+    {
+        lines ~= Placed(0, 0, line, 40);
+        at = line.end;
+    }
+    assert(lines.length == 2 && headlineFits(p, lines, at));
+    // Only the first of them: the rest of the title is left out.
+    assert(!headlineFits(p, lines[0 .. 1], lines[0].line.end));
+    // A word wider than its slot, kept whole: it overflows.
+    lines[0].slot = 20;
+    assert(!headlineFits(p, lines, at));
 }
