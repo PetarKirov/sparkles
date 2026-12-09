@@ -334,6 +334,18 @@ final class Kit
         return drawLine(scratch_, line, x, baseline, colour);
     }
 
+    /**
+    The width `text` in `s` is drawn at by `text`: prepared on its own, as
+    one line. A fragment cut from a paragraph is measured this way, so that
+    what fits it and what draws it shape the same glyphs from the same cut.
+    */
+    float drawnWidth(const(char)[] text, in Style s)
+    {
+        prepare(scratch_, text, s);
+        LineRange line;
+        return nextLine(scratch_, float.infinity, Cursor.init, line) ? line.width : 0;
+    }
+
     /// A label right-aligned at `right`.
     float textRight(const(char)[] s, in Style st, float right, float baseline, vec4 colour)
     {
