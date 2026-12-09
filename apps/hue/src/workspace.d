@@ -57,6 +57,7 @@ import sparkles.doc_view.dsv_view : adaptDsv, DsvCopy, DsvModel, dsvStatusNote, 
 import sparkles.source_view.markdown : TableScroll;
 import explorer : ExplorerTui;
 import field_clipboard : FieldClipboardSeam;
+import gui_state : GuiCapture;
 import sparkles.ui.editor.field : FieldSetup, RequestClipboard;
 import sparkles.ui.editor.keys : windowTarget;
 import inspector_pane : InspectorPane;
@@ -2022,6 +2023,72 @@ struct WorkspaceTui
     private bool dirty = true;
 
     /**
+    The capture hooks (`CLI6`, hue plan `H3`): what the golden harness pins
+    through `HUE_GUI_*` on the window arm, parsed by the caller. The seeds
+    apply at the first frame, once the size is known; the screenshot waits
+    for its frame and for the explorer's git refresh to settle, as the
+    window's loop did, and the run ends one frame after it.
+    */
+    GuiCapture capture;
+    private bool seeded;
+    private int shotFrames, shotSettledAt = -1, shotAt = -1;
+    /// ditto: a worker that never settles must not hang the capture.
+    enum shotSettleCap = 240; // ~4 s at 60 FPS
+
+    private void applyCaptureSeeds() @system
+    {
+        if (initialLine == 0 && capture.initialTop > 0)
+        {
+            viewer.vm.scrollTo(capture.initialTop);
+            commitPaneScrolls();
+        }
+        viewer.seedCapture(capture);
+        if (capture.inspect && !inspVisible)
+            toggleInspector();
+        if (capture.pickerSet)
+        {
+            openPicker();
+            foreach (ch; capture.picker)
+                cast(void) picker.get.handleKey(KeyEvent(Key.char_, ch));
+        }
+        if (capture.settingsSet)
+        {
+            openSettings();
+            foreach (ch; capture.settings)
+                applySettings(settings.handleKey(KeyEvent(Key.char_, ch)));
+        }
+        if (capture.treeFilterSet && treeVisible)
+        {
+            treeFocused = true;
+            tree.filterStart();
+            tree.filterText(capture.treeFilter);
+            arrange(width, height);
+        }
+    }
+
+    // The screenshot's frame count; true while the capture still needs
+    // frames drawn.
+    private bool stepCapture(H)(ref H h)
+    {
+        ++shotFrames;
+        if (!(treeVisible && tree.git.refreshing) && shotSettledAt < 0)
+            shotSettledAt = shotFrames;
+        const settled = shotSettledAt >= 0 && shotFrames >= shotSettledAt + 2;
+        if (shotAt < 0 && shotFrames >= capture.screenshotFrame
+            && (settled || shotFrames >= capture.screenshotFrame + shotSettleCap))
+        {
+            h.screenshot(capture.screenshotPath);
+            shotAt = shotFrames;
+        }
+        if (shotAt >= 0 && shotFrames >= shotAt + 2)
+        {
+            h.quit();
+            return false;
+        }
+        return true;
+    }
+
+    /**
     The fields' clipboard where the host reads it by request (`INP25`, hue
     plan `H3`), and the window's key table: null and the terminal's until
     $(LREF useWindowFields). A terminal's fields paste what the terminal
@@ -2317,6 +2384,13 @@ struct WorkspaceTui
         if (viewer.vm.settleLayout(3.msecs))
             dirty = true;
 
+        if (!seeded && width > 0)
+        {
+            seeded = true;
+            applyCaptureSeeds();
+            dirty = true;
+        }
+
         // Before the frame, and as errands rather than sequences: both of
         // these address the target itself rather than the cell surface, and
         // the host is what knows how this one carries them — OSC 52 and
@@ -2341,6 +2415,12 @@ struct WorkspaceTui
         if (lastAsk != Duration.max)
             h.wakeIn(lastAsk);
 
+        static if (__traits(compiles, h.screenshot("")))
+            if (capture.screenshotPath.length && stepCapture(h))
+            {
+                dirty = true; // every frame counts toward the shot
+                h.wakeIn(16.msecs);
+            }
         if (!dirty)
             h.skipFrame();
         dirty = false;
@@ -2444,9 +2524,11 @@ WorkspaceExit runWorkspace(string target, bool isDir, WorkspaceDoc initial,
     size_t initialLine = 0, size_t initialCol = 0,
     size_t endLine = 0, size_t endCol = 0,
     bool window = false, GuiOptions gui = GuiOptions.init,
-    NativeOptions native = NativeOptions.init, bool ansiCopyStrip = false) @system
+    NativeOptions native = NativeOptions.init, bool ansiCopyStrip = false,
+    GuiCapture capture = GuiCapture.init) @system
 {
     WorkspaceTui w;
+    w.capture = capture;
     w.viewer.ansiCopyStrip = ansiCopyStrip;
     if (window)
         w.useWindowFields();
@@ -2620,6 +2702,7 @@ WorkspaceExit runWorkspace(string target, bool isDir, WorkspaceDoc initial,
             cfg.native = native;
             cfg.targetFps = 60;
             cfg.pointerUnit = PointerUnit.cells;
+            cfg.fontSizePxOverride = capture.fontSizePx;
         }
 
         final switch (run!(
@@ -3027,6 +3110,56 @@ unittest
     t.handle(r, Event(KeyEvent(Key.f11)));
     cast(void) t.view(r);
     assert(r.fontSizeRequests.length == 0 && !r.fullscreenToggled);
+}
+
+@("workspace.captureSeedsAndTheSettledShot")
+@system
+unittest
+{
+    import std.algorithm.searching : canFind, startsWith;
+    import sparkles.ui_app.record : RecordingHost;
+
+    // `CLI6` on the window arm: the seeds hold states that only exist
+    // between keystrokes when the first frame is drawn, and the shot waits
+    // for its frame, then ends the run.
+    static struct ShotHost
+    {
+        RecordingHost rec;
+        alias rec this;
+        string[] shots;
+        void screenshot(in char[] path) { shots ~= path.idup; }
+    }
+
+    WorkspaceTui w;
+    auto tmp = fixtureWorkspace(w, "hue-workspace-capture");
+    w.capture.search = "alpha";
+    w.capture.searchOpen = true;
+    w.capture.toast = "seeded";
+    w.capture.screenshotPath = "shot.png";
+    w.capture.screenshotFrame = 3;
+    ShotHost h;
+    h.size = Size(80, 24);
+    cast(void) w.view(h);
+
+    Grid g;
+    g.resize(80, 24);
+    w.paint(g);
+    string row(ushort y)
+    {
+        string s;
+        foreach (x; 0 .. g.cols)
+            s ~= g[cast(ushort) x, y].grapheme;
+        return s;
+    }
+    assert(row(23).startsWith("/alpha"), "the prompt is open: " ~ row(23));
+    assert(w.viewer.toastVisible, "the toast is up");
+
+    // The explorer's git refresh may hold the shot back, up to its cap.
+    foreach (_; 0 .. WorkspaceTui.shotSettleCap + 10)
+        if (!h.quitRequested)
+            cast(void) w.view(h);
+    assert(h.shots == ["shot.png"], "one shot, at its frame");
+    assert(h.quitRequested, "the run ends after the shot");
 }
 
 @("workspace.explorerFilterIsAToolbarUnderTheHeader")

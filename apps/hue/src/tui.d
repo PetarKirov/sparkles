@@ -23,7 +23,8 @@ import sparkles.doc_view.scroll_latch : LatchTarget, ScrollLatch;
 import sparkles.doc_view.dsv_view : DsvCopy, serializeGridCopy;
 import core.time : Duration, msecs;
 import input_line : InputState, LineStep, Mode;
-import keymap : Binding, bindingsAt, Command, InputMode, KeyContext;
+import keymap : Binding, bindingsAt, Chord, Command, InputMode, KeyContext;
+import gui_state : GuiCapture;
 import lantern : defaultDelay, LanternState, ltnStep = step, ltnTick = tick,
     untilShown, LtnStepKind = StepKind;
 import sparkles.ui.components.lantern_view : BoxLayout, LabelArena,
@@ -1717,6 +1718,39 @@ struct PreviewTui
     {
         vm.foldToLevel(level);
         clampTop();
+    }
+
+    /**
+    The pane's capture seeds (`CLI6`, hue plan `H3`): the states that exist
+    only between keystrokes, set before the first frame so a screenshot
+    holds them — the raw view pinned, a search (its prompt left open or
+    not), the key guide's pending keys, a toast.
+    */
+    void seedCapture(in GuiCapture c) @system
+    {
+        if (c.preview == "0" && showPreview)
+        {
+            showPreview = false; // as the window pins it
+            vm.rebuild();
+            relayout();
+        }
+        if (c.search.length)
+        {
+            inp.open(Mode.search);
+            searchStep(inp.type(c.search));
+            if (!c.searchOpen)
+                inp.mode = Mode.normal; // the query and its matches stay
+        }
+        else if (c.searchOpen)
+            inp.open(Mode.search);
+        if (c.lanternSet)
+        {
+            foreach (ch; c.lantern)
+                lantern.pending ~= Chord(key: Key.char_, ch: ch);
+            lantern.shown = true;
+        }
+        if (c.toast.length)
+            showToast(c.toast, success: true);
     }
 
     /// Apply an event; returns false to quit.

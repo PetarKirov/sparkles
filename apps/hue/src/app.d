@@ -1785,6 +1785,13 @@ private int runTuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet l
         }
         auto reloadDiff = diffReloader(pipeline, doc);
         auto review = openReview(doc, pipeline, reloadDiff);
+        // The window's capture hooks (`CLI6`); a terminal reads none.
+        import gui_state : GuiCapture;
+        import std.process : environment;
+
+        const capture = window
+            ? GuiCapture.fromEnv((string name, string fallback) => environment.get(name, fallback))
+            : GuiCapture.init;
         const exit = runWorkspace(doc.path, isDir: false, doc,
             loader, themeSet.names, themeSet.themes, themeSet.idx, labels,
             &cache, opt.include.dup, opt.exclude.dup, opt.treeWidth,
@@ -1806,7 +1813,8 @@ private int runTuiSink(in ViewRenderOptions opt, ref Document doc, in LabelSet l
             initialLine: loc.line, initialCol: loc.col,
             endLine: loc.endLine, endCol: loc.endCol,
             window: window, gui: guiOptionsOf(effectiveConfig()),
-            native: opt.native, ansiCopyStrip: opt.ansiCopy == AnsiCopyMode.strip);
+            native: opt.native, ansiCopyStrip: opt.ansiCopy == AnsiCopyMode.strip,
+            capture: capture);
         // `MOD5`: a terminal that would not enter raw mode (a hung-up tty
         // still answers `isatty`) drew nothing, so the file is printed whole,
         // as on a platform with no terminal arm.
