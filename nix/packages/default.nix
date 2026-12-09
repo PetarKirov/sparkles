@@ -530,6 +530,33 @@
         };
       });
 
+      # Pretext's demos on sparkles:text-layout (`apps/text-demos`): the native
+      # arm only. Masonry's cards and the chat's corpora are string-imported
+      # from the app's `assets/`, hence `extraSources`; the faces are the
+      # bundle's, named by the wrapper (`--font-dir` still overrides).
+      packages.text-demos = config.legacyPackages.buildSparklesApp (finalAttrs: {
+        pname = "text-demos";
+        version = "0.1.0";
+        appDir = "apps/text-demos";
+        extraSources = [ "apps/text-demos/assets" ];
+
+        nativeBuildInputs = [
+          pkgs.pkg-config
+          pkgs.makeWrapper
+        ];
+        buildInputs = [ ];
+
+        postFixup = ''
+          wrapProgram $out/bin/${finalAttrs.pname} \
+            --set-default SPARKLES_FONTS_PATH ${config.legacyPackages.sparklesFonts.fontBundle}/fonts
+        '';
+
+        meta = {
+          description = "Pretext's text-layout demos, measured, laid out and drawn natively on the Vulkan canvas";
+          mainProgram = finalAttrs.pname;
+        };
+      });
+
       packages.release = config.legacyPackages.buildSparklesApp (finalAttrs: {
         pname = "release";
         version = "0.1.0";

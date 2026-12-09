@@ -74,6 +74,7 @@
           "ui-gallery-raylib"
           "editor"
           "media-hw-probe"
+          "text-demos"
         ];
         examples = [
           "run-all-examples"
