@@ -75,7 +75,7 @@ import sparkles.ui.style : defaultTwoslashPalette, schemeForBackground, Slot,
 import sparkles.ui.widget : Builder, Widget, WidgetKind, WidgetTree;
 import popup_trigger : TwoslashTrigger;
 import sparkles.input.capability : cellPointer, InputCapabilities;
-import sparkles.input.events : isDismiss;
+import sparkles.input.events : isDismiss, KeyAction;
 import sparkles.ui.overlay.policy : DismissReason, OpenCause;
 import cell_target : GridTarget, isCellTarget;
 import sparkles.ui_tui : Cell, CellStyle, Color, Grid;
@@ -408,6 +408,19 @@ struct PreviewTui
     // A left press the popup took: its drags and its release are the
     // popup's too, never a selection in the text beneath.
     private bool popupGesture;
+    // The popup was drawn by the last paint: an anchor scrolled out of the
+    // text draws none, and what is not on screen takes no Back, Escape or
+    // press (`LYR`, `DSM3`).
+    private bool popupOnScreen;
+    // The Back or Escape that closed a popup is still held: its repeats are
+    // spent, not read as a second dismissal of something else.
+    private bool dismissHeld;
+    // A window has a frame clock: hover waits out its warm-up and lingers
+    // through its cool-down there (`TRG6`); a terminal collapses both.
+    private bool hoverFrameClock;
+    private long hoverNowMs;
+    // The pointer is on the popup drawn last: a lingering popup stays.
+    private bool hoverOverPopup;
 
     /**
     The terminal's declared input (`TRG1`): resolves the popup's trigger
@@ -415,13 +428,14 @@ struct PreviewTui
     reader without motion reporting learns that a click pins the popup
     (`TRG4`).
     */
-    void inputCapabilities(in InputCapabilities caps) @safe
+    void inputCapabilities(in InputCapabilities caps, bool frameClock = false) @safe
     {
-        auto next = TwoslashTrigger.on(caps);
-        if (next.triggers != hoverTrig.triggers)
+        auto next = TwoslashTrigger.on(caps, frameClock);
+        if (next.triggers != hoverTrig.triggers || frameClock != hoverFrameClock)
         {
             next.open(hoverTrig.shown, hoverTrig.cause);
             hoverTrig = next;
+            hoverFrameClock = frameClock;
             hoverAnnounced = false;
         }
         if (hoverAnnounced || !tw.code.length)
@@ -435,6 +449,7 @@ struct PreviewTui
     /// ends a hover popup (`DSM7`).
     void pointerLeftText() @safe pure nothrow @nogc
     {
+        hoverOverPopup = false;
         hoverTrig.hovered(0, false);
         syncHover();
     }
@@ -474,12 +489,44 @@ struct PreviewTui
         if (local.x >= 0 && local.x < padX + contentWidth && local.y >= 1
             && local.y <= bodyRows())
             return false;
-        if (!hoverTrig.spends(0, false))
+        // A popup scrolled out of the text still closes, but spends nothing
+        // the reader could not see it take.
+        if (!popupOnScreen || !hoverTrig.spends(0, false))
             return false;
         cast(void) hoverTrig.pressed(0, false);
         syncHover();
         return true;
     }
+
+    /**
+    Hover intent's clock (`TRG6`, `TRG10`): where there is a frame clock,
+    what shows is decided at `nowMs`, once the warm-up has passed and until
+    the cool-down has. Answers whether the popup on screen changed;
+    `hoverWakeAfter` says when it next can on its own.
+    */
+    bool tickHover(long nowMs) @safe pure nothrow @nogc
+    {
+        if (!hoverFrameClock)
+            return false;
+        hoverNowMs = nowMs;
+        const was = hoverSel;
+        syncHover();
+        return hoverSel != was;
+    }
+
+    /// Milliseconds until hover intent next changes on its own, for the
+    /// host's wake; `long.max` when nothing is armed (`TRG10`).
+    long hoverWakeAfter() const @safe pure nothrow @nogc
+        => hoverFrameClock ? hoverTrig.wakeAfter(hoverNowMs) : long.max;
+
+    /**
+    Whether Back or Escape `k` is the popup's: it closes the popup drawn on
+    screen ahead of anything else Back means (`DSM3`), and the repeats of
+    the one that did are spent.
+    */
+    bool takesDismiss(in KeyEvent k) const @safe pure nothrow @nogc
+        => (k.action == KeyAction.repeat && dismissHeld)
+            || (isDismiss(k) && hoverSel >= 0 && popupOnScreen && !lantern.active);
 
     /// The popup's trigger state, for tests and the recording (`DSM2`).
     ref const(TwoslashTrigger) hoverTrigger() const return @safe pure nothrow @nogc
@@ -489,9 +536,9 @@ struct PreviewTui
     private void syncHover() @safe pure nothrow @nogc
     {
         const was = hoverSel;
-        // No frame clock here: the timing collapsed, so what is open shows
-        // on the event itself (`TRG6`).
-        const vis = hoverTrig.visible(0, false);
+        // Without a frame clock the timing collapsed, so what is open shows
+        // on the event itself (`TRG6`); with one, as of the last tick.
+        const vis = hoverTrig.visible(hoverNowMs, hoverOverPopup);
         hoverSel = -1;
         foreach (i, ni; hoverNodes)
             if (ni + 1 == vis)
@@ -1207,6 +1254,7 @@ struct PreviewTui
 
     private void paintHoverPopup(T)(ref T g) @system
     {
+        popupOnScreen = false;
         if (hoverSel < 0 || hoverSel >= cast(int) hoverNodes.length)
             return;
         import sparkles.twoslash.overlay : withoutQuickinfoPrefix;
@@ -1222,6 +1270,14 @@ struct PreviewTui
         auto rs = selectionRects(mdTree, mdFrames, n.start, n.start + n.length);
         if (!rs.length)
             return;
+        // An anchor scrolled out of the document's rows draws no popup, as
+        // the arena drops one (`LYR`): it is not on screen, so it takes
+        // nothing, until scrolled back.
+        if (rs[0].y < top || rs[0].y >= top + bodyRows())
+        {
+            hoverPopupRect = Rect.init;
+            return;
+        }
         // With a grammar cache the signature renders as resolved-color spans
         // inside the widget model (the same mapping the GUI uses).
         TextSpan[] sig = cache !is null
@@ -1268,6 +1324,7 @@ struct PreviewTui
         // Pane-local, as the pointer events the dock delivers are.
         hoverPopupRect = Rect(ox, oy, at.rect.width, at.rect.height);
         hoverTrig.painted(); // `DSM9`: a press can now be told inside from out
+        popupOnScreen = true;
         g.ops(pageBg, ops, originX + ox, oy,
             Rect(-ox, -oy, width, height));
     }
@@ -1883,12 +1940,17 @@ struct PreviewTui
 
         // Escape closes an open popup before it means anything else; the
         // guide only sees it when there is nothing to close.
-        if (isDismiss(e) && hoverSel >= 0 && !lantern.active)
+        if (takesDismiss(e))
         {
-            hoverTrig.closeRequested(); // `DSM3`
-            syncHover();
+            if (e.action != KeyAction.repeat)
+            {
+                hoverTrig.closeRequested(); // `DSM3`
+                syncHover();
+            }
+            dismissHeld = true; // its repeats are spent too
             return true;
         }
+        dismissHeld = false;
 
         const st = ltnStep(lantern, e, keyContext());
         if (st.kind != LtnStepKind.execute)
@@ -2316,8 +2378,8 @@ struct PreviewTui
                 const p = Point(e.pos.x, e.pos.y);
                 const onText = e.pos.y >= 1 && e.pos.y <= rows;
                 // The status line paints over the popup's foot.
-                hoverTrig.hovered(onText ? hoverNodeAt(p) : 0,
-                    onText && hoverPopupRect.contains(p));
+                hoverOverPopup = onText && hoverPopupRect.contains(p);
+                hoverTrig.hovered(onText ? hoverNodeAt(p) : 0, hoverOverPopup);
                 syncHover();
             }
         }
@@ -2342,7 +2404,8 @@ struct PreviewTui
             // popup too: the press arms its dismissal (`DSM4`).
             if (showPreview && tw.code.length && (e.pos.y < 1 || e.pos.y > rows))
             {
-                const spent = hoverTrig.pressed(0, false);
+                // A popup not on screen closes, but spends nothing.
+                const spent = hoverTrig.pressed(0, false) && popupOnScreen;
                 syncHover();
                 if (spent)
                     return popupGesture = true; // its drag is the popup's too
@@ -2452,8 +2515,11 @@ struct PreviewTui
                 // (`DSM4`), spent on it only where the popup was pinned
                 // (`DSM5`).
                 const p = Point(e.pos.x, e.pos.y);
-                const spent = hoverTrig.pressed(hoverNodeAt(p),
-                    hoverPopupRect.contains(p));
+                const node = hoverNodeAt(p);
+                // An outside press against a popup not on screen closes it,
+                // but spends nothing the reader could not see it take.
+                const spent = hoverTrig.pressed(node, hoverPopupRect.contains(p))
+                    && (popupOnScreen || node != 0);
                 syncHover();
                 // A press on the popup is the popup's: it sits over the
                 // text, which must not take it as a selection's start.
@@ -3378,6 +3444,88 @@ unittest
     assert(popupShown && t.hoverTrigger.cause == OpenCause.hover);
     t.handle(at(PointerButton.none, PointerAction.move, away));
     assert(!popupShown && t.hoverTrigger.lastReason == DismissReason.hoverExit);
+}
+
+@("tui.twoslash.popupTimingRepeatsAndHiddenAnchor")
+@system
+unittest
+{
+    import sparkles.syntax : LabelSet;
+    import sparkles.twoslash.protocol : Node;
+    import std.algorithm.searching : canFind;
+    import std.array : replicate;
+    import std.string : indexOf;
+
+    // The popup's window behaviour, held by the viewer the window runs:
+    // hover intent keeps its timing where there is a frame clock (`TRG6`),
+    // the repeats of the Escape that closed it are spent, and an anchor
+    // scrolled out of the text draws no popup and takes no Escape.
+    const code = "const b = 1;\n" ~ "int x;\n".replicate(40);
+    TwoslashReturn tw = {code: code, nodes: [
+        Node(type: NodeType.hover, start: 6, length: 1, line: 0,
+            character: 6, text: "const b: int"),
+    ]};
+    static immutable(Theme)[1] themes = [builtinDark];
+    static immutable string[1] names = ["dark"];
+    PreviewTui t;
+    t.labels = LabelSet.standard();
+    t.names = names[];
+    t.themes = themes[];
+    t.resize(60, 14);
+    t.setDocument("x.twoslash.json", code,
+        [HighlightEvent.sourceSpan(0, code.length)], PreviewModel.init,
+        startPreview: true, tw);
+    Grid g;
+    g.resize(60, 14);
+    string row(ushort y)
+    {
+        string s;
+        foreach (x; 0 .. g.cols)
+            s ~= g[cast(ushort) x, y].grapheme;
+        return s;
+    }
+    bool popupShown()
+    {
+        t.paint(g);
+        foreach (y; 0 .. g.rows)
+            if (row(cast(ushort) y).canFind("const b: int"))
+                return true;
+        return false;
+    }
+    t.paint(g);
+    const tokenAt = Point(cast(int) row(1).indexOf("b ="), 1);
+    assert(tokenAt.x > 0, row(1));
+
+    // A window: hover is served and the frame clock keeps the warm-up.
+    t.inputCapabilities(cellPointer, frameClock: true);
+    assert(!t.hoverTrigger.timing.collapsed);
+    assert(!t.tickHover(1000));
+    t.handle(Event(PointerEvent(action: PointerAction.move, pos: tokenAt)));
+    assert(!popupShown, "warming: not on screen yet");
+    assert(t.hoverWakeAfter <= 300, "the host is asked to wake for the warm-up");
+    assert(t.tickHover(1000 + 300), "the warm-up passed");
+    assert(popupShown);
+
+    // Escape closes it; held, its repeats are spent rather than read as a
+    // second Escape; the release ends the hold.
+    const esc = KeyEvent(Key.escape);
+    assert(t.takesDismiss(esc));
+    assert(t.handle(Event(esc)));
+    assert(!popupShown);
+    const held = KeyEvent(key: Key.escape, action: KeyAction.repeat);
+    assert(t.takesDismiss(held) && t.handle(Event(held)));
+    t.handle(Event(KeyEvent(key: Key.escape, action: KeyAction.release)));
+    assert(!t.takesDismiss(held));
+
+    // `p` opens it; scrolled away from its anchor it draws nothing and
+    // takes no Escape, and scrolled back it shows again.
+    t.handle(Event(KeyEvent(Key.char_, 'p')));
+    assert(popupShown);
+    t.vm.scrollTo(20);
+    assert(!popupShown, "its anchor is out of the text");
+    assert(!t.takesDismiss(esc));
+    t.vm.scrollTo(0);
+    assert(popupShown, "scrolled back");
 }
 
 @("tui.wheel.horizontalNotchesAndShiftScrollSideways")
