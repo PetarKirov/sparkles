@@ -18,7 +18,9 @@ used and its age reported (OBH10).
 +/
 module perf_history;
 
+import bounded_call : defaultCallLimit, runBounded, tailLines;
 import cache_home : cacheHome;
+import core.time : Duration;
 import std.algorithm.iteration : filter, map;
 import std.algorithm.searching : canFind, endsWith, startsWith;
 import std.algorithm.sorting : sort;
@@ -60,29 +62,65 @@ struct GitResult
 /**
 Run git on the repository at `gitDir`, with the caller's environment minus
 any inherited repository location (`gitChildEnvironment`), plus `extraEnv`.
-Standard error passes through; `input`, when given, is written to stdin.
+Standard error is written to ours once git ends; `input`, when given, is
+written to stdin. Each call is bounded (`ci` output CIO1, CIO2): after 10 s it
+says what it waits on, and at `limit` it is killed and fails, naming itself.
 */
-GitResult git(string gitDir, string[] args, string[string] extraEnv = null, string input = null) @trusted
+GitResult git(string gitDir, string[] args, string[string] extraEnv = null, string input = null,
+    Duration limit = defaultCallLimit) @trusted
 {
-    import std.process : pipeProcess, Redirect, wait;
-    import std.array : appender;
+    import std.stdio : stderr;
+    import sparkles.base.logger : error;
 
     auto env = gitChildEnvironment();
     foreach (k, v; extraEnv)
         env[k] = v;
     auto argv = ["git", "--git-dir", gitDir] ~ args;
-    if (input is null)
+    const label = gitLabel(args);
+    const r = runBounded(label, argv, env, Config.newEnv, input, limit);
+    if (r.stderr.length)
     {
-        const r = execute(argv, env, Config.newEnv | Config.stderrPassThrough);
-        return GitResult(r.status, r.output);
+        stderr.write(r.stderr);
+        stderr.flush();
     }
-    auto p = pipeProcess(argv, Redirect.stdin | Redirect.stdout, env, Config.newEnv);
-    p.stdin.write(input);
-    p.stdin.close();
-    auto out_ = appender!string;
-    foreach (chunk; p.stdout.byChunk(64 * 1024))
-        out_.put(cast(const(char)[]) chunk);
-    return GitResult(wait(p.pid), out_.data);
+    if (r.timedOut)
+    {
+        const tail = tailLines(r.stderr, 10);
+        const secs = limit.total!"seconds";
+        const command = argv.join(" ") ~ (tail.length ? "\n" ~ tail : "");
+        error(i"$(label) gave no answer within $(secs) s and was killed: $(command)");
+    }
+    return GitResult(r.status, r.stdout);
+}
+
+/// What a git call does, for a heartbeat or a failure: its subcommand and
+/// arguments, with a list of object ids counted rather than spelled out.
+string gitLabel(in string[] args) @safe pure
+{
+    import std.algorithm.searching : all, count;
+    import std.ascii : isHexDigit;
+
+    size_t i;
+    while (i < args.length && args[i] == "-c")
+        i += 2;
+    if (i >= args.length)
+        return "git";
+    const rest = args[i + 1 .. $];
+    const ids = rest.count!(a => a.length == 40 && a.all!isHexDigit);
+    if (ids > 2)
+        return format("git %s of %d objects", args[i], ids);
+    const shown = format("git %-(%s %)", args[i .. $]);
+    return shown.length > 100 ? shown[0 .. 97] ~ "..." : shown;
+}
+
+///
+@("perf_history.gitLabel")
+@safe pure unittest
+{
+    assert(gitLabel(["rev-parse", "HEAD"]) == "git rev-parse HEAD");
+    assert(gitLabel(["-c", "a=b", "fetch", "--quiet", "origin", "0123456789012345678901234567890123456789",
+        "1123456789012345678901234567890123456789", "2123456789012345678901234567890123456789"])
+        == "git fetch of 3 objects");
 }
 
 /// The environment that gives a commit the fixed identity.
