@@ -98,6 +98,13 @@ struct WsiInput
     int originX, originY;
 
     /**
+    The pointer's last position, in device pixels from the cells' origin
+    (`HST22`): what its events carried before they were measured in
+    cells, for an effect that draws the pointer itself.
+    */
+    float pointerX = 0, pointerY = 0;
+
+    /**
     Touch resolves through the gesture recogniser (`RunConfig.touchGestures`):
     a tap is a press and a release, a drag wheel steps, a long-press and a
     pinch gestures, each at the point the gesture began — never the first
@@ -500,6 +507,8 @@ struct WsiInput
         scope Sink sink)
     {
         mods_ = p.modifiers;
+        pointerX = p.physicalPosition.x - originX;
+        pointerY = p.physicalPosition.y - originY;
         const pos = cellAt(p.physicalPosition.x - originX, p.physicalPosition.y - originY, cellW, cellH);
         final switch (p.phase)
         {
