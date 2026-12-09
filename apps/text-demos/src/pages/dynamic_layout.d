@@ -16,6 +16,7 @@ module pages.dynamic_layout;
 
 import core.time : MonoTime;
 import std.algorithm : max, min;
+import std.format : format;
 import std.math : ceil, floor, PI, round;
 
 import sparkles.input : Event, match, PointerAction, PointerEvent;
@@ -108,6 +109,11 @@ final class DynamicLayout : Page
     private double creditWidth_ = 0, creditNarrowWidth_ = 0;
     private EmblemState[2] emblems_;
     private int hovered_ = -1;
+    // The gap between the text and the emblems, as a multiple of pretext's
+    // paddings (dynamic-layout.ts: 0.82/0.26 and 0.28/0.12 of a line), and
+    // the card holding its slider, which the text flows around too.
+    private Slider gap_ = Slider("Text gap", 1, 0, 3, 0.05);
+    private Rect gapCard_;
 
     // The headline size, cached by what it was fitted to.
     private double fitWidth_ = -1, fitPage_ = -1, fitSize_ = 0, preparedSize_ = 0;
@@ -299,10 +305,17 @@ final class DynamicLayout : Page
             transformWrapPoints(e.layoutHull, e.rect, e.angle, e.layoutPlaced);
             transformWrapPoints(e.hitHull, e.rect, e.angle, e.hitPlaced);
         }
-        const leftObstacle = BandObstacle(emblems_[Side.left].layoutPlaced, null, round(lineHeight * 0.82),
-            round(lineHeight * 0.26));
-        const rightObstacle = BandObstacle(emblems_[Side.right].layoutPlaced, null, round(lineHeight * 0.28),
-            round(lineHeight * 0.12));
+        const gap = gap_.value;
+        const leftObstacle = BandObstacle(emblems_[Side.left].layoutPlaced, null, round(lineHeight * 0.82 * gap),
+            round(lineHeight * 0.26 * gap));
+        const rightObstacle = BandObstacle(emblems_[Side.right].layoutPlaced, null, round(lineHeight * 0.28 * gap),
+            round(lineHeight * 0.12 * gap));
+        // The slider's card, in the lower right, and the text kept off it.
+        const cardWidth = min(280.0, pageWidth - 2 * gutter), cardHeight = 60.0;
+        gapCard_ = Rect(pageWidth - gutter * 0.5 - cardWidth, pageHeight - gutter * 0.5 - cardHeight, cardWidth,
+            cardHeight);
+        Rect[1] cardRect = [gapCard_];
+        const cardObstacle = BandObstacle(null, cardRect[], round(lineHeight * 0.5), round(lineHeight * 0.25));
 
         // Headline, credit, then the body (dynamic-layout.ts:639-780).
         headlineLines_.length = 0;
@@ -345,7 +358,7 @@ final class DynamicLayout : Page
         {
             const region = Rect(round((pageWidth - columnWidth) / 2), copyTop, columnWidth,
                 max(0.0, pageHeight - copyTop - gutter));
-            const BandObstacle[2] obstacles = [rightObstacle, leftObstacle];
+            const BandObstacle[3] obstacles = [rightObstacle, leftObstacle, cardObstacle];
             layoutColumn(body_, Cursor.init, region, lineHeight, obstacles[], Side.left, bodyLines_);
             leftCount = bodyLines_.length;
         }
@@ -359,7 +372,7 @@ final class DynamicLayout : Page
             const cursor = layoutColumn(body_, Cursor.init, leftRegion, lineHeight, leftObstacles[], Side.left,
                 bodyLines_);
             leftCount = bodyLines_.length;
-            const BandObstacle[3] rightObstacles = [titleObstacle, rightObstacle, leftObstacle];
+            const BandObstacle[4] rightObstacles = [titleObstacle, rightObstacle, leftObstacle, cardObstacle];
             layoutColumn(body_, cursor, rightRegion, lineHeight, rightObstacles[], Side.right, bodyLines_);
         }
         f.layoutMicros += (MonoTime.currTime - t0).total!"nsecs" / 1000.0;
@@ -398,6 +411,16 @@ final class DynamicLayout : Page
 
         foreach (i, ref e; emblems_)
             drawEmblem(kit, e, looks[i], ox, oy);
+
+        // The gap slider's card.
+        {
+            const c = gapCard_;
+            kit.shadow(ox + c.x, oy + c.y, c.width, c.height, 14, 28, 0, rgb(ink, 0.14f), 0, 10);
+            kit.rounded(ox + c.x, oy + c.y, c.width, c.height, 14, rgb(paper, 0.96f));
+            const label = format!"%.2f× · %.0f px"(gap, round(lineHeight * 0.82 * gap));
+            gap_.draw(kit, cast(int) (ox + c.x + 16), cast(int) (oy + c.y + 10), cast(int) (c.width - 32),
+                rgb(ink), rgb(accent), label);
+        }
 
         if (!narrow)
         {
@@ -477,6 +500,13 @@ final class DynamicLayout : Page
     {
         e.match!(
             (in PointerEvent p) {
+                // The gap slider first: a drag on it is not a click on an emblem.
+                const cx = p.pos.x - f.x, cy = p.pos.y - f.y;
+                const onCard = cx >= gapCard_.x && cx < gapCard_.x + gapCard_.width && cy >= gapCard_.y
+                    && cy < gapCard_.y + gapCard_.height;
+                gap_.event(p);
+                if (onCard || gap_.dragging)
+                    return;
                 // A click spins the emblem under it by half a turn (dynamic-layout.ts:844-850, 493-502).
                 if (p.action != PointerAction.release)
                     return;
