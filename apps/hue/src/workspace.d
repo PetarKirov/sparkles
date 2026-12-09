@@ -37,7 +37,7 @@ import sparkles.ui_app.host : PointerUnit, RunConfig;
 import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui_app.run : run, RunOutcome;
 import sparkles.input : EndOfInput, Event, isEndOfInput, isNoEvent, Key,
-    KeyEvent, linesPerNotch, match, mousePointer, NoEvent, PointerAction,
+    KeyEvent, linesPerNotch, match, mousePointer, NoEvent, PasteEvent, PointerAction,
     PointerButton, PointerEvent, ResizeEvent, WheelEvent;
 import sparkles.ui.components.dock : Axis, DockContainer, PaneId, Route, RouteKind;
 import sparkles.ui.hit_ids : HitRegistry;
@@ -56,6 +56,9 @@ import sparkles.doc_view.dsv_view : adaptDsv, DsvCopy, DsvModel, dsvStatusNote, 
     flagsOf, modelFor;
 import sparkles.source_view.markdown : TableScroll;
 import explorer : ExplorerTui;
+import field_clipboard : FieldClipboardSeam;
+import sparkles.ui.editor.field : FieldSetup, RequestClipboard;
+import sparkles.ui.editor.keys : windowTarget;
 import inspector_pane : InspectorPane;
 
 import picker_host : OwnedPicker, PickerAction, PickerHost;
@@ -944,7 +947,7 @@ struct WorkspaceTui
             import sparkles.ui.editor.keys : EditorTarget;
 
             if (tree.git.map.statusOf(path, false) == GitStatus.conflict
-                && viewer.vm.conflictStart(EditorTarget.terminal) is null)
+                && viewer.vm.conflictStart(viewer.editorTarget) is null)
             {
                 viewer.vm.conflictHint = conflictKeysHint;
                 viewer.vm.rebuild();
@@ -1499,6 +1502,23 @@ struct WorkspaceTui
 
     bool handle(in Event e) @system
     {
+        // A clipboard read's answer (`INP25`) is the seam's, not a paste
+        // the terminal sent: the field that asked takes it when it is whole.
+        if (clipSeam !is null)
+        {
+            bool answer;
+            e.match!((in PasteEvent p) { answer = clipSeam.take(p); }, (_) {});
+            if (answer)
+            {
+                if (clipSeam.answerReady)
+                {
+                    serveFields();
+                    clipSeam.settle();
+                }
+                return true;
+            }
+        }
+
         // The columns palette is modal like the settings pane (`DSB3`):
         // its keys resolve through the one binding table's `dsvPalette`
         // scope; everything else is swallowed while it is open.
@@ -1635,6 +1655,11 @@ struct WorkspaceTui
             const pkGeometry = pickerGeometry();
             const pkX = (width - 2 * pkGeometry.panelCols) / 2;
             const overlayX = pkX > 0 ? pkX : 0;
+            if (clipSeam !is null)
+            {
+                picker.get.state.prompt.setup = fieldSetup;
+                fieldSetup.applyTo(picker.get.state.prompt.field);
+            }
             e.match!(
                 (in KeyEvent k) { apply(picker.get.handleKey(k)); },
                 (in PointerEvent p) {
@@ -1983,6 +2008,48 @@ struct WorkspaceTui
     private bool dirty = true;
 
     /**
+    The fields' clipboard where the host reads it by request (`INP25`, hue
+    plan `H3`), and the window's key table: null and the terminal's until
+    $(LREF useWindowFields). A terminal's fields paste what the terminal
+    sends; a window's ask, and the answer comes back as paste events.
+    */
+    private FieldClipboardSeam* clipSeam;
+    /// ditto
+    private RequestClipboard!(void delegate(scope const(char)[]) @system,
+        bool delegate(uint, out const(char)[]) @system) fieldClip;
+    /// ditto
+    private FieldSetup fieldSetup;
+
+    /// Sets every field up as a window's (`EDK1`, `EDY5`): its key table,
+    /// and a clipboard the host reads by request.
+    void useWindowFields() @system
+    {
+        clipSeam = new FieldClipboardSeam;
+        fieldClip.write = &clipSeam.write;
+        fieldClip.ask = &clipSeam.ask;
+        fieldSetup = FieldSetup.of(windowTarget, fieldClip);
+        viewer.useFields(fieldSetup);
+        tree.tv.filterSetup = fieldSetup;
+        settings.fieldSetup(fieldSetup);
+    }
+
+    // The clipboard work of the field that has the keyboard: a copy, a
+    // read to ask for, a read's answer to paste.
+    private void serveFields() @system
+    {
+        if (clipSeam is null)
+            return;
+        if (settings.active)
+            applySettings(settings.serveClipboard(fieldClip));
+        else if (!picker.empty && picker.get.state.active)
+            picker.get.serveClipboard(fieldClip);
+        else if (treeFocused && tree.tv.searching)
+            tree.filterServe(fieldClip);
+        else
+            viewer.serveClipboard(fieldClip);
+    }
+
+    /**
     Window errands the panes cannot run (hue plan `H3`): a font-size step and
     a fullscreen toggle. `handle` takes the command only where the host can
     serve it — `view` learns that from the host's members — and `view` runs
@@ -2280,6 +2347,11 @@ struct WorkspaceTui
             return;
         if (!handle(e))
             h.quit();
+        if (clipSeam !is null)
+        {
+            e.match!((in KeyEvent _) { serveFields(); }, (_) {});
+            clipSeam.serve(h);
+        }
     }
 
     /// The renderer, inside the frame the host opened (`HST13`): hue's own
@@ -2362,6 +2434,8 @@ WorkspaceExit runWorkspace(string target, bool isDir, WorkspaceDoc initial,
 {
     WorkspaceTui w;
     w.viewer.ansiCopyStrip = ansiCopyStrip;
+    if (window)
+        w.useWindowFields();
     w.cfg = configStore;
     w.syncConfigDerived();
     // The picker's worker pool and the preview's oracle must stop before the
@@ -2939,6 +3013,72 @@ unittest
     t.handle(r, Event(KeyEvent(Key.f11)));
     cast(void) t.view(r);
     assert(r.fontSizeRequests.length == 0 && !r.fullscreenToggled);
+}
+
+@("workspace.windowFieldsReadTheClipboardByRequest")
+@system
+unittest
+{
+    import std.algorithm.searching : canFind;
+    import sparkles.input : charEvent, pasteChunks;
+    import sparkles.input.events : Mods;
+    import sparkles.ui.editor.keys : windowCommandMods;
+    import sparkles.ui_app.record : RecordingHost;
+
+    // `INP25` in the workspace: a window's field asks the host for the
+    // clipboard, and the host's answer, arriving as paste events carrying
+    // the read's request, lands in the field that asked.
+    WorkspaceTui w;
+    auto tmp = fixtureWorkspace(w, "hue-workspace-window-paste");
+    w.useWindowFields();
+    RecordingHost h;
+    h.size = Size(80, 24);
+    cast(void) w.view(h);
+
+    w.handle(h, charEvent('/'));
+    w.handle(h, charEvent('v', windowCommandMods));
+    assert(h.clipboardReads.length == 1, "the paste chord in the search asked the host");
+
+    Event[] chunks;
+    pasteChunks("alpha", (Event e) { chunks ~= e; }, h.clipboardReads[0]);
+    foreach (e; chunks)
+        w.handle(h, e);
+    Grid g;
+    g.resize(80, 24);
+    w.paint(g);
+    string row(ushort y)
+    {
+        string s;
+        foreach (x; 0 .. g.cols)
+            s ~= g[cast(ushort) x, y].grapheme;
+        return s;
+    }
+    // The input line is the viewer's last row, above the dock's bar gutter.
+    assert(row(22).canFind("/alpha"), "the answer is the query: " ~ row(22));
+    assert(row(22).canFind("1 matches"), "and it searched: " ~ row(22));
+
+    // A copy in a field goes to the host too: select the query, copy it.
+    w.handle(h, charEvent('a', windowCommandMods));
+    w.handle(h, charEvent('c', windowCommandMods));
+    assert(h.clipboardWrites.length && h.clipboardWrites[$ - 1] == "alpha",
+        "the copy chord in the field wrote the host's clipboard");
+
+    // The terminal's fields are untouched: a paste the terminal sends
+    // (request 0) is typed in, and nothing asks the host.
+    WorkspaceTui t;
+    auto tmp2 = fixtureWorkspace(t, "hue-workspace-terminal-paste");
+    RecordingHost r;
+    r.size = Size(80, 24);
+    cast(void) t.view(r);
+    t.handle(r, charEvent('/'));
+    t.handle(r, charEvent('v', Mods(ctrl: true)));
+    chunks = null;
+    pasteChunks("beta", (Event e) { chunks ~= e; });
+    foreach (e; chunks)
+        t.handle(r, e);
+    assert(r.clipboardReads.length == 0, "a terminal's field reads nothing");
+    t.paint(g);
+    assert(row(22).canFind("/beta"), row(22));
 }
 
 @("workspace.settingsPaneOpensEditsSaves")

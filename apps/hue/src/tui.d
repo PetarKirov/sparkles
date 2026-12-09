@@ -36,6 +36,7 @@ import review_store : applySuggestionAtCursor, persistFolds, postComment, refres
     toggleViewedAtCursor;
 import sparkles.doc_view.conflict_view : Pick;
 import staging : StageAction, stageResolvedFile;
+import sparkles.ui.editor.field : FieldSetup, serveField = serveClipboard;
 import sparkles.ui.editor.keys : EditorTarget;
 import sparkles.base.text.writers : writeInteger;
 
@@ -265,6 +266,57 @@ struct PreviewTui
         if (msg.length)
             showToast(msg);
     }
+    /// The key table and clipboard of the pane's fields (`EDK1`, `EDY5`):
+    /// the terminal's by default, the window's where the workspace runs in
+    /// one ($(LREF useFields)).
+    private FieldSetup fieldSetup;
+    /// The key table the document's editors start with (`DST5`, `DCM2`,
+    /// `CFV4`).
+    EditorTarget editorTarget = EditorTarget.terminal;
+
+    /// Sets up the input line and the document's editors with `setup`.
+    void useFields(FieldSetup setup) @safe pure nothrow @nogc
+    {
+        fieldSetup = setup;
+        inp.setup = setup;
+        editorTarget = setup.target;
+    }
+
+    // The open editor, set up as `useFields` said: its key table and what
+    // the host's clipboard can do, before it sees a key.
+    private void setUpEditor() @system pure nothrow @nogc
+    {
+        if (vm.conflictOpen && vm.conflict.editing)
+            fieldSetup.applyTo(vm.conflict.result);
+        else if (vm.composing)
+            fieldSetup.applyTo(vm.composer);
+        else if (vm.diffEditing)
+            fieldSetup.applyTo(vm.diffEdit.field);
+    }
+
+    /**
+    Does the clipboard work the open field asked for (`EDY5`): a copy, and
+    a paste answered with `clipboard`'s text once the host has answered
+    (`INP25`). A search the paste edited jumps, as a typed one does.
+    */
+    void serveClipboard(Clipboard)(in Clipboard clipboard) @system
+    {
+        if (vm.diffEditing || vm.composing || vm.conflictOpen && vm.conflict.editing)
+        {
+            setUpEditor();
+            if (vm.conflictOpen && vm.conflict.editing)
+                cast(void) serveField(vm.conflict.result, clipboard);
+            else if (vm.composing)
+                cast(void) serveField(vm.composer, clipboard);
+            else
+                vm.diffEditServe(clipboard);
+        }
+        else if (searching)
+            searchStep(inp.serve(clipboard));
+        else if (filtering || gotoing)
+            cast(void) inp.serve(clipboard);
+    }
+
     /// `DST4`: a discard is armed but not yet confirmed. Destroying work
     /// takes two deliberate keystrokes, and the second is `y` — never the
     /// same key again, so a repeated `X` cannot run away with the file.
@@ -1672,6 +1724,7 @@ struct PreviewTui
         // save, a post) goes on to the table.
         if (vm.diffEditing || vm.composing || vm.conflictOpen && vm.conflict.editing)
         {
+            setUpEditor();
             bool taken;
             e.match!(
                 (in KeyEvent k) {
@@ -1981,7 +2034,7 @@ struct PreviewTui
             case Command.diffDiscard: applyStaging(StageAction.discard); break;
             case Command.diffEdit:
                 if (diffNav())
-                    notice = vm.diffEditStart(EditorTarget.terminal);
+                    notice = vm.diffEditStart(editorTarget);
                 break;
             case Command.diffRowDown:
                 if (diffNav())
@@ -1994,7 +2047,7 @@ struct PreviewTui
             case Command.diffComment:
                 if (diffNav())
                 {
-                    notice = vm.commentStart(EditorTarget.terminal);
+                    notice = vm.commentStart(editorTarget);
                     vm.composerHint = "Alt-S posts · Esc drops it";
                     vm.rebuild();
                 }
@@ -2002,7 +2055,7 @@ struct PreviewTui
             case Command.diffSuggest:
                 if (diffNav())
                 {
-                    notice = vm.commentStart(EditorTarget.terminal, suggest: true);
+                    notice = vm.commentStart(editorTarget, suggest: true);
                     vm.composerHint = "edit the line · Alt-S posts the suggestion · Esc drops it";
                     vm.rebuild();
                 }
@@ -2018,7 +2071,7 @@ struct PreviewTui
                 }
                 break;
             case Command.conflictResolve:
-                notice = vm.conflictStart(EditorTarget.terminal);
+                notice = vm.conflictStart(editorTarget);
                 vm.conflictHint = conflictKeysHint;
                 vm.rebuild();
                 break;
