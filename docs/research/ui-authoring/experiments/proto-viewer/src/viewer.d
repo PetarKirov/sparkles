@@ -103,7 +103,7 @@ struct ViewerCli
         };
         cast(void) cfg.app.name.assign("Prototype Viewer");
         cast(void) cfg.app.id.assign("dev.petar_kirov.sparkles.proto_viewer");
-        cfg.title = format("%s · %s", Proto.name, v.pageName);
+        cfg.title = v.windowTitle;
         const outcome = run!(
             (ref h) { v.present(h); },
             (ref h, in Event e) { v.handle(h, e); },
@@ -245,6 +245,9 @@ struct Viewer(P)
     string failure;
 
     string pageName() const => P.pages[page].name;
+
+    /// The window's title: the prototype and the page shown.
+    string windowTitle() const => format("%s · %s", P.name, pageName);
 
     /// Applies the command line; an error message, or null.
     string configure(in ViewerCli o)
@@ -400,10 +403,12 @@ struct Viewer(P)
                     case Key.f5, Key.pageUp:
                         page = (page + P.pages.length - 1) % P.pages.length;
                         openPage();
+                        retitle(h);
                         break;
                     case Key.f6, Key.pageDown:
                         page = (page + 1) % P.pages.length;
                         openPage();
+                        retitle(h);
                         break;
                     case Key.f7: paused = !paused; break;
                     case Key.f8: paused = true; stepOnce = true; break;
@@ -424,6 +429,13 @@ struct Viewer(P)
         if (!mine)
             pending ~= e;
         h.requestFrame();
+    }
+
+    // The page changed: the window's title follows (it was set once, at start).
+    private void retitle(H)(ref H h)
+    {
+        static if (__traits(hasMember, H, "title"))
+            h.title(windowTitle);
     }
 
     void present(H)(ref H h)

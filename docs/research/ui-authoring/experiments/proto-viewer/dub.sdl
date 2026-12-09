@@ -62,7 +62,7 @@ configuration "primitives" {
 configuration "unittest" {
     targetType "library"
     excludedSourceFiles "src/app.d"
-    sourceFiles "tests/agreement.d"
+    sourceFiles "tests/agreement.d" "tests/host.d"
     importPaths "tests" "adapters/q9grid" "adapters/q9grid/core"
     sourceFiles "adapters/q9grid/adapter.d" "adapters/q9grid/core/uicore.d" "adapters/q9grid/core/grid.d" \
         "../ui-q9-grid/src/fluid.d" "../ui-q9-grid/src/rawbuf.d" "../ui-q9-grid/src/widgets_common.d" \
