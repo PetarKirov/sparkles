@@ -2871,7 +2871,7 @@ version (unittest)
         if (op.kind == OpKind.textRun)
         {
             if (op.text == "Title") title = op.visual.fontRole;
-            if (op.text == "body") body = op.visual.fontRole;
+            if (op.text.strip == "body") body = op.visual.fontRole;
             if (op.text == "code") code = op.visual.fontRole;
         }
     assert(title == FontRole.ui && body == FontRole.ui, "prose in the prose face");
@@ -3782,6 +3782,7 @@ came to emit no hyperlinks at all while every unit test passed.
 @safe unittest
 {
     import sparkles.syntax.label : LabelSet;
+    import std.algorithm.searching : endsWith;
     import sparkles.syntax.theme : resolveTheme;
     import sparkles.syntax.themes : builtinDark;
 
@@ -3809,10 +3810,10 @@ came to emit no hyperlinks at all while every unit test passed.
     bool sawTitle, sawBody, sawMarkerLeak;
     foreach (ref op; c.ops)
     {
-        if (op.kind == OpKind.textRun && op.text == "Warning"
+        if (op.kind == OpKind.textRun && op.text.endsWith("Warning") // after its icon
             && op.visual.fg == vt.accentYellow)
             sawTitle = true;
-        if (op.kind == OpKind.textRun && op.text == "careful")
+        if (op.kind == OpKind.textRun && op.text.strip == "careful")
             sawBody = true;
         if (op.kind == OpKind.textRun && op.text == "!WARNING")
             sawMarkerLeak = true; // the stripped marker must NOT render

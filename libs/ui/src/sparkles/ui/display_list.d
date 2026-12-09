@@ -309,6 +309,17 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
             const pitch = frames[idx].lineRows;
             import sparkles.ui.wrap : sameSpanBrush, spanPaintAdvance;
 
+            // A cluster whose painted text is its source's own bytes: a
+            // borrowed one, or a rendered one equal to them (a collapsed
+            // space between words is rendered, not borrowed). Neighbours of
+            // this kind join into one run, so a proportional face paints a
+            // line of prose as one run instead of a word per cell offset.
+            static bool sourceExact(scope const ref TextSpan s)
+                => s.wrapPlan !is null && (s.clusterTextBorrowed
+                    || (s.logicalStart <= s.logicalEnd
+                        && s.logicalEnd <= s.wrapPlan.source.bytes.length
+                        && s.clusterText == s.wrapPlan.source.bytes[s.logicalStart .. s.logicalEnd]));
+
             void emitSpanRow(scope const TextSpan[] spans, int y, int xOff = 0)
             {
                 int x = inner.x + xOff;
@@ -329,8 +340,8 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
                     // Coalesce only complete adjacent clusters with the same
                     // leading brush, without copying their committed source.
                     while (end < spans.length && span.wrapPlan !is null
-                        && span.clusterTextBorrowed
-                        && spans[end].clusterTextBorrowed
+                        && sourceExact(span)
+                        && sourceExact(spans[end])
                         && spans[end].wrapPlan is span.wrapPlan
                         && spans[end].wrapLine == span.wrapLine
                         && spans[end].logicalStart == logicalEnd
@@ -350,7 +361,7 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
                         end = nextEnd;
                     }
                     const(char)[] text = span.clusterText;
-                    if (span.clusterTextBorrowed)
+                    if (sourceExact(span))
                         text = span.wrapPlan.source.bytes[span.logicalStart .. logicalEnd];
                     if (span.projectionRelation == ProvenanceKind.omission)
                     {
@@ -1382,4 +1393,30 @@ unittest
         RgbColor(0, 0, 0), RgbColor(255, 255, 255));
     assert(ops2.filter!(o => o.kind == OpKind.textRun).array[0].rect.height == 3);
     assert(runs[1].visual.textAlign == Align.start);
+}
+
+@("displayList.rich.aLineOfProseIsOneRun")
+@safe unittest
+{
+    import std.algorithm : filter, map;
+    import std.array : array;
+    import sparkles.ui.layout : layout;
+    import sparkles.ui.style : defaultTwoslashPalette;
+    import sparkles.ui.widget : Builder, TextSpan;
+    import sparkles.ui.wrap : TextWrap;
+    import std.conv : text;
+
+    // A wrapped line of prose paints as one run per line: the spaces between
+    // its words are rendered (collapsed whitespace), not borrowed, but equal
+    // to their source. A proportional face would otherwise draw each word at
+    // its cell offset, with a gap after every word.
+    auto b = Builder();
+    Widget w = Widget(kind: WidgetKind.rich, spans: [TextSpan("Doubles a number, the ddoc")],
+        wrap: TextWrap.greedy);
+    w.width.max = 12;
+    auto tree = b.finish(b.add(w));
+    const ops = buildDisplayList(tree, layout(tree), defaultTwoslashPalette(),
+        RgbColor(0, 0, 0), RgbColor(255, 255, 255));
+    const runs = ops.filter!(o => o.kind == OpKind.textRun).map!(o => o.text).array;
+    assert(runs == ["Doubles a", "number, the", "ddoc"], runs.text);
 }
