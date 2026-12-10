@@ -9,8 +9,9 @@ and it may take at most a quarter of the page). The body, one flow, runs
 through three, two or one columns behind a three-line drop cap; two pull
 quotes interrupt the first two columns. Each line band subtracts what the
 orbs and boxes block from its column and fills every slot left, left to
-right, with `nextLine` at the slot's width; the cursor runs on from column
-to column.
+right, with `nextLine` at the slot's width, passing over a slot that would
+split a word the column holds whole; the cursor runs on from column to
+column.
 */
 module pages.editorial;
 
@@ -33,6 +34,42 @@ private enum gutterNarrow = 20.0, colGapNarrow = 20.0, bottomGapNarrow = 16.0;
 private enum narrowOrbScale = 0.58, narrowActiveOrbs = 3;
 private enum pqLineHeight = 27.0, dropCapSize = bodyLineHeight * dropCapLines - 4;
 private enum headlineLetterSpacing = -0.5;
+
+/// What `fillSlot` did with a slot.
+package enum SlotFill
+{
+    placed, /// `line` goes in the slot.
+    passed, /// The slot would split a word the column holds whole: leave it empty.
+    exhausted, /// The text has ended.
+}
+
+/**
+The line `nextLine` lays from `cursor` in a slot `slotWidth` wide, unless
+it would end inside a word that a line `columnWidth` wide holds whole: a
+slot narrowed by an orb is passed over then, and the word waits for a
+wider one, later in the band or in a band below. Only a word longer than
+the column itself is split. Pretext lays every slot as it comes
+(editorial-engine.ts:408-421), so a narrow slot beside an orb cut words in
+two.
+*/
+package SlotFill fillSlot(ref const Prepared p, double slotWidth, double columnWidth, Cursor cursor,
+    out LineRange line) @safe pure nothrow @nogc
+{
+    if (!nextLine(p, cast(float) slotWidth, cursor, line))
+        return SlotFill.exhausted;
+    // A line holds at least one cluster, so it can overfill the slot, even
+    // ending between words: that is no proof of fit.
+    const overfull = line.width > cast(float) slotWidth;
+    if (line.end.cluster == 0 && !overfull)
+        return SlotFill.placed;
+    LineRange full;
+    nextLine(p, cast(float) columnWidth, cursor, full);
+    // A word the column cannot hold either overfills or splits wherever it
+    // lands; one it holds waits for a wider slot.
+    if (full.width > cast(float) columnWidth)
+        return SlotFill.placed;
+    return !overfull && full.end.cluster != 0 ? SlotFill.placed : SlotFill.passed;
+}
 
 private struct OrbDef
 {
@@ -273,13 +310,17 @@ final class Editorial : Page
             foreach (s; ordered[0 .. count])
             {
                 LineRange line;
-                if (!nextLine(p, cast(float) s.width, cursor, line))
+                const fill = fillSlot(p, s.width, regionW, cursor, line);
+                if (fill == SlotFill.exhausted)
                 {
                     exhausted = true;
                     break;
                 }
-                bodyLines_ ~= Placed(round(s.left), round(lineTop), line);
-                cursor = line.end;
+                if (fill == SlotFill.placed)
+                {
+                    bodyLines_ ~= Placed(round(s.left), round(lineTop), line);
+                    cursor = line.end;
+                }
             }
             lineTop += lineHeight;
         }
@@ -548,4 +589,54 @@ final class Editorial : Page
             (in _) {},
         );
     }
+}
+
+version (unittest)
+{
+    // A paragraph in a face whose every scalar is 5 px wide.
+    private void fixed(ref TextEngine e, ref Prepared p, string text) @safe nothrow @nogc
+    {
+        const id = e.fixedFace(500).value;
+        assert(prepare(e, p, text, Font(FontStack(id), 10)).hasValue);
+    }
+}
+
+@("pages.editorial.fillSlot")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Prepared p;
+    fixed(e, p, "ab conventional cd");
+    LineRange line;
+    // "ab " fits 20 px; the slot ends there, between words.
+    assert(fillSlot(p, 20, 200, Cursor.init, line) == SlotFill.placed);
+    assert(lineText(p, line) == "ab");
+    // "conventional" (60 px) splits in a 30 px slot but fits the column: passed.
+    const word = line.end;
+    assert(fillSlot(p, 30, 200, word, line) == SlotFill.passed);
+    assert(fillSlot(p, 60, 200, word, line) == SlotFill.placed);
+    assert(lineText(p, line) == "conventional");
+    // A word longer than the column splits wherever it lands.
+    assert(fillSlot(p, 30, 40, word, line) == SlotFill.placed);
+    assert(lineText(p, line) == "conven" && line.end.cluster != 0);
+    // Past the end there is no line.
+    fixed(e, p, "ab");
+    assert(fillSlot(p, 30, 200, Cursor.init, line) == SlotFill.placed);
+    assert(fillSlot(p, 30, 200, line.end, line) == SlotFill.exhausted);
+}
+
+@("pages.editorial.fillSlot.overfull")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Prepared p;
+    // "x" (5 px) ends at a word boundary but overfills a 4 px slot: a
+    // 10 px column holds it, so the slot is passed over.
+    fixed(e, p, "x");
+    LineRange line;
+    assert(fillSlot(p, 4, 10, Cursor.init, line) == SlotFill.passed);
+    assert(fillSlot(p, 5, 10, Cursor.init, line) == SlotFill.placed);
+    // A word the column cannot hold either overfills wherever it lands.
+    assert(fillSlot(p, 4, 4, Cursor.init, line) == SlotFill.placed);
+    assert(lineText(p, line) == "x");
 }
