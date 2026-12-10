@@ -21,6 +21,8 @@ call leaves `dst` empty, never partly filled. Everything is `nothrow @nogc`.
 */
 module sparkles.text_layout.prepare;
 
+import core.atomic : atomicOp;
+
 import sparkles.base.text.bidi : BidiDirection, BidiWorkspace, resolveBidiParagraph;
 import sparkles.base.text.grapheme : byGraphemeCluster;
 import sparkles.base.text.line_break : lineOpportunities;
@@ -205,6 +207,7 @@ struct Prepared
     package Vec!uint chunkSegment_;
     package Vec!uint chunkOf_;
     package PrepareOptions options_;
+    package ulong revision_;
 
     @disable this(this);
 
@@ -302,6 +305,7 @@ struct Prepared
     /// Empties the paragraph, keeping its storage.
     void clear()
     {
+        revision_ = 0;
         text_.clear(releaseStorage: false);
         starts_.clear(releaseStorage: false);
         widths_.clear(releaseStorage: false);
@@ -371,6 +375,14 @@ struct Prepared
         chunkOf_.shrinkToFit();
     }
 
+    /**
+    Names this value's content: every successful `prepare` gives it a
+    revision no other preparation in the process has had, and `clear` sets it
+    to 0, which names nothing. Equal nonzero revisions mean equal content, so
+    work derived from a paragraph can be kept across calls by revision.
+    */
+    ulong revision() const => revision_;
+
     /// Whether lines can be filled chunk by chunk (see `Chunk`).
     bool chunked() const => chunks_.length != 0;
 }
@@ -383,6 +395,8 @@ LayoutResult!size_t prepare(ref TextEngine engine, ref Prepared dst, scope const
     // `prepareInline` borrows the items only for the call.
     auto r = () @trusted { return prepareInline(engine, dst, one[], options); }();
     dst.multiItem_ = false;
+    if (r.hasValue)
+        dst.revision_ = nextRevision();
     return r;
 }
 
@@ -398,8 +412,15 @@ LayoutResult!size_t prepareInline(ref TextEngine engine, ref Prepared dst, scope
     auto r = prepareImpl(engine, dst, items, options);
     if (r.hasError)
         dst.clear();
+    else
+        dst.revision_ = nextRevision();
     return r;
 }
+
+private shared ulong lastRevision;
+
+// A revision no preparation has had: one process-wide counter.
+private ulong nextRevision() @safe nothrow @nogc => atomicOp!"+="(lastRevision, 1);
 
 private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, scope const(InlineItem)[] items,
     in PrepareOptions options) @safe nothrow @nogc
@@ -1071,4 +1092,21 @@ version (unittest)
     bad.size = -1;
     assert(prepare(e, p, "x", bad).error.kind == LayoutErrorKind.invalidArgument);
     assert(p.length == 0);
+}
+
+@("text_layout.prepare.revision")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared a, b;
+    assert(a.revision == 0);
+    assert(prepare(e, a, "one", f).hasValue && prepare(e, b, "one", f).hasValue);
+    // Every preparation is a revision of its own, even of the same text.
+    assert(a.revision && b.revision && a.revision != b.revision);
+    const first = a.revision;
+    assert(prepare(e, a, "two", f).hasValue && a.revision != first);
+    a.clear();
+    assert(a.revision == 0);
 }
