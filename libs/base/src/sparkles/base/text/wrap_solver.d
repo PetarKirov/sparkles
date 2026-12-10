@@ -70,6 +70,11 @@ struct WrapGeometrySequence
     const(WrapGeometry)[] lines;
     bool repeatLast;
     ulong id;
+    /// Index `lines` by a line's place in the whole plan (`totalLines`), not
+    /// in its paragraph (`paragraphLine`): one geometry per output line, which
+    /// a forced break does not restart. Scoring still resets at a paragraph's
+    /// end. Last, so the positional form keeps its meaning.
+    bool byTotalLine;
 }
 struct WrapStartState
 {
@@ -1070,24 +1075,34 @@ private void sortCompletePaths(scope const ref MeasurableInput input,
     }
 }
 
+// The last line index geometries tell apart, by paragraph line and by total
+// line: past it, a start's line count no longer changes its future (0 when
+// the geometries never read that count).
+private struct LineClamp
+{
+    size_t paragraph, total;
+}
+
 // Two starts whose futures are equal: `lineClamp` is the last line index the
 // geometries tell apart (size_t.max when the counts must match).
-private bool sameFuture(scope const ref WrapStartState a, scope const ref WrapStartState b, size_t lineClamp)
+private bool sameFuture(scope const ref WrapStartState a, scope const ref WrapStartState b, size_t lineClamp,
+    LineClamp clamp)
 {
     if (lineClamp == size_t.max) return a == b;
     WrapStartState x = a, y = b;
-    x.paragraphLine = x.paragraphLine < lineClamp ? x.paragraphLine : lineClamp;
-    y.paragraphLine = y.paragraphLine < lineClamp ? y.paragraphLine : lineClamp;
-    x.totalLines = y.totalLines = 0;
+    x.paragraphLine = x.paragraphLine < clamp.paragraph ? x.paragraphLine : clamp.paragraph;
+    y.paragraphLine = y.paragraphLine < clamp.paragraph ? y.paragraphLine : clamp.paragraph;
+    x.totalLines = x.totalLines < clamp.total ? x.totalLines : clamp.total;
+    y.totalLines = y.totalLines < clamp.total ? y.totalLines : clamp.total;
     return x == y;
 }
-private size_t futureHash(scope const ref WrapSearchState state, size_t lineClamp)
+private size_t futureHash(scope const ref WrapSearchState state, size_t lineClamp, LineClamp clamp)
 {
     WrapStartState s = state.next;
     if (lineClamp != size_t.max)
     {
-        s.paragraphLine = s.paragraphLine < lineClamp ? s.paragraphLine : lineClamp;
-        s.totalLines = 0;
+        s.paragraphLine = s.paragraphLine < clamp.paragraph ? s.paragraphLine : clamp.paragraph;
+        s.totalLines = s.totalLines < clamp.total ? s.totalLines : clamp.total;
     }
     return s.primitive ^ (s.paragraphLine * 131) ^ (s.totalLines * 8191)
         ^ (s.previousEndpoint * 524287) ^ cast(size_t) s.providerState
@@ -1153,15 +1168,19 @@ private WrapResult search(const ref MeasurableInput input,
     if (dominate) scratch.ordering[] = size_t.max;
     // Line counts drop out of a label's future when nothing can read them.
     size_t lineClamp = size_t.max;
+    LineClamp clamp;
     if (dominate && provider.lineIndependent && provider.geometry is null && options.minimumLines <= 1
         && options.maximumLines == size_t.max)
     {
         lineClamp = 0;
+        bool byParagraph, byTotal;
         foreach (ref const sequence; geometries)
         {
             if (!sequence.repeatLast || !sequence.lines.length) { lineClamp = size_t.max; break; }
             if (sequence.lines.length - 1 > lineClamp) lineClamp = sequence.lines.length - 1;
+            (sequence.byTotalLine ? byTotal : byParagraph) = true;
         }
+        clamp = LineClamp(byParagraph ? lineClamp : 0, byTotal ? lineClamp : 0);
     }
     // Validation's radix arena is free until the next validation. Endpoints are
     // ordered by end, so cache the next forced bound once, not once per state.
@@ -1224,7 +1243,7 @@ private WrapResult search(const ref MeasurableInput input,
             else
             {
                 const sequence = geometries[parent.geometryAlternative];
-                size_t index = parent.next.paragraphLine;
+                size_t index = sequence.byTotalLine ? parent.next.totalLines : parent.next.paragraphLine;
                 if (index >= sequence.lines.length)
                 {
                     if (!sequence.repeatLast) return WrapResult(status: WrapStatus.geometryExhausted,
@@ -1315,13 +1334,13 @@ private WrapResult search(const ref MeasurableInput input,
             {
                 if (dominate)
                 {
-                    const bucket = futureHash(state, lineClamp) % scratch.ordering.length;
+                    const bucket = futureHash(state, lineClamp, clamp) % scratch.ordering.length;
                     size_t equivalent = scratch.ordering[bucket];
                     while (equivalent != size_t.max)
                     {
                         ref old = scratch.states[equivalent];
                         if (!old.superseded && old.geometryAlternative == state.geometryAlternative
-                            && sameFuture(old.next, state.next, lineClamp))
+                            && sameFuture(old.next, state.next, lineClamp, clamp))
                         {
                             if (comparePrefix(input, scratch.states[0 .. n], old, state) <= 0) break;
                             // Only an unvisited label can be replaced in place:

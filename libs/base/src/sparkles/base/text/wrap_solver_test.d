@@ -451,6 +451,49 @@ version (unittest)
         assert(provider.measure !is null && provider.geometry !is null);
     }
 
+    @("text.wrap.geometryByTotalLineSpansForcedBreaks") unittest
+    {
+        // "x" forced-break "xx": geometries of 1 and 2. By paragraph line, the
+        // forced break restarts the schedule and "xx" gets 1 (overfull); by
+        // total line it gets the second geometry. Scoring resets either way.
+        enum source = "xxx";
+        WrapPrimitive[2] primitives = [
+            WrapPrimitive(kind: PrimitiveKind.box, id: 1, dimension: WrapDimension.physical, advance: 1,
+                fragment: WrapFragment(kind: FragmentKind.bytes, sourceStart: 0, sourceEnd: 1,
+                    provenance: ProvenanceKind.original)),
+            WrapPrimitive(kind: PrimitiveKind.box, id: 2, dimension: WrapDimension.physical, advance: 2,
+                fragment: WrapFragment(kind: FragmentKind.bytes, sourceStart: 1, sourceEnd: 3,
+                    provenance: ProvenanceKind.original))];
+        WrapEndpoint[2] endpoints = [
+            WrapEndpoint(end: 1, contentEnd: 1, sourceEnd: 1, alternativeId: 1, tag: OpportunityTag.forced,
+                paragraphEnd: true),
+            WrapEndpoint(end: 2, contentEnd: 2, sourceEnd: 3, alternativeId: 2, tag: OpportunityTag.forced,
+                terminal: true, paragraphEnd: true)];
+        SourceRecord[2] records = [SourceRecord(0, 1), SourceRecord(1, 3)];
+        auto input = MeasurableInput(SourceSnapshot(source), primitives[], endpoints[], records[],
+            WrapDimension.physical);
+        auto provider = WordProvider([0L, 1, 3], [0L, 0, 0], [0L, 0, 0], new MeasuredGlue[](64));
+        WrapGeometry[2] geometry = [WrapGeometry(capacity: 1), WrapGeometry(capacity: 2)];
+        foreach (solver; [WrapSolver.greedy, WrapSolver.knuthPlass])
+            foreach (independent; [false, true])
+                foreach (byTotal; [false, true])
+                {
+                    provider.used = 0;
+                    WrapProvider measured;
+                    measured.exact = true;
+                    measured.lineIndependent = independent;
+                    measured.measure = &provider.measure;
+                    const options = WrapSolverOptions(solver: solver, stretchTolerance: WrapRatio(1, 1),
+                        terminal: TerminalAdjustment.ragged);
+                    WrapPlan plan;
+                    const r = trySolveWrap(input, WrapGeometrySequence(geometry[], true, byTotalLine: byTotal),
+                        measured, options, grants(), solverScratch(), planStorage(), plan);
+                    assert(r.succeeded && plan.lines.length == 2);
+                    assert(!plan.lines[0].overfull && plan.lines[1].overfull == !byTotal);
+                    assert(plan.lines[1].capacity == (byTotal ? 2 : 1) && plan.lines[1].paragraphLine == 0);
+                }
+    }
+
     @("text.wrap.knuthPlassLineIndependentAndTailCertificatesKeepThePlan") unittest
     {
         // Sixty words of 2–9 units between spaces of 3 (stretch 2, shrink 1).
