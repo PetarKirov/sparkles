@@ -605,13 +605,15 @@ version (unittest)
     // A line that shows only the hyphen pays no padding for it, as in layout.
     InlineItem[1] items = [InlineItem.of("ab\u00ADcd", f, false, 4)];
     assert(prepareInline(e, p, items[]).hasValue);
-    bool hyphenOnly;
     for (Cursor at; nextLine(p, 5, at, line); at = line.end)
-    {
-        hyphenOnly |= line.hyphenated && line.width == 5; // "a" and "b" each pay 4 px
         assert(lineRuns!((LineRun r) {})(p, line) == line.width);
-    }
-    assert(hyphenOnly);
+    // Greedy layout sets no line of a hyphen alone; a caller's range (the
+    // optimal breaker's, from the soft hyphen through its break) can be one.
+    uint shy;
+    while (p.kinds[shy] != SegmentKind.softHyphen)
+        ++shy;
+    line = LineRange(Cursor(shy, 0), Cursor(shy + 1, 0), 5, hyphenated: true);
+    assert(lineRuns!((LineRun r) {})(p, line) == 5);
 }
 
 // A space at the end of a padded item, before the next item, leaves the
@@ -707,16 +709,15 @@ version (unittest)
     // A hyphen on a line that shows nothing else takes its paragraph's level.
     InlineItem[2] items = [InlineItem.of("a\n", f), InlineItem.of("אב­גד", f, false, 4)];
     assert(prepareInline(e, p, items[], o).hasValue);
-    bool hyphenOnly;
-    for (Cursor at; nextLine(p, 5, at, line); at = line.end)
-        if (line.hyphenated && lineText(p, line).length == 0)
-        {
-            ubyte level = ubyte.max;
-            lineRuns!((LineRun r) { level = r.level; })(p, line);
-            assert(level == 1);
-            hyphenOnly = true;
-        }
-    assert(hyphenOnly);
+    // (Greedy layout sets no such line; a caller's range can be one.)
+    uint shy;
+    while (p.kinds[shy] != SegmentKind.softHyphen)
+        ++shy;
+    line = LineRange(Cursor(shy, 0), Cursor(shy + 1, 0), 5, hyphenated: true);
+    assert(lineText(p, line).length == 0);
+    ubyte level = ubyte.max;
+    lineRuns!((LineRun r) { level = r.level; })(p, line);
+    assert(level == 1);
 }
 
 // A soft hyphen that is an item of its own, after a padded item: the

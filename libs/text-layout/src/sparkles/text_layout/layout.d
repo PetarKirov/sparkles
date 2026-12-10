@@ -147,9 +147,9 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
     // (tabs too) and invisible segments (zero-width spaces, soft hyphens) after the
     // piece hang on the line, as after content that fits, up to a break
     // after them; a hard break or the paragraph's end after that ends the
-    // line with it, rather than making an empty line of its own. Before
-    // anything else, a soft hyphen keeps its break (and its hyphen) for the
-    // next line.
+    // line with it, rather than making an empty line of its own. A soft
+    // hyphen there hangs too, its break taken without a hyphen: on the next
+    // line, with nothing before it, it would show a hyphen alone.
     void endOverfull(uint j)
     {
         uint e = j;
@@ -159,15 +159,9 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
             ++e;
         if (e < n && kinds[e] == SegmentKind.hardBreak)
             ++e;
-        else if (e < n)
-        {
-            e = j;
-            while (e < n && (kinds[e] == SegmentKind.space || kinds[e] == SegmentKind.preservedSpace
-                    || kinds[e] == SegmentKind.tab || kinds[e] == SegmentKind.zeroWidthBreak))
-                ++e;
-            if (e == j || e < n && !(flags[e - 1] & SegmentFlag.breakAfter))
-                e = j;
-        }
+        else if (e < n) // up to the last break among them, if any
+            while (e > j && !(flags[e - 1] & SegmentFlag.breakAfter))
+                --e;
         line.end = Cursor(e, 0);
         line.forced = e >= n || (flags[e - 1] & SegmentFlag.mandatory) != 0;
     }
@@ -196,7 +190,8 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
         case SegmentKind.zeroWidthBreak:
             break;
         case SegmentKind.softHyphen:
-            if (f & SegmentFlag.breakAfter)
+            // A break here shows a hyphen: never on a line with nothing before it.
+            if (f & SegmentFlag.breakAfter && content)
             {
                 const hyphen = p.itemInfo[p.itemOf(i)].hyphenWidth;
                 if (shown + hyphen <= limit)
@@ -952,6 +947,26 @@ opportunity stays on it. The chunks and the general path agree.
     LineRange line;
     assert(nextLine(p, 2, Cursor.init, line) && line.width == 1 && line.end == Cursor(0, 2));
     assert(countLines(p, 2) == 2);
+}
+
+// A soft hyphen after a piece too wide for its line shows no hyphen alone:
+// no line is a hyphen and nothing else.
+@("text_layout.layout.nextLine.noLoneHyphen")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 10 px an ideograph, 5 px a hyphen
+    Prepared p;
+    char[256] buf;
+    assert(prepare(e, p, "中\u00AD文", f).hasValue);
+    assert(lines(e, p, 5, buf) == "中|文");
+    assert(countLines(p, 5) == 2);
+    // A line that starts on a soft hyphen after a newline takes no break
+    // there either: the word after it breaks between clusters.
+    assert(prepare(e, p, "a\n\u00ADbbbbbb", f, PrepareOptions(whiteSpace: WhiteSpace.preWrap)).hasValue);
+    assert(lines(e, p, 20, buf) == "a|\u00ADbbbb|bb");
+    assert(countLines(p, 20) == 3);
 }
 
 // The natural width leaves out collapsible spaces hanging at a line's end,
