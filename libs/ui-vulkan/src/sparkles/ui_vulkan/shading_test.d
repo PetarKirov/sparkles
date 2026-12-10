@@ -246,6 +246,16 @@ unittest
         }
     // A map that collapses the box covers nothing.
     assert(mappedBoxCoverage(v2(8, 7), whole, v4(1, 1, 1, 1)) == 0);
+    // A mirror about the centre covers what the box does: its corners turn
+    // the other way, and the area keeps its sign.
+    const offGrid = v4(3.3f, 4.6f, 7.2f, 2.1f);
+    foreach (y; 3 .. 9)
+        foreach (x; 2 .. 12)
+        {
+            const p = v2(x + 0.5f, y + 0.5f);
+            assert(fabs(mappedBoxCoverage(p, offGrid, v4(-1, 0, 0, 1))
+                - mappedBoxCoverage(p, offGrid, identity)) < 1e-5);
+        }
 }
 
 @("ui_vulkan.shading.mappedBoxCoverage.minifiedBoxesCoverTheirArea")
@@ -268,15 +278,27 @@ unittest
         const box = v4(at.array[0] - 0.5f, at.array[1] - 0.5f, 1, 1);
         assert(fabs(mappedBoxCoverage(v2(4.5f, 4.5f), box, tenth) - 0.01f) < 1e-5);
     }
-    // Thin and small boxes, turned and not, each pixel within a tenth of the
-    // oracle; summed over the pixels they touch, they cover their area,
-    // exactly unturned and within 15% turned (each pair of edges fades
-    // across a pixel-wide span of its own, not across the pixel's square).
+    // A 0.7 × 0.7 square turned 45° on a pixel's centre lies inside that
+    // pixel (its half-diagonal is 0.495): it covers 0.49 of it and none of
+    // its neighbours, though their squares reach within a pixel of it.
+    {
+        const r = PI / 4;
+        const m = v4(cast(float) cos(r), cast(float) -sin(r), cast(float) sin(r), cast(float) cos(r));
+        const box = v4(10.5f - 0.35f, 8.5f - 0.35f, 0.7f, 0.7f);
+        assert(fabs(mappedBoxCoverage(v2(10.5f, 8.5f), box, m) - 0.49f) < 1e-5);
+        foreach (n; [v2(9.5f, 8.5f), v2(11.5f, 8.5f), v2(10.5f, 7.5f), v2(10.5f, 9.5f), v2(11.5f, 9.5f)])
+            assert(mappedBoxCoverage(n, box, m) == 0, "a neighbour of the turned square");
+    }
+    // Thin and small boxes, turned and not, each pixel within 0.03 of the
+    // oracle; summed over the pixels they touch, they cover their area to
+    // float precision: each pixel an edge crosses is the area of its square
+    // inside the box, not a fade across a span of its own.
     foreach (radians; [0.0, PI / 7, PI / 4, 2.0])
-        foreach (size; [v2(0.1f, 0.1f), v2(0.3f, 0.6f), v2(4, 0.25f), v2(0.5f, 3)])
+        foreach (size; [v2(0.1f, 0.1f), v2(0.3f, 0.6f), v2(4, 0.25f), v2(0.5f, 3), v2(0.7f, 0.7f)])
+        foreach (centre; [v2(10.3f, 8.6f), v2(10.5f, 8.5f)])
         {
             const w = size.array[0], h = size.array[1];
-            const box = v4(10.3f - w / 2, 8.6f - h / 2, w, h);
+            const box = v4(centre.array[0] - w / 2, centre.array[1] - h / 2, w, h);
             const m = v4(cast(float) cos(radians), cast(float) -sin(radians), cast(float) sin(radians),
                 cast(float) cos(radians));
             double sum = 0;
@@ -290,10 +312,10 @@ unittest
                         foreach (i; 0 .. fine)
                             hits += inTurnedBox(x + (i + 0.5) / fine, y + (j + 0.5) / fine, box, radians);
                     const want = cast(double) hits / (fine * fine);
-                    assert(fabs(got - want) <= 0.1, "a sub-pixel box's pixel");
+                    assert(fabs(got - want) <= 0.03, "a sub-pixel box's pixel");
                     sum += got;
                 }
-            assert(fabs(sum - w * h) <= (radians == 0 ? 1e-3 : 0.15) * w * h, "a sub-pixel box's area");
+            assert(fabs(sum - w * h) <= 1e-3 * w * h, "a sub-pixel box's area");
         }
 }
 
@@ -307,7 +329,7 @@ unittest
     const view = PushConstants!CanvasView(CanvasView(extent: v2(800, 600)));
     const box = v4(30, 20, 40, 20);
     const quarter = v4(0, -1, 1, 0);
-    const shape = v4(QuadKind.image, 1, 0, 1);
+    const shape = v4(QuadKind.image, 1, 1, 1);
     const tex = v4(0, 0, 1, 1);
     // Corner 0 is (29, 19) before the turn: (-21, -11) from the centre,
     // turned to (11, -21), so (61, 9).
@@ -318,6 +340,44 @@ unittest
     // An unmapped image's corners stay put.
     const plain = canvasVertex(3, box, v4(1), v4(0), v4(QuadKind.image, 0, 0, 0), tex, view);
     assert(fabs((plain.position.array[0] + 1) / 2 * 800 - 70) < 1e-3);
+}
+
+@("ui_vulkan.shading.aMappedImagesOutsetsFollowEachPair")
+@safe pure nothrow @nogc
+unittest
+{
+    // `UVK44`: a box 2²⁰ wide and 1 tall, squeezed 2²⁰ times along x into
+    // one display pixel, reaches a display pixel past each pair of edges:
+    // 2²⁰ of its units across, 1 down, not 2²⁰ both ways.
+    const view = PushConstants!CanvasView(CanvasView(extent: v2(800, 600)));
+    enum float wide = 1 << 20;
+    const m = v4(1 / wide, 0, 0, 1);
+    const o = mappedOutsets(wide / 2, 0.5f, m);
+    assert(o.array == [wide, 1.0f]);
+    const box = v4(100.5f - wide / 2, 40, wide, 1);
+    const shape = v4(QuadKind.image, 1, o.array[1], o.array[0]);
+    const v = canvasVertex(3, box, v4(1), m, shape, v4(0, 0, 1, 1), view);
+    const x = (v.position.array[0] + 1) / 2 * 800, y = (v.position.array[1] + 1) / 2 * 600;
+    assert(fabs(x - 102) < 1e-3 && fabs(y - 42) < 1e-3, "the corner a pixel past the mapped box");
+}
+
+@("ui_vulkan.shading.imageSampleCoord.keepsToTheCrop")
+@safe pure nothrow @nogc
+unittest
+{
+    // `UVK44`: the first texel of a two-texel image, mapped: a coordinate
+    // past it, where the quad runs on into the outset or across the box's
+    // edge, is held at the texel's centre, so the next texel is never
+    // filtered in; an unmapped image samples where it is.
+    const rect = v4(0, 0, 0.5f, 1);
+    const fill = v4(0.25f, 0.5f, 0, 1);
+    const mapped = v4(QuadKind.image, 1, 1, 1);
+    assert(imageSampleCoord(v2(0.625f, 0.5f), rect, fill, mapped).array == [0.25f, 0.5f]);
+    assert(imageSampleCoord(v2(-0.1f, 1.2f), rect, fill, mapped).array == [0.25f, 0.5f]);
+    // Inside a wider crop, between texel centres, untouched.
+    const wide = v4(0, 0, 1, 1), quarter = v4(0.125f, 0.5f, 0, 1);
+    assert(imageSampleCoord(v2(0.4f, 0.5f), wide, quarter, mapped).array == [0.4f, 0.5f]);
+    assert(imageSampleCoord(v2(0.625f, 0.5f), rect, fill, v4(QuadKind.image, 0, 0, 0)).array == [0.625f, 0.5f]);
 }
 
 @("ui_vulkan.shading.cornersLandOnWholePixels")
@@ -536,4 +596,49 @@ private double convolved(double px, double py, double x0, double y0, double w, d
         .array[3] == 0);
     assert(shade(v2(10.5f, 10.5f), box, v4(0, 0, 0, 1), v4(0), shape, v4(0), v4(0), v4(0), 0)
         .array[3] == 1);
+}
+
+@("ui_vulkan.shading.mappedBoxCoverage.wholePixelEdgesAreExact")
+@safe pure nothrow @nogc
+unittest
+{
+    // `UVK44`: an edge along a pixel's own edge is where a float rounding
+    // lands it a hair to either side. Whichever side, the pixel takes that
+    // hair of coverage, not a fraction of itself: no fringe beside a
+    // whole-pixel box, no edge counted twice inside a fractional one.
+    import std.math : PI;
+
+    const identity = v4(1, 0, 0, 1);
+    // A 20 × 29 box: the row above it is outside, wholly.
+    assert(mappedBoxCoverage(v2(15.5f, 9.5f), v4(10, 10, 20, 29), identity) == 0);
+    // Edges that meet a pixel's edge from inside, each pixel covered by
+    // what the box holds of it.
+    assert(fabs(mappedBoxCoverage(v2(10.5f, 0.5f), v4(0, 0, 10.5f, 82), identity) - 0.5f) < 1e-5);
+    assert(fabs(mappedBoxCoverage(v2(0.5f, 0.5f), v4(0, 0, 7, 0.3f), identity) - 0.3f) < 1e-5);
+    assert(fabs(mappedBoxCoverage(v2(10.5f, 30.5f), v4(10, 10, 30, 20.3f), identity) - 0.3f) < 1e-5);
+
+    // Every whole-pixel size to 200, square and 20 tall, at its border
+    // pixels: exact under the identity and a half turn (which maps the box
+    // onto itself), and within the turn's own area under a tilt of a
+    // millionth of a radian.
+    static vec4 turn(double radians) => v4(cast(float) cos(radians), cast(float) -sin(radians),
+        cast(float) sin(radians), cast(float) cos(radians));
+    foreach (radians; [0.0, PI, 1e-6, -1e-6])
+    {
+        const m = turn(radians), tolerance = radians == 0 || radians == PI ? 0 : 1e-3;
+        foreach (w; 1 .. 201)
+            foreach (h; [w, 20])
+            {
+                const box = v4(10, 10, w, h);
+                foreach (y; 7 .. 14 + h)
+                    foreach (x; 7 .. 14 + w)
+                    {
+                        if (y > 13 && y < h + 6 && x > 13 && x < w + 6)
+                            continue; // deep inside: not a border pixel
+                        const want = x >= 10 && x < 10 + w && y >= 10 && y < 10 + h ? 1.0f : 0.0f;
+                        const got = mappedBoxCoverage(v2(x + 0.5f, y + 0.5f), box, m);
+                        assert(fabs(got - want) <= tolerance, "a whole-pixel box's border pixel");
+                    }
+            }
+    }
 }

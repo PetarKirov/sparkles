@@ -44,7 +44,8 @@ import sparkles.ui.pixel_geometry : arrowTriangle, borderRects, centredSpan, Cli
 import sparkles.ui.style : FontRole, Visual;
 import sparkles.ui.overlay.arrow : arrowCell, ArrowCell;
 import sparkles.base.geometry : Side;
-import sparkles.ui_vulkan.shading : Instance, QuadKind;
+import sparkles.ui_vulkan.shading : Instance, mappedBoxCollapses, mappedHalfX, mappedHalfY, mappedOutsets,
+    QuadKind;
 import sparkles.ui_vulkan.text_rendering : TextRendering;
 
 import std.algorithm.comparison : max, min;
@@ -1448,7 +1449,9 @@ if (isImageSource!Images)
     screen about its centre. Filtered as `image` is, its edges fade over one
     display pixel however the map turns them (`UVK44`). A handle that is not
     resident counts as `imageSourcePx`'s does and draws nothing, and so
-    does a map that collapses the box.
+    does a map that collapses the box: one whose box, in display pixels,
+    covers less than `minMappedArea`. Its samples keep to the source
+    rectangle's texels, so a crop shows nothing of its neighbours.
     */
     void imageMappedPx(ImageHandle handle, float x, float y, float w, float h, vec4 linear,
         int sx, int sy, int sw, int sh, float alpha = 1)
@@ -1457,24 +1460,18 @@ if (isImageSource!Images)
         Size size;
         if (w <= 0 || h <= 0 || alpha <= 0 || !resolveCounted(handle, slot, size))
             return;
-        const m = linear.array;
-        const det = m[0] * m[3] - m[1] * m[2];
-        const norm2 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[3] * m[3];
-        const area = det < 0 ? -det : det;
-        // Collapsed is a matter of shape, not scale: |det| / ‖m‖² is the
-        // ratio of the map's smaller stretch to its larger (halved at
-        // most), so a map minifying evenly is never mistaken for one whose
-        // rows are parallel.
-        if (!(area > 1e-6f * norm2))
+        // Collapsed by what the box covers in display pixels, as the
+        // shader decides it, not by the map's determinant: a large box
+        // under a small map can be a whole pixel.
+        if (mappedBoxCollapses(mappedHalfX(w / 2, linear), mappedHalfY(h / 2, linear)))
             return;
-        // A display pixel past every edge, in the box's own units: the map
-        // shrinks no direction by more than its Frobenius norm over |det|.
-        const outset = sqrt(norm2) / area;
-        if (!(outset < float.infinity))
+        // A display pixel past each pair of edges, in the box's own units.
+        const outsets = mappedOutsets(w / 2, h / 2, linear).array;
+        if (!(outsets[0] < float.infinity && outsets[1] < float.infinity))
             return;
         const iw = size.width, ih = size.height;
         emit(record(v4(m_.originX + shiftX_ + x, m_.originY + shiftY_ + y, w, h),
-            v4(1, 1, 1, alpha), linear, v4(QuadKind.image, 1, 0, outset),
+            v4(0.5f / iw, 0.5f / ih, 0, alpha), linear, v4(QuadKind.image, 1, outsets[1], outsets[0]),
             v4(sx / cast(float) iw, sy / cast(float) ih, (sx + sw) / cast(float) iw,
                 (sy + sh) / cast(float) ih)),
             BoundImages(image: slot));
@@ -1772,6 +1769,7 @@ unittest
     assert(i.shape.array[0] == QuadKind.image && i.shape.array[1] == 1);
     assert(i.shape.array[3] >= 1 && i.shape.array[3] <= SQRT2 + 1e-5f);
     assert(i.texRect.array == [0, 0, 0.5f, 1], "half of the 40 × 20 image");
+    assert(i.fill.array[0 .. 2] == [0.5f / 40, 0.5f / 20], "its half texel, to keep samples in the crop");
 
     // Twice the size: half a pixel of the box is a display pixel.
     p.imageMappedPx(ImageHandle(1, 1), 0, 0, 4, 4, v4(2, 0, 0, 2), 0, 0, 40, 20);
@@ -1791,21 +1789,57 @@ unittest
 @safe pure nothrow @nogc
 unittest
 {
-    // `UVK44`: whether a map collapses the box is a question of its shape,
-    // not its scale. 1024 × 1024 minified to one display pixel has a
-    // determinant of 2⁻²⁰ and is drawn, a display pixel of outset being
-    // about 1448 of the box's units; a map whose rows are parallel is not,
-    // however large.
+    // `UVK44`: whether a map collapses the box is a question of what it
+    // covers, not of its map's scale. 1024 × 1024 minified to one display
+    // pixel has a determinant of 2⁻²⁰ and is drawn, a display pixel of
+    // outset being 1024 of the box's units; a map whose rows are parallel
+    // is not, however large.
     Painter!TwoImages p;
     p.begin(Size(400, 300), metrics10x20);
     p.imageMappedPx(ImageHandle(1, 1), 0, 0, 1024, 1024, v4(1 / 1024.0f, 0, 0, 1 / 1024.0f), 0, 0, 40, 20);
     assert(p.instances.length == 1, "a minified box is drawn");
-    const outset = p.instances[0].shape.array[3];
-    assert(outset > 1448 && outset < 1449);
+    assert(p.instances[0].shape.array[2 .. 4] == [1024.0f, 1024.0f]);
     p.imageMappedPx(ImageHandle(1, 1), 0, 0, 4, 4, v4(1e-4f, 2e-4f, 1e-4f, 2e-4f), 0, 0, 40, 20);
     p.imageMappedPx(ImageHandle(1, 1), 0, 0, 4, 4, v4(1e4f, 2e4f, 1e4f, 2e4f), 0, 0, 40, 20);
     p.imageMappedPx(ImageHandle(1, 1), 0, 0, 4, 4, v4(0, 0, 0, 0), 0, 0, 40, 20);
     assert(p.instances.length == 1, "parallel rows collapse the box at any scale");
+}
+
+@("ui_vulkan.painter.aMappedPixelSurvivesPainterAndShader")
+@safe pure nothrow @nogc
+unittest
+{
+    // `UVK44`: whether a mapped box is drawn, and how much of a pixel it
+    // covers, follow from its half-extents in display pixels, so a box
+    // mapped onto a whole pixel is that pixel, through the painter's
+    // admission and the shader's coverage both, however small its map's
+    // determinant: 2²¹ × 2²¹ shrunk 2²¹ times (2⁻⁴²), and 2²⁰ × 1
+    // squeezed 2²⁰ times along x alone (2⁻²⁰, one stretch a millionth of
+    // the other).
+    import sparkles.shaders : v2;
+    import sparkles.ui_vulkan.shading : mappedBoxCoverage;
+
+    Painter!TwoImages p;
+    p.begin(Size(400, 300), metrics10x20);
+    enum float big = 1 << 21, wide = 1 << 20;
+    p.imageMappedPx(ImageHandle(1, 1), 60.5f - big / 2, 40.5f - big / 2, big, big,
+        v4(1 / big, 0, 0, 1 / big), 0, 0, 40, 20);
+    p.imageMappedPx(ImageHandle(1, 1), 60.5f - wide / 2, 40, wide, 1, v4(1 / wide, 0, 0, 1), 0, 0, 40, 20);
+    assert(p.instances.length == 2, "neither box is collapsed");
+    foreach (k; 0 .. 2)
+    {
+        const i = p.instances[k];
+        const b = i.box.array;
+        const centre = v2(b[0] + b[2] / 2, b[1] + b[3] / 2);
+        assert(mappedBoxCoverage(centre, i.box, i.edge) == 1, "the pixel, whole");
+        foreach (n; [v2(-1, 0), v2(1, 0), v2(0, -1), v2(0, 1)])
+            assert(mappedBoxCoverage(v2(centre.array[0] + n.array[0], centre.array[1] + n.array[1]),
+                i.box, i.edge) == 0, "its neighbours, empty");
+    }
+    // The quad reaches a display pixel past each pair of edges, in that
+    // pair's own units: 2²⁰ of the wide box's x, 1 of its y.
+    const anisotropic = p.instances[1].shape.array;
+    assert(anisotropic[3] == wide && anisotropic[2] == 1);
 }
 
 @("ui_vulkan.painter.pixelAndCellShiftsDoNotStealEachOther")

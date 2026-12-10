@@ -453,12 +453,16 @@ part, so only that part may hold the frame.
 
 **UVK44: A mapped image.** The canvas **must** draw an image's source
 rectangle into a box in device pixels moved by a linear map about the box's
-centre (`imageMappedPx`), filtered as `UVK24` says, with every edge of the
-mapped box fading over one display pixel, within the
-[tolerance](./testing.md#tolerances) of the mapped box's coverage. A box
-narrower than a pixel, both of whose opposite edges cross it, **must**
-cover no more of the pixel than it spans; a map that collapses the box
-draws nothing.
+centre (`imageMappedPx`), filtered as `UVK24` says, each pixel an edge of
+the mapped box crosses covered by the area of its square inside the mapped
+box, within the [tolerance](./testing.md#tolerances) of that coverage. A
+box narrower than a pixel, at any turn, **must** cover its own area of the
+pixels it touches and no more. Whether the map collapses the box is decided
+from the box's half-extents in display pixels, the same way where it is
+recorded and where it is shaded: a box covering less than 1/1024 of a
+display pixel draws nothing, and one covering a whole pixel is drawn
+whatever its map's determinant. Every sample **must** come from inside the
+source rectangle: a crop shows none of the texels around it.
 
 _Rationale:_ A picture that turns every frame (an emblem a click spins) is
 uploaded once and turned where it is drawn; turning it on the CPU re-uploads

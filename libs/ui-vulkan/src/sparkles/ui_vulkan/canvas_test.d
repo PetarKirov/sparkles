@@ -933,6 +933,64 @@ private ubyte[] solidImage(uint width, uint height, RgbColor c, ubyte alpha = 25
         assert(pixel(tiny, 160, n[0], n[1])[0 .. 3] == [0, 0, 0], "beside the minified box: nothing");
 }
 
+@("ui_vulkan.canvas.aMappedPixelIsDrawnWhole")
+@system unittest
+{
+    // `UVK44`: a box mapped onto one whole pixel is drawn, whatever its
+    // map's determinant: 2²¹ × 2²¹ shrunk 2²¹ times (2⁻⁴²), and 2²⁰ × 1
+    // squeezed along x alone.
+    import sparkles.shaders : v4;
+
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    auto rig = new Rig;
+    rig.open("ui-vulkan-mapped-pixel", 160, 120);
+    scope (success)
+        rig.close();
+
+    const w = rig.images.register(solidImage(8, 4, white), Size(8, 4));
+    const m = FrameMetrics(cellW: 10, cellH: 20);
+    enum float big = 1 << 21, wide = 1 << 20;
+    const frame = rig.draw((ref Canvas c) {
+        c.imageMappedPx(w, 60.5f - big / 2, 40.5f - big / 2, big, big, v4(1 / big, 0, 0, 1 / big), 0, 0, 8, 4);
+        c.imageMappedPx(w, 100.5f - wide / 2, 40, wide, 1, v4(1 / wide, 0, 0, 1), 0, 0, 8, 4);
+    }, m, black);
+    foreach (x; [60, 100])
+    {
+        assert(pixel(frame, 160, x, 40)[0] >= 254, format("the pixel at %s is %s", x, pixel(frame, 160, x, 40)));
+        foreach (n; [[x - 1, 40], [x + 1, 40], [x, 39], [x, 41]])
+            assert(pixel(frame, 160, n[0], n[1])[0 .. 3] == [0, 0, 0], "beside it: nothing");
+    }
+}
+
+@("ui_vulkan.canvas.aMappedCropKeepsToItsTexels")
+@system unittest
+{
+    // `UVK44`: a mapped image's samples stay inside the source rectangle.
+    // The red texel of a red|blue image, its box from x = 10.25 to 14.25,
+    // leaves the pixel its right edge crosses a quarter of red, and no blue:
+    // the texture coordinate there runs past the crop, into the blue texel.
+    import sparkles.shaders : v4;
+
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    auto rig = new Rig;
+    rig.open("ui-vulkan-mapped-crop", 160, 120);
+    scope (success)
+        rig.close();
+
+    ubyte[] rgba = [255, 0, 0, 255, 0, 0, 255, 255];
+    const h = rig.images.register(rgba, Size(2, 1));
+    const m = FrameMetrics(cellW: 10, cellH: 20);
+    const frame = rig.draw((ref Canvas c) {
+        c.imageMappedPx(h, 10.25f, 20, 4, 4, v4(1, 0, 0, 1), 0, 0, 1, 1);
+    }, m, black);
+    foreach (x; 10 .. 15)
+        assert(pixel(frame, 160, x, 21)[2] == 0, format("blue at %s: %s", x, pixel(frame, 160, x, 21)));
+    assert(abs(pixel(frame, 160, 14, 21)[0] - 64) <= 2, format("%s", pixel(frame, 160, 14, 21)));
+    assert(pixel(frame, 160, 12, 21)[0 .. 3] == [255, 0, 0]);
+}
+
 @("ui_vulkan.canvas.imagesFilterPremultiplied")
 @system unittest
 {

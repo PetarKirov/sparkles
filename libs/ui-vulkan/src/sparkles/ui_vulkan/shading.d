@@ -123,14 +123,18 @@ pixels; colours are straight RGBA in 0–1.
 struct Instance
 {
     vec4 box;     /// x, y, width, height
-    vec4 fill;    /// the fill: a box's background, a glyph's ink, an image's alpha in `w`
+    /// the fill: a box's background, a glyph's ink, an image's alpha in `w`;
+    /// a mapped image's half texel, across and down, in `x` and `y`
+    vec4 fill;
     /// the stroke: a rounded box's border, the arrow's outline; a shadow's
     /// blur (the Gaussian's standard deviation), spread and offset; a mapped
     /// image's linear map, row by row (`xx`, `xy`, `yx`, `yy`)
     vec4 edge;
     /// `x` the `QuadKind`; `y` the corner radius, or for an image 1 when
     /// `edge` maps it; `z` the border's thickness; `w` how far the quad
-    /// reaches past `box` on every side, before an image's map
+    /// reaches past `box` on every side. A mapped image's quad reaches `w`
+    /// past its left and right edges and `z` past its top and bottom, in
+    /// the box's units, before the map
     vec4 shape;
     vec4 texRect; /// the texture coordinates of `box`'s corners: u0, v0, u1, v1
 }
@@ -160,8 +164,9 @@ target turned `canvasView.turn` quarter turns from it.
     const cx = cast(float)(index % 2);
     const cy = cast(float)(index / 2);
     const outset = quadShape.w;
+    const outsetY = isMappedImage(quadShape) ? quadShape.z : outset;
     const lx = quadBox.x - outset + cx * (quadBox.z + 2.0f * outset);
-    const ly = quadBox.y - outset + cy * (quadBox.w + 2.0f * outset);
+    const ly = quadBox.y - outsetY + cy * (quadBox.w + 2.0f * outsetY);
     float px = lx;
     float py = ly;
     float tx = cx;
@@ -197,39 +202,172 @@ target turned `canvasView.turn` quarter turns from it.
 bool isMappedImage(vec4 shape) => shape.x > 4.5f && shape.x < 5.5f && shape.y > 0.5f;
 
 /**
+The least area, in display pixels, of a mapped box that is drawn: below it
+the box could change no pixel by a quarter of an 8-bit step, and its edges
+are too close to parallel to cross reliably. Decided from the box's
+half-extents in display pixels, so a box is collapsed by what it covers,
+not by how small its map's determinant is (`UVK44`).
+*/
+enum float minMappedArea = 1.0f / 1024.0f;
+
+/// The display-pixel half-extents of the box of half-extents `hw`, `hh`
+/// under the map `m`: its centre to the middles of its right and bottom edges.
+vec2 mappedHalfX(float hw, vec4 m) => v2(m.x * hw, m.z * hw);
+/// ditto
+vec2 mappedHalfY(float hh, vec4 m) => v2(m.y * hh, m.w * hh);
+
+/// Whether the mapped box with display-pixel half-extents `a`, `b` covers
+/// less than `minMappedArea`, and draws nothing.
+bool mappedBoxCollapses(vec2 a, vec2 b) => !(abs(a.x * b.y - a.y * b.x) * 4.0f >= minMappedArea);
+
+/**
+How far a mapped box's quad reaches past it, in the box's own units, so
+that it takes in every pixel the mapped box touches: a display pixel past
+the left and right edges (`x`) and past the top and bottom (`y`), each
+measured across that pair of edges.
+*/
+vec2 mappedOutsets(float hw, float hh, vec4 m)
+{
+    const a = mappedHalfX(hw, m);
+    const b = mappedHalfY(hh, m);
+    const area = abs(a.x * b.y - a.y * b.x);
+    return v2(hw * length(b) / area, hh * length(a) / area);
+}
+
+/**
+The texture coordinate a mapped image samples at `tex`: kept to the centres
+of the source rectangle's outer texels (`rect`, as u0, v0, u1, v1, with
+`half` the half texel across and down), so a fragment past the rectangle,
+where the quad runs on into the outset, or inside its edge texels, filters
+nothing from outside it. Any other record's is `tex`.
+*/
+vec2 imageSampleCoord(vec2 tex, vec4 rect, vec4 fill, vec4 shape)
+{
+    if (!isMappedImage(shape))
+        return tex;
+    return v2(clamp(tex.x, rect.x + fill.x, max(rect.x + fill.x, rect.z - fill.x)),
+        clamp(tex.y, rect.y + fill.y, max(rect.y + fill.y, rect.w - fill.y)));
+}
+
+/**
 The fraction of the pixel centred at `p` that the box `box` covers once the
-linear map `m` (`xx`, `xy`, `yx`, `yy`) has moved it about its centre. The
-pixel is taken back through the map, and its position across each pair of
-the box's edges is measured in display pixels, so an edge fades over one
-pixel however the map turns or scales it: exact along a turned edge as
-$(LREF coverageOf) is along a straight one, and the product of the two at a
-corner. Across a pair of edges, the pixel's span is clipped to the box's
-span, both in display pixels, so a box narrower than a pixel, whose two
-edges cross the same pixel, covers no more of it than it is wide. A map
-that collapses the box covers nothing.
+linear map `m` (`xx`, `xy`, `yx`, `yy`) has moved it about its centre: the
+area of the pixel's square inside the mapped box, a parallelogram. A pixel
+whose square lies wholly inside both pairs of the box's edges is covered,
+and one wholly beyond either pair is not, each found from the square's
+extent across the pair in display pixels; only a pixel an edge crosses pays
+for the area, integrated over the parallelogram's edges
+($(LREF mappedBoxCrossing)). So the coverage is
+exact at any turn and scale: a box narrower than a pixel, whose two edges
+cross the same pixel, covers its area and no more. Everything is measured
+from the box's half-extents in display pixels, so a large box under a small
+map is as exact as the pixel-sized box it maps to; a box that collapses
+($(LREF mappedBoxCollapses)) covers nothing.
 */
 float mappedBoxCoverage(vec2 p, vec4 box, vec4 m)
 {
-    const det = m.x * m.w - m.y * m.z;
-    if (abs(det) < 1e-12f)
-        return 0.0f;
     const hw = box.z * 0.5f;
     const hh = box.w * 0.5f;
+    const a = mappedHalfX(hw, m);
+    const b = mappedHalfY(hh, m);
+    if (mappedBoxCollapses(a, b))
+        return 0.0f;
+    const cross = a.x * b.y - a.y * b.x;
     const dx = p.x - (box.x + hw);
     const dy = p.y - (box.y + hh);
-    // The inverse map's rows: how the box's own x and y change per display
-    // pixel, whose lengths turn a distance in the box into one on screen.
-    const ix = v2(m.w / det, -m.y / det);
-    const iy = v2(-m.z / det, m.x / det);
-    const lx = ix.x * dx + ix.y * dy;
-    const ly = iy.x * dx + iy.y * dy;
-    return spanCoverage(abs(lx) / length(ix), hw / length(ix))
-        * spanCoverage(abs(ly) / length(iy), hh / length(iy));
+    // How the box's own x and y, -1 to 1 across it, change per display
+    // pixel. Divided by their lengths, a box coordinate is a distance in
+    // display pixels from the box's centre line, across that pair of edges.
+    const ix = v2(b.y / cross, -b.x / cross);
+    const iy = v2(-a.y / cross, a.x / cross);
+    const nx = length(ix);
+    const ny = length(iy);
+    const tx = abs(ix.x * dx + ix.y * dy) / nx;
+    const ty = abs(iy.x * dx + iy.y * dy) / ny;
+    const ex = 1.0f / nx;
+    const ey = 1.0f / ny;
+    // Half the pixel square's extent across each pair.
+    const rx = (abs(ix.x) + abs(ix.y)) / nx * 0.5f;
+    const ry = (abs(iy.x) + abs(iy.y)) / ny * 0.5f;
+    if (tx - rx >= ex || ty - ry >= ey)
+        return 0.0f;
+    if (tx + rx <= ex && ty + ry <= ey)
+        return 1.0f;
+    return mappedBoxCrossing(v2(-dx, -dy), a, b);
 }
 
-/// The part of a pixel's one-pixel span, centred `t` display pixels from a
-/// box's centre line, that the box's span of half-width `e` covers.
-float spanCoverage(float t, float e) => clamp(min(t + 0.5f, e) - max(t - 0.5f, -e), 0.0f, 1.0f);
+/**
+The area of the unit pixel square centred at the origin inside the
+parallelogram about `centre` (relative to the pixel's centre) with
+display-pixel half-extents `a`, `b`. Each column of the square holds the
+parallelogram between the edges that cross it, so the area is the sum, over
+the parallelogram's four edges, of each edge's part across the square's
+columns times its height above the square's bottom, clamped to the square
+($(LREF clampedColumnArea)), signed by the direction the edge runs; the
+corners' turning sense says which sign is inside.
+
+The square's own edges take no part, so there is nothing for two boundaries
+to share: an edge that runs along the square's (a whole-pixel box under the
+identity) lands within a rounding of it and adds that rounding, not a
+fraction of the pixel.
+*/
+float mappedBoxCrossing(vec2 centre, vec2 a, vec2 b)
+{
+    const ax = a.x;
+    const ay = a.y;
+    const bx = b.x;
+    const by = b.y;
+    const c0 = v2(centre.x - ax - bx, centre.y - ay - by);
+    const c1 = v2(centre.x + ax - bx, centre.y + ay - by);
+    const c2 = v2(centre.x + ax + bx, centre.y + ay + by);
+    const c3 = v2(centre.x - ax + bx, centre.y - ay + by);
+    const sum = edgeUnderPixel(c0, c1) + edgeUnderPixel(c1, c2) + edgeUnderPixel(c2, c3)
+        + edgeUnderPixel(c3, c0);
+    // Corners turning with x into y bound their inside from below, so the
+    // edges running backwards (the inside's top) carry the area.
+    const area = ax * by - ay * bx > 0.0f ? -sum : sum;
+    return clamp(area, 0.0f, 1.0f);
+}
+
+/// The segment `p`→`q`'s part across the unit pixel square's columns, x
+/// clipped to it, times its height above the square's bottom clamped to
+/// the square: an integral of x, signed as the segment runs.
+float edgeUnderPixel(vec2 p, vec2 q)
+{
+    const dx = q.x - p.x;
+    if (dx == 0.0f)
+        return 0.0f;
+    const x0 = clamp(p.x, -0.5f, 0.5f);
+    const x1 = clamp(q.x, -0.5f, 0.5f);
+    if (x0 == x1)
+        return 0.0f;
+    const slope = (q.y - p.y) / dx;
+    return clampedColumnArea(x1 - x0, p.y + (x0 - p.x) * slope, p.y + (x1 - p.x) * slope);
+}
+
+/**
+The integral, across a run `width` wide, of a height that goes linearly from
+`y0` to `y1`, taken above the pixel square's bottom (-0.5) and clamped to
+the square, 0 to 1. The run splits where the height leaves the square; on
+each part the clamped height is linear, so its value at the part's middle
+is its mean.
+*/
+float clampedColumnArea(float width, float y0, float y1)
+{
+    const dy = y1 - y0;
+    if (dy == 0.0f)
+        return width * heightInPixel(y0);
+    const ta = clamp((-0.5f - y0) / dy, 0.0f, 1.0f);
+    const tb = clamp((0.5f - y0) / dy, 0.0f, 1.0f);
+    const t1 = min(ta, tb);
+    const t2 = max(ta, tb);
+    return width * (t1 * heightInPixel(y0 + dy * (t1 * 0.5f))
+        + (t2 - t1) * heightInPixel(y0 + dy * ((t1 + t2) * 0.5f))
+        + (1.0f - t2) * heightInPixel(y0 + dy * ((t2 + 1.0f) * 0.5f)));
+}
+
+/// A height `y` taken above the pixel square's bottom, clamped to the square.
+float heightInPixel(float y) => clamp(y, -0.5f, 0.5f) + 0.5f;
 
 /**
 The push-constant block of an effect pass's vertex stage (`UVK15`).
