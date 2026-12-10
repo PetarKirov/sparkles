@@ -107,3 +107,35 @@ import sparkles.test_runner.skip : skipTest;
     assert(openClusterShaper(null) is null);
     closeClusterShaper(null); // ignored, and must not crash
 }
+
+// A face with no space glyph has the shaper delete a hidden scalar. One
+// that leads the run would be a source span with no glyphs before the
+// glyphs' own, one more span than glyphs — but the shaper merges a deleted
+// glyph's cluster into its neighbour's, so the first glyph starts the run
+// and a full call of glyphs still fits its spans.
+@("cluster_shaping.aDeletedLeadingScalarLeavesRoomForAFullCall")
+@system unittest
+{
+    if (fontsPath() is null)
+        return skipTest("SPARKLES_FONTS_PATH is unset");
+    // Maps U+11FC0 to U+11FFF and nothing else; no U+0020.
+    const bytes = bundled("NotoSansTamilSupplement-Regular.otf");
+    const face = openFace(bytes).value;
+    auto inst = face.instance(InstanceSize.pixels(Ppem.fromInteger(16).value), null).value;
+    auto shaper = openClusterShaper(&inst);
+    if (shaper is null)
+        return skipTest("the engine cannot shape this face");
+    scope (exit)
+        closeClusterShaper(shaper);
+
+    char[3 + maxClusterGlyphs * 4] text;
+    text[0 .. 3] = "\u2060";
+    foreach (i; 0 .. maxClusterGlyphs)
+        text[3 + 4 * i .. 7 + 4 * i] = "\U00011FC0";
+    ClusterGlyph[maxClusterGlyphs] glyphs;
+    ClusterShapeStatus status;
+    const n = shapeCluster(shaper, text[], 16, 1, glyphs[], ClusterDirection.automatic, &status);
+    assert(status == ClusterShapeStatus.shaped && n == maxClusterGlyphs);
+    assert(glyphs[0].cluster == 0 && glyphs[1].cluster == 7,
+        "the joiner's cluster merged into the first letter's: no glyphless span");
+}
