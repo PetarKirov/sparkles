@@ -1320,12 +1320,15 @@ struct VulkanCanvas(B)
     direction (`automatic`: right to left where the first strong character
     is, see `resolvedFlowDirection`; no bidi reordering inside the run —
     pass runs of one direction). Measures without drawing, so it may be
-    called outside a frame; needs a bound cell font. Negative for a step
-    that is not a live flow step.
+    called outside a frame; needs a bound cell font. `spacing` is letter
+    spacing: pixels after each grapheme in the run's direction, laid between
+    the glyphs the run shaped to, so the run keeps its shaping (Arabic stays
+    joined) and its width is the shaped advance plus `spacing` per grapheme.
+    Negative for a step that is not a live flow step.
     */
     double flowWidthPx(int step, scope const(char)[] text,
-        ClusterDirection direction = ClusterDirection.automatic) @system
-        => isFlowStep(step) ? painter_.flowWidthPx(step, text, direction) : -1;
+        ClusterDirection direction = ClusterDirection.automatic, double spacing = 0) @system
+        => isFlowStep(step) ? painter_.flowWidthPx(step, text, direction, spacing) : -1;
 
     /**
     `text` at flow step `step`, its glyph box's top-left at (`x`, `top`)
@@ -1335,21 +1338,21 @@ struct VulkanCanvas(B)
     starting at whole pixel `x` and each shaped piece placed at its
     unrounded pen rounded to the pixel; right to left, its glyphs occupy
     [`x`, `x` + advance) in visual order. A colour face's glyphs draw in
-    their own colours, centred in the glyph box. Returns the advance,
-    unrounded, or -1 where nothing is drawn. Only between `beginFrame` and
-    `endFrame`.
+    their own colours, centred in the glyph box; `spacing` as `flowWidthPx`
+    lays it. Returns the advance, unrounded, or -1 where nothing is drawn.
+    Only between `beginFrame` and `endFrame`.
     */
     double flowTextPx(int step, scope const(char)[] text, int x, int top, vec4 colour,
-        ClusterDirection direction = ClusterDirection.automatic) @system
+        ClusterDirection direction = ClusterDirection.automatic, double spacing = 0) @system
     in (inFrame_, "drawing outside a frame")
-        => isFlowStep(step) ? painter_.flowTextPx(step, text, x, top, colour, direction) : -1;
+        => isFlowStep(step) ? painter_.flowTextPx(step, text, x, top, colour, direction, spacing) : -1;
 
     /// ditto, its baseline at `baseline` device pixels from the frame origin.
     double flowTextAtBaselinePx(int step, scope const(char)[] text, int x, int baseline, vec4 colour,
-        ClusterDirection direction = ClusterDirection.automatic) @system
+        ClusterDirection direction = ClusterDirection.automatic, double spacing = 0) @system
     in (inFrame_, "drawing outside a frame")
         => isFlowStep(step) ? flowTextPx(step, text, x, baseline - interfaceStep(step).ascent, colour,
-            direction) : -1;
+            direction, spacing) : -1;
 
     /// Whether flow face `face` has a glyph for `cp`: false for an unbound
     /// handle. For an application picking the face a cluster draws in.
@@ -1687,6 +1690,15 @@ struct VulkanCanvas(B)
             const glyphs = clusterGlyphs(face, r);
             if (!glyphs.length)
                 return GlyphOutcome.noGlyph;
+            // Letter spacing, between the glyphs the run shaped to.
+            double[maxClusterQuads + 1] gaps = 0;
+            if (r.spacing != 0)
+            {
+                char[maxClusterQuads * 4] text;
+                const encoded = convertPrefix(cast(const(dchar)[]) r.cps, text[], UtfMode.replacement);
+                letterSpacingGaps(glyphs, text[0 .. encoded.written], r.spacing,
+                    r.direction == ClusterDirection.rtl, gaps[0 .. glyphs.length + 1]);
+            }
             const before = atlas_.framePins();
             foreach (attempt; 0 .. 2)
             {
@@ -1694,8 +1706,9 @@ struct VulkanCanvas(B)
                 bool pressure;
                 double pen = 0;
                 static int nearest(double v) => cast(int)(v >= 0 ? v + 0.5 : v - 0.5);
-                foreach (g; glyphs)
+                foreach (gi, g; glyphs)
                 {
+                    pen += gaps[gi];
                     if (g.glyph == 0)
                     {
                         atlas_.restorePins(before);
@@ -1728,6 +1741,7 @@ struct VulkanCanvas(B)
                     }
                     pen += g.advance;
                 }
+                pen += gaps[glyphs.length];
 
                 if (pressure)
                 {
@@ -3210,6 +3224,112 @@ private Colour foregroundOf(vec4 c) @safe pure nothrow @nogc
     return Colour(b(c.x), b(c.y), b(c.z), b(c.w));
 }
 
+/*
+Letter spacing laid into a shaped run (`ClusterRequest.spacing`): the
+pixels the pen moves before each of `glyphs` (visual order, as shaped;
+their `cluster` offsets index `text`, the UTF-8 shaped) into `gaps[i]`,
+and after the last into `gaps[glyphs.length]`, so every grapheme of `text`
+is followed by `spacing` in the run's direction — what a layout counting
+`spacing` per grapheme measured. A glyph cluster holding several graphemes
+(a ligature, or what the shaper merged) takes all their spacing after it:
+glyphs are not split. Left to right the spacing follows a cluster's last
+glyph; right to left (`rtl`) it precedes its first, the cluster's logical
+end. The glyphs themselves are the unspaced run's, so Arabic stays joined.
+*/
+package void letterSpacingGaps(G)(scope const(G)[] glyphs, scope const(char)[] text, double spacing,
+    bool rtl, scope double[] gaps)
+in (gaps.length == glyphs.length + 1)
+{
+    import sparkles.base.text.grapheme : byGraphemeCluster;
+
+    gaps[] = 0;
+    if (spacing == 0 || !glyphs.length)
+        return;
+    uint[maxClusterQuads] starts; // each grapheme's first byte
+    size_t graphemes;
+    uint at;
+    foreach (c; byGraphemeCluster(text))
+    {
+        if (graphemes < starts.length)
+            starts[graphemes++] = at;
+        at += cast(uint) c.slice.length;
+    }
+    // The grapheme a glyph belongs to: the last that starts at or before
+    // its cluster. Shaping by monotone characters gives a mark it could not
+    // compose a cluster of its own, inside its base's grapheme, so glyphs
+    // group by grapheme, not by cluster.
+    size_t graphemeOf(uint cluster)
+    {
+        size_t m;
+        while (m + 1 < graphemes && starts[m + 1] <= cluster)
+            ++m;
+        return m;
+    }
+    // The first grapheme with a glyph also carries any before it the
+    // shaper left no glyph (a hidden leading scalar).
+    size_t lowest = graphemes;
+    foreach (ref g; glyphs)
+    {
+        const n = graphemeOf(g.cluster);
+        lowest = n < lowest ? n : lowest;
+    }
+    size_t i;
+    while (i < glyphs.length)
+    {
+        const here = graphemeOf(glyphs[i].cluster);
+        size_t j = i + 1;
+        while (j < glyphs.length && graphemeOf(glyphs[j].cluster) == here)
+            ++j;
+        bool seen; // a grapheme split around another (reordered marks) counts once
+        foreach (ref g; glyphs[0 .. i])
+            seen |= graphemeOf(g.cluster) == here;
+        if (!seen)
+        {
+            // The graphemes from this one to the next any glyph starts:
+            // a ligature's own and those it swallowed.
+            size_t next = graphemes;
+            foreach (ref g; glyphs)
+            {
+                const n = graphemeOf(g.cluster);
+                if (n > here && n < next)
+                    next = n;
+            }
+            const from = here == lowest ? 0 : here;
+            gaps[rtl ? i : j] += (next - from) * spacing;
+        }
+        i = j;
+    }
+}
+
+/// Spacing follows each grapheme in the run's direction; a ligature
+/// carries its graphemes' spacing whole, a base and its mark one.
+@("ui_vulkan.canvas.letterSpacingGaps.directions")
+@safe pure nothrow @nogc unittest
+{
+    static struct G { uint cluster; }
+    double[4] gaps;
+    // "abc" as three glyphs: spacing after each, left to right.
+    letterSpacingGaps([G(0), G(1), G(2)], "abc", 2, false, gaps[]);
+    assert(gaps == [0, 2, 2, 2]);
+    // Right to left the glyphs come in visual order, the first letter last:
+    // its spacing is on its left, the run's logical end at its left edge.
+    letterSpacingGaps([G(2), G(1), G(0)], "abc", 2, true, gaps[]);
+    assert(gaps == [2, 2, 2, 0]);
+    // A ligature of "fi" before "x": both graphemes' spacing after it.
+    double[3] two;
+    letterSpacingGaps([G(0), G(2)], "fix", 1, false, two[]);
+    assert(two == [0, 2, 1]);
+    // A base and its mark as two glyphs of one cluster: one grapheme.
+    letterSpacingGaps([G(0), G(0), G(3)], "e\u0301x", 1, false, gaps[]);
+    assert(gaps == [0, 0, 1, 1]);
+    // ... and as two clusters, as shaping by monotone characters gives a
+    // mark it could not compose: still one grapheme, either way.
+    letterSpacingGaps([G(0), G(1), G(3)], "q\u0301x", 1, false, gaps[]);
+    assert(gaps == [0, 0, 1, 1]);
+    letterSpacingGaps([G(4), G(2), G(0)], "\u0628\u064E\u0633", 1, true, gaps[]);
+    assert(gaps == [1, 1, 0, 0]);
+}
+
 // A face's identity by content: two binds of the same bytes keep one atlas
 // serial, and different bytes at a recycled address do not. Hashed (BLAKE3,
 // its first eight bytes): the length, the first and the last 64 KiB, and 4
@@ -3566,6 +3686,70 @@ version (unittest) static if (canShape)
         const rtl = canvas.flowWidthPx(arStep, salam, ClusterDirection.rtl);
         assert(rtl > 0 && rtl == shaped(arStep, salam, ClusterDirection.rtl));
         assert(canvas.flowWidthPx(arStep, salam) == rtl);
+
+        // Letter-spaced Arabic stays joined: the run is shaped whole and the
+        // spacing laid between its glyphs, so its width is the joined run's
+        // plus the spacing per grapheme — not its letters shaped apart.
+        {
+            import std.algorithm.searching : all;
+            import sparkles.base.text.grapheme : byGraphemeCluster;
+
+            enum salaam = "سلام";
+            auto face = &canvas.flowStepFaces_[][arStep - canvas.firstFlowStep];
+            ClusterGlyph[16] joined, alone;
+            const n = shapeCluster(canvas.shaperFor(face), salaam, face.ppem.numerator,
+                face.ppem.denominator, joined[], ClusterDirection.rtl);
+            double apart = 0;
+            size_t graphemes;
+            bool formsDiffer;
+            foreach (c; byGraphemeCluster(salaam))
+            {
+                const m = shapeCluster(canvas.shaperFor(face), c.slice, face.ppem.numerator,
+                    face.ppem.denominator, alone[], ClusterDirection.rtl);
+                assert(m == 1);
+                apart += alone[0].advance;
+                // The letter's glyph in the joined run (visual order: reversed).
+                formsDiffer |= joined[n - 1 - graphemes].glyph != alone[0].glyph;
+                ++graphemes;
+            }
+            assert(n == 4 && graphemes == 4);
+            assert(formsDiffer, "joined, the letters take their connecting forms");
+            const plain = shaped(arStep, salaam, ClusterDirection.rtl);
+            assert(abs(plain - apart) > 0.5, "isolated forms advance otherwise: the check discriminates");
+            enum spacing = 3.0;
+            const spaced = canvas.flowWidthPx(arStep, salaam, ClusterDirection.rtl, spacing);
+            assert(abs(spaced - (plain + graphemes * spacing)) < 1e-9,
+                format("%s vs %s + %s", spaced, plain, graphemes * spacing));
+            // Where the spacing goes: before each glyph in visual order, the
+            // last letter's at the run's left edge.
+            double[17] gaps;
+            letterSpacingGaps(joined[0 .. n], salaam, spacing, true, gaps[0 .. n + 1]);
+            assert(gaps[0 .. n + 1] == [spacing, spacing, spacing, spacing, 0]);
+
+            // A mark the face has no precomposed form for shapes to a glyph
+            // of its own, in a cluster of its own (monotone characters): the
+            // spacing still follows the grapheme, never parts the mark from
+            // its base. Left to right, after the mark; right to left, before
+            // the mark, which precedes its base in visual order.
+            enum vowelled = "\u0628\u064E\u0633"; // beh, fatha, seen
+            const v = shapeCluster(canvas.shaperFor(face), vowelled, face.ppem.numerator,
+                face.ppem.denominator, joined[], ClusterDirection.rtl);
+            // Seen, then the fatha, then beh (its dot a glyph of its own).
+            assert(v >= 3 && joined[0].cluster == 4 && joined[1].cluster == 2,
+                format("%s", joined[0 .. v]));
+            letterSpacingGaps(joined[0 .. v], vowelled, spacing, true, gaps[0 .. v + 1]);
+            assert(gaps[0] == spacing && gaps[1] == spacing && gaps[2 .. v + 1].all!(g => g == 0),
+                format("%s", gaps[0 .. v + 1]));
+
+            auto latin = &canvas.flowStepFaces_[][step - canvas.firstFlowStep];
+            enum marked = "q\u0301x"; // no precomposed q-acute exists
+            const q = shapeCluster(canvas.shaperFor(latin), marked, latin.ppem.numerator,
+                latin.ppem.denominator, joined[], ClusterDirection.ltr);
+            assert(q == 3 && joined[0].cluster == 0 && joined[1].cluster == 1 && joined[2].cluster == 3,
+                format("%s", joined[0 .. q]));
+            letterSpacingGaps(joined[0 .. q], marked, spacing, false, gaps[0 .. q + 1]);
+            assert(gaps[0 .. q + 1] == [0, 0, spacing, spacing], format("%s", gaps[0 .. q + 1]));
+        }
 
         // A colour face binds and measures like any other.
         const em = canvas.flowFace(emoji, 0, null, 0);

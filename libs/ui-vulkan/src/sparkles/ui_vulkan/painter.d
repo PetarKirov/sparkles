@@ -280,6 +280,14 @@ struct ClusterRequest
     double* advance; /// optional synchronous result: natural run advance in pixels
     bool measureOnly; /// shape and measure without rasterizing or emitting quads
     ClusterDirection direction; /// resolved paragraph direction, or automatic
+    /**
+    Letter spacing: pixels after each grapheme of the run, in its
+    direction, laid between the run's shaped glyphs (so its shaping —
+    Arabic joining, kerning — is the unspaced run's) and counted in
+    `advance`. A glyph cluster holding several graphemes (a ligature) takes
+    their spacing after it whole.
+    */
+    double spacing = 0;
 }
 
 /**
@@ -771,11 +779,13 @@ if (isImageSource!Images)
     advances its pieces are shaped to, in `direction` (`automatic` resolves
     to right to left where the text's first strong character is, as
     `resolvedFlowDirection` says). Unlike `interfaceWidthPx` it ignores
-    `interfaceFaces`: a flow face is asked for by name. Negative when the
-    source has no such step or no cell font is bound.
+    `interfaceFaces`: a flow face is asked for by name. `spacing` is letter
+    spacing, pixels after each grapheme (`ClusterRequest.spacing`), counted
+    in the width. Negative when the source has no such step or no cell font
+    is bound.
     */
     double flowWidthPx(int step, scope const(char)[] text,
-        ClusterDirection direction = ClusterDirection.automatic)
+        ClusterDirection direction = ClusterDirection.automatic, double spacing = 0)
     {
         static if (drawsText && hasInterfaceFace!GlyphSource)
         {
@@ -784,7 +794,7 @@ if (isImageSource!Images)
                 const s = images.interfaceStep(step);
                 if (s.present)
                     return interfaceRun(text, step, s, false, 0, 0, v4(0), v4(0), draw: false,
-                        resolvedFlowDirection(text, direction));
+                        resolvedFlowDirection(text, direction), spacing);
             }
         }
         return -1;
@@ -795,11 +805,12 @@ if (isImageSource!Images)
     it: its glyph box's top-left at (`x`, `top`) device pixels from the frame
     origin plus any open offset, its baseline `interfaceStep(step).ascent`
     below `top`. Right to left, its glyphs occupy [`x`, `x` + advance) in
-    visual order. Returns the advance, unrounded, or -1 where nothing is
-    drawn.
+    visual order. `spacing` is letter spacing, laid between the glyphs the
+    run shaped to, as `flowWidthPx` counts it. Returns the advance,
+    unrounded, or -1 where nothing is drawn.
     */
     double flowTextPx(int step, scope const(char)[] text, int x, int top, vec4 colour,
-        ClusterDirection direction = ClusterDirection.automatic)
+        ClusterDirection direction = ClusterDirection.automatic, double spacing = 0)
     {
         static if (drawsText && hasInterfaceFace!GlyphSource)
         {
@@ -809,7 +820,7 @@ if (isImageSource!Images)
                 if (s.present)
                     return interfaceRun(text, step, s, false, m_.originX + shiftX_ + x,
                         m_.originY + shiftY_ + top, colour, v4(0), draw: true,
-                        resolvedFlowDirection(text, direction));
+                        resolvedFlowDirection(text, direction), spacing);
             }
         }
         return -1;
@@ -1047,11 +1058,13 @@ if (isImageSource!Images)
             twice, a pixel apart. `direction` is the shaping direction of
             every piece; right to left, the pieces are laid from the run's
             right end leftwards, so the run still occupies
-            [`x`, `x` + advance) in visual order.
+            [`x`, `x` + advance) in visual order. `spacing` follows each
+            grapheme, inside the shaped pieces (`ClusterRequest.spacing`) and
+            after a cluster drawn in the cell font alike.
             */
             private double interfaceRun(scope const(char)[] text, int step, in InterfaceStep s,
                 bool bold, int x, int top, vec4 colour, vec4 background, bool draw,
-                ClusterDirection direction = ClusterDirection.automatic)
+                ClusterDirection direction = ClusterDirection.automatic, double spacing = 0)
             {
                 const style = bold ? FaceStyle.bold : FaceStyle.regular;
                 const doubled = draw && bold && !s.bold;
@@ -1059,7 +1072,7 @@ if (isImageSource!Images)
                 // its total is measured first.
                 const mirrored = draw && direction == ClusterDirection.rtl;
                 const total = mirrored ? interfaceRun(text, step, s, bold, 0, 0, colour, background,
-                    false, direction) : 0;
+                    false, direction, spacing) : 0;
                 double pen = 0;
                 static int nearest(double v) => cast(int)(v >= 0 ? v + 0.5 : v - 0.5);
                 // The left edge of a piece `width` wide at the pen.
@@ -1073,7 +1086,7 @@ if (isImageSource!Images)
                     GlyphQuad[maxClusterQuads] quads;
                     size_t count;
                     const outcome = images.resolveCluster(ClusterRequest(cps, request, &advance,
-                        !draw, direction), quads[], count);
+                        !draw, direction, spacing), quads[], count);
                     if (outcome == GlyphOutcome.full)
                         report.anotherFrame = true;
                     if (outcome != GlyphOutcome.drawn)
@@ -1143,9 +1156,12 @@ if (isImageSource!Images)
                         colour, background, cellsPx, s.size);
                     if (place(cps, request))
                         continue;
+                    // One grapheme, its spacing after it in the run's direction:
+                    // the glyph at the pen either way (right to left, the
+                    // spacing is the slot's left part).
                     if (draw)
                         glyphAt(leftOf(cellsPx), top, s.size, request, s.ascent);
-                    pen += cellsPx;
+                    pen += cellsPx + spacing;
                 }
                 flush();
                 return pen;
@@ -2103,15 +2119,22 @@ version (unittest)
             if (calls < lengths.length)
                 lengths[calls] = r.cps.length;
             ++calls;
+            // Each code point its own cluster: spacing after it, which
+            // right to left (glyphs in visual order) is before it.
+            const rtl = r.direction == ClusterDirection.rtl;
             double pen = 0;
             foreach (cp; r.cps)
             {
+                if (rtl)
+                    pen += r.spacing;
                 if (!r.measureOnly && cp != ' ')
                 {
                     quads[count] = GlyphQuad(2, false, v4(0, 0, 0.25f, 0.25f), 4, 6, 1, 5);
                     quads[count++].dx = cast(int) pen;
                 }
                 pen += cp == 'i' ? 3 : 7;
+                if (!rtl)
+                    pen += r.spacing;
             }
             if (r.advance !is null)
                 () @trusted { *cast(double*) r.advance = pen; }();
@@ -2242,6 +2265,31 @@ unittest
     // Hebrew resolves to right to left by itself.
     cast(void) p.flowWidthPx(70, "\u05E9\u05DC");
     assert(p.images.lastDirection == ClusterDirection.rtl);
+}
+
+/// Letter spacing follows every grapheme, in the shaped pieces and after a
+/// cluster drawn in the cell font alike: the run is its advances plus the
+/// spacing per grapheme, measured and drawn the same, either direction.
+@("ui_vulkan.painter.aLetterSpacedFlowRunKeepsItsPieces")
+@safe pure nothrow @nogc
+unittest
+{
+    Painter!FakeInterface p;
+    p.begin(Size(200, 100), metrics10x20); // origin (5, 3)
+    const top = 3 + 11 - 5;
+    // `W` 7, the icon's 10 px cell, `W` 7, each followed by 2: 30.
+    assert(p.flowWidthPx(70, "W★W", ClusterDirection.ltr, 2) == 30);
+    assert(p.flowTextPx(70, "W★W", 0, 0, v4(1, 1, 1, 1), ClusterDirection.ltr, 2) == 30);
+    assert(p.images.calls == 4, "each W shaped once to measure, once to draw");
+    assert(boxIs(p.instances[0], 5 + 0 + 1, top, 4, 6));
+    assert(boxIs(p.instances[1], 5 + 9 + 1, top, 4, 6), "the icon after the W and its spacing");
+    assert(boxIs(p.instances[2], 5 + 21 + 1, top, 4, 6));
+    // Right to left the first W is rightmost, its spacing on its left; the
+    // run still fills [x, x + 30), its logical end's spacing at x.
+    assert(p.flowTextPx(70, "W★W", 0, 0, v4(1, 1, 1, 1), ClusterDirection.rtl, 2) == 30);
+    assert(boxIs(p.instances[3], 5 + 23 + 1, top, 4, 6), "the first W");
+    assert(boxIs(p.instances[4], 5 + 11 + 1, top, 4, 6), "the icon");
+    assert(boxIs(p.instances[5], 5 + 2 + 1, top, 4, 6), "the last W, the spacing before it");
 }
 
 @("ui_vulkan.painter.anEmojiClusterDrawsInColour")
