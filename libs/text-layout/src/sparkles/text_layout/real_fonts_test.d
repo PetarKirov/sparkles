@@ -125,3 +125,20 @@ private const(ubyte)[] bundled(string name) @system
     assert(prepare(*e, p, "mmmmmmmm", font).hasValue);
     assert(countLines(p, 200) > 1);
 }
+
+// With faces that map only part of ASCII, preparation's per-cluster faces
+// still match `faceForCached` asked cluster by cluster: an Arabic face first
+// takes its digits and punctuation, and Latin letters fall back.
+@("text_layout.realFonts.clusterFacesMatchReference")
+@system unittest
+{
+    import sparkles.text_layout.prepare : clustersMatchReference;
+
+    auto e = new TextEngine;
+    const latin = e.openFace(bundled("NotoSans.ttf")).value;
+    const arabic = e.openFace(bundled("NotoSansArabic.ttf")).value;
+    const emoji = e.openFace(bundled("NotoColorEmoji.ttf"), 0, null, FaceRole.emoji).value;
+    foreach (stack; [FontStack(arabic, latin, emoji), FontStack(latin, arabic, emoji), FontStack(emoji, latin)])
+        foreach (text; ["word", "a1,b.", "123", "مرحبا", "x́y", "🚀ok", "\x01\x7F", "~^`|"])
+            assert(clustersMatchReference(*e, Font(stack, 16), text), text);
+}

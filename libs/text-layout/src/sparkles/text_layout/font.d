@@ -86,6 +86,8 @@ struct FlowFace
     private UserCoordinate[maxFaceCoordinates] coordinates_;
     private ubyte coordinateCount_;
     private RunCache cache_;
+    // Bit `c` set when the face covers ASCII scalar `c` (`covers`, cached).
+    private ulong[2] asciiCovered_;
 
     @disable this(this);
 
@@ -131,6 +133,14 @@ struct FlowFace
             if (isFixed || ignorable(cp))
                 return true;
             return hasCmap_ && cmap_.glyph(cp) != 0;
+        }
+
+        /// Whether the face maps ASCII scalar `c` (`covers`, without a lookup).
+        bool coversAscii(char c) const
+        in (c < 0x80)
+        {
+            pragma(inline, true);
+            return ((asciiCovered_[c >> 6] >> (c & 63)) & 1) != 0;
         }
 
         /// Whether the face maps every scalar of `cluster`.
@@ -201,6 +211,14 @@ struct FlowFace
             joins = null;
         }
         return cache_.insert(text, hash, total, ends, adv, joins);
+    }
+
+    private void cacheAsciiCoverage() @safe pure nothrow @nogc
+    {
+        asciiCovered_[] = 0;
+        foreach (c; 0 .. 0x80)
+            if (covers(c))
+                asciiCovered_[c >> 6] |= 1UL << (c & 63);
     }
 
     private alias Record = void delegate(uint, float, bool) @safe nothrow @nogc;
@@ -449,6 +467,7 @@ struct TextEngine
             f.cmap_ = cm.value;
             f.hasCmap_ = true;
         }
+        f.cacheAsciiCoverage();
         const hh = hhea(f.face_);
         if (!hh.hasError)
             f.metrics_ = FaceMetrics(hh.value.ascender, -cast(int) hh.value.descender, hh.value.lineGap);
@@ -482,6 +501,7 @@ struct TextEngine
         f.role_ = role;
         f.metrics_ = FaceMetrics(unitsPerEm * 4 / 5, unitsPerEm / 5, 0);
         f.contentHash_ = 0x5eed_0000_0000 ^ (cast(ulong) (advance * 64) << 8) ^ count_;
+        f.cacheAsciiCoverage();
         faces_[count_] = owner.move();
         return layoutOk(FaceId(count_++));
     }

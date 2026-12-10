@@ -24,14 +24,14 @@ module sparkles.text_layout.prepare;
 import core.atomic : atomicOp;
 
 import sparkles.base.text.bidi : BidiDirection, BidiWorkspace, resolveBidiParagraph;
-import sparkles.base.text.grapheme : byGraphemeCluster;
+import sparkles.base.text.grapheme : byGraphemeCluster, GraphemeBreakState;
 import sparkles.base.text.line_break : lineOpportunities;
 import sparkles.base.text.unicode_algorithm : UnicodeBoundaryKind, UnicodeStatus;
 import sparkles.base.text.unicode_tables : BidiClass, bidiClass, GeneralCategory, generalCategory;
-import sparkles.base.text.utf : decodePrefix, UtfMode;
+import sparkles.base.text.utf : decodePrefix, UtfMode, UtfToken, UtfTokenKind;
 
 import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
-import sparkles.text_layout.font : ClusterSlot, Font, TextEngine;
+import sparkles.text_layout.font : ClusterSlot, FaceRole, Font, TextEngine;
 import sparkles.text_layout.run_cache : Vec;
 
 /// CSS `white-space`, as far as paragraph layout needs it.
@@ -574,6 +574,9 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
     if (options.resolveBidi)
     foreach (ref t; tokens)
     {
+        // Nothing below U+0590 is right-to-left (R, AL, RLE, RLO or RLI).
+        if (t.scalar < 0x590)
+            continue;
         const c = bidiClass(t.scalar);
         if (c == BidiClass.R || c == BidiClass.AL || c == BidiClass.RLE || c == BidiClass.RLO
             || c == BidiClass.RLI)
@@ -628,8 +631,11 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
 
     s.segmentTokens.clear(releaseStorage: false);
     s.segmentTokens ~= 0u;
+    SegmentKind kb = n ? kindOf(0) : SegmentKind.text;
     foreach (k; 1 .. n)
     {
+        const ka = kb;
+        kb = kindOf(k);
         const itA = tokenItem[k - 1], itB = tokenItem[k];
         bool cut;
         if (itA != itB)
@@ -638,7 +644,6 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
             cut = false;
         else
         {
-            const ka = kindOf(k - 1), kb = kindOf(k);
             if (ka != kb || single(ka) || single(kb))
                 cut = true;
             else if (bounds[k].kind != UnicodeBoundaryKind.prohibited)
@@ -715,7 +720,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
         final switch (kind)
         {
         case SegmentKind.text:
-            w = measureSegment(engine, p, info.font, start, end, k0);
+            w = measureSegment(engine, p, info.font, start, end, k0, k1);
             if (clusterIndex[seg] != p.clusterAdvances_.length && !items[item].atomic)
                 f |= SegmentFlag.splittable;
             break;
@@ -881,22 +886,14 @@ private void appendPreWrap(ref Vec!char buf, scope const(char)[] s) @safe pure n
 // Cuts `text[start .. end]` into pieces by face and level, measures each,
 // and records per-cluster cumulative advances when the segment holds more
 // than one cluster. Returns the segment's advance in pixels.
-private float measureSegment(ref TextEngine engine, ref Prepared p, in Font font, uint start, uint end, size_t k0)
-    @safe nothrow @nogc
+private float measureSegment(ref TextEngine engine, ref Prepared p, in Font font, uint start, uint end, size_t k0,
+    size_t k1) @safe nothrow @nogc
 {
     auto s = &engine.scratch;
     const tokens = s.tokens[];
     const levels = s.levels[];
     s.clusters.clear(releaseStorage: false);
-    size_t tok = k0;
-    uint at = start;
-    foreach (c; byGraphemeCluster(p.text_[start .. end]))
-    {
-        while (tok + 1 < tokens.length && tokens[tok + 1].start <= at)
-            ++tok;
-        at += cast(uint) c.slice.length;
-        s.clusters ~= ClusterSlot(at, engine.faceForCached(font, c.slice), levels[tok]);
-    }
+    clusterSegment(engine, p.text_[start .. end], font, start, tokens[k0 .. k1], levels[k0 .. k1]);
     const cs = s.clusters[];
     const many = cs.length > 1;
     float x = 0;
@@ -944,6 +941,77 @@ private float measureSegment(ref TextEngine engine, ref Prepared p, in Font font
         i = j;
     }
     return x;
+}
+
+/*
+Cuts `text`, a segment starting at byte `start` whose scalars are `tokens`
+(their levels `levels`), into grapheme clusters, appending each one's end,
+face and level to `engine.scratch.clusters`: what `byGraphemeCluster` and
+`faceForCached` give cluster by cluster, from the tokens already decoded.
+
+An ASCII segment is a cluster per byte (the paragraph's text holds no CR,
+the one ASCII scalar that joins the next), each in the primary face when that
+face is a text face mapping the byte. Other text runs base's grapheme state
+over the tokens. A segment holding an escape byte, which `byGraphemeCluster`
+reads as one unit, or a malformed sequence takes `byGraphemeCluster` itself.
+*/
+private void clusterSegment(ref TextEngine engine, scope const(char)[] text, in Font font, uint start,
+    scope const(UtfToken)[] tokens, scope const(ubyte)[] levels) @safe nothrow @nogc
+in (tokens.length && levels.length == tokens.length)
+{
+    auto s = &engine.scratch;
+    if (tokens.length == text.length)
+    {
+        // As many scalars as bytes: every one is ASCII, or a replacement.
+        const primary = &engine.face(font.stack.primary);
+        const primaryText = primary.role != FaceRole.emoji;
+        bool plain = true;
+        foreach (c; text)
+            plain &= c < 0x80 && c != '\x1b' && c != '\r';
+        if (plain)
+        {
+            foreach (i, c; text)
+            {
+                const face = primaryText && primary.coversAscii(c) ? ubyte(0)
+                    : engine.faceForCached(font, text[i .. i + 1]);
+                s.clusters ~= ClusterSlot(cast(uint) (start + i + 1), face, levels[i]);
+            }
+            return;
+        }
+    }
+    bool decoded = true;
+    foreach (ref t; tokens)
+        decoded &= t.kind == UtfTokenKind.scalar && t.scalar != 0x1B;
+    if (decoded)
+    {
+        // The cluster from token `first` to byte `to` (absolute).
+        void emit(size_t first, size_t to)
+        {
+            const cluster = text[tokens[first].start - start .. to - start];
+            s.clusters ~= ClusterSlot(cast(uint) to, engine.faceForCached(font, cluster), levels[first]);
+        }
+        GraphemeBreakState state;
+        cast(void) state.push(tokens[0].scalar);
+        size_t first;
+        foreach (k; 1 .. tokens.length)
+        {
+            if (!state.push(tokens[k].scalar))
+                continue;
+            emit(first, tokens[k].start);
+            first = k;
+        }
+        emit(first, start + text.length);
+        return;
+    }
+    size_t tok;
+    uint at = start;
+    foreach (c; byGraphemeCluster(text))
+    {
+        while (tok + 1 < tokens.length && tokens[tok + 1].start <= at)
+            ++tok;
+        at += cast(uint) c.slice.length;
+        s.clusters ~= ClusterSlot(at, engine.faceForCached(font, c.slice), levels[tok]);
+    }
 }
 
 // Resolves each paragraph's levels into `s.levels`. The first paragraph's
@@ -994,7 +1062,7 @@ private alias Scratch = typeof(TextEngine.scratch);
 
 version (unittest)
 {
-    import sparkles.text_layout.font : fixedSetup;
+    import sparkles.text_layout.font : fixedSetup, FontStack;
 }
 
 @("text_layout.prepare.words")
@@ -1187,6 +1255,56 @@ version (unittest)
     bad.size = -1;
     assert(prepare(e, p, "x", bad).error.kind == LayoutErrorKind.invalidArgument);
     assert(p.length == 0);
+}
+
+/*
+Whether `clusterSegment` cuts `text` (one segment, levels varied per
+scalar) as `byGraphemeCluster` and `faceForCached` do cluster by cluster:
+the tests' oracle for its shortcuts. A template outside `version
+(unittest)`, as `fixedSetup` is.
+*/
+package bool clustersMatchReference()(ref TextEngine e, in Font font, scope const(char)[] text)
+in (text.length)
+{
+    auto s = &e.scratch;
+    s.tokens.length = text.length;
+    const dec = decodePrefix(text, s.tokens[], UtfMode.replacement);
+    s.tokens.length = dec.written;
+    s.levels.length = dec.written;
+    foreach (k, ref l; s.levels[])
+        l = cast(ubyte) (k * 7 % 3);
+    s.clusters.clear(releaseStorage: false);
+    clusterSegment(e, text, font, 0, s.tokens[], s.levels[]);
+    const tokens = s.tokens[], levels = s.levels[], got = s.clusters[];
+    size_t tok, i;
+    uint at;
+    foreach (c; byGraphemeCluster(text))
+    {
+        while (tok + 1 < tokens.length && tokens[tok + 1].start <= at)
+            ++tok;
+        at += cast(uint) c.slice.length;
+        if (i >= got.length || got[i] != ClusterSlot(at, e.faceForCached(font, c.slice), levels[tok]))
+            return false;
+        ++i;
+    }
+    return i == got.length;
+}
+
+@("text_layout.prepare.clusterSegment.matchesGraphemeRange")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    const text = e.fixedFace(500).value;
+    const emoji = e.fixedFace(600, 1000, FaceRole.emoji).value;
+    static immutable string[] samples = [
+        "a", "word", "a-b.c!", "tab\there", "é́x", "x́", "́x",
+        "🇺🇸🇫🇷🇩", "👨‍👩‍👧x", "☺️✅", "क्षि", "ष्ट्र", "अ॑", "春天到了",
+        "한국어", "각", "مرحبا", "a\x1b[31mred\x1b[0m", "\x1b", "x\r\ny",
+        "\xFF\xFEab\xC3", "c\xE2\x82", "a‍b", "؀A",
+    ];
+    foreach (stack; [FontStack(text, emoji), FontStack(emoji, text), FontStack(text)])
+        foreach (sample; samples)
+            assert(clustersMatchReference(e, Font(stack, 16), sample), sample);
 }
 
 @("text_layout.prepare.revision")
