@@ -17,6 +17,12 @@ Columns are 200–600 px (default 364), serif 15 px on a 24 px line, 12 px
 padding, paragraphs 14.4 px apart. Pretext reads the CSS column's spaces
 back from the DOM; here every column is laid out and painted by text-layout,
 and hovering an optimal line shows its ratio, badness and demerits.
+
+Pretext's three columns sit in one flex row that never wraps or shrinks: in
+a narrow window the page scrolls sideways. Here nothing leaves the window:
+the controls wrap as pretext's do, the columns wrap into centred rows (the
+page scrolls down), the title wraps, and a column never outgrows the page.
+The lines are laid out again only when the width or the scoring changes.
 */
 module pages.justification;
 
@@ -66,19 +72,28 @@ private struct Check
 final class Justification : Page
 {
     private Prepared[paragraphs.length] plain_, hyphenated_;
-    private OptimalBreaker breaker_;
+    private Prepared title_, subtitle_;
+    // One breaker a paragraph: each keeps its paragraph lowered across widths.
+    private OptimalBreaker[paragraphs.length] breakers_;
     private bool ready_;
     private float normalSpace_ = 0;
     private Slider slider_ = Slider("", 364, 200, 600, 1);
     private Check indicators_ = Check(true), pretextScoring_;
-    private double scrollX_ = 0, scrollY_ = 0, shotScroll_ = 0;
+    private double scrollY_ = 0, shotScroll_ = 0;
     private int frames_;
+    // The columns' lines, kept until the width or the scoring changes.
+    private ModelLine[][paragraphs.length] css_, hyphen_, optimal_;
+    private double[3] micros_ = 0;
+    private float laidWidth_ = float.nan;
+    private bool laidScoring_;
 
     string name() => "Justification";
     string blurb() => "Greedy, hyphenated and Knuth–Plass justification side by side, rivers marked.";
     string credit() => "Pretext demo by Maxwell Ingham (@somnai_dreams)";
 
     private static Style body() => Style(Family.serif, fontSize);
+    private static Style titleStyle() => Style(Family.serif, 32, 300, false, -0.5);
+    private static Style subtitleStyle() => Style(Family.sans, 13);
 
     void paint(ref Frame f)
     {
@@ -90,6 +105,9 @@ final class Justification : Page
                 kit.prepare(plain_[i], text, body);
                 kit.prepare(hyphenated_[i], hyphenateParagraph(text), body);
             }
+            kit.prepare(title_, "Justification Algorithms Compared", titleStyle);
+            kit.prepare(subtitle_, "Visualizes typography rivers, spacing variance, and how hyphenation and global "
+                ~ "line-breaking change justified text.", subtitleStyle);
             normalSpace_ = kit.width(" ", body);
             ready_ = true;
             // Screenshots cannot scroll: `JUSTIFICATION_SCROLL=<px>` starts scrolled.
@@ -102,13 +120,27 @@ final class Justification : Page
         const ink = rgb(0x2a2520), muted = rgb(0x8a7f70), accent = rgb(0x5a4f40);
         kit.fill(f.x, f.y, f.width, f.height, rgb(0xfaf8f5));
 
-        const colWidth = cast(float) slider_.value;
+        // The page: at most 1140 px wide, padded 32 24 80, centred; scrolls down.
+        const pageWidth = min(1140.0, f.width);
+        const x0 = f.x + (f.width - pageWidth) / 2 + 24;
+        const width = pageWidth - 48;
+        double y = f.y + 32 - scrollY_;
+
+        // A column never outgrows the page: narrower than the slider's width,
+        // all three are laid out at the page's (as CSS's `max-width: 100%`),
+        // and no narrower than `minColumnWidth`.
+        const colWidth = columnWidth(slider_.value, width);
         const inner = colWidth - pad * 2;
 
-        // Layout: the three columns' lines, timed one by one.
-        ModelLine[][paragraphs.length] css, hyphen, optimal;
-        double[3] micros = 0;
+        // Layout: the three columns' lines, timed one by one, and kept until
+        // the width or the scoring changes.
+        if (colWidth != laidWidth_ || pretextScoring_.on != laidScoring_)
         {
+            // The breakers' first call allocates their storage: warm them once,
+            // so the time shown is a layout's, not first-touch allocation's.
+            if (laidWidth_ != laidWidth_)
+                foreach (i; 0 .. paragraphs.length)
+                    layoutKnuthPlass(breakers_[i], hyphenated_[i], inner, normalSpace_);
             auto t = MonoTime.currTime;
             double lap()
             {
@@ -118,64 +150,78 @@ final class Justification : Page
                 return us;
             }
             foreach (i; 0 .. paragraphs.length)
-                css[i] = layoutGreedy(plain_[i], inner, normalSpace_);
-            micros[0] = lap();
+                css_[i] = layoutGreedy(plain_[i], inner, normalSpace_);
+            micros_[0] = lap();
             foreach (i; 0 .. paragraphs.length)
-                hyphen[i] = layoutGreedy(hyphenated_[i], inner, normalSpace_);
-            micros[1] = lap();
+                hyphen_[i] = layoutGreedy(hyphenated_[i], inner, normalSpace_);
+            micros_[1] = lap();
             foreach (i; 0 .. paragraphs.length)
-                optimal[i] = pretextScoring_.on ? layoutPretextOptimal(hyphenated_[i], inner, normalSpace_)
-                    : layoutKnuthPlass(breaker_, hyphenated_[i], inner, normalSpace_);
-            micros[2] = lap();
-            f.layoutMicros += micros[0] + micros[1] + micros[2];
+                optimal_[i] = pretextScoring_.on ? layoutPretextOptimal(hyphenated_[i], inner, normalSpace_)
+                    : layoutKnuthPlass(breakers_[i], hyphenated_[i], inner, normalSpace_);
+            micros_[2] = lap();
+            f.layoutMicros += micros_[0] + micros_[1] + micros_[2];
+            laidWidth_ = colWidth;
+            laidScoring_ = pretextScoring_.on;
         }
 
-        // The page: at most 1140 px wide, padded 32 24 80, centred; scrolls both ways.
-        const pageWidth = min(1140.0, f.width);
-        const x0 = f.x + (f.width - pageWidth) / 2 + 24 - scrollX_;
-        const width = pageWidth - 48;
-        double y = f.y + 32 - scrollY_;
+        // The title and subtitle, wrapped and centred line by line.
+        y += centred(kit, title_, titleStyle, x0, y, width, 38.4, rgb(0x1a1714)) + 8;
+        y += centred(kit, subtitle_, subtitleStyle, x0, y, width, 18.2, muted) + 20;
 
-        const title = Style(Family.serif, 32, 300, false, -0.5);
-        kit.textCentred("Justification Algorithms Compared", title, x0 + width / 2, kit.baselineIn(y, 38.4, title),
-            rgb(0x1a1714));
-        y += 38.4 + 8;
-        const sub = Style(Family.sans, 13);
-        kit.textCentred("Visualizes typography rivers, spacing variance, and how hyphenation and global "
-            ~ "line-breaking change justified text.", sub, x0 + width / 2, kit.baselineIn(y, 18.2, sub), muted);
-        y += 18.2 + 20;
-
-        // Controls, centred in one row.
+        // Controls: a centred row that wraps (flex-wrap), its items 16 px apart.
         {
             const label = Style(Family.sans, 11, 500, false, 0.5);
             const value = Style(Family.sans, 13, 600);
             const widthText = format!"%dpx"(cast(int) colWidth);
-            const labelW = kit.width("COLUMN WIDTH", label);
-            const valueW = max(42.0, kit.width(widthText, value));
-            const check1 = 13 + 8 + kit.width("TOGGLE RED VISUALIZERS", label);
-            const check2 = 13 + 8 + kit.width("PRETEXT'S DP SCORING", label);
-            const rowW = labelW + 16 + 220 + 16 + valueW + 16 + check1 + 16 + check2;
-            double x = x0 + (width - rowW) / 2;
-            const mid = y + 18;
-            kit.text("COLUMN WIDTH", label, x, mid + 4, muted);
-            x += labelW + 16;
-            slider_.draw(kit, cast(int) x, cast(int) (mid - 24), 220, accent, accent, "");
-            x += 220 + 16;
-            kit.text(widthText, value, x, mid + 4.5, accent);
-            x += valueW + 16;
-            x += indicators_.draw(kit, x, mid, "TOGGLE RED VISUALIZERS", accent, muted) + 16;
-            pretextScoring_.draw(kit, x, mid, "PRETEXT'S DP SCORING", accent, muted);
-            y += 36 + 24;
+            enum gap = 16.0, rowHeight = 36.0;
+            const double[5] widths = [kit.width("COLUMN WIDTH", label), 220,
+                max(42.0, kit.width(widthText, value)), 13 + 8 + kit.width("TOGGLE RED VISUALIZERS", label),
+                13 + 8 + kit.width("PRETEXT'S DP SCORING", label)];
+            size_t first;
+            while (first < widths.length)
+            {
+                double rowW = widths[first];
+                size_t end = first + 1;
+                while (end < widths.length && rowW + gap + widths[end] <= width)
+                    rowW += gap + widths[end++];
+                double x = x0 + max(0.0, (width - rowW) / 2);
+                const mid = y + 18;
+                foreach (item; first .. end)
+                {
+                    final switch (item)
+                    {
+                    case 0:
+                        kit.text("COLUMN WIDTH", label, x, mid + 4, muted);
+                        break;
+                    case 1:
+                        slider_.draw(kit, cast(int) x, cast(int) (mid - 24), 220, accent, accent, "");
+                        break;
+                    case 2:
+                        kit.text(widthText, value, x, mid + 4.5, accent);
+                        break;
+                    case 3:
+                        indicators_.draw(kit, x, mid, "TOGGLE RED VISUALIZERS", accent, muted);
+                        break;
+                    case 4:
+                        pretextScoring_.draw(kit, x, mid, "PRETEXT'S DP SCORING", accent, muted);
+                        break;
+                    }
+                    x += widths[item] + gap;
+                }
+                y += rowHeight; // its 16 px gap included: the items are about 20 px tall
+                first = end;
+            }
+            y += 24;
         }
 
-        // The columns, 24 px apart, centred when they fit.
-        const total = 3 * colWidth + 2 * 24;
-        double cx = x0 + max(0.0, (width - total) / 2);
+        // The columns, 24 px apart, as many to a row as fit, each row centred
+        // (pretext's flex row would overflow sideways; here it wraps).
+        const perRow = max(1, min(3, cast(int) ((width + 24) / (colWidth + 24))));
         const optimalDesc = pretextScoring_.on
             ? "Pretext's dynamic programme: cubic badness, river and tight-space penalties, with hyphenation"
             : "Optimal breaking in sparkles:text-layout: TeX's demerits on base's exact solver, with hyphenation";
-        const Metrics[3] metrics = [computeMetrics(css[], normalSpace_), computeMetrics(hyphen[], normalSpace_),
-            computeMetrics(optimal[], normalSpace_)];
+        const Metrics[3] metrics = [computeMetrics(css_[], normalSpace_), computeMetrics(hyphen_[], normalSpace_),
+            computeMetrics(optimal_[], normalSpace_)];
         static immutable string[3] headers = ["Greedy (CSS)", "Greedy + hyphenation", "Knuth–Plass"];
         const string[3] descs = ["Native-style justification: every line but the last stretched",
             "Syllable-level hyphenation, in app code on text-layout's widths", optimalDesc];
@@ -183,7 +229,13 @@ final class Justification : Page
         HoverLine hover;
         foreach (c; 0 .. 3)
         {
-            const col = c == 0 ? css[] : c == 1 ? hyphen[] : optimal[];
+            const slot = c % perRow;
+            if (c && !slot)
+                y = bottom + 24; // the next row starts below the tallest column
+            const inRow = min(perRow, 3 - (c - slot));
+            const rowWidth = inRow * colWidth + (inRow - 1) * 24.0;
+            const cx = x0 + max(0.0, (width - rowWidth) / 2) + slot * (colWidth + 24.0);
+            const col = c == 0 ? css_[] : c == 1 ? hyphen_[] : optimal_[];
             const p = c == 0 ? plain_[] : hyphenated_[];
             double cy = y;
             const head = Style(Family.sans, 11, 600, false, 0.8);
@@ -215,17 +267,30 @@ final class Justification : Page
                 ly += paraGap;
             }
             cy += height + 8;
-            cy += metricsPanel(kit, cx, cy, colWidth, metrics[c], micros[c]);
+            cy += metricsPanel(kit, cx, cy, colWidth, metrics[c], micros_[c]);
             bottom = max(bottom, cy);
-            cx += colWidth + 24;
         }
         if (hover.on)
-            tooltip(kit, hover);
+            tooltip(kit, hover, f.x, f.x + f.width);
 
         const contentBottom = bottom + scrollY_ + 80;
         scrollY_ = max(0.0, min(scrollY_, contentBottom - (f.y + f.height)));
-        const contentRight = max(width, total) + 48;
-        scrollX_ = max(0.0, min(scrollX_, contentRight - f.width));
+    }
+
+    // `p` wrapped at `width` from `top`, each line centred on the column
+    // `x` .. `x + width`; returns the height drawn.
+    private double centred(Kit kit, ref const Prepared p, in Style s, double x, double top, double width,
+        double lineHeight, vec4 colour)
+    {
+        double y = top;
+        LineRange line;
+        for (Cursor at; nextLine(p, cast(float) width, at, line); at = line.end)
+        {
+            kit.drawLine(p, line, cast(float) (x + (width - line.width) / 2), kit.baselineIn(y, lineHeight, s),
+                colour);
+            y += lineHeight;
+        }
+        return y - top;
     }
 
     // One line, spaced as its column displays it, its rivers marked.
@@ -289,7 +354,7 @@ final class Justification : Page
     }
 
     // What a hovered optimal line cost.
-    private void tooltip(Kit kit, in HoverLine h)
+    private void tooltip(Kit kit, in HoverLine h, double left, double right)
     {
         const l = h.line;
         string text;
@@ -301,7 +366,8 @@ final class Justification : Page
             text = spacing;
         const st = Style(Family.sans, 11, 500);
         const w = kit.width(text, st) + 16;
-        const x = h.x + 8, y = h.top + lineHeight + 2;
+        // Kept inside the window, however narrow.
+        const x = max(left + 4, min(h.x + 8, right - 4 - w)), y = h.top + lineHeight + 2;
         kit.shadow(x, y, w, 22, 4, 8, 0, rgb(0x000000, 0.18), 0, 2);
         kit.rounded(x, y, w, 22, 4, rgb(0x2a2520));
         kit.text(text, st, x + 8, y + 15, rgb(0xf5f2ed));
@@ -323,7 +389,6 @@ final class Justification : Page
             },
             (in WheelEvent w) {
                 scrollY_ += w.exactY * 40;
-                scrollX_ += w.exactX * 40;
             },
             (in _) {},
         );

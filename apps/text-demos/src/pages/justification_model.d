@@ -18,7 +18,7 @@ count, natural width, and the spacing pretext's canvas columns display
 */
 module pages.justification_model;
 
-import std.algorithm : canFind, endsWith, startsWith;
+import std.algorithm : canFind, endsWith, max, min, startsWith;
 import std.array : appender, join;
 import std.conv : to;
 import std.math : abs, round;
@@ -39,6 +39,16 @@ immutable string[4] paragraphs = [
 
 /// Type: 15 px serif on a 24 px line, 12 px padding, paragraphs 0.6 lines apart.
 enum float fontSize = 15, lineHeight = 24, pad = 12, paraGap = lineHeight * 0.6f;
+
+/// The narrowest column the page lays out: two ems inside its padding. A
+/// window narrower than that overflows sideways rather than hand the
+/// breakers a width with no room in it.
+enum float minColumnWidth = pad * 2 + fontSize * 2;
+
+/// The column at slider value `slider` on a page `pageWidth` wide: never
+/// wider than the page (CSS's `max-width: 100%`), never narrower than `minColumnWidth`.
+float columnWidth(double slider, double pageWidth) @safe pure nothrow @nogc
+    => cast(float) max(minColumnWidth, min(slider, pageWidth));
 
 private immutable string[][string] hyphenExceptions;
 
@@ -312,12 +322,16 @@ ModelLine[] layoutGreedy(ref const Prepared p, float maxWidth, float normalSpace
     return lines;
 }
 
-/// Knuth–Plass lines from `sparkles:text-layout`'s `OptimalBreaker`.
+/**
+Knuth–Plass lines from `sparkles:text-layout`'s `OptimalBreaker`; greedy
+lines where the breaker refuses the request (a width with no room in it).
+*/
 ModelLine[] layoutKnuthPlass(ref OptimalBreaker breaker, ref const Prepared p, float maxWidth, float normalSpace,
     in JustifyOptions options = JustifyOptions.init)
 {
     const r = breaker.breakLines(p, maxWidth, options);
-    assert(r.hasValue, "the optimal breaker failed");
+    if (!r.hasValue)
+        return layoutGreedy(p, maxWidth, normalSpace);
     ModelLine[] lines;
     foreach (ref o; r.value)
     {
@@ -343,7 +357,11 @@ private struct Candidate
     int spacesBefore;
 }
 
-/// Pretext's optimal lines: its candidates, badness and DP, over `p`.
+/**
+Pretext's optimal lines: its candidates, badness and DP, over `p`. Where no
+path of fitting lines exists (a word wider than the column), greedy lines,
+which let the word overflow.
+*/
 ModelLine[] layoutPretextOptimal(ref const Prepared p, float maxWidth, float normalSpace)
 {
     if (!p.length)
@@ -401,10 +419,12 @@ ModelLine[] layoutPretextOptimal(ref const Prepared p, float maxWidth, float nor
             }
         }
     }
+    if (dp[count - 1] == double.infinity)
+        return layoutGreedy(p, maxWidth, normalSpace);
     size_t[] breaks;
     for (size_t at = count - 1; at > 0;)
     {
-        assert(prev[at] >= 0, "the demo paragraph has no feasible line-break path");
+        assert(prev[at] >= 0, "a finite cost has a path");
         breaks = at ~ breaks;
         at = cast(size_t) prev[at];
     }
@@ -619,6 +639,39 @@ version (unittest)
     assert(abs(m.avgDeviation - 0.5625) < 1e-9 && abs(m.maxDeviation - 0.875) < 1e-9);
     assert(quality(0.1) == 0 && quality(0.2) == 1 && quality(0.5) == 2);
     assert(riverIndicator(6, 4)[3] == 0 && riverIndicator(12, 4)[3] > 0.59f);
+}
+
+@("justification.narrow.fallsBack")
+@system unittest
+{
+    // A 60 px window: the page's width less its padding leaves -12 px.
+    const colWidth = columnWidth(220, 60 - 48);
+    assert(colWidth == minColumnWidth && colWidth - pad * 2 > 0);
+
+    TextEngine e;
+    const id = e.fixedFace(500).value; // 7.5 px per scalar
+    Prepared p;
+    assert(prepare(e, p, hyphenateParagraph(paragraphs[0]), Font(FontStack(id), fontSize)).hasValue);
+    const normal = e.width(Font(FontStack(id), fontSize), " ");
+    OptimalBreaker kp;
+    static bool sameRanges(const ModelLine[] a, const ModelLine[] b)
+    {
+        if (a.length != b.length)
+            return false;
+        foreach (i; 0 .. a.length)
+            if (a[i].range.start != b[i].range.start || a[i].range.end != b[i].range.end)
+                return false;
+        return true;
+    }
+    // A width the breaker refuses (negative): the greedy lines, not an abort.
+    const refused = layoutKnuthPlass(kp, p, -12, normal);
+    assert(refused.length && sameRanges(refused, layoutGreedy(p, -12, normal)));
+    // Zero it takes, every word overfull on a line of its own.
+    assert(layoutKnuthPlass(kp, p, 0, normal).length);
+    // 30 px: "Knuth-Plass" and longer words fit no line, so pretext's DP has
+    // no path; it falls back to greedy lines too.
+    const dp = layoutPretextOptimal(p, 30, normal);
+    assert(dp.length && sameRanges(dp, layoutGreedy(p, 30, normal)));
 }
 
 @("justification.everyWidth.fixedFace")
