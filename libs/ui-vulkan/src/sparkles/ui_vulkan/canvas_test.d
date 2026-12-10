@@ -2188,6 +2188,42 @@ private ubyte[] twoColourImage()
     assert(abs(rig.canvas.interfaceWidthPx("Wavy line", again, false) - large) < 0.01);
 }
 
+/// A canvas made again in the same storage, as a host recovering a lost
+/// device makes it, is another generation, and the handles bound on the
+/// one before name nothing on it: a caller keeping them rebinds when the
+/// generation changes.
+@("ui_vulkan.canvas.recreatedCanvasIsAnotherGeneration")
+@system unittest
+{
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    import std.file : read;
+    import std.path : buildPath;
+    import std.process : environment;
+
+    const dir = environment.get("SPARKLES_FONTS_PATH");
+    assert(dir !is null, "SPARKLES_FONTS_PATH is unset: run inside `nix develop`");
+    const sans = cast(const(ubyte)[]) read(dir.buildPath("NotoSans.ttf"));
+    auto rig = new Rig;
+    rig.open("ui-vulkan-canvas-generation", 16, 16);
+    scope (success)
+        rig.close();
+
+    const first = rig.canvas.generation;
+    assert(first != 0, "a created canvas has a generation");
+    const face = rig.canvas.flowFace(sans, 0, null, 0);
+    assert(face >= 0 && rig.canvas.flowSizeStep(face, 16 * 64) >= 0);
+
+    auto dev = &rig.session.device.device;
+    succeeded(dev.deviceWaitIdle(dev.device));
+    rig.canvas.destroy();
+    const made = Canvas.create(rig.canvas, rig.spied, rig.memory, rig.facts, CanvasConfig.init, &rig.images);
+    assert(!made.hasError, text("the canvas was not made again: %s", made.error));
+    assert(rig.canvas.generation != first, "made again: another generation");
+    assert(rig.canvas.flowSizeStep(face, 16 * 64) < 0, "the earlier handle names nothing");
+    assert(rig.canvas.flowFace(sans, 0, null, 0) >= 0, "bound again, it draws");
+}
+
 /// Flow faces drawn (`flowTextAtBaselinePx`): each weight of a variable file
 /// at its own exact em, on the baseline asked for, its ink ending where the
 /// measured advance says; a colour emoji face in its colours; Arabic right

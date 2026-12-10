@@ -200,6 +200,9 @@ static assert(hasInterfaceFace!CanvasImages);
 // configuration) is linked: clusters are shaped where it is.
 private enum bool canShape = __traits(compiles, { import sparkles.font.cluster_shaping : ClusterShaper; });
 
+// Every canvas `create` makes, numbered from 1 (`VulkanCanvas.generation`).
+private shared ulong canvasGenerations_;
+
 /// A face text falls back to where the cell font has no glyph, at its own size
 /// (`UVX12`): its bytes, which outlive the canvas or the next `cellFont`.
 struct FallbackFace
@@ -389,8 +392,17 @@ struct VulkanCanvas(B)
     private ulong uploaded_;
     private ulong imageUploads_;
     private VkResult frameError_ = VkResult.VK_SUCCESS;
+    private ulong generation_;
 
     @disable this(this);
+
+    /**
+    This canvas's number among every canvas `create` has made in the
+    process, from 1 (0: never created). A canvas made again in the same
+    storage — a host recovering a lost device — is another number, so a
+    caller holding its flow-face handles can tell they name nothing there.
+    */
+    ulong generation() const @safe pure nothrow @nogc => generation_;
 
     /**
     A canvas on `device`, its memory from `memory` (`UVK27`), both of which,
@@ -403,9 +415,12 @@ struct VulkanCanvas(B)
         ref DeviceMemory!B memory, DeviceFacts facts, in CanvasConfig config = CanvasConfig.init,
         const(ImageRegistry)* registry = null) @system
     {
+        import core.atomic : atomicOp;
+
         if (config.blendSpace != BlendSpace.gamma || config.frameSlots == 0
             || facts.apiVersion < apiVersion11)
             return err!void(VkResult.VK_ERROR_FEATURE_NOT_PRESENT);
+        c.generation_ = atomicOp!"+="(canvasGenerations_, 1);
         c.device_ = &device;
         c.memory_ = &memory;
         c.facts_ = facts;
