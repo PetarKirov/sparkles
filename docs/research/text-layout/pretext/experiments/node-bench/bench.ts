@@ -33,35 +33,10 @@ class Ctx {
 };
 const { prepare, layout, prepareWithSegments, layoutWithLines, clearCache } =
   await import(`${pretext}/src/layout.ts`);
-// What layoutWithLines returned must be every line of the paragraph: the
-// line count agrees, and the lines' text, whitespace and soft hyphens left
-// out, is the paragraph's. Checked outside the timed interval; the result
-// folds into a checksum printed with the row, as corpus-bench.d does.
-const squeeze = (s: string) => s.replace(/[\s\u00ad]+/g, '');
-function check(
-  sum: number,
-  r: { lineCount: number; lines: { text: string; width: number }[] },
-  para: string,
-  maxWidth: number,
-): number {
-  if (r.lineCount !== r.lines.length || r.lines.length === 0)
-    throw new Error(
-      `layoutWithLines at ${maxWidth}px: ${r.lineCount} lines, ${r.lines.length} records`,
-    );
-  const text = squeeze(r.lines.map(l => l.text).join(''));
-  if (text !== squeeze(para))
-    throw new Error(
-      `layoutWithLines at ${maxWidth}px lost text: ${text.slice(0, 40)}…`,
-    );
-  for (const l of r.lines) {
-    if (!(l.width >= 0))
-      throw new Error(`layoutWithLines at ${maxWidth}px: width ${l.width}`);
-    sum =
-      (Math.imul(sum ^ l.text.length, 16777619) + Math.round(l.width * 64)) >>>
-      0;
-  }
-  return sum;
-}
+// The "lines + text" output contract (soft hyphens shown, taken or not, as
+// corpus-bench.d shows them) and its checks, shared with chromium-bench.
+const { checkResult, checkSoftHyphenFixtures, fold } =
+  await import('../lines-contract.mjs');
 const files = [
   'en-gatsby-opening.txt',
   'zh-guxiang.txt',
@@ -92,30 +67,42 @@ for (const f of files) {
       for (const p of prep) lines += layout(p, w + r * 0.25, 20).lineCount;
   const tLayout = (performance.now() - t0) / (R * widths.length);
   // Lines + text: a sweep of 50 widths from 320 px, 0.25 px apart (as
-  // corpus-bench.d), timed as one interval. Each result's line count goes
-  // into a sum, so none can be discarded unseen; an untimed second pass
-  // over the same calls checks every result and must count the same lines.
+  // corpus-bench.d), timed as one interval. Inside it, each result is
+  // folded into a checksum (`fold`: its line count and each line's width),
+  // so none is discarded unseen. An untimed second pass makes the same
+  // calls, checks every result against the output contract and folds it
+  // the same way: the two checksums must agree, so the results the timed
+  // calls returned have, line for line, the widths of ones that passed.
+  // (Keeping the timed results to check them instead kept them alive
+  // through the young generation, and the collector's copying took two to
+  // four times the calls' own time.)
   const prepS = paras.map(p => prepareWithSegments(p, '16px X'));
-  let timedLines = 0;
+  let timedSum = 2166136261;
   t0 = performance.now();
   for (let r = 0; r < R; r++)
     for (const p of prepS)
-      timedLines += layoutWithLines(p, 320 + r * 0.25, 20).lines.length;
+      timedSum = fold(timedSum, layoutWithLines(p, 320 + r * 0.25, 20));
   const tLines = (performance.now() - t0) / R;
-  let checkedLines = 0;
   let sum = 2166136261;
   for (let r = 0; r < R; r++)
-    for (let i = 0; i < prepS.length; i++) {
-      const res = layoutWithLines(prepS[i], 320 + r * 0.25, 20);
-      sum = check(sum, res, paras[i], 320 + r * 0.25);
-      checkedLines += res.lines.length;
-    }
-  if (checkedLines !== timedLines)
+    for (let i = 0; i < prepS.length; i++)
+      sum = checkResult(
+        sum,
+        layoutWithLines(prepS[i], 320 + r * 0.25, 20),
+        paras[i],
+        `layoutWithLines at ${320 + r * 0.25}px`,
+      );
+  if (sum !== timedSum)
     throw new Error(
-      `layoutWithLines: ${timedLines} lines timed, ${checkedLines} checked`,
+      `layoutWithLines: the timed results differ from the checked ones`,
     );
   const ns = (ms: number) => ((ms / units) * 1e6).toFixed(2);
   console.log(
-    `${f.padEnd(36)} paras=${paras.length} units=${units}  prepare(new)=${ns(tNew)} ns/unit  prepare(seen)=${ns(tSeen)} ns/unit  layout=${ns(tLayout)} ns/unit (${(tLayout * 1000).toFixed(1)} µs/corpus)  layoutWithLines=${ns(tLines)} ns/unit [${lines % 7} ${sum.toString(16).padStart(8, '0')}]`,
+    `${f.padEnd(36)} paras=${paras.length} units=${units}  prepare(new)=${ns(tNew)} ns/unit  prepare(seen)=${ns(tSeen)} ns/unit  layout=${ns(tLayout)} ns/unit (${(tLayout * 1000).toFixed(1)} µs/corpus)  layoutWithLines=${ns(tLines)} ns/unit [${lines % 7} ${(sum >>> 0).toString(16).padStart(8, '0')}]`,
   );
 }
+// The soft-hyphen fixtures, taken and untaken, against texts written out.
+// Run after the corpora: run first, their soft hyphens changed how the
+// engine was compiled for the corpora, which hold none, and zh's lines
+// + text read a tenth slower.
+checkSoftHyphenFixtures(prepareWithSegments, layoutWithLines, '16px X');

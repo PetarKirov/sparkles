@@ -12,7 +12,7 @@ mkdir -p "$work/src" "$work/corpora" "$work/fonts"
 node "$here/strip.mjs" "$work/src" "$PRETEXT/src" 2>/dev/null
 cp "$PRETEXT"/corpora/{en-gatsby-opening,zh-guxiang,ar-risalat-al-ghufran-part-1,hi-eidgah}.txt "$work/corpora/"
 cp "$SPARKLES_FONTS_PATH"/{NotoSerif.ttf,NotoSansArabic.ttf,NotoSansDevanagari.ttf,NotoSansCJK-VF.otf.ttc} "$work/fonts/"
-cp "$here/bench.html" "$work/"
+cp "$here/bench.html" "$here/../lines-contract.mjs" "$work/"
 # A job of this shell, not of a subshell, so the trap stops it.
 python3 -m http.server 8765 --bind 127.0.0.1 --directory "$work" >/dev/null 2>&1 &
 chromium --headless=new --no-sandbox --disable-gpu --remote-debugging-port=9333 \

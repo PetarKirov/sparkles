@@ -70,31 +70,62 @@ are the same on both sides.
 
 "Lines + text" is the same output on both sides: every line of a paragraph
 as a record of its own text, its width and its start and end cursors, in a
-list. Pretext's `layoutWithLines` builds each line's string from its
-segments and a new array of line objects; the D harness copies each line's
-text (`lineText`) into a character buffer and appends a record of its
-offset, length, width and cursors to a record list, both buffers reused from
-paragraph to paragraph, as a caller of a `nothrow @nogc` API would. Sparkles'
-figures in that column come from a later session than the rest of its row
-(the median of 7 runs, the same harness and corpora); pretext's are from
-the session of the other columns.
+list. A line's text is what it shows. A soft hyphen (U+00AD) the line does
+not break at shows nothing and is left out; a line that ends at one ends in
+a hyphen, `-`, which its width counts. Whitespace aside, the lines' texts in
+order are the paragraph's, each taken soft hyphen shown as that `-`. That
+is pretext's own line text, and the D harness materializes the same:
+`lineText` leaves the hyphen out and keeps an untaken soft hyphen's bytes,
+so the harness copies each line's text without them and appends the hyphen
+a line ends in. Pretext's `layoutWithLines` builds each line's string from
+its segments and a new array of line objects; the D harness copies each
+line's text into a character buffer and appends a record of its offset,
+length, width and cursors to a record list, both buffers reused from
+paragraph to paragraph, as a caller of a `nothrow @nogc` API would.
+Whether a paragraph holds a soft hyphen at all is found once per paragraph,
+after `prepare` and outside both timed intervals (one `memchr` over its
+segment kinds; `Prepared` keeps no such flag). A paragraph without one, as
+every corpus paragraph, has each line's text copied whole, never scanned
+for soft hyphens; pretext's segments carry their kind from `prepare`, and
+its lines are built from them either way.
+Sparkles' figures in that column come from a later session than the rest
+of its row (the median of 7 runs, the same harness and corpora); pretext's
+are from the session of the other columns.
 
-Both sides check what they materialize, outside the timed interval, but the
-interval is not drawn in the same place. The D harness times each paragraph
-on its own (two clock reads per paragraph) and between paragraphs folds the
-timed call's records and bytes into a checksum printed with the row; before
-measuring, a small fixture's records and text must equal ones written out in
-the harness. The JavaScript harnesses time all 50 rounds as one interval
-(two clock reads per corpus) and keep only each result's line count inside
-it, so no result goes unused; an untimed second pass makes the same calls
-and checks every result: its line count, its lines' text against the
-paragraph's (whitespace and soft hyphens aside), and a checksum of the
-lines' lengths and widths printed with the row. The two passes must count
-the same lines. Pretext's figures in these tables were measured before the
-checks were added; on re-runs the timed loop, unchanged but for the line
-count, reads within the host's noise of them. The D side's per-paragraph
-clock reads add their own cost to its figure, which can only flatter
-pretext.
+Both sides check the records their timed calls produced against that
+contract ([`lines-contract.mjs`](./pretext/experiments/lines-contract.mjs)
+and `corpus-bench.d`'s `checkLines` apply the same rule), outside the timed
+interval, and both check soft hyphens, taken and untaken, on a fixture
+whose lines are written out: the corpora hold none. The interval is not
+drawn in the same place. The D harness times each paragraph on its own (two
+clock reads per paragraph) and between paragraphs folds the timed call's
+records and bytes into a checksum printed with the row. The JavaScript
+harnesses time all 50 rounds as one interval (two clock reads per corpus)
+and inside it fold each result's line count and line widths into a
+checksum, so no result goes unused. On both sides an untimed second pass
+makes the same calls, checks every result against the contract and folds it
+the same way, and the two checksums must agree. In D that makes the timed
+calls' records and text, field for field and byte for byte, ones that
+passed. In JavaScript the checksum holds only each result's line count and
+line widths, so what agrees is those: the timed calls' line texts and
+cursors are not compared with the checked ones. Checking the results between the timed calls
+instead, or keeping them to check after the interval, slowed the timed
+calls themselves (by a fifth in D; by two to four times in JavaScript, its
+collector copying the kept results), so neither does. Against the harnesses
+before the contract, the timed figures are unchanged within the host's
+noise (median of 7 interleaved runs, ns per unit, English / Chinese /
+Arabic / Hindi): D without fonts 1.21 / 2.11 / 0.90 / 0.82 before, 1.25 /
+2.11 / 0.91 / 0.86 after; pretext under Node 5.21 / 9.86 / 7.41 / 5.22
+before, 5.32 / 9.74 / 7.36 / 4.88 after; pretext in Chromium 4.97 / 20.99 /
+5.21 / 4.60 before, 4.95 / 20.99 / 5.08 / 4.77 after. Pretext's figures in
+the tables were measured before any of the checks.
+
+Each harness pays something the other does not. The D side's per-paragraph
+clock reads add their own cost to its figure. The JavaScript side's `fold`
+runs inside its interval, and neither JavaScript harness warms `prepare`
+or `layoutWithLines` before timing them (only `layout` gets 20 untimed
+rounds), so the first corpus, English, also pays for compiling them; D is
+compiled ahead of time. The differences are not measured separately.
 
 ### With real fonts and real measurement
 
