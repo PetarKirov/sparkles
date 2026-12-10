@@ -126,6 +126,34 @@ private const(ubyte)[] bundled(string name) @system
     assert(countLines(p, 200) > 1);
 }
 
+// A run is measured shaped in the direction it is drawn in, its resolved
+// level's: in a right-to-left paragraph "(" is drawn as the mirrored glyph,
+// ")", and Roboto's two brackets differ in advance.
+@("text_layout.realFonts.measuredInResolvedDirection")
+@system unittest
+{
+    import sparkles.base.text.bidi : BidiDirection;
+
+    auto e = new TextEngine;
+    const id = e.openFace(bundled("Roboto-Regular.ttf")).value;
+    const font = Font(FontStack(id), 1000);
+    const open = e.width(font, "("), close = e.width(font, ")");
+    assert(abs(open - close) > 1);
+    Prepared p;
+    assert(prepare(*e, p, "(", font, PrepareOptions(direction: BidiDirection.rtl)).hasValue);
+    assert(abs(p.widths[0] - close) < 1e-3, "measured as drawn: the mirrored glyph");
+    assert(prepare(*e, p, "(", font).hasValue);
+    assert(abs(p.widths[0] - open) < 1e-3);
+    // Measuring only (`resolveBidi` off), every run is shaped left to right,
+    // as `PrepareOptions.resolveBidi` says: here, "(" itself.
+    assert(prepare(*e, p, "(", font, PrepareOptions(direction: BidiDirection.rtl, resolveBidi: false)).hasValue);
+    assert(abs(p.widths[0] - open) < 1e-3, "measured unmirrored");
+    // The same text in both directions, cached apart.
+    assert(prepare(*e, p, "x(", font, PrepareOptions(direction: BidiDirection.rtl)).hasValue);
+    assert(prepare(*e, p, "x(", font).hasValue);
+    assert(abs(p.widths[0] - e.width(font, "x(")) < 1e-3);
+}
+
 // With faces that map only part of ASCII, preparation's per-cluster faces
 // still match `faceForCached` asked cluster by cluster: an Arabic face first
 // takes its digits and punctuation, and Latin letters fall back.

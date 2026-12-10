@@ -25,8 +25,8 @@ import sparkles.base.text.errors : NoGcHook;
 import sparkles.base.text.grapheme : byGraphemeCluster;
 import sparkles.base.text.utf : decodeToken, UtfMode;
 import sparkles.base.unique : makeUnique, Unique;
-import sparkles.font.cluster_shaping : ClusterGlyph, ClusterShaper, closeClusterShaper, maxClusterGlyphs,
-    openClusterShaper, shapeCluster;
+import sparkles.font.cluster_shaping : ClusterDirection, ClusterGlyph, ClusterShaper, closeClusterShaper,
+    maxClusterGlyphs, openClusterShaper, shapeCluster;
 import sparkles.font.cmap : CharMap, charMap;
 import sparkles.font.errors : FontError, Tag;
 import sparkles.font.face : Face, openFace;
@@ -85,7 +85,8 @@ struct FlowFace
     private ulong contentHash_;
     private UserCoordinate[maxFaceCoordinates] coordinates_;
     private ubyte coordinateCount_;
-    private RunCache cache_;
+    // Measured runs, shaped left to right ([0]) and right to left ([1]).
+    private RunCache[2] cache_;
     // Bit `c` set when the face covers ASCII scalar `c` (`covers`, cached).
     private ulong[2] asciiCovered_;
 
@@ -122,10 +123,10 @@ struct FlowFace
         FaceRole role() const => role_;
         /// Whether this is a fixed-advance stand-in.
         bool isFixed() const => fixedAdvance_ == fixedAdvance_;
-        /// Distinct runs measured so far.
-        size_t cachedRuns() const => cache_.length;
+        /// Distinct runs measured so far (in each direction).
+        size_t cachedRuns() const => cache_[0].length + cache_[1].length;
         /// Bytes the measured-width cache holds.
-        size_t cacheBytes() const => cache_.bytes;
+        size_t cacheBytes() const => cache_[0].bytes + cache_[1].bytes;
 
         /// Whether the face maps `cp` (default ignorables count as mapped).
         bool covers(dchar cp) const
@@ -158,17 +159,20 @@ struct FlowFace
     }
 
     /**
-    Measures `text`, a run this face covers, as shaped with automatic
-    direction: its advance and, when it holds more than one grapheme
-    cluster, each cluster's end and cumulative advance, in design units, and
-    whether shaping joins it to the next (HarfBuzz's unsafe-to-break).
-    Cached by text; the view is valid until the face measures another run.
+    Measures `text`, a run this face covers, as shaped left to right, or
+    right to left with `rtl` (as a painter draws a run at an odd bidi level,
+    mirrored brackets and all): its advance and, when it holds more than
+    one grapheme cluster, each cluster's end and cumulative advance, in
+    design units, and whether shaping joins it to the next (HarfBuzz's
+    unsafe-to-break). Cached by text and direction; the view is valid until
+    the face measures another run.
     */
-    CachedRun measure(scope const(char)[] text) @safe nothrow @nogc
+    CachedRun measure(scope const(char)[] text, bool rtl = false) @safe nothrow @nogc
     {
         const hash = runHash(text);
+        auto cache = &cache_[rtl];
         CachedRun hit;
-        if (cache_.find(text, hash, hit))
+        if (cache.find(text, hash, hit))
             return hit;
         enum inlineClusters = 64;
         uint[inlineClusters] endsInline;
@@ -200,7 +204,7 @@ struct FlowFace
             }
             ++count;
         }
-        const total = isFixed ? measureFixed(text, &record) : measureShaped(text, &record);
+        const total = isFixed ? measureFixed(text, &record) : measureShaped(text, rtl, &record);
         const(uint)[] ends = endsHeap.length ? endsHeap[] : endsInline[0 .. count];
         const(float)[] adv = advHeap.length ? advHeap[] : advInline[0 .. count];
         const(ubyte)[] joins = joinsHeap.length ? joinsHeap[] : joinsInline[0 .. count];
@@ -210,7 +214,7 @@ struct FlowFace
             adv = null;
             joins = null;
         }
-        return cache_.insert(text, hash, total, ends, adv, joins);
+        return cache.insert(text, hash, total, ends, adv, joins);
     }
 
     private void cacheAsciiCoverage() @safe pure nothrow @nogc
@@ -249,8 +253,9 @@ struct FlowFace
     // source byte. A cluster joins the one before when no glyph starts at
     // it (a ligature spans both) or the engine flags one that does unsafe to
     // break (kerning, cursive joining).
-    private double measureShaped(scope const(char)[] text, scope Record record) @safe nothrow @nogc
+    private double measureShaped(scope const(char)[] text, bool rtl, scope Record record) @safe nothrow @nogc
     {
+        const direction = rtl ? ClusterDirection.rtl : ClusterDirection.ltr;
         enum chunkBytes = 3 * maxClusterGlyphs / 2;
         ClusterGlyph[maxClusterGlyphs] glyphs;
         uint[64] clusterEnd;
@@ -280,7 +285,7 @@ struct FlowFace
             // `shaper_` is this face's live shaper (null shapes nothing), and
             // the call writes at most `glyphs.length` glyphs into the local.
             const got = () @trusted {
-                return shapeCluster(shaper_, text[chunkStart .. chunkEnd], unitsPerEm_, 1, glyphs[]);
+                return shapeCluster(shaper_, text[chunkStart .. chunkEnd], unitsPerEm_, 1, glyphs[], direction);
             }();
             if (!got) // more glyphs than one call shapes, or an engine failure: half an em per cluster
                 foreach (i; 0 .. n)
@@ -639,7 +644,8 @@ struct TextEngine
         {
             faceCache_[] = FaceSlot.init;
             foreach (i; 0 .. count_)
-                faces_[i].get.cache_.clear();
+                foreach (ref c; faces_[i].get.cache_)
+                    c.clear();
         }
     }
 }

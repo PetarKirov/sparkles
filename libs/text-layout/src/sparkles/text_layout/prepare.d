@@ -64,9 +64,15 @@ struct PrepareOptions
     float tabSize = 8;
     /**
     Resolve UAX #9 levels, so `lineRuns` puts mixed-direction lines in
-    visual order. A caller that only measures (counts lines, sizes boxes)
-    can turn it off: widths and breaks do not depend on it, and every piece
-    is then level 0.
+    visual order and each run is measured shaped in its resolved direction.
+    A caller that only measures (counts lines, sizes boxes) can turn it
+    off, skipping the resolution: every piece is then level 0, and every
+    run is measured shaped left to right. Widths, and so breaks, then
+    differ from a resolved paragraph's wherever a run's shaping depends on
+    its direction: a bracket in a right-to-left run is measured as itself,
+    not as the mirrored glyph drawn, and a face whose glyphs or kerning
+    differ by direction gives other advances. A paragraph not asked to be
+    right to left, holding no right-to-left scalar, is unaffected.
     */
     bool resolveBidi = true;
 }
@@ -1119,7 +1125,7 @@ private float measureSegment(ref TextEngine engine, ref PreparedColumns p, in Fo
         float x = 0;
         const id = font.stack.faces[0];
         const scale = engine.scale(id, font.size);
-        const r = engine.face(id).measure(p.text_[start .. end]);
+        const r = engine.face(id).measure(p.text_[start .. end], (levels[k0] & 1) != 0);
         const count = end - start;
         const w = cast(float) (r.advance * scale) + font.letterSpacing * count;
         if (count > 1)
@@ -1163,7 +1169,7 @@ private float measureSegment(ref TextEngine engine, ref PreparedColumns p, in Fo
         const pEnd = cs[j - 1].end;
         const id = font.stack.faces[cs[i].face];
         const scale = engine.scale(id, font.size);
-        const r = engine.face(id).measure(p.text_[pStart .. pEnd]);
+        const r = engine.face(id).measure(p.text_[pStart .. pEnd], (cs[i].level & 1) != 0);
         const count = cast(uint) (j - i);
         const w = cast(float) (r.advance * scale) + font.letterSpacing * count;
         if (many)

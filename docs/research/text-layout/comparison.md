@@ -121,7 +121,10 @@ result: pretext's `prepare` returns one, and the D harness prepares into new
 run, which pretext's API has no form of. ¹ With
 `PrepareOptions.resolveBidi` off: pretext never resolves bidi, and sparkles
 spends over a third of an Arabic re-preparation on UAX #9 levels it uses to
-draw lines in visual order.
+draw lines in visual order. Off, it also shapes every run left to right, so
+that figure times measurement, not the same output: a run whose glyphs
+depend on its direction (a mirrored bracket) measures as drawn only with
+the levels resolved.
 
 ### With a stand-in measurer
 
