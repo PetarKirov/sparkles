@@ -73,9 +73,15 @@ at the paragraph's end: there is no line.
 
 A line shows something, or ends at a forced break: a break opportunity
 before anything visible (a zero-width space at a line's start) ends no line.
+A NaN `maxWidth` fits nothing, as negative infinity does: each line holds
+the least it may, one cluster or one piece that cannot break. `countLines`,
+`layout`, `lineStats` and `walkLines` take widths the same way; the
+optimal breaker refuses a width that is not finite.
 */
 bool nextLine(ref const Prepared p, float maxWidth, Cursor start, out LineRange line) @safe pure nothrow @nogc
 {
+    if (maxWidth != maxWidth)
+        maxWidth = -float.infinity; // NaN fits nothing
     // Fast path: whole chunks, one add and one compare each.
     if (start.cluster == 0 && start.segment < p.chunkOf_.length)
     {
@@ -375,12 +381,14 @@ size_t countLines(ref const Prepared p, float maxWidth) @safe pure nothrow @nogc
         const chunks = p.chunks_[];
         const n = chunks.length;
         const limit = maxWidth + fitEpsilon;
+        // Too wide is `!(x <= limit)`: true for a NaN width, which fits
+        // nothing here either, as in `nextLine`.
         const irregular = p.irregularChunks_;
         size_t i;
         while (i < n)
         {
             float w = chunks[i].content;
-            if (w > limit || irregular && (w == 0 || p.kinds_[p.chunkSegment_[i]] == SegmentKind.space))
+            if (!(w <= limit) || irregular && (w == 0 || p.kinds_[p.chunkSegment_[i]] == SegmentKind.space))
             {
                 // Too wide for any line, nothing to show (a zero-width
                 // space, which cannot end a line on its own), or a line
@@ -405,7 +413,7 @@ size_t countLines(ref const Prepared p, float maxWidth) @safe pure nothrow @nogc
             while (i < n)
             {
                 const next = w + chunks[i].content;
-                if (next > limit)
+                if (!(next <= limit))
                     break;
                 w = next + chunks[i].trail;
                 ++i;
@@ -1049,4 +1057,29 @@ opportunity stays on it. The chunks and the general path agree.
     LineRange line;
     assert(nextLine(fast, 15, Cursor.init, line) && line.end == Cursor(1, 0) && line.width == 10);
     assert(countLines(fast, 15) == 3);
+}
+
+// A NaN width fits nothing, as negative infinity: every path sets the least
+// each line may hold, one cluster or one unbreakable piece.
+@("text_layout.layout.nextLine.nanWidth")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared fast, slow;
+    char[256] buf;
+    assert(prepare(e, fast, "ab cd", f).hasValue && fast.chunked);
+    assert(prepare(e, slow, "ab cd", f).hasValue);
+    slow.dropChunkIndex();
+    assert(lines(e, fast, float.nan, buf) == "a|b|c|d");
+    assert(lines(e, slow, float.nan, buf) == "a|b|c|d");
+    assert(countLines(fast, float.nan) == 4);
+    assert(lineStats(fast, float.nan).lineCount == 4);
+    assert(countLines(fast, -float.infinity) == 4);
+    // A pre-wrap line's width stays a number.
+    assert(prepare(e, slow, "a  b", f, PrepareOptions(whiteSpace: WhiteSpace.preWrap)).hasValue);
+    LineRange line;
+    for (Cursor at; nextLine(slow, float.nan, at, line); at = line.end)
+        assert(line.width == line.width);
 }
