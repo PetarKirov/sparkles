@@ -836,7 +836,11 @@ struct NativeSession
     bool specimenRenderingSet; /// whether the application configured its preview
     NativeCanvas* canvas;    ///
     float frameSeconds = 0;  /// how long the last frame took to build and submit
-    string shotPath;         /// a screenshot to take on the next frame drawn
+    string shotPath;         /// a screenshot the application asked of the next frame drawn
+    /// `--debug shot=PATH`'s screenshot, armed by the loop for the next
+    /// frame drawn: kept apart from the application's (`shotPath`), so
+    /// neither request replaces the other.
+    string scriptedShotPath;
     void delegate(PointerShape) @system setCursor;           ///
     /// Shows or hides the window system's pointer; null where it cannot.
     void delegate(bool visible) @system setCursorVisible;
@@ -3196,18 +3200,11 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
     // between passes without frames of its own.
     bool drawsContinuously() => resizeStress || resizeDrag || cfg.pacing == FramePacing.display
         || (cfg.native.debugging.frames > 0 && presented < cfg.native.debugging.frames);
-    bool shotAsked;
+    // `shot=PATH`: armed before each frame it is due for, until one counts.
+    auto shot = ScriptedShot(cfg.native.debugging.shot, cfg.native.debugging.frames);
     void stressAndBudget()
     {
         lastProgress = MonoTime.currTime;
-        // `shot=PATH`: the frame after this one is captured — the budget's
-        // last, or the second of an open-ended run.
-        if (cfg.native.debugging.shot.length && !shotAsked
-            && (cfg.native.debugging.frames == 0 || presented + 1 >= cfg.native.debugging.frames))
-        {
-            shotAsked = true;
-            session.shotPath = cfg.native.debugging.shot;
-        }
         if (cfg.native.debugging.frames > 0 && presented >= cfg.native.debugging.frames)
             host.quit();
         static if (canDrag)
@@ -3410,6 +3407,7 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
                     continue;
                 }
             FrameOutcome outcome;
+            bool shotArmed; // this pass draws the scripted shot's frame
             {
                 // Ended however the frame ends, a throw included.
                 static if (__traits(hasMember, Wsi, "beginNativeIo"))
@@ -3487,6 +3485,16 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
                     else
                         note(i"native window renderdoc: not in the process; run under renderdoccmd capture");
                 }
+                // Armed before the frame it is due for, so a one-frame run
+                // captures its only frame; a frame that does not count
+                // leaves it armed for the next. The application's own
+                // screenshot, asked from its draw, goes elsewhere.
+                if (const path = shot.due(presented))
+                {
+                    session.scriptedShotPath = path;
+                    shotArmed = true;
+                }
+                timing.capture = ShotCapture.none;
                 outcome = cropped
                     ? drawFrame!draw(*gpu, host, session, request.ground, timing, &beforePresent)
                     : FrameOutcome.again;
@@ -3556,6 +3564,16 @@ private bool drive(alias present, alias handle, alias draw, alias setup, alias s
                     lc.frameDone(FrameResult.presented, now());
                     schedule.noteCost(took); // start to the present's return (`OPL15`)
                     ++presented;
+                    shot.counted(shotArmed, timing.capture);
+                    if (shotArmed && shot.failure != ShotCapture.none)
+                    {
+                        // The frame showed, but no PNG was written: the
+                        // scripted run ends, unsuccessful.
+                        whyNot(i"the scripted shot $(shot.path) was not captured: $(shot.failure == ShotCapture.unsupported ? "the swapchain's images cannot be read back" : "the readback buffer could not be allocated")");
+                        session.scriptedShotPath = null;
+                        ok = false;
+                        host.quit();
+                    }
                     if (presented == cfg.native.debugging.switchPresentModeAt
                         || (modeSwitchedAt && presented == modeSwitchedAt + 30))
                         switchPresentMode(presented);
@@ -3970,6 +3988,56 @@ private struct FrameTiming
     bool collected; /// the slot's previous frame was read (into `late`)
     bool submitted; /// the frame's commands were submitted
     bool shown;     /// and presented without an error
+    ShotCapture capture; /// what became of a screenshot asked of the frame
+}
+
+/// What a frame did with the screenshots asked of it
+/// (`NativeSession.scriptedShotPath`, `NativeSession.shotPath`).
+package enum ShotCapture : ubyte
+{
+    none,        /// no shot was asked, or the frame did not get as far as one
+    written,     /// the PNG was written
+    unsupported, /// the swapchain's images cannot be read back (no `TRANSFER_SRC`)
+    failed,      /// the readback buffer could not be allocated
+}
+
+/// The paths a frame's one capture is written to: the scripted run's, then
+/// the application's unless it is the same; none when neither asked.
+package string[] shotTargets(ref const NativeSession session) @safe pure nothrow
+{
+    string[] paths;
+    if (session.scriptedShotPath.length)
+        paths ~= session.scriptedShotPath;
+    if (session.shotPath.length && session.shotPath != session.scriptedShotPath)
+        paths ~= session.shotPath;
+    return paths;
+}
+
+/**
+The paths a frame's capture is written to, each taken from `session` as it
+is published. The scripted shot (`--debug shot=PATH`) is published only by
+a frame the loop `counted`, so its frame budget sees it; the application's
+(`NativeHost.screenshot`) by any frame `shown` — one presented suboptimal,
+or before a rebuild, was shown, and the application may quit before
+another. The scripted path comes first, and a path both asked for is
+written once. A request not published keeps its path for the next frame.
+*/
+package string[] publishShots(ref NativeSession session, bool counted, bool shown) @safe pure nothrow
+{
+    string[] paths;
+    if (counted && session.scriptedShotPath.length)
+    {
+        paths ~= session.scriptedShotPath;
+        if (session.shotPath == session.scriptedShotPath)
+            session.shotPath = null; // the same path: written once, as both
+        session.scriptedShotPath = null;
+    }
+    if ((counted || shown) && session.shotPath.length)
+    {
+        paths ~= session.shotPath;
+        session.shotPath = null;
+    }
+    return paths;
 }
 
 // Acquires an image, draws the host's operations and the draw phase into it,
@@ -4091,9 +4159,13 @@ private FrameOutcome drawFrame(alias draw)(ref Gpu gpu, ref NativeHost host,
     }
     VkBuffer shot;
     GpuBuffer shotBuffer;
-    if (session.shotPath.length && outcome == FrameOutcome.presented
-        && (gpu.swapchain.usage & VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
-        recordCapture(gpu, cmd, image, corner.width ? corner : gpu.swapchain.extent, shotBuffer);
+    if ((session.shotPath.length || session.scriptedShotPath.length) && outcome == FrameOutcome.presented)
+    {
+        if (!(gpu.swapchain.usage & VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
+            timing.capture = ShotCapture.unsupported;
+        else if (!recordCapture(gpu, cmd, image, corner.width ? corner : gpu.swapchain.extent, shotBuffer))
+            timing.capture = ShotCapture.failed;
+    }
     gpu.profiler.end(*vk, cmd, gpu.sync.frame);
     if (gpu.commands.end(*vk, gpu.sync.frame).hasError)
         return FrameOutcome.deviceLost;
@@ -4128,18 +4200,30 @@ private FrameOutcome drawFrame(alias draw)(ref Gpu gpu, ref NativeHost host,
     zone.end();
     timing.presented = presented.hasError ? presented.error : presented.value;
     gpu.sync.advance();
-    if (shotBuffer.handle !is null)
-    {
-        writeCapture(gpu, shotBuffer, corner.width ? corner : gpu.swapchain.extent,
-            session.shotPath);
-        session.shotPath = null;
-    }
     if (presented.hasError)
-        return Swapchain.needsRecreation(presented.error) ? FrameOutcome.rebuild
+        outcome = Swapchain.needsRecreation(presented.error) ? FrameOutcome.rebuild
             : presented.error == VkResult.VK_ERROR_DEVICE_LOST ? FrameOutcome.deviceLost
             : FrameOutcome.failed;
-    if (Swapchain.needsRecreation(presented.value) || decision.recreate)
-        return FrameOutcome.rebuild;
+    else if (Swapchain.needsRecreation(presented.value) || decision.recreate)
+        outcome = FrameOutcome.rebuild;
+    // Each request is published by its own rule (`publishShots`): the
+    // application's for any frame shown, the scripted one only for a frame
+    // the loop counts. A request not published keeps its path, and the
+    // next frame captures again.
+    if (shotBuffer.handle !is null)
+    {
+        const scripted = session.scriptedShotPath;
+        const paths = publishShots(session, counted: outcome == FrameOutcome.presented,
+            shown: timing.shown);
+        if (paths.length)
+        {
+            writeCapture(gpu, shotBuffer, corner.width ? corner : gpu.swapchain.extent, paths);
+            if (scripted.length && session.scriptedShotPath is null)
+                timing.capture = ShotCapture.written;
+        }
+        else
+            discardCapture(gpu, shotBuffer);
+    }
     return outcome;
 }
 
@@ -4250,8 +4334,8 @@ private void clearTo(ref Gpu gpu, VkCommandBuffer cmd, VkImage image, RgbColor g
 
 // Copies the frame's `extent` of the presentable image, from its top-left
 // corner, into a host-visible buffer, after the frame drew it and before it
-// is presented.
-private void recordCapture(ref Gpu gpu, VkCommandBuffer cmd, VkImage image, VkExtent2D extent,
+// is presented. `false` when the buffer could not be allocated.
+private bool recordCapture(ref Gpu gpu, VkCommandBuffer cmd, VkImage image, VkExtent2D extent,
     out GpuBuffer buffer) @system
 {
     auto device = &gpu.vk.device;
@@ -4259,7 +4343,7 @@ private void recordCapture(ref Gpu gpu, VkCommandBuffer cmd, VkImage image, VkEx
             VkBufferUsageFlagBits.VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             VkMemoryPropertyFlagBits.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
             | VkMemoryPropertyFlagBits.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT).hasError)
-        return;
+        return false;
     transition(*device, cmd, image, VkImageLayout.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
         VkImageLayout.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
         VkPipelineStageFlagBits.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -4276,11 +4360,13 @@ private void recordCapture(ref Gpu gpu, VkCommandBuffer cmd, VkImage image, VkEx
         VkImageLayout.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
         VkPipelineStageFlagBits.VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
         VkPipelineStageFlagBits.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0);
+    return true;
 }
 
-// Waits for the captured frame and writes it as a PNG, in RGBA order.
+// Waits for the captured frame and writes it as a PNG, in RGBA order, to
+// each of `paths`.
 private void writeCapture(ref Gpu gpu, ref GpuBuffer buffer, VkExtent2D extent,
-    string path) @system
+    in string[] paths) @system
 {
     import std.file : write;
     import sparkles.image.png : encodePng;
@@ -4297,7 +4383,159 @@ private void writeCapture(ref Gpu gpu, ref GpuBuffer buffer, VkExtent2D extent,
             pixels[i] = pixels[i + 2];
             pixels[i + 2] = b;
         }
-    write(path, encodePng(pixels, extent.width, extent.height));
+    const png = encodePng(pixels, extent.width, extent.height);
+    foreach (path; paths)
+        write(path, png);
+}
+
+// Frees a capture whose frame did not count, once the device is done with it.
+private void discardCapture(ref Gpu gpu, ref GpuBuffer buffer) @system
+{
+    gpu.vk.device.queueWaitIdle(gpu.vk.queue);
+    buffer.destroy(gpu.vk.device, gpu.memory);
+}
+
+/**
+`--debug shot=PATH frames=N`'s capture: due for the frame that would be the
+budget's last counted one — the second of an open-ended run (`frames` 0) —
+and due again for every later frame until one it was armed for counts. A
+present the swapchain rejects, or one followed by a rebuild, does not count,
+so the frame after it captures in its place. A frame armed for it that
+counts without writing the PNG fails the shot: the run then ends, unsuccessful.
+*/
+package struct ScriptedShot
+{
+    string path; /// where the PNG goes; empty for no shot
+    uint frames; /// the run's budget of counted frames; 0 when open-ended
+    private bool taken;
+    private ShotCapture failure_;
+
+    /// The path the frame drawn after `presented` counted frames captures
+    /// into; null when it is not due.
+    string due(uint presented) const @safe pure nothrow @nogc
+        => path.length && !taken && (frames == 0 ? presented >= 1 : presented + 1 >= frames) ? path : null;
+
+    /// A frame counted: if it was `armed`, the shot is taken, by what
+    /// the frame did with it (`capture`).
+    void counted(bool armed, ShotCapture capture) @safe pure nothrow @nogc
+    {
+        taken |= armed;
+        if (armed && capture != ShotCapture.written)
+            failure_ = capture == ShotCapture.none ? ShotCapture.failed : capture;
+    }
+
+    /// Why the shot was taken without a PNG; `none` while it has not failed.
+    ShotCapture failure() const @safe pure nothrow @nogc => failure_;
+}
+
+///
+@("ui_app.native_loop.ScriptedShot.oneFrameAndRetries")
+@safe pure nothrow @nogc
+unittest
+{
+    // A one-frame run captures its first frame, armed before it is drawn.
+    auto one = ScriptedShot("one.png", 1);
+    assert(one.due(0) == "one.png");
+    // Its present is rejected: nothing counted, so the retry is armed too.
+    assert(one.due(0) == "one.png");
+    one.counted(true, ShotCapture.written);
+    assert(one.due(1) is null);
+    assert(one.failure == ShotCapture.none);
+
+    // A ten-frame run captures its tenth, through a rejected present.
+    auto ten = ScriptedShot("ten.png", 10);
+    foreach (uint presented; 0 .. 9)
+    {
+        assert(ten.due(presented) is null);
+        ten.counted(false, ShotCapture.none);
+    }
+    assert(ten.due(9) == "ten.png");
+    assert(ten.due(9) == "ten.png", "the rejected tenth frame's retry");
+    ten.counted(true, ShotCapture.written);
+    assert(ten.due(10) is null);
+
+    // An open-ended run captures its second frame, once.
+    auto open = ScriptedShot("open.png", 0);
+    assert(open.due(0) is null && open.due(1) == "open.png");
+    open.counted(true, ShotCapture.written);
+    assert(open.due(2) is null);
+
+    // No path, no shot.
+    assert(ScriptedShot(null, 1).due(0) is null);
+}
+
+@("ui_app.native_loop.ScriptedShot.counted.withoutAPng")
+@safe pure nothrow @nogc
+unittest
+{
+    // A swapchain without TRANSFER_SRC presents the frame but reads nothing
+    // back: the shot is taken, and failed.
+    auto unsupported = ScriptedShot("out.png", 1);
+    unsupported.counted(true, ShotCapture.unsupported);
+    assert(unsupported.due(1) is null);
+    assert(unsupported.failure == ShotCapture.unsupported);
+    // The readback buffer was not allocated.
+    auto failed = ScriptedShot("out.png", 1);
+    failed.counted(true, ShotCapture.failed);
+    assert(failed.failure == ShotCapture.failed);
+    // A frame that counts unarmed fails nothing.
+    auto early = ScriptedShot("out.png", 2);
+    early.counted(false, ShotCapture.none);
+    assert(early.failure == ShotCapture.none);
+}
+
+@("ui_app.native_loop.scriptedShotSurvivesAnApplicationScreenshot")
+@system unittest
+{
+    // A one-frame scripted capture to out.png, and the application asking
+    // for other.png from its draw: the frame is written to both, the
+    // scripted path first, and neither request replaces the other.
+    NativeSession session;
+    NativeHost host;
+    host.session_ = &session;
+    session.scriptedShotPath = "out.png"; // armed by the loop
+    host.screenshot("other.png"); // the application's, from its draw
+    assert(session.scriptedShotPath == "out.png");
+    assert(shotTargets(session) == ["out.png", "other.png"]);
+    // The same path asked twice is written once.
+    host.screenshot("out.png");
+    assert(shotTargets(session) == ["out.png"]);
+    // The application's alone; nothing asked.
+    session.scriptedShotPath = null;
+    assert(shotTargets(session) == ["out.png"]);
+    session.shotPath = null;
+    assert(shotTargets(session).length == 0);
+}
+
+@("ui_app.native_loop.publishShots.anApplicationShotOfASuboptimalFrame")
+@safe unittest
+{
+    // A frame presented suboptimal is shown but not counted (a rebuild
+    // follows): the application's shot, asked from a draw that then quits,
+    // is written; the scripted one waits for a counted frame.
+    NativeSession session;
+    session.scriptedShotPath = "out.png";
+    session.shotPath = "app.png";
+    assert(publishShots(session, counted: false, shown: true) == ["app.png"]);
+    assert(session.shotPath is null && session.scriptedShotPath == "out.png");
+    // A counted frame publishes the scripted shot.
+    assert(publishShots(session, counted: true, shown: true) == ["out.png"]);
+    assert(session.scriptedShotPath is null);
+    // A frame not shown publishes nothing, and both requests wait.
+    session.scriptedShotPath = "out.png";
+    session.shotPath = "app.png";
+    assert(publishShots(session, counted: false, shown: false).length == 0);
+    assert(session.shotPath == "app.png" && session.scriptedShotPath == "out.png");
+    // Both on a counted frame, the scripted first; one path asked twice, once.
+    assert(publishShots(session, counted: true, shown: true) == ["out.png", "app.png"]);
+    session.scriptedShotPath = session.shotPath = "same.png";
+    assert(publishShots(session, counted: true, shown: true) == ["same.png"]);
+    assert(session.shotPath is null && session.scriptedShotPath is null);
+    // Shown but not counted, the application asking for the scripted path:
+    // the application's shot is written, and the scripted one still waits.
+    session.scriptedShotPath = session.shotPath = "same.png";
+    assert(publishShots(session, counted: false, shown: true) == ["same.png"]);
+    assert(session.shotPath is null && session.scriptedShotPath == "same.png");
 }
 
 // A template arm is analysed only where it is instantiated: without this the
