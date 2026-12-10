@@ -35,6 +35,9 @@ enum LayoutErrorKind : ubyte
     /// The optimal line breaker found no way to set the paragraph (`at` is
     /// base's `WrapStatus`).
     noFeasibleBreaks,
+    /// A width, or a sum of widths, stretch or shrink, past what the optimal
+    /// line breaker's fixed-point arithmetic represents.
+    outOfRange,
 }
 
 /// A failure, with the item or byte offset it concerns where one does.

@@ -9,9 +9,10 @@ sequence at or above each odd level from the highest down is reversed. A
 right-to-left run is drawn shaped right-to-left in `[x, x + width)`.
 Pretext leaves this to the browser; a painter here gets it ready to draw.
 
-With a `justify` width, the line's inner spaces stretch to fill it (CSS
+With a `justify` width, the line's inner spaces stretch alike to fill it (CSS
 `text-align: justify`), or shrink to it when the line is wider (as an
-optimal break may set it), except on a line that ends at a forced break.
+optimal break may set it), each by its share of their width, except on a
+line that ends at a forced break.
 */
 module sparkles.text_layout.paint;
 
@@ -180,16 +181,20 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
     }
 
     // 3. Positions, left to right, with padding per item run and justification.
-    float stretch = 0;
+    // Inner spaces stretch alike; they shrink each by its share of their
+    // width, so none goes past zero and the pen never moves back.
+    float stretch = 0, shrink = 0;
     if (options.justify == options.justify && !line.forced && innerSpaces)
     {
-        // Shrinking too, as an optimal break may ask; never past zero-width spaces.
         float spaceWidth = 0;
         foreach (ref sp; spans[0 .. count])
             if (sp.space && p.kinds[sp.segment] != SegmentKind.tab)
                 spaceWidth += sp.width;
         const room = options.justify - line.width;
-        stretch = room > -spaceWidth ? room / innerSpaces : -spaceWidth / innerSpaces;
+        if (room >= 0)
+            stretch = room / innerSpaces;
+        else if (spaceWidth > 0)
+            shrink = room > -spaceWidth ? -room / spaceWidth : 1;
     }
     float x = 0;
     foreach (vi; 0 .. count)
@@ -202,7 +207,7 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
         if (sp.space)
         {
             const kind = p.kinds[sp.segment];
-            const w = sp.width + (kind == SegmentKind.tab ? 0 : stretch);
+            const w = kind == SegmentKind.tab ? sp.width : sp.width + stretch - sp.width * shrink;
             if (options.keepSpaces)
                 onRun(LineRun(p.text[p.piece(sp.segment, sp.piece).start .. p.piece(sp.segment, sp.piece).end], item,
                     noFace, sp.level,
@@ -300,4 +305,29 @@ version (unittest)
     size_t n;
     const w = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line);
     assert(xs == [0f, 20, 50] && w == line.width);
+}
+
+// Shrinking spaces of different sizes takes from each in proportion to its
+// width: none goes negative, and the pen never moves backwards.
+@("text_layout.paint.lineRuns.justifyShrinksInProportion")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font small;
+    fixedSetup(e, small, 2); // 1 px per scalar
+    const big = Font(small.stack, 10); // 5 px per scalar
+    Prepared p;
+    InlineItem[2] items = [InlineItem.of("a ", small), InlineItem.of("b c d", big)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    LineRange line;
+    assert(nextLine(p, 17, Cursor.init, line) && line.width == 17); // "a b c"
+    float[3] xs;
+    size_t n;
+    // 3 px of the 6 px of space taken: half of each space.
+    const w = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line, PaintOptions(14));
+    assert(n == 3 && xs == [0f, 1.5f, 9] && w == 14);
+    // All of it: the spaces close up, none past zero.
+    n = 0;
+    const tight = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line, PaintOptions(11));
+    assert(n == 3 && xs == [0f, 1, 6] && tight == 11);
 }

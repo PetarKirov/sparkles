@@ -14,7 +14,8 @@ $(UL
     $(LI any other break opportunity is a penalty of 0; a forced break ends a
     paragraph-like run whose last line is set ragged.)
 )
-Each line's demerits are `(linePenalty + badness)² + penalty²`, plus
+Each line's demerits are `(linePenalty + badness)² + penalty²` (`− penalty²`
+for a negative penalty, which rewards the break), plus
 `adjacentDemerits` between lines whose fitness classes are not adjacent,
 `doubleHyphenDemerits` for two hyphenated lines in a row and
 `finalHyphenDemerits` for a hyphen on the next-to-last line; badness is
@@ -117,6 +118,10 @@ scratch and the lines; move-only. Reuse one across calls to reuse storage.
 struct OptimalBreaker
 {
     private enum double unit = 4096; // fixed-point steps per pixel
+    // The widest width, or sum of widths, stretch or shrink, the breaker
+    // takes: 2⁵² steps, exact in a double and far inside a `long` and the
+    // solver's checked sums of them.
+    private enum double maxPixels = 2.0 ^^ 40;
 
     // The lowered paragraph.
     private Vec!WrapPrimitive primitives_;
@@ -169,6 +174,13 @@ struct OptimalBreaker
     /**
     Breaks `p` into lines as wide as `widths`, one per line, the last
     repeating: how a paragraph flows around an obstacle.
+
+    Fails with `invalidArgument` for no widths, a negative or non-finite
+    one, options outside their domains or a `pre-wrap` paragraph, and with
+    `outOfRange` for a width, or a paragraph's total width, stretch or
+    shrink, past 2⁴⁰ px: past what the breaker's fixed point represents;
+    and for a negative advance (a segment, padding or hyphen narrowed past
+    zero by letter spacing), which boxes and glue cannot carry.
     */
     LayoutResult!(const(OptimalLine)[]) breakLines(ref const Prepared p, scope const(float)[] widths,
         in JustifyOptions options = JustifyOptions.init) return @safe nothrow @nogc
@@ -180,6 +192,8 @@ struct OptimalBreaker
         foreach (w; widths)
             if (!(w >= 0 && w < float.infinity))
                 return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.invalidArgument);
+            else if (w > maxPixels)
+                return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.outOfRange);
         if (p.options.whiteSpace != WhiteSpace.normal)
             return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.invalidArgument);
         if (!(options.spaceStretch >= 0 && options.spaceShrink >= 0 && options.spaceShrink <= 1
@@ -198,7 +212,8 @@ struct OptimalBreaker
             || options.hyphenPenalty != loweredOptions_.hyphenPenalty)
         {
             loweredRevision_ = 0; // until lowering completes
-            lower(p, options);
+            if (!lower(p, options))
+                return layoutErr!(const(OptimalLine)[])(LayoutErrorKind.outOfRange);
             loweredRevision_ = p.revision;
             loweredOptions_ = options;
         }
@@ -258,8 +273,8 @@ struct OptimalBreaker
             import std.math : ceil;
             const b = pl.overfull || ragged ? badness : ceil(badness - 1e-9);
             double d = (options.linePenalty + b) * (options.linePenalty + b);
-            if (e.tag == OpportunityTag.optional)
-                d += cast(double) e.penalty * e.penalty;
+            if (e.tag == OpportunityTag.optional) // a negative penalty's square is a credit
+                d += (e.penalty < 0 ? -1.0 : 1.0) * e.penalty * e.penalty;
             if (hasPrevious)
             {
                 const diff = cast(int) line.fitness - cast(int) previous;
@@ -280,9 +295,14 @@ struct OptimalBreaker
         return layoutOk!(const(OptimalLine)[])(lines_[]);
     }
 
-    // Lowers `p` to primitives and endpoints, and the prefix sums the provider reads.
-    private void lower(ref const Prepared p, in JustifyOptions o) @safe nothrow @nogc
+    // Lowers `p` to primitives and endpoints, and the prefix sums the provider
+    // reads. False when an advance, coefficient or sum the provider converts
+    // to fixed point is negative, past `maxPixels` or not a number: nothing
+    // lowered may be used then. Every advance being nonnegative is what makes
+    // the widths grow with a line's end (the tail certificate in `measure`).
+    private bool lower(ref const Prepared p, in JustifyOptions o) @safe nothrow @nogc
     {
+        static bool representable(double px) => px >= 0 && px <= maxPixels;
         const n = p.length;
         primitives_.clear(releaseStorage: false);
         endpoints_.clear(releaseStorage: false);
@@ -315,6 +335,9 @@ struct OptimalBreaker
         width_[0] = space_[0] = stretch_[0] = shrink_[0] = 0;
         size_t endpointCount;
         size_t lastItem = size_t.max;
+        // What a line's natural width may add to the prefix sums: an item's
+        // padding paid again, and a hyphen.
+        double reserve = 0;
         foreach (i; 0 .. n)
         {
             const kind = p.kinds[i];
@@ -336,9 +359,12 @@ struct OptimalBreaker
                 // inside the item pays it again: see `naturalWidth`).
                 const item = p.itemOf(i);
                 if (item != lastItem)
-                    dw += p.itemInfo[item].extraWidth;
+                {
+                    const extra = p.itemInfo[item].extraWidth;
+                    dw += extra;
+                    reserve = extra > reserve ? extra : reserve;
+                }
                 lastItem = item;
-                prim.advance = units(dw);
                 break;
             case SegmentKind.space:
                 prim.kind = PrimitiveKind.glue;
@@ -346,12 +372,13 @@ struct OptimalBreaker
                 dw = w;
                 ds = w * o.spaceStretch;
                 dk = w * o.spaceShrink;
-                prim.advance = units(dw);
-                prim.stretch = units(ds);
-                prim.shrink = units(dk) < prim.advance ? units(dk) : prim.advance;
                 break;
             case SegmentKind.softHyphen:
                 prim.kind = PrimitiveKind.discretionary;
+                const hyphen = p.itemInfo[p.itemOf(i)].hyphenWidth;
+                if (!representable(hyphen))
+                    return false;
+                reserve = hyphen > reserve ? hyphen : reserve;
                 break;
             case SegmentKind.zeroWidthBreak:
                 prim.kind = PrimitiveKind.penalty;
@@ -361,12 +388,29 @@ struct OptimalBreaker
             case SegmentKind.hardBreak:
                 assert(false, "pre-wrap is refused before lowering");
             }
-            primitives_[i] = prim;
-            records_[i] = SourceRecord(start, end, ProvenanceKind.original, i);
+            // No advance or coefficient is negative (a letter spacing tighter
+            // than its glyphs): boxes and glue have none, and each sum below
+            // then bounds every term in it.
+            if (!(representable(dw) && representable(ds) && representable(dk)))
+                return false;
             width_[i + 1] = width_[i] + dw;
             space_[i + 1] = space_[i] + (kind == SegmentKind.space ? dw : 0);
             stretch_[i + 1] = stretch_[i] + ds;
             shrink_[i + 1] = shrink_[i] + dk;
+            // Every width converted to fixed point, here or in `measure`, is at
+            // most one of these sums (with the reserve, twice): checked before
+            // any is converted. A NaN fails the check too.
+            if (!(width_[i + 1] + 2 * reserve <= maxPixels && stretch_[i + 1] <= maxPixels
+                    && shrink_[i + 1] <= maxPixels))
+                return false;
+            prim.advance = units(dw);
+            if (kind == SegmentKind.space)
+            {
+                prim.stretch = units(ds);
+                prim.shrink = units(dk) < prim.advance ? units(dk) : prim.advance;
+            }
+            primitives_[i] = prim;
+            records_[i] = SourceRecord(start, end, ProvenanceKind.original, i);
 
             const f = p.flags[i];
             const last = i + 1 == n;
@@ -398,7 +442,9 @@ struct OptimalBreaker
                 hyphens_ ~= hyphen;
                 e.pre = hyphens_[][$ - 1 .. $];
             }
-            if (kind == SegmentKind.softHyphen && (last || f & SegmentFlag.mandatory))
+            // A penalty or discretionary at a forced endpoint is that endpoint's.
+            if ((kind == SegmentKind.softHyphen || kind == SegmentKind.zeroWidthBreak)
+                && (last || f & SegmentFlag.mandatory))
                 primitives_[i].opportunity = OpportunityTag.forced;
             endpoints_[endpointCount] = e;
             endpointSegment_[endpointCount++] = cast(uint) (i + 1);
@@ -433,6 +479,7 @@ struct OptimalBreaker
                 firstEndpoint_[i] = cast(uint) k;
             }
         }
+        return true;
     }
 
     private static long units(double px) @safe pure nothrow @nogc => cast(long) (px * unit + 0.5);
@@ -837,4 +884,85 @@ version (unittest)
     // Without shrink "aaaa bbbb" (45 px) no longer fits 44 px.
     const rigid = kp.breakLines(p, 44, JustifyOptions(spaceShrink: 0)).value;
     assert(lineText(p, rigid[0].range) == "aaaa");
+}
+
+// A zero-width space ending the paragraph is its forced end, as a soft
+// hyphen there is.
+@("text_layout.justify.breakLines.trailingZeroWidthSpace")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "abc\u200B", f).hasValue);
+    OptimalBreaker kp;
+    const r = kp.breakLines(p, 100);
+    assert(r.hasValue && r.value.length == 1 && lineText(p, r.value[0].range) == "abc");
+}
+
+// Widths and coefficients past the fixed-point range are refused with
+// `outOfRange` before any reaches the conversion.
+@("text_layout.justify.breakLines.outOfRange")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.prepare : InlineItem, prepareInline;
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "aa bb cc", f).hasValue);
+    OptimalBreaker kp;
+    assert(kp.breakLines(p, 1e16f).error.kind == LayoutErrorKind.outOfRange);
+    assert(kp.breakLines(p, 50, JustifyOptions(spaceStretch: float.infinity)).error.kind
+        == LayoutErrorKind.outOfRange);
+    assert(kp.breakLines(p, 50, JustifyOptions(spaceStretch: 1e30f)).error.kind == LayoutErrorKind.outOfRange);
+    assert(kp.breakLines(p, 1e9f).value.length == 1, "a wide but representable width sets one line");
+    InlineItem[2] items = [InlineItem.of("aa ", f, false, float.infinity), InlineItem.of("bb", f)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    assert(kp.breakLines(p, 50).error.kind == LayoutErrorKind.outOfRange);
+    assert(kp.breakLines(p, 50).error.kind == LayoutErrorKind.outOfRange, "a refused lowering is not kept");
+}
+
+// A negative discretionary penalty lowers a line's demerits, as base's
+// solver charges it: `(l + b)² − p²`.
+@("text_layout.justify.breakLines.negativePenaltyDemerits")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "a\u00ADbbbb", f).hasValue);
+    OptimalBreaker kp;
+    const lines = kp.breakLines(p, 10, JustifyOptions(hyphenPenalty: -50)).value;
+    assert(lines.length == 2 && lines[0].range.hyphenated && lines[0].range.width == 10);
+    assert(lines[0].demerits == 10 * 10 - 50 * 50);
+    double total = 0;
+    foreach (ref l; lines)
+        total += l.demerits;
+    assert(total == kp.stats.demerits);
+}
+
+// Every advance is checked before the fixed-point conversion: one far
+// negative, or negative at all (letter spacing tighter than the glyphs),
+// is refused rather than converted.
+@("text_layout.justify.breakLines.negativeAdvances")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    OptimalBreaker kp;
+    f.letterSpacing = -1e20f;
+    assert(prepare(e, p, "a", f).hasValue);
+    assert(kp.breakLines(p, 50).error.kind == LayoutErrorKind.outOfRange);
+    f.letterSpacing = -6;
+    assert(prepare(e, p, "aa bb", f).hasValue);
+    assert(kp.breakLines(p, 50).error.kind == LayoutErrorKind.outOfRange);
+    // Tracking tighter but not past the glyphs is ordinary.
+    f.letterSpacing = -1;
+    assert(prepare(e, p, "aa bb", f).hasValue);
+    assert(kp.breakLines(p, 50).value.length == 1);
 }
