@@ -31,6 +31,7 @@ import core.time : MonoTime;
 
 import std.regex : Regex, matchAll, regex;
 
+import sparkles.base.buffer : UniqueBuffer;
 import sparkles.base.text.seek : isGraphemeBoundary, nextWordSegment, previousWordSegment;
 import sparkles.base.text.unicode_tables : simpleCaseFold;
 import sparkles.text_buffer.change_set : Edit;
@@ -678,7 +679,7 @@ ReplaceResult replaceAll(ref EditorState state, const SearchPattern pattern,
     if (sink.edits.length == 0)
         return result;
     size_t skipped;
-    result.effects = replaceSpansInPlace(state, sink.edits, now, skipped);
+    result.effects = replaceSpansInPlace(state, sink.edits[], now, skipped);
     result.skippedProtected = skipped;
     result.replaced = changedText(result.effects) ? sink.edits.length - skipped : 0;
     return result;
@@ -705,6 +706,30 @@ unittest
     assert(field.text == "cat, Cat and CAT" && field.state.selection == before);
     field.run(EditCommand.of(EditKind.redo));
     assert(field.text == "dog, dog and dog");
+}
+
+// Many replacements, the replacement text shared by every edit: the edits
+// grow past any first allocation, and each reference to the shared text is
+// released once. A GC array grown by appending blits its elements without
+// their copy constructor and then finalizes both blocks, which released the
+// shared text early; a collection afterwards then wrote to freed memory.
+@("editor.search.manyReplacementsShareTheirText")
+@system nothrow
+unittest
+{
+    import core.memory : GC;
+
+    char[4 * 200] source;
+    foreach (i; 0 .. 200)
+        source[4 * i .. 4 * i + 4] = "cat ";
+    auto field = EditorField.make(source[].idup);
+    const r = replaceAll(field, SearchPattern.compile(SearchQuery("cat")), "dog");
+    assert(r.ok && r.replaced == 200);
+    GC.collect();
+    GC.collect();
+    foreach (i; 0 .. 200)
+        source[4 * i .. 4 * i + 4] = "dog ";
+    assert(field.text == source[]);
 }
 
 /// Groups in a regular expression's replacement.
@@ -837,7 +862,10 @@ struct Replacements
     bool expand;
     string replacement;
     Text literal;
-    Edit[] edits;
+    // Not a GC array: growing one blits its elements into the new block
+    // without their copy constructor, and the collector finalizes both
+    // blocks, so every `Text` a reallocation moved was released twice.
+    UniqueBuffer!(Edit, 4) edits;
 
     void put(size_t start, size_t end) @safe pure nothrow
     {
