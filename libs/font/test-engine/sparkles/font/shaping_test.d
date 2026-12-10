@@ -271,6 +271,37 @@ unittest
     }
 }
 
+/// The workspace probe is `@safe` rather than a whole-function `@trusted`
+/// boundary: it reads only through `Unique`'s safe borrow.
+@("shaping.hasPointWorkspace.notTrusted")
+@safe pure nothrow @nogc
+unittest
+{
+    static foreach (attribute; __traits(getFunctionAttributes, Shaper.hasPointWorkspace))
+        static assert(attribute != "@trusted", "hasPointWorkspace must not trust its whole body");
+}
+
+/**
+FTB4: a shaper makes its phantom point workspace (2.6 MiB) only when a run
+needs one: not for horizontal runs of a face whose advances `hmtx` and
+`HVAR` give, at any coordinates; for vertical metrics, at once.
+*/
+@("shaping.FTB4.pointWorkspaceOnNeed")
+@system
+unittest
+{
+    if (fontsPath() is null)
+        return skipTest("SPARKLES_FONTS_PATH is unset");
+    auto inst = instanceOf(bundled("NotoSans.ttf"), [UserCoordinate(Tag("wght"), 437 << 16)]);
+    auto s = Shaper(inst);
+    assert(!s.hasPointWorkspace);
+    Outputs o;
+    assert(o.shape(s, ShapeRequest("mHo", 0, 3, latin, true, null, true, true)).hasValue);
+    assert(!s.hasPointWorkspace, "HVAR gives the varied advances");
+    assert(shapeVertical(s, o, "mHo", Tag("Latn")).hasValue);
+    assert(s.hasPointWorkspace, "vertical metrics decode phantom points");
+}
+
 /// FTS1, FTS3: at nondefault coordinates the shaped advance is the library's FTM18 advance.
 @("shaping.FTS3.variableAdvances")
 @system

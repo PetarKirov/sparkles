@@ -650,8 +650,22 @@ package(sparkles.font) struct AdvanceSource
         return fontOk(AdvanceSource(m.value, h.value, true));
     }
 
+    /**
+    Whether `advance` decodes phantom points into its workspace: a varied
+    face without `HVAR` but with `gvar`. Otherwise the workspace is never
+    touched, and a caller can do without one (`advance(gid, inst, null)`).
+    */
+    bool needsPoints(scope const ref Instance inst) const scope
+        => varied_ && phantom_ && inst.face.has(Tag("gvar"));
+
     FontResult!DesignValue advance(uint gid, scope const ref Instance inst,
         scope ref PointWorkspace ws) const scope
+        => advance(gid, inst, &ws);
+
+    /// ditto, with `ws` null where `needsPoints` is false.
+    FontResult!DesignValue advance(uint gid, scope const ref Instance inst,
+        scope PointWorkspace* ws) const scope
+    in (ws !is null || !needsPoints(inst), "phantom points need a workspace")
     {
         const a = hmtx_.advance(gid);
         if (a.hasError)
@@ -660,7 +674,7 @@ package(sparkles.font) struct AdvanceSource
         if (!varied_)
             return fontOk!DesignValue(stored);
         if (phantom_)
-            return inst.face.has(Tag("gvar")) ? phantomAdvance(inst, gid, ws)
+            return inst.face.has(Tag("gvar")) ? phantomAdvance(inst, gid, *ws)
                 : fontOk!DesignValue(stored);
         if (broken_)
             return fontErr!DesignValue(error_);

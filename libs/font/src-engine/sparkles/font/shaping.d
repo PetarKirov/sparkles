@@ -148,9 +148,12 @@ when an allocation failed, and `shape` returns that error. A
 default-initialized `Shaper` shapes nothing: `unsupportedEngine`.
 
 Building one allocates (FTB4): HarfBuzz's objects, and the callback state
-the library's advances and origins read — a `PointWorkspace` of about
-2.6 MiB among it — once, in a `Unique`. Shaping allocates only inside
-HarfBuzz, whose buffer the run's length bounds.
+the library's advances and origins read, once, in a `Unique`. Shaping
+allocates inside HarfBuzz, whose buffer the run's length bounds, and once
+more the first time a run needs phantom points (a varied face without
+`HVAR`, or vertical metrics): a `PointWorkspace` of about 2.6 MiB, kept
+for the shaper's life. Most faces never need it, and a text engine opens
+dozens of shapers.
 */
 struct Shaper
 {
@@ -199,8 +202,8 @@ struct Shaper
             hb_font_set_var_coords_normalized(parent_, coords.ptr, cast(uint) inst.coords.length);
         }();
 
-        // The one allocation of the library's side, made here at setup:
-        // the advance callbacks decode phantom points into its workspace.
+        // The library's side: what the advance callbacks read (its phantom
+        // point workspace is made on first need).
         advances_ = makeUnique!(AdvanceState, Mallocator, false)();
         if (advances_.empty)
         {
@@ -258,6 +261,9 @@ struct Shaper
 
     /// `FontError.init` when the shaper is ready; otherwise why it is not.
     FontError status() const scope => status_;
+
+    /// Whether a run has needed phantom points, and so the 2.6 MiB workspace was made.
+    bool hasPointWorkspace() const scope => !advances_.empty && !advances_.get.points.empty;
 
     /**
     Selects another instance of the same borrowed file and collection member,
@@ -519,8 +525,9 @@ private enum long rawPerPosition = designSubunits / positionsPerUnit;
 /**
 What the advance and origin callbacks read: the instance, the HarfBuzz
 font they defer to where the face defines no vertical metrics, the
-workspace phantom points decode into, and the first error a callback
-gave, which `shape` returns in place of the run.
+workspace phantom points decode into (made on first need: `workspace`),
+and the first error a callback gave, which `shape` returns in place of
+the run.
 */
 private struct AdvanceState
 {
@@ -529,7 +536,23 @@ private struct AdvanceState
     FontError horizontalError;
     hb_font_t* parent;
     FontError error;
-    PointWorkspace points;
+    Unique!(PointWorkspace, Mallocator, false) points;
+}
+
+/// `state`'s phantom point workspace, made on first need; null, with the
+/// error kept, when it cannot be.
+private PointWorkspace* workspace(AdvanceState* state) @system nothrow @nogc
+{
+    if (state.points.empty)
+    {
+        state.points = makeUnique!(PointWorkspace, Mallocator, false)();
+        if (state.points.empty)
+        {
+            keepFirst(state, limitError(FontLimit.engineBuffer, Tag.init, 0));
+            return null;
+        }
+    }
+    return state.points.ptr;
 }
 
 /// Records `error` unless an earlier one is kept.
@@ -562,7 +585,14 @@ private extern (C) hb_position_t advanceThunk(hb_font_t*, void* fontData, hb_cod
         keepFirst(state, state.horizontalError);
         return 0;
     }
-    const a = state.horizontal.advance(glyph, state.instance, state.points);
+    PointWorkspace* ws;
+    if (state.horizontal.needsPoints(state.instance))
+    {
+        ws = workspace(state);
+        if (ws is null)
+            return 0;
+    }
+    const a = state.horizontal.advance(glyph, state.instance, ws);
     if (a.hasError)
     {
         keepFirst(state, a.error);
@@ -583,7 +613,10 @@ private extern (C) hb_position_t verticalAdvanceThunk(hb_font_t*, void* fontData
     hb_codepoint_t glyph, void*) @system nothrow @nogc
 {
     auto state = cast(AdvanceState*) fontData;
-    const a = verticalAdvance(state.instance, glyph, state.points);
+    auto ws = workspace(state);
+    if (ws is null)
+        return 0;
+    const a = verticalAdvance(state.instance, glyph, *ws);
     if (a.hasError)
     {
         keepFirst(state, a.error);
@@ -608,7 +641,10 @@ private extern (C) hb_bool_t verticalOriginThunk(hb_font_t*, void* fontData, hb_
 {
     auto state = cast(AdvanceState*) fontData;
     *x = *y = 0;
-    const h = advance(state.instance, glyph, state.points);
+    auto ws = workspace(state);
+    if (ws is null)
+        return true;
+    const h = advance(state.instance, glyph, *ws);
     if (h.hasError)
     {
         keepFirst(state, h.error);
@@ -618,7 +654,7 @@ private extern (C) hb_bool_t verticalOriginThunk(hb_font_t*, void* fontData, hb_
     if (!toPosition(h.value.design.raw, half))
         keepFirst(state, FontError(FontErrorKind.arithmeticExhausted));
     *x = half / 2;
-    const o = verticalOrigin(state.instance, glyph, state.points);
+    const o = verticalOrigin(state.instance, glyph, *ws);
     if (o.hasError)
     {
         keepFirst(state, o.error);

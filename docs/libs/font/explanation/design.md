@@ -24,7 +24,10 @@ each glyph. This retains borrowed table views, not font bytes or a glyph cache.
 
 `Shaper.reinstance` selects new coordinates or size for the same borrowed file
 allocation and collection member. It updates both HarfBuzz fonts and the
-advance source while retaining the objects and the 2.6 MiB point workspace.
+advance source while retaining the objects and, once made, the 2.6 MiB point
+workspace. A shaper makes that workspace the first time a run needs phantom
+points (a varied face without `HVAR`, or vertical metrics), not at setup:
+most faces never need it, and a text engine holds a shaper per face.
 Different storage is refused even when its content is identical. The Vulkan
 canvas retains a shaper only while its exact borrowed file remains bound in
 an interface, specimen, or fallback context; replacing the last binding drops
