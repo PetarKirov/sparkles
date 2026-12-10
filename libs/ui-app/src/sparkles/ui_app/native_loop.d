@@ -4157,8 +4157,12 @@ private FrameOutcome drawFrame(alias draw)(ref Gpu gpu, ref NativeHost host,
         clearTo(gpu, cmd, image, ground, session.transparent);
         outcome = FrameOutcome.again;
     }
-    VkBuffer shot;
     GpuBuffer shotBuffer;
+    // A capture whose frame never reached the queue is no one's to free:
+    // the frame's commands, which name it, were never submitted.
+    scope (exit)
+        if (!timing.submitted && shotBuffer.handle !is null)
+            shotBuffer.destroy(gpu.vk.device, gpu.memory);
     if ((session.shotPath.length || session.scriptedShotPath.length) && outcome == FrameOutcome.presented)
     {
         if (!(gpu.swapchain.usage & VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
