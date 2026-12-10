@@ -1158,12 +1158,16 @@ if (isImageSource!Images)
                 {
                     if (c.isEscape)
                         continue;
-                    dchar[16] decoded; // a longer cluster draws its first sixteen
+                    // One cluster may take a whole shaping call; a longer
+                    // one, which no call shapes, draws its first code point
+                    // unshaped, counted (`UVK19`).
+                    dchar[maxClusterQuads] decoded;
                     const got = convertPrefix(c.slice, decoded[], UtfMode.replacement);
                     const cps = cast(const(uint)[]) decoded[0 .. got.written];
                     if (!cps.length)
                         continue;
-                    bool mapped = true;
+                    const whole = got.consumed == c.slice.length;
+                    bool mapped = whole;
                     foreach (cp; cps)
                         mapped &= !shownCodepoint(cp) || images.interfaceMaps(step, bold, cast(dchar) cp);
                     if (mapped)
@@ -1186,7 +1190,9 @@ if (isImageSource!Images)
                     const cellsPx = (c.width > 0 ? c.width : 1) * m_.cellW;
                     const request = GlyphRequest(cast(dchar) cps[0], style, emojiPresentation(cps),
                         colour, background, cellsPx, s.size);
-                    if (place(cps, request) == GlyphOutcome.drawn)
+                    if (!whole)
+                        report.count(Degradation.unshapedCluster);
+                    else if (place(cps, request) == GlyphOutcome.drawn)
                         continue;
                     // One grapheme, its spacing after it in the run's direction:
                     // the glyph at the pen either way (right to left, the
@@ -2327,6 +2333,31 @@ unittest
     const before = p.report[Degradation.glyphMiss];
     assert(p.flowTextPx(70, text, 0, 0, v4(1, 1, 1, 1)) == 7 + 7 + 63 * 3);
     assert(p.instances.length == 64 && p.report[Degradation.glyphMiss] == before, "every glyph drawn");
+}
+
+/// One grapheme cluster takes the whole of a shaping call: a letter and
+/// sixteen marks reach the shaper whole. A cluster longer than a call
+/// draws its first code point, counted as unshaped.
+@("ui_vulkan.painter.aLongClusterIsShapedWhole")
+@safe pure nothrow @nogc
+unittest
+{
+    Painter!FakeInterface p;
+    p.begin(Size(200, 100), metrics10x20);
+    enum marks16 = "́́́́́́́́́́́́́́́́";
+    // `a` and every mark 7 px in the stand-in.
+    assert(p.flowWidthPx(70, "a" ~ marks16) == 17 * 7);
+    assert(p.images.calls == 1 && p.images.lengths[0] == 17, "every mark shaped");
+    assert(p.flowWidthPx(70, "ia" ~ marks16 ~ "i") == 3 + 17 * 7 + 3);
+    assert(p.images.calls == 2 && p.images.lengths[1] == 19);
+
+    // Sixty-four marks: past what one call takes.
+    enum marks64 = marks16 ~ marks16 ~ marks16 ~ marks16;
+    const before = p.report[Degradation.unshapedCluster];
+    p.images.calls = 0;
+    assert(p.flowTextPx(70, "i" ~ "a" ~ marks64 ~ "i", 0, 0, v4(1, 1, 1, 1)) == 3 + 10 + 3);
+    assert(p.report[Degradation.unshapedCluster] == before + 1, "counted");
+    assert(p.images.lengths[0] == 1 && p.images.lengths[1] == 1, "its neighbours shaped alone");
 }
 
 /// Right to left, a flow run's pieces are laid from its right end, so the
