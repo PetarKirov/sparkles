@@ -77,6 +77,50 @@ double easeOutCubic(double t) @safe pure nothrow @nogc => 1 - pow(1 - (t < 0 ? 0
 /// Rounds to the nearest whole pixel.
 int px(double v) @safe pure nothrow @nogc => cast(int) round(v);
 
+/**
+The canvas's flow-face handles for `n` text-layout faces, bound on first
+use. They name faces on one canvas generation only: a canvas made again —
+the host recovering a lost device, in the same storage — has none of them
+bound, so a new generation forgets every handle and binds again.
+*/
+struct CanvasFaces(size_t n)
+{
+    private int[n] handles_ = -1;
+    private ulong generation_;
+
+    /// Face `id`'s handle on canvas generation `generation`, `bind` making it
+    /// when this generation has none (a negative handle is asked again).
+    int handle(Bind)(ulong generation, size_t id, scope Bind bind)
+    {
+        if (generation != generation_)
+        {
+            handles_[] = -1;
+            generation_ = generation;
+        }
+        auto slot = &handles_[id];
+        if (*slot < 0)
+            *slot = bind();
+        return *slot;
+    }
+}
+
+/// A handle is bound once per canvas generation: kept while the canvas is the
+/// same, bound again on a canvas made again.
+@("kit.CanvasFaces.rebindOnNewGeneration")
+@safe unittest
+{
+    CanvasFaces!4 faces;
+    int binds;
+    int next;
+    int bind() @safe { ++binds; return next++; }
+
+    assert(faces.handle(1, 2, &bind) == 0 && binds == 1);
+    assert(faces.handle(1, 2, &bind) == 0 && binds == 1, "kept on the same canvas");
+    next = 0; // a new canvas hands out handles from 0 again
+    assert(faces.handle(2, 3, &bind) == 0 && binds == 2);
+    assert(faces.handle(2, 2, &bind) == 1 && binds == 3, "the old canvas's handle for 2 is forgotten");
+}
+
 /// The fonts, the paragraph engine, and drawing.
 final class Kit
 {
@@ -88,7 +132,7 @@ final class Kit
     private const(ubyte)[][string] files_;
     private Object[] maps_;
     private FaceId[string] faces_;
-    private int[TextEngine.maxFaces] canvasFaces_ = -1;
+    private CanvasFaces!(TextEngine.maxFaces) canvasFaces_;
     private Font[string] fonts_;
     private Prepared scratch_;
     /// Images pages draw: RGBA the page owns, registered here (the shell binds it each frame).
@@ -220,13 +264,10 @@ final class Kit
     {
         if (!id.valid || canvas is null)
             return -1;
-        auto slot = &canvasFaces_[id.value];
-        if (*slot < 0)
-        {
+        return canvasFaces_.handle(canvas.generation, id.value, () {
             const f = &engine.face(id);
-            *slot = canvas.flowFace(f.bytes, f.index, f.coordinates, f.contentHash);
-        }
-        return *slot;
+            return canvas.flowFace(f.bytes, f.index, f.coordinates, f.contentHash);
+        });
     }
 
     /// The canvas step drawing face `id` at `size` px.
