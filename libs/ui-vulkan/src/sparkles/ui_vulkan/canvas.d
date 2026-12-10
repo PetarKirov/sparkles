@@ -47,7 +47,7 @@ import sparkles.ui_vulkan.resources : GpuImage;
 import sparkles.ui.pixel_geometry : ScissorBox;
 import sparkles.ui_vulkan.shading : Binding, CanvasView, Instance, srgbToLinear;
 import sparkles.ui_vulkan.text_rendering : Hinting, Loupe, TextRendering;
-import sparkles.ui_vulkan.upload : transition, Uploads;
+import sparkles.ui_vulkan.upload : hasTranslucentTexel, stagedTexelBytes, Texels, transition, Uploads;
 import sparkles.font : axes, Colour, Face, Ppem, Tag, UserCoordinate;
 import sparkles.font.cluster_shaping : ClusterDirection;
 import sparkles.vulkan;
@@ -2107,7 +2107,7 @@ struct VulkanCanvas(B)
             "scrollbar", "fillSpan", "image", "pushClip", "popClip", "pushShift", "popShift", "pushEffect",
             "popEffect", "fillPx", "outlinePx", "roundedPx", "shadowPx", "eraseOutsidePx", "clipPx",
             "unclipPx", "resetClips", "pushOffsetPx",
-            "popOffsetPx", "imageQuadPx", "imageSourcePx", "clusterPx", "labelPx"])
+            "popOffsetPx", "imageQuadPx", "imageSourcePx", "imageMappedPx", "clusterPx", "labelPx"])
         mixin("/// Through `Painter." ~ name ~ "`; only between `beginFrame` and `endFrame`.\n"
             ~ "void " ~ name ~ "(Args...)(auto ref Args args) @system\n"
             ~ "in (inFrame_, \"drawing outside a frame\")\n"
@@ -2320,15 +2320,22 @@ struct VulkanCanvas(B)
             if (!e.handle.valid && free == size_t.max)
                 free = i;
         }
+        // Premultiplied, so filtering never mixes in a transparent texel's
+        // colour (`UVK24`); in half floats where a texel is translucent, so
+        // dividing its alpha back out on an sRGB target gives back its
+        // colour, which bytes would round away at a small alpha. Opaque and
+        // transparent texels premultiply exactly in bytes.
+        const texels = hasTranslucentTexel(data.rgba) ? Texels.premultiplyHalf : Texels.premultiply;
         // An upload: within the frame's budget, unless it is the frame's
         // first, so an image larger than the whole budget still arrives.
-        const bytes = ulong(data.size.width) * data.size.height * 4;
+        const bytes = ulong(data.size.width) * data.size.height * stagedTexelBytes(texels, 4);
         if (uploaded_ > 0 && uploaded_ + bytes > config_.uploadBudget)
             return ImageOutcome.deferred;
         if (frameError_ != VkResult.VK_SUCCESS)
             return ImageOutcome.missing;
         GpuImage image;
-        auto made = GpuImage.create(image, *device_, *memory_, VkFormat.VK_FORMAT_R8G8B8A8_UNORM,
+        auto made = GpuImage.create(image, *device_, *memory_, texels == Texels.premultiplyHalf
+                ? VkFormat.VK_FORMAT_R16G16B16A16_SFLOAT : VkFormat.VK_FORMAT_R8G8B8A8_UNORM,
             VkExtent2D(data.size.width, data.size.height),
             VkImageUsageFlagBits.VK_IMAGE_USAGE_SAMPLED_BIT
             | VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_DST_BIT);
@@ -2338,7 +2345,7 @@ struct VulkanCanvas(B)
             return ImageOutcome.missing;
         }
         auto staged = uploads_.stage(slot_, image.handle, VkImageLayout.VK_IMAGE_LAYOUT_UNDEFINED,
-            data.rgba, 4, VkOffset2D(0, 0), VkExtent2D(data.size.width, data.size.height));
+            data.rgba, 4, VkOffset2D(0, 0), VkExtent2D(data.size.width, data.size.height), texels);
         if (staged.hasError)
         {
             image.destroy(*device_, *memory_);

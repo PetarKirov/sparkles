@@ -48,6 +48,7 @@ import sparkles.ui_vulkan.shading : Instance, QuadKind;
 import sparkles.ui_vulkan.text_rendering : TextRendering;
 
 import std.algorithm.comparison : max, min;
+import std.math : cos, sin, sqrt;
 
 /// Which way an arrow on box edge `edge` points, as the arrow record's
 /// `shape.y` carries it to the shading: 0 up, 1 down, 2 left, 3 right.
@@ -1418,22 +1419,67 @@ if (isImageSource!Images)
     {
         uint slot;
         Size size;
+        if (resolveCounted(handle, slot, size))
+            imageQuadPx(slot, x, y, w, h, sx, sy, sw, sh, size.width, size.height, v4(1, 1, 1, 1));
+    }
+
+    /**
+    The source rectangle (`sx`, `sy`, `sw`, `sh`) of the image `handle`
+    drawn into the box at (`x`, `y`), `w` × `h` device pixels, then moved by
+    the linear map `linear` — `xx`, `xy`, `yx`, `yy`, so a point `d` from the
+    box's centre lands at `(xx·dx + xy·dy, yx·dx + yy·dy)` from it — and
+    times `alpha`. `rotationMap(θ)` turns the image θ radians clockwise on
+    screen about its centre. Filtered as `image` is, its edges fade over one
+    display pixel however the map turns them (`UVK44`). A handle that is not
+    resident counts as `imageSourcePx`'s does and draws nothing, and so
+    does a map that collapses the box.
+    */
+    void imageMappedPx(ImageHandle handle, float x, float y, float w, float h, vec4 linear,
+        int sx, int sy, int sw, int sh, float alpha = 1)
+    {
+        uint slot;
+        Size size;
+        if (w <= 0 || h <= 0 || alpha <= 0 || !resolveCounted(handle, slot, size))
+            return;
+        const m = linear.array;
+        const det = m[0] * m[3] - m[1] * m[2];
+        const norm2 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[3] * m[3];
+        const area = det < 0 ? -det : det;
+        // Collapsed is a matter of shape, not scale: |det| / ‖m‖² is the
+        // ratio of the map's smaller stretch to its larger (halved at
+        // most), so a map minifying evenly is never mistaken for one whose
+        // rows are parallel.
+        if (!(area > 1e-6f * norm2))
+            return;
+        // A display pixel past every edge, in the box's own units: the map
+        // shrinks no direction by more than its Frobenius norm over |det|.
+        const outset = sqrt(norm2) / area;
+        if (!(outset < float.infinity))
+            return;
+        const iw = size.width, ih = size.height;
+        emit(record(v4(m_.originX + shiftX_ + x, m_.originY + shiftY_ + y, w, h),
+            v4(1, 1, 1, alpha), linear, v4(QuadKind.image, 1, 0, outset),
+            v4(sx / cast(float) iw, sy / cast(float) ih, (sx + sw) / cast(float) iw,
+                (sy + sh) / cast(float) ih)),
+            BoundImages(image: slot));
+    }
+
+    // Resolves `handle`, counting an image that cannot be drawn this frame
+    // (`UVK25`): true when it is resident in `slot`.
+    private bool resolveCounted(ImageHandle handle, out uint slot, out Size size)
+    {
         static if (is(Images == U*, U))
             const outcome = images is null ? ImageOutcome.missing : images.resolve(handle, slot, size);
         else
             const outcome = images.resolve(handle, slot, size);
-        if (outcome != ImageOutcome.drawn)
+        if (outcome == ImageOutcome.tooLarge)
+            report.count(Degradation.imageTooLarge);
+        else if (outcome == ImageOutcome.deferred)
         {
-            if (outcome == ImageOutcome.tooLarge)
-                report.count(Degradation.imageTooLarge);
-            else if (outcome == ImageOutcome.deferred)
-            {
-                report.count(Degradation.imageDeferred);
-                report.anotherFrame = true;
-            }
-            return;
+            report.count(Degradation.imageDeferred);
+            report.anotherFrame = true;
         }
-        imageQuadPx(slot, x, y, w, h, sx, sy, sw, sh, size.width, size.height, v4(1, 1, 1, 1));
+        return outcome == ImageOutcome.drawn;
     }
 
     /**
@@ -1584,6 +1630,28 @@ static assert(__traits(hasMember, Painter!NoImages, "textRunIn")
     && __traits(hasMember, Painter!NoImages, "pushShift") && __traits(hasMember, Painter!NoImages, "popShift")
     && __traits(hasMember, Painter!NoImages, "pushEffect") && __traits(hasMember, Painter!NoImages, "popEffect"));
 
+/**
+The linear map, for `Painter.imageMappedPx`, that turns by `radians`
+clockwise on screen (y grows downward): `(cos, −sin, sin, cos)`.
+*/
+vec4 rotationMap(double radians) @safe pure nothrow @nogc
+{
+    const c = cast(float) cos(radians), s = cast(float) sin(radians);
+    return v4(c, -s, s, c);
+}
+
+///
+@("ui_vulkan.painter.rotationMap.turnsClockwiseOnScreen")
+@safe pure nothrow @nogc
+unittest
+{
+    import std.math : isClose, PI;
+    assert(rotationMap(0).array == [1, 0, 0, 1]);
+    // A quarter turn takes the right-hand point (1, 0) down to (0, 1).
+    const q = rotationMap(PI / 2).array;
+    assert(isClose(q[2], 1) && isClose(q[0] + 1, 1, 0, 1e-6));
+}
+
 version (unittest)
 {
     import sparkles.ui.style : BorderStyle, BoxBorder, Shadow;
@@ -1666,6 +1734,62 @@ unittest
     assert(q.shape.array[0] == QuadKind.image);
     assert(q.texRect.array == [2 / 8.0f, 1 / 4.0f, 4 / 8.0f, 3 / 4.0f]);
     assert(p.runs[$ - 1].images.image == 3);
+}
+
+@("ui_vulkan.painter.aMappedImageCarriesItsMap")
+@safe pure nothrow @nogc
+unittest
+{
+    // `UVK44`: one image record, its box where an unmapped one would be,
+    // the map in `edge`, flagged in `shape.y`, reaching a display pixel
+    // past its edges whichever way the map turns them.
+    import std.math : PI, SQRT2;
+
+    Painter!TwoImages p;
+    p.begin(Size(400, 300), metrics10x20);
+    const turn = rotationMap(PI / 6);
+    p.imageMappedPx(ImageHandle(1, 1), 10.5f, 20, 40, 20, turn, 0, 0, 20, 20, 0.5f);
+    assert(p.instances.length == 1 && p.runs[0].images.image == 7);
+    const i = p.instances[0];
+    assert(i.box.array == [15.5f, 23, 40, 20], "origin (5, 3) plus (10.5, 20)");
+    assert(i.edge == turn && i.fill.array[3] == 0.5f);
+    assert(i.shape.array[0] == QuadKind.image && i.shape.array[1] == 1);
+    assert(i.shape.array[3] >= 1 && i.shape.array[3] <= SQRT2 + 1e-5f);
+    assert(i.texRect.array == [0, 0, 0.5f, 1], "half of the 40 × 20 image");
+
+    // Twice the size: half a pixel of the box is a display pixel.
+    p.imageMappedPx(ImageHandle(1, 1), 0, 0, 4, 4, v4(2, 0, 0, 2), 0, 0, 40, 20);
+    assert(p.instances[1].shape.array[3] < 1);
+
+    // Nothing for a collapsing map, an image that is not resident, or no alpha.
+    FrameReport before = p.report;
+    p.imageMappedPx(ImageHandle(1, 1), 0, 0, 4, 4, v4(1, 1, 1, 1), 0, 0, 40, 20);
+    p.imageMappedPx(ImageHandle(1, 1), 0, 0, 4, 4, turn, 0, 0, 40, 20, 0);
+    p.imageMappedPx(ImageHandle(3, 1), 0, 0, 4, 4, turn, 0, 0, 40, 20);
+    assert(p.instances.length == 2);
+    assert(p.report[Degradation.imageDeferred] == before[Degradation.imageDeferred] + 1);
+    assert(p.report.anotherFrame);
+}
+
+@("ui_vulkan.painter.aMinifyingMapIsNotACollapse")
+@safe pure nothrow @nogc
+unittest
+{
+    // `UVK44`: whether a map collapses the box is a question of its shape,
+    // not its scale. 1024 × 1024 minified to one display pixel has a
+    // determinant of 2⁻²⁰ and is drawn, a display pixel of outset being
+    // about 1448 of the box's units; a map whose rows are parallel is not,
+    // however large.
+    Painter!TwoImages p;
+    p.begin(Size(400, 300), metrics10x20);
+    p.imageMappedPx(ImageHandle(1, 1), 0, 0, 1024, 1024, v4(1 / 1024.0f, 0, 0, 1 / 1024.0f), 0, 0, 40, 20);
+    assert(p.instances.length == 1, "a minified box is drawn");
+    const outset = p.instances[0].shape.array[3];
+    assert(outset > 1448 && outset < 1449);
+    p.imageMappedPx(ImageHandle(1, 1), 0, 0, 4, 4, v4(1e-4f, 2e-4f, 1e-4f, 2e-4f), 0, 0, 40, 20);
+    p.imageMappedPx(ImageHandle(1, 1), 0, 0, 4, 4, v4(1e4f, 2e4f, 1e4f, 2e4f), 0, 0, 40, 20);
+    p.imageMappedPx(ImageHandle(1, 1), 0, 0, 4, 4, v4(0, 0, 0, 0), 0, 0, 40, 20);
+    assert(p.instances.length == 1, "parallel rows collapse the box at any scale");
 }
 
 @("ui_vulkan.painter.pixelAndCellShiftsDoNotStealEachOther")

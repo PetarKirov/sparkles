@@ -875,6 +875,155 @@ private ubyte[] solidImage(uint width, uint height, RgbColor c, ubyte alpha = 25
     assert(abs(pixel(half, 160, 30, 50)[0] - 128) <= 1);
 }
 
+@("ui_vulkan.canvas.aMappedImageTurnsAboutItsCentre")
+@system unittest
+{
+    // `UVK44`: a quarter turn clockwise puts the image's left half above
+    // its centre and its right half below, and leaves the box's old place
+    // beside the centre empty; a turn by 30° covers the image's area, its
+    // slanted edges fading over a pixel.
+    import std.math : PI;
+    import sparkles.shaders : v4;
+    import sparkles.ui_vulkan.painter : rotationMap;
+
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    auto rig = new Rig;
+    rig.open("ui-vulkan-mapped-image", 160, 120);
+    scope (success)
+        rig.close();
+
+    const h = rig.images.register(twoColourImage(), Size(16, 8));
+    const m = FrameMetrics(cellW: 10, cellH: 20);
+    const quarter = rig.draw((ref Canvas c) {
+        c.imageMappedPx(h, 40, 40, 32, 16, rotationMap(PI / 2), 0, 0, 16, 8);
+    }, m, black);
+    assert(pixel(quarter, 160, 56, 36)[0 .. 3] == [255, 128, 0], "the left half, above");
+    assert(near(pixel(quarter, 160, 56, 60), over(RgbColor(0, 128, 255), 200 / 255.0, [0, 0, 0, 255]), 1),
+        "the right half, below");
+    foreach (x; [42, 70])
+        assert(pixel(quarter, 160, x, 48)[0 .. 3] == [0, 0, 0], "beside the centre: nothing");
+
+    const w = rig.images.register(solidImage(8, 4, white), Size(8, 4));
+    const turned = rig.draw((ref Canvas c) {
+        c.imageMappedPx(w, 50, 40, 40, 20, rotationMap(PI / 6), 0, 0, 8, 4);
+    }, m, black);
+    double area = 0;
+    int partial;
+    foreach (y; 0 .. 120)
+        foreach (x; 0 .. 160)
+        {
+            const v = pixel(turned, 160, x, y)[0];
+            area += v / 255.0;
+            partial += v > 8 && v < 247;
+        }
+    assert(fabs(area - 40 * 20) < 4, format("covered %s of 800 px", area));
+    assert(partial > 40, "the slanted edges fade");
+
+    // A 1024 × 1024 box minified 1024 times about a pixel's centre is that
+    // display pixel, whole: the map's determinant, 2⁻²⁰, is small only
+    // because the map is, and the box is not collapsed.
+    const tiny = rig.draw((ref Canvas c) {
+        c.imageMappedPx(w, 60.5f - 512, 40.5f - 512, 1024, 1024, v4(1 / 1024.0f, 0, 0, 1 / 1024.0f),
+            0, 0, 8, 4);
+    }, m, black);
+    assert(pixel(tiny, 160, 60, 40)[0] >= 254, format("the minified box's pixel is %s",
+        pixel(tiny, 160, 60, 40)));
+    foreach (n; [[59, 40], [61, 40], [60, 39], [60, 41]])
+        assert(pixel(tiny, 160, n[0], n[1])[0 .. 3] == [0, 0, 0], "beside the minified box: nothing");
+}
+
+@("ui_vulkan.canvas.imagesFilterPremultiplied")
+@system unittest
+{
+    // `UVK24`: an opaque red square inside transparent texels whose colour
+    // is green, stretched over a white ground, is red at its centre, leaves
+    // the ground beyond its box untouched, and fades to white at its
+    // filtered edges along the line from red to white: no transparent
+    // texel's colour is mixed in.
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    auto rig = new Rig;
+    rig.open("ui-vulkan-premultiplied-filter", 64, 64);
+    scope (success)
+        rig.close();
+
+    const ubyte[4] red = [200, 40, 40, 255];
+    auto rgba = new ubyte[8 * 8 * 4];
+    foreach (i; 0 .. 8 * 8)
+        rgba[i * 4 + 1] = 255;
+    foreach (y; 2 .. 6)
+        foreach (x; 2 .. 6)
+            rgba[(y * 8 + x) * 4 .. (y * 8 + x) * 4 + 4] = red[];
+    const h = rig.images.register(rgba, Size(8, 8));
+    const frame = rig.draw((ref Canvas c) { c.imageSourcePx(h, 8, 8, 48, 48, 0, 0, 8, 8); },
+        FrameMetrics(cellW: 10, cellH: 20), white);
+    assert(pixel(frame, 64, 32, 32)[0 .. 3] == red[0 .. 3], "the square's centre");
+    int mixed;
+    foreach (y; 0 .. 64)
+        foreach (x; 0 .. 64)
+        {
+            const p = pixel(frame, 64, x, y);
+            if (x < 8 || x >= 56 || y < 8 || y >= 56)
+            {
+                assert(p[0 .. 3] == [255, 255, 255], format("(%s, %s) beyond the box is %s", x, y, p));
+                continue;
+            }
+            // How far towards red, by green; red and blue must agree.
+            const t = (255.0 - p[1]) / (255 - red[1]);
+            assert(fabs(p[0] - (255 - t * (255 - red[0]))) <= 2 && abs(p[2] - p[1]) <= 1,
+                format("(%s, %s) is %s, off the line from red to white", x, y, p));
+            mixed += t > 0.1 && t < 0.9;
+        }
+    assert(mixed >= 4 * 40, format("only %s pixels fade", mixed));
+}
+
+@("ui_vulkan.canvas.translucentTexelsKeepTheirColourAtOneToOne")
+@system unittest
+{
+    // `UVK24`: drawn texel for texel, a translucent image stores what its
+    // straight colour over the ground gives, on a `UNORM` and on an sRGB
+    // target, however faint the texel: filtering premultiplied loses none
+    // of its colour.
+    import std.math : pow, round;
+
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    static double decode(double c) => c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+    static double encode(double c) => c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055;
+    static immutable ubyte[4][6] texels = [[128, 128, 128, 3], [200, 100, 50, 20], [10, 240, 90, 128],
+        [255, 255, 255, 1], [90, 30, 250, 250], [77, 66, 55, 255]];
+    enum int n = texels.length;
+    auto rgba = new ubyte[n * 4 * 4];
+    foreach (y; 0 .. 4)
+        foreach (x, t; texels)
+            rgba[(y * n + x) * 4 .. (y * n + x) * 4 + 4] = t[];
+    foreach (format_; [VkFormat.VK_FORMAT_R8G8B8A8_UNORM, VkFormat.VK_FORMAT_R8G8B8A8_SRGB])
+        foreach (g; [black, RgbColor(90, 140, 30)])
+        {
+            auto rig = new Rig;
+            rig.open("ui-vulkan-translucent-texels", 32, 16, RigOptions(format: format_));
+            const h = rig.images.register(rgba, Size(n, 4));
+            const frame = rig.draw((ref Canvas c) { c.imageSourcePx(h, 4, 4, n, 4, 0, 0, n, 4); },
+                FrameMetrics(cellW: 10, cellH: 20), g);
+            const ubyte[3] under = [g.r, g.g, g.b];
+            foreach (x, t; texels)
+            {
+                const got = pixel(frame, 32, 4 + cast(int) x, 5);
+                const a = t[3] / 255.0;
+                foreach (ch; 0 .. 3)
+                {
+                    const want = format_ == VkFormat.VK_FORMAT_R8G8B8A8_SRGB
+                        ? round(255 * encode(decode(t[ch] / 255.0) * a + decode(under[ch] / 255.0) * (1 - a)))
+                        : round(t[ch] * a + under[ch] * (1 - a));
+                    assert(abs(got[ch] - want) <= 1,
+                        format("%s over %s on %s: %s, channel %s wants %s", t, under, format_, got, ch, want));
+                }
+            }
+            rig.close();
+        }
+}
+
 @("ui_vulkan.canvas.degradesEffectsAndFacesVisibly")
 @system unittest
 {

@@ -19,7 +19,9 @@ $(UL
     $(LI `arrow`: the popup arrow's triangle, filled, with its two slanted
     edges stroked one pixel wide, pointing the way `shape.y` says.)
     $(LI `coverageGlyph`, `colourGlyph`: a glyph from an atlas page.)
-    $(LI `image`: a picture, filtered, times the foreground alpha (`UVK24`).)
+    $(LI `image`: a picture, filtered, times the foreground alpha (`UVK24`);
+    with `shape.y` set, its box turned (or otherwise mapped) by the linear
+    map in `edge` about its centre, its edges antialiased (`UVK44`).)
     $(LI `shadow`: a box's drop shadow — the box grown by a spread and
     offset, blurred by a Gaussian — drawn only outside the box (`UVK40`).)
     $(LI `outside`: the part of each pixel outside a rounded box, as alpha,
@@ -123,10 +125,12 @@ struct Instance
     vec4 box;     /// x, y, width, height
     vec4 fill;    /// the fill: a box's background, a glyph's ink, an image's alpha in `w`
     /// the stroke: a rounded box's border, the arrow's outline; a shadow's
-    /// blur (the Gaussian's standard deviation), spread and offset
+    /// blur (the Gaussian's standard deviation), spread and offset; a mapped
+    /// image's linear map, row by row (`xx`, `xy`, `yx`, `yy`)
     vec4 edge;
-    /// `x` the `QuadKind`; `y` the corner radius; `z` the border's
-    /// thickness; `w` how far the quad reaches past `box` on every side
+    /// `x` the `QuadKind`; `y` the corner radius, or for an image 1 when
+    /// `edge` maps it; `z` the border's thickness; `w` how far the quad
+    /// reaches past `box` on every side, before an image's map
     vec4 shape;
     vec4 texRect; /// the texture coordinates of `box`'s corners: u0, v0, u1, v1
 }
@@ -156,8 +160,24 @@ target turned `canvasView.turn` quarter turns from it.
     const cx = cast(float)(index % 2);
     const cy = cast(float)(index / 2);
     const outset = quadShape.w;
-    const px = quadBox.x - outset + cx * (quadBox.z + 2.0f * outset);
-    const py = quadBox.y - outset + cy * (quadBox.w + 2.0f * outset);
+    const lx = quadBox.x - outset + cx * (quadBox.z + 2.0f * outset);
+    const ly = quadBox.y - outset + cy * (quadBox.w + 2.0f * outset);
+    float px = lx;
+    float py = ly;
+    float tx = cx;
+    float ty = cy;
+    if (isMappedImage(quadShape))
+    {
+        // The corner moved by the map about the box's centre; the texture
+        // coordinate runs on past the box into the outset, where the
+        // fragment's coverage fades the clamped edge texels out.
+        const mx = quadBox.x + quadBox.z * 0.5f;
+        const my = quadBox.y + quadBox.w * 0.5f;
+        px = mx + quadEdge.x * (lx - mx) + quadEdge.y * (ly - my);
+        py = my + quadEdge.z * (lx - mx) + quadEdge.w * (ly - my);
+        tx = (lx - quadBox.x) / max(quadBox.z, 1e-6f);
+        ty = (ly - quadBox.y) / max(quadBox.w, 1e-6f);
+    }
     const q = displayToTarget(v2(px, py), canvasView.extent, canvasView.turn);
     const target = targetExtent(canvasView.extent, canvasView.turn);
     CanvasVaryings v;
@@ -167,10 +187,49 @@ target turned `canvasView.turn` quarter turns from it.
     v.vEdge = quadEdge;
     v.vShape = quadShape;
     v.vMeta = quadTexRect;
-    v.vTexCoord = v2(quadTexRect.x + cx * (quadTexRect.z - quadTexRect.x),
-        quadTexRect.y + cy * (quadTexRect.w - quadTexRect.y));
+    v.vTexCoord = v2(quadTexRect.x + tx * (quadTexRect.z - quadTexRect.x),
+        quadTexRect.y + ty * (quadTexRect.w - quadTexRect.y));
     return v;
 }
+
+/// Whether a record is an image its `edge` maps about its box's centre
+/// (`UVK44`).
+bool isMappedImage(vec4 shape) => shape.x > 4.5f && shape.x < 5.5f && shape.y > 0.5f;
+
+/**
+The fraction of the pixel centred at `p` that the box `box` covers once the
+linear map `m` (`xx`, `xy`, `yx`, `yy`) has moved it about its centre. The
+pixel is taken back through the map, and its position across each pair of
+the box's edges is measured in display pixels, so an edge fades over one
+pixel however the map turns or scales it: exact along a turned edge as
+$(LREF coverageOf) is along a straight one, and the product of the two at a
+corner. Across a pair of edges, the pixel's span is clipped to the box's
+span, both in display pixels, so a box narrower than a pixel, whose two
+edges cross the same pixel, covers no more of it than it is wide. A map
+that collapses the box covers nothing.
+*/
+float mappedBoxCoverage(vec2 p, vec4 box, vec4 m)
+{
+    const det = m.x * m.w - m.y * m.z;
+    if (abs(det) < 1e-12f)
+        return 0.0f;
+    const hw = box.z * 0.5f;
+    const hh = box.w * 0.5f;
+    const dx = p.x - (box.x + hw);
+    const dy = p.y - (box.y + hh);
+    // The inverse map's rows: how the box's own x and y change per display
+    // pixel, whose lengths turn a distance in the box into one on screen.
+    const ix = v2(m.w / det, -m.y / det);
+    const iy = v2(-m.z / det, m.x / det);
+    const lx = ix.x * dx + ix.y * dy;
+    const ly = iy.x * dx + iy.y * dy;
+    return spanCoverage(abs(lx) / length(ix), hw / length(ix))
+        * spanCoverage(abs(ly) / length(iy), hh / length(iy));
+}
+
+/// The part of a pixel's one-pixel span, centred `t` display pixels from a
+/// box's centre line, that the box's span of half-width `e` covers.
+float spanCoverage(float t, float e) => clamp(min(t + 0.5f, e) - max(t - 0.5f, -e), 0.0f, 1.0f);
 
 /**
 The push-constant block of an effect pass's vertex stage (`UVK15`).
@@ -480,6 +539,17 @@ vec4 premultiplied(vec4 c, float coverage, float srgb)
     return v4(c.x * a, c.y * a, c.z * a, a);
 }
 
+/// The premultiplied texel `c` covering `coverage` of a pixel; on an sRGB
+/// target straightened to decode, then premultiplied again.
+vec4 fromPremultiplied(vec4 c, float coverage, float srgb)
+{
+    if (srgb < 0.5f)
+        return c * coverage;
+    const a = c.w;
+    const straight = a > 0.0f ? v4(c.x / a, c.y / a, c.z / a, a) : v4(0.0f);
+    return premultiplied(straight, coverage, srgb);
+}
+
 /**
 The premultiplied colour a quad record leaves at the pixel centred at `p`,
 given the texels its texture coordinate reads from the coverage page, the
@@ -515,15 +585,14 @@ vec4 shade(vec2 p, vec4 box, vec4 fill, vec4 edge, vec4 shape, vec4 coverageTexe
     if (kind < 3.5f)
         return glyphColour(fill, edge, coverageTexel.x, shape.y, shape.z, srgb);
     if (kind < 4.5f)
-    {
-        // Premultiplied already; straightened only to decode.
-        const a = colourTexel.w;
-        const straight = a > 0.0f ? v4(colourTexel.x / a, colourTexel.y / a, colourTexel.z / a, a)
-            : v4(0.0f);
-        return premultiplied(straight, fill.w, srgb);
-    }
+        return fromPremultiplied(colourTexel, fill.w, srgb);
     if (kind < 5.5f)
-        return premultiplied(imageTexel, fill.w, srgb);
+    {
+        // Uploaded premultiplied, so filtering never pulls in the colour of
+        // a transparent neighbour (`UVK24`).
+        const cover = shape.y > 0.5f ? mappedBoxCoverage(p, box, edge) : 1.0f;
+        return fromPremultiplied(imageTexel, fill.w * cover, srgb);
+    }
     if (kind < 6.5f)
     {
         // Under the box, nothing: a window's shadow does not darken it.

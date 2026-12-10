@@ -9,7 +9,7 @@ module sparkles.ui_vulkan.shading_test;
 
 version (unittest):
 
-import std.math : fabs;
+import std.math : cos, fabs, sin;
 
 import sparkles.shaders : PushConstants, v2, v4, vec2, vec4;
 import sparkles.ui_vulkan.shading;
@@ -198,10 +198,126 @@ unittest
     const g = shade(v2(0.5f, 0.5f), v4(0, 0, 1, 1), v4(1, 1, 1, 1), v4(0), v4(QuadKind.colourGlyph, 0, 0, 0),
         v4(0), v4(0.25f, 0, 0, 0.5f), v4(0), 0);
     assert(g.array == [0.25f, 0, 0, 0.5f]);
-    // An image's texels are straight, and the foreground alpha scales them.
+    // An image's texels are premultiplied (`UVK24`), and the foreground
+    // alpha scales them.
     const i = shade(v2(0.5f, 0.5f), v4(0, 0, 1, 1), v4(1, 1, 1, 0.5f), v4(0), v4(QuadKind.image, 0, 0, 0),
-        v4(0), v4(0), v4(1, 0.5f, 0, 1), 0);
-    assert(i.array == [0.5f, 0.25f, 0, 0.5f]);
+        v4(0), v4(0), v4(0.5f, 0.25f, 0, 0.5f), 0);
+    assert(i.array == [0.25f, 0.125f, 0, 0.25f]);
+    // On an sRGB target, straightened to decode: half-alpha white stays white.
+    const w = shade(v2(0.5f, 0.5f), v4(0, 0, 1, 1), v4(1, 1, 1, 1), v4(0), v4(QuadKind.image, 0, 0, 0),
+        v4(0), v4(0), v4(0.5f, 0.5f, 0.5f, 0.5f), 1);
+    assert(w.array == [0.5f, 0.5f, 0.5f, 0.5f]);
+}
+
+/// Inside the box `box` turned by `radians` clockwise about its centre.
+private bool inTurnedBox(double px, double py, vec4 box, double radians) @safe pure nothrow @nogc
+{
+    import std.math : cos, sin;
+    const b = box.array;
+    const mx = b[0] + b[2] / 2, my = b[1] + b[3] / 2;
+    const dx = px - mx, dy = py - my;
+    // Back through the turn.
+    const lx = cos(radians) * dx + sin(radians) * dy, ly = -sin(radians) * dx + cos(radians) * dy;
+    return lx >= -b[2] / 2 && lx <= b[2] / 2 && ly >= -b[3] / 2 && ly <= b[3] / 2;
+}
+
+@("ui_vulkan.shading.mappedBoxCoverage.matchesATurnedBox")
+@safe pure nothrow @nogc
+unittest
+{
+    // `UVK44`: a turned image's edges, against the supersampled oracle.
+    import std.math : PI;
+    const box = v4(10.25f, 8.5f, 37, 21);
+    foreach (radians; [0.0, PI / 7, PI / 4, 2.0, -PI / 2])
+    {
+        const m = v4(cast(float) cos(radians), cast(float) -sin(radians), cast(float) sin(radians),
+            cast(float) cos(radians));
+        const e = compare((px, py) => inTurnedBox(px, py, box, radians),
+            (x, y) => mappedBoxCoverage(v2(x + 0.5f, y + 0.5f), box, m), 0, 0, 60, 50);
+        assert(e.worst <= 16.0 / 255 && e.mean <= 6.0 / 255, "a turned box's edge pixels");
+    }
+    // The identity covers whole-pixel boxes exactly, as a solid fill does.
+    const whole = v4(3, 4, 10, 6), identity = v4(1, 0, 0, 1);
+    foreach (y; 0 .. 14)
+        foreach (x; 0 .. 16)
+        {
+            const want = x >= 3 && x < 13 && y >= 4 && y < 10 ? 1.0f : 0.0f;
+            assert(mappedBoxCoverage(v2(x + 0.5f, y + 0.5f), whole, identity) == want);
+        }
+    // A map that collapses the box covers nothing.
+    assert(mappedBoxCoverage(v2(8, 7), whole, v4(1, 1, 1, 1)) == 0);
+}
+
+@("ui_vulkan.shading.mappedBoxCoverage.minifiedBoxesCoverTheirArea")
+@safe pure nothrow @nogc
+unittest
+{
+    // `UVK44`: a box narrower than a pixel, whose opposite edges both cross
+    // it, covers no more of it than the box's own area, against the
+    // supersampled oracle (at 64² samples, as a tenth of a pixel is finer
+    // than the 16² grid resolves).
+    import std.math : PI;
+
+    const identity = v4(1, 0, 0, 1);
+    // A 0.1 × 0.1 box centred on a pixel covers a hundredth of it.
+    assert(fabs(mappedBoxCoverage(v2(4.5f, 4.5f), v4(4.45f, 4.45f, 0.1f, 0.1f), identity) - 0.01f) < 1e-5);
+    // A 1 × 1 box drawn a tenth of its size, anywhere within the pixel.
+    const tenth = v4(0.1f, 0, 0, 0.1f);
+    foreach (at; [v2(4.5f, 4.5f), v2(4.2f, 4.7f), v2(4.94f, 4.06f)])
+    {
+        const box = v4(at.array[0] - 0.5f, at.array[1] - 0.5f, 1, 1);
+        assert(fabs(mappedBoxCoverage(v2(4.5f, 4.5f), box, tenth) - 0.01f) < 1e-5);
+    }
+    // Thin and small boxes, turned and not, each pixel within a tenth of the
+    // oracle; summed over the pixels they touch, they cover their area,
+    // exactly unturned and within 15% turned (each pair of edges fades
+    // across a pixel-wide span of its own, not across the pixel's square).
+    foreach (radians; [0.0, PI / 7, PI / 4, 2.0])
+        foreach (size; [v2(0.1f, 0.1f), v2(0.3f, 0.6f), v2(4, 0.25f), v2(0.5f, 3)])
+        {
+            const w = size.array[0], h = size.array[1];
+            const box = v4(10.3f - w / 2, 8.6f - h / 2, w, h);
+            const m = v4(cast(float) cos(radians), cast(float) -sin(radians), cast(float) sin(radians),
+                cast(float) cos(radians));
+            double sum = 0;
+            foreach (y; 4 .. 14)
+                foreach (x; 6 .. 16)
+                {
+                    const got = mappedBoxCoverage(v2(x + 0.5f, y + 0.5f), box, m);
+                    enum fine = 64;
+                    int hits;
+                    foreach (j; 0 .. fine)
+                        foreach (i; 0 .. fine)
+                            hits += inTurnedBox(x + (i + 0.5) / fine, y + (j + 0.5) / fine, box, radians);
+                    const want = cast(double) hits / (fine * fine);
+                    assert(fabs(got - want) <= 0.1, "a sub-pixel box's pixel");
+                    sum += got;
+                }
+            assert(fabs(sum - w * h) <= (radians == 0 ? 1e-3 : 0.15) * w * h, "a sub-pixel box's area");
+        }
+}
+
+@("ui_vulkan.shading.aMappedImagesCornersTurnAboutItsCentre")
+@safe pure nothrow @nogc
+unittest
+{
+    // `UVK44`: a quarter turn of a 40 × 20 box about its centre (50, 30),
+    // grown by a one-pixel outset; the texture coordinate runs past the
+    // source rectangle by the outset.
+    const view = PushConstants!CanvasView(CanvasView(extent: v2(800, 600)));
+    const box = v4(30, 20, 40, 20);
+    const quarter = v4(0, -1, 1, 0);
+    const shape = v4(QuadKind.image, 1, 0, 1);
+    const tex = v4(0, 0, 1, 1);
+    // Corner 0 is (29, 19) before the turn: (-21, -11) from the centre,
+    // turned to (11, -21), so (61, 9).
+    const v = canvasVertex(0, box, v4(1), quarter, shape, tex, view);
+    const x = (v.position.array[0] + 1) / 2 * 800, y = (v.position.array[1] + 1) / 2 * 600;
+    assert(fabs(x - 61) < 1e-3 && fabs(y - 9) < 1e-3);
+    assert(fabs(v.vTexCoord.array[0] + 1 / 40.0f) < 1e-6 && fabs(v.vTexCoord.array[1] + 1 / 20.0f) < 1e-6);
+    // An unmapped image's corners stay put.
+    const plain = canvasVertex(3, box, v4(1), v4(0), v4(QuadKind.image, 0, 0, 0), tex, view);
+    assert(fabs((plain.position.array[0] + 1) / 2 * 800 - 70) < 1e-3);
 }
 
 @("ui_vulkan.shading.cornersLandOnWholePixels")

@@ -295,7 +295,22 @@ images that can still be drawn, however many a run shows.
 
 **UVK24: Placement.** An image **must** be placed by `fitRect`, clipped to
 its rectangle for `cover`, sampled through a linear-filtering sampler, and
-its texels multiplied by the operation's foreground alpha.
+its texels multiplied by the operation's foreground alpha. The filter
+**must** mix premultiplied texels, so a transparent texel's colour never
+shows at a translucent edge. Premultiplying **must not** change what a
+texel drawn texel for texel stores: a translucent texel's colour, however
+small its alpha, **must** read back within one step of its straight colour
+over the ground, on an sRGB target as on a `UNORM` one.
+
+_Rationale:_ The registry's pixels are straight alpha, and a picture with
+transparent parts (an icon, a cut-out shape) has arbitrary colour, usually
+black, under them; filtering straight texels darkens every edge it scales or
+turns. Premultiplied in bytes, a faint texel's colour rounds away (128 at
+alpha 1 is stored as 1, and straightened back as 255), which an sRGB
+target, decoding the straight colour, shows. An image with a translucent
+texel is therefore uploaded premultiplied in half floats, at twice the
+memory; one whose texels are all opaque or transparent premultiplies
+exactly in bytes, in the memory it always took.
 
 **UVK25: Limits.** An image larger than the device's maximum 2-D image
 extent **must** draw the reference canvas's placeholder and count as
@@ -430,3 +445,16 @@ _Rationale:_ A swapchain kept larger than the window through an
 interactive resize spares a new swapchain, and on Wayland a round trip to
 the compositor, per step; the compositor crops the image to the drawn
 part, so only that part may hold the frame.
+
+**UVK44: A mapped image.** The canvas **must** draw an image's source
+rectangle into a box in device pixels moved by a linear map about the box's
+centre (`imageMappedPx`), filtered as `UVK24` says, with every edge of the
+mapped box fading over one display pixel, within the
+[tolerance](./testing.md#tolerances) of the mapped box's coverage. A box
+narrower than a pixel, both of whose opposite edges cross it, **must**
+cover no more of the pixel than it spans; a map that collapses the box
+draws nothing.
+
+_Rationale:_ A picture that turns every frame (an emblem a click spins) is
+uploaded once and turned where it is drawn; turning it on the CPU re-uploads
+the whole picture each frame.

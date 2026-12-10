@@ -18,6 +18,199 @@ import sparkles.ui_vulkan.frame_buffers : BufferSlice, FrameBuffers;
 import sparkles.ui_vulkan.resources : colourRange;
 import sparkles.vulkan;
 
+/// How `Uploads.stage` copies texels into the buffer.
+enum Texels : ubyte
+{
+    asGiven,     /// byte for byte
+    premultiply, /// straight RGBA in, premultiplied RGBA out
+    /// straight RGBA in, premultiplied RGBA in half floats out (8 bytes a
+    /// texel, for `VK_FORMAT_R16G16B16A16_SFLOAT`)
+    premultiplyHalf,
+}
+
+/// The bytes `texels` writes for a texel of `texelBytes` given.
+uint stagedTexelBytes(Texels texels, uint texelBytes) @safe pure nothrow @nogc
+    => texels == Texels.premultiplyHalf ? 8 : texelBytes;
+
+/**
+Whether any texel of the straight RGBA `rgba` is translucent: neither opaque
+nor transparent. Premultiplied in bytes, such a texel loses its colour's
+precision, the more the smaller its alpha; opaque and transparent texels
+lose none.
+*/
+bool hasTranslucentTexel(scope const(ubyte)[] rgba) @safe pure nothrow @nogc
+in (rgba.length % 4 == 0)
+{
+    foreach (i; 0 .. rgba.length / 4)
+    {
+        const a = rgba[i * 4 + 3];
+        if (a != 0 && a != 255)
+            return true;
+    }
+    return false;
+}
+
+///
+@("ui_vulkan.upload.hasTranslucentTexel")
+@safe pure nothrow @nogc
+unittest
+{
+    static immutable ubyte[8] binary = [9, 9, 9, 255, 9, 9, 9, 0];
+    static immutable ubyte[8] faint = [9, 9, 9, 255, 9, 9, 9, 1];
+    assert(!hasTranslucentTexel(binary[]) && hasTranslucentTexel(faint[]));
+    assert(!hasTranslucentTexel(null));
+}
+
+// The IEEE half float nearest to `f`, a value in [0, 1], ties to even.
+private ushort halfOf(float f) @safe pure nothrow @nogc
+in (f >= 0 && f <= 1)
+{
+    import std.math : floor;
+
+    if (f < 0x1p-14f)
+    {
+        // Subnormal: a multiple of 2^-24, scaled exactly.
+        const q = f * 0x1p24f;
+        auto n = cast(uint) floor(q);
+        const rem = q - n;
+        if (rem > 0.5f || (rem == 0.5f && (n & 1)))
+            ++n;
+        return cast(ushort) n; // 0x400, rounded up, is the least normal
+    }
+    const bits = () @trusted { return *cast(const(uint)*) &f; }();
+    uint exponent = ((bits >> 23) & 0xFF) - 127 + 15;
+    uint mantissa = (bits & 0x7F_FFFF) >> 13;
+    const rem = bits & 0x1FFF;
+    if (rem > 0x1000 || (rem == 0x1000 && (mantissa & 1)))
+        ++mantissa;
+    if (mantissa == 0x400)
+    {
+        mantissa = 0;
+        ++exponent;
+    }
+    return cast(ushort) ((exponent << 10) | mantissa);
+}
+
+/**
+Writes the straight RGBA `src` into `dst` premultiplied in half floats, each
+channel `x·a/255²` to the nearest half, `dst` holding 8 bytes a texel (each
+half's low byte first). A half keeps 11 significant bits at every
+magnitude, so dividing the alpha back out gives the straight colour within
+a fraction of a byte, however small the alpha.
+*/
+void premultiplyRgbaHalf(scope ubyte[] dst, scope const(ubyte)[] src) @safe pure nothrow @nogc
+in (src.length % 4 == 0 && dst.length == src.length * 2)
+{
+    foreach (i; 0 .. src.length / 4)
+    {
+        const a = src[i * 4 + 3];
+        foreach (c; 0 .. 4)
+        {
+            const x = c == 3 ? 255 : src[i * 4 + c];
+            const h = halfOf(cast(float) (double(x) * a / (255.0 * 255.0)));
+            dst[i * 8 + c * 2] = cast(ubyte) h;
+            dst[i * 8 + c * 2 + 1] = cast(ubyte) (h >> 8);
+        }
+    }
+}
+
+version (unittest)
+{
+    // The value of the half float `h`.
+    private double fromHalf(ushort h) @safe pure nothrow @nogc
+    {
+        const exponent = (h >> 10) & 0x1F, mantissa = h & 0x3FF;
+        return exponent == 0 ? mantissa * 0x1p-24 : (1024 + mantissa) * 2.0 ^^ (exponent - 25);
+    }
+}
+
+///
+@("ui_vulkan.upload.premultiplyRgbaHalf.keepsTheStraightColour")
+@safe pure nothrow @nogc
+unittest
+{
+    import std.math : fabs;
+
+    // Exact where a half holds the value: 0 and 1.
+    static immutable ubyte[12] src = [255, 0, 255, 255, 90, 90, 90, 0, 0, 0, 0, 0];
+    ubyte[24] dst;
+    premultiplyRgbaHalf(dst[], src[]);
+    static immutable ubyte[8] opaque = [0x00, 0x3C, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x3C];
+    assert(dst[0 .. 8] == opaque[], "opaque: 1, 0, 1, 1");
+    foreach (b; dst[8 .. 24])
+        assert(b == 0, "transparent: nothing");
+    // Every channel at every alpha: the alpha divided back out gives the
+    // straight channel within a quarter of a byte: two roundings, each
+    // within 2^-11 of the value.
+    foreach (x; 0 .. 256)
+        foreach (a; 1 .. 256)
+        {
+            ubyte[4] one = [cast(ubyte) x, 0, 0, cast(ubyte) a];
+            ubyte[8] out_;
+            premultiplyRgbaHalf(out_[], one[]);
+            const p = fromHalf(cast(ushort) (out_[0] | out_[1] << 8));
+            const alpha = fromHalf(cast(ushort) (out_[6] | out_[7] << 8));
+            assert(fabs(alpha - a / 255.0) <= a / 255.0 * 0x1p-11);
+            assert(fabs(p / alpha * 255 - x) <= 0.25);
+        }
+    // To the nearest half, ties to even, across magnitudes.
+    assert(halfOf(0) == 0 && halfOf(1) == 0x3C00 && halfOf(0.5f) == 0x3800);
+    assert(halfOf(0x1p-24f) == 1 && halfOf(0x1p-25f) == 0 && halfOf(0x1.8p-24f) == 2);
+    assert(halfOf(0x1p-14f) == 0x400 && halfOf(1 - 0x1p-12f) == 0x3C00);
+    assert(halfOf(1 - 0x1.8p-11f) == 0x3BFE && halfOf(1 - 0x1p-11f) == 0x3BFF);
+}
+
+// x·a/255 rounded to the nearest, without a division: (t + (t >> 8)) >> 8
+// for t = x·a + 128 is exact over every pair of bytes.
+private ubyte timesAlpha(uint x, uint a) @safe pure nothrow @nogc
+    => cast(ubyte) ((x * a + 128 + ((x * a + 128) >> 8)) >> 8);
+
+/**
+Writes the straight RGBA `src` into `dst` premultiplied: each colour channel
+times its alpha, rounded to the nearest byte. An opaque texel is unchanged
+and a transparent one becomes zero, so a filter that mixes it with a
+neighbour adds nothing of its colour.
+*/
+void premultiplyRgba(scope ubyte[] dst, scope const(ubyte)[] src) @safe pure nothrow @nogc
+in (dst.length == src.length && src.length % 4 == 0)
+{
+    foreach (i; 0 .. src.length / 4)
+    {
+        const at = i * 4;
+        const a = src[at + 3];
+        if (a == 255)
+        {
+            dst[at .. at + 4] = src[at .. at + 4];
+            continue;
+        }
+        dst[at] = timesAlpha(src[at], a);
+        dst[at + 1] = timesAlpha(src[at + 1], a);
+        dst[at + 2] = timesAlpha(src[at + 2], a);
+        dst[at + 3] = a;
+    }
+}
+
+///
+@("ui_vulkan.upload.premultiplyRgba.roundsEachChannel")
+@safe pure nothrow @nogc
+unittest
+{
+    const ubyte[12] src = [200, 100, 50, 255, 255, 128, 0, 128, 90, 90, 90, 0];
+    ubyte[12] dst;
+    premultiplyRgba(dst[], src[]);
+    assert(dst[0 .. 4] == [200, 100, 50, 255], "opaque: unchanged");
+    assert(dst[4 .. 8] == [128, 64, 0, 128], "half: halved, rounded");
+    assert(dst[8 .. 12] == [0, 0, 0, 0], "transparent: nothing");
+    foreach (x; 0 .. 256)
+        foreach (a; 0 .. 256)
+        {
+            ubyte[4] one = [cast(ubyte) x, 0, 0, cast(ubyte) a], out_;
+            premultiplyRgba(out_[], one[]);
+            const want = cast(int) (x * a / 255.0 + 0.5);
+            assert(out_[0] == want);
+        }
+}
+
 /// Staged image copies, recorded together.
 struct Uploads(B)
 {
@@ -48,19 +241,36 @@ struct Uploads(B)
     /**
     Stages `pixels`, rows of `extent.width` texels of `texelBytes` each, for
     the region of `image` at `at`, which is in layout `from` when the copy is
-    recorded.
+    recorded. With `texels` `Texels.premultiply`, straight RGBA (`texelBytes`
+    4) is premultiplied on its way into the buffer; with
+    `Texels.premultiplyHalf`, premultiplied into half floats, for an image
+    of four half-float channels.
     */
     VkExpected!() stage(uint slot, VkImage image, VkImageLayout from,
-        scope const(ubyte)[] pixels, uint texelBytes, VkOffset2D at, VkExtent2D extent) @system
+        scope const(ubyte)[] pixels, uint texelBytes, VkOffset2D at, VkExtent2D extent,
+        Texels texels = Texels.asGiven) @system
     in (pixels.length == ulong(extent.width) * extent.height * texelBytes,
         "the pixels must fill the extent exactly")
+    in (texels == Texels.asGiven || texelBytes == 4, "only RGBA is premultiplied")
     {
         // A copy's buffer offset must be a multiple of the texel size and of 4.
-        const alignment = texelBytes % 4 == 0 ? texelBytes : texelBytes * 4;
-        auto slice = buffers_.allocate(slot, pixels.length, alignment);
+        const staged = stagedTexelBytes(texels, texelBytes);
+        const alignment = staged % 4 == 0 ? staged : staged * 4;
+        auto slice = buffers_.allocate(slot, pixels.length / texelBytes * staged, alignment);
         if (slice.hasError)
             return err!void(slice.error);
-        slice.value.host[] = pixels[];
+        final switch (texels)
+        {
+        case Texels.asGiven:
+            slice.value.host[] = pixels[];
+            break;
+        case Texels.premultiply:
+            premultiplyRgba(slice.value.host, pixels);
+            break;
+        case Texels.premultiplyHalf:
+            premultiplyRgbaHalf(slice.value.host, pixels);
+            break;
+        }
         auto flushed = memory_.flush(slice.value.region);
         if (flushed.hasError)
             return flushed;
