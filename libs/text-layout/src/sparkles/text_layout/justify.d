@@ -39,7 +39,8 @@ The solver measures each candidate line through a provider that reads
 prefix sums of the paragraph's widths, so trying a line costs O(1) and a
 line that cannot fit is skipped before the solver assembles it. A line's
 width ends at its last visible segment: spaces hanging before a zero-width
-space are not its content, as they are not for `lineText`.
+space, or before a soft hyphen whose break the line does not take, are not
+its content, as they are not for `lineText`.
 
 Everything is `nothrow @nogc`; the breaker keeps its storage between calls,
 and the lowered paragraph too: breaking the same prepared paragraph again
@@ -132,8 +133,8 @@ struct OptimalBreaker
     private Vec!SourceRecord records_;
     private Vec!WrapPrimitive hyphens_;     // each soft-hyphen endpoint's pre-break hyphen
     private Vec!uint endpointSegment_;      // segment count consumed by each endpoint
-    // Each endpoint's visible end: its segment count less the spaces and
-    // zero-width breaks hanging at its end (what `lineText` shows).
+    // Each endpoint's visible end: its segment count less the spaces, zero-width
+    // breaks and soft hyphens hanging at its end (what `lineText` shows).
     private Vec!uint visibleEnd_;
     private Vec!uint itemFirstContent_;     // each item's first text or box segment
     // Prefix sums per segment boundary: natural width, stretch, shrink.
@@ -422,7 +423,8 @@ struct OptimalBreaker
             if (!(width_[i + 1] + 2 * reserve <= maxPixels && stretch_[i + 1] <= maxPixels
                     && shrink_[i + 1] <= maxPixels))
                 return false;
-            if (kind != SegmentKind.space && kind != SegmentKind.zeroWidthBreak)
+            // A soft hyphen shows only as the hyphen of an endpoint that takes it.
+            if (kind == SegmentKind.text || kind == SegmentKind.box)
                 lastVisible = cast(uint) (i + 1);
             prim.advance = units(dw);
             if (kind == SegmentKind.space)
@@ -1061,4 +1063,30 @@ version (unittest)
     assert(lineText(p, lines[1].range) == "bb" && lines[1].range.width == 14);
     assert(lineText(p, lines[2].range) == "cc" && lines[2].range.width == 14);
     assert(lineText(p, lines[3].range) == "dd" && lines[3].range.width == 10);
+}
+
+// A soft hyphen shows nothing unless its break is taken: a space before it
+// hangs at a forced end, as before any invisible end; at a taken
+// discretionary break the line is its content and the hyphen.
+@("text_layout.justify.breakLines.softHyphenAfterSpace")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    OptimalBreaker kp;
+    assert(prepare(e, p, "a \u00AD", f).hasValue);
+    auto lines = kp.breakLines(p, 10).value;
+    assert(lines.length == 1 && lineText(p, lines[0].range) == "a");
+    assert(lines[0].range.width == 5 && !lines[0].range.hyphenated);
+    assert(lineRuns!((LineRun r) {})(p, lines[0].range) == 5);
+    // (A soft hyphen right after a space offers no break to take.)
+    assert(prepare(e, p, "aa\u00ADbbbb", f).hasValue);
+    lines = kp.breakLines(p, 15).value;
+    assert(lines.length == 2 && lines[0].range.hyphenated && lineText(p, lines[0].range) == "aa");
+    assert(lines[0].range.width == 15);
+    assert(lineRuns!((LineRun r) {})(p, lines[0].range) == 15);
+    LineRange greedy;
+    assert(nextLine(p, 15, Cursor.init, greedy) && greedy.hyphenated && greedy.width == 15);
 }
