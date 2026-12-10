@@ -105,20 +105,22 @@ Sparkles ran
 `checked` with LDC and shaped with HarfBuzz. Both used Noto Serif with the
 Noto Arabic, Devanagari and CJK faces as fallbacks.
 
-| Corpus (units) | `prepare` new   | `prepare` seen      | reused² | `layout`        | lines + text    |
-| -------------- | --------------- | ------------------- | ------- | --------------- | --------------- |
-| English (266k) | 319 → **172**   | **99** → 100        | 82      | 0.69 → **0.41** | 4.97 → **1.43** |
-| Chinese (5.5k) | 2,642 → **515** | 271 → **219**       | 168     | 1.70 → **0.62** | 21.0 → **2.67** |
-| Arabic (106k)  | 727 → **459**   | **84** → 155 (113¹) | 137     | 0.62 → **0.30** | 5.06 → **0.90** |
-| Hindi (24k)    | 841 → **445**   | **92** → 124        | 102     | 0.69 → **0.19** | 4.60 → **0.86** |
+| Corpus (units) | `prepare` new   | `prepare` seen     | reused² | `layout`        | lines + text    |
+| -------------- | --------------- | ------------------ | ------- | --------------- | --------------- |
+| English (266k) | 319 → **125**   | 99 → **49**        | 39      | 0.69 → **0.41** | 4.97 → **1.43** |
+| Chinese (5.5k) | 2,642 → **485** | 271 → **162**      | 141     | 1.70 → **0.62** | 21.0 → **2.67** |
+| Arabic (106k)  | 727 → **462**   | **84** → 125 (78¹) | 111     | 0.62 → **0.30** | 5.06 → **0.90** |
+| Hindi (24k)    | 841 → **439**   | 92 → **86**        | 76      | 0.69 → **0.19** | 4.60 → **0.86** |
 
 Each cell is pretext → sparkles, the median of 7 runs of each harness in one
-session; bold marks the faster. In both engines `prepare` seen makes a new
+session; bold marks the faster. The `prepare` columns' sparkles figures were
+re-measured later, the median of 11 runs on a host other work kept busy, so
+they read high if anything. In both engines `prepare` seen makes a new
 result: pretext's `prepare` returns one, and the D harness prepares into new
 `Prepared` values. ² Sparkles only: seen again, into the storage of the last
 run, which pretext's API has no form of. ¹ With
 `PrepareOptions.resolveBidi` off: pretext never resolves bidi, and sparkles
-spends about a third of an Arabic re-preparation on UAX #9 levels it uses to
+spends over a third of an Arabic re-preparation on UAX #9 levels it uses to
 draw lines in visual order.
 
 ### With a stand-in measurer
@@ -131,10 +133,10 @@ cluster charged (Hindi's `कि` is two advances in both).
 
 | Corpus  | `prepare` new | `prepare` seen | reused² | `layout`        | lines + text   |
 | ------- | ------------- | -------------- | ------- | --------------- | -------------- |
-| English | 151 → **105** | **69** → 97    | 80      | 0.86 → **0.43** | 5.4 → **1.53** |
-| Chinese | 388 → **232** | **190** → 195  | 146     | 2.0 → **0.60**  | 10 → **2.80**  |
-| Arabic  | **152** → 176 | **69** → 150   | 133     | 0.80 → **0.32** | 7.4 → **1.04** |
-| Hindi   | **132** → 144 | **72** → 115   | 97      | 0.83 → **0.14** | 5.0 → **1.00** |
+| English | 151 → **54**  | 69 → **47**    | 40      | 0.86 → **0.43** | 5.4 → **1.53** |
+| Chinese | 388 → **188** | 190 → **138**  | 118     | 2.0 → **0.60**  | 10 → **2.80**  |
+| Arabic  | 152 → **147** | **69** → 118   | 108     | 0.80 → **0.32** | 7.4 → **1.04** |
+| Hindi   | 132 → **114** | **72** → 81    | 72      | 0.83 → **0.14** | 5.0 → **1.00** |
 
 These rows time preparation with a cheap measurer on both sides, not analysis
 alone. On each cache miss pretext still calls the injected `measureText`,
@@ -158,8 +160,9 @@ the "lines + text" row copies its slice, to make what pretext makes.
 
 ### Memory
 
-A prepared paragraph holds 39–45 bytes per UTF-16 unit for Latin, Arabic and
-Devanagari, and 88 for Chinese (one segment per ideograph). Pretext's Markdown
+A prepared paragraph holds 15–20 bytes per UTF-16 unit for Latin, Arabic and
+Devanagari, and 35 for Chinese (one segment per ideograph), in one block sized
+to what it holds. Pretext's Markdown
 chat reports 48 MB of JavaScript heap for 10,000 messages; the
 [chat port](#demo-ports) reports its own figure.
 
@@ -192,10 +195,10 @@ it reads 0.7 ms.
 
 **Masonry's 1,904 cards** (Noto Sans, Chromium 156 against `corpus-bench`, ns
 per UTF-16 unit): laying out every card at one width takes 239 µs in pretext
-and **102 µs** in sparkles; preparing them takes 596 → **238** ns/unit new and
-103 → **97** seen, each card into a new `Prepared` as pretext returns a new
-result (sparkles' seen figure re-measured since, median of 7; 79 into the
-storage of the last run).
+and **102 µs** in sparkles; preparing them takes 596 → **138** ns/unit new and
+103 → **41** seen, each card into a new `Prepared` as pretext returns a new
+result (sparkles' `prepare` figures re-measured since, LDC `checked`, median
+of 9 on a busy host; 34 into the storage of the last run).
 
 **The Markdown chat** (pretext's figures from
 [`markdown-chat.md`](https://github.com/chenglou/pretext/blob/6ed1edd294698374ab2fb0d3eb36276527084879/pages/demos/markdown-chat.md),
