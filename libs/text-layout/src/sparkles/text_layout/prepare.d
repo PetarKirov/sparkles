@@ -31,11 +31,11 @@ import sparkles.base.text.bidi : BidiDirection, bidiRemovedLevel, BidiWorkspace,
 import sparkles.base.text.grapheme : byGraphemeCluster, graphemeClusterStarts;
 import sparkles.base.text.line_break : lineOpportunities;
 import sparkles.base.text.unicode_algorithm : UnicodeBoundaryKind, UnicodeStatus;
-import sparkles.base.text.unicode_tables : BidiClass, bidiClass, GeneralCategory, generalCategory;
+import sparkles.base.text.unicode_tables : BidiClass, bidiClass, GeneralCategory, generalCategory, Script, script;
 import sparkles.base.text.utf : decodePrefix, UtfMode, UtfToken, UtfTokenKind;
 
 import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
-import sparkles.text_layout.font : ClusterSlot, FaceRole, Font, TextEngine;
+import sparkles.text_layout.font : ClusterSlot, FaceId, FaceRole, Font, scriptGroup, TextEngine;
 import sparkles.text_layout.run_cache : ClusterFlag, Vec;
 
 /// CSS `white-space`, as far as paragraph layout needs it.
@@ -1263,6 +1263,22 @@ private float measureSegment(ref TextEngine engine, ref PreparedColumns p, in Fo
     s.clusters.clear(releaseStorage: false);
     clusterSegment(engine, p.text_[start .. end], font, start, tokens[k0 .. k1], levels[k0 .. k1]);
     const cs = s.clusters[];
+    // A shaper takes one script a call: a segment holding two is measured a
+    // script run at a time, out of line (the rare case kept from crowding
+    // the common one's inlining).
+    if (cs.length > 1 && clusterScripts(tokens[k0 .. k1], cs, s.clusterScripts))
+        return measurePieces!true(engine, p, font, start, cs, s.clusterScripts[], only, alone);
+    return measurePieces!false(engine, p, font, start, cs, null, only, alone);
+}
+
+// Measures `cs`, a segment's clusters from byte `start`, as pieces of one face
+// and level each (see `measureSegment`). With `scripted`, a piece holding
+// clusters of two script groups (`groups`) is measured a script run at a
+// time.
+private float measurePieces(bool scripted)(ref TextEngine engine, ref PreparedColumns p, in Font font, uint start,
+    scope const(ClusterSlot)[] cs, scope const(ushort)[] groups, out Piece only, out bool alone) @safe nothrow @nogc
+{
+    pragma(inline, !scripted);
     const many = cs.length > 1;
     float x = 0;
     uint clusterNo;
@@ -1276,32 +1292,31 @@ private float measureSegment(ref TextEngine engine, ref PreparedColumns p, in Fo
         const pEnd = cs[j - 1].end;
         const id = font.stack.faces[cs[i].face];
         const scale = engine.scale(id, font.size);
-        const r = engine.face(id).measure(p.text_[pStart .. pEnd], (cs[i].level & 1) != 0);
-        const count = cast(uint) (j - i);
-        const w = cast(float) (r.advance * scale) + font.letterSpacing * count;
-        if (many)
+        const rtl = (cs[i].level & 1) != 0;
+        static if (scripted)
         {
-            if (r.clusterEnds.length == count)
-                foreach (q; 0 .. count)
-                {
-                    p.flagCluster(p.clusterAdvances_.length, r.clusterFlags[q], q + 1 == count);
-                    p.clusterEnds_ ~= pStart + r.clusterEnds[q];
-                    p.clusterAdvances_ ~= x + cast(float) (r.clusterAdvances[q] * scale) + font.letterSpacing * (q + 1);
-                }
-            else if (count == 1)
+            // Each script run of the piece in a call of its own, which ends
+            // in a seam (`Prepared.nextShapingSeam`) where another follows,
+            // so paint shapes them apart too. Common and inherited scalars
+            // belong to the run they are in.
+            float w = 0;
+            for (size_t a = i, b; a < j; a = b)
             {
-                p.clusterEnds_ ~= pEnd;
-                p.clusterAdvances_ ~= x + w;
-            }
-            else // the face clustered differently from base: spread evenly, never split
-                foreach (q; 0 .. count)
+                ushort group = groups[a];
+                for (b = a + 1; b < j; ++b)
                 {
-                    if (q + 1 < count)
-                        p.join(p.clusterAdvances_.length);
-                    p.clusterEnds_ ~= cs[i + q].end;
-                    p.clusterAdvances_ ~= x + w * (q + 1) / count;
+                    if (groups[b] && group && groups[b] != group)
+                        break;
+                    if (!group)
+                        group = groups[b];
                 }
+                w += measureRun(engine, p, font, id, scale, rtl, a ? cs[a - 1].end : start, cs[a .. b], x + w, many);
+                if (many && b < j)
+                    p.seam(p.clusterAdvances_.length - 1);
+            }
         }
+        else
+            const w = measureRun(engine, p, font, id, scale, rtl, pStart, cs[i .. j], x, many);
         const pc = Piece(pStart, pEnd, clusterNo, x, w, cs[i].face, cs[i].level);
         if (i == 0 && j == cs.length)
         {
@@ -1311,10 +1326,83 @@ private float measureSegment(ref TextEngine engine, ref PreparedColumns p, in Fo
         else
             p.pieces_ ~= pc;
         x += w;
-        clusterNo += count;
+        clusterNo += cast(uint) (j - i);
         i = j;
     }
     return x;
+}
+
+// Measures `run`, clusters from byte `from` in face `id` (`scale` pixels a
+// design unit), as one shaping call: its advance in pixels. With `many`,
+// records each cluster's end and advance from the pen at `x`.
+private float measureRun(ref TextEngine engine, ref PreparedColumns p, in Font font, FaceId id, float scale, bool rtl,
+    uint from, scope const(ClusterSlot)[] run, float x, bool many) @safe nothrow @nogc
+{
+    pragma(inline, true);
+    const to = run[$ - 1].end;
+    const r = engine.face(id).measure(p.text_[from .. to], rtl);
+    const count = cast(uint) run.length;
+    const w = cast(float) (r.advance * scale) + font.letterSpacing * count;
+    if (many)
+    {
+        if (r.clusterEnds.length == count)
+            foreach (q; 0 .. count)
+            {
+                p.flagCluster(p.clusterAdvances_.length, r.clusterFlags[q], q + 1 == count);
+                p.clusterEnds_ ~= from + r.clusterEnds[q];
+                p.clusterAdvances_ ~= x + cast(float) (r.clusterAdvances[q] * scale) + font.letterSpacing * (q + 1);
+            }
+        else if (count == 1)
+        {
+            p.clusterEnds_ ~= to;
+            p.clusterAdvances_ ~= x + w;
+        }
+        else // the face clustered differently from base: spread evenly, never split
+            foreach (q; 0 .. count)
+            {
+                if (q + 1 < count)
+                    p.join(p.clusterAdvances_.length);
+                p.clusterEnds_ ~= run[q].end;
+                p.clusterAdvances_ ~= x + w * (q + 1) / count;
+            }
+    }
+    return w;
+}
+
+// Whether `tokens`, a segment's scalars, hold two script groups
+// (`scriptGroup`, 0 counting for none); then writes the group of each of
+// `cs`, the segment's clusters, to `groups` (the first group of its scalars).
+private bool clusterScripts(scope const(UtfToken)[] tokens, scope const(ClusterSlot)[] cs, ref Vec!ushort groups)
+    @safe nothrow @nogc
+{
+    // Most segments hold one script: found without writing anything.
+    ushort first;
+    bool mixed;
+    foreach (ref t; tokens)
+    {
+        const group = t.kind == UtfTokenKind.scalar ? scriptGroup(t.scalar) : 0;
+        if (group && !first)
+            first = group;
+        if (group && group != first)
+        {
+            mixed = true;
+            break;
+        }
+    }
+    if (!mixed)
+        return false;
+    groups.length = cs.length;
+    auto g = groups[];
+    size_t t;
+    foreach (q, ref c; cs)
+    {
+        ushort group;
+        for (; t < tokens.length && tokens[t].start < c.end; ++t)
+            if (!group && tokens[t].kind == UtfTokenKind.scalar)
+                group = scriptGroup(tokens[t].scalar);
+        g[q] = group;
+    }
+    return true;
 }
 
 // Whether `text`, scalars at `levels`, is plain ASCII (no CR or escape) in
@@ -1923,4 +2011,76 @@ in (text.length)
         const r = prepare(e, p, "a\tb", f, options);
         assert(r.hasError && r.error.kind == LayoutErrorKind.invalidArgument);
     }
+}
+
+// A run of one face and level that holds two scripts is shaped a script at
+// a time, as a shaper takes one script a call (its first strong scalar's):
+// "a" and "कि" apart, so the vowel sign is placed as Devanagari places it.
+// Where they part is a shaping seam, so paint draws each as a run of its
+// own. Common and inherited scalars (punctuation, marks) join the run they
+// are in. Hiragana and katakana, one OpenType script (`kana`), are one run;
+// ideographs (`hani`) beside them are a run of their own.
+@("text_layout.prepare.scriptRunsShapeApart")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.layout : Cursor, LineRange, nextLine;
+    import sparkles.text_layout.paint : LineRun, lineRuns;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    InlineItem[1] items = [InlineItem.of("aकि", f, true)];
+    assert(prepareInline(e, p, items[]).value == 1);
+    assert(p.clusterCount(0) == 2 && p.nextShapingSeam(0, 0, 2) == 1);
+    assert(p.pieceCount(0) == 1 && p.widths[0] == 15 && p.clusterPrefix(0, 1) == 5);
+    LineRange line;
+    assert(nextLine(p, 1000, Cursor.init, line));
+    static immutable string[2] runs = ["a", "कि"];
+    static immutable float[2] xs = [0, 5];
+    size_t n;
+    bool same = true;
+    lineRuns!((LineRun r) {
+        same &= n < 2 && r.text == runs[n] && r.x == xs[n];
+        ++n;
+    })(p, line);
+    assert(n == 2 && same);
+
+    // Common scalars join the run they lead or follow.
+    items = [InlineItem.of("(a.कि)", f, true)];
+    assert(prepareInline(e, p, items[]).hasValue && p.clusterCount(0) == 5);
+    assert(p.nextShapingSeam(0, 0, 5) == 3 && p.nextShapingSeam(0, 3, 5) == 5);
+    // Kana and ideographs kept together shape in their own OpenType
+    // scripts (`kana`, `hani`), a run each; hiragana and katakana, both
+    // `kana`, together.
+    assert(prepare(e, p, "ひら漢字カナ", f, PrepareOptions(wordBreak: WordBreak.keepAll)).value == 1);
+    assert(p.clusterCount(0) == 6 && p.nextShapingSeam(0, 0, 6) == 2);
+    assert(p.nextShapingSeam(0, 2, 6) == 4 && p.nextShapingSeam(0, 4, 6) == 6);
+    assert(prepare(e, p, "ひらカナ", f, PrepareOptions(wordBreak: WordBreak.keepAll)).value == 1);
+    assert(p.nextShapingSeam(0, 0, 4) == 4);
+    // The groups found without a lookup are the table's.
+    foreach (dchar c; 0x80 .. 0x2070)
+        if (c >= 0xC0 && c <= 0x24F || c >= 0x2000)
+        {
+            const sc = script(c);
+            const expected = sc == Script.Zyyy || sc == Script.Zinh || sc == Script.Zzzz ? 0 : sc + 1;
+            assert(scriptGroup(c) == expected);
+        }
+}
+
+// `TextEngine.width` shapes a run a script at a time, as preparation does:
+// "aकि" is measured as "a" and "कि", two calls. Kana and ideographs, which
+// shape in other OpenType scripts (`kana`, `hani`), part too.
+@("text_layout.prepare.widthShapesScriptRunsApart")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    const face = &e.face(f.stack.primary);
+    assert(e.width(f, "aकि") == 15 && face.cachedRuns == 2, "a run a script");
+    assert(e.width(f, "(a.कि)") == 30 && face.cachedRuns == 4, "common scalars join their run");
+    assert(e.width(f, "ひら漢字カナ") == 60 && face.cachedRuns == 7, "kana and Han apart");
+    assert(e.width(f, "ひらカナ") == 40 && face.cachedRuns == 8, "hiragana and katakana together");
+    assert(e.width(f, "word") == 20 && face.cachedRuns == 9);
 }

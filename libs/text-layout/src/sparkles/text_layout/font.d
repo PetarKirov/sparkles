@@ -23,6 +23,7 @@ module sparkles.text_layout.font;
 import sparkles.base.expected : err;
 import sparkles.base.text.errors : NoGcHook;
 import sparkles.base.text.grapheme : byGraphemeCluster;
+import sparkles.base.text.unicode_tables : script, Script;
 import sparkles.base.text.utf : decodeToken, UtfMode, UtfTokenKind;
 import sparkles.base.unique : makeUnique, Unique;
 import sparkles.font.cluster_shaping : ClusterDirection, ClusterGlyph, ClusterShaper, ClusterShapeStatus,
@@ -739,7 +740,13 @@ struct TextEngine
             return f;
         }
 
-        /// The advance of `text` drawn in `font` as one run, in pixels, fallback included.
+        /**
+        The advance of `text` drawn in `font` as one line, left to right, in
+        pixels: a run per face of the fallback stack and per script, each
+        shaped in one call, as preparation measures a segment (a shaper
+        takes one script a call; common and inherited scalars join the run
+        they are in).
+        */
         float width(in Font font, scope const(char)[] text)
         {
             if (!font.stack.length)
@@ -747,18 +754,23 @@ struct TextEngine
             float w = 0;
             size_t runStart;
             ubyte runFace = ubyte.max;
+            ushort runGroup;
             size_t at;
             size_t clusters;
             foreach (c; byGraphemeCluster(text))
             {
                 const f = faceForCached(font, c.slice);
-                if (f != runFace)
+                const g = clusterScriptGroup(c.slice);
+                if (f != runFace || g && runGroup && g != runGroup)
                 {
                     if (runFace != ubyte.max)
                         w += runWidth(font, runFace, text[runStart .. at]);
                     runStart = at;
                     runFace = f;
+                    runGroup = g;
                 }
+                else if (!runGroup)
+                    runGroup = g;
                 at += c.slice.length;
                 ++clusters;
             }
@@ -803,9 +815,58 @@ package struct Scratch
     Vec!size_t bidiSequence;
     Vec!size_t bidiVisual;
     Vec!ClusterSlot clusters;
+    Vec!ushort clusterScripts; // a script group per cluster of a mixed-script segment
     Vec!size_t clusterStarts;
     Vec!uint paraStarts; // the first token of each bidi paragraph after the first
     PreparedColumns build;
+}
+
+/*
+The script a shaper shapes `c` in, as a group: 0 for a common or inherited
+scalar (punctuation, digits, marks), which takes the script of the run it
+is in, as a shaper resolves it; otherwise its script plus one. Scripts that
+shape in one OpenType script are one group: hiragana and katakana (both
+`kana`, which text mixes inside a word). Han (`hani`) and bopomofo (`bopo`)
+are groups of their own, as a face's features for one need not apply to the
+other.
+*/
+package ushort scriptGroup(dchar c) @safe pure nothrow @nogc
+{
+    if (c < 0x80)
+        return (c | 0x20) >= 'a' && (c | 0x20) <= 'z' ? Script.Latn + 1 : 0;
+    // Without a lookup: Latin-1's and Latin Extended-A and -B's letters, and
+    // General Punctuation (quotes, dashes, spaces and joiners).
+    if (c >= 0xC0 && c <= 0x24F)
+        return c == 0xD7 || c == 0xF7 ? 0 : Script.Latn + 1;
+    if (c >= 0x2000 && c <= 0x206F)
+        return 0;
+    const sc = script(c);
+    switch (sc)
+    {
+    case Script.Zyyy, Script.Zinh, Script.Zzzz:
+        return 0;
+    case Script.Hira, Script.Kana, Script.Hrkt:
+        return Script.Kana + 1;
+    default:
+        return cast(ushort) (sc + 1);
+    }
+}
+
+// The script group of `cluster`: its first scalar's that has one (malformed
+// bytes, read as U+FFFD, have none).
+package ushort clusterScriptGroup(scope const(char)[] cluster) @safe pure nothrow @nogc
+{
+    if (cluster.length == 1 && cluster[0] < 0x80)
+        return scriptGroup(cluster[0]);
+    while (cluster.length)
+    {
+        const d = decodeToken(cluster, UtfMode.replacement);
+        if (d.token.kind == UtfTokenKind.scalar)
+            if (const g = scriptGroup(d.token.scalar))
+                return g;
+        cluster = cluster[d.result.consumed ? d.result.consumed : 1 .. $];
+    }
+    return 0;
 }
 
 package struct ClusterSlot
