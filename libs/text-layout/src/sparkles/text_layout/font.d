@@ -717,6 +717,7 @@ package struct Scratch
     Vec!size_t bidiVisual;
     Vec!ClusterSlot clusters;
     Vec!size_t clusterStarts;
+    Vec!uint paraStarts; // the first token of each bidi paragraph after the first
     PreparedColumns build;
 }
 

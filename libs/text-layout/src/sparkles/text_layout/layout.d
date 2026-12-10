@@ -813,3 +813,34 @@ opportunity stays on it. The chunks and the general path agree.
     LineRange line;
     assert(nextLine(slow, 1, Cursor.init, line) && line.end == Cursor(3, 0) && line.width == 0);
 }
+
+// A mandatory separator (U+2029, U+2028, U+0085, a vertical tab) ends its
+// line and, like a pre-wrap newline, takes no room and shows nothing: the
+// line is its content alone, never a line of the separator's own.
+@("text_layout.layout.nextLine.separatorTakesNoWidth")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.paint : LineRun, lineRuns, PaintOptions;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    char[256] buf;
+    static immutable string[4] texts = ["a\u2029ב", "a\u2028ב", "a\u0085ב", "a\vב"];
+    foreach (text; texts)
+        foreach (ws; [WhiteSpace.normal, WhiteSpace.preWrap])
+        {
+            assert(prepare(e, p, text, f, PrepareOptions(whiteSpace: ws)).hasValue, text);
+            assert(lines(e, p, 5, buf) == "a|ב", text);
+            assert(lines(e, p, 100, buf) == "a|ב", text);
+            assert(countLines(p, 5) == 2 && naturalWidth(p) == 5, text);
+            LineRange line;
+            assert(nextLine(p, 5, Cursor.init, line) && line.forced && line.width == 5, text);
+            size_t runs;
+            bool onlyA = true;
+            const w = lineRuns!((LineRun r) { ++runs; onlyA &= r.text == "a"; })(p, line,
+                PaintOptions(keepSpaces: true));
+            assert(runs == 1 && onlyA && w == 5, text);
+        }
+}

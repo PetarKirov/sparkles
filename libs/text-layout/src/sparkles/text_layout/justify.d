@@ -406,11 +406,11 @@ struct OptimalBreaker
                 reserve = hyphen > reserve ? hyphen : reserve;
                 break;
             case SegmentKind.zeroWidthBreak:
+            case SegmentKind.hardBreak: // a separator: always a forced break
                 prim.kind = PrimitiveKind.penalty;
                 break;
             case SegmentKind.preservedSpace:
             case SegmentKind.tab:
-            case SegmentKind.hardBreak:
                 assert(false, "pre-wrap is refused before lowering");
             }
             // No advance or coefficient is negative (a letter spacing tighter
@@ -471,7 +471,7 @@ struct OptimalBreaker
                 e.pre = hyphens_[][$ - 1 .. $];
             }
             // A penalty or discretionary at a forced endpoint is that endpoint's.
-            if ((kind == SegmentKind.softHyphen || kind == SegmentKind.zeroWidthBreak)
+            if ((kind == SegmentKind.softHyphen || kind == SegmentKind.zeroWidthBreak || kind == SegmentKind.hardBreak)
                 && (last || f & SegmentFlag.mandatory))
                 primitives_[i].opportunity = OpportunityTag.forced;
             endpoints_[endpointCount] = e;
@@ -1134,4 +1134,27 @@ version (unittest)
     size_t n;
     const w = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, lines[0].range, PaintOptions(47.5f));
     assert(n == 3 && xs[0] == 0 && xs[1] == 12.5f && xs[2] == 37.5f && w == 47.5f);
+}
+
+// A paragraph separator ends its line, takes no room and shows nothing, in
+// optimal layout as in greedy.
+@("text_layout.justify.breakLines.separatorTakesNoWidth")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    OptimalBreaker kp;
+    foreach (text; ["aa\u2029bb", "aa\u2028bb", "aa\u0085bb", "aa\vbb"])
+    {
+        assert(prepare(e, p, text, f).hasValue, text);
+        const lines = kp.breakLines(p, 10).value;
+        assert(lines.length == 2, text);
+        foreach (i, ref l; lines)
+        {
+            assert(lineText(p, l.range) == (i ? "bb" : "aa") && l.range.width == 10, text);
+            assert(l.range.forced && !l.overfull, text);
+        }
+    }
 }

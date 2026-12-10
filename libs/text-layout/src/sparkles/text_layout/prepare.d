@@ -121,7 +121,9 @@ enum SegmentKind : ubyte
     softHyphen,
     /// U+200B: invisible, a break opportunity.
     zeroWidthBreak,
-    /// A `pre-wrap` newline: ends its line.
+    /// A forced break, which ends its line and shows nothing: a `pre-wrap`
+    /// newline, or in either mode a vertical tab, U+0085, U+2028, U+2029 or
+    /// a bidi paragraph separator, U+001C to U+001E.
     hardBreak,
     /// An inline object.
     box,
@@ -676,6 +678,7 @@ LayoutResult!size_t prepareInline(ref TextEngine engine, ref Prepared dst, scope
 {
     auto built = &engine.scratch.build;
     built.empty();
+    engine.scratch.paraStarts.clear(releaseStorage: false);
     auto r = prepareImpl(engine, *built, items, options);
     if (r.hasValue && !dst.take(*built))
         r = layoutErr!size_t(LayoutErrorKind.textTooLong, built.text_.length);
@@ -774,7 +777,8 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
     }
     const tokenItem = s.tokenItem[];
 
-    // 3. Bidi levels per token, by paragraph (pre-wrap newlines separate them).
+    // 3. Bidi levels per token, by paragraph (every paragraph separator, a
+    // pre-wrap newline or U+2029, ends one).
     s.levels.length = n;
     s.levels[][] = 0;
     p.baseLevel_ = options.direction == BidiDirection.rtl ? 1 : 0;
@@ -806,8 +810,8 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
     SegmentKind kindOf(size_t k)
     {
         const c = tokens[k].scalar;
-        // Nothing else between U+0021 and U+00AC is special.
-        if (plainItems && c > ' ' && c < 0xAD)
+        // Nothing else between U+0021 and U+00AC is special but U+0085.
+        if (plainItems && c > ' ' && c < 0xAD && c != 0x85)
             return SegmentKind.text;
         if (items[tokenItem[k]].box)
             return SegmentKind.box;
@@ -821,7 +825,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
             return pre ? SegmentKind.preservedSpace : SegmentKind.space;
         if (c == '\t' && pre)
             return SegmentKind.tab;
-        if (c == '\n' && pre)
+        if (c == '\n' && pre || mandatorySeparator(c))
             return SegmentKind.hardBreak;
         if (c == 0xAD)
             return SegmentKind.softHyphen;
@@ -866,9 +870,12 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
     }
     if (n)
         s.segmentTokens ~= cast(uint) n;
+    // A bidi paragraph starts a segment, so a segment has one base level.
+    if (s.paraStarts.length)
+        mergeCuts(s.segmentTokens, s.paraStarts[]);
     const segTok = s.segmentTokens[];
     const segCount = n ? segTok.length - 1 : 0;
-    // Bidi paragraphs start at the token after a newline, a segment's first.
+    // Bidi paragraphs start at the token after a separator, a segment's first.
     foreach (ref at; p.levelSegments_[])
     {
         size_t lo = 0, hi = segCount;
@@ -1274,10 +1281,13 @@ in (tokens.length && levels.length == tokens.length)
     }
 }
 
-// Resolves each paragraph's levels into `s.levels`. The first paragraph's
-// base level goes to `p.baseLevel_`; where a later one's differs from the
-// one before, its first token and level go to `p.levelSegments_` (as a
-// token index, for the caller to map to a segment) and `p.levelChanges_`.
+// Resolves each paragraph's levels into `s.levels`; a paragraph ends after
+// each paragraph separator (`BidiClass.B`: a newline, U+2029, U+0085, U+001C
+// to U+001E), and every later one's first token goes to `s.paraStarts`. The
+// first paragraph's base level goes to `p.baseLevel_`; where a later one's
+// differs from the one before, its first token and level go to
+// `p.levelSegments_` (as a token index, for the caller to map to a segment)
+// and `p.levelChanges_`.
 private UnicodeStatus resolveLevels(ref Scratch s, BidiDirection direction, ref PreparedColumns p)
     @safe nothrow @nogc
 {
@@ -1287,7 +1297,7 @@ private UnicodeStatus resolveLevels(ref Scratch s, BidiDirection direction, ref 
     while (from < tokens.length)
     {
         size_t to = from;
-        while (to < tokens.length && tokens[to].scalar != '\n')
+        while (to < tokens.length && !paragraphSeparator(tokens[to].scalar))
             ++to;
         if (to < tokens.length)
             ++to; // the separator ends its paragraph
@@ -1312,11 +1322,67 @@ private UnicodeStatus resolveLevels(ref Scratch s, BidiDirection direction, ref 
             p.levelSegments_ ~= cast(uint) from;
             p.levelChanges_ ~= level;
         }
+        if (!first)
+            s.paraStarts ~= cast(uint) from;
         first = false;
         from = to;
     }
     return UnicodeStatus.ok;
 }
+
+// Adds to `tokens`, sorted, each of `cuts`, sorted, that it lacks. Out of
+// line: a bidi text's rare path, kept from crowding `prepareImpl`'s inlining.
+pragma(inline, false)
+private void mergeCuts(ref Vec!uint tokens, scope const(uint)[] cuts) @safe pure nothrow @nogc
+{
+    size_t missing, j;
+    foreach (c; cuts)
+    {
+        while (j < tokens.length && tokens[j] < c)
+            ++j;
+        missing += j == tokens.length || tokens[j] != c;
+    }
+    if (!missing)
+        return;
+    const old = tokens.length;
+    tokens.length = old + missing;
+    auto t = tokens[];
+    // From the back: each token past a cut moves up past the cuts it lacks.
+    size_t from = old, to = old + missing;
+    foreach_reverse (c; cuts)
+    {
+        while (from && t[from - 1] > c)
+            t[--to] = t[--from];
+        if (!(from && t[from - 1] == c))
+            t[--to] = c;
+    }
+}
+
+@("text_layout.prepare.mergeCuts")
+@safe pure nothrow @nogc unittest
+{
+    Vec!uint tokens;
+    tokens ~= [0u, 2, 5, 9];
+    uint[3] cuts = [1, 5, 7];
+    mergeCuts(tokens, cuts[]);
+    assert(tokens[] == [0u, 1, 2, 5, 7, 9]);
+    mergeCuts(tokens, cuts[]);
+    assert(tokens[] == [0u, 1, 2, 5, 7, 9]);
+}
+
+// Whether `c` is a separator a line ends after in any white-space mode: one
+// UAX #14 breaks after (class BK, and NEL), a vertical tab, U+0085, U+2028
+// or U+2029, or one of the bidi paragraph separators U+001C to U+001E
+// (`BidiClass.B`), which end a bidi paragraph and so its line (UAX #14
+// reads them as combining marks). (A form feed, a newline and a carriage
+// return are white space normalization already turned into a space or a
+// newline.)
+private bool mandatorySeparator(dchar c) @safe pure nothrow @nogc
+    => c == 0x2029 || c == 0x2028 || c == 0x85 || c == '\v' || c >= 0x1C && c <= 0x1E;
+
+// Whether `c` ends a bidi paragraph: UAX #9's class B.
+private bool paragraphSeparator(dchar c) @safe pure nothrow @nogc
+    => (c <= 0x85 || c == 0x2029) && bidiClass(c) == BidiClass.B;
 
 private alias Scratch = typeof(TextEngine.scratch);
 
@@ -1606,4 +1672,49 @@ in (text.length)
     assert(prepare(e, a, "two", f).hasValue && a.revision != first);
     a.clear();
     assert(a.revision == 0);
+}
+
+// Every UAX #9 paragraph separator (`BidiClass.B`) ends a bidi paragraph,
+// not only a newline: U+2029 in front of right-to-left text is no longer
+// handed to base inside a paragraph, which base rejects. Each paragraph
+// finds its own direction, and starts a segment of its own. The separator
+// is a forced break, U+001C to U+001E (which UAX #14 reads as combining
+// marks) as much as U+2029: a segment of its own that ends its line, takes
+// no room and shows nothing, in greedy and optimal layout.
+@("text_layout.prepare.bidiParagraphSeparators")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.justify : OptimalBreaker;
+    import sparkles.text_layout.layout : Cursor, LineRange, lineText, naturalWidth, nextLine;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    OptimalBreaker kp;
+    foreach (text; ["a\u2029אב", "a\u0085אב", "a\x1Cאב", "a\x1Dאב", "a\x1Eאב"])
+    {
+        const r = prepare(e, p, text, f);
+        assert(r.hasValue, text);
+        const last = p.length - 1;
+        assert(p.baseLevelAt(0) == 0 && p.baseLevelAt(last) == 1, text);
+        assert(p.segmentText(last) == "אב", text);
+        assert(r.value == 3 && p.kinds[1] == SegmentKind.hardBreak && p.widths[1] == 0, text);
+        LineRange first, second;
+        assert(nextLine(p, 100, Cursor.init, first) && first.forced && first.width == 5, text);
+        assert(nextLine(p, 100, first.end, second) && lineText(p, second) == "אב", text);
+        assert(lineText(p, first) == "a" && naturalWidth(p) == 10, text);
+        const lines = kp.breakLines(p, 100).value;
+        assert(lines.length == 2 && lines[0].range.forced && lines[0].range.width == 5, text);
+        assert(lineText(p, lines[0].range) == "a" && lineText(p, lines[1].range) == "אב", text);
+        foreach (ws; [WhiteSpace.normal, WhiteSpace.preWrap])
+        {
+            assert(prepare(e, p, text, f, PrepareOptions(whiteSpace: ws)).value == 3, text);
+            assert(nextLine(p, 100, Cursor.init, first) && lineText(p, first) == "a", text);
+        }
+    }
+    LineRange line;
+    assert(prepare(e, p, "a\u2029אב", f).hasValue);
+    // The separator is a segment of its own, which ends the first line.
+    assert(nextLine(p, 1000, Cursor.init, line) && line.end.segment == 2, "U+2029 is a mandatory break");
 }
