@@ -59,8 +59,10 @@ struct RunCache
     private static struct Slot
     {
         ulong hash;
-        uint keyStart, keyLength;
-        uint first, count;
+        // Offsets into the arenas, which pass 4 GiB in a long-lived cache;
+        // a run's own length and cluster count fit 32 bits.
+        size_t keyStart, first;
+        uint keyLength, count;
         double advance;
     }
 
@@ -106,20 +108,21 @@ struct RunCache
     CachedRun insert(scope const(char)[] text, ulong hash, double advance,
         scope const(uint)[] clusterEnds, scope const(float)[] clusterAdvances, scope const(ubyte)[] clusterFlags)
     in (clusterEnds.length == clusterAdvances.length && clusterFlags.length == clusterEnds.length)
+    in (text.length <= uint.max && clusterEnds.length <= uint.max)
     {
         if ((used_ + 1) * 4 > slots_.length * 3)
             grow();
-        const first = cast(uint) ends_.length;
+        const first = ends_.length;
         ends_ ~= clusterEnds;
         advances_ ~= clusterAdvances;
         flags_ ~= clusterFlags;
-        const keyStart = cast(uint) keys_.length;
+        const keyStart = keys_.length;
         keys_ ~= text;
         const mask = slots_.length - 1;
         size_t i = hash & mask;
         while (slots_[i].hash != 0)
             i = (i + 1) & mask;
-        slots_[i] = Slot(hash, keyStart, cast(uint) text.length, first, cast(uint) clusterEnds.length, advance);
+        slots_[i] = Slot(hash, keyStart, first, cast(uint) text.length, cast(uint) clusterEnds.length, advance);
         ++used_;
         return CachedRun(advance, ends_[first .. first + clusterEnds.length],
             advances_[first .. first + clusterEnds.length], flags_[first .. first + clusterEnds.length]);
@@ -186,6 +189,24 @@ struct RunCache
     assert(c.length == 501);
     k[0 .. 3] = "hc0"; // i = 7 + 26 * 2 = 59
     assert(c.find(k[0 .. 3], runHash(k[0 .. 3]), r) && r.advance == 59);
+}
+
+// A long-lived cache's key and cluster arenas pass 4 GiB (65,536 distinct
+// 65,537-byte runs, each one grapheme): a slot's offset there, plus its
+// run's length, must not wrap below where the run starts.
+@("text_layout.runCache.offsetsPast4GiB")
+@safe pure nothrow @nogc unittest
+{
+    static if (size_t.sizeof >= 8)
+    {
+        RunCache.Slot s;
+        s.keyStart = uint.max;
+        s.keyLength = 65_537;
+        s.first = uint.max;
+        s.count = 2;
+        assert(s.keyStart + s.keyLength > uint.max, "the key's end wraps");
+        assert(s.first + s.count > uint.max, "the cluster table's end wraps");
+    }
 }
 
 // Nothing in this module trusts a whole function or template.
