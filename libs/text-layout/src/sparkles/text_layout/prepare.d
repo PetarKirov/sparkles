@@ -32,7 +32,7 @@ import sparkles.base.text.grapheme : byGraphemeCluster, graphemeClusterStarts;
 import sparkles.base.text.line_break : lineOpportunities;
 import sparkles.base.text.unicode_algorithm : UnicodeBoundaryKind, UnicodeStatus;
 import sparkles.base.text.unicode_tables : BidiClass, bidiClass, GeneralCategory, generalCategory, Script, script;
-import sparkles.base.text.utf : decodePrefix, UtfMode, UtfToken, UtfTokenKind;
+import sparkles.base.text.utf : decodePrefix, decodeToken, UtfMode, UtfReason, UtfStatus, UtfToken, UtfTokenKind;
 
 import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
 import sparkles.text_layout.font : ClusterSlot, FaceId, FaceRole, Font, scriptGroup, TextEngine;
@@ -825,10 +825,13 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
     size_t total;
     foreach (ref it; items)
         total += it.box ? 3 : it.text.length;
+    // (A malformed sequence closed at an item's end grows by up to two bytes.)
+    if (items.length > 1)
+        total += 2 * items.length;
     if (total >= uint.max)
         return layoutErr!size_t(LayoutErrorKind.textTooLong, total);
     p.text_.reserve(total);
-    foreach (ref it; items)
+    foreach (i, ref it; items)
     {
         ItemInfo info;
         info.font = it.font;
@@ -842,6 +845,10 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
             appendPreWrap(p.text_, it.text);
         else
             appendCollapsed(p.text_, it.text, it.atomic);
+        // Items are decoded apart: one ending inside a sequence must not
+        // borrow the next one's bytes to finish it.
+        if (i + 1 < items.length)
+            closeTruncated(p.text_, info.start);
         info.end = cast(uint) p.text_.length;
         // (A face that fails to shape them is noted, and fails the call.)
         info.hyphenWidth = engine.widthImpl(it.font, "-", s.failedFace);
@@ -1237,6 +1244,64 @@ private void appendPreWrap(ref Vec!char buf, scope const(char)[] s) @safe pure n
         else
             buf ~= c == '\f' ? ' ' : c;
     }
+}
+
+// Writes U+FFFD over the sequence `buf` ends with, past byte `from`, when it
+// stops inside a scalar (a lead byte and too few continuation bytes, which
+// decode to one U+FFFD on their own): the next item's bytes can then not
+// finish it into a scalar of the wrong item.
+private void closeTruncated(ref Vec!char buf, size_t from) @safe pure nothrow @nogc
+{
+    const n = buf.length;
+    foreach (back; 1 .. 4)
+    {
+        if (back > n - from)
+            return;
+        const b = cast(ubyte) buf[n - back];
+        if (b < 0x80)
+            return;
+        if (b < 0xC0)
+            continue;
+        // A lead byte: replaced only when the text ends inside its sequence.
+        const d = decodeToken(buf[][n - back .. n], UtfMode.strict);
+        if (d.result.status == UtfStatus.invalid && d.result.reason == UtfReason.truncated)
+        {
+            buf.length = n - back;
+            buf ~= "\uFFFD";
+        }
+        return;
+    }
+}
+
+@("text_layout.prepare.closeTruncated")
+@safe pure nothrow @nogc unittest
+{
+    Vec!char b;
+    static immutable string[2][4] closed = [["a\xC3", "a\uFFFD"], ["\xE2\x82", "\uFFFD"],
+        ["\xF0\x9F\x98", "\uFFFD"], ["x\xE2", "x\uFFFD"]];
+    foreach (ref c; closed)
+    {
+        b.clear(releaseStorage: false);
+        b ~= c[0];
+        closeTruncated(b, 0);
+        assert(b[] == c[1], c[0]);
+    }
+    // Complete, or malformed beyond finishing: left as they are.
+    foreach (s; ["a", "é", "\xA9", "\xE0\x80", "\xC3\x28", "€"])
+    {
+        b.clear(releaseStorage: false);
+        b ~= s;
+        closeTruncated(b, 0);
+        assert(b[] == s, s);
+    }
+    b.clear(releaseStorage: false);
+    b ~= "ab\xE2\x82";
+    closeTruncated(b, 0);
+    assert(b[] == "ab\uFFFD");
+    b.clear(releaseStorage: false);
+    b ~= "ab\xE2\x82";
+    closeTruncated(b, 3); // not past `from`
+    assert(b[] == "ab\xE2\x82");
 }
 
 // Cuts `text[start .. end]` into pieces by face and level, measures each,
@@ -2159,6 +2224,40 @@ in (text.length)
                     got[g++] = c;
         })(p, line);
         assert(got[0 .. g] == expected[0 .. m], text);
+    }
+}
+
+// Items are decoded apart: a malformed sequence an item ends with never
+// joins the next item's bytes into a scalar. `"\xC3"` and `"\xA9"` are two
+// U+FFFD, each in its own item's segment and font, never one `é` in the
+// first's.
+@("text_layout.prepare.inline.malformedItemEdges")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    const g = Font(f.stack, 20);
+    Prepared p;
+    foreach (atomic; [false, true])
+    {
+        InlineItem[3] items = [InlineItem.of("a\xC3", f, atomic, 3), InlineItem.of("\xA9b", g, atomic, 4),
+            InlineItem.of("\xE2\x82", f, atomic)];
+        assert(prepareInline(e, p, items[]).hasValue);
+        size_t[3] segmentsOf;
+        foreach (i; 0 .. p.length)
+        {
+            const item = p.itemOf(i);
+            ++segmentsOf[item];
+            assert(p.starts[i] >= p.itemInfo[item].start && p.starts[i + 1] <= p.itemInfo[item].end,
+                "a segment inside its item");
+        }
+        assert(segmentsOf[0] && segmentsOf[1] && segmentsOf[2], "every item has its segments");
+        float total = 0;
+        foreach (w; p.widths)
+            total += w;
+        // U+FFFD is measured twice as wide as a letter.
+        assert(total == (5 + 10) + (20 + 10) + 10, "U+FFFD in each item, in the item's font");
     }
 }
 
