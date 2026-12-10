@@ -662,6 +662,7 @@ package struct Scratch
     Vec!size_t bidiSequence;
     Vec!size_t bidiVisual;
     Vec!ClusterSlot clusters;
+    Vec!size_t clusterStarts;
 }
 
 package struct ClusterSlot

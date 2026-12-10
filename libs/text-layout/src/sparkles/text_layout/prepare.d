@@ -24,7 +24,7 @@ module sparkles.text_layout.prepare;
 import core.atomic : atomicOp;
 
 import sparkles.base.text.bidi : BidiDirection, BidiWorkspace, resolveBidiParagraph;
-import sparkles.base.text.grapheme : byGraphemeCluster, GraphemeBreakState;
+import sparkles.base.text.grapheme : byGraphemeCluster, graphemeClusterStarts;
 import sparkles.base.text.line_break : lineOpportunities;
 import sparkles.base.text.unicode_algorithm : UnicodeBoundaryKind, UnicodeStatus;
 import sparkles.base.text.unicode_tables : BidiClass, bidiClass, GeneralCategory, generalCategory;
@@ -362,6 +362,15 @@ struct Prepared
     /// Empties the paragraph, keeping its storage.
     void clear()
     {
+        empty();
+        starts_ ~= 0u;
+        clusterIndex_ ~= 0u;
+    }
+
+    // `clear` without the end entries of `starts_` and `clusterIndex_`,
+    // which preparation sizes with the rest (and so allocates once).
+    private void empty()
+    {
         revision_ = 0;
         text_.clear(releaseStorage: false);
         starts_.clear(releaseStorage: false);
@@ -390,8 +399,6 @@ struct Prepared
         chunks_.clear(releaseStorage: false);
         chunkSegment_.clear(releaseStorage: false);
         chunkOf_.clear(releaseStorage: false);
-        starts_ ~= 0u;
-        clusterIndex_ ~= 0u;
     }
 
     /// Bytes of storage the paragraph holds.
@@ -472,7 +479,7 @@ words, and an atomic item's own leading and trailing spaces are dropped.
 LayoutResult!size_t prepareInline(ref TextEngine engine, ref Prepared dst, scope const(InlineItem)[] items,
     in PrepareOptions options = PrepareOptions.init) @safe nothrow @nogc
 {
-    dst.clear();
+    dst.empty();
     auto r = prepareImpl(engine, dst, items, options);
     if (r.hasError)
         dst.clear();
@@ -505,7 +512,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
     }
     auto s = &engine.scratch;
     p.options_ = options;
-    p.multiItem_ = true;
+    p.multiItem_ = items.length > 1;
     const pre = options.whiteSpace == WhiteSpace.preWrap;
 
     // 1. Normalized text and item ranges.
@@ -555,6 +562,9 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
 
     // The item of each token.
     s.tokenItem.length = n;
+    if (items.length == 1)
+        s.tokenItem[][] = 0;
+    else
     {
         size_t it;
         foreach (k, ref t; tokens)
@@ -594,8 +604,13 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
     const levels = s.levels[];
 
     // 4. Segment boundaries, as token indices.
+    const plainItems = items.length == 1 && !items[0].box && !items[0].atomic;
     SegmentKind kindOf(size_t k)
     {
+        const c = tokens[k].scalar;
+        // Nothing else between U+0021 and U+00AC is special.
+        if (plainItems && c > ' ' && c < 0xAD)
+            return SegmentKind.text;
         if (items[tokenItem[k]].box)
             return SegmentKind.box;
         // An atomic item is one segment of text, as an inline-block is laid
@@ -604,7 +619,6 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
         // what the whole item is.
         if (items[tokenItem[k]].atomic)
             return SegmentKind.text;
-        const c = tokens[k].scalar;
         if (c == ' ')
             return pre ? SegmentKind.preservedSpace : SegmentKind.space;
         if (c == '\t' && pre)
@@ -678,7 +692,8 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
     p.widths_.length = segCount;
     p.kinds_.length = segCount;
     p.flags_.length = segCount;
-    p.items_.length = segCount;
+    if (p.multiItem_)
+        p.items_.length = segCount;
     p.segFaces_.length = segCount;
     p.segLevels_.length = segCount;
     auto starts = p.starts_[];
@@ -687,8 +702,8 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
     auto kinds = p.kinds_[];
     auto flags = p.flags_[];
     auto itemsOf = p.items_[];
-    // No segment has more clusters than scalars.
-    p.clusterEnds_.reserve(n);
+    // No segment has more clusters than scalars. (Cluster ends, which
+    // most segments do not keep, grow as needed.)
     p.clusterAdvances_.reserve(n);
     foreach (seg; 0 .. segCount)
     {
@@ -710,31 +725,39 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
         else
             f |= SegmentFlag.breakAfter;
         starts[seg] = start;
-        itemsOf[seg] = item;
+        if (p.multiItem_)
+            itemsOf[seg] = item;
         kinds[seg] = kind;
         clusterIndex[seg] = cast(uint) p.clusterAdvances_.length;
         const endBase = p.clusterEnds_.length, pieceBase = p.pieces_.length;
 
         const info = p.itemInfo_[item];
         float w = 0;
+        // The segment's piece when it is drawn as one (`alone`), not yet
+        // appended to `p.pieces_`.
+        Piece only;
+        bool alone;
         final switch (kind)
         {
         case SegmentKind.text:
-            w = measureSegment(engine, p, info.font, start, end, k0, k1);
+            w = measureSegment(engine, p, info.font, start, end, k0, k1, only, alone);
             if (clusterIndex[seg] != p.clusterAdvances_.length && !items[item].atomic)
                 f |= SegmentFlag.splittable;
             break;
         case SegmentKind.space:
         case SegmentKind.preservedSpace:
             w = info.spaceWidth * (end - start);
-            p.pieces_ ~= Piece(start, end, 0, 0, w, noFace, levels[k0]);
+            only = Piece(start, end, 0, 0, w, noFace, levels[k0]);
+            alone = true;
             break;
         case SegmentKind.tab:
-            p.pieces_ ~= Piece(start, end, 0, 0, 0, noFace, levels[k0]);
+            only = Piece(start, end, 0, 0, 0, noFace, levels[k0]);
+            alone = true;
             break;
         case SegmentKind.box:
             w = items[item].boxWidth;
-            p.pieces_ ~= Piece(start, end, 0, 0, w, noFace, levels[k0]);
+            only = Piece(start, end, 0, 0, w, noFace, levels[k0]);
+            alone = true;
             break;
         case SegmentKind.softHyphen:
         case SegmentKind.zeroWidthBreak:
@@ -743,16 +766,16 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
         }
         // One piece spanning the segment is kept as its face and level.
         ubyte face = noFace, level = levels[k0];
-        if (p.pieces_.length == pieceBase + 1)
+        if (alone)
         {
-            const pc = p.pieces_[$ - 1];
-            if (pc.start == start && pc.end == end && pc.firstCluster == 0 && pc.x == 0 && pc.width == w)
+            if (only.start == start && only.end == end && only.firstCluster == 0 && only.x == 0 && only.width == w)
             {
-                face = pc.face;
-                level = pc.level;
-                p.pieces_.length = p.pieces_.length - 1;
+                face = only.face;
+                level = only.level;
                 f |= SegmentFlag.onePiece;
             }
+            else
+                p.pieces_ ~= only;
         }
         if (p.pieces_.length > pieceBase)
         {
@@ -780,7 +803,8 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
     }
     starts[segCount] = cast(uint) text.length;
     clusterIndex[segCount] = cast(uint) p.clusterAdvances_.length;
-    p.pieceStarts_ ~= cast(uint) p.pieces_.length;
+    if (p.pieceSegments_.length)
+        p.pieceStarts_ ~= cast(uint) p.pieces_.length;
     buildChunks(p);
     p.hasBidi_ = p.baseLevel_ != 0;
     foreach (l; p.levelChanges_[])
@@ -821,6 +845,8 @@ private void buildChunks(ref Prepared p) @safe pure nothrow @nogc
             return;
     }
     p.chunkOf_.length = n;
+    p.chunks_.reserve(n);
+    p.chunkSegment_.reserve(n + 1);
     p.chunkOf_[][] = noChunk;
     float content = 0, trail = 0;
     uint first = 0;
@@ -886,12 +912,49 @@ private void appendPreWrap(ref Vec!char buf, scope const(char)[] s) @safe pure n
 // Cuts `text[start .. end]` into pieces by face and level, measures each,
 // and records per-cluster cumulative advances when the segment holds more
 // than one cluster. Returns the segment's advance in pixels.
+// A segment drawn as one piece leaves it in `only` with `alone` set,
+// rather than appending it to `p.pieces_`.
 private float measureSegment(ref TextEngine engine, ref Prepared p, in Font font, uint start, uint end, size_t k0,
-    size_t k1) @safe nothrow @nogc
+    size_t k1, out Piece only, out bool alone) @safe nothrow @nogc
 {
     auto s = &engine.scratch;
     const tokens = s.tokens[];
     const levels = s.levels[];
+    if (end - start == k1 - k0 && asciiRun(engine, font, p.text_[start .. end], levels[k0 .. k1]))
+    {
+        // One piece in the primary face, a cluster per byte (see
+        // `clusterSegment`), measured as the loop below measures it.
+        float x = 0;
+        const id = font.stack.faces[0];
+        const scale = engine.scale(id, font.size);
+        const r = engine.face(id).measure(p.text_[start .. end]);
+        const count = end - start;
+        const w = cast(float) (r.advance * scale) + font.letterSpacing * count;
+        if (count > 1)
+        {
+            const base = p.clusterAdvances_.length;
+            p.clusterAdvances_.length = base + count;
+            auto advances = p.clusterAdvances_[][base .. $];
+            // Every cluster ends one byte after the last: no end is kept.
+            if (r.clusterEnds.length == count)
+                foreach (q; 0 .. count)
+                {
+                    if (q + 1 < count && r.clusterJoins[q])
+                        p.join(base + q);
+                    advances[q] = x + cast(float) (r.clusterAdvances[q] * scale) + font.letterSpacing * (q + 1);
+                }
+            else
+                foreach (q; 0 .. count)
+                {
+                    if (q + 1 < count)
+                        p.join(base + q);
+                    advances[q] = x + w * (q + 1) / count;
+                }
+        }
+        only = Piece(start, end, 0, x, w, 0, levels[k0]);
+        alone = true;
+        return w;
+    }
     s.clusters.clear(releaseStorage: false);
     clusterSegment(engine, p.text_[start .. end], font, start, tokens[k0 .. k1], levels[k0 .. k1]);
     const cs = s.clusters[];
@@ -935,7 +998,14 @@ private float measureSegment(ref TextEngine engine, ref Prepared p, in Font font
                     p.clusterAdvances_ ~= x + w * (q + 1) / count;
                 }
         }
-        p.pieces_ ~= Piece(pStart, pEnd, clusterNo, x, w, cs[i].face, cs[i].level);
+        const pc = Piece(pStart, pEnd, clusterNo, x, w, cs[i].face, cs[i].level);
+        if (i == 0 && j == cs.length)
+        {
+            only = pc;
+            alone = true;
+        }
+        else
+            p.pieces_ ~= pc;
         x += w;
         clusterNo += count;
         i = j;
@@ -943,64 +1013,56 @@ private float measureSegment(ref TextEngine engine, ref Prepared p, in Font font
     return x;
 }
 
+// Whether `text`, scalars at `levels`, is plain ASCII (no CR or escape) in
+// one level, every byte in `font`'s primary face: one cluster per byte, all
+// in face 0 (see `clusterSegment`).
+private bool asciiRun(ref TextEngine engine, in Font font, scope const(char)[] text, scope const(ubyte)[] levels)
+    @safe nothrow @nogc
+{
+    const primary = &engine.face(font.stack.primary);
+    if (primary.role == FaceRole.emoji)
+        return false;
+    bool plain = true;
+    foreach (c; text)
+        plain &= c < 0x80 && c != '\x1b' && c != '\r' && primary.coversAscii(c);
+    foreach (l; levels)
+        plain &= l == levels[0];
+    return plain;
+}
+
 /*
 Cuts `text`, a segment starting at byte `start` whose scalars are `tokens`
 (their levels `levels`), into grapheme clusters, appending each one's end,
 face and level to `engine.scratch.clusters`: what `byGraphemeCluster` and
-`faceForCached` give cluster by cluster, from the tokens already decoded.
-
-An ASCII segment is a cluster per byte (the paragraph's text holds no CR,
-the one ASCII scalar that joins the next), each in the primary face when that
-face is a text face mapping the byte. Other text runs base's grapheme state
-over the tokens. A segment holding an escape byte, which `byGraphemeCluster`
-reads as one unit, or a malformed sequence takes `byGraphemeCluster` itself.
+`faceForCached` give cluster by cluster, from the tokens already decoded
+(base's `graphemeClusterStarts`). A one-byte cluster the primary text face
+maps is in that face without a lookup. A segment holding an escape byte,
+which `byGraphemeCluster` reads as one unit, takes `byGraphemeCluster` itself.
 */
 private void clusterSegment(ref TextEngine engine, scope const(char)[] text, in Font font, uint start,
     scope const(UtfToken)[] tokens, scope const(ubyte)[] levels) @safe nothrow @nogc
 in (tokens.length && levels.length == tokens.length)
 {
     auto s = &engine.scratch;
-    if (tokens.length == text.length)
+    bool escape;
+    foreach (ref t; tokens)
+        escape |= t.scalar == 0x1B;
+    if (!escape)
     {
-        // As many scalars as bytes: every one is ASCII, or a replacement.
         const primary = &engine.face(font.stack.primary);
         const primaryText = primary.role != FaceRole.emoji;
-        bool plain = true;
-        foreach (c; text)
-            plain &= c < 0x80 && c != '\x1b' && c != '\r';
-        if (plain)
+        s.clusterStarts.length = tokens.length;
+        const n = graphemeClusterStarts(tokens, s.clusterStarts[]);
+        const firsts = s.clusterStarts[][0 .. n];
+        foreach (i, first; firsts)
         {
-            foreach (i, c; text)
-            {
-                const face = primaryText && primary.coversAscii(c) ? ubyte(0)
-                    : engine.faceForCached(font, text[i .. i + 1]);
-                s.clusters ~= ClusterSlot(cast(uint) (start + i + 1), face, levels[i]);
-            }
-            return;
+            const from = tokens[first].start - start;
+            const to = i + 1 < n ? tokens[firsts[i + 1]].start - start : text.length;
+            const cluster = text[from .. to];
+            const face = cluster.length == 1 && cluster[0] < 0x80 && primaryText && primary.coversAscii(cluster[0])
+                ? ubyte(0) : engine.faceForCached(font, cluster);
+            s.clusters ~= ClusterSlot(cast(uint) (start + to), face, levels[first]);
         }
-    }
-    bool decoded = true;
-    foreach (ref t; tokens)
-        decoded &= t.kind == UtfTokenKind.scalar && t.scalar != 0x1B;
-    if (decoded)
-    {
-        // The cluster from token `first` to byte `to` (absolute).
-        void emit(size_t first, size_t to)
-        {
-            const cluster = text[tokens[first].start - start .. to - start];
-            s.clusters ~= ClusterSlot(cast(uint) to, engine.faceForCached(font, cluster), levels[first]);
-        }
-        GraphemeBreakState state;
-        cast(void) state.push(tokens[0].scalar);
-        size_t first;
-        foreach (k; 1 .. tokens.length)
-        {
-            if (!state.push(tokens[k].scalar))
-                continue;
-            emit(first, tokens[k].start);
-            first = k;
-        }
-        emit(first, start + text.length);
         return;
     }
     size_t tok;
