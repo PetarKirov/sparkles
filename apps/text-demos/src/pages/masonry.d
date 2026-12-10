@@ -99,6 +99,7 @@ final class Masonry : Page
 
     string name() => "Masonry";
     string blurb() => "1904 cards in columns, all laid out every frame, drawn only near the viewport.";
+    string credit() => "Pretext demo by Cheng Lou";
 
     private static Style style() => Style(Family.sans, 15);
 
@@ -152,12 +153,13 @@ final class Masonry : Page
                 rgb(0x333333));
         }
 
-        // What it cost, in a chip over the bottom right corner.
+        // What it cost, in a chip over the bottom left corner: the shell
+        // credits the demo's author in the bottom right one.
         const label = format!"%s cards · prepare %.0f ms · layout %.0f µs · %s drawn"(cards_.length,
             prepareMillis_, layoutMicros, drawn);
         const st = Style(Family.mono, 12);
         const lw = kit.width(label, st) + 20;
-        const lx = f.x + f.width - lw - 12, ly = f.y + f.height - 28 - 12;
+        const lx = f.x + 12, ly = f.y + f.height - 28 - 12;
         kit.shadow(lx, ly, lw, 28, 14, 8, 0, rgb(0x000000, 0.12), 0, 2);
         kit.rounded(lx, ly, lw, 28, 14, rgb(0x222222, 0.86));
         kit.text(label, st, lx + 10, kit.baselineIn(ly, 28, st), rgb(0xffffff));

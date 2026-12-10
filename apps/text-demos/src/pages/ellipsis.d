@@ -338,6 +338,7 @@ final class Ellipsis : Page
 
     string name() => "Ellipsis";
     string blurb() => "End, right-to-left and middle truncation, and a “… more” link, cut before painting.";
+    string credit() => "Pretext demo by Cheng Lou";
 
     private static Style copy() => Style(Family.sans, 16);
 

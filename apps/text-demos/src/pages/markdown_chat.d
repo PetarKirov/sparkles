@@ -143,6 +143,7 @@ final class MarkdownChat : Page
 
     string name() => "Markdown Chat";
     string blurb() => "10,000 virtualized Markdown messages: exact heights, anchored resizes, bidi lines.";
+    string credit() => "Pretext demo by Cheng Lou";
 
     private static Style body(Variant v, bool bold, bool italic)
     {

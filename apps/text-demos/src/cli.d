@@ -76,7 +76,7 @@ struct TextDemos
         if (list)
         {
             foreach (p; demos.pages)
-                writefln("%-26s %s", p.name, p.blurb);
+                writefln("%-26s %s\n%-26s %s", p.name, p.blurb, "", p.credit);
             return ranOk();
         }
         if (!demos.kit.ready)

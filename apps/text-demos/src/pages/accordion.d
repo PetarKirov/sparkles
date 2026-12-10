@@ -81,6 +81,7 @@ final class Accordion : Page
 
     string name() => "Accordion";
     string blurb() => "Animated expand & collapse; every height computed from prepared text.";
+    string credit() => "Pretext demo by Cheng Lou";
 
     private static Style copy() => Style(Family.sans, 16);
 

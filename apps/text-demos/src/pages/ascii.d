@@ -71,6 +71,7 @@ final class Ascii : Page
 
     string name() => title;
     string blurb() => "Particle-driven ASCII art: measured proportional glyphs in 3 weights × italic vs monospace.";
+    string credit() => "Pretext demo by Maxwell Ingham (@somnai_dreams)";
 
     private static Style serif(ubyte variant) => Style(Family.serif, fontSize, variantWeight(variant),
         variantItalic(variant));
@@ -182,7 +183,8 @@ final class Ascii : Page
         scroll_ = max(0.0, min(scroll_, contentBottom - (f.y + f.height)));
 
         const meta = Style(Family.sans, 11);
-        kit.textRight("Made by @somnai_dreams", meta, f.x + f.width - 16,
+        f.creditDrawn = true;
+        kit.textRight(credit, meta, f.x + f.width - 16,
             kit.baselineIn(f.y + f.height - 12 - 11, 11, meta), fade(white, 0.28f));
         kit.text(format!"palette %s glyphs in %.1f ms · step %.0f µs · rows %.1f µs · %s glyphs drawn in %.0f µs"(
             palette_.length, paletteMillis_, simMicros_, rowMicros_, drawn_, drawMicros_), meta, f.x + 16,

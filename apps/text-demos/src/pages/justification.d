@@ -76,6 +76,7 @@ final class Justification : Page
 
     string name() => "Justification";
     string blurb() => "Greedy, hyphenated and Knuth–Plass justification side by side, rivers marked.";
+    string credit() => "Pretext demo by Maxwell Ingham (@somnai_dreams)";
 
     private static Style body() => Style(Family.serif, fontSize);
 

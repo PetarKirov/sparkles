@@ -578,6 +578,8 @@ struct Frame
     PointerKind cursor;
     /// Time spent laying text out this frame, by the page's own account (µs).
     double layoutMicros = 0;
+    /// Set by a page that drew its own credit; otherwise the shell draws it.
+    bool creditDrawn;
 }
 
 /// Pointer shapes a page can ask for.
@@ -590,6 +592,8 @@ interface Page
     string name();
     /// ditto
     string blurb();
+    /// Who made the demo this page ports, as the page credits them.
+    string credit();
     /// Lays out and draws one frame.
     void paint(ref Frame f);
     /// Handles an input event (positions in CSS pixels).

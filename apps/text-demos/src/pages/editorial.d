@@ -118,6 +118,7 @@ final class Editorial : Page
 
     string name() => "Editorial Engine";
     string blurb() => "Text reflowing around draggable glowing orbs, through columns, a drop cap and pull quotes.";
+    string credit() => "Pretext demo by Maxwell Ingham (@somnai_dreams)";
 
     private static Style bodyStyle() => Style(Family.serif, 18);
     private static Style pullquoteStyle() => Style(Family.serif, 19, 400, true);
@@ -484,7 +485,8 @@ final class Editorial : Page
             const hx = ox + (pageWidth - w) / 2, hy = oy + 16;
             kit.rounded(hx, hy, w, 29, 14.5, rgb(0x000000, 0.45f));
             kit.text(hint, hst, hx + 18, kit.baselineIn(hy + 8, 13, hst), rgb(0xffffff, 0.22f));
-            kit.textRight("Original design by @somnai_dreams", Style(Family.sans, 11), ox + pageWidth - 16,
+            f.creditDrawn = true;
+            kit.textRight(credit, Style(Family.sans, 11), ox + pageWidth - 16,
                 oy + pageHeight - 14, rgb(0xffffff, 0.28f));
         }
 

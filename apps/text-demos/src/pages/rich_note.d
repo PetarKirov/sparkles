@@ -383,6 +383,7 @@ final class RichNote : Page
 
     string name() => "Rich Text";
     string blurb() => "Text, links, code spans, atomic chips, custom emoji and an image in one paragraph.";
+    string credit() => "Pretext demo by Cheng Lou";
 
     private static Style bodyStyle() => Style(Family.sans, 17, 500);
     private static Style codeStyle() => Style(Family.mono, 14, 600);

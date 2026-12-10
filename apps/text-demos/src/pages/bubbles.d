@@ -193,6 +193,7 @@ final class Bubbles : Page
 
     string name() => "Bubbles";
     string blurb() => "Shrinkwrapped chat bubbles: the narrowest width that keeps the line count.";
+    string credit() => "Pretext demo by Cheng Lou";
 
     private static Style bubbleStyle() => Style(Family.sans, 15);
     private static Style body() => Style(Family.sans, 16);

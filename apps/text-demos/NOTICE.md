@@ -3,7 +3,11 @@
 The demos in this app are ports of the demo pages of
 [pretext](https://github.com/chenglou/pretext) by Cheng Lou and the Pretext
 contributors, released under the MIT License. Layout constants, algorithms
-and demo strings are adapted from pretext's `pages/demos/`:
+and demo strings are adapted from pretext's `pages/demos/`. Each page credits
+the author of the demo it ports: Maxwell Ingham
+([@somnai_dreams](https://x.com/somnai_dreams)) made Variable Typographic
+ASCII, Editorial Engine and Justification Comparison; Cheng Lou made the
+others.
 
 - **Editorial Engine** (`src/pages/editorial_text.d`): the essay, pull quotes
   and headline are pretext's (`pages/demos/editorial-engine.ts`, MIT). The
@@ -22,7 +26,8 @@ and demo strings are adapted from pretext's `pages/demos/`:
 - **Justification Comparison** (`src/pages/justification.d`,
   `src/pages/justification_model.d`): the paragraphs, the hyphenator and its
   exceptions, pretext's DP scoring, the metrics and the river colours are
-  pretext's (`pages/demos/justification-comparison.*.ts`).
+  pretext's (`pages/demos/justification-comparison.*.ts`); the original demo
+  is by Maxwell Ingham (@somnai_dreams).
 - **Ellipsis** (`src/pages/ellipsis.d`): the texts and the clamp, middle and
   "more" algorithms are pretext's (`pages/demos/ellipsis.model.ts`).
 - **Bubbles** (`src/pages/bubbles.d`) and **Masonry** (`src/pages/masonry.d`):

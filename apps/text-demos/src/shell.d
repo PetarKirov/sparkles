@@ -126,9 +126,12 @@ final class Demos
         frame_.animating = false;
         frame_.cursor = PointerKind.arrow;
         frame_.layoutMicros = 0;
+        frame_.creditDrawn = false;
 
         kit.clip(0, tabHeight, size.width, frame_.height);
         pages[current].paint(frame_);
+        if (!frame_.creditDrawn)
+            drawCredit(pages[current].credit, size);
         kit.canvas.unclipPx();
         drawTabs(size.width);
 
@@ -149,6 +152,17 @@ final class Demos
             if (painted_ > shotFrames + 10)
                 return h.quit();
         }
+    }
+
+    // The demo's author, in a pill in the page's lower right corner that
+    // reads on light pages and dark ones.
+    private void drawCredit(string credit, Size2 size)
+    {
+        const st = Style(Family.sans, 11);
+        const w = kit.width(credit, st) + 20, hgt = 22.0;
+        const x = size.width - 12 - w, y = size.height - 12 - hgt;
+        kit.rounded(x, y, w, hgt, hgt / 2, rgb(0x14110f, 0.72f));
+        kit.text(credit, st, x + 10, kit.baselineIn(y, hgt, st), rgb(0xf4efe8, 0.82f));
     }
 
     private void drawTabs(double width)

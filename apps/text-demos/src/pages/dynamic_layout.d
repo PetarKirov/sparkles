@@ -155,6 +155,7 @@ final class DynamicLayout : Page
 
     string name() => "Dynamic Layout";
     string blurb() => "A magazine spread routed around spinning emblems' hulls; one text stream through two columns.";
+    string credit() => "Pretext demo by Cheng Lou";
 
     private static Style bodyStyle() => Style(Family.serif, bodySize, 400, false, bodyLetterSpacing);
     private static Style headlineStyle(double size) => Style(Family.serif, size, 700);
@@ -347,7 +348,7 @@ final class DynamicLayout : Page
         // The slider's card: in the lower right, in the rightmost span the
         // emblems (and their gap) leave free in its band, narrowed to fit;
         // the text is then kept off the card.
-        const cardHeight = 60.0, cardTop = pageHeight - gutter * 0.5 - cardHeight;
+        const cardHeight = 76.0, cardTop = pageHeight - gutter * 0.5 - cardHeight;
         enum cardMinWidth = 180.0, cardMaxWidth = 280.0;
         blocked_.length = 0;
         blocked_.assumeSafeAppend;
@@ -492,6 +493,10 @@ final class DynamicLayout : Page
             const label = format!"%.2f× · %.0f px"(gap, round(lineHeight * 0.82 * gap));
             gap_.draw(kit, cast(int) (ox + c.x + 16), cast(int) (oy + c.y + 10), cast(int) (c.width - 32),
                 rgb(ink), rgb(accent), label);
+            // The demo's author, under the slider.
+            const cst = Style(Family.sans, 11);
+            kit.text(credit, cst, ox + c.x + 16, oy + c.y + c.height - 12, rgb(ink, 0.5f));
+            f.creditDrawn = true;
         }
 
         if (!narrow)
