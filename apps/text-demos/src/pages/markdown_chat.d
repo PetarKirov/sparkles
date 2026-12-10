@@ -462,68 +462,22 @@ final class MarkdownChat : Page
             const x = rtl ? edge - line.width : edge;
             const baseline = kit.baselineIn(top + k * lh, lh, para);
             // Pills, and the decoration span of each linked or struck item.
-            size_t spanItem = size_t.max, pillItem = size_t.max;
-            double spanFrom = 0, spanTo = 0, pillFrom = 0, pillTo = 0;
-            bool pillChip;
-            void drawPill()
-            {
-                if (pillItem == size_t.max)
-                    return;
-                const a = pillChip ? chipAsc : codeAsc, d = pillChip ? chipDesc : codeDesc;
-                const t = baseline - a - (pillChip ? 3 : 2), h = a + d + (pillChip ? 6 : 5);
-                kit.rounded(pillFrom, t, pillTo - pillFrom, h, pillChip ? h / 2 : 8, pill);
-                pillItem = size_t.max;
-            }
-            void flush()
-            {
-                if (spanItem == size_t.max)
-                    return;
-                const st = b.styles[spanItem];
-                const size = b.prepared.itemInfo[spanItem].font.size;
+            LineDecorations deco;
+            deco.onPill = (double from, double to, bool chip) {
+                const a = chip ? chipAsc : codeAsc, d = chip ? chipDesc : codeDesc;
+                const t = baseline - a - (chip ? 3 : 2), h = a + d + (chip ? 6 : 5);
+                kit.rounded(from, t, to - from, h, chip ? h / 2 : 8, pill);
+            };
+            deco.onSpan = (size_t item, double from, double to) {
+                const st = b.styles[item];
+                const size = b.prepared.itemInfo[item].font.size;
                 if (st.link)
-                    kit.fill(spanFrom, baseline + 0.14 * size + 0.5, spanTo - spanFrom, 1, rgb(accent));
+                    kit.fill(from, baseline + 0.14 * size + 0.5, to - from, 1, rgb(accent));
                 if (st.strike)
-                    kit.fill(spanFrom, baseline - 0.3 * size, spanTo - spanFrom, 1, st.link ? rgb(accent) : rgb(ink));
-                spanItem = size_t.max;
-            }
-            lineRuns!((LineRun r) {
-                const st = b.styles[r.item];
-                const rl = x + r.x;
-                // A pill is padding: a hyphen joins that of the text it follows.
-                const pst = b.styles[r.paddedItem];
-                if (pst.kind == PieceKind.code || pst.kind == PieceKind.chip)
-                {
-                    const chip = pst.kind == PieceKind.chip;
-                    const pad = chip ? imagePaddingX : inlineCodePaddingX;
-                    // One pill per item on the line, across the spaces inside it.
-                    if (r.itemStart || pillItem != r.paddedItem)
-                    {
-                        pillItem = r.paddedItem;
-                        pillFrom = r.itemStart ? rl - pad : rl;
-                    }
-                    pillTo = rl + r.width;
-                    pillChip = chip;
-                    if (r.itemEnd)
-                    {
-                        pillTo += pad;
-                        drawPill();
-                    }
-                }
-                if (st.link || st.strike)
-                {
-                    if (spanItem == r.item && rl <= spanTo + 8)
-                        spanTo = rl + r.width;
-                    else
-                    {
-                        flush();
-                        spanItem = r.item;
-                        spanFrom = rl;
-                        spanTo = rl + r.width;
-                    }
-                }
-            })(b.prepared, line);
-            drawPill(); // an item the line wraps inside
-            flush();
+                    kit.fill(from, baseline - 0.3 * size, to - from, 1, st.link ? rgb(accent) : rgb(ink));
+            };
+            lineRuns!((LineRun r) => deco.run(r, x + r.x, b.styles[r.item], b.styles[r.paddedItem]))(b.prepared, line);
+            deco.finish(); // an item the line wraps inside
             kit.drawLine(b.prepared, line, cast(float) x, baseline, rgb(ink), PaintOptions.init, (size_t item) {
                 const st = b.styles[item];
                 return st.link || st.kind == PieceKind.chip ? rgb(accent) : rgb(ink);
@@ -715,4 +669,133 @@ final class MarkdownChat : Page
     grown.toEnd();
     frame(grown, 1400);
     assert(grown.anchorEnd && grown.top == 1400);
+}
+
+/**
+A line's pills (inline code, image chips) and decoration spans (links,
+strikes), from its runs in visual order (`lineRuns`). Each covers an item's
+runs that are visually adjacent. Bidi reordering can put another item's run
+between two of an item's: that ends one fragment and the next run opens
+another, as CSS splits an inline box, with the item's padding only where
+its own part of the line starts and ends.
+*/
+package struct LineDecorations
+{
+    /// Draws a pill from `from` to `to` (`chip`: an image chip's).
+    void delegate(double from, double to, bool chip) onPill;
+    /// Draws `item`'s decorations from `from` to `to`.
+    void delegate(size_t item, double from, double to) onSpan;
+    private size_t pillItem_ = size_t.max, spanItem_ = size_t.max;
+    private double pillFrom_ = 0, pillTo_ = 0, spanFrom_ = 0, spanTo_ = 0;
+    private bool pillChip_;
+
+    /**
+    The run `r`, its left edge at `left`, in `style` (its item's) and
+    `padded` (the style of the item whose padding it sits in: a hyphen sits
+    in that of the text it follows).
+    */
+    void run(in LineRun r, double left, ItemStyle style, ItemStyle padded)
+    {
+        if (padded.kind == PieceKind.code || padded.kind == PieceKind.chip)
+        {
+            const chip = padded.kind == PieceKind.chip;
+            const pad = chip ? imagePaddingX : inlineCodePaddingX;
+            // One pill per adjacent run of the item, across the spaces inside it.
+            if (r.itemStart || pillItem_ != r.paddedItem)
+            {
+                endPill();
+                pillItem_ = r.paddedItem;
+                pillFrom_ = r.itemStart ? left - pad : left;
+            }
+            pillTo_ = left + r.width;
+            pillChip_ = chip;
+            if (r.itemEnd)
+            {
+                pillTo_ += pad;
+                endPill();
+            }
+        }
+        else
+            endPill();
+        if (style.link || style.strike)
+        {
+            // Spaces are not runs: the gap they leave stays inside the span.
+            if (spanItem_ == r.item && left <= spanTo_ + 8)
+                spanTo_ = left + r.width;
+            else
+            {
+                endSpan();
+                spanItem_ = r.item;
+                spanFrom_ = left;
+                spanTo_ = left + r.width;
+            }
+        }
+        else
+            endSpan();
+    }
+
+    /// Ends the line: draws what is still open.
+    void finish()
+    {
+        endPill();
+        endSpan();
+    }
+
+    private void endPill()
+    {
+        if (pillItem_ == size_t.max)
+            return;
+        onPill(pillFrom_, pillTo_, pillChip_);
+        pillItem_ = size_t.max;
+    }
+
+    private void endSpan()
+    {
+        if (spanItem_ == size_t.max)
+            return;
+        onSpan(spanItem_, spanFrom_, spanTo_);
+        spanItem_ = size_t.max;
+    }
+}
+
+@("markdownChat.LineDecorations.bidiSplitItems")
+@system unittest
+{
+    // An RTL line ``مرحبا `عالم abc` def `ghi` `` in visual order, left to
+    // right: item 1's "abc" (its start), plain "def", item 3's "ghi"
+    // (whole), item 1's "عالم" (its end), the paragraph's own text.
+    alias C = ItemStyle.code, T = () => ItemStyle.text(Variant.body, false, false, false, false);
+    static LineRun at(size_t item, float x, float w, bool start, bool end)
+        => LineRun(null, item, 0, 2, x, w, false, false, start, end, item);
+    double[3][] pills;
+    LineDecorations d;
+    d.onPill = (double from, double to, bool chip) { pills ~= [from, to, chip]; };
+    d.onSpan = (size_t, double, double) {};
+    const ItemStyle[5] styles = [T(), C(), T(), C(), T()];
+    foreach (r; [at(1, 0, 30, true, false), at(2, 34, 30, false, false), at(3, 68, 30, true, true),
+            at(1, 102, 40, false, true), at(0, 146, 50, true, true)])
+        d.run(r, r.x, styles[r.item], styles[r.paddedItem]);
+    d.finish();
+    // Three pills: "abc" padded at its start only, "ghi" whole, "عالم" at
+    // its end only; none behind "def", and "abc"'s is not dropped.
+    const pad = inlineCodePaddingX;
+    assert(pills == [[-pad, 30, 0], [68 - pad, 98 + pad, 0], [102, 142 + pad, 0]]);
+}
+
+@("markdownChat.LineDecorations.spanEndsAtAnotherItem")
+@system unittest
+{
+    // A link split around a narrow plain run (under 8 px) is two spans,
+    // not one under the plain text.
+    alias L = () => ItemStyle.text(Variant.body, false, false, false, true);
+    alias T = () => ItemStyle.text(Variant.body, false, false, false, false);
+    double[2][] spans;
+    LineDecorations d;
+    d.onPill = (double, double, bool) {};
+    d.onSpan = (size_t item, double from, double to) { spans ~= [from, to]; };
+    const ItemStyle[2] styles = [L(), T()];
+    foreach (r; [LineRun(null, 0, 0, 1, 0, 20), LineRun(null, 1, 0, 1, 20, 5), LineRun(null, 0, 0, 1, 25, 20)])
+        d.run(r, r.x, styles[r.item], styles[r.item]);
+    d.finish();
+    assert(spans == [[0, 20], [25, 45]]);
 }
