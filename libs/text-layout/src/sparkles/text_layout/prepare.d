@@ -839,6 +839,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
     if (total >= uint.max)
         return layoutErr!size_t(LayoutErrorKind.textTooLong, total);
     p.text_.reserve(total);
+    bool afterCr; // a pre-wrap text item ended in a CR: an LF starting the next is its pair
     foreach (i, ref it; items)
     {
         ItemInfo info;
@@ -848,9 +849,17 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
         info.atomic = it.atomic;
         info.start = cast(uint) p.text_.length;
         if (it.box)
+        {
             p.text_ ~= "￼";
+            afterCr = false;
+        }
         else if (pre)
-            appendPreWrap(p.text_, it.text);
+        {
+            const t = afterCr && it.text.length && it.text[0] == '\n' ? it.text[1 .. $] : it.text;
+            appendPreWrap(p.text_, t);
+            if (it.text.length)
+                afterCr = t.length && t[$ - 1] == '\r';
+        }
         else
             appendCollapsed(p.text_, it.text, it.atomic);
         // Items are decoded apart: one ending inside a sequence must not
@@ -2319,4 +2328,25 @@ in (text.length)
     assert(e.width(f, "ひら漢字カナ") == 60 && face.cachedRuns == 7, "kana and Han apart");
     assert(e.width(f, "ひらカナ") == 40 && face.cachedRuns == 8, "hiragana and katakana together");
     assert(e.width(f, "word") == 20 && face.cachedRuns == 9);
+}
+
+// A CR LF pair split across two pre-wrap items is one break, as in one item.
+@("text_layout.prepare.inline.crlfAcrossItems")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    const o = PrepareOptions(whiteSpace: WhiteSpace.preWrap);
+    InlineItem[2] items = [InlineItem.of("a\r", f), InlineItem.of("\nb", f)];
+    assert(prepareInline(e, p, items[], o).hasValue);
+    assert(p.text == "a\nb");
+    // An empty item between them keeps the pair; an object parts it.
+    InlineItem[3] three = [InlineItem.of("a\r", f), InlineItem.of("", f), InlineItem.of("\nb", f)];
+    assert(prepareInline(e, p, three[], o).hasValue);
+    assert(p.text == "a\nb");
+    three[1] = InlineItem.object(5, f);
+    assert(prepareInline(e, p, three[], o).hasValue);
+    assert(p.text == "a\n￼\nb");
 }
