@@ -24,6 +24,7 @@ import sparkles.text_layout;
 import sparkles.ui.geometry : Size;
 import sparkles.ui.image : ImageData, ImageHandle, ImageRegistry;
 import sparkles.ui_app.native_loop : NativeCanvas;
+import sparkles.ui_vulkan.painter : rotationMap;
 
 /// A type family.
 enum Family : ubyte { sans, serif, mono }
@@ -474,6 +475,16 @@ final class Kit
         const x0 = px(x * scale), y0 = px(y * scale);
         canvas.imageSourcePx(handle, x0, y0, px((x + w) * scale) - x0, px((y + h) * scale) - y0, 0, 0, srcW, srcH);
     }
+
+    /**
+    Draws all of a `srcW` × `srcH` image into the rectangle, turned `angle`
+    radians clockwise about its centre, on the GPU: the image is uploaded
+    once, whatever the angle.
+    */
+    void imageTurned(ImageHandle handle, double x, double y, double w, double h, double angle,
+        int srcW, int srcH)
+        => canvas.imageMappedPx(handle, cast(float) (x * scale), cast(float) (y * scale),
+            cast(float) (w * scale), cast(float) (h * scale), rotationMap(angle), 0, 0, srcW, srcH);
 
     /// A filled circle.
     void circle(double cx, double cy, double r, vec4 c) => rounded(cx - r, cy - r, 2 * r, 2 * r, r, c);

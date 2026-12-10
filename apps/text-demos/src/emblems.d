@@ -5,9 +5,10 @@ heart. Both are polar curves `r(θ)` whose extremes fall on the axes, so a
 shape's opaque bounds are its raster's square: the wrap hull, normalized to
 those bounds, lands on the drawn shape.
 
-A turn is drawn by turning the sample point, so a spinning emblem is drawn
-again each frame; its drop shadow, as CSS's `filter: drop-shadow` under a
-`transform`, turns with it.
+An emblem is painted once per size, unturned, over its drop shadow; the
+page turns that raster on the GPU as it draws it. The shadow turns with the
+shape, as CSS applies an element's `filter: drop-shadow` in the element's
+own frame, before its `transform`.
 */
 module emblems;
 
@@ -106,46 +107,67 @@ private double coverage(Emblem e, double x, double y, double radius, double soft
 
 /**
 Draws emblem `e` into `rgba`, a `side` × `side` straight-alpha image: centred,
-`radius` pixels to its tips, in `colour`, turned by `angle` radians
-(clockwise on screen), over `shadow`. Every pixel is written.
+`radius` pixels to its tips, in `colour`, unturned, over `shadow`. Every
+pixel is written.
 */
-void paintEmblem(Emblem e, ubyte[] rgba, int side, double radius, double angle, uint colour,
+void paintEmblem(Emblem e, ubyte[] rgba, int side, double radius, uint colour,
     in DropShadow shadow = DropShadow.init) pure nothrow @nogc
 {
-    import std.math : cos, sin;
     assert(rgba.length >= cast(size_t) side * side * 4);
-    const c = cos(angle), s = sin(angle), mid = side / 2.0;
+    foreach (py; 0 .. side)
+        paintRow(e, rgba, side, py, radius, colour, shadow);
+}
+
+/// `paintEmblem`, its rows split across the task pool: an emblem the size
+/// of a window, painted when its size changes.
+void paintEmblemParallel(Emblem e, ubyte[] rgba, int side, double radius, uint colour,
+    in DropShadow shadow = DropShadow.init) @safe
+{
+    import std.parallelism : parallel;
+    import std.range : iota;
+    assert(rgba.length >= cast(size_t) side * side * 4);
+    // Each row is compiler-checked; only handing the rows to the task pool,
+    // whose `opApply` is `@system`, is trusted.
+    scope void delegate(int) @safe pure nothrow @nogc row = (int py) {
+        paintRow(e, rgba, side, py, radius, colour, shadow);
+    };
+    () @trusted {
+        foreach (py; parallel(iota(side), 16))
+            row(py);
+    }();
+}
+
+// Row `py` of `paintEmblem`.
+private void paintRow(Emblem e, ubyte[] rgba, int side, int py, double radius, uint colour,
+    in DropShadow shadow) pure nothrow @nogc
+{
+    const mid = side / 2.0;
     const cr = (colour >> 16) & 0xFF, cg = (colour >> 8) & 0xFF, cb = colour & 0xFF;
     const sr = (shadow.colour >> 16) & 0xFF, sg = (shadow.colour >> 8) & 0xFF, sb = shadow.colour & 0xFF;
     const reach = radius + shadow.dy + shadow.blur + 1;
-    foreach (py; 0 .. side)
+    const y = py + 0.5 - mid;
+    foreach (px; 0 .. side)
     {
-        const wy = py + 0.5 - mid;
-        foreach (px; 0 .. side)
+        const x = px + 0.5 - mid;
+        const at = (cast(size_t) py * side + px) * 4;
+        auto o = rgba[at .. at + 4];
+        if (x * x + y * y > reach * reach)
         {
-            const wx = px + 0.5 - mid;
-            const at = (cast(size_t) py * side + px) * 4;
-            auto o = rgba[at .. at + 4];
-            if (wx * wx + wy * wy > reach * reach)
-            {
-                o[] = 0;
-                continue;
-            }
-            // Into the emblem's frame: turn back by `angle`.
-            const lx = wx * c + wy * s, ly = -wx * s + wy * c;
-            const fg = coverage(e, lx, ly, radius, 1.0);
-            const bg = shadow.alpha > 0 ? shadow.alpha * coverage(e, lx, ly - shadow.dy, radius, shadow.blur) : 0;
-            const a = fg + bg * (1 - fg);
-            if (a <= 0)
-            {
-                o[] = 0;
-                continue;
-            }
-            o[0] = cast(ubyte) ((cr * fg + sr * bg * (1 - fg)) / a + 0.5);
-            o[1] = cast(ubyte) ((cg * fg + sg * bg * (1 - fg)) / a + 0.5);
-            o[2] = cast(ubyte) ((cb * fg + sb * bg * (1 - fg)) / a + 0.5);
-            o[3] = cast(ubyte) (a * 255 + 0.5);
+            o[] = 0;
+            continue;
         }
+        const fg = coverage(e, x, y, radius, 1.0);
+        const bg = shadow.alpha > 0 ? shadow.alpha * coverage(e, x, y - shadow.dy, radius, shadow.blur) : 0;
+        const a = fg + bg * (1 - fg);
+        if (a <= 0)
+        {
+            o[] = 0;
+            continue;
+        }
+        o[0] = cast(ubyte) ((cr * fg + sr * bg * (1 - fg)) / a + 0.5);
+        o[1] = cast(ubyte) ((cg * fg + sg * bg * (1 - fg)) / a + 0.5);
+        o[2] = cast(ubyte) ((cb * fg + sb * bg * (1 - fg)) / a + 0.5);
+        o[3] = cast(ubyte) (a * 255 + 0.5);
     }
 }
 
@@ -159,7 +181,7 @@ unittest
     auto px = new ubyte[side * side * 4];
     foreach (e; [Emblem.star, Emblem.flower])
     {
-        paintEmblem(e, px, side, side / 2.0, 0, 0xd97757);
+        paintEmblem(e, px, side, side / 2.0, 0xd97757);
         assert(px[((side / 2) * side + side / 2 - 1) * 4 + 3] == 255);
         assert(px[3] == 0); // a corner is clear
         const hull = makeWrapHull(px, side, side, 6, WrapHullMode.mean);
@@ -169,117 +191,23 @@ unittest
     }
 }
 
-/**
-An emblem's coverage at angle 0, sampled once: the shape and its blurred,
-offset drop shadow, each in the emblem's own frame, `side` × `side` with
-the emblem centred. Turning the emblem then turns the sample point into
-these masks (`paintTurned`), with no shape evaluated per pixel.
-*/
-struct EmblemMasks
+@("emblems.paintEmblemParallel.matchesPaintEmblem")
+@safe unittest
 {
-    int side;
-    float[] shape, shadow;
-
-    /// Samples `e` at `radius` px, with `shadow`'s offset and blur.
-    static EmblemMasks of(Emblem e, int side, double radius, in DropShadow shadow) @trusted
-    {
-        import std.parallelism : parallel;
-        import std.range : iota;
-        EmblemMasks m;
-        m.side = side;
-        m.shape = new float[cast(size_t) side * side];
-        m.shadow = new float[cast(size_t) side * side];
-        const mid = side / 2.0;
-        foreach (py; parallel(iota(side)))
-            foreach (px; 0 .. side)
-            {
-                const x = px + 0.5 - mid, y = py + 0.5 - mid;
-                const at = cast(size_t) py * side + px;
-                m.shape[at] = cast(float) coverage(e, x, y, radius, 1.0);
-                m.shadow[at] = shadow.alpha > 0 ? cast(float) coverage(e, x, y - shadow.dy, radius, shadow.blur) : 0;
-            }
-        return m;
-    }
-}
-
-// Bilinear sample of a mask at (x, y) pixel-centre coordinates; 0 outside.
-private float sample(scope const(float)[] mask, int side, double x, double y) pure nothrow @nogc
-{
-    x -= 0.5;
-    y -= 0.5;
-    if (x <= -1 || y <= -1 || x >= side || y >= side)
-        return 0;
-    const ix = cast(int) (x + 1) - 1, iy = cast(int) (y + 1) - 1; // floor
-    const fx = cast(float) (x - ix), fy = cast(float) (y - iy);
-    float at(int u, int v) => u < 0 || v < 0 || u >= side || v >= side ? 0 : mask[cast(size_t) v * side + u];
-    const top = at(ix, iy) * (1 - fx) + at(ix + 1, iy) * fx;
-    const bottom = at(ix, iy + 1) * (1 - fx) + at(ix + 1, iy + 1) * fx;
-    return top * (1 - fy) + bottom * fy;
-}
-
-/**
-`paintEmblem` from masks: the emblem turned by `angle`, its shadow with it,
-into `rgba` (`m.side` square), rows split across the task pool. What a
-spinning emblem costs a frame: two bilinear samples a pixel.
-*/
-void paintTurned(in EmblemMasks m, ubyte[] rgba, double angle, uint colour, in DropShadow shadow) @trusted
-{
-    import std.math : cos, sin;
-    import std.parallelism : parallel;
-    import std.range : iota;
-    const side = m.side;
-    assert(rgba.length >= cast(size_t) side * side * 4);
-    const c = cos(angle), s = sin(angle), mid = side / 2.0;
-    const cr = (colour >> 16) & 0xFF, cg = (colour >> 8) & 0xFF, cb = colour & 0xFF;
-    const sr = (shadow.colour >> 16) & 0xFF, sg = (shadow.colour >> 8) & 0xFF, sb = shadow.colour & 0xFF;
-    const shadowAlpha = cast(float) shadow.alpha;
-    foreach (py; parallel(iota(side), 16))
-    {
-        const wy = py + 0.5 - mid;
-        foreach (px; 0 .. side)
-        {
-            const wx = px + 0.5 - mid;
-            const at = (cast(size_t) py * side + px) * 4;
-            // Into the emblem's frame: turn back by `angle`.
-            const lx = wx * c + wy * s + mid, ly = -wx * s + wy * c + mid;
-            const fg = sample(m.shape, side, lx, ly);
-            const bg = shadowAlpha > 0 ? shadowAlpha * sample(m.shadow, side, lx, ly) : 0f;
-            const a = fg + bg * (1 - fg);
-            if (a <= 0)
-            {
-                rgba[at .. at + 4] = 0;
-                continue;
-            }
-            rgba[at] = cast(ubyte) ((cr * fg + sr * bg * (1 - fg)) / a + 0.5f);
-            rgba[at + 1] = cast(ubyte) ((cg * fg + sg * bg * (1 - fg)) / a + 0.5f);
-            rgba[at + 2] = cast(ubyte) ((cb * fg + sb * bg * (1 - fg)) / a + 0.5f);
-            rgba[at + 3] = cast(ubyte) (a * 255 + 0.5f);
-        }
-    }
-}
-
-@("emblems.paintTurned.matchesPaintEmblem")
-@system unittest
-{
-    import std.math : PI;
     enum side = 96;
-    const sh = DropShadow(3, 6, 0x222222, 0.3);
-    auto m = EmblemMasks.of(Emblem.star, side, 36, sh);
-    auto direct = new ubyte[side * side * 4], turned = new ubyte[side * side * 4];
-    foreach (angle; [0.0, PI / 7, PI / 2, 2.0])
-    {
-        paintEmblem(Emblem.star, direct, side, 36, angle, 0xd97757, sh);
-        paintTurned(m, turned, angle, 0xd97757, sh);
-        // Bilinear resampling blurs edges by under a pixel: alpha agrees closely.
-        size_t worst;
-        long total;
-        foreach (i; 0 .. side * side)
-        {
-            const d = abs(cast(int) direct[i * 4 + 3] - turned[i * 4 + 3]);
-            worst = d > worst ? d : worst;
-            total += d;
-        }
-        assert(total / (side * side) < 3, "mean alpha error");
-        assert(worst < 140, "an edge pixel at most half off");
-    }
+    const shadow = DropShadow(3, 6, 0x222222, 0.3);
+    auto serial = new ubyte[side * side * 4], parallel = new ubyte[side * side * 4];
+    paintEmblem(Emblem.flower, serial, side, 36, 0xd97757, shadow);
+    paintEmblemParallel(Emblem.flower, parallel, side, 36, 0xd97757, shadow);
+    assert(serial == parallel);
+}
+
+@("emblems.paintEmblemParallel.trustsOnlyTheHandoff")
+@safe pure nothrow @nogc unittest
+{
+    import std.traits : FunctionAttribute, functionAttributes;
+    // The painter is checked as `@safe`; trust covers only the task pool.
+    enum attrs = functionAttributes!paintEmblemParallel;
+    static assert(attrs & FunctionAttribute.safe);
+    static assert(!(attrs & FunctionAttribute.trusted));
 }

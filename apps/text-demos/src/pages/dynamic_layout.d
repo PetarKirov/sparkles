@@ -23,7 +23,7 @@ import sparkles.input : Event, match, PointerAction, PointerEvent;
 import sparkles.text_layout;
 import sparkles.ui.image : ImageHandle;
 
-import emblems : DropShadow, Emblem, EmblemMasks, paintEmblem, paintTurned;
+import emblems : DropShadow, Emblem, paintEmblem, paintEmblemParallel;
 import kit;
 import pages.dynamic_layout_text : bodyText, creditText, headlineText;
 import raster : Raster, Stop;
@@ -116,13 +116,11 @@ private struct EmblemState
     Spin spin;
     Point[] layoutHull, hitHull; // normalized
     Point[] layoutPlaced, hitPlaced; // this frame's
-    // The drawn raster: redrawn when its size or angle changes, by turning
-    // masks sampled once per size.
+    // The drawn raster, unturned, over its shadow: painted and uploaded
+    // when its size changes; the GPU turns it as it draws it.
     ubyte[] pixels;
-    EmblemMasks masks;
     ImageHandle image;
     int side;
-    double drawnAngle = double.nan;
     Rect rect;
     double margin = 0;
 }
@@ -173,7 +171,7 @@ final class DynamicLayout : Page
         auto px = new ubyte[hullRaster * hullRaster * 4];
         foreach (i, look; looks)
         {
-            paintEmblem(look.shape, px, hullRaster, hullRaster / 2.0, 0, look.colour);
+            paintEmblem(look.shape, px, hullRaster, hullRaster / 2.0, look.colour);
             emblems_[i].layoutHull = makeWrapHull(px, hullRaster, hullRaster, look.layoutSmooth, WrapHullMode.mean);
             emblems_[i].hitHull = makeWrapHull(px, hullRaster, hullRaster, look.hitSmooth, WrapHullMode.mean);
             emblems_[i].layoutPlaced = new Point[emblems_[i].layoutHull.length];
@@ -512,31 +510,27 @@ final class DynamicLayout : Page
         }
     }
 
-    // Draws an emblem from its raster, drawn again when its size or angle changed.
+    // Draws an emblem from its raster, painted again only when its size
+    // changed, turned to its angle as it is drawn.
     private void drawEmblem(Kit kit, ref EmblemState e, in EmblemLook look, double ox, double oy)
     {
         const scale = min(kit.scale, 2.0);
         e.margin = look.shadow.dy + look.shadow.blur;
         const side = cast(int) round((e.rect.width + 2 * e.margin) * scale);
-        if (side != e.side || e.angle != e.drawnAngle)
+        if (side != e.side)
         {
             const fresh = e.pixels.length == 0;
             const s = DropShadow(look.shadow.dy * scale, look.shadow.blur * scale, look.shadow.colour, look.shadow.alpha);
-            if (side != e.side)
-            {
-                e.pixels = new ubyte[side * side * 4];
-                e.masks = EmblemMasks.of(look.shape, side, e.rect.width / 2 * scale, s);
-            }
-            paintTurned(e.masks, e.pixels, e.angle, look.colour, s);
+            e.pixels = new ubyte[side * side * 4];
+            paintEmblemParallel(look.shape, e.pixels, side, e.rect.width / 2 * scale, look.colour, s);
             if (fresh)
                 e.image = kit.addImage(e.pixels, side, side);
             else
                 kit.replaceImage(e.image, e.pixels, side, side);
             e.side = side;
-            e.drawnAngle = e.angle;
         }
-        kit.image(e.image, ox + e.rect.x - e.margin, oy + e.rect.y - e.margin, e.rect.width + 2 * e.margin,
-            e.rect.height + 2 * e.margin, side, side);
+        kit.imageTurned(e.image, ox + e.rect.x - e.margin, oy + e.rect.y - e.margin, e.rect.width + 2 * e.margin,
+            e.rect.height + 2 * e.margin, e.angle, side, side);
     }
 
     // The page's two atmosphere layers (dynamic-layout.html .atmosphere), over its −10% inset box, at a sixth.
