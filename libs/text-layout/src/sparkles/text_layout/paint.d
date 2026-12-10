@@ -20,7 +20,10 @@ With a `justify` width, the line's inner spaces stretch to fill it (CSS
 `text-align: justify`), or shrink to it when the line is wider (as an
 optimal break may set it), each by its share of their width (as
 $(REF OptimalBreaker, sparkles,text_layout,justify) stretches and shrinks
-them), except on a line that ends at a forced break.
+them), except on a line that ends at a forced break. A space shrinks by at
+most `spaceShrink` of its width, the breaker's limit: a line that cannot
+shrink into `justify` within it is drawn at its natural width, as the
+breaker sets such a line overfull.
 */
 module sparkles.text_layout.paint;
 
@@ -70,6 +73,10 @@ struct PaintOptions
 {
     /// Stretch (or shrink) inner spaces so the line is this wide; NaN for none.
     float justify = float.nan;
+    /// How far a space may shrink, as a fraction of its width: the
+    /// breaker's `JustifyOptions.spaceShrink`, ⅓ by default. A line that
+    /// cannot shrink to `justify` within it keeps its natural width.
+    float spaceShrink = 1.0f / 3;
     /// Report runs of white space too (e.g. to draw selection or debug
     /// overlays): inner spaces and tabs, and the `pre-wrap` white space a
     /// line's width counts at its end, never spaces that hang.
@@ -367,7 +374,17 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
         else if (room >= 0)
             stretch = room / innerSpaces;
         else if (spaceWidth > 0)
-            shrink = room > -spaceWidth ? -room / spaceWidth : 1;
+        {
+            // The breaker's limit, out-of-range values clamped to [0, 1]. A
+            // line past it (within the breaker's fixed-point rounding) is
+            // one the breaker set overfull at its natural width.
+            const limit = options.spaceShrink >= 0 ? (options.spaceShrink < 1 ? options.spaceShrink : 1) : 0;
+            const asked = -room / spaceWidth;
+            if (asked <= limit)
+                shrink = asked;
+            else if (-room <= spaceWidth * limit + 1e-3f)
+                shrink = limit;
+        }
     }
     // The item whose padding a visible span sits in: a hyphen, which layout
     // charges no padding of its own, sits in that of the text it follows, or
@@ -749,7 +766,8 @@ version (unittest)
 }
 
 // Shrinking spaces of different sizes takes from each in proportion to its
-// width: none goes negative, and the pen never moves backwards.
+// width: none goes negative, and the pen never moves backwards. No space
+// shrinks past `spaceShrink`: a line that would must keep its natural width.
 @("text_layout.paint.lineRuns.justifyShrinksInProportion")
 @safe nothrow @nogc unittest
 {
@@ -765,12 +783,21 @@ version (unittest)
     float[3] xs;
     size_t n;
     // 3 px of the 6 px of space taken: half of each space.
-    const w = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line, PaintOptions(14));
+    const w = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line, PaintOptions(justify: 14, spaceShrink: 0.5f));
     assert(n == 3 && xs == [0f, 1.5f, 9] && w == 14);
     // All of it: the spaces close up, none past zero.
     n = 0;
-    const tight = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line, PaintOptions(11));
+    const tight = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line, PaintOptions(justify: 11, spaceShrink: 1));
     assert(n == 3 && xs == [0f, 1, 6] && tight == 11);
+    // A third of each, the default: 2 px fits, 3 px does not and the line
+    // keeps its natural width.
+    n = 0;
+    const third = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line, PaintOptions(15));
+    assert(n == 3 && xs[1] > 1.666f && xs[1] < 1.667f && xs[2] > 9.999f && xs[2] < 10.001f);
+    assert(third > 14.999f && third < 15.001f);
+    n = 0;
+    const natural = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line, PaintOptions(14));
+    assert(n == 3 && xs == [0f, 2, 12] && natural == 17);
 }
 
 // Layout is the source of truth for a line's width: painted, every line of

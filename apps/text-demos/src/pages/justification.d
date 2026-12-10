@@ -301,7 +301,13 @@ final class Justification : Page
         // The CSS column justifies every line but the last, whatever its length.
         const justified = css ? !l.paragraphEnd : l.spacing == Spacing.justified;
         if (justified)
+        {
             o.justify = l.maxWidth;
+            // The column's model has already decided the line is justified
+            // (pretext's columns shrink a space to a fifth of its width, past
+            // the breaker's third): paint shrinks as far as it asks.
+            o.spaceShrink = 1;
+        }
         const space = css ? (l.spaceCount ? (l.maxWidth - l.wordWidth) / l.spaceCount : 0) : l.spaceWidth;
         const mark = riverIndicator(space, normalSpace_);
         const marks = justified && indicators_.on && mark[3] > 0;

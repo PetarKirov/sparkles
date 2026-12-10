@@ -580,7 +580,10 @@ version (unittest)
                     foreach (ref l; lines)
                     {
                         const justify = l.spacing == Spacing.justified ? inner : float.nan;
-                        const w = lineRuns!((LineRun r) {})(*p, l.range, PaintOptions(justify));
+                        // The model decided the line is justified: its spaces
+                        // may shrink as far as it allows (see paintLine).
+                        const w = lineRuns!((LineRun r) {})(*p, l.range, PaintOptions(justify: justify,
+                            spaceShrink: 1));
                         if (c >= 2 && w > inner + 0.01f)
                             failures ~= format!"%s %spx: %s past %s: %s"(names[c], colWidth, w, inner,
                                 painted(*p, l.range));

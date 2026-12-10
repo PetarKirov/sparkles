@@ -862,6 +862,8 @@ version (unittest)
             at = l.range.end;
             const painted = lineRuns!((LineRun r) {})(p, l.range, PaintOptions(w));
             assert(l.overfull || painted <= w + 0.01f);
+            // An overfull line is drawn as the breaker set it, unshrunk.
+            assert(!l.overfull || painted == l.range.width);
         }
         assert(at == Cursor(cast(uint) p.length, 0));
     }
@@ -1124,6 +1126,31 @@ version (unittest)
     assert(prepareInline(e, p, items[]).hasValue);
     OptimalBreaker kp;
     assert(kp.breakLines(p, 50).error.kind == LayoutErrorKind.outOfRange);
+}
+
+// An overfull line the breaker sets at its natural width (no break fits it
+// even fully shrunk) is painted at that width: paint shrinks no space past
+// what the breaker's glue allows. LB14 keeps "( aaaa" whole, 30 px, which
+// cannot shrink into 28 px or 25 px by a third of its 5 px space.
+@("text_layout.justify.breakLines.overfullPaintedNatural")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "( aaaa bbbb", f).hasValue);
+    OptimalBreaker kp;
+    foreach (w; [28, 25])
+    {
+        const lines = kp.breakLines(p, w).value;
+        assert(lines.length == 2 && lineText(p, lines[0].range) == "( aaaa");
+        assert(lines[0].overfull && !lines[0].range.forced && lines[0].range.width == 30);
+        float[2] xs;
+        size_t n;
+        const painted = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, lines[0].range, PaintOptions(w));
+        assert(n == 2 && xs == [0f, 10] && painted == 30);
+    }
 }
 
 // Paint stretches a line's spaces as the solver did: each by its share of
