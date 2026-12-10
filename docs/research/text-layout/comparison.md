@@ -139,7 +139,7 @@ page shows its layout time per frame in the tab bar.
 | Editorial Engine           | [`editorial.d`](../../../apps/text-demos/src/pages/editorial.d)           | 15 µs (pretext: "under 0.5 ms")             | Every slot filled per band around moving circles                                                                                                                          |
 | Justification Comparison   | [`justification.d`](../../../apps/text-demos/src/pages/justification.d)   | greedy 17–24 µs; Knuth–Plass 2.7 ms         | Optimal breaking in the library ([`justify.d`](../../../libs/text-layout/src/sparkles/text_layout/justify.d), base's exact solver); `lineRuns` justification              |
 | Rich Text                  | [`rich_note.d`](../../../apps/text-demos/src/pages/rich_note.d)           | 50–80 µs                                    | `prepareInline` items, boxes and padding; runs' `itemStart`/`itemEnd` for chips and pills; lines grown to their tallest box                                               |
-| Markdown Chat              | [`markdown_chat.d`](../../../apps/text-demos/src/pages/markdown_chat.d)   | 1–3 µs scrolling; 3.9 ms worst resize (10k) | A Markdown subset parser; heights from line counts only; `Prepared.compact()` and sparse indexes to cut memory                                                            |
+| Markdown Chat              | [`markdown_chat.d`](../../../apps/text-demos/src/pages/markdown_chat.d)   | 1–3 µs scrolling; 0.9 ms worst resize (10k) | A Markdown subset parser; heights from line counts only; `Prepared.compact()` and sparse indexes to cut memory                                                            |
 | Ellipsis                   | [`ellipsis.d`](../../../apps/text-demos/src/pages/ellipsis.d)             | 14–22 µs                                    | Clamp, middle and "more" cuts from `nextLine` at chosen widths; the Arabic card in visual order, which pretext leaves to the browser                                      |
 | Masonry                    | [`masonry.d`](../../../apps/text-demos/src/pages/masonry.d)               | 102 µs² for 1,904 cards                     | Nothing: `layout()` heights for every card, every frame                                                                                                                   |
 
@@ -162,15 +162,45 @@ the comparison is indicative, not like for like):
 
 | Messages | First message on screen   | Memory              | Worst resize frame              |
 | -------- | ------------------------- | ------------------- | ------------------------------- |
-| 10,000   | 0.65–0.74 s → 0.96 s³     | 48 MB → **39.9 MB** | 7.9–13.1 ms → **3.9 ms** layout |
-| 100,000  | 4.9–5.4 s → **2.3–2.5 s** | 402 MB → **373 MB** | ~55 ms → **7.5 ms** layout      |
+| 10,000   | 0.65–0.74 s → **0.18 s**³ | 48 MB → **37.9 MB** | 7.9–13.1 ms → **0.9 ms** layout |
+| 100,000  | 4.9–5.4 s → **0.80 s**    | 402 MB → **372 MB** | ~55 ms → **6.2–7.3 ms** layout  |
 
-³ Of which about 0.6 s is creating the window and the Vulkan device under
-lavapipe; the chat's own work (generating, parsing and preparing 10,000
-messages) is 0.39 s. At 100,000 messages preparation runs on 8 threads, each
-with its own `TextEngine`; on one thread it takes 4.6 s. Memory counts the
-prepared paragraphs and width caches, where pretext's counts its JavaScript
-heap.
+³ Time from `main` to the end of the first paint (the page's "first frame"),
+checked build, median of 9 runs (7 at 100,000) on a lightly loaded
+16-core Ryzen 9 7940HX, under Xvfb with lavapipe, which is slower to start
+than a GPU driver. The text work — opening the faces, generating, parsing and
+preparing the messages — runs on a worker beside the window's start, so the
+first frame waits for whichever ends later:
+
+| At 10,000 messages (ms)            | Before | After                  |
+| ---------------------------------- | ------ | ---------------------- |
+| Window and Vulkan device, to paint | ≈340⁵  | 125 (88 alone)         |
+| Opening the faces                  | 100⁴   | 40                     |
+| Generating the messages            | 30⁴    | 24, beside the faces   |
+| Parsing the Markdown               | 40     | 49                     |
+| Preparing (after parsing ends)     | 250    | 74, on 4 workers       |
+| Text work, wall                    | 422    | 166, beside the window |
+| First frame                        | 776    | **178**                |
+
+⁴ Reported together as 131 ms. What the window's start lost: binding the
+interface's fallback faces hashed each one whole, byte by byte (170 ms), and
+finding them ran `fc-match` several times (110 ms); the demos now take
+their window's faces from their own bundle. The faces are mapped, not read
+(60 ms). Each preparing worker opens its own `TextEngine` over the same
+faces (`TextEngine.openFacesOf`, about 30 ms, all at once) and prepares
+batches while the parsing thread goes on; one per 2,500 messages, up to 8.
+`--chat-on-paint` builds in the first paint instead, after the window, as
+before: 0.25 s, or 0.42 s on one preparing thread (`--chat-threads 1`).
+Memory counts the prepared paragraphs and the width caches the thread
+keeps (the workers' are freed), where pretext's counts its JavaScript heap;
+the process's resident memory is 648 MB at 10,000 messages, 117 MB more
+than before, from the preparing workers (329 MB on one). The worst resize
+frame is the `--chat-stress` sweep's layout, whose heights are now counted
+on the preparing threads too.
+
+⁵ The first frame less the text work and the paint; timestamps put it at
+340 ms too, 170 of them hashing faces and most of the rest waiting on
+`fc-match`.
 
 ## Gaps and next steps
 
