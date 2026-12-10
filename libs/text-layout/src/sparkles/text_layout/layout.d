@@ -144,7 +144,7 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
     float hangWidth() => pre ? (w <= limit ? w : (shown > maxWidth ? shown : maxWidth)) : shown;
 
     // Ends a line whose last piece overflows it at segment `j`. White space
-    // and invisible segments (zero-width spaces, soft hyphens) after the
+    // (tabs too) and invisible segments (zero-width spaces, soft hyphens) after the
     // piece hang on the line, as after content that fits, up to a break
     // after them; a hard break or the paragraph's end after that ends the
     // line with it, rather than making an empty line of its own. Before
@@ -154,7 +154,8 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
     {
         uint e = j;
         while (e < n && (kinds[e] == SegmentKind.space || kinds[e] == SegmentKind.preservedSpace
-                || kinds[e] == SegmentKind.zeroWidthBreak || kinds[e] == SegmentKind.softHyphen))
+                || kinds[e] == SegmentKind.tab || kinds[e] == SegmentKind.zeroWidthBreak
+                || kinds[e] == SegmentKind.softHyphen))
             ++e;
         if (e < n && kinds[e] == SegmentKind.hardBreak)
             ++e;
@@ -162,7 +163,7 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
         {
             e = j;
             while (e < n && (kinds[e] == SegmentKind.space || kinds[e] == SegmentKind.preservedSpace
-                    || kinds[e] == SegmentKind.zeroWidthBreak))
+                    || kinds[e] == SegmentKind.tab || kinds[e] == SegmentKind.zeroWidthBreak))
                 ++e;
             if (e == j || e < n && !(flags[e - 1] & SegmentFlag.breakAfter))
                 e = j;
@@ -841,4 +842,34 @@ opportunity stays on it. The chunks and the general path agree.
                 PaintOptions(keepSpaces: true));
             assert(runs == 1 && onlyA && w == 5, text);
         }
+}
+
+// A tab after a piece too wide for its line hangs on that line as spaces
+// do, at any tab size: a newline after it ends that line, and a wrap after
+// it leaves no line of the tab alone.
+@("text_layout.layout.nextLine.overfullTabBeforeBreak")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.paint : LineRun, lineRuns;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    char[256] buf;
+    foreach (tabSize; [0f, 8])
+    {
+        const o = PrepareOptions(whiteSpace: WhiteSpace.preWrap, tabSize: tabSize);
+        LineRange line;
+        assert(prepare(e, p, "A\t\nB", f, o).hasValue);
+        assert(lines(e, p, 4, buf) == "A\t|B");
+        assert(countLines(p, 4) == 2);
+        assert(nextLine(p, 4, Cursor.init, line) && line.forced && line.width == 5);
+        assert(lineRuns!((LineRun r) {})(p, line) == 5);
+        assert(prepare(e, p, "A\tB", f, o).hasValue);
+        assert(lines(e, p, 4, buf) == "A\t|B");
+        assert(countLines(p, 4) == 2);
+        assert(nextLine(p, 4, Cursor.init, line) && !line.forced && line.width == 5);
+        assert(lineRuns!((LineRun r) {})(p, line) == 5);
+    }
 }
