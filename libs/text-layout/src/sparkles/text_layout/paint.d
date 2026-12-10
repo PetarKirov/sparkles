@@ -820,3 +820,36 @@ version (unittest)
                 }
             }
 }
+
+// Controls that UAX #9 removes (X9: an empty embedding's LRE and PDF) split
+// no run: they take the level of the scalar before them, so the right-to-
+// left letters around them reverse as one, as base's visual order has them.
+@("text_layout.paint.lineRuns.removedControlsSplitNoRun")
+@safe nothrow @nogc unittest
+{
+    import sparkles.base.text.bidi : BidiDirection;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    foreach (text; ["א\u202A\u202Cב", "א\u202B\u202Cב", "א\u2066\u2069ב"])
+    {
+        assert(prepare(e, p, text, f, PrepareOptions(direction: BidiDirection.ltr)).hasValue);
+        LineRange line;
+        assert(nextLine(p, 1000, Cursor.init, line));
+        // The second bytes of the Hebrew letters (א is D7 90, ב is D7 91), as drawn left to right.
+        char[4] seen;
+        size_t n;
+        lineRuns!((LineRun r) {
+            char[4] run;
+            size_t m;
+            foreach (i; 1 .. r.text.length)
+                if (r.text[i - 1] == 0xD7)
+                    run[m++] = r.text[i];
+            foreach (k; 0 .. m)
+                seen[n++] = run[r.rtl ? m - 1 - k : k];
+        })(p, line);
+        assert(seen[0 .. n] == "\x91\x90", text);
+    }
+}

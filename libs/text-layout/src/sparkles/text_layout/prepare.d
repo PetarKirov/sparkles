@@ -27,7 +27,7 @@ import core.stdc.string : memcpy;
 import std.math.rounding : floor;
 import std.meta : AliasSeq;
 
-import sparkles.base.text.bidi : BidiDirection, BidiWorkspace, resolveBidiParagraph;
+import sparkles.base.text.bidi : BidiDirection, bidiRemovedLevel, BidiWorkspace, resolveBidiParagraph;
 import sparkles.base.text.grapheme : byGraphemeCluster, graphemeClusterStarts;
 import sparkles.base.text.line_break : lineOpportunities;
 import sparkles.base.text.unicode_algorithm : UnicodeBoundaryKind, UnicodeStatus;
@@ -1317,14 +1317,32 @@ Cuts `text`, a segment starting at byte `start` whose scalars are `tokens`
 face and level to `engine.scratch.clusters`: what `byGraphemeCluster` and
 `faceForCached` give cluster by cluster, from the tokens already decoded
 (base's `graphemeClusterStarts`). A one-byte cluster the primary text face
-maps is in that face without a lookup. A segment holding an escape byte,
-which `byGraphemeCluster` reads as one unit, takes `byGraphemeCluster` itself.
+maps is in that face without a lookup. A bidi control (`bidiControl`), which
+shows nothing, picks no face: it takes the face of the cluster before it,
+or after it when the segment starts with it, so it splits no run. A segment
+holding an escape byte, which `byGraphemeCluster` reads as one unit, takes
+`byGraphemeCluster` itself.
 */
 private void clusterSegment(ref TextEngine engine, scope const(char)[] text, in Font font, uint start,
     scope const(UtfToken)[] tokens, scope const(ubyte)[] levels) @safe nothrow @nogc
 in (tokens.length && levels.length == tokens.length)
 {
     auto s = &engine.scratch;
+    // The bidi controls the segment starts with, which take the face of the
+    // first cluster after them.
+    size_t leading;
+    void put(ClusterSlot slot, bool control)
+    {
+        if (control)
+            leading += s.clusters.length == leading;
+        else if (leading)
+        {
+            foreach (ref c; s.clusters[][0 .. leading])
+                c.face = slot.face;
+            leading = 0;
+        }
+        s.clusters ~= slot;
+    }
     bool escape;
     foreach (ref t; tokens)
         escape |= t.scalar == 0x1B;
@@ -1340,9 +1358,11 @@ in (tokens.length && levels.length == tokens.length)
             const from = tokens[first].start - start;
             const to = i + 1 < n ? tokens[firsts[i + 1]].start - start : text.length;
             const cluster = text[from .. to];
-            const face = cluster.length == 1 && cluster[0] < 0x80 && primaryText && primary.coversAscii(cluster[0])
+            const control = bidiControl(cluster);
+            const face = control && s.clusters.length > leading ? s.clusters[$ - 1].face
+                : cluster.length == 1 && cluster[0] < 0x80 && primaryText && primary.coversAscii(cluster[0])
                 ? ubyte(0) : engine.faceForCached(font, cluster);
-            s.clusters ~= ClusterSlot(cast(uint) (start + to), face, levels[first]);
+            put(ClusterSlot(cast(uint) (start + to), face, levels[first]), control);
         }
         return;
     }
@@ -1353,8 +1373,38 @@ in (tokens.length && levels.length == tokens.length)
         while (tok + 1 < tokens.length && tokens[tok + 1].start <= at)
             ++tok;
         at += cast(uint) c.slice.length;
-        s.clusters ~= ClusterSlot(at, engine.faceForCached(font, c.slice), levels[tok]);
+        const control = bidiControl(c.slice);
+        const face = control && s.clusters.length > leading ? s.clusters[$ - 1].face
+            : engine.faceForCached(font, c.slice);
+        put(ClusterSlot(at, face, levels[tok]), control);
     }
+}
+
+/*
+Whether `cluster` is a bidi control (`Bidi_Control`: ALM, LRM, RLM, LRE to
+RLO and LRI to PDI), which only steers the bidi algorithm and shows nothing.
+A grapheme cluster of its own (`Grapheme_Cluster_Break=Control`).
+*/
+private bool bidiControl(scope const(char)[] cluster) @safe pure nothrow @nogc
+{
+    pragma(inline, true);
+    if (cluster.length == 3 && cluster[0] == 0xE2)
+    {
+        const b = cluster[2];
+        return cluster[1] == 0x80 ? b == 0x8E || b == 0x8F || b >= 0xAA && b <= 0xAE
+            : cluster[1] == 0x81 && b >= 0xA6 && b <= 0xA9;
+    }
+    return cluster.length == 2 && cluster[0] == 0xD8 && cluster[1] == 0x9C;
+}
+
+@("text_layout.prepare.bidiControl")
+@safe pure nothrow @nogc unittest
+{
+    foreach (c; ["\u061C", "\u200E", "\u200F", "\u202A", "\u202B", "\u202C", "\u202D", "\u202E", "\u2066",
+            "\u2067", "\u2068", "\u2069"])
+        assert(bidiControl(c));
+    foreach (c; ["\u200D", "\u200B", "\u2029", "\u2065", "\u206A", "\u2010", "\u061B", "a", "\u202F"])
+        assert(!bidiControl(c));
 }
 
 // Resolves each paragraph's levels into `s.levels`; a paragraph ends after
@@ -1388,8 +1438,18 @@ private UnicodeStatus resolveLevels(ref Scratch s, BidiDirection direction, ref 
         const r = resolveBidiParagraph(part, direction, ws);
         if (r.outcome.status != UnicodeStatus.ok)
             return r.outcome.status;
+        // A control X9 removes (`bidiRemovedLevel`: an embedding's or
+        // override's start or end, a boundary neutral) takes the level of the
+        // scalar before it, or the paragraph's at its start (UAX #9 §5.2,
+        // "Retaining BNs and Explicit Formatting Characters"): so it splits
+        // no run that base's visual order, which leaves it out, keeps whole.
+        ubyte before = r.paragraph.baseLevel;
         foreach (k, ref c; r.paragraph.cells)
-            s.levels[from + k] = c.level == ubyte.max ? r.paragraph.baseLevel : c.level;
+        {
+            if (c.level != bidiRemovedLevel)
+                before = c.level;
+            s.levels[from + k] = before;
+        }
         const level = r.paragraph.baseLevel;
         if (first)
             p.baseLevel_ = level;
@@ -1685,9 +1745,10 @@ version (unittest)
 
 /*
 Whether `clusterSegment` cuts `text` (one segment, levels varied per
-scalar) as `byGraphemeCluster` and `faceForCached` do cluster by cluster:
-the tests' oracle for its shortcuts. A template outside `version
-(unittest)`, as `fixedSetup` is.
+scalar) as `byGraphemeCluster` and `faceForCached` do cluster by cluster, a
+bidi control taking the face of the cluster before it, or after it at the
+segment's start: the tests' oracle for its shortcuts. A template outside
+`version (unittest)`, as `fixedSetup` is.
 */
 package bool clustersMatchReference()(ref TextEngine e, in Font font, scope const(char)[] text)
 in (text.length)
@@ -1704,12 +1765,28 @@ in (text.length)
     const tokens = s.tokens[], levels = s.levels[], got = s.clusters[];
     size_t tok, i;
     uint at;
+    ubyte before = ubyte.max; // the face of the last cluster not a control
     foreach (c; byGraphemeCluster(text))
     {
         while (tok + 1 < tokens.length && tokens[tok + 1].start <= at)
             ++tok;
         at += cast(uint) c.slice.length;
-        if (i >= got.length || got[i] != ClusterSlot(at, e.faceForCached(font, c.slice), levels[tok]))
+        ubyte face = e.faceForCached(font, c.slice);
+        if (!bidiControl(c.slice))
+            before = face;
+        else if (before != ubyte.max)
+            face = before;
+        else // a leading control: the face of the first cluster after the controls
+        {
+            const(char)[] rest = text[at .. $];
+            foreach (d; byGraphemeCluster(rest))
+                if (!bidiControl(d.slice))
+                {
+                    face = e.faceForCached(font, d.slice);
+                    break;
+                }
+        }
+        if (i >= got.length || got[i] != ClusterSlot(at, face, levels[tok]))
             return false;
         ++i;
     }
@@ -1726,7 +1803,7 @@ in (text.length)
         "a", "word", "a-b.c!", "tab\there", "é́x", "x́", "́x",
         "🇺🇸🇫🇷🇩", "👨‍👩‍👧x", "☺️✅", "क्षि", "ष्ट्र", "अ॑", "春天到了",
         "한국어", "각", "مرحبا", "a\x1b[31mred\x1b[0m", "\x1b", "x\r\ny",
-        "\xFF\xFEab\xC3", "c\xE2\x82", "a‍b", "؀A",
+        "\xFF\xFEab\xC3", "c\xE2\x82", "a‍b", "؀A", "a\u202A\u202C🚀", "\u200F🚀a", "\u2067\u2069", "🚀\x1b\u200Ea",
     ];
     foreach (stack; [FontStack(text, emoji), FontStack(emoji, text), FontStack(text)])
         foreach (sample; samples)

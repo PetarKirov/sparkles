@@ -451,9 +451,12 @@ in (from <= text.length)
 // glyph's cluster and shaping each side alone would shape it differently.
 private enum uint glyphUnsafeToBreak = 1;
 
-/// Whether `cp` is a default-ignorable, joining or modifier scalar no face needs to map alone.
+/// Whether `cp` is a default-ignorable, joining or modifier scalar no face needs to map alone
+/// (a bidi control among them: ALM, LRM, RLM, LRE to RLO, LRI to PDI).
 bool ignorable(dchar cp) @safe pure nothrow @nogc
     => cp == 0x200B || cp == 0x200C || cp == 0x200D || cp == 0x2060 || cp == 0xFEFF
+        || cp == 0x061C || cp == 0x200E || cp == 0x200F || (cp >= 0x202A && cp <= 0x202E)
+        || (cp >= 0x2066 && cp <= 0x2069)
         || (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0xE0100 && cp <= 0xE01EF)
         || (cp >= 0xE0020 && cp <= 0xE007F) || cp == 0x00AD || (cp >= 0x1F3FB && cp <= 0x1F3FF)
         || cp == 0x20E3;

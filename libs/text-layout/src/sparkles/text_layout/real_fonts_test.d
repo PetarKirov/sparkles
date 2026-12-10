@@ -308,3 +308,27 @@ private const(ubyte)[] bundled(string name) @system
         foreach (text; ["word", "a1,b.", "123", "مرحبا", "x́y", "🚀ok", "\x01\x7F", "~^`|"])
             assert(clustersMatchReference(*e, Font(stack, 16), text), text);
 }
+
+// A bidi control shows nothing, so it picks no face: it takes the face of
+// the cluster before it (or after it, leading a segment) and splits no run.
+// Noto Sans maps LRE and PDF, Noto Sans Hebrew does not: the Hebrew letters
+// around them (or after an RLM) stay one piece in the Hebrew face, as wide
+// as the letters.
+@("text_layout.realFonts.bidiControlsPickNoFace")
+@system unittest
+{
+    import sparkles.base.text.bidi : BidiDirection;
+
+    auto e = new TextEngine;
+    const sans = e.openFace(bundled("NotoSans.ttf")).value;
+    const hebrew = e.openFace(bundled("NotoSansHebrew.ttf")).value;
+    const font = Font(FontStack(sans, hebrew), 100);
+    const letters = e.width(Font(FontStack(hebrew), 100), "אב");
+    Prepared p;
+    foreach (text; ["א\u202A\u202Cב", "\u200Fאב", "א\u200Fב"])
+    {
+        assert(prepare(*e, p, text, font, PrepareOptions(direction: BidiDirection.ltr)).value == 1, text);
+        assert(p.pieceCount(0) == 1 && p.piece(0, 0).face == 1, text);
+        assert(abs(p.widths[0] - letters) < 1e-2, text);
+    }
+}
