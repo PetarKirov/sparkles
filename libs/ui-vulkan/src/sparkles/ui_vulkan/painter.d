@@ -342,10 +342,14 @@ enum bool hasInterfaceFace(S) = shapesClusters!S && is(typeof((ref S s) {
 }));
 
 /// Whether `cp` shows ink of its own: not a joiner, a variation selector or a
-/// tag, which only join glyphs or pick their face.
+/// tag, which only join glyphs or pick their face, nor a bidi control (ALM,
+/// LRM, RLM, LRE to RLO, LRI to PDI), which only steers reordering. Each
+/// still reaches the shaper, which draws none of them.
 bool shownCodepoint(uint cp) @safe pure nothrow @nogc
     => cp != 0x200C && cp != 0x200D && !(cp >= 0xFE00 && cp <= 0xFE0F)
-        && !(cp >= 0xE0020 && cp <= 0xE007F) && !(cp >= 0xE0100 && cp <= 0xE01EF);
+        && !(cp >= 0xE0020 && cp <= 0xE007F) && !(cp >= 0xE0100 && cp <= 0xE01EF)
+        && cp != 0x061C && cp != 0x200E && cp != 0x200F && !(cp >= 0x202A && cp <= 0x202E)
+        && !(cp >= 0x2066 && cp <= 0x2069);
 
 /**
 `direction`, or — where it is `automatic` — `rtl` when the first strong
@@ -2161,9 +2165,11 @@ unittest
 version (unittest)
 {
     // `FakeGlyphs` with an interface face at every step: a 14 px box on an
-    // 11 px baseline, no bold face, mapping all but `★`. It shapes a run
-    // one glyph per code point, `i` 3 px wide and every other 7, and shapes
-    // nothing in the cell font, which then draws glyph by glyph.
+    // 11 px baseline, no bold face, mapping all but `★` and the bidi
+    // controls. It shapes a run one glyph per code point, `i` 3 px wide and
+    // every other 7 (but for a bidi control or a joiner, which it hides, as
+    // a shaper hides default ignorables), and shapes nothing in the cell
+    // font, which then draws glyph by glyph.
     private struct FakeInterface
     {
         FakeGlyphs base;
@@ -2177,7 +2183,12 @@ version (unittest)
         InterfaceStep interfaceStep(int) const @safe pure nothrow @nogc
             => InterfaceStep(true, 14, 11, false);
 
-        bool interfaceMaps(int, bool, dchar cp) const @safe pure nothrow @nogc => cp != '★';
+        bool interfaceMaps(int, bool, dchar cp) const @safe pure nothrow @nogc
+            => cp != '★' && !hidden(cp);
+
+        static bool hidden(uint cp) @safe pure nothrow @nogc
+            => cp == 0x200D || cp == 0x200E || cp == 0x200F || (cp >= 0x202A && cp <= 0x202E)
+                || (cp >= 0x2066 && cp <= 0x2069);
 
         GlyphOutcome resolveCluster(in ClusterRequest r, scope GlyphQuad[] quads, out size_t count)
             @safe pure nothrow @nogc
@@ -2201,6 +2212,8 @@ version (unittest)
             double pen = circle ? 7 : 0;
             foreach (cp; r.cps)
             {
+                if (hidden(cp))
+                    continue;
                 if (rtl)
                     pen += r.spacing;
                 if (!r.measureOnly && cp != ' ')
@@ -2358,6 +2371,31 @@ unittest
     assert(p.flowTextPx(70, "i" ~ "a" ~ marks64 ~ "i", 0, 0, v4(1, 1, 1, 1)) == 3 + 10 + 3);
     assert(p.report[Degradation.unshapedCluster] == before + 1, "counted");
     assert(p.images.lengths[0] == 1 && p.images.lengths[1] == 1, "its neighbours shaped alone");
+}
+
+/// A bidi control the flow face lacks (an embedding's LRE and PDF, which
+/// UAX #9 removes) shows nothing: it stays in the shaped run, which the
+/// shaper draws without it, and takes no cell of the cell font. A joiner
+/// reaches the shaper with its neighbours, as before.
+@("ui_vulkan.painter.aBidiControlTakesNoCell")
+@safe pure nothrow @nogc
+unittest
+{
+    Painter!FakeInterface p;
+    p.begin(Size(200, 100), metrics10x20);
+    foreach (text; ["W\u202A\u202CW", "W\u2067\u2069W", "W\u200EW"])
+    {
+        p.images.calls = 0;
+        assert(p.flowWidthPx(70, text) == 14, text);
+        assert(p.images.calls == 1, "one run, the controls in it");
+    }
+    assert(p.images.lengths[0] == 3);
+    const before = p.instances.length;
+    assert(p.flowTextPx(70, "W\u202A\u202CW", 0, 0, v4(1, 1, 1, 1)) == 14);
+    assert(p.instances.length == before + 2, "the two letters' glyphs, nothing else");
+    assert(p.report[Degradation.noGlyph] == 0 && p.report[Degradation.glyphMiss] == 0);
+    p.images.calls = 0;
+    assert(p.flowWidthPx(70, "W\u200DW") == 14 && p.images.calls == 1 && p.images.lengths[0] == 3);
 }
 
 /// Right to left, a flow run's pieces are laid from its right end, so the
