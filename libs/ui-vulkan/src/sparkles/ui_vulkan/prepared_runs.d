@@ -12,6 +12,10 @@ import sparkles.font.instance : maxVariationAxes;
 import sparkles.font.units : Ppem;
 import sparkles.profiling.zones : cpuZone;
 
+/// What a shaping callback returns when it could not shape: a run that
+/// shaped to no glyphs (nothing but scalars the shaper deleted) returns 0.
+enum size_t shapeFailed = size_t.max;
+
 /// A bounded four-way cache; returned glyphs live until the next prepare/clear.
 struct PreparedRuns(size_t Capacity = 256)
 {
@@ -23,6 +27,7 @@ struct PreparedRuns(size_t Capacity = 256)
         ClusterDirection direction;
         Ppem size;
         ushort characters, axes, count;
+        bool failed;
         uint[maxClusterGlyphs] text;
         short[maxVariationAxes] coordinates;
         ClusterGlyph[maxClusterGlyphs] glyphs;
@@ -33,8 +38,9 @@ struct PreparedRuns(size_t Capacity = 256)
 
     /**
     Prepare through `shape(output)` only on a miss. The callback writes at most
-    `maxClusterGlyphs` and returns its count, zero for failure. Failures are
-    retained too, without turning them into successful shapes.
+    `maxClusterGlyphs` and returns its count, or `shapeFailed`. Failures are
+    retained too, without turning them into successful shapes: a failure is
+    `null`, and a run shaped to no glyphs an empty slice that is not.
     */
     const(ClusterGlyph)[] prepare(Shape)(uint face, Ppem size,
         scope const(short)[] coordinates, scope const(uint)[] text, scope Shape shape,
@@ -67,7 +73,7 @@ struct PreparedRuns(size_t Capacity = 256)
             {
                 e.used = clock;
                 ++hits_;
-                return e.glyphs[0 .. e.count];
+                return e.failed ? null : e.glyphs[0 .. e.count];
             }
             if (e.used < entries[][pick].used) pick = i;
         }
@@ -80,9 +86,10 @@ struct PreparedRuns(size_t Capacity = 256)
         e.text[0 .. e.characters] = text;
         auto zone = cpuZone!"shape"; // a miss (`PRF22`)
         const n = shape(e.glyphs[]);
-        e.count = n <= maxClusterGlyphs ? cast(ushort) n : 0;
+        e.failed = n > maxClusterGlyphs;
+        e.count = e.failed ? 0 : cast(ushort) n;
         ++misses_;
-        return e.glyphs[0 .. e.count];
+        return e.failed ? null : e.glyphs[0 .. e.count];
     }
 
     /// Releases retained runs, for memory pressure or a replaced font set.
@@ -157,9 +164,17 @@ struct PreparedRuns(size_t Capacity = 256)
     const size = Ppem.fromInteger(16).value;
     uint[1] text = ['a'];
     size_t calls;
-    auto refused = (scope ClusterGlyph[] output) { ++calls; return size_t(0); };
-    assert(cache.prepare(1, size, null, text[], refused).length == 0);
-    assert(cache.prepare(1, size, null, text[], refused).length == 0 && calls == 1);
+    auto refused = (scope ClusterGlyph[] output) { ++calls; return shapeFailed; };
+    assert(cache.prepare(1, size, null, text[], refused) is null);
+    assert(cache.prepare(1, size, null, text[], refused) is null && calls == 1);
+    // Shaped to no glyphs is a shape, retained as one.
+    size_t emptyCalls;
+    auto deleted = (scope ClusterGlyph[] output) { ++emptyCalls; return size_t(0); };
+    uint[1] hidden = [0x2060];
+    auto none = cache.prepare(9, size, null, hidden[], deleted);
+    assert(none !is null && none.length == 0);
+    none = cache.prepare(9, size, null, hidden[], deleted);
+    assert(none !is null && none.length == 0 && emptyCalls == 1);
     foreach (face; 2 .. 8) cast(void) cache.prepare(face, size, null, text[], refused);
     cast(void) cache.prepare(1, size, null, text[], refused);
     assert(calls == 8);

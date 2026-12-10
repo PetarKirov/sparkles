@@ -1703,7 +1703,9 @@ struct VulkanCanvas(B)
             if (face is null)
                 return GlyphOutcome.noGlyph;
             const glyphs = clusterGlyphs(face, r);
-            if (!glyphs.length)
+            // Not shaped. Shaped to no glyphs (nothing but scalars the shaper
+            // deleted) is drawn: nothing, its spacing the advance.
+            if (glyphs is null)
                 return GlyphOutcome.noGlyph;
             // Letter spacing, between the glyphs the run shaped to.
             double[maxClusterQuads + 1] gaps = 0;
@@ -1807,12 +1809,17 @@ struct VulkanCanvas(B)
             import sparkles.font.cluster_shaping : ClusterGlyph, shapeCluster;
             size_t shape(scope ClusterGlyph[] output)
             {
+                import sparkles.font.cluster_shaping : ClusterShapeStatus;
+                import sparkles.ui_vulkan.prepared_runs : shapeFailed;
+
                 auto shaper = shaperFor(face);
-                if (shaper is null) return size_t(0);
+                if (shaper is null) return shapeFailed;
                 char[maxClusterQuads * 4] text;
                 const encoded = convertPrefix(cast(const(dchar)[]) r.cps, text[], UtfMode.replacement);
-                return shapeCluster(shaper, text[0 .. encoded.written],
-                    face.ppem.numerator, face.ppem.denominator, output, r.direction);
+                ClusterShapeStatus status;
+                const n = shapeCluster(shaper, text[0 .. encoded.written],
+                    face.ppem.numerator, face.ppem.denominator, output, r.direction, &status);
+                return status == ClusterShapeStatus.shaped ? n : shapeFailed;
             }
             // The caches differ in size, so not in type.
             if (r.first.interfaceStep >= firstFlowStep)
@@ -3258,7 +3265,7 @@ in (gaps.length == glyphs.length + 1)
     import sparkles.base.text.grapheme : byGraphemeCluster;
 
     gaps[] = 0;
-    if (spacing == 0 || !glyphs.length)
+    if (spacing == 0)
         return;
     uint[maxClusterQuads] starts; // each grapheme's first byte
     size_t graphemes;
@@ -3268,6 +3275,12 @@ in (gaps.length == glyphs.length + 1)
         if (graphemes < starts.length)
             starts[graphemes++] = at;
         at += cast(uint) c.slice.length;
+    }
+    if (!glyphs.length)
+    {
+        // Shaped to nothing (scalars the shaper deleted): still graphemes.
+        gaps[0] = graphemes * spacing;
+        return;
     }
     // The grapheme a glyph belongs to: the last that starts at or before
     // its cluster. Shaping by monotone characters gives a mark it could not
@@ -3772,5 +3785,20 @@ version (unittest) static if (canShape)
         assert(canvas.flowMaps(em, '\U0001F600') && !canvas.flowMaps(em, 'q'));
         const emStep = canvas.flowSizeStep(em, 20 * 64);
         assert(canvas.flowWidthPx(emStep, "\U0001F600\U0001F680") > 30);
+
+        // A face with no space glyph gives the shaper nothing to show a
+        // hidden scalar as, so it deletes it: a run of nothing else shapes
+        // to no glyphs. That is a shape, zero wide, spaced per grapheme —
+        // not a glyph the face lacks.
+        const supplement = canvas.flowFace(testFont("NotoSansTamilSupplement-Regular.otf"), 0, null, 0);
+        const supplementStep = canvas.flowSizeStep(supplement, 20 * 64);
+        static struct Hidden { string text; size_t graphemes; }
+        foreach (hidden; [Hidden("\u2060", 1), Hidden("\u202A\u202C", 2)])
+        {
+            const plain = canvas.flowWidthPx(supplementStep, hidden.text);
+            assert(plain == 0, format("%s", plain));
+            const spaced = canvas.flowWidthPx(supplementStep, hidden.text, ClusterDirection.automatic, 3);
+            assert(spaced == 3 * hidden.graphemes, format("%s", spaced));
+        }
     }
 }
