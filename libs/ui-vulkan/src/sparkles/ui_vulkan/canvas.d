@@ -1714,7 +1714,7 @@ struct VulkanCanvas(B)
                 char[maxClusterQuads * 4] text;
                 const encoded = convertPrefix(cast(const(dchar)[]) r.cps, text[], UtfMode.replacement);
                 letterSpacingGaps(glyphs, text[0 .. encoded.written], r.spacing,
-                    r.direction == ClusterDirection.rtl, gaps[0 .. glyphs.length + 1]);
+                    shapedRightToLeft(r.cps, r.direction), gaps[0 .. glyphs.length + 1]);
             }
             const before = atlas_.framePins();
             foreach (attempt; 0 .. 2)
@@ -3244,6 +3244,47 @@ private Colour foregroundOf(vec4 c) @safe pure nothrow @nogc
 {
     static ubyte b(float x) => cast(ubyte)(x <= 0 ? 0 : x >= 1 ? 255 : x * 255 + 0.5f);
     return Colour(b(c.x), b(c.y), b(c.z), b(c.w));
+}
+
+/*
+Whether a run shaped in `direction` comes out right to left: `rtl` does,
+`ltr` does not, and `automatic` does where the shaper's guess is — the
+direction of the script of the run's first scalar whose script is not
+common, inherited or unknown (`shapeCluster` leaves both to HarfBuzz), right
+to left for a script whose letters are (bidi class `R`, `AL` or `AN`). A
+run led by a left-to-right mark (common) is the Arabic after it, shaped
+right to left, so spaced right to left too.
+*/
+package bool shapedRightToLeft(scope const(uint)[] cps, ClusterDirection direction)
+    @safe pure nothrow @nogc
+{
+    import sparkles.base.text.unicode_tables : BidiClass, bidiClass, script, Script;
+
+    if (direction != ClusterDirection.automatic)
+        return direction == ClusterDirection.rtl;
+    foreach (cp; cps)
+    {
+        const sc = script(cast(dchar) cp);
+        if (sc == Script.Zyyy || sc == Script.Zinh || sc == Script.Zzzz)
+            continue;
+        const cls = bidiClass(cast(dchar) cp);
+        return cls == BidiClass.R || cls == BidiClass.AL || cls == BidiClass.AN;
+    }
+    return false;
+}
+
+/// An automatic run is spaced in the direction the shaper guesses for it.
+@("ui_vulkan.canvas.shapedRightToLeft")
+@safe pure nothrow @nogc unittest
+{
+    static immutable uint[3] lrmArabic = [0x200E, 0x0633, 0x0644];
+    static immutable uint[3] latin = [0x200F, 'a', 0x0633];
+    static immutable uint[2] marks = [0x0301, 0x05D0]; // inherited, then Hebrew
+    assert(shapedRightToLeft(lrmArabic[], ClusterDirection.automatic));
+    assert(!shapedRightToLeft(latin[], ClusterDirection.automatic));
+    assert(shapedRightToLeft(marks[], ClusterDirection.automatic));
+    assert(!shapedRightToLeft(lrmArabic[], ClusterDirection.ltr));
+    assert(shapedRightToLeft(latin[], ClusterDirection.rtl));
 }
 
 /*
