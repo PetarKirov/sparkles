@@ -140,6 +140,7 @@ struct OptimalBreaker
     // Prefix sums per segment boundary: natural width, stretch, shrink.
     private Vec!double width_, space_, stretch_, shrink_;
     private Vec!uint nextContent_;          // first segment ≥ i that is not a space
+    private Vec!uint nextVisible_;          // first segment ≥ i that is text or a box
     private Vec!uint firstEndpoint_;        // first endpoint whose end > i
     private Vec!WrapGeometry geometry_;
     // Solver storage.
@@ -330,6 +331,7 @@ struct OptimalBreaker
         stretch_.clear(releaseStorage: false);
         shrink_.clear(releaseStorage: false);
         nextContent_.clear(releaseStorage: false);
+        nextVisible_.clear(releaseStorage: false);
         firstEndpoint_.clear(releaseStorage: false);
 
         // Soft hyphens first: endpoints borrow their hyphens, so this array must not move later.
@@ -497,8 +499,14 @@ struct OptimalBreaker
         // The first content segment at or after each boundary, and the first endpoint past it.
         nextContent_.length = n + 1;
         nextContent_[n] = cast(uint) n;
+        nextVisible_.length = n + 1;
+        nextVisible_[n] = cast(uint) n;
         foreach_reverse (i; 0 .. n)
-            nextContent_[i] = p.kinds[i] == SegmentKind.space ? nextContent_[i + 1] : cast(uint) i;
+        {
+            const kind = p.kinds[i];
+            nextContent_[i] = kind == SegmentKind.space ? nextContent_[i + 1] : cast(uint) i;
+            nextVisible_[i] = kind == SegmentKind.text || kind == SegmentKind.box ? cast(uint) i : nextVisible_[i + 1];
+        }
         firstEndpoint_.length = n + 1;
         {
             size_t k;
@@ -525,13 +533,16 @@ struct OptimalBreaker
         if (end <= start)
             return ep.pre.length ? ep.pre[0].advance / unit : 0;
         double w = width_[end] - width_[start];
-        // An item the line starts inside (after the item's first text or box,
-        // where lowering charged its padding) pays its padding on this line too.
+        // An item whose first text or box on the line comes after the item's
+        // first (where lowering charged its padding) pays its padding on this
+        // line too: the item of what the line shows first, not of an
+        // invisible segment (a soft hyphen not taken) it starts on.
         const p = p_;
-        if (p !is null)
+        const first = nextVisible_[start];
+        if (p !is null && first < end)
         {
-            const item = p.itemOf(start);
-            if (itemFirstContent_[item] < start)
+            const item = p.itemOf(first);
+            if (itemFirstContent_[item] < first)
                 w += p.itemInfo[item].extraWidth;
         }
         if (ep.pre.length)
@@ -1157,4 +1168,27 @@ version (unittest)
             assert(l.range.forced && !l.overfull, text);
         }
     }
+}
+
+// Padding is charged by the first segment a line shows, not by an invisible
+// one it starts on: a line starting on a padded item's soft hyphen, whose
+// break the line before did not take, pays nothing for that item.
+@("text_layout.justify.breakLines.paddingSkipsInvisibleStart")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.prepare : InlineItem, prepareInline;
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    InlineItem[2] items = [InlineItem.of("a ­", f, false, 10), InlineItem.of("bb", f)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    OptimalBreaker kp;
+    float[2] widths = [15, 10];
+    const lines = kp.breakLines(p, widths[]).value;
+    assert(lines.length == 2 && !lines[0].overfull && !lines[1].overfull);
+    assert(lineText(p, lines[0].range) == "a" && lines[0].range.width == 15);
+    assert(lines[1].range.width == 10);
+    assert(lineText(p, lines[1].range) == "\u00ADbb"); // from the soft hyphen, as greedy layout starts it
+    assert(lineRuns!((LineRun r) {})(p, lines[1].range) == 10);
 }
