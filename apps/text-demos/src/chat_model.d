@@ -9,7 +9,9 @@ Each block of a message is one prepared paragraph: rich inline text
 run of same-styled text; code fences, tables and HTML blocks through
 `prepare` in `pre-wrap`. A hard break starts a new block. A block's height
 is its line count times its line height; a message's is its blocks' plus
-their margins and the bubble's padding.
+their margins and the bubble's padding. A block that does not prepare as
+parsed (more inline pieces than a paragraph indexes) is prepared as plain
+text and marked `degraded`, rather than stopping the chat.
 
 Nothing here draws: `MessageLayout` says where every line, marker, box and
 rail goes, and the page paints it.
@@ -137,6 +139,10 @@ struct ChatBlock
     Variant variant;
     /// 0 left-to-right, 1 right-to-left (a message without a paragraph is left-to-right).
     ubyte rtl;
+    /// The block could not be prepared as parsed (more inline pieces than a
+    /// prepared paragraph indexes, say): it holds its text plain, in one
+    /// item, or nothing when even that failed.
+    bool degraded;
 
     @disable this(this);
 
@@ -546,16 +552,38 @@ final class ChatThread
                         : st.kind == PieceKind.chip ? imagePaddingX * 2 : 0);
                 }
                 PrepareOptions o = { direction: b.rtl ? BidiDirection.rtl : BidiDirection.ltr };
-                const r = prepareInline(engine, b.prepared, items, o);
-                assert(r.hasValue, "preparing a chat block failed");
+                if (prepareInline(engine, b.prepared, items, o).hasError)
+                {
+                    // More pieces than a paragraph indexes (65,535), or a
+                    // piece that will not prepare: the chat keeps going, the
+                    // block's text plain in the paragraph's font.
+                    b.degraded = true;
+                    const plain = ItemStyle.text(p.variant, false, false, false, false);
+                    b.styles = [plain];
+                    size_t length;
+                    foreach (ref piece; p.pieces)
+                        length += piece.text.length;
+                    auto text = new char[](length);
+                    length = 0;
+                    foreach (ref piece; p.pieces)
+                    {
+                        text[length .. length + piece.text.length] = piece.text;
+                        length += piece.text.length;
+                    }
+                    if (prepare(engine, b.prepared, text, fonts_.of(plain), o).hasError)
+                        prepareNothing(engine, b);
+                }
                 break;
             }
         case BlockKind.code:
             {
                 PrepareOptions o = { whiteSpace: WhiteSpace.preWrap, direction: BidiDirection.ltr };
                 const text = p.code.length && p.code[$ - 1] == '\n' ? p.code[0 .. $ - 1] : p.code;
-                const r = prepare(engine, b.prepared, text, fonts_.codeBlock, o);
-                assert(r.hasValue, "preparing a chat code block failed");
+                if (prepare(engine, b.prepared, text, fonts_.codeBlock, o).hasError)
+                {
+                    b.degraded = true;
+                    prepareNothing(engine, b);
+                }
                 break;
             }
         case BlockKind.rule:
@@ -564,6 +592,15 @@ final class ChatThread
         // The thread keeps every block for its whole life: hold no growth slack.
         // (`compact` is `@system`: nothing holds a view into the block yet.)
         b.prepared.compact();
+    }
+
+    // An empty paragraph, for a block whose text would not prepare at all.
+    private void prepareNothing(ref TextEngine engine, ref ChatBlock b)
+    {
+        b.degraded = true;
+        b.styles = [ItemStyle.text(b.variant, false, false, false, false)];
+        const r = prepare(engine, b.prepared, "", fonts_.of(b.styles[0]));
+        assert(r.hasValue, "preparing an empty paragraph failed"); // no input reaches this
     }
 
     private double markerWidth(string text)
@@ -1039,6 +1076,31 @@ version (unittest)
     t.add([ChatSpec(Role.assistant, "---\n\n".replicate(n))]);
     assert(t.blockCount == n);
     assert(t.messages.length == 1 && t.messages[0].count == n);
+}
+
+@("chatModel.blocks.moreThanAUshortOfPieces")
+@system unittest
+{
+    // A paragraph of 65,536 alternating code and text pieces is more inline
+    // items than a prepared paragraph indexes: the block is prepared as
+    // plain text, every character kept, instead of aborting the chat; on
+    // the thread or on workers alike.
+    import std.array : replicate;
+
+    enum n = 1 << 15;
+    foreach (threads; [1, 2])
+    {
+        TextEngine e;
+        auto t = testThread(e);
+        t.add([ChatSpec(Role.assistant, "`a`b".replicate(n)), ChatSpec(Role.user, "`x` y")], threads);
+        assert(t.messages.length == 2 && t.blockCount == 2);
+        const b = &t.block(0);
+        assert(b.degraded && b.styles.length == 1 && b.styles[0].kind == PieceKind.text);
+        assert(b.prepared.text == "ab".replicate(n));
+        assert(countLines(b.prepared, 300) > 0);
+        // The next message is prepared as usual.
+        assert(!t.block(1).degraded && t.block(1).styles.length == 2);
+    }
 }
 
 @("chatModel.blocks.styles")
