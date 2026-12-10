@@ -235,9 +235,10 @@ struct Prepared
     package ubyte baseLevel_;
     package bool hasBidi_;
     package bool multiItem_;
-    // Some chunk starts with a collapsible space (after an atomic item),
-    // which never starts a line.
-    package bool spaceLedChunks_;
+    // Some chunk cannot start a line as a chunk: it starts with a collapsible
+    // space (after an atomic item), which never starts a line, or shows
+    // nothing (a zero-width space), which ends none.
+    package bool irregularChunks_;
     package bool unshaped_;
     package PrepareOptions options_;
     package ulong revision_;
@@ -463,7 +464,7 @@ struct Prepared
         revision_ = 0;
         tabStop_ = 0;
         baseLevel_ = 0;
-        hasBidi_ = multiItem_ = spaceLedChunks_ = unshaped_ = false;
+        hasBidi_ = multiItem_ = irregularChunks_ = unshaped_ = false;
         options_ = PrepareOptions.init;
         // `starts` and `clusterIndex` hold their end entry: 0.
         if (block_.length < 2)
@@ -526,7 +527,7 @@ struct Prepared
         b.baseLevel_ = baseLevel_;
         b.hasBidi_ = hasBidi_;
         b.multiItem_ = multiItem_;
-        b.spaceLedChunks_ = spaceLedChunks_;
+        b.irregularChunks_ = irregularChunks_;
         b.unshaped_ = unshaped_;
         b.options_ = options_;
         b.join(g);
@@ -577,7 +578,7 @@ struct Prepared
         baseLevel_ = b.baseLevel_;
         hasBidi_ = b.hasBidi_;
         multiItem_ = b.multiItem_;
-        spaceLedChunks_ = b.spaceLedChunks_;
+        irregularChunks_ = b.irregularChunks_;
         unshaped_ = b.unshaped_;
         options_ = b.options_;
         return true;
@@ -700,7 +701,7 @@ package struct PreparedColumns
     ubyte baseLevel_;
     bool hasBidi_;
     bool multiItem_;
-    bool spaceLedChunks_;
+    bool irregularChunks_;
     bool unshaped_;
     PrepareOptions options_;
 
@@ -749,7 +750,7 @@ package struct PreparedColumns
             mixin(name, "_.clear(releaseStorage: false);");
         tabStop_ = 0;
         baseLevel_ = 0;
-        hasBidi_ = multiItem_ = spaceLedChunks_ = unshaped_ = false;
+        hasBidi_ = multiItem_ = irregularChunks_ = unshaped_ = false;
         options_ = PrepareOptions.init;
     }
 }
@@ -1207,7 +1208,7 @@ private void buildChunks(ref PreparedColumns p) @safe pure nothrow @nogc
         }
         if (p.flags_[i] & SegmentFlag.breakAfter)
         {
-            p.spaceLedChunks_ |= p.kinds_[first] == SegmentKind.space;
+            p.irregularChunks_ |= p.kinds_[first] == SegmentKind.space || content == 0;
             p.chunkOf_[first] = cast(uint) p.chunks_.length;
             p.chunks_ ~= Chunk(content, trail);
             p.chunkSegment_ ~= first;

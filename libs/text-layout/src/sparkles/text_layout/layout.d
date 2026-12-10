@@ -70,6 +70,9 @@ enum float fitEpsilon = 1.0f / 128;
 /**
 Fills one line no wider than `maxWidth` from `start`. False when `start` is
 at the paragraph's end: there is no line.
+
+A line shows something, or ends at a forced break: a break opportunity
+before anything visible (a zero-width space at a line's start) ends no line.
 */
 bool nextLine(ref const Prepared p, float maxWidth, Cursor start, out LineRange line) @safe pure nothrow @nogc
 {
@@ -78,8 +81,10 @@ bool nextLine(ref const Prepared p, float maxWidth, Cursor start, out LineRange 
     {
         const first = p.chunkOf_[start.segment];
         // A chunk that starts with a collapsible space (after an atomic
-        // item) cannot start a line with it: the general path skips it.
-        if (first != noChunk && !(p.spaceLedChunks_ && p.kinds_[start.segment] == SegmentKind.space))
+        // item) cannot start a line with it, and one with nothing to show
+        // (a zero-width space) cannot end one: the general path decides.
+        if (first != noChunk && !(p.irregularChunks_
+                && (p.kinds_[start.segment] == SegmentKind.space || p.chunks_[first].content == 0)))
         {
             const chunks = p.chunks_[];
             const limit = maxWidth + fitEpsilon;
@@ -139,6 +144,7 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
     bool brkHyphen;
     size_t lastItem = size_t.max;
     bool content;         // the line holds something visible
+    bool held;            // or preserved white space, which shows too
 
     // The width a pre-wrap line ending in spaces reports: they count while they fit.
     float hangWidth() => pre ? (w <= limit ? w : (shown > maxWidth ? shown : maxWidth)) : shown;
@@ -181,11 +187,15 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
             line.forced = true;
             return true;
         case SegmentKind.space:
+            w += widths[i];
+            break;
         case SegmentKind.preservedSpace:
             w += widths[i];
+            held = true;
             break;
         case SegmentKind.tab:
             w = p.tabEnd(w);
+            held = true;
             break;
         case SegmentKind.zeroWidthBreak:
             break;
@@ -278,7 +288,8 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
             line.forced = true;
             return true;
         }
-        if (f & SegmentFlag.breakAfter)
+        // A break before anything to show would end an empty line.
+        if (f & SegmentFlag.breakAfter && (content || held))
         {
             brk = Cursor(i + 1, 0);
             brkWidth = kind == SegmentKind.preservedSpace || kind == SegmentKind.tab ? hangWidth() : shown;
@@ -364,15 +375,17 @@ size_t countLines(ref const Prepared p, float maxWidth) @safe pure nothrow @nogc
         const chunks = p.chunks_[];
         const n = chunks.length;
         const limit = maxWidth + fitEpsilon;
-        const spaceLed = p.spaceLedChunks_;
+        const irregular = p.irregularChunks_;
         size_t i;
         while (i < n)
         {
             float w = chunks[i].content;
-            if (w > limit || spaceLed && p.kinds_[p.chunkSegment_[i]] == SegmentKind.space)
+            if (w > limit || irregular && (w == 0 || p.kinds_[p.chunkSegment_[i]] == SegmentKind.space))
             {
-                // Too wide for any line, or a line would start with a space:
-                // segment by segment, until a line ends on a chunk again.
+                // Too wide for any line, nothing to show (a zero-width
+                // space, which cannot end a line on its own), or a line
+                // would start with a space: segment by segment, until a
+                // line ends on a chunk again.
                 Cursor at = Cursor(p.chunkSegment_[i], 0);
                 LineRange line;
                 do
@@ -993,4 +1006,47 @@ opportunity stays on it. The chunks and the general path agree.
     assert(prepare(e, p, "a ", f, PrepareOptions(whiteSpace: WhiteSpace.preWrap)).hasValue
         && naturalWidth(p) == 10);
     assert(prepare(e, p, "a\u2029 b", f).hasValue && naturalWidth(p) == 5);
+}
+
+// A break opportunity before anything visible ends no line: a zero-width
+// space (or a collapsible space after one) at a line's start makes no empty
+// line before a word too wide for it, which breaks between clusters
+// instead. The chunks, the general path and `countLines` agree.
+@("text_layout.layout.nextLine.noEmptyLineBeforeContent")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar
+    Prepared fast, slow;
+    char[256] buf;
+    static immutable texts = ["\u200Bbbbb", "a \u200B bbbb", "aa\u2029\u200Bbbbb", "\u200B\u200Bbbbb cc"];
+    foreach (text; texts)
+    {
+        assert(prepare(e, fast, text, f).hasValue, text);
+        assert(prepare(e, slow, text, f).hasValue, text);
+        slow.dropChunkIndex();
+        LineRange a, b;
+        Cursor at;
+        size_t general;
+        for (;; ++general)
+        {
+            const more = nextLine(fast, 10, at, a);
+            assert(more == nextLine(slow, 10, at, b), text);
+            if (!more)
+                break;
+            assert(a.end == b.end && a.width == b.width && a.forced == b.forced, text);
+            assert(lineText(fast, a).length && a.width > 0, text);
+            at = a.end;
+        }
+        assert(countLines(fast, 10) == general, text);
+    }
+    assert(prepare(e, fast, "\u200Bbbbb", f).hasValue);
+    assert(lines(e, fast, 10, buf) == "\u200Bbb|bb");
+    assert(countLines(fast, 10) == 2);
+    // Pre-wrap spaces are something to show: a break after them ends a line.
+    assert(prepare(e, fast, "  bbbb", f, PrepareOptions(whiteSpace: WhiteSpace.preWrap)).hasValue);
+    LineRange line;
+    assert(nextLine(fast, 15, Cursor.init, line) && line.end == Cursor(1, 0) && line.width == 10);
+    assert(countLines(fast, 15) == 3);
 }
