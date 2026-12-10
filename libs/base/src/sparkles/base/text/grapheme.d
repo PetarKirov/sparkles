@@ -396,6 +396,162 @@ unittest
     assert(events[1] == GraphemeSpan(start: 3, end: 4, scalars: 1));
 }
 
+/**
+The extended grapheme clusters of already decoded `tokens`, as the index of
+each cluster's first token, written to `starts` in order: the count written.
+`starts` needs room for one index per token.
+
+The same boundaries as feeding every scalar to one $(LREF GraphemeBreakState)
+(and so as `byGraphemeCluster` over the source bytes, for text holding no
+escape sequence, which that range reads as a unit of its own). Opaque byte
+tokens are clusters of their own and reset the context, as in
+`scanGraphemeStream`. A caller that decoded its text once, for line breaking
+say, segments it without decoding again. Printable ASCII before ASCII is
+decided without consulting the tables.
+*/
+size_t graphemeClusterStarts(scope const(UtfToken)[] tokens, scope size_t[] starts) @safe pure nothrow @nogc
+in (starts.length >= tokens.length, "graphemeClusterStarts needs an index per token")
+{
+    static bool printable(dchar c) => c >= 0x20 && c < 0x7F;
+    GraphemeBreakState state;
+    size_t n;
+    // `state` has not yet seen `deferred`, a printable ASCII scalar after
+    // which an ASCII scalar always starts a cluster (GB999: it is neither CR
+    // nor Prepend, and no ASCII scalar extends or joins). What follows it
+    // depends on it alone, so it is pushed onto a reset state when needed.
+    dchar deferred;
+    bool stale, afterPrintable, afterOpaque;
+    foreach (k, ref t; tokens)
+    {
+        bool boundary;
+        if (t.kind == UtfTokenKind.opaqueByte)
+        {
+            boundary = true;
+            stale = afterPrintable = false;
+            afterOpaque = true;
+        }
+        else if (afterPrintable && t.scalar < 0x80)
+        {
+            boundary = true;
+            afterPrintable = printable(t.scalar);
+            if (afterPrintable)
+            {
+                deferred = t.scalar;
+                stale = true;
+            }
+            else
+            {
+                state.reset();
+                cast(void) state.push(t.scalar);
+                stale = false;
+            }
+        }
+        else
+        {
+            if (afterOpaque)
+                state.reset();
+            else if (stale)
+            {
+                state.reset();
+                cast(void) state.push(deferred);
+            }
+            stale = afterOpaque = false;
+            boundary = state.push(t.scalar);
+            afterPrintable = printable(t.scalar);
+        }
+        if (boundary)
+            starts[n++] = k;
+    }
+    return n;
+}
+
+///
+@("grapheme.clusterStarts.basic")
+@safe pure nothrow @nogc
+unittest
+{
+    import sparkles.base.text.utf : decodePrefix;
+
+    UtfToken[16] tokens;
+    size_t[16] starts;
+    const text = "ab\r\ne\u0301!";
+    const d = decodePrefix(text, tokens[], UtfMode.replacement);
+    const n = graphemeClusterStarts(tokens[0 .. d.written], starts[]);
+    assert(starts[0 .. n] == [0, 1, 2, 4, 6]); // a | b | CR LF | e + U+0301 | !
+}
+
+// The oracle: one state fed every scalar (and `byGraphemeCluster` where it
+// agrees), over random strings from an alphabet of every rule's classes.
+@("grapheme.clusterStarts.matchesBreakState")
+@safe pure nothrow @nogc
+unittest
+{
+    import sparkles.base.text.utf : decodePrefix;
+
+    static immutable string[] pieces = [
+        "a", "Z", " ", "~", "0", "#", "*", "\t", "\r", "\n", "\x01", "\x7F", "\u0301", "\u200D", "\u200C",
+        "\u0600", "\u0903", "\u0915", "\u094D", "\u093F", "\U0001F1FA", "\U0001F1F8", "\U0001F468",
+        "\U0001F469", "\u2764", "\uFE0F", "\U0001F3FD", "\u1100", "\u1161", "\u11A8", "\uAC00", "\uAC01",
+        "\u00E9", "\u05D0", "\u0627", "\u4E2D", "\xFF", "\xE2\x82", "\u00AD", "\u0E33",
+    ];
+    ulong rng = 0x9E3779B97F4A7C15;
+    char[96] text;
+    UtfToken[96] tokens;
+    size_t[96] got, want;
+    foreach (round; 0 .. 20_000)
+    {
+        size_t len;
+        const parts = 1 + rng % 12;
+        foreach (_; 0 .. parts)
+        {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            const piece = pieces[rng % pieces.length];
+            text[len .. len + piece.length] = piece;
+            len += piece.length;
+        }
+        foreach (mode; [UtfMode.replacement, UtfMode.opaque])
+        {
+            const d = decodePrefix(text[0 .. len], tokens[], mode);
+            const toks = tokens[0 .. d.written];
+            const n = graphemeClusterStarts(toks, got[]);
+            GraphemeBreakState state;
+            size_t m;
+            bool afterOpaque;
+            foreach (k, ref t; toks)
+            {
+                bool boundary;
+                if (t.kind == UtfTokenKind.opaqueByte)
+                {
+                    boundary = afterOpaque = true;
+                }
+                else
+                {
+                    if (afterOpaque)
+                        state.reset();
+                    afterOpaque = false;
+                    boundary = state.push(t.scalar);
+                }
+                if (boundary)
+                    want[m++] = k;
+            }
+            assert(got[0 .. n] == want[0 .. m]);
+            if (mode != UtfMode.replacement)
+                continue;
+            // `byGraphemeCluster` over the bytes cuts at the same tokens.
+            size_t c, at;
+            foreach (cluster; byGraphemeCluster(text[0 .. len]))
+            {
+                assert(c < n && toks[got[c]].start == at);
+                at += cluster.slice.length;
+                ++c;
+            }
+            assert(c == n);
+        }
+    }
+}
+
 /// One unit from `byGraphemeCluster`: a single escape sequence, or one grapheme
 /// cluster of visible text.
 struct ClusterMeasure
