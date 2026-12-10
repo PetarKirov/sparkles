@@ -6,7 +6,8 @@ Every operation is built on $(LREF nextLine): from a cursor, it fills one
 line of a given width as CSS does with `overflow-wrap: break-word`: a line
 ends at its last break opportunity that fits; spaces at its end hang past it
 without counting; a soft hyphen it ends at shows a hyphen and counts it; a
-word too wide for a line of its own breaks between grapheme clusters; an
+word too wide for a line of its own breaks between grapheme clusters, where
+shaping does not join them; an
 atomic item or object too wide for any line overflows its own line. Widths
 can change from line to line, which is how text flows around obstacles.
 
@@ -210,21 +211,26 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
             }
             if (f & SegmentFlag.splittable)
             {
-                // Break between clusters: as many as fit, one at least on an empty line.
+                // Break between clusters: as many as fit, where shaping lets
+                // the word break (never inside a kerned pair or a ligature,
+                // whose sides drawn apart are not the widths measured); on an
+                // empty line, up to the first such place at least.
                 const base = p.clusterPrefix(i, c);
                 const count = p.clusterCount(i);
-                uint k = c;
+                uint k = c, fit = c;
                 while (k < count && w + extra + p.clusterPrefix(i, k + 1) - base <= limit)
-                    ++k;
-                if (k == c && !content)
-                    k = c + 1;
-                if (k > c)
+                    if (p.clusterBreakSafe(i, ++k))
+                        fit = k;
+                if (fit == c && !content)
+                    for (fit = c + 1; fit < count && !p.clusterBreakSafe(i, fit);)
+                        ++fit;
+                if (fit > c)
                 {
-                    line.width = w + extra + p.clusterPrefix(i, k) - base;
-                    if (k >= count)
+                    line.width = w + extra + p.clusterPrefix(i, fit) - base;
+                    if (fit >= count)
                         endOverfull(i + 1);
                     else
-                        line.end = Cursor(i, k);
+                        line.end = Cursor(i, fit);
                     return true;
                 }
             }
@@ -646,4 +652,30 @@ version (unittest)
     // A blank line the text asks for stays.
     assert(prepare(e, p, "A\n\nB", f, o).hasValue);
     assert(lines(e, p, 4, buf) == "A||B");
+}
+
+// Clusters shaping joins (a kerned pair, a ligature) stay on one line when a
+// word breaks between clusters: drawn apart, they would not be the widths
+// layout measured. On a line too narrow for the pair, it overflows whole.
+@("text_layout.layout.nextLine.breakWordKeepsJoinedClusters")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "abcdef", f).hasValue);
+    char[256] buf;
+    assert(lines(e, p, 12, buf) == "ab|cd|ef");
+    assert(lines(e, p, 1, buf) == "a|b|c|d|e|f");
+    // As a face that kerns "ab" and "cd" would measure them.
+    p.join(0);
+    p.join(2);
+    assert(!p.clusterBreakSafe(0, 1) && p.clusterBreakSafe(0, 2) && !p.clusterBreakSafe(0, 3));
+    assert(lines(e, p, 12, buf) == "ab|cd|ef");
+    assert(lines(e, p, 17, buf) == "ab|cde|f");
+    assert(lines(e, p, 1, buf) == "ab|cd|e|f");
+    LineRange line;
+    assert(nextLine(p, 1, Cursor.init, line) && line.width == 10 && line.end == Cursor(0, 2));
+    assert(countLines(p, 1) == 4);
 }

@@ -150,7 +150,8 @@ struct FlowFace
     /**
     Measures `text`, a run this face covers, as shaped with automatic
     direction: its advance and, when it holds more than one grapheme
-    cluster, each cluster's end and cumulative advance, in design units.
+    cluster, each cluster's end and cumulative advance, in design units, and
+    whether shaping joins it to the next (HarfBuzz's unsafe-to-break).
     Cached by text; the view is valid until the face measures another run.
     */
     CachedRun measure(scope const(char)[] text) @safe nothrow @nogc
@@ -162,15 +163,18 @@ struct FlowFace
         enum inlineClusters = 64;
         uint[inlineClusters] endsInline;
         float[inlineClusters] advInline;
+        ubyte[inlineClusters] joinsInline;
         Vec!uint endsHeap;
         Vec!float advHeap;
+        Vec!ubyte joinsHeap;
         size_t count;
-        void record(uint end, float advance) @safe nothrow @nogc
+        void record(uint end, float advance, bool joinsNext) @safe nothrow @nogc
         {
             if (count < inlineClusters && !endsHeap.length)
             {
                 endsInline[count] = end;
                 advInline[count] = advance;
+                joinsInline[count] = joinsNext;
             }
             else
             {
@@ -178,24 +182,28 @@ struct FlowFace
                 {
                     endsHeap ~= endsInline[0 .. count];
                     advHeap ~= advInline[0 .. count];
+                    joinsHeap ~= joinsInline[0 .. count];
                 }
                 endsHeap ~= end;
                 advHeap ~= advance;
+                joinsHeap ~= ubyte(joinsNext);
             }
             ++count;
         }
         const total = isFixed ? measureFixed(text, &record) : measureShaped(text, &record);
         const(uint)[] ends = endsHeap.length ? endsHeap[] : endsInline[0 .. count];
         const(float)[] adv = advHeap.length ? advHeap[] : advInline[0 .. count];
+        const(ubyte)[] joins = joinsHeap.length ? joinsHeap[] : joinsInline[0 .. count];
         if (count <= 1)
         {
             ends = null;
             adv = null;
+            joins = null;
         }
-        return cache_.insert(text, hash, total, ends, adv);
+        return cache_.insert(text, hash, total, ends, adv, joins);
     }
 
-    private alias Record = void delegate(uint, float) @safe nothrow @nogc;
+    private alias Record = void delegate(uint, float, bool) @safe nothrow @nogc;
 
     private double measureFixed(scope const(char)[] text, scope Record record) const @safe nothrow @nogc
     {
@@ -213,20 +221,23 @@ struct FlowFace
                 i += d.result.consumed ? d.result.consumed : 1;
             }
             at += cast(uint) c.slice.length;
-            record(at, cast(float) pen);
+            record(at, cast(float) pen, false);
         }
         return pen;
     }
 
     // Shapes in chunks of whole clusters below the engine's per-call glyph
     // bound, attributing each glyph's advance to the cluster holding its
-    // source byte.
+    // source byte. A cluster joins the one before when no glyph starts at
+    // it (a ligature spans both) or the engine flags one that does unsafe to
+    // break (kerning, cursive joining).
     private double measureShaped(scope const(char)[] text, scope Record record) @safe nothrow @nogc
     {
         enum chunkBytes = 3 * maxClusterGlyphs / 2;
         ClusterGlyph[maxClusterGlyphs] glyphs;
         uint[64] clusterEnd;
         double[64] clusterAdv;
+        bool[64] joinsNext, glyphStarts;
         double pen = 0;
         size_t chunkStart;
         auto clusters = byGraphemeCluster(text);
@@ -242,6 +253,7 @@ struct FlowFace
                 chunkEnd += len;
                 clusterEnd[n] = cast(uint) chunkEnd;
                 clusterAdv[n] = 0;
+                joinsNext[n] = glyphStarts[n] = false;
                 ++n;
                 clusters.popFront();
             }
@@ -254,7 +266,10 @@ struct FlowFace
             }();
             if (!got) // more glyphs than one call shapes, or an engine failure: half an em per cluster
                 foreach (i; 0 .. n)
+                {
                     clusterAdv[i] = unitsPerEm_ / 2.0;
+                    joinsNext[i] = i + 1 < n;
+                }
             foreach (ref g; glyphs[0 .. got])
             {
                 const at = chunkStart + g.cluster;
@@ -262,17 +277,33 @@ struct FlowFace
                 while (k + 1 < n && clusterEnd[k] <= at)
                     ++k;
                 clusterAdv[k] += g.advance;
+                if (k && at == clusterEnd[k - 1])
+                {
+                    glyphStarts[k] = true;
+                    // Breaking before this glyph's cluster would change the shaping on both sides.
+                    if (g.flags & glyphUnsafeToBreak)
+                        joinsNext[k - 1] = true;
+                }
             }
+            // A cluster no glyph starts shares its glyphs with the one before (a ligature).
+            if (got)
+                foreach (i; 1 .. n)
+                    joinsNext[i - 1] |= !glyphStarts[i];
             foreach (i; 0 .. n)
             {
                 pen += clusterAdv[i];
-                record(clusterEnd[i], cast(float) pen);
+                record(clusterEnd[i], cast(float) pen, joinsNext[i]);
             }
             chunkStart = chunkEnd;
         }
         return pen;
     }
 }
+
+// `ClusterGlyph.flags`' unsafe-to-break bit (HarfBuzz's
+// `HB_GLYPH_FLAG_UNSAFE_TO_BREAK`): breaking the text at the start of the
+// glyph's cluster and shaping each side alone would shape it differently.
+private enum uint glyphUnsafeToBreak = 1;
 
 /// Whether `cp` is a default-ignorable, joining or modifier scalar no face needs to map alone.
 bool ignorable(dchar cp) @safe pure nothrow @nogc

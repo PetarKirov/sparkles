@@ -83,3 +83,45 @@ private const(ubyte)[] bundled(string name) @system
     walkLines!((in LineRange l) { bytes += lineText(p, l).length; })(p, 60);
     assert(bytes + 5 >= p.text.length); // spaces hang at wraps
 }
+
+// A word broken between clusters to fit its lines: each line reports the
+// advance of what is drawn for it, every run shaped alone as a painter
+// shapes it. Kerning and ligatures across a boundary make the shaped
+// whole differ from its parts, so a break never falls there.
+@("text_layout.realFonts.emergencyBreaksMatchPaint")
+@system unittest
+{
+    auto e = new TextEngine;
+    const id = e.openFace(bundled("NotoSans.ttf")).value;
+    const font = Font(FontStack(id), 100);
+    // Shaping "AV" whole kerns the pair: drawn as "A" and "V" it would not be.
+    assert(e.width(font, "AV") < e.width(font, "A") + e.width(font, "V"));
+    Prepared p;
+    foreach (text; ["AV", "WAVE", "Type office AVAVAVAV", "mmmmmmmm"])
+    {
+        assert(prepare(*e, p, text, font).hasValue);
+        foreach (w; [0f, 60, 100, 150, 200, 300])
+        {
+            LineRange line;
+            for (Cursor at; nextLine(p, w, at, line); at = line.end)
+            {
+                float drawn = 0;
+                lineRuns!((LineRun r) {
+                    if (r.face == noFace) // a space: nothing shaped
+                    {
+                        drawn += r.width;
+                        return;
+                    }
+                    const run = Font(FontStack(font.stack.faces[r.face]), font.size);
+                    const shaped = e.width(run, r.text);
+                    assert(abs(shaped - r.width) < 1e-2, "a run is as wide as its glyphs");
+                    drawn += shaped;
+                })(p, line, PaintOptions(keepSpaces: true));
+                assert(abs(drawn - line.width) < 1e-2, "a line is as wide as its glyphs");
+            }
+        }
+    }
+    // Where shaping allows, a word still breaks between clusters.
+    assert(prepare(*e, p, "mmmmmmmm", font).hasValue);
+    assert(countLines(p, 200) > 1);
+}

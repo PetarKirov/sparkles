@@ -192,6 +192,10 @@ struct Prepared
     package Vec!uint endSegments_, endStarts_;
     package Vec!uint pieceSegments_, pieceStarts_;
     package Vec!float clusterAdvances_;
+    // A bit per `clusterAdvances_` entry, set for a cluster shaping joins to
+    // the next (a kerned pair, a ligature), which a line never ends between;
+    // empty while none is.
+    package Vec!ulong joined_;
     package Vec!Piece pieces_; // only segments without `onePiece`
     package Vec!ubyte segFaces_, segLevels_; // per segment, for `onePiece`
     package Vec!ItemInfo itemInfo_;
@@ -313,6 +317,35 @@ struct Prepared
         return clusterAdvances_[first + k - 1];
     }
 
+    /**
+    Whether a line may end between segment `i`'s clusters `k - 1` and `k`
+    and its two sides be drawn as measured: true unless shaping joins the
+    clusters (kerning, a ligature, cursive joining), when each side shaped
+    alone would be another width. Always true at the segment's edges.
+    */
+    bool clusterBreakSafe(size_t i, uint k) const
+    {
+        if (!joined_.length || k == 0)
+            return true;
+        const first = clusterIndex_[i];
+        if (k >= clusterIndex_[i + 1] - first)
+            return true;
+        const g = first + k - 1;
+        return g / 64 >= joined_.length || !((joined_[g / 64] >> (g % 64)) & 1);
+    }
+
+    // Marks the cluster `clusterAdvances_[g]` joined to the next.
+    package void join(size_t g)
+    {
+        if (g / 64 >= joined_.length)
+        {
+            const old = joined_.length;
+            joined_.length = g / 64 + 1;
+            joined_[][old .. $] = 0;
+        }
+        joined_[g / 64] |= 1UL << (g % 64);
+    }
+
     /// The byte where segment `i`'s cluster `k` starts.
     uint clusterStart(size_t i, uint k) const
     {
@@ -339,6 +372,7 @@ struct Prepared
         clusterIndex_.clear(releaseStorage: false);
         clusterEnds_.clear(releaseStorage: false);
         clusterAdvances_.clear(releaseStorage: false);
+        joined_.clear(releaseStorage: false);
         endSegments_.clear(releaseStorage: false);
         endStarts_.clear(releaseStorage: false);
         pieceSegments_.clear(releaseStorage: false);
@@ -366,7 +400,7 @@ struct Prepared
             + items_.capacity * 2 + (clusterIndex_.capacity + clusterEnds_.capacity + clusterAdvances_.capacity
             + endSegments_.capacity + endStarts_.capacity + pieceSegments_.capacity + pieceStarts_.capacity
             + chunkSegment_.capacity + chunkOf_.capacity + levelSegments_.capacity) * 4
-            + levelChanges_.capacity
+            + levelChanges_.capacity + joined_.capacity * 8
             + pieces_.capacity * Piece.sizeof + segFaces_.capacity + segLevels_.capacity + itemInfo_.capacity * ItemInfo.sizeof + chunks_.capacity * Chunk.sizeof;
 
     /**
@@ -389,6 +423,7 @@ struct Prepared
         clusterIndex_.shrinkToFit();
         clusterEnds_.shrinkToFit();
         clusterAdvances_.shrinkToFit();
+        joined_.shrinkToFit();
         endSegments_.shrinkToFit();
         endStarts_.shrinkToFit();
         pieceSegments_.shrinkToFit();
@@ -884,6 +919,8 @@ private float measureSegment(ref TextEngine engine, ref Prepared p, in Font font
             if (r.clusterEnds.length == count)
                 foreach (q; 0 .. count)
                 {
+                    if (q + 1 < count && r.clusterJoins[q])
+                        p.join(p.clusterAdvances_.length);
                     p.clusterEnds_ ~= pStart + r.clusterEnds[q];
                     p.clusterAdvances_ ~= x + cast(float) (r.clusterAdvances[q] * scale) + font.letterSpacing * (q + 1);
                 }
@@ -892,9 +929,11 @@ private float measureSegment(ref TextEngine engine, ref Prepared p, in Font font
                 p.clusterEnds_ ~= pEnd;
                 p.clusterAdvances_ ~= x + w;
             }
-            else // the face clustered differently from base: spread evenly
+            else // the face clustered differently from base: spread evenly, never split
                 foreach (q; 0 .. count)
                 {
+                    if (q + 1 < count)
+                        p.join(p.clusterAdvances_.length);
                     p.clusterEnds_ ~= cs[i + q].end;
                     p.clusterAdvances_ ~= x + w * (q + 1) / count;
                 }
