@@ -269,9 +269,13 @@ struct OptimalBreaker
             if (badness > 10_000)
                 badness = 10_000;
             line.badness = cast(float) badness;
-            // TeX's demerits, as the solver charges them.
-            import std.math : ceil;
-            const b = pl.overfull || ragged ? badness : ceil(badness - 1e-9);
+            // TeX's demerits, as the solver charges them: from the badness it
+            // computed exactly from the same ratio (rounded up, so a line
+            // stretched by one step costs 1), not the rounded float.
+            ulong exact = pl.overfull ? 10_000 : 0;
+            if (!pl.overfull && !ragged && !wrapBadness(pl.adjustment, exact).succeeded)
+                exact = 10_000; // unreachable: the solver computed it from this ratio
+            const b = cast(double) exact;
             double d = (options.linePenalty + b) * (options.linePenalty + b);
             if (e.tag == OpportunityTag.optional) // a negative penalty's square is a credit
                 d += (e.penalty < 0 ? -1.0 : 1.0) * e.penalty * e.penalty;
@@ -965,4 +969,24 @@ version (unittest)
     f.letterSpacing = -1;
     assert(prepare(e, p, "aa bb", f).hasValue);
     assert(kp.breakLines(p, 50).value.length == 1);
+}
+
+// A line stretched by one fixed-point step has a badness the solver rounds
+// up to 1: its demerits are `(10 + 1)²`, as the solver charged them.
+@("text_layout.justify.breakLines.tinyAdjustmentDemerits")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "a b cc", f).hasValue);
+    OptimalBreaker kp;
+    const lines = kp.breakLines(p, 15 + 1.0f / 4096).value;
+    assert(lines.length == 2 && lineText(p, lines[0].range) == "a b");
+    assert(lines[0].demerits == 121);
+    double total = 0;
+    foreach (ref l; lines)
+        total += l.demerits;
+    assert(total == kp.stats.demerits);
 }
