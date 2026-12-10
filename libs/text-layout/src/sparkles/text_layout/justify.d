@@ -374,11 +374,16 @@ struct OptimalBreaker
                 prim.kind = PrimitiveKind.box;
                 dw = w;
                 // An item's padding, charged where it starts (a line that starts
-                // inside the item pays it again: see `naturalWidth`).
+                // inside the item pays it again: see `naturalWidth`). Each is
+                // checked on its own: padding must not hide a negative advance.
+                if (!representable(w))
+                    return false;
                 const item = p.itemOf(i);
                 if (item != lastItem)
                 {
                     const extra = p.itemInfo[item].extraWidth;
+                    if (!representable(extra))
+                        return false;
                     dw += extra;
                     reserve = extra > reserve ? extra : reserve;
                 }
@@ -1089,4 +1094,20 @@ version (unittest)
     assert(lineRuns!((LineRun r) {})(p, lines[0].range) == 15);
     LineRange greedy;
     assert(nextLine(p, 15, Cursor.init, greedy) && greedy.hyphenated && greedy.width == 15);
+}
+
+// Padding cannot hide a negative advance: each is checked on its own.
+@("text_layout.justify.breakLines.negativeAdvanceUnderPadding")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.prepare : InlineItem, prepareInline;
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    f.letterSpacing = -6; // a −1 px "a"
+    Prepared p;
+    InlineItem[1] items = [InlineItem.of("a", f, false, 2)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    OptimalBreaker kp;
+    assert(kp.breakLines(p, 50).error.kind == LayoutErrorKind.outOfRange);
 }
