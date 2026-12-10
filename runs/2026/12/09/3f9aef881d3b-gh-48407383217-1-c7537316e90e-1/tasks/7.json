@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:static-apps/hue-static-tests","series":"f0f6e0a2b2acf69f51ba22c93b8c39356d7d41131918412ff9bec975bdb5663c","outcome":"passed","start":443639022400,"end":619657661800,"metrics":{"task.wall":176018639400}}]}
