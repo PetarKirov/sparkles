@@ -989,6 +989,8 @@ package void fixedSetup()(ref TextEngine e, out Font font, float size = 10, doub
         return true;
     }
     static assert(safe!(FlowFace.measureShaped)());
+    static assert(safe!(FlowFace.measureCall)());
+    static assert(safe!(FlowFace.shapeReplaced)());
     static assert(safe!(FlowFace.__dtor)());
     static assert(safe!(TextEngine.openFace)());
     static assert(safe!(TextEngine.fixedFace)());
