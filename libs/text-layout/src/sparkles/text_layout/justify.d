@@ -135,6 +135,7 @@ struct OptimalBreaker
     // Each endpoint's visible end: its segment count less the spaces and
     // zero-width breaks hanging at its end (what `lineText` shows).
     private Vec!uint visibleEnd_;
+    private Vec!uint itemFirstContent_;     // each item's first text or box segment
     // Prefix sums per segment boundary: natural width, stretch, shrink.
     private Vec!double width_, space_, stretch_, shrink_;
     private Vec!uint nextContent_;          // first segment ≥ i that is not a space
@@ -320,6 +321,9 @@ struct OptimalBreaker
         hyphens_.clear(releaseStorage: false);
         endpointSegment_.clear(releaseStorage: false);
         visibleEnd_.clear(releaseStorage: false);
+        itemFirstContent_.clear(releaseStorage: false);
+        itemFirstContent_.length = p.itemInfo.length;
+        itemFirstContent_[][] = uint.max;
         width_.clear(releaseStorage: false);
         space_.clear(releaseStorage: false);
         stretch_.clear(releaseStorage: false);
@@ -378,6 +382,8 @@ struct OptimalBreaker
                     reserve = extra > reserve ? extra : reserve;
                 }
                 lastItem = item;
+                if (itemFirstContent_[item] == uint.max)
+                    itemFirstContent_[item] = cast(uint) i;
                 break;
             case SegmentKind.space:
                 prim.kind = PrimitiveKind.glue;
@@ -503,7 +509,7 @@ struct OptimalBreaker
 
     // The natural width of the line from boundary `from` to endpoint `e`: its
     // content up to its visible end, the padding of an item it starts inside,
-    // and a hyphen.
+    // and a hyphen. O(1).
     private double naturalWidth(size_t from, size_t e) const @safe nothrow @nogc
     {
         const ep = endpoints_[e];
@@ -512,24 +518,14 @@ struct OptimalBreaker
         if (end <= start)
             return ep.pre.length ? ep.pre[0].advance / unit : 0;
         double w = width_[end] - width_[start];
-        // An item the line starts inside pays its padding on this line too.
+        // An item the line starts inside (after the item's first text or box,
+        // where lowering charged its padding) pays its padding on this line too.
         const p = p_;
         if (p !is null)
         {
             const item = p.itemOf(start);
-            if (start > 0 && p.itemOf(start - 1) == item && p.itemInfo[item].extraWidth != 0)
-            {
-                bool earlier;
-                foreach_reverse (j; 0 .. start)
-                {
-                    if (p.itemOf(j) != item)
-                        break;
-                    if (p.kinds[j] == SegmentKind.text || p.kinds[j] == SegmentKind.box)
-                        earlier = true;
-                }
-                if (earlier)
-                    w += p.itemInfo[item].extraWidth;
-            }
+            if (itemFirstContent_[item] < start)
+                w += p.itemInfo[item].extraWidth;
         }
         if (ep.pre.length)
             w += ep.pre[0].advance / unit;
@@ -1044,4 +1040,25 @@ version (unittest)
     lines = kp.breakLines(p, 10).value;
     assert(lines.length == 2 && lineText(p, lines[0].range) == "aa");
     assert(!lines[0].overfull && lines[0].range.width == 10 && lines[0].ratio == 0);
+}
+
+// A line that starts inside a padded item pays its padding again; one that
+// starts at the item's first content does not.
+@("text_layout.justify.breakLines.paddingInsideAnItem")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.prepare : InlineItem, prepareInline;
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    InlineItem[2] items = [InlineItem.of("aa bb cc", f, false, 4), InlineItem.of(" dd", f)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    OptimalBreaker kp;
+    const lines = kp.breakLines(p, 14).value;
+    assert(lines.length == 4);
+    assert(lineText(p, lines[0].range) == "aa" && lines[0].range.width == 14);
+    assert(lineText(p, lines[1].range) == "bb" && lines[1].range.width == 14);
+    assert(lineText(p, lines[2].range) == "cc" && lines[2].range.width == 14);
+    assert(lineText(p, lines[3].range) == "dd" && lines[3].range.width == 10);
 }
