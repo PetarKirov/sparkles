@@ -429,7 +429,8 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
         if (starts)
             x += extra / 2;
         if (sp.hyphen)
-            onRun(LineRun("-", item, 0, sp.level, x, sp.width, false, true, starts, ends, owner));
+            onRun(LineRun("-", item, p.itemInfo[item].hyphenFace, sp.level, x, sp.width, false, true, starts, ends,
+                owner));
         else
         {
             const box = p.kinds[sp.segment] == SegmentKind.box;
@@ -852,4 +853,34 @@ version (unittest)
         })(p, line);
         assert(seen[0 .. n] == "\x91\x90", text);
     }
+}
+
+// A soft-hyphen break's hyphen is drawn in the face it was measured in: the
+// first of the stack that maps it, as for any other cluster, not the primary.
+@("text_layout.paint.lineRuns.hyphenFace")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.font : FaceRole, FontStack;
+
+    TextEngine e;
+    // An emoji face first: text, the hyphen included, falls back to the second.
+    const emoji = e.fixedFace(600, 1000, FaceRole.emoji).value;
+    const text = e.fixedFace(500).value;
+    const f = Font(FontStack(emoji, text), 10);
+    Prepared p;
+    assert(prepare(e, p, "aa­bbbb", f).hasValue);
+    LineRange line;
+    assert(nextLine(p, 15, Cursor.init, line) && line.hyphenated && line.width == 15);
+    ubyte hyphenFace = noFace, textFace = noFace;
+    float hyphenWidth = 0;
+    lineRuns!((LineRun r) {
+        if (r.hyphen)
+        {
+            hyphenFace = r.face;
+            hyphenWidth = r.width;
+        }
+        else
+            textFace = r.face;
+    })(p, line);
+    assert(textFace == 1 && hyphenFace == 1 && hyphenWidth == 5);
 }

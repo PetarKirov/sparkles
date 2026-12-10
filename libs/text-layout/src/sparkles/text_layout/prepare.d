@@ -175,6 +175,9 @@ struct ItemInfo
     /// The advances of a hyphen and of a space in the item's font.
     float hyphenWidth = 0, spaceWidth = 0;
     bool box, atomic;
+    /// Position in the item font's stack of the face the hyphen is measured,
+    /// and so drawn, in.
+    ubyte hyphenFace;
 }
 
 /**
@@ -817,6 +820,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
             appendCollapsed(p.text_, it.text, it.atomic);
         info.end = cast(uint) p.text_.length;
         info.hyphenWidth = engine.width(it.font, "-");
+        info.hyphenFace = engine.faceForCached(it.font, "-");
         info.spaceWidth = engine.width(it.font, " ");
         p.itemInfo_ ~= info;
     }
