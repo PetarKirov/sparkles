@@ -624,8 +624,8 @@ version (unittest)
     assert(prepareInline(e, p, items[]).hasValue);
     for (Cursor at; nextLine(p, 5, at, line); at = line.end)
         assert(lineRuns!((LineRun r) {})(p, line) == line.width);
-    // Greedy layout sets no line of a hyphen alone; a caller's range (the
-    // optimal breaker's, from the soft hyphen through its break) can be one.
+    // Neither breaker sets a line of a hyphen alone; a caller's own range
+    // (from the soft hyphen through its break) can be one.
     uint shy;
     while (p.kinds[shy] != SegmentKind.softHyphen)
         ++shy;
@@ -726,7 +726,7 @@ version (unittest)
     // A hyphen on a line that shows nothing else takes its paragraph's level.
     InlineItem[2] items = [InlineItem.of("a\n", f), InlineItem.of("אב­גד", f, false, 4)];
     assert(prepareInline(e, p, items[], o).hasValue);
-    // (Greedy layout sets no such line; a caller's range can be one.)
+    // (Neither breaker sets such a line; a caller's range can be one.)
     uint shy;
     while (p.kinds[shy] != SegmentKind.softHyphen)
         ++shy;

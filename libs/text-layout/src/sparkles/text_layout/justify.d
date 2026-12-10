@@ -28,7 +28,10 @@ word or object) is set overfull rather than broken between clusters; a line
 with no space to stretch is set underfull only where a unit cannot share its
 line (in the emergency pass, wherever it helps). Bounding the passes bounds
 the search: the solver keeps a state per line count, which multiplies when
-every short line is admissible.
+every short line is admissible. As in greedy layout, a line shows something
+or ends at a forced break: a break before anything visible (a soft hyphen,
+whose line would show a hyphen alone, a zero-width space, or a space) ends
+no line.
 
 The lines come back as $(REF LineRange, sparkles,text_layout,layout)s that
 $(REF lineRuns, sparkles,text_layout,paint) justifies with
@@ -141,7 +144,7 @@ struct OptimalBreaker
     private Vec!double width_, space_, stretch_, shrink_;
     private Vec!uint nextContent_;          // first segment ≥ i that is not a space
     private Vec!uint nextVisible_;          // first segment ≥ i that is text or a box
-    private Vec!uint firstEndpoint_;        // first endpoint whose end > i
+    private Vec!uint firstEndpoint_;        // first endpoint a line from i can end at
     private Vec!WrapGeometry geometry_;
     // Solver storage.
     private Vec!WrapSearchState states_;
@@ -508,12 +511,17 @@ struct OptimalBreaker
             nextContent_[i] = kind == SegmentKind.space ? nextContent_[i + 1] : cast(uint) i;
             nextVisible_[i] = kind == SegmentKind.text || kind == SegmentKind.box ? cast(uint) i : nextVisible_[i + 1];
         }
+        // A line that shows nothing (or only a hyphen) ends only at a forced
+        // break: the first endpoint a line from `i` can end at is past `i` and
+        // forced or past something visible. Both bounds grow with `i`, so an
+        // endpoint that fails for one boundary fails for every later one.
         firstEndpoint_.length = n + 1;
         {
             size_t k;
             foreach (i; 0 .. n + 1)
             {
-                while (k < endpoints_.length && endpoints_[k].end <= i)
+                while (k < endpoints_.length && (endpoints_[k].end <= i
+                        || !endpoints_[k].paragraphEnd && visibleEnd_[k] <= i))
                     ++k;
                 firstEndpoint_[i] = cast(uint) k;
             }
@@ -663,6 +671,12 @@ struct OptimalBreaker
         m.work = 1;
         m.opaqueMaterialization = true;
         m.materializationId = 1;
+        // A line that would show nothing, or a hyphen alone, is no line.
+        if (e < firstEndpoint_[start])
+        {
+            m.safeBreak = false;
+            return WrapResult.init;
+        }
         // A paragraph's last line is set ragged, so it must fit unshrunk.
         if ((ep.paragraphEnd ? natural : natural - shrink) > geometry.capacity)
         {
@@ -1249,4 +1263,43 @@ version (unittest)
     float[3] narrowLast = [5, 10, 5];
     const narrow = kp.breakLines(p, narrowLast[]).value;
     assert(narrow.length == 3 && narrow[2].overfull);
+}
+
+// No line shows only a hyphen, and none shows nothing short of a forced
+// break: a soft hyphen, zero-width space or collapsible space before a
+// line's first visible segment is no place to end it. A word too wide
+// after one is set overfull on its own line.
+@("text_layout.justify.breakLines.noLineOfNothing")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar and hyphen
+    Prepared p;
+    OptimalBreaker kp;
+    static bool check(ref const Prepared p, const(OptimalLine)[] lines, size_t count)
+    {
+        foreach (ref l; lines)
+            if (!lineText(p, l.range).length && !(l.range.forced && !l.range.hyphenated))
+                return false;
+        return lines.length == count;
+    }
+    assert(prepare(e, p, "aa \u00ADbbbb", f).hasValue);
+    auto lines = kp.breakLines(p, 10).value;
+    assert(check(p, lines, 2));
+    assert(lineText(p, lines[1].range) == "\u00ADbbbb" && lines[1].overfull);
+    assert(prepare(e, p, "\u00ADbbbb", f).hasValue);
+    assert(check(p, kp.breakLines(p, 10).value, 1));
+    // At widths that would set the lone hyphen within tolerance.
+    assert(prepare(e, p, "aa \u00ADbb", f).hasValue);
+    float[3] widths = [10, 5, 10];
+    assert(check(p, kp.breakLines(p, widths[]).value, 2));
+    assert(prepare(e, p, "a\u2029 b", f).hasValue);
+    float[3] zero = [5, 0, 5];
+    assert(check(p, kp.breakLines(p, zero[]).value, 2));
+    assert(prepare(e, p, "\u200Bbbbb", f).hasValue);
+    assert(check(p, kp.breakLines(p, 10).value, 1));
+    // A forced break still ends an empty line.
+    assert(prepare(e, p, "a\u2029\u2029b", f).hasValue);
+    assert(check(p, kp.breakLines(p, 10).value, 3));
 }
