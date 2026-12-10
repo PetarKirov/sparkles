@@ -36,7 +36,7 @@ import sparkles.base.text.utf : decodePrefix, UtfMode, UtfToken, UtfTokenKind;
 
 import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
 import sparkles.text_layout.font : ClusterSlot, FaceId, FaceRole, Font, scriptGroup, TextEngine;
-import sparkles.text_layout.run_cache : ClusterFlag, Vec;
+import sparkles.text_layout.run_cache : ClusterFlag, RunOutcome, Vec;
 
 /// CSS `white-space`, as far as paragraph layout needs it.
 enum WhiteSpace : ubyte
@@ -231,6 +231,7 @@ struct Prepared
     // Some chunk starts with a collapsible space (after an atomic item),
     // which never starts a line.
     package bool spaceLedChunks_;
+    package bool unshaped_;
     package PrepareOptions options_;
     package ulong revision_;
 
@@ -301,6 +302,15 @@ struct Prepared
     }
     /// Whether any piece is right-to-left.
     bool hasBidi() const => hasBidi_;
+    /**
+    Whether some grapheme cluster shapes to more glyphs than any shaping call
+    takes (`maxClusterGlyphs`: a letter under dozens of marks), and so was
+    measured at half an em: the one degradation preparation accepts rather
+    than fails, reported here. A painter draws such a cluster unshaped (the
+    Vulkan painter counts a `Degradation.unshapedCluster`). A shaping
+    failure, by contrast, fails `prepare`.
+    */
+    bool unshaped() const => unshaped_;
     /// The options the paragraph was prepared with.
     PrepareOptions options() const => options_;
     /// The tab stop interval, in pixels.
@@ -446,7 +456,7 @@ struct Prepared
         revision_ = 0;
         tabStop_ = 0;
         baseLevel_ = 0;
-        hasBidi_ = multiItem_ = spaceLedChunks_ = false;
+        hasBidi_ = multiItem_ = spaceLedChunks_ = unshaped_ = false;
         options_ = PrepareOptions.init;
         // `starts` and `clusterIndex` hold their end entry: 0.
         if (block_.length < 2)
@@ -510,6 +520,7 @@ struct Prepared
         b.hasBidi_ = hasBidi_;
         b.multiItem_ = multiItem_;
         b.spaceLedChunks_ = spaceLedChunks_;
+        b.unshaped_ = unshaped_;
         b.options_ = options_;
         b.join(g);
         const taken = take(b);
@@ -560,6 +571,7 @@ struct Prepared
         hasBidi_ = b.hasBidi_;
         multiItem_ = b.multiItem_;
         spaceLedChunks_ = b.spaceLedChunks_;
+        unshaped_ = b.unshaped_;
         options_ = b.options_;
         return true;
     }
@@ -682,6 +694,7 @@ package struct PreparedColumns
     bool hasBidi_;
     bool multiItem_;
     bool spaceLedChunks_;
+    bool unshaped_;
     PrepareOptions options_;
 
     @disable this(this);
@@ -729,7 +742,7 @@ package struct PreparedColumns
             mixin(name, "_.clear(releaseStorage: false);");
         tabStop_ = 0;
         baseLevel_ = 0;
-        hasBidi_ = multiItem_ = spaceLedChunks_ = false;
+        hasBidi_ = multiItem_ = spaceLedChunks_ = unshaped_ = false;
         options_ = PrepareOptions.init;
     }
 }
@@ -758,6 +771,8 @@ LayoutResult!size_t prepareInline(ref TextEngine engine, ref Prepared dst, scope
     auto built = &engine.scratch.build;
     built.empty();
     engine.scratch.paraStarts.clear(releaseStorage: false);
+    engine.scratch.failedFace = FaceId.init;
+    engine.scratch.unshaped = false;
     // (Checked here, not in `prepareImpl`: each check there costs its loops
     // their inlining.) A tab interval is finite and not negative.
     auto r = !(options.tabSize >= 0 && options.tabSize < float.infinity)
@@ -765,6 +780,11 @@ LayoutResult!size_t prepareInline(ref TextEngine engine, ref Prepared dst, scope
         : prepareImpl(engine, *built, items, options);
     if (r.hasValue && !(built.tabStop_ < float.infinity))
         r = layoutErr!size_t(LayoutErrorKind.invalidArgument);
+    // A run the engine failed fails the paragraph; a cluster measured
+    // unshaped is reported.
+    if (r.hasValue && engine.scratch.failedFace.valid)
+        r = engine.shapingFailure!size_t(engine.scratch.failedFace);
+    built.unshaped_ = engine.scratch.unshaped;
     if (r.hasValue && !dst.take(*built))
         r = layoutErr!size_t(LayoutErrorKind.textTooLong, built.text_.length);
     if (r.hasError)
@@ -823,9 +843,10 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
         else
             appendCollapsed(p.text_, it.text, it.atomic);
         info.end = cast(uint) p.text_.length;
-        info.hyphenWidth = engine.width(it.font, "-");
+        // (A face that fails to shape them is noted, and fails the call.)
+        info.hyphenWidth = engine.widthImpl(it.font, "-", s.failedFace);
         info.hyphenFace = engine.faceForCached(it.font, "-");
-        info.spaceWidth = engine.width(it.font, " ");
+        info.spaceWidth = engine.widthImpl(it.font, " ", s.failedFace);
         p.itemInfo_ ~= info;
     }
     if (items.length)
@@ -1234,6 +1255,8 @@ private float measureSegment(ref TextEngine engine, ref PreparedColumns p, in Fo
         const id = font.stack.faces[0];
         const scale = engine.scale(id, font.size);
         const r = engine.face(id).measure(p.text_[start .. end], (levels[k0] & 1) != 0);
+        if (r.outcome != RunOutcome.shaped)
+            noteOutcome(*s, id, r.outcome);
         const count = end - start;
         const w = cast(float) (r.advance * scale) + font.letterSpacing * count;
         if (count > 1)
@@ -1341,6 +1364,8 @@ private float measureRun(ref TextEngine engine, ref PreparedColumns p, in Font f
     pragma(inline, true);
     const to = run[$ - 1].end;
     const r = engine.face(id).measure(p.text_[from .. to], rtl);
+    if (r.outcome != RunOutcome.shaped)
+        noteOutcome(engine.scratch, id, r.outcome);
     const count = cast(uint) run.length;
     const w = cast(float) (r.advance * scale) + font.letterSpacing * count;
     if (many)
@@ -1367,6 +1392,18 @@ private float measureRun(ref TextEngine engine, ref PreparedColumns p, in Font f
             }
     }
     return w;
+}
+
+// Records a run of face `id` measured other than `shaped`: the first face
+// whose run failed, or that a cluster was measured unshaped. Out of line:
+// the rare case.
+pragma(inline, false)
+private void noteOutcome(ref Scratch s, FaceId id, RunOutcome outcome) @safe pure nothrow @nogc
+{
+    if (outcome == RunOutcome.unshapedCluster)
+        s.unshaped = true;
+    else if (outcome == RunOutcome.failed && !s.failedFace.valid)
+        s.failedFace = id;
 }
 
 // Whether `tokens`, a segment's scalars, hold two script groups

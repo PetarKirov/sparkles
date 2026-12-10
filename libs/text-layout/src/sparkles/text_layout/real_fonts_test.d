@@ -356,3 +356,83 @@ private const(ubyte)[] bundled(string name) @system
         assert(abs(p.widths[0] - letters) < 1e-2, text);
     }
 }
+
+// A face whose `hmtx` the shaper cannot read opens (its `head`, `maxp` and
+// `cmap` are sound), but shaping fails: `prepare` reports the engine's
+// `FontError`, never half an em a cluster as a measurement, and caches
+// nothing, so asking again fails again.
+@("text_layout.realFonts.aShapingErrorFailsPrepare")
+@system unittest
+{
+    import sparkles.font.errors : FontErrorKind;
+
+    auto bytes = bundled("NotoSans.ttf").dup;
+    // The table directory: the `hmtx` record's length, cut to 2 bytes.
+    const tables = bytes[4] << 8 | bytes[5];
+    bool cut;
+    foreach (t; 0 .. tables)
+    {
+        auto record = bytes[12 + 16 * t .. 12 + 16 * (t + 1)];
+        if (record[0 .. 4] == cast(const(ubyte)[]) "hmtx")
+        {
+            record[12 .. 16] = [0, 0, 0, 2];
+            cut = true;
+        }
+    }
+    assert(cut);
+    auto e = new TextEngine;
+    const id = e.openFace(bytes).value;
+    const font = Font(FontStack(id), 16);
+    Prepared p;
+    foreach (text; ["abc", "abc", "a b", "héllo"])
+    {
+        const r = prepare(*e, p, text, font);
+        assert(r.hasError && r.error.kind == LayoutErrorKind.fontError, text);
+        assert(r.error.font.kind == FontErrorKind.truncated && r.error.at == id.value, text);
+        assert(p.length == 0);
+    }
+    assert(e.face(id).cachedRuns == 0, "a failed run is not cached");
+    assert(e.tryWidth(font, "abc").hasError);
+}
+
+// A cluster that shapes to more glyphs than any call takes (a letter under
+// 70 marks) is the one degradation preparation accepts: measured at half an
+// em, and reported as `unshaped`, not as a failure.
+@("text_layout.realFonts.anOversizedClusterIsReportedUnshaped")
+@system unittest
+{
+    auto e = new TextEngine;
+    const font = Font(FontStack(e.openFace(bundled("NotoSans.ttf")).value), 20);
+    char[1 + 2 * 70] text;
+    text[0] = 'a';
+    foreach (i; 0 .. 70)
+        text[1 + 2 * i .. 3 + 2 * i] = "\u0301";
+    Prepared p;
+    assert(prepare(*e, p, text[], font).hasValue && p.unshaped);
+    assert(abs(p.widths[0] - 10) < 1e-3, "half an em");
+    assert(prepare(*e, p, text[], font).hasValue && p.unshaped, "again: not cached as shaped");
+    assert(prepare(*e, p, "plain", font).hasValue && !p.unshaped);
+}
+
+// A face with no space glyph gives the shaper nothing to show a hidden
+// scalar as, so it deletes the scalar's glyph: a run of nothing but such
+// scalars shapes to no glyphs at all. That is shaping, not its failure — the
+// run is zero wide, and preparation succeeds.
+@("text_layout.realFonts.aRunShapedToNoGlyphsIsZeroWide")
+@system unittest
+{
+    auto e = new TextEngine;
+    // Maps U+11FC0 to U+11FFF and nothing else; no U+0020.
+    const tamil = e.openFace(bundled("NotoSansTamilSupplement-Regular.otf")).value;
+    const font = Font(FontStack(tamil), 16);
+    foreach (text; ["\u2060", "\u202A\u202C"])
+    {
+        const w = e.tryWidth(font, text);
+        assert(w.hasValue && w.value == 0, text);
+        Prepared p;
+        const r = prepare(*e, p, text, font);
+        assert(r.hasValue && !p.unshaped, text);
+        foreach (width; p.widths)
+            assert(width == 0, text);
+    }
+}

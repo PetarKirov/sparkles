@@ -36,7 +36,7 @@ import sparkles.font.tables : hhea;
 import sparkles.font.units : Ppem;
 
 import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
-import sparkles.text_layout.run_cache : CachedRun, ClusterFlag, RunCache, runHash, Vec;
+import sparkles.text_layout.run_cache : CachedRun, ClusterFlag, RunCache, runHash, RunOutcome, Vec;
 
 /// A face of a `TextEngine`.
 struct FaceId
@@ -90,6 +90,14 @@ struct FlowFace
     private RunCache[2] cache_;
     // Bit `c` set when the face covers ASCII scalar `c` (`covers`, cached).
     private ulong[2] asciiCovered_;
+    // The run being measured's outcome, and the cause of the last failure.
+    private RunOutcome outcome_;
+    private FontError shapingError_;
+    // A run measured other than `shaped`, which the cache does not keep:
+    // its cluster table, valid until the next `measure`.
+    private Vec!uint spareEnds_;
+    private Vec!float spareAdvances_;
+    private Vec!ubyte spareFlags_;
 
     @disable this(this);
 
@@ -128,6 +136,9 @@ struct FlowFace
         size_t cachedRuns() const => cache_[0].length + cache_[1].length;
         /// Bytes the measured-width cache holds.
         size_t cacheBytes() const => cache_[0].bytes + cache_[1].bytes;
+        /// Why the shaping engine last failed a run of this face (a
+        /// `RunOutcome.failed` measurement); `FontError.init` if it never has.
+        FontError shapingError() const => shapingError_;
 
         /// Whether the face maps `cp` (a scalar shaping hides,
         /// `hiddenByShaping`, counts as mapped).
@@ -172,6 +183,11 @@ struct FlowFace
     after it. Malformed UTF-8 is shaped as U+FFFD, as a painter
     decoding with replacement draws it. Cached by text and direction; the
     view is valid until the face measures another run.
+
+    Its `outcome` is `shaped` but for two cases, neither cached: a grapheme
+    cluster no shaping call takes (`unshapedCluster`, measured at half an
+    em, as a painter draws it unshaped), and a run the engine failed
+    (`failed`, `shapingError` saying why), whose advance means nothing.
     */
     CachedRun measure(scope const(char)[] text, bool rtl = false) @safe nothrow @nogc
     {
@@ -180,6 +196,7 @@ struct FlowFace
         CachedRun hit;
         if (cache.find(text, hash, hit))
             return hit;
+        outcome_ = RunOutcome.shaped;
         enum inlineClusters = 64;
         uint[inlineClusters] endsInline;
         float[inlineClusters] advInline;
@@ -220,7 +237,17 @@ struct FlowFace
             adv = null;
             flags = null;
         }
-        return cache.insert(text, hash, total, ends, adv, flags);
+        if (outcome_ == RunOutcome.shaped)
+            return cache.insert(text, hash, total, ends, adv, flags);
+        // Not kept: measured again when asked again, so a failure is never
+        // read back as a width.
+        spareEnds_.clear(releaseStorage: false);
+        spareAdvances_.clear(releaseStorage: false);
+        spareFlags_.clear(releaseStorage: false);
+        spareEnds_ ~= ends;
+        spareAdvances_ ~= adv;
+        spareFlags_ ~= flags;
+        return CachedRun(total, spareEnds_[], spareAdvances_[], spareFlags_[], outcome_);
     }
 
     private void cacheAsciiCoverage() @safe pure nothrow @nogc
@@ -288,10 +315,10 @@ struct FlowFace
     // Shapes `text`, which holds malformed UTF-8, as decoding it with
     // replacement reads it: each malformed sequence as U+FFFD. Each glyph's
     // cluster is mapped back to its offset in `text`. 0 when `text` is well
-    // formed (its failure was another, `status` left as it was), too long,
-    // or shaping fails, `status` saying why.
+    // formed (its failure was another, `status` and `cause` left as they
+    // were), too long, or shaping fails, `status` and `cause` saying why.
     private size_t shapeReplaced(scope const(char)[] text, ClusterDirection direction,
-        scope ClusterGlyph[] glyphs, ref ClusterShapeStatus status) @safe nothrow @nogc
+        scope ClusterGlyph[] glyphs, ref ClusterShapeStatus status, ref FontError cause) @safe nothrow @nogc
     {
         enum maxBytes = 3 * maxClusterGlyphs / 2;
         if (text.length > maxBytes)
@@ -316,9 +343,10 @@ struct FlowFace
         }
         if (!malformed)
             return 0;
-        // `shaper_` is this face's live shaper, writing at most `glyphs.length`.
+        // `shaper_` is this face's live shaper, writing at most `glyphs.length`,
+        // and `cause` the `FontError` it fills.
         const got = () @trusted {
-            return shapeCluster(shaper_, replaced[0 .. m], unitsPerEm_, 1, glyphs, direction, &status);
+            return shapeCluster(shaper_, replaced[0 .. m], unitsPerEm_, 1, glyphs, direction, &status, &cause);
         }();
         foreach (ref g; glyphs[0 .. got])
             g.cluster = g.cluster < m ? from[g.cluster] : cast(uint) text.length;
@@ -328,6 +356,8 @@ struct FlowFace
     // one that shapes to more glyphs than a call holds (a leading mark's
     // dotted circle), well formed or read with replacement, is measured
     // again in halves, split between its clusters, as a painter draws it.
+    // A lone cluster past the cap counts half an em (`unshapedCluster`); an
+    // engine failure fails the run (`failed`, the cause in `shapingError_`).
     private double measureCall(scope const(char)[] text, uint start, scope const(uint)[] ends,
         ClusterDirection direction, double pen, scope Record record) @safe nothrow @nogc
     {
@@ -336,26 +366,44 @@ struct FlowFace
         double[maxClusterGlyphs] clusterAdv = 0;
         bool[maxClusterGlyphs] joinsNext, glyphStarts;
         ClusterShapeStatus status;
-        // `shaper_` is this face's live shaper (null shapes nothing), and
-        // the call writes at most `glyphs.length` glyphs into the local.
+        FontError cause;
+        // `shaper_` is this face's live shaper (null shapes nothing), the
+        // call writes at most `glyphs.length` glyphs into the local, and
+        // `cause` is the `FontError` it fills.
         auto got = () @trusted {
             return shapeCluster(shaper_, text[start .. ends[$ - 1]], unitsPerEm_, 1, glyphs[],
-                direction, &status);
+                direction, &status, &cause);
         }();
         if (!got && status == ClusterShapeStatus.failed) // the shaper takes only well-formed UTF-8
-            got = shapeReplaced(text[start .. ends[$ - 1]], direction, glyphs[], status);
+            got = shapeReplaced(text[start .. ends[$ - 1]], direction, glyphs[], status, cause);
         if (!got && status == ClusterShapeStatus.tooManyGlyphs && n > 1)
         {
             const mid = n / 2;
             pen = measureCall(text, start, ends[0 .. mid], direction, pen, record);
             return measureCall(text, ends[mid - 1], ends[mid .. $], direction, pen, record);
         }
-        if (!got) // an engine failure, or one cluster past the cap: half an em per cluster
+        // No glyphs from a call that shaped is a run of nothing but scalars
+        // the shaper deleted (hidden, in a face with no space to show them
+        // as): zero wide, not a failure.
+        if (!got && status != ClusterShapeStatus.shaped)
+        {
+            if (status == ClusterShapeStatus.tooManyGlyphs)
+            {
+                if (outcome_ == RunOutcome.shaped)
+                    outcome_ = RunOutcome.unshapedCluster;
+            }
+            else
+            {
+                outcome_ = RunOutcome.failed;
+                shapingError_ = cause;
+            }
+            // Half an em per cluster.
             foreach (i; 0 .. n)
             {
                 clusterAdv[i] = unitsPerEm_ / 2.0;
                 joinsNext[i] = i + 1 < n;
             }
+        }
         foreach (ref g; glyphs[0 .. got])
         {
             const at = start + g.cluster;
@@ -755,9 +803,34 @@ struct TextEngine
         pixels: a run per face of the fallback stack and per script, each
         shaped in one call, as preparation measures a segment (a shaper
         takes one script a call; common and inherited scalars join the run
-        they are in).
+        they are in). A run the engine fails to shape counts half an em a
+        cluster; `tryWidth` reports the failure instead.
         */
         float width(in Font font, scope const(char)[] text)
+        {
+            FaceId failed;
+            return widthImpl(font, text, failed);
+        }
+
+        /// `width`, or why a face of `font` could not shape `text` (its
+        /// `shapingError`, as a `LayoutErrorKind.fontError` at its face slot).
+        LayoutResult!float tryWidth(in Font font, scope const(char)[] text)
+        {
+            FaceId failed;
+            const w = widthImpl(font, text, failed);
+            return failed.valid ? shapingFailure!float(failed) : layoutOk(float(w));
+        }
+
+        /// The failure of face `id`'s last run: its `shapingError` at its
+        /// slot, or `shapingUnavailable` when the engine named no cause.
+        package LayoutResult!T shapingFailure(T)(FaceId id)
+        {
+            const cause = face(id).shapingError_;
+            return cause == FontError.init ? layoutErr!T(LayoutErrorKind.shapingUnavailable, id.value)
+                : layoutErr!T(cause, id.value);
+        }
+
+        package float widthImpl(in Font font, scope const(char)[] text, ref FaceId failed)
         {
             if (!font.stack.length)
                 return 0;
@@ -774,7 +847,7 @@ struct TextEngine
                 if (f != runFace || g && runGroup && g != runGroup)
                 {
                     if (runFace != ubyte.max)
-                        w += runWidth(font, runFace, text[runStart .. at]);
+                        w += runWidth(font, runFace, text[runStart .. at], failed);
                     runStart = at;
                     runFace = f;
                     runGroup = g;
@@ -785,14 +858,17 @@ struct TextEngine
                 ++clusters;
             }
             if (runFace != ubyte.max)
-                w += runWidth(font, runFace, text[runStart .. at]);
+                w += runWidth(font, runFace, text[runStart .. at], failed);
             return w + font.letterSpacing * clusters;
         }
 
-        private float runWidth(in Font font, ubyte k, scope const(char)[] text)
+        private float runWidth(in Font font, ubyte k, scope const(char)[] text, ref FaceId failed)
         {
             const id = font.stack.faces[k];
-            return cast(float) (faces_[id.value].get.measure(text).advance * scale(id, font.size));
+            const r = faces_[id.value].get.measure(text);
+            if (r.outcome == RunOutcome.failed && !failed.valid)
+                failed = id;
+            return cast(float) (r.advance * scale(id, font.size));
         }
 
         /// Forgets every face's measured widths.
@@ -828,6 +904,10 @@ package struct Scratch
     Vec!ushort clusterScripts; // a script group per cluster of a mixed-script segment
     Vec!size_t clusterStarts;
     Vec!uint paraStarts; // the first token of each bidi paragraph after the first
+    // What measuring the paragraph met: the first face the engine failed,
+    // and whether some cluster was measured unshaped.
+    FaceId failedFace;
+    bool unshaped;
     PreparedColumns build;
 }
 

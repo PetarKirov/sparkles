@@ -8,6 +8,8 @@ compiles. A consumer that names these functions therefore never analyses the
 engine's modules in its own build. A renderer whose build holds ImportC
 modules needs that: analysing the engine there made the frontend list a
 `ModuleInfo` for an ImportC module, which never has one, and the link failed.
+(Even importing `sparkles.font.errors` here does that to the Vulkan
+renderer's test build, so a `FontError` crosses type-erased.)
 */
 module sparkles.font.cluster_shaping;
 
@@ -88,14 +90,19 @@ bool reinstanceClusterShaper(ClusterShaper* shaper, const(void)* instance) @syst
 Shapes the UTF-8 cluster `text` with `shaper` at `ppemNumerator /
 ppemDenominator` pixels per em into `glyphs`: how many it wrote, or 0 when
 shaping failed or `glyphs` is too short. `status`, when given, says which.
+`error`, when given, is a `sparkles.font.errors.FontError*` (type-erased,
+as `openClusterShaper`'s instance is), set to the engine's own error for a
+call that `failed` in it (a face whose tables the shaper cannot read, say),
+and to `FontError.init` otherwise.
 */
 size_t shapeCluster(ClusterShaper* shaper, scope const(char)[] text, ulong ppemNumerator,
     ulong ppemDenominator, scope ClusterGlyph[] glyphs,
-    ClusterDirection direction = ClusterDirection.automatic, ClusterShapeStatus* status = null) @system nothrow @nogc
+    ClusterDirection direction = ClusterDirection.automatic, ClusterShapeStatus* status = null,
+    void* error = null) @system nothrow @nogc
 {
     import sparkles.base.text.layout_units : I128, Rational, U128;
     import sparkles.font.shaping : engineScript, SegmentProperties, ShapedGlyph, ShapeRequest, Shaper, ShapingDirection, SourceSpan;
-    import sparkles.font.errors : FontErrorKind, FontLimit, Tag;
+    import sparkles.font.errors : FontError, FontErrorKind, FontLimit, Tag;
     import sparkles.base.text.utf : decodeToken;
     import sparkles.base.text.unicode_tables : script, Script;
     import sparkles.font.units : Ppem, toPixels;
@@ -104,6 +111,10 @@ size_t shapeCluster(ClusterShaper* shaper, scope const(char)[] text, ulong ppemN
     if (status is null)
         status = &ignored;
     *status = ClusterShapeStatus.failed;
+    FontError ignoredError;
+    // The caller's `FontError`, taken on trust as the instance is.
+    auto cause = error is null ? &ignoredError : cast(FontError*) error;
+    *cause = FontError.init;
     if (shaper is null || text.length == 0)
         return 0;
     const ppem = Ppem.fromRational(Rational(I128(U128(ppemNumerator, 0)), U128(ppemDenominator, 0)));
@@ -139,6 +150,8 @@ size_t shapeCluster(ClusterShaper* shaper, scope const(char)[] text, ulong ppemN
     {
         if (result.error.kind == FontErrorKind.limitExceeded && result.error.limit == FontLimit.callerStorage)
             *status = ClusterShapeStatus.tooManyGlyphs;
+        else
+            *cause = result.error;
         return 0;
     }
     *status = ClusterShapeStatus.shaped;

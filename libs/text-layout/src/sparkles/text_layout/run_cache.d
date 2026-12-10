@@ -28,6 +28,22 @@ struct CachedRun
     const(float)[] clusterAdvances;
     /// Per grapheme cluster: its `ClusterFlag` bits.
     const(ubyte)[] clusterFlags;
+    /// How it was measured (the cache holds only `shaped` runs).
+    RunOutcome outcome;
+}
+
+/// How a run was measured.
+enum RunOutcome : ubyte
+{
+    /// Shaped, every cluster.
+    shaped,
+    /// Shaped, but for a grapheme cluster that shapes to more glyphs than
+    /// any shaping call takes (`maxClusterGlyphs`): it counts half an em, as
+    /// a painter draws it unshaped. A degradation, reported, not a failure.
+    unshapedCluster,
+    /// The shaping engine failed (the face's `shapingError` says why): the
+    /// advance means nothing.
+    failed,
 }
 
 /// What measuring a run learned about each of its clusters.
