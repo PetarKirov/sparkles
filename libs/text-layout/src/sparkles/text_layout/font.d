@@ -459,8 +459,8 @@ struct TextEngine
     /**
     Opens face `index` of `bytes` at `coordinates` (user-space axis values;
     empty for the default instance). The bytes are borrowed and must outlive
-    the engine. Opening the same (bytes, index, coordinates) twice returns the
-    same id.
+    the engine. Opening the same (bytes, index, coordinates, role) twice
+    returns the same id.
     */
     LayoutResult!FaceId openFace(const(ubyte)[] bytes, uint index = 0,
         scope const(UserCoordinate)[] coordinates = null, FaceRole role = FaceRole.text) @safe nothrow @nogc
@@ -472,14 +472,20 @@ struct TextEngine
         // Identity, not content: the borrowed storage, its length, and its
         // first and last 4 KiB (a 20 MiB collection is not hashed whole).
         enum probe = 4096;
-        ulong hash = hashOf(bytes.length) ^ (ulong(index) << 56);
+        ulong hash = hashOf(index, hashOf(bytes.length));
         hash = hashOf(bytes[0 .. bytes.length < probe ? bytes.length : probe], hash);
         hash = hashOf(bytes[bytes.length < probe ? 0 : bytes.length - probe .. $], hash);
         foreach (c; coordinates)
             hash = hashOf(c.value, hashOf(c.tag.value, hash));
+        // The hash only narrows the search: a hit is the same storage,
+        // member, coordinates and role, compared in full.
         foreach (i; 0 .. count_)
-            if (faces_[i].get.contentHash_ == hash && faces_[i].get.bytes_ is bytes)
+        {
+            const f = &faces_[i].get();
+            if (f.contentHash_ == hash && f.bytes_ is bytes && f.index_ == index && f.role_ == role
+                && f.coordinates == coordinates)
                 return layoutOk(FaceId(cast(ubyte) i));
+        }
         if (count_ == maxFaces)
             return layoutErr!FaceId(LayoutErrorKind.tooManyFaces, count_);
 

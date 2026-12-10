@@ -170,6 +170,20 @@ private const(ubyte)[] bundled(string name) @system
     assert(abs(p.clusterPrefix(0, 1) - e.width(font, "i")) < 1e-2);
 }
 
+// A face is found again by everything that names it: its storage, its member
+// index (all of it, not its low byte), its coordinates and its role.
+@("text_layout.realFonts.openFaceIdentity")
+@system unittest
+{
+    auto e = new TextEngine;
+    const sans = bundled("NotoSans.ttf");
+    const first = e.openFace(sans).value;
+    assert(e.openFace(sans, 256).hasError, "a single-face file has no member 256");
+    const emoji = e.openFace(sans, 0, null, FaceRole.emoji);
+    assert(emoji.hasValue && emoji.value != first && e.face(emoji.value).role == FaceRole.emoji);
+    assert(e.openFace(sans).value == first);
+}
+
 // With faces that map only part of ASCII, preparation's per-cluster faces
 // still match `faceForCached` asked cluster by cluster: an Arabic face first
 // takes its digits and punctuation, and Latin letters fall back.
