@@ -10,67 +10,118 @@
       window.onerror = e => {
         document.getElementById('out').textContent = 'Error ' + e;
       };
-      const faces = [
-        ['BSerif', 'NotoSerif.ttf'],
-        ['BArabic', 'NotoSansArabic.ttf'],
-        ['BDeva', 'NotoSansDevanagari.ttf'],
-        ['BCJK', 'NotoSansCJK-VF.otf.ttc'],
-      ];
-      for (const [n, f] of faces) {
-        const ff = new FontFace(n, `url(fonts/${f})`);
-        await ff.load();
-        document.fonts.add(ff);
+      // Whatever throws below (a failed check included) ends the run as an
+      // error the driver reports.
+      try {
+        const faces = [
+          ['BSerif', 'NotoSerif.ttf'],
+          ['BArabic', 'NotoSansArabic.ttf'],
+          ['BDeva', 'NotoSansDevanagari.ttf'],
+          ['BCJK', 'NotoSansCJK-VF.otf.ttc'],
+        ];
+        for (const [n, f] of faces) {
+          const ff = new FontFace(n, `url(fonts/${f})`);
+          await ff.load();
+          document.fonts.add(ff);
+        }
+        // What layoutWithLines returned must be every line of the paragraph:
+        // the line count agrees, and the lines' text, whitespace and soft
+        // hyphens left out, is the paragraph's. Checked outside the timed
+        // interval; the result folds into a checksum printed with the row.
+        const squeeze = s => s.replace(/[\s\u00ad]+/g, '');
+        function check(sum, r, para, maxWidth) {
+          if (r.lineCount !== r.lines.length || r.lines.length === 0)
+            throw new Error(
+              `layoutWithLines at ${maxWidth}px: ${r.lineCount} lines, ${r.lines.length} records`,
+            );
+          const text = squeeze(r.lines.map(l => l.text).join(''));
+          if (text !== squeeze(para))
+            throw new Error(
+              `layoutWithLines at ${maxWidth}px lost text: ${text.slice(0, 40)}…`,
+            );
+          for (const l of r.lines) {
+            if (!(l.width >= 0))
+              throw new Error(
+                `layoutWithLines at ${maxWidth}px: width ${l.width}`,
+              );
+            sum =
+              (Math.imul(sum ^ l.text.length, 16777619) +
+                Math.round(l.width * 64)) >>>
+              0;
+          }
+          return sum;
+        }
+        const FONT = '16px BSerif, BArabic, BDeva, BCJK';
+        await document.fonts.load(FONT, 'aא');
+        const {
+          prepare,
+          layout,
+          prepareWithSegments,
+          layoutWithLines,
+          clearCache,
+        } = await import('./src/layout.js');
+        const files = [
+          'en-gatsby-opening.txt',
+          'zh-guxiang.txt',
+          'ar-risalat-al-ghufran-part-1.txt',
+          'hi-eidgah.txt',
+        ];
+        for (const f of files) {
+          const text = await (await fetch('corpora/' + f)).text();
+          const paras = text
+            .split(/\n\s*\n/)
+            .map(s => s.trim())
+            .filter(Boolean);
+          const units = paras.reduce((n, p) => n + p.length, 0);
+          clearCache();
+          let t0 = performance.now();
+          const prep = paras.map(p => prepare(p, FONT));
+          const tNew = performance.now() - t0;
+          t0 = performance.now();
+          for (const p of paras) prepare(p, FONT);
+          const tSeen = performance.now() - t0;
+          const widths = [200, 240, 280, 320, 360, 400, 480, 560, 640, 720];
+          for (let r = 0; r < 20; r++)
+            for (const w of widths) for (const p of prep) layout(p, w, 20);
+          const R = 50;
+          t0 = performance.now();
+          let lines = 0;
+          for (let r = 0; r < R; r++)
+            for (const w of widths)
+              for (const p of prep)
+                lines += layout(p, w + r * 0.25, 20).lineCount;
+          const tLayout = (performance.now() - t0) / (R * widths.length);
+          // Lines + text: a sweep of 50 widths from 320 px, 0.25 px apart,
+          // timed as one interval. Each result's line count goes into a sum,
+          // so none can be discarded unseen; an untimed second pass over the
+          // same calls checks every result and must count the same lines.
+          const prepS = paras.map(p => prepareWithSegments(p, FONT));
+          let timedLines = 0;
+          t0 = performance.now();
+          for (let r = 0; r < R; r++)
+            for (const p of prepS)
+              timedLines += layoutWithLines(p, 320 + r * 0.25, 20).lines.length;
+          const tLines = (performance.now() - t0) / R;
+          let checkedLines = 0;
+          let sum = 2166136261;
+          for (let r = 0; r < R; r++)
+            for (let i = 0; i < prepS.length; i++) {
+              const res = layoutWithLines(prepS[i], 320 + r * 0.25, 20);
+              sum = check(sum, res, paras[i], 320 + r * 0.25);
+              checkedLines += res.lines.length;
+            }
+          if (checkedLines !== timedLines)
+            throw new Error(
+              `layoutWithLines: ${timedLines} lines timed, ${checkedLines} checked`,
+            );
+          out.push(
+            `${f.padEnd(36)} paras=${paras.length} units=${units}  prepare(new)=${((tNew / units) * 1e6).toFixed(1)} ns/unit  prepare(seen)=${((tSeen / units) * 1e6).toFixed(1)} ns/unit  layout=${((tLayout / units) * 1e6).toFixed(2)} ns/unit (${(tLayout * 1000).toFixed(1)} µs/corpus)  layoutWithLines=${((tLines / units) * 1e6).toFixed(2)} ns/unit [${sum.toString(16).padStart(8, '0')}]`,
+          );
+        }
+        document.getElementById('out').textContent = out.join('\n') + '\nDONE';
+      } catch (e) {
+        document.getElementById('out').textContent = 'Error ' + (e?.stack ?? e);
       }
-      const FONT = '16px BSerif, BArabic, BDeva, BCJK';
-      await document.fonts.load(FONT, 'aא');
-      const {
-        prepare,
-        layout,
-        prepareWithSegments,
-        layoutWithLines,
-        clearCache,
-      } = await import('./src/layout.js');
-      const files = [
-        'en-gatsby-opening.txt',
-        'zh-guxiang.txt',
-        'ar-risalat-al-ghufran-part-1.txt',
-        'hi-eidgah.txt',
-      ];
-      for (const f of files) {
-        const text = await (await fetch('corpora/' + f)).text();
-        const paras = text
-          .split(/\n\s*\n/)
-          .map(s => s.trim())
-          .filter(Boolean);
-        const units = paras.reduce((n, p) => n + p.length, 0);
-        clearCache();
-        let t0 = performance.now();
-        const prep = paras.map(p => prepare(p, FONT));
-        const tNew = performance.now() - t0;
-        t0 = performance.now();
-        for (const p of paras) prepare(p, FONT);
-        const tSeen = performance.now() - t0;
-        const widths = [200, 240, 280, 320, 360, 400, 480, 560, 640, 720];
-        for (let r = 0; r < 20; r++)
-          for (const w of widths) for (const p of prep) layout(p, w, 20);
-        const R = 50;
-        t0 = performance.now();
-        let lines = 0;
-        for (let r = 0; r < R; r++)
-          for (const w of widths)
-            for (const p of prep)
-              lines += layout(p, w + r * 0.25, 20).lineCount;
-        const tLayout = (performance.now() - t0) / (R * widths.length);
-        const prepS = paras.map(p => prepareWithSegments(p, FONT));
-        t0 = performance.now();
-        for (let r = 0; r < R; r++)
-          for (const p of prepS) layoutWithLines(p, 320 + r * 0.25, 20);
-        const tLines = (performance.now() - t0) / R;
-        out.push(
-          `${f.padEnd(36)} paras=${paras.length} units=${units}  prepare(new)=${((tNew / units) * 1e6).toFixed(1)} ns/unit  prepare(seen)=${((tSeen / units) * 1e6).toFixed(1)} ns/unit  layout=${((tLayout / units) * 1e6).toFixed(2)} ns/unit (${(tLayout * 1000).toFixed(1)} µs/corpus)  layoutWithLines=${((tLines / units) * 1e6).toFixed(2)} ns/unit`,
-        );
-      }
-      document.getElementById('out').textContent = out.join('\n') + '\nDONE';
     </script>
   </body>
 </html>

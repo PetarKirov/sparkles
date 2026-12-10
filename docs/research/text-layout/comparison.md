@@ -58,9 +58,43 @@ Both engines were run over the same four corpora from pretext's repository
 (English, Chinese, Arabic, Hindi, split into paragraphs at blank lines), on
 one machine (x86-64, Linux 6.18). The rows match pretext's own bench: `prepare` of
 new text, `prepare` of text already seen (a list preparing its rows again),
-`layout` (count lines) averaged over ten widths, and all lines with their text at 320 px.
+`layout` (count lines) averaged over ten widths, and all lines with their text.
 Times are nanoseconds per UTF-16 code unit, so a 1,000-character message
 costs a thousand times the figure.
+
+Neither operation runs at one width. Both harnesses sweep: `layout` takes
+each of its ten widths (200 to 720 px) plus 0.25 px per round, over 50
+rounds, and lines + text runs once per round at 320 px plus 0.25 px, from
+320 to 332.25 px. Each figure is the mean over its sweep, and the sweeps
+are the same on both sides.
+
+"Lines + text" is the same output on both sides: every line of a paragraph
+as a record of its own text, its width and its start and end cursors, in a
+list. Pretext's `layoutWithLines` builds each line's string from its
+segments and a new array of line objects; the D harness copies each line's
+text (`lineText`) into a character buffer and appends a record of its
+offset, length, width and cursors to a record list, both buffers reused from
+paragraph to paragraph, as a caller of a `nothrow @nogc` API would. Sparkles'
+figures in that column come from a later session than the rest of its row
+(the median of 7 runs, the same harness and corpora); pretext's are from
+the session of the other columns.
+
+Both sides check what they materialize, outside the timed interval, but the
+interval is not drawn in the same place. The D harness times each paragraph
+on its own (two clock reads per paragraph) and between paragraphs folds the
+timed call's records and bytes into a checksum printed with the row; before
+measuring, a small fixture's records and text must equal ones written out in
+the harness. The JavaScript harnesses time all 50 rounds as one interval
+(two clock reads per corpus) and keep only each result's line count inside
+it, so no result goes unused; an untimed second pass makes the same calls
+and checks every result: its line count, its lines' text against the
+paragraph's (whitespace and soft hyphens aside), and a checksum of the
+lines' lengths and widths printed with the row. The two passes must count
+the same lines. Pretext's figures in these tables were measured before the
+checks were added; on re-runs the timed loop, unchanged but for the line
+count, reads within the host's noise of them. The D side's per-paragraph
+clock reads add their own cost to its figure, which can only flatter
+pretext.
 
 ### With real fonts and real measurement
 
@@ -71,14 +105,18 @@ Sparkles ran
 `checked` with LDC and shaped with HarfBuzz. Both used Noto Serif with the
 Noto Arabic, Devanagari and CJK faces as fallbacks.
 
-| Corpus (units) | `prepare` new   | `prepare` seen      | `layout`        | lines + text    |
-| -------------- | --------------- | ------------------- | --------------- | --------------- |
-| English (266k) | 357 → **203**   | 108 → **90**        | 0.79 → **0.46** | 5.84 → **0.92** |
-| Chinese (5.5k) | 2,877 → **627** | 290 → **184**       | 1.95 → **0.70** | 24.6 → **1.87** |
-| Arabic (106k)  | 802 → **540**   | **93** → 152 (100¹) | 0.70 → **0.33** | 5.79 → **0.56** |
-| Hindi (24k)    | 938 → **502**   | 105 → 108           | 0.80 → **0.23** | 5.27 → **0.57** |
+| Corpus (units) | `prepare` new   | `prepare` seen      | reused² | `layout`        | lines + text    |
+| -------------- | --------------- | ------------------- | ------- | --------------- | --------------- |
+| English (266k) | 319 → **172**   | **99** → 100        | 82      | 0.69 → **0.41** | 4.97 → **1.43** |
+| Chinese (5.5k) | 2,642 → **515** | 271 → **219**       | 168     | 1.70 → **0.62** | 21.0 → **2.67** |
+| Arabic (106k)  | 727 → **459**   | **84** → 155 (113¹) | 137     | 0.62 → **0.30** | 5.06 → **0.90** |
+| Hindi (24k)    | 841 → **445**   | **92** → 124        | 102     | 0.69 → **0.19** | 4.60 → **0.86** |
 
-Each cell is pretext → sparkles; bold marks the faster. ¹ With
+Each cell is pretext → sparkles, the median of 7 runs of each harness in one
+session; bold marks the faster. In both engines `prepare` seen makes a new
+result: pretext's `prepare` returns one, and the D harness prepares into new
+`Prepared` values. ² Sparkles only: seen again, into the storage of the last
+run, which pretext's API has no form of. ¹ With
 `PrepareOptions.resolveBidi` off: pretext never resolves bidi, and sparkles
 spends about a third of an Arabic re-preparation on UAX #9 levels it uses to
 draw lines in visual order.
@@ -88,14 +126,15 @@ draw lines in visual order.
 Pretext's pure-JavaScript cost, with canvas taken out, ran under Node 24 with a
 deterministic stand-in (0.55 em per scalar, 1.1 em for ideographs and emoji)
 ([`experiments/node-bench`](./pretext/experiments/node-bench/bench.ts)).
-Sparkles used a fixed-advance face with the same widths.
+Sparkles used a fixed-advance face with the same widths, every scalar of a
+cluster charged (Hindi's `कि` is two advances in both).
 
-| Corpus  | `prepare` new | `prepare` seen | `layout`        | lines + text   |
-| ------- | ------------- | -------------- | --------------- | -------------- |
-| English | 160 → **128** | **70** → 88    | 0.80 → **0.47** | 5.0 → **0.85** |
-| Chinese | 360 → **288** | 180 → **157**  | 1.9 → **0.63**  | 10 → **1.9**   |
-| Arabic  | **150** → 201 | **70** → 153   | 0.80 → **0.33** | 7 → **0.60**   |
-| Hindi   | **130** → 199 | **70** → 114   | 0.80 → **0.15** | 6 → **0.57**   |
+| Corpus  | `prepare` new | `prepare` seen | reused² | `layout`        | lines + text   |
+| ------- | ------------- | -------------- | ------- | --------------- | -------------- |
+| English | 151 → **105** | **69** → 97    | 80      | 0.86 → **0.43** | 5.4 → **1.53** |
+| Chinese | 388 → **232** | **190** → 195  | 146     | 2.0 → **0.60**  | 10 → **2.80**  |
+| Arabic  | **152** → 176 | **69** → 150   | 133     | 0.80 → **0.32** | 7.4 → **1.04** |
+| Hindi   | **132** → 144 | **72** → 115   | 97      | 0.83 → **0.14** | 5.0 → **1.00** |
 
 These rows time preparation with a cheap measurer on both sides, not analysis
 alone. On each cache miss pretext still calls the injected `measureText`,
@@ -114,7 +153,8 @@ one `Chunk {content, trail}` per break opportunity at preparation. Counting
 lines is then one add and one compare per word over an array of float pairs
 ([`countLines`](../../../libs/text-layout/src/sparkles/text_layout/layout.d)).
 Every other case falls back to the general segment walker, and a test checks
-that both give identical lines at 499 widths. `lineText` copies nothing.
+that both give identical lines at 499 widths. `lineText` copies nothing;
+the "lines + text" row copies its slice, to make what pretext makes.
 
 ### Memory
 
@@ -153,7 +193,9 @@ it reads 0.7 ms.
 **Masonry's 1,904 cards** (Noto Sans, Chromium 156 against `corpus-bench`, ns
 per UTF-16 unit): laying out every card at one width takes 239 µs in pretext
 and **102 µs** in sparkles; preparing them takes 596 → **238** ns/unit new and
-103 → **89** seen.
+103 → **97** seen, each card into a new `Prepared` as pretext returns a new
+result (sparkles' seen figure re-measured since, median of 7; 79 into the
+storage of the last run).
 
 **The Markdown chat** (pretext's figures from
 [`markdown-chat.md`](https://github.com/chenglou/pretext/blob/6ed1edd294698374ab2fb0d3eb36276527084879/pages/demos/markdown-chat.md),
