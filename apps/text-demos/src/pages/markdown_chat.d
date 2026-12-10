@@ -194,8 +194,24 @@ final class MarkdownChat : Page
         paintAtMs_ = (MonoTime.currTime - chatAppStart).total!"usecs" / 1000.0;
         auto loader = loader_;
         loader_ = null;
-        ready_ = true;
         loader.join(); // rethrows what the build threw
+        ready_ = true;
+    }
+
+    /**
+    Ends the page: joins a build still running, keeping what it threw to
+    itself (the app is ending), and stops the thread's workers.
+    */
+    void close()
+    {
+        if (loader_ !is null)
+        {
+            auto loader = loader_;
+            loader_ = null;
+            cast(void) loader.join(false);
+        }
+        if (thread_ !is null)
+            thread_.close();
     }
 
     private void build(Kit kit)
@@ -211,6 +227,11 @@ final class MarkdownChat : Page
             generateMs_ = micros(g0) / 1000;
         });
         generator.start();
+        // Joined however the build ends: it writes `specs` and this page.
+        bool joined;
+        scope (failure)
+            if (!joined)
+                cast(void) generator.join(false);
         ChatFonts fonts;
         foreach (v; 0 .. 3)
             foreach (k; 0 .. 4)
@@ -221,6 +242,9 @@ final class MarkdownChat : Page
         fonts.marker = kit.font(markerStyle);
         fontsMs_ = micros(t0) / 1000;
         auto thread = new ChatThread(kit.engine, fonts);
+        scope (failure)
+            thread.close();
+        joined = true;
         generator.join();
         threadsUsed_ = chatThreads ? chatThreads : cast(uint) max(1, min(totalCPUs, 8, specs.length / 2_500));
         thread.add(specs, threadsUsed_);

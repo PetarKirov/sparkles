@@ -115,6 +115,20 @@ final class Demos
         chat.settle();
     }
 
+    /**
+    Ends the app, however `runApp` returned (before its first frame too):
+    joins a preload still running, so no worker outlives the run (an
+    Android activity started again runs `cli.run` in the same process, and
+    sets the chat's globals anew), and stops the chat's workers.
+    */
+    void close()
+    {
+        preloading_ = null;
+        foreach (p; pages)
+            if (auto chat = cast(MarkdownChat) p)
+                chat.close();
+    }
+
     /// No widgets: everything is painted.
     WidgetTree view(H)(ref H h)
     {
@@ -248,7 +262,7 @@ final class Demos
     void handle(H)(ref H h, in Event e)
     {
         if (isEndOfInput(e))
-            return h.quit();
+            return h.quit(); // `close` joins a preload still running
         settle();
         bool mine;
         e.match!(

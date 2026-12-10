@@ -27,6 +27,7 @@ import std.utf : decode;
 import sparkles.base.text.bidi : BidiDirection;
 import sparkles.base.text.unicode_tables : BidiClass, bidiClass;
 import sparkles.text_layout;
+import sparkles.test_runner.attributes : serial;
 
 import chat_data : ChatSpec, Role;
 import chat_markdown;
@@ -324,6 +325,22 @@ final class ChatThread
     {
         engine_ = engine;
         fonts_ = fonts;
+    }
+
+    /**
+    Stops the workers `add` started, once they have finished what they
+    were given: their threads end (they are daemons, left to the process's
+    end otherwise; an Android activity started again is not a new
+    process). The thread stays usable, on its calling thread alone until
+    an `add` with more than one thread starts workers again.
+    */
+    void close()
+    {
+        if (pool_ is null)
+            return;
+        auto pool = pool_;
+        pool_ = null;
+        pool.finish(true);
     }
 
     /// The fonts the thread prepared with.
@@ -1243,6 +1260,30 @@ version (unittest)
     t.afterGroupPut = null;
     t.add(createChatSpecs(64), 2);
     assert(t.messages.length == 64);
+}
+
+@("chatModel.close.endsTheWorkers")
+@serial // counts the process's threads
+@system unittest
+{
+    import core.thread : Thread;
+
+    // Each thread that prepared on workers ends them on `close`: a page
+    // made again (an activity's relaunch) does not add three threads more.
+    const before = Thread.getAll.length;
+    foreach (round; 0 .. 2)
+    {
+        TextEngine e;
+        auto t = testThread(e);
+        t.add(createChatSpecs(100), 3);
+        assert(Thread.getAll.length == before + 3);
+        t.close();
+        assert(Thread.getAll.length == before);
+        // Still usable, on the calling thread.
+        ConversationLayout c;
+        t.layoutConversation(c, 520);
+        assert(c.heights.length == 100);
+    }
 }
 
 @("chatModel.visibleRangeAndAnchor")

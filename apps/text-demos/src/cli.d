@@ -76,6 +76,9 @@ struct TextDemos
 
         const faces = fontDir.length ? fontDir : environment.get("SPARKLES_FONTS_PATH", "");
         auto demos = new Demos(faces);
+        // No preload or chat worker outlives the run.
+        scope (exit)
+            demos.close();
         if (list)
         {
             foreach (p; demos.pages)
