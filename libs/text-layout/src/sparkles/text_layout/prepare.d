@@ -23,6 +23,7 @@ module sparkles.text_layout.prepare;
 
 import core.atomic : atomicOp;
 import core.stdc.string : memcpy;
+import std.math.rounding : floor;
 import std.meta : AliasSeq;
 
 import sparkles.base.text.bidi : BidiDirection, BidiWorkspace, resolveBidiParagraph;
@@ -60,7 +61,8 @@ struct PrepareOptions
     WordBreak wordBreak;
     /// The paragraph direction; `automatic` takes it from the first strong scalar.
     BidiDirection direction = BidiDirection.automatic;
-    /// Tab stops every `tabSize` spaces of the first item's font (`pre-wrap`).
+    /// Tab stops every `tabSize` spaces of the first item's font (`pre-wrap`):
+    /// a finite number, not negative (0: a tab takes no room).
     float tabSize = 8;
     /**
     Resolve UAX #9 levels, so `lineRuns` puts mixed-direction lines in
@@ -295,6 +297,21 @@ struct Prepared
     PrepareOptions options() const => options_;
     /// The tab stop interval, in pixels.
     float tabStop() const => tabStop_;
+
+    /**
+    Where a tab whose pen is at `x` ends: the first tab stop past `x` (a stop
+    less than 1/128 px ahead counts as reached), or `x` when tabs take no
+    room. Layout, `naturalWidth` and `lineRuns` all place tabs by it. The
+    stop's index is a `double`, never narrowed: a tiny interval has stops
+    past any integer's range.
+    */
+    float tabEnd(float x) const
+    {
+        const stop = tabStop_;
+        if (!(stop > 0))
+            return x;
+        return cast(float) ((floor((double(x) + 1.0 / 128) / stop) + 1) * stop);
+    }
 
     /// Segment `i`'s text.
     const(char)[] segmentText(size_t i) const return => text_[starts_[i] .. starts_[i + 1]];
@@ -679,7 +696,13 @@ LayoutResult!size_t prepareInline(ref TextEngine engine, ref Prepared dst, scope
     auto built = &engine.scratch.build;
     built.empty();
     engine.scratch.paraStarts.clear(releaseStorage: false);
-    auto r = prepareImpl(engine, *built, items, options);
+    // (Checked here, not in `prepareImpl`: each check there costs its loops
+    // their inlining.) A tab interval is finite and not negative.
+    auto r = !(options.tabSize >= 0 && options.tabSize < float.infinity)
+        ? layoutErr!size_t(LayoutErrorKind.invalidArgument)
+        : prepareImpl(engine, *built, items, options);
+    if (r.hasValue && !(built.tabStop_ < float.infinity))
+        r = layoutErr!size_t(LayoutErrorKind.invalidArgument);
     if (r.hasValue && !dst.take(*built))
         r = layoutErr!size_t(LayoutErrorKind.textTooLong, built.text_.length);
     if (r.hasError)
@@ -1717,4 +1740,34 @@ in (text.length)
     assert(prepare(e, p, "a\u2029אב", f).hasValue);
     // The separator is a segment of its own, which ends the first line.
     assert(nextLine(p, 1000, Cursor.init, line) && line.end.segment == 2, "U+2029 is a mandatory break");
+}
+
+// A tab advances to the next stop past the pen however small the interval:
+// the stop's index is never narrowed to an `int` it overflows. A tab size
+// that is not a finite non-negative number is rejected.
+@("text_layout.prepare.tinyTabStops")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.layout : Cursor, LineRange, naturalWidth, nextLine;
+    import sparkles.text_layout.paint : LineRun, lineRuns;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    auto options = PrepareOptions(whiteSpace: WhiteSpace.preWrap, tabSize: 1e-10);
+    assert(prepare(e, p, "a\tb", f, options).hasValue);
+    LineRange line;
+    assert(nextLine(p, 1000, Cursor.init, line));
+    assert(line.width >= 10 && line.width < 10.1, "the tab ends just past the pen");
+    assert(naturalWidth(p) == line.width);
+    float bx = -1;
+    const w = lineRuns!((LineRun r) { if (r.text == "b") bx = r.x; })(p, line);
+    assert(w == line.width && bx >= 5 && bx < 5.1);
+    foreach (bad; [float.nan, -1, float.infinity, 1e38])
+    {
+        options.tabSize = bad;
+        const r = prepare(e, p, "a\tb", f, options);
+        assert(r.hasError && r.error.kind == LayoutErrorKind.invalidArgument);
+    }
 }

@@ -154,8 +154,7 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
                 {
                     if (p.kinds[t.segment] == SegmentKind.tab)
                     {
-                        const stop = p.tabStop;
-                        t.width = (stop > 0 ? (cast(int) ((x + 1.0f / 128) / stop) + 1) * stop : x) - x;
+                        t.width = p.tabEnd(x) - x;
                     }
                     t.width = t.width < room ? t.width : room > 0 ? room : 0;
                     room -= t.width;
@@ -166,9 +165,7 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
             const kind = p.kinds[sp.segment];
             if (kind == SegmentKind.tab)
             {
-                const stop = p.tabStop;
-                const next = stop > 0 ? (cast(int) ((x + 1.0f / 128) / stop) + 1) * stop : x;
-                sp.width = next - x;
+                sp.width = p.tabEnd(x) - x;
             }
             if (!sp.space)
             {

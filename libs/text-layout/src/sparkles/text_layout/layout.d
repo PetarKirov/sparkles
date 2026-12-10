@@ -190,8 +190,7 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
             w += widths[i];
             break;
         case SegmentKind.tab:
-            const stop = p.tabStop;
-            w = stop > 0 ? (cast(int) ((w + fitEpsilon) / stop) + 1) * stop : w;
+            w = p.tabEnd(w);
             break;
         case SegmentKind.zeroWidthBreak:
             break;
@@ -439,8 +438,7 @@ float naturalWidth(ref const Prepared p) @safe pure nothrow @nogc
         }
         if (kind == SegmentKind.tab)
         {
-            const stop = p.tabStop;
-            w = stop > 0 ? (cast(int) ((w + fitEpsilon) / stop) + 1) * stop : w;
+            w = p.tabEnd(w);
             continue;
         }
         if (kind == SegmentKind.text || kind == SegmentKind.box)
