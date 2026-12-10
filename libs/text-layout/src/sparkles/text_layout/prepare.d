@@ -88,8 +88,15 @@ struct InlineItem
 {
     const(char)[] text;
     Font font;
-    /// Laid out whole, as CSS `display: inline-block`: no break inside; a
-    /// line may break on either side.
+    /**
+    Laid out whole, as CSS `display: inline-block`: no break inside; a
+    line may break on either side. A forced break inside it (a `pre-wrap`
+    newline, a vertical tab, U+0085, U+2028, U+2029, U+001C to U+001E)
+    still ends its line, whether or not bidi levels are resolved: each ends
+    a paragraph, which no line spans. It is a `hardBreak` segment of its
+    own, taking no room and showing nothing, and the item is laid out whole
+    between its forced breaks.
+    */
     bool atomic;
     /// Padding and borders around the item, charged on every line the item
     /// reaches (`box-decoration-break: clone`).
@@ -935,9 +942,10 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
         // An atomic item is one segment of text, as an inline-block is laid
         // out whole: its white space neither hangs nor stretches, so it is
         // measured and drawn with the rest. Its first scalar must not decide
-        // what the whole item is.
+        // what the whole item is. A forced break is the exception: a
+        // segment of its own, as anywhere (see `InlineItem.atomic`).
         if (items[tokenItem[k]].atomic)
-            return SegmentKind.text;
+            return c == '\n' && pre || mandatorySeparator(c) ? SegmentKind.hardBreak : SegmentKind.text;
         if (c == ' ')
             return pre ? SegmentKind.preservedSpace : SegmentKind.space;
         if (c == '\t' && pre)
@@ -974,7 +982,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
         if (itA != itB)
             cut = true;
         else if (items[itA].atomic)
-            cut = false;
+            cut = ka == SegmentKind.hardBreak || kb == SegmentKind.hardBreak;
         else
         {
             if (ka != kb || single(ka) || single(kb))
@@ -2259,6 +2267,40 @@ in (text.length)
         // U+FFFD is measured twice as wide as a letter.
         assert(total == (5 + 10) + (20 + 10) + 10, "U+FFFD in each item, in the item's font");
     }
+}
+
+// A forced break inside an atomic item ends its line there, as anywhere
+// else, whether or not bidi levels were resolved: the item is laid out whole
+// between its forced breaks, and the separator is a segment of its own that
+// takes no room and shows nothing.
+@("text_layout.prepare.inline.atomicForcedBreaks")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.layout : Cursor, LineRange, lineText, nextLine;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    foreach (text; ["a\x1Cב", "a\u2029ב", "a\x1Cb", "a\x1Db", "a\u2029b", "a\u2028b", "a\u0085b", "a\vb"])
+    foreach (bidi; [true, false])
+    foreach (ws; [WhiteSpace.normal, WhiteSpace.preWrap])
+    {
+        InlineItem[1] items = [InlineItem.of(text, f, true)];
+        const r = prepareInline(e, p, items[], PrepareOptions(whiteSpace: ws, resolveBidi: bidi));
+        assert(r.hasValue && r.value == 3, text);
+        static immutable SegmentKind[3] kinds = [SegmentKind.text, SegmentKind.hardBreak, SegmentKind.text];
+        assert(p.kinds == kinds[], text);
+        assert(p.widths[1] == 0 && p.flags[1] & SegmentFlag.mandatory, text);
+        LineRange first, second;
+        assert(nextLine(p, 100, Cursor.init, first) && first.forced && first.width == 5, text);
+        assert(lineText(p, first) == "a", text);
+        assert(nextLine(p, 100, first.end, second) && second.width == 5, text);
+    }
+    // A pre-wrap newline too.
+    InlineItem[1] items = [InlineItem.of("a\nb", f, true)];
+    assert(prepareInline(e, p, items[], PrepareOptions(whiteSpace: WhiteSpace.preWrap)).value == 3);
+    assert(p.kinds[1] == SegmentKind.hardBreak);
 }
 
 // `TextEngine.width` shapes a run a script at a time, as preparation does:

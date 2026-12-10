@@ -62,5 +62,6 @@ for (Cursor at; nextLine(p, y < imageBottom ? 200 : 320, at, line); at = line.en
 
 Styled runs, chips and inline objects make one paragraph with
 `prepareInline`: each `InlineItem` has its own font, may be atomic (never
-broken inside), may carry padding charged on every line it reaches, or may be
-a box of a given width.
+broken inside, but for a forced break such as U+2029, which still ends its
+line), may carry padding charged on every line it reaches, or may be a box of
+a given width.
