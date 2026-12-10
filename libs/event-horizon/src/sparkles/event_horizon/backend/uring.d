@@ -1080,6 +1080,181 @@ unittest
         "an unbounded wait slept through another thread's wake");
 }
 
+@("backend.uring.wakeBeforeTheDeferredRearmEndsTheNextWait")
+@safe nothrow @nogc
+unittest
+{
+    import sparkles.test_runner.skip : skipTest;
+
+    // `reap` finds no room to re-arm the wake op, and a wake lands before
+    // anything is pushed to the kernel. The deferred re-arm must expect the
+    // word `reap` saw, not the word now, or it sleeps through that wake.
+    UringBackend b;
+    auto cfg = BackendConfig();
+    cfg.sqEntries = 2;
+    auto opened = b.open(cfg);
+    if (opened.hasError)
+        skipTest(skipReason(opened.error));
+    scope (exit) b.close();
+    if (!b.nativeWakeUsable)
+        skipTest("the in-ring FUTEX_WAIT needs Linux 6.7");
+
+    const wakeToken = OpToken.pack(0, 1, OpClass.wake);
+    const target = b.nativeWaker(wakeToken);
+    assert(target);
+    assert(b.flush().hasValue);
+    target.wake();
+    const soon = KernelTimespec(1, 0);
+    assert(b.submitAndWait(1, &soon).hasValue);
+
+    OpSlot slot;
+    assert(b.trySubmit(OpNop(), OpToken.pack(1, 1, OpClass.user), slot));
+    assert(b.trySubmit(OpNop(), OpToken.pack(2, 1, OpClass.user), slot));
+    uint wakes;
+    void count(ref const RawCompletion c) @safe nothrow @nogc
+    {
+        if (c.userData == wakeToken.raw)
+            ++wakes;
+    }
+    cast(void) b.reap(&count);
+    assert(wakes == 1);
+
+    // Unarmed, and nothing flushed yet.
+    target.wake();
+
+    wakes = 0;
+    foreach (_; 0 .. 3)
+    {
+        assert(b.submitAndWait(1, &soon).hasValue);
+        cast(void) b.reap(&count);
+        if (wakes != 0)
+            break;
+    }
+    assert(wakes == 1, "the deferred re-arm absorbed a wake that landed before it");
+}
+
+@("backend.uring.boundedWaitAfterAFullReapRearmsTheWake")
+@system
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import sparkles.test_runner.skip : skipTest;
+
+    // `reap` finds no room to re-arm the wake op, and the queue is still
+    // full when the next bounded wait starts. The wait must push the queue
+    // to the kernel and arm the wake op, so another thread's wake ends it
+    // well before its deadline.
+    UringBackend b;
+    auto cfg = BackendConfig();
+    cfg.sqEntries = 2;
+    auto opened = b.open(cfg);
+    if (opened.hasError)
+        skipTest(skipReason(opened.error));
+    scope (exit) b.close();
+    if (!b.nativeWakeUsable)
+        skipTest("the in-ring FUTEX_WAIT needs Linux 6.7");
+
+    const wakeToken = OpToken.pack(0, 1, OpClass.wake);
+    const target = b.nativeWaker(wakeToken);
+    assert(target);
+    assert(b.flush().hasValue);
+    target.wake();
+    const soon = KernelTimespec(1, 0);
+    assert(b.submitAndWait(1, &soon).hasValue);
+
+    // Two 5 s timers fill the queue; neither completes during the test.
+    OpSlot first, second;
+    assert(b.trySubmit(OpTimeout(KernelTimespec(5, 0)),
+        OpToken.pack(1, 1, OpClass.user), first));
+    assert(b.trySubmit(OpTimeout(KernelTimespec(5, 0)),
+        OpToken.pack(2, 1, OpClass.user), second));
+    uint wakes, others;
+    void count(ref const RawCompletion c)
+    {
+        if (c.userData == wakeToken.raw)
+            ++wakes;
+        else
+            ++others;
+    }
+    cast(void) b.reap(&count);
+    assert(wakes == 1);
+
+    auto waker = new Thread({
+        Thread.sleep(20.msecs);
+        target.wake();
+    });
+    waker.start();
+    scope (exit) waker.join();
+
+    wakes = others = 0;
+    const later = KernelTimespec(3, 0);
+    assert(b.submitAndWait(1, &later).hasValue);
+    cast(void) b.reap(&count);
+    assert(wakes == 1 && others == 0,
+        "a bounded wait after a full reap slept through another thread's wake");
+}
+
+@("backend.uring.unboundedWaitAfterAFullReapRearmsTheWake")
+@system
+unittest
+{
+    import core.thread : Thread;
+    import core.time : msecs;
+    import sparkles.test_runner.skip : skipTest;
+
+    // As above, but the next wait has no deadline, the scheduler's wait
+    // straight after a dispatch that filled the queue. Only the unbounded
+    // path's own re-arm can arm the wake op here; a timer stands in for
+    // whatever else might end the wait, and must not be what does.
+    UringBackend b;
+    auto cfg = BackendConfig();
+    cfg.sqEntries = 2;
+    auto opened = b.open(cfg);
+    if (opened.hasError)
+        skipTest(skipReason(opened.error));
+    scope (exit) b.close();
+    if (!b.nativeWakeUsable)
+        skipTest("the in-ring FUTEX_WAIT needs Linux 6.7");
+
+    const wakeToken = OpToken.pack(0, 1, OpClass.wake);
+    const target = b.nativeWaker(wakeToken);
+    assert(target);
+    assert(b.flush().hasValue);
+    target.wake();
+    const soon = KernelTimespec(1, 0);
+    assert(b.submitAndWait(1, &soon).hasValue);
+
+    OpSlot first, second;
+    assert(b.trySubmit(OpTimeout(KernelTimespec(5, 0)),
+        OpToken.pack(1, 1, OpClass.user), first));
+    assert(b.trySubmit(OpTimeout(KernelTimespec(5, 0)),
+        OpToken.pack(2, 1, OpClass.user), second));
+    uint wakes, others;
+    void count(ref const RawCompletion c)
+    {
+        if (c.userData == wakeToken.raw)
+            ++wakes;
+        else
+            ++others;
+    }
+    cast(void) b.reap(&count);
+    assert(wakes == 1);
+
+    auto waker = new Thread({
+        Thread.sleep(20.msecs);
+        target.wake();
+    });
+    waker.start();
+    scope (exit) waker.join();
+
+    wakes = others = 0;
+    assert(b.submitAndWait(1, null).hasValue);
+    cast(void) b.reap(&count);
+    assert(wakes == 1 && others == 0,
+        "an unbounded wait straight after a full reap slept through another thread's wake");
+}
+
 /**
 Gives the process its private futex hash now, before the waker's in-ring
 `FUTEX_WAIT` is queued (SPEC §5.6).
