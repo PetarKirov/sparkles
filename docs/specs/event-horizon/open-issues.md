@@ -879,3 +879,34 @@ VFS's asynchronous-backend milestone
   (`isFdBorrowable`). A VFS `File` lends its descriptor, `FileHandle` is removed,
   and a child process's ends are owners (SPEC §7.3, §13.2). Socket handles keep
   their copyable form for now.
+
+<a id="o33-a-submission-the-kernel-keeps-refusing-spins-the-wait"></a>
+
+## O33 — A submission the kernel keeps refusing spins the wait
+
+**Where:** SPEC §5.4 (`runOnce`) and §5.6; `backend/uring.d`
+(`submitAndWait`, `rearmWake`), `loop.d` (`isBackpressure`).
+
+When `io_uring_enter` takes none of the queued entries (`EAGAIN` when the
+kernel cannot allocate requests, `EBUSY` on kernels that refuse while
+completions overflow), it returns at once without waiting. `runOnce` treats
+both as backpressure: it reaps, reports `timedOut`, and the caller comes
+round again. While the refusal lasts, every wait is one more refused
+`io_uring_enter`, so the thread spins instead of sleeping, with or without a
+deadline.
+
+The wake re-arm meets the same refusal: an unbounded wait whose wake op the
+kernel would not take falls back to a 10 ms wait, which only matters when the
+refusal was transient and the next enter submits the queue and then waits.
+A refusal that persists fails that enter too, at once, so the fallback does
+not bound the spin.
+
+**Options:** (A) after a refused submission, wait for completions without
+submitting (`to_submit = 0` with `GETEVENTS`, bounded by the caller's
+deadline): a completion is what frees the requests or the overflow; (B)
+count consecutive refusals and report a hard error past a limit; (C) leave
+it, as no ordinary path has been seen to keep the kernel refusing.
+
+**Leaning:** (A): it keeps the wait a real park
+and needs no limit. Which kernels still return `EBUSY` on submission is
+unverified.

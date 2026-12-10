@@ -150,8 +150,12 @@ struct UringBackend
     /**
     Persistent in-ring `FUTEX_WAIT` bound to `token` (O29, SPEC §5.6).
     `Waker.wake` increments the word and issues a process-private
-    `FUTEX_WAKE` — thread-safe, coalescing, no payload. The wait is
-    re-armed from `reap` so the loop's native dispatch has nothing to do.
+    `FUTEX_WAKE` — thread-safe, coalescing, no payload. The loop's native
+    dispatch has nothing to do: the wait is re-armed expecting the word as
+    `reap` read it on consuming the completion, in `reap` or, when the
+    submission queue had no room there, at the next `flush` or
+    `submitAndWait`. A wake that lands in between has moved the word, so the
+    re-armed wait completes at once instead of absorbing it.
     */
     WakeTarget nativeWaker(OpToken token) @trusted nothrow @nogc
     in (nativeWakeUsable, "the in-ring FUTEX_WAIT needs the futex operations (Linux 6.7)")
@@ -663,8 +667,12 @@ struct UringBackend
         if (deadline is null)
         {
             // An unbounded wait with the wake unarmed would sleep through
-            // every other thread's wake; where the kernel would not take
-            // the queue, a short bounded wait polls for them instead.
+            // every other thread's wake, so re-arm first. The op stays
+            // unarmed only when the kernel just refused the queue. If that
+            // refusal was transient, the enter below can submit the queue
+            // and then wait without the op, so its wait is capped at 10 ms
+            // and the caller comes round again. A refusal that persists
+            // fails that enter too, at once (open-issues O33).
             rearmWake();
             if (_wakeTokenRaw != 0 && !_wakeWaitInFlight)
             {
