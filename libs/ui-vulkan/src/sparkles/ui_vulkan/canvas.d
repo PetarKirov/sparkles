@@ -1056,7 +1056,7 @@ struct VulkanCanvas(B)
                 return -1;
             face.serial = base.serial; // the same glyphs, at another em: their atlas entries are keyed by it
             const upem = double(face.face.unitsPerEm) * 64;
-            const ascent = hh.value.ascender * size64 / upem;
+            const ascent = long(hh.value.ascender) * size64 / upem;
             const span = (long(hh.value.ascender) - hh.value.descender) * size64 / upem;
             freeFaces_[victim] = face;
             freeSteps_[victim] = InterfaceStep(true, cast(int) (span + 0.5), cast(int) (ascent + 0.5), false);
@@ -1292,7 +1292,7 @@ struct VulkanCanvas(B)
                 return -1;
             opened.serial = base.serial; // its glyphs, at another em: the atlas keys them by it
             const upem = double(opened.face.unitsPerEm) * 64;
-            const ascent = hh.value.ascender * size64 / upem;
+            const ascent = long(hh.value.ascender) * size64 / upem;
             const span = (long(hh.value.ascender) - hh.value.descender) * size64 / upem;
             flowStepFaces_[][victim] = opened;
             flowSteps_[victim] = FlowStep(InterfaceStep(true, cast(int) (span + 0.5),
@@ -3841,5 +3841,43 @@ version (unittest) static if (canShape)
             const spaced = canvas.flowWidthPx(supplementStep, hidden.text, ClusterDirection.automatic, 3);
             assert(spaced == 3 * hidden.graphemes, format("%s", spaced));
         }
+    }
+}
+
+/// A tall face at a large size: its ascent, in 1/64 px, passes `int`'s
+/// range before the division by the em brings it back, so the step's
+/// ascent is computed wide, as its span and `flowSizeMetrics` are.
+@("ui_vulkan.canvas.aLargeStepsAscentDoesNotWrap")
+@system unittest
+{
+    static if (canShape)
+    {
+        import std.format : format;
+
+        auto bytes = testFont("NotoSans.ttf").dup;
+        // The `hhea` table's ascender (offset 4), raised to 32000 units.
+        const tables = bytes[4] << 8 | bytes[5];
+        bool raised;
+        foreach (t; 0 .. tables)
+        {
+            const record = bytes[12 + 16 * t .. 12 + 16 * (t + 1)];
+            if (record[0 .. 4] != cast(const(ubyte)[]) "hhea")
+                continue;
+            const at = record[8] << 24 | record[9] << 16 | record[10] << 8 | record[11];
+            bytes[at + 4 .. at + 6] = [32_000 >> 8, 32_000 & 0xFF];
+            raised = true;
+        }
+        assert(raised);
+        VulkanCanvas!DeviceMemoryBackend canvas;
+        scope (exit) foreach (ref slot; canvas.shapers_) slot.release();
+        wireForMeasuring(canvas);
+        const face = canvas.flowFace(bytes, 0, null, 0);
+        assert(face >= 0);
+        enum size64 = 70_000; // 32000 × 70000 > int.max
+        const step = canvas.flowSizeStep(face, size64);
+        assert(step >= 0);
+        const metrics = canvas.flowSizeMetrics(step);
+        const ascent = canvas.interfaceStep(step).ascent;
+        assert(ascent > 0 && ascent == (metrics[0] + 32) / 64, format("%s vs %s", ascent, metrics[0]));
     }
 }
