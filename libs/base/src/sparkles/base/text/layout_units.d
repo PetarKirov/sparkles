@@ -15,6 +15,8 @@ represented. No rounded arithmetic is used for rational comparisons.
 */
 module sparkles.base.text.layout_units;
 
+import core.bitop : bsr;
+
 import std.math.exponential : frexp;
 import std.math.traits : isFinite;
 
@@ -68,6 +70,7 @@ struct Rational
         => numerator.valid() && !denominator.isZero();
 }
 
+pragma(inline, true)
 I128 signedWide(long value)
 {
     // Avoid negating long.min in signed arithmetic.
@@ -82,6 +85,7 @@ private I128 canonical(I128 value)
     return value;
 }
 
+pragma(inline, true)
 int compare(U128 a, U128 b)
 {
     if (a.hi != b.hi)
@@ -100,6 +104,7 @@ int compare(I128 a, I128 b)
     return a.negative ? -order : order;
 }
 
+pragma(inline, true)
 UnitStatus checkedAdd(U128 a, U128 b, ref U128 result)
 {
     const lo = a.lo + b.lo;
@@ -120,8 +125,14 @@ UnitStatus checkedSubtract(U128 a, U128 b, ref U128 result)
 }
 
 /// Exact full product of two unsigned64 operands (never exhausts).
+pragma(inline, true)
 UnitStatus checkedMultiply(ulong a, ulong b, ref U128 result)
 {
+    if (!((a | b) >> 32))
+    {
+        result = U128(a * b, 0); // two 32-bit operands: one native product
+        return UnitStatus.ok;
+    }
     const a0 = cast(ulong) cast(uint) a;
     const a1 = a >> 32;
     const b0 = cast(ulong) cast(uint) b;
@@ -138,6 +149,8 @@ UnitStatus checkedMultiply(U128 a, U128 b, ref U128 result)
 {
     if (a.hi && b.hi)
         return UnitStatus.arithmeticExhausted;
+    if (!a.hi && !b.hi)
+        return checkedMultiply(a.lo, b.lo, result);
     U128 product, crossA, crossB;
     checkedMultiply(a.lo, b.lo, product);
     checkedMultiply(a.hi, b.lo, crossA);
@@ -178,31 +191,47 @@ UnitStatus checkedDivide(U128 dividend, U128 divisor,
         remainder = U128.init;
         return UnitStatus.ok;
     }
-    U128 q, r;
-    // Restoring division. Carry retains the 129th bit of the trial remainder.
-    for (uint bit = 128; bit != 0; )
+    // Shift-subtract long division from the quotient's top bit: the divisor
+    // aligned under the dividend's highest bit, one step per quotient bit
+    // (not one per dividend bit). `dividend >= divisor` here, so the aligned
+    // divisor never exceeds the dividend and cannot overflow.
+    const shift = bitLength(dividend) - bitLength(divisor);
+    U128 d = shiftLeft(divisor, shift), r = dividend, q;
+    for (uint bit = shift + 1; bit != 0; )
     {
         --bit;
-        const incoming = bit >= 64 ? (dividend.hi >> (bit - 64)) & 1
-            : (dividend.lo >> bit) & 1;
-        const carry = (r.hi >> 63) != 0;
-        r.hi = (r.hi << 1) | (r.lo >> 63);
-        r.lo = (r.lo << 1) | incoming;
-        if (carry || compare(r, divisor) >= 0)
+        if (compare(r, d) >= 0)
         {
-            // Modular limb subtraction is exact after discarding the trial carry.
-            const borrow = r.lo < divisor.lo ? 1UL : 0UL;
-            r.lo -= divisor.lo;
-            r.hi = r.hi - divisor.hi - borrow;
+            const borrow = r.lo < d.lo ? 1UL : 0UL;
+            r.lo -= d.lo;
+            r.hi = r.hi - d.hi - borrow;
             if (bit >= 64)
                 q.hi |= 1UL << (bit - 64);
             else
                 q.lo |= 1UL << bit;
         }
+        d.lo = (d.lo >> 1) | (d.hi << 63);
+        d.hi >>= 1;
     }
     quotient = q;
     remainder = r;
     return UnitStatus.ok;
+}
+
+// The number of significant bits of `value` (0 for zero).
+private uint bitLength(U128 value)
+{
+    return value.hi ? 65 + bsr(value.hi) : value.lo ? 1 + bsr(value.lo) : 0;
+}
+
+// `value << shift`, for `shift < 128`, discarding bits shifted out.
+private U128 shiftLeft(U128 value, uint shift)
+{
+    if (shift == 0)
+        return value;
+    if (shift >= 64)
+        return U128(0, value.lo << (shift - 64));
+    return U128(value.lo << shift, (value.hi << shift) | (value.lo >> (64 - shift)));
 }
 
 UnitStatus checkedDivide(U128 a, U128 b, ref U128 result)
@@ -214,6 +243,7 @@ UnitStatus checkedDivide(U128 a, U128 b, ref U128 result)
     return status;
 }
 
+pragma(inline, true)
 UnitStatus checkedSquare(ulong value, ref U128 result)
     => checkedMultiply(value, value, result);
 
@@ -903,4 +933,37 @@ unittest
         == UnitStatus.arithmeticExhausted && cells.value == 2);
     assert(checkedAdd(CellExtent(ulong.max), CellExtent(1), cells)
         == UnitStatus.arithmeticExhausted && cells.value == 2);
+}
+
+@("layout_units.wide.divisionIdentity")
+@safe pure nothrow @nogc unittest
+{
+    // Quotient and remainder satisfy q·d + r = n with r < d, across operand
+    // sizes from one bit to the full 128 (a 64-bit xorshift supplies them).
+    ulong state = 0x9E37_79B9_7F4A_7C15;
+    ulong next()
+    {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        return state;
+    }
+    U128 sized(uint bits)
+    {
+        U128 v = U128(next(), next());
+        if (bits < 64)
+            return U128(v.lo & ((1UL << bits) - 1), 0);
+        return bits < 128 ? U128(v.lo, v.hi & ((1UL << (bits - 64)) - 1)) : v;
+    }
+    foreach (round; 0 .. 2000)
+    {
+        const n = sized(1 + cast(uint) (next() % 128));
+        auto d = sized(1 + cast(uint) (next() % 128));
+        if (d.isZero()) d = U128(1, 0);
+        U128 q, r, back;
+        assert(checkedDivide(n, d, q, r) == UnitStatus.ok);
+        assert(compare(r, d) < 0);
+        assert(checkedMultiply(q, d, back) == UnitStatus.ok);
+        assert(checkedAdd(back, r, back) == UnitStatus.ok && back == n);
+    }
 }

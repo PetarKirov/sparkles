@@ -2,6 +2,8 @@
 module sparkles.base.text.wrap_solver;
 
 public import sparkles.base.text.wrap_plan;
+import core.bitop : bsf;
+
 import sparkles.base.text.layout_units;
 import sparkles.base.text.utf : utfStorageOverlaps, utfObjectStorage, UtfMode, UtfStatus, decodeToken;
 
@@ -93,12 +95,13 @@ struct WrapMeasurement
     bool safeBreak = true;
     bool allowOverfull;
     /// Exact certificate: for this start, neither this nor a later endpoint can
-    /// fit its geometry. Alone it prunes only after a non-overfull greedy choice.
-    /// Arbitrary providers default to no certificate.
+    /// fit its geometry, even shrunk to its limit. Alone it prunes only after a
+    /// non-overfull greedy choice. Arbitrary providers default to no certificate.
     bool noFollowingFit;
     /// Exact certificate: neither this nor a later endpoint can be a legal
-    /// overfull choice. Together with noFollowingFit it excludes the whole tail,
-    /// even when greedy has only an overfull choice or no choice yet.
+    /// overfull choice. Together with noFollowingFit it excludes the whole tail
+    /// for every solver (Knuth–Plass's scan of a start ends there), and for
+    /// greedy even when it has only an overfull choice or no choice yet.
     bool noOverfullTail;
     size_t work;
     ulong nextProviderState, visualMap;
@@ -115,6 +118,15 @@ struct WrapProvider
     WrapResult delegate(const ref MeasurableInput, WrapCandidate,
         WrapGeometry, size_t remainingWork, ref WrapMeasurement) @safe nothrow @nogc measure;
     WrapResult delegate(WrapStartState, WrapEndpoint, ref WrapGeometry) @safe nothrow @nogc geometry;
+    /// `measure` reads neither the start's `paragraphLine` nor its
+    /// `totalLines`. With no `geometry` callback, repeating geometries and no
+    /// line bounds, a single-plan search then keeps one label for starts that
+    /// differ only in those counts past the geometries' last lines: their
+    /// futures are the same, so only the better prefix can win. A paragraph's
+    /// labels stop multiplying by its line count. Last, so the positional
+    /// form `WrapProvider(additive, monotone, exact, measure, geometry)` keeps
+    /// its meaning.
+    bool lineIndependent;
 }
 struct WrapSolverOptions
 {
@@ -170,8 +182,10 @@ private WrapResult invalid() => WrapResult(status: WrapStatus.invalidInput, phas
 private WrapResult scratchFailure(size_t n = 1) => WrapResult(status: WrapStatus.needScratch, required: n);
 private WrapResult budget(WrapBudgetKind kind, size_t used, size_t limit)
     => WrapResult(status: WrapStatus.budgetExhausted, phase: WrapPhase.selection, kind: kind, used: used, limit: limit);
-bool solverStorageAvoids(T)(WrapSolverScratch scratch, scope const(T)[] borrowed)
+bool solverStorageAvoids(T)(scope const ref WrapSolverScratch scratch, scope const(T)[] borrowed)
 {
+    // Called per candidate line: by reference, and nothing to check when empty.
+    if (!borrowed.length) return true;
     return wrapStorageAvoids(borrowed, scratch.states, scratch.selected, scratch.ranked,
         scratch.ordering, scratch.temporary, scratch.ids, scratch.temporaryIds,
         scratch.candidatePrimitives, scratch.candidateGlues, scratch.glueWidths, scratch.sourceTransforms,
@@ -238,6 +252,12 @@ private bool measuredStorageAvoids(Slices...)(scope const(WrapSearchState)[] sta
 
 private bool uniqueIds(scope ulong[] ids, scope ulong[] temporary)
 {
+    // Ids are usually numbered in order: strictly increasing ones are unique.
+    {
+        size_t i = 1;
+        while (i < ids.length && ids[i] > ids[i - 1]) ++i;
+        if (i >= ids.length) return true;
+    }
     foreach (digit; 0U .. 8U)
     {
         size_t[256] bins;
@@ -255,6 +275,9 @@ private bool sourceBoundary(scope const ref MeasurableInput input, size_t positi
 {
     if (position > input.source.bytes.length) return false;
     if (!position || position == input.source.bytes.length) return true;
+    // Only a continuation byte can sit inside an encoded scalar.
+    const unit = cast(ubyte) input.source.bytes[position];
+    if (unit < 0x80 || unit > 0xBF) return true;
     const start = position > 3 ? position - 3 : 0;
     foreach (offset; start .. position)
     {
@@ -357,6 +380,13 @@ private WrapResult validate(scope const ref MeasurableInput input,
     size_t sourceOffset;
     while (sourceOffset < input.source.bytes.length)
     {
+        // An ASCII byte past the first decodes as itself in every mode (the
+        // first decode has checked the mode).
+        if (sourceOffset && cast(ubyte) input.source.bytes[sourceOffset] < 0x80)
+        {
+            ++sourceOffset;
+            continue;
+        }
         const decoded = decodeToken(input.source.bytes[sourceOffset .. $], input.malformed, true, sourceOffset);
         if (decoded.result.status != UtfStatus.ok)
             return WrapResult(status: WrapStatus.invalidEncoding, phase: WrapPhase.validation,
@@ -399,14 +429,20 @@ private WrapResult validate(scope const ref MeasurableInput input,
             || e.sourceEnd != input.source.bytes.length)) return invalid();
     }
     if (!input.endpoints[$ - 1].terminal) return invalid();
-    foreach (i, ref const p; input.primitives)
-        if (p.kind == PrimitiveKind.penalty || p.kind == PrimitiveKind.discretionary)
-        {
-            bool found;
-            foreach (ref const e; input.endpoints)
-                if (e.end == i + 1 && e.tag == p.opportunity) found = true;
-            if (!found && p.opportunity != OpportunityTag.forbidden) return invalid();
-        }
+    // Endpoints are ordered by end (checked above): one merged walk finds
+    // each penalty's endpoints, not a scan of all of them per penalty.
+    {
+        size_t k;
+        foreach (i, ref const p; input.primitives)
+            if (p.kind == PrimitiveKind.penalty || p.kind == PrimitiveKind.discretionary)
+            {
+                while (k < input.endpoints.length && input.endpoints[k].end < i + 1) ++k;
+                bool found;
+                for (size_t j = k; j < input.endpoints.length && input.endpoints[j].end == i + 1; ++j)
+                    if (input.endpoints[j].tag == p.opportunity) found = true;
+                if (!found && p.opportunity != OpportunityTag.forbidden) return invalid();
+            }
+    }
     size_t end;
     foreach (ref const record; input.sourceRecords)
     {
@@ -502,24 +538,45 @@ private WrapResult fixedMeasure(const(WrapPrimitive)[] pieces,
     return WrapResult.init;
 }
 
-private WrapResult mul(ulong a, ulong b, ref U128 outValue)
+// A 64 × 64-bit product always fits 128 bits: true, as a check reads.
+private bool mul(ulong a, ulong b, ref U128 outValue)
+    => checkedMultiply(a, b, outValue) == UnitStatus.ok;
+// `high - low` when it is a nonnegative 64-bit value; false otherwise.
+private bool distance(long high, long low, ref ulong result)
 {
-    return checkedMultiply(U128(a), U128(b), outValue) == UnitStatus.ok ? WrapResult.init : arithmetic();
-}
-private WrapResult distance(long high, long low, ref ulong result)
-{
+    if (high >= low && (high ^ low) >= 0) // same signs: the difference cannot overflow
+    {
+        result = cast(ulong) (high - low);
+        return true;
+    }
     I128 difference;
     if (checkedSubtract(signedWide(high), signedWide(low), difference) != UnitStatus.ok
-        || difference.negative || difference.magnitude.hi) return arithmetic();
+        || difference.negative || difference.magnitude.hi) return false;
     result = difference.magnitude.lo;
-    return WrapResult.init;
+    return true;
 }
+// Binary GCD (Stein's): shifts and subtractions, no 64-bit division.
 private ulong divisor64(ulong a, ulong b)
 {
-    while (b) { const remainder = a % b; a = b; b = remainder; }
-    return a;
+    if (!a) return b;
+    if (!b) return a;
+    const shift = bsf(a | b);
+    a >>= bsf(a);
+    while (b)
+    {
+        b >>= bsf(b);
+        if (a > b) { const t = a; a = b; b = t; }
+        b -= a;
+    }
+    return a << shift;
 }
-private WrapResult ratioFor(WrapMeasurement m, long target, WrapSolverOptions options,
+private WrapRatio lowestTerms(WrapRatio ratio)
+{
+    const gcd = divisor64(ratio.numerator, ratio.denominator);
+    if (gcd > 1) { ratio.numerator /= gcd; ratio.denominator /= gcd; }
+    return ratio;
+}
+private WrapResult ratioFor(scope const ref WrapMeasurement m, long target, scope const ref WrapSolverOptions options,
     bool terminal, bool overfull, ref WrapRatio ratio, ref WrapFitness fitness, ref ulong badness)
 {
     if (overfull) { badness = 10000; fitness = WrapFitness.tight; ratio = WrapRatio.init; return WrapResult.init; }
@@ -527,32 +584,76 @@ private WrapResult ratioFor(WrapMeasurement m, long target, WrapSolverOptions op
     { ratio = WrapRatio.init; fitness = WrapFitness.decent; badness = 0; return WrapResult.init; }
     const negative = m.natural > target;
     ulong diff;
-    if (!(negative ? distance(m.natural, target, diff) : distance(target, m.natural, diff)).succeeded) return arithmetic();
+    if (!(negative ? distance(m.natural, target, diff) : distance(target, m.natural, diff))) return arithmetic();
     const coefficient = negative ? m.shrink : m.stretch;
     if (diff && coefficient == 0) return WrapResult(status: WrapStatus.noFeasiblePlan);
     ulong denominator = diff ? cast(ulong) coefficient : 1UL;
-    const gcd = divisor64(diff, denominator);
-    diff /= gcd; denominator /= gcd;
+    // Lowest terms only where the products below could need them: the search
+    // compares ratios by value, and projection publishes them reduced.
+    if ((diff | denominator) >> 40)
+    {
+        const gcd = divisor64(diff, denominator);
+        diff /= gcd; denominator /= gcd;
+    }
     ratio = WrapRatio(diff, denominator, negative);
     U128 lhs, rhs;
     if (negative && diff > denominator) return WrapResult(status: WrapStatus.noFeasiblePlan);
     if (!negative)
     {
-        if (!mul(diff, options.stretchTolerance.denominator, lhs).succeeded
-            || !mul(options.stretchTolerance.numerator, denominator, rhs).succeeded) return arithmetic();
+        if (!mul(diff, options.stretchTolerance.denominator, lhs)
+            || !mul(options.stretchTolerance.numerator, denominator, rhs)) return arithmetic();
         if (compare(lhs, rhs) > 0) return WrapResult(status: WrapStatus.noFeasiblePlan);
     }
     U128 twice;
-    if (!mul(diff, 2, twice).succeeded) return arithmetic();
+    if (!mul(diff, 2, twice)) return arithmetic();
     const halfCompare = compare(twice, U128(denominator));
     fitness = negative ? (halfCompare > 0 ? WrapFitness.tight : WrapFitness.decent)
         : halfCompare <= 0 ? WrapFitness.decent : diff <= denominator ? WrapFitness.loose : WrapFitness.veryLoose;
+    return wrapBadness(ratio, badness);
+}
+
+/**
+Knuth–Plass badness of an adjustment ratio, exactly as the solver charges
+it: `⌈100·|ratio|³⌉`, capped at 10 000. The ratio's terms need not be
+reduced: equal ratios have equal badness. Fails with `arithmeticExhausted`
+only where the solver would.
+*/
+WrapResult wrapBadness(WrapRatio ratio, out ulong badness)
+{
+    ulong diff = ratio.numerator, denominator = ratio.denominator;
+    if (!denominator) return arithmetic();
+    // Lowest terms where the cubes below could need them (the solver has
+    // reduced its own ratios there already: this finds a gcd of 1).
+    if ((diff | denominator) >> 40)
+    {
+        const gcd = divisor64(diff, denominator);
+        diff /= gcd; denominator /= gcd;
+    }
+    // ⌈100·diff³ / denominator³⌉ in 64 bits when the cubes fit: diff³ < 2^63,
+    // 100·denominator³ < 2^64, and the quotient split as 100·q + ⌈100·r / d³⌉.
+    if (diff < 1UL << 21 && denominator < 1UL << 19)
+    {
+        const cube = diff * diff * diff, divisorCube = denominator * denominator * denominator;
+        if (cube > 100 * divisorCube) { badness = 10000; return WrapResult.init; }
+        const q = cube / divisorCube, r = cube % divisorCube;
+        const scaled = 100 * r;
+        const total = 100 * q + scaled / divisorCube + (scaled % divisorCube ? 1 : 0);
+        badness = total > 10000 ? 10000 : total;
+        return WrapResult.init;
+    }
     U128 numerator, divisor, square;
     if (checkedSquare(diff, square) != UnitStatus.ok
         || checkedMultiply(square, U128(diff), numerator) != UnitStatus.ok
         || checkedMultiply(numerator, U128(100), numerator) != UnitStatus.ok
         || checkedSquare(denominator, square) != UnitStatus.ok
         || checkedMultiply(square, U128(denominator), divisor) != UnitStatus.ok) return arithmetic();
+    // Past the cap no division is needed: ⌈n/d⌉ > 10 000 exactly when n > 10 000·d.
+    U128 cap;
+    if (checkedMultiply(divisor, U128(10000), cap) == UnitStatus.ok && compare(numerator, cap) > 0)
+    {
+        badness = 10000;
+        return WrapResult.init;
+    }
     U128 quotient, remainder;
     if (checkedDivide(numerator, divisor, quotient, remainder) != UnitStatus.ok) return arithmetic();
     if (remainder.lo || remainder.hi)
@@ -578,7 +679,7 @@ WrapResult realizeWrapGlue(scope const(MeasuredGlue)[] glues, long natural,
             || glue.minimum < 0 || glue.minimum > glue.natural || glue.maximum < glue.natural) return invalid();
         if (naturalOnly) { widths[i] = glue.natural; continue; }
         U128 stretchProduct, stretchQuotient, remainder;
-        if (!mul(tolerance.numerator, cast(ulong) glue.stretch, stretchProduct).succeeded
+        if (!mul(tolerance.numerator, cast(ulong) glue.stretch, stretchProduct)
             || checkedDivide(stretchProduct, U128(tolerance.denominator), stretchQuotient, remainder) != UnitStatus.ok)
             return arithmetic();
         U128 widenedUpper;
@@ -587,18 +688,38 @@ WrapResult realizeWrapGlue(scope const(MeasuredGlue)[] glues, long natural,
             ? cast(long) widenedUpper.lo : glue.maximum;
         const lower = glue.minimum > glue.natural - glue.shrink ? glue.minimum : glue.natural - glue.shrink;
         U128 product;
-        if (!mul(ratio.numerator, cast(ulong) (ratio.negative ? glue.shrink : glue.stretch), product).succeeded)
+        if (!mul(ratio.numerator, cast(ulong) (ratio.negative ? glue.shrink : glue.stretch), product))
             return arithmetic();
-        Rational adjusted = Rational(I128(product, ratio.negative), U128(ratio.denominator));
-        Rational base = Rational(signedWide(glue.natural), U128(1)), ideal;
         long width;
-        int lowerCompare, upperCompare;
-        if (checkedAdd(base, adjusted, ideal) != UnitStatus.ok
-            || checkedCompare(ideal, Rational(signedWide(lower), U128(1)), lowerCompare) != UnitStatus.ok
-            || checkedCompare(ideal, Rational(signedWide(upper), U128(1)), upperCompare) != UnitStatus.ok) return arithmetic();
-        if (lowerCompare < 0) width = lower;
-        else if (upperCompare > 0) width = upper;
-        else if (checkedRound(ideal, width) != UnitStatus.ok) return arithmetic();
+        enum ulong small = 1UL << 62;
+        if (!product.hi && product.lo < small && cast(ulong) glue.natural < small)
+        {
+            // The ideal width, natural ± product/denominator, as its floor and
+            // the fraction above it, in 64 bits: the same clamping and
+            // ties-to-even rounding as the rational path below.
+            const q = product.lo / ratio.denominator, r = product.lo % ratio.denominator;
+            long floor = ratio.negative ? glue.natural - cast(long) q - (r ? 1 : 0) : glue.natural + cast(long) q;
+            const fraction = ratio.negative && r ? ratio.denominator - r : r;
+            if (floor < lower) width = lower;
+            else if (floor > upper || (floor == upper && fraction)) width = upper;
+            else
+            {
+                const rest = ratio.denominator - fraction;
+                width = fraction > rest || (fraction && fraction == rest && (floor & 1)) ? floor + 1 : floor;
+            }
+        }
+        else
+        {
+            Rational adjusted = Rational(I128(product, ratio.negative), U128(ratio.denominator));
+            Rational base = Rational(signedWide(glue.natural), U128(1)), ideal;
+            int lowerCompare, upperCompare;
+            if (checkedAdd(base, adjusted, ideal) != UnitStatus.ok
+                || checkedCompare(ideal, Rational(signedWide(lower), U128(1)), lowerCompare) != UnitStatus.ok
+                || checkedCompare(ideal, Rational(signedWide(upper), U128(1)), upperCompare) != UnitStatus.ok) return arithmetic();
+            if (lowerCompare < 0) width = lower;
+            else if (upperCompare > 0) width = upper;
+            else if (checkedRound(ideal, width) != UnitStatus.ok) return arithmetic();
+        }
         LayoutUnit sum;
         if (checkedAdd(LayoutUnit(total), LayoutUnit(width - glue.natural), sum) != UnitStatus.ok) return arithmetic();
         total = sum.raw;
@@ -608,7 +729,7 @@ WrapResult realizeWrapGlue(scope const(MeasuredGlue)[] glues, long natural,
     if (naturalOnly) return WrapResult.init;
     const negative = total > target;
     ulong residual;
-    if (!(negative ? distance(total, target, residual) : distance(target, total, residual)).succeeded) return arithmetic();
+    if (!(negative ? distance(total, target, residual) : distance(target, total, residual))) return arithmetic();
     ulong maximum;
     U128 capacity;
     foreach (i, ref const glue; glues)
@@ -624,6 +745,7 @@ WrapResult realizeWrapGlue(scope const(MeasuredGlue)[] glues, long natural,
         if (checkedAdd(capacity, U128(c), capacity) != UnitStatus.ok) return arithmetic();
     }
     if (compare(U128(residual), capacity) > 0) return WrapResult(status: WrapStatus.noFeasiblePlan);
+    if (!residual) return WrapResult.init; // the rounded widths meet the target already
     ulong lo, hi = maximum;
     while (lo < hi)
     {
@@ -651,8 +773,8 @@ WrapResult realizeWrapGlue(scope const(MeasuredGlue)[] glues, long natural,
     return left ? WrapResult(status: WrapStatus.noFeasiblePlan) : WrapResult.init;
 }
 
-private WrapResult costEdge(scope const ref WrapSearchState parent, WrapEndpoint endpoint,
-    WrapGeometry geometry, WrapMeasurement m, WrapSolverOptions options,
+private WrapResult costEdge(scope const ref WrapSearchState parent, scope const ref WrapEndpoint endpoint,
+    scope const ref WrapGeometry geometry, scope const ref WrapMeasurement m, scope const ref WrapSolverOptions options,
     bool overfullAllowed, ref WrapSearchState state, scope long[] glueWidths)
 {
     state.objective = parent.objective;
@@ -707,7 +829,7 @@ private WrapResult costEdge(scope const ref WrapSearchState parent, WrapEndpoint
         U128 cost = U128(state.objective.costLow, state.objective.costHigh), square;
         ulong slack;
         if (!endpoint.paragraphEnd && !geometry.unbounded && m.natural < geometry.capacity)
-            if (!distance(geometry.capacity, m.natural, slack).succeeded) return arithmetic();
+            if (!distance(geometry.capacity, m.natural, slack)) return arithmetic();
         if (checkedSquare(slack, square) != UnitStatus.ok || checkedAdd(cost, square, cost) != UnitStatus.ok)
             return arithmetic();
         state.objective.costLow = cost.lo; state.objective.costHigh = cost.hi;
@@ -831,6 +953,36 @@ private void rankGroup(scope const ref MeasurableInput input, scope WrapSearchSt
         }
         return;
     }
+    // A small group sorts by comparison: 48 radix passes over 256 bins each
+    // cost more than the group's whole insertion sort.
+    if (count <= 32)
+    {
+        foreach (kind; 0U .. 3U)
+        {
+            foreach (position; 1 .. count)
+            {
+                const moving = group[position];
+                size_t at = position;
+                while (at && compareRankKey(input, states, moving, group[at - 1], kind) < 0)
+                {
+                    group[at] = group[at - 1];
+                    --at;
+                }
+                group[at] = moving;
+            }
+            size_t rank;
+            foreach (position; 0 .. count)
+            {
+                if (position && compareRankKey(input, states, group[position], group[position - 1], kind))
+                    ++rank;
+                ref state = states[group[position]];
+                if (kind == 0) state.sourceRank = rank;
+                else if (kind == 1) state.alternativeRank = rank;
+                else state.ordinalRank = rank;
+            }
+        }
+        return;
+    }
     foreach (kind; 0U .. 3U)
     {
         foreach (digit; 0U .. 16U)
@@ -860,6 +1012,27 @@ private void rankGroup(scope const ref MeasurableInput input, scope WrapSearchSt
             else state.ordinalRank = rank;
         }
     }
+}
+// The order `rankGroup`'s radix sort gives: the parent's rank on `kind`, then
+// the state's own key (its 16 digits, most significant first).
+private int compareRankKey(scope const ref MeasurableInput input,
+    scope const(WrapSearchState)[] states, size_t a, size_t b, uint kind)
+{
+    ulong own(size_t index)
+    {
+        ref const endpoint = input.endpoints[states[index].endpoint];
+        return kind == 0 ? ~cast(ulong) endpoint.sourceEnd : kind == 1 ? endpoint.alternativeId
+            : cast(ulong) states[index].endpoint;
+    }
+    ulong parentRank(size_t index)
+    {
+        ref const p = states[states[index].predecessor];
+        return kind == 0 ? p.sourceRank : kind == 1 ? p.alternativeRank : p.ordinalRank;
+    }
+    const pa = parentRank(a), pb = parentRank(b);
+    if (pa != pb) return pa < pb ? -1 : 1;
+    const oa = own(a), ob = own(b);
+    return oa == ob ? 0 : oa < ob ? -1 : 1;
 }
 private int comparePath(scope const ref MeasurableInput input,
     scope const(WrapSearchState)[] states, size_t a, size_t b)
@@ -897,9 +1070,25 @@ private void sortCompletePaths(scope const ref MeasurableInput input,
     }
 }
 
-private size_t futureHash(scope const ref WrapSearchState state)
+// Two starts whose futures are equal: `lineClamp` is the last line index the
+// geometries tell apart (size_t.max when the counts must match).
+private bool sameFuture(scope const ref WrapStartState a, scope const ref WrapStartState b, size_t lineClamp)
 {
-    const s = state.next;
+    if (lineClamp == size_t.max) return a == b;
+    WrapStartState x = a, y = b;
+    x.paragraphLine = x.paragraphLine < lineClamp ? x.paragraphLine : lineClamp;
+    y.paragraphLine = y.paragraphLine < lineClamp ? y.paragraphLine : lineClamp;
+    x.totalLines = y.totalLines = 0;
+    return x == y;
+}
+private size_t futureHash(scope const ref WrapSearchState state, size_t lineClamp)
+{
+    WrapStartState s = state.next;
+    if (lineClamp != size_t.max)
+    {
+        s.paragraphLine = s.paragraphLine < lineClamp ? s.paragraphLine : lineClamp;
+        s.totalLines = 0;
+    }
     return s.primitive ^ (s.paragraphLine * 131) ^ (s.totalLines * 8191)
         ^ (s.previousEndpoint * 524287) ^ cast(size_t) s.providerState
         ^ cast(size_t) s.geometryState ^ cast(size_t) s.continuationId
@@ -962,6 +1151,18 @@ private WrapResult search(const ref MeasurableInput input,
         && options.solver != WrapSolver.greedy;
     if (dominate && !scratch.ordering.length) return scratchFailure();
     if (dominate) scratch.ordering[] = size_t.max;
+    // Line counts drop out of a label's future when nothing can read them.
+    size_t lineClamp = size_t.max;
+    if (dominate && provider.lineIndependent && provider.geometry is null && options.minimumLines <= 1
+        && options.maximumLines == size_t.max)
+    {
+        lineClamp = 0;
+        foreach (ref const sequence; geometries)
+        {
+            if (!sequence.repeatLast || !sequence.lines.length) { lineClamp = size_t.max; break; }
+            if (sequence.lines.length - 1 > lineClamp) lineClamp = sequence.lines.length - 1;
+        }
+    }
     // Validation's radix arena is free until the next validation. Endpoints are
     // ordered by end, so cache the next forced bound once, not once per state.
     if (input.endpoints.length > 1)
@@ -1059,9 +1260,11 @@ private WrapResult search(const ref MeasurableInput input,
                 r = fixedMeasure(scratch.candidatePrimitives[0 .. pieces], scratch.candidateGlues, m);
                 if (!r.succeeded) return r;
             }
-            if (options.solver == WrapSolver.greedy && m.noFollowingFit
-                && (m.noOverfullTail
-                    || greedyChoice != size_t.max && !greedyState.overfull)) break;
+            // Both certificates exclude every later endpoint from any solver's
+            // search: none of them can fit, and none can be set overfull. Alone,
+            // noFollowingFit ends greedy's scan once it holds a fitting choice.
+            if (m.noFollowingFit && (m.noOverfullTail || options.solver == WrapSolver.greedy
+                    && greedyChoice != size_t.max && !greedyState.overfull)) break;
             if (!m.safeBreak) continue;
             long totalStretch, totalShrink;
             foreach (g, ref const glue; m.glues)
@@ -1079,13 +1282,13 @@ private WrapResult search(const ref MeasurableInput input,
             state.predecessor = cursor; state.endpoint = eIndex;
             state.fixedProjection = provider.measure is null;
             state.geometryAlternative = parent.geometryAlternative;
-            state.geometry = geometry; state.measurement = m;
             if (m.natural < 0 && input.dimension == WrapDimension.cells) continue;
             const overfullAllowed = m.allowOverfull
                 || (endpoint.allowOverfull && legalOverfullUnit(input, key));
             r = costEdge(parent, endpoint, geometry, m, options, overfullAllowed, state, scratch.glueWidths);
             if (r.status == WrapStatus.noFeasiblePlan) continue;
             if (!r.succeeded) return r;
+            state.geometry = geometry; state.measurement = m; // only a feasible line keeps them
             state.next = WrapStartState(primitive: endpoint.end,
                 paragraphLine: endpoint.paragraphEnd ? 0 : parent.next.paragraphLine + 1,
                 totalLines: parent.next.totalLines + 1, previousEndpoint: eIndex,
@@ -1112,13 +1315,13 @@ private WrapResult search(const ref MeasurableInput input,
             {
                 if (dominate)
                 {
-                    const bucket = futureHash(state) % scratch.ordering.length;
+                    const bucket = futureHash(state, lineClamp) % scratch.ordering.length;
                     size_t equivalent = scratch.ordering[bucket];
                     while (equivalent != size_t.max)
                     {
                         ref old = scratch.states[equivalent];
                         if (!old.superseded && old.geometryAlternative == state.geometryAlternative
-                            && old.next == state.next)
+                            && sameFuture(old.next, state.next, lineClamp))
                         {
                             if (comparePrefix(input, scratch.states[0 .. n], old, state) <= 0) break;
                             // Only an unvisited label can be replaced in place:
@@ -1376,7 +1579,7 @@ private WrapResult project(const ref MeasurableInput input,
             indentExtent: state.geometry.indentExtent, contentAdvance: advance, endColumn: endColumn.raw,
             capacity: state.geometry.capacity, unbounded: state.geometry.unbounded,
             overfull: state.overfull, emergency: endpoint.origin == OpportunityOrigin.emergency,
-            paragraphEnd: endpoint.paragraphEnd, adjustment: state.ratio, fitness: state.fitness,
+            paragraphEnd: endpoint.paragraphEnd, adjustment: lowestTerms(state.ratio), fitness: state.fitness,
             visualMap: m.visualMap, materializationId: m.materializationId,
             opaqueMaterialization: m.opaqueMaterialization,
             startStyle: begin < fragments ? scratch.projection.fragments[begin].styleBefore : 0,

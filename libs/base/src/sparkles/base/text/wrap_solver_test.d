@@ -14,6 +14,47 @@ version (unittest)
     import std.bigint : BigInt;
     import core.lifetime : move;
 
+    // A Knuth–Plass provider over words and stretchable spaces: each candidate
+    // line measured from prefix sums, its spaces one glue. With `certify` a
+    // line that cannot shrink into its width also certifies the tail.
+    private struct WordProvider
+    {
+        long[] width, stretch, shrink; // prefix sums per primitive boundary
+        MeasuredGlue[] glues;
+        size_t used;
+        bool certify;
+
+        WrapResult measure(const ref MeasurableInput input, WrapCandidate key, WrapGeometry geometry,
+            size_t remainingWork, ref WrapMeasurement m) @safe nothrow @nogc
+        {
+            const from = key.start.primitive, end = input.endpoints[key.endpoint].contentEnd;
+            const first = key.endpoint == 0 || input.endpoints[key.endpoint - 1].end <= from;
+            m = WrapMeasurement.init;
+            m.work = 1;
+            m.opaqueMaterialization = true;
+            m.materializationId = 1;
+            m.natural = width[end] - width[from];
+            m.stretch = stretch[end] - stretch[from];
+            m.shrink = shrink[end] - shrink[from];
+            if (m.natural - m.shrink > geometry.capacity)
+            {
+                if (!first)
+                {
+                    // Wider than the line even shrunk, and more than one word: no line.
+                    m.safeBreak = false;
+                    m.noFollowingFit = m.noOverfullTail = certify;
+                    return WrapResult.init;
+                }
+                m.allowOverfull = true;
+            }
+            const spaces = 3 * m.shrink; // a space is 3 wide and shrinks by 1
+            glues[used] = MeasuredGlue(spaces, m.stretch, m.shrink, spaces - m.shrink, long.max, 0);
+            m.glues = glues[used .. used + 1];
+            ++used;
+            return WrapResult.init;
+        }
+    }
+
     @system:
 
     private WrapLimits grants() @safe pure nothrow @nogc
@@ -109,6 +150,23 @@ version (unittest)
         assert(stale.status == WrapStatus.stalePlan && extent == 23 && shortOutput[] == "!!!!!!!!!!!!!!!!!!!!!!");
     }
     @("text.wrap.realCellDriverStyleClusterAndAtomicEmission") unittest { runOwnedWrappingSmoke(); }
+
+    // Badness is ⌈100·r³⌉, capped: a tiny positive ratio costs 1, and the
+    // ratio's terms (reduced or not, either arithmetic path) do not matter.
+    @("text.wrap.wrapBadness.exactCeiling") @safe nothrow @nogc unittest
+    {
+        ulong b;
+        assert(wrapBadness(WrapRatio(0, 1), b).succeeded && b == 0);
+        assert(wrapBadness(WrapRatio(1, 10_240), b).succeeded && b == 1);
+        assert(wrapBadness(WrapRatio(1, 2), b).succeeded && b == 13);           // 12.5
+        assert(wrapBadness(WrapRatio(1UL << 41, 1UL << 42), b).succeeded && b == 13);
+        assert(wrapBadness(WrapRatio(1, 1, true), b).succeeded && b == 100);
+        assert(wrapBadness(WrapRatio(5, 1), b).succeeded && b == 10_000);
+        assert(wrapBadness(WrapRatio(1UL << 21, (1UL << 21) - 1), b).succeeded && b == 101);
+        // Past 128-bit cubes the solver gives up too.
+        assert(!wrapBadness(WrapRatio(1UL << 50, (1UL << 50) - 1), b).succeeded);
+        assert(!wrapBadness(WrapRatio(1, 0), b).succeeded);
+    }
 
     @("text.wrap.lendCellWrapPlan.lendsWhatCellWrapPlanCopies") @safe unittest
     {
@@ -376,6 +434,113 @@ version (unittest)
         long[4] realized;
         assert(realizeWrapGlue(glues[], 2, M + 2, WrapRatio(M, M + 1), WrapRatio(M, 1), realized[]).succeeded);
         assert(realized[0 .. 2] == [1L, M + 1]);
+    }
+
+    @("text.wrap.providerPositionalFormKeepsItsFields")
+    @safe pure nothrow @nogc
+    unittest
+    {
+        // An opt-in flag appended later must not shift the delegates.
+        static WrapResult measure(const ref MeasurableInput, WrapCandidate, WrapGeometry, size_t,
+            ref WrapMeasurement) @safe nothrow @nogc => WrapResult.init;
+        static WrapResult geometry(WrapStartState, WrapEndpoint, ref WrapGeometry) @safe nothrow @nogc
+            => WrapResult.init;
+        import std.functional : toDelegate;
+        const provider = WrapProvider(false, false, true, toDelegate(&measure), toDelegate(&geometry));
+        assert(provider.exact && !provider.lineIndependent);
+        assert(provider.measure !is null && provider.geometry !is null);
+    }
+
+    @("text.wrap.knuthPlassLineIndependentAndTailCertificatesKeepThePlan") unittest
+    {
+        // Sixty words of 2–9 units between spaces of 3 (stretch 2, shrink 1).
+        enum words = 60;
+        WrapPrimitive[] primitives;
+        WrapEndpoint[] endpoints;
+        SourceRecord[] records;
+        char[] source;
+        auto provider = WordProvider(new long[](1), new long[](1), new long[](1), new MeasuredGlue[](1 << 16));
+        foreach (w; 0 .. words)
+        {
+            const advance = 2 + (w * 7) % 8;
+            const at = source.length;
+            foreach (_; 0 .. advance)
+                source ~= 'x';
+            primitives ~= WrapPrimitive(kind: PrimitiveKind.box, id: primitives.length + 1,
+                dimension: WrapDimension.physical, advance: advance, fragment: WrapFragment(kind: FragmentKind.bytes,
+                    sourceStart: at, sourceEnd: source.length, provenance: ProvenanceKind.original));
+            records ~= SourceRecord(at, source.length);
+            provider.width ~= provider.width[$ - 1] + advance;
+            provider.stretch ~= provider.stretch[$ - 1];
+            provider.shrink ~= provider.shrink[$ - 1];
+            const last = w + 1 == words;
+            if (!last)
+            {
+                source ~= ' ';
+                primitives ~= WrapPrimitive(kind: PrimitiveKind.glue, id: primitives.length + 1,
+                    dimension: WrapDimension.physical, advance: 3, stretch: 2, shrink: 1,
+                    fragment: WrapFragment(kind: FragmentKind.glue, sourceStart: source.length - 1,
+                        sourceEnd: source.length, provenance: ProvenanceKind.original));
+                records ~= SourceRecord(source.length - 1, source.length);
+                provider.width ~= provider.width[$ - 1] + 3;
+                provider.stretch ~= provider.stretch[$ - 1] + 2;
+                provider.shrink ~= provider.shrink[$ - 1] + 1;
+            }
+            endpoints ~= WrapEndpoint(end: primitives.length,
+                contentEnd: last ? primitives.length : primitives.length - 1, sourceEnd: source.length,
+                alternativeId: endpoints.length + 1, tag: last ? OpportunityTag.forced : OpportunityTag.optional, terminal: last, paragraphEnd: last);
+        }
+        auto input = MeasurableInput(SourceSnapshot(cast(string) source), primitives, endpoints, records,
+            WrapDimension.physical);
+        size_t solved;
+        bool fewerStates;
+        foreach (capacity; [20L, 31, 45, 64])
+            foreach (bound; [WrapRatio(1, 1), WrapRatio(10, 1)])
+            {
+                WrapGeometry[1] geometry = [WrapGeometry(capacity: capacity)];
+                const options = WrapSolverOptions(solver: WrapSolver.knuthPlass, stretchTolerance: bound,
+                    terminal: TerminalAdjustment.ragged, linePenalty: 10, fitnessDemerit: 10_000);
+                // [certified tail][line independent]
+                WrapPlan[2][2] plans;
+                WrapResult[2][2] results;
+                foreach (certify; 0 .. 2)
+                    foreach (lines; 0 .. 2)
+                    {
+                        provider.used = 0;
+                        provider.certify = certify == 1;
+                        WrapProvider measured;
+                        measured.exact = true;
+                        measured.lineIndependent = lines == 1;
+                        measured.measure = &provider.measure;
+                        results[certify][lines] = trySolveWrap(input, WrapGeometrySequence(geometry[], true), measured,
+                            options, grants(), solverScratch(512, 1 << 16), planStorage(512), plans[certify][lines]);
+                    }
+                assert(results[0][0].succeeded || results[0][0].status == WrapStatus.noFeasiblePlan);
+                const base = plans[0][0];
+                foreach (certify; 0 .. 2)
+                    foreach (lines; 0 .. 2)
+                    {
+                        assert(results[certify][lines].status == results[0][0].status);
+                        if (!results[0][0].succeeded)
+                            continue;
+                        const plan = plans[certify][lines];
+                        assert(plan.objective == base.objective && plan.lines.length == base.lines.length);
+                        foreach (i, ref line; plan.lines)
+                            assert(line.sourceEnd == base.lines[i].sourceEnd
+                                && line.adjustment == base.lines[i].adjustment && line.fitness == base.lines[i].fitness);
+                        // Each saving is real: no more labels, no more candidates measured.
+                        assert(plan.usage.states <= base.usage.states
+                            && plan.usage.measurements <= base.usage.measurements);
+                    }
+                if (results[0][0].succeeded)
+                {
+                    assert(plans[1][1].usage.measurements < base.usage.measurements);
+                    fewerStates |= plans[0][1].usage.states < base.usage.states;
+                    ++solved;
+                }
+            }
+        assert(solved >= 6); // the narrowest column needs a looser bound
+        assert(fewerStates); // labels that differ only in line counts merge
     }
 
     @("text.wrap.rankedAlternativesDistinctEqualBoundaryIdsConstraintsAndAtomicList") unittest

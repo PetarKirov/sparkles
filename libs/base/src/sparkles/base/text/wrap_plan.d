@@ -70,7 +70,7 @@ struct WrapResult
     int callerCode;
     bool exhaustive;
     bool moreAlternatives;
-    bool succeeded() const @safe pure nothrow @nogc => status == WrapStatus.ok;
+    pragma(inline, true) bool succeeded() const @safe pure nothrow @nogc => status == WrapStatus.ok;
 }
 
 /// Every limit is explicit. Defaults intentionally admit no work.
