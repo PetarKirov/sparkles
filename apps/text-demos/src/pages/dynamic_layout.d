@@ -88,6 +88,40 @@ private bool headlineFits(ref const Prepared p, in Placed[] lines, Cursor end) @
     return !nextLine(p, float.infinity, end, rest);
 }
 
+/// The smallest size the headline is fitted at: past it the page draws no title.
+private enum minHeadlineSize = 10.0;
+
+/**
+The largest size in [`low`, `high`] that `fits`, by bisection, and only
+ever a size `fits` accepted. When even `low` does not fit, the minimum
+relaxes: the largest in [`floor`, `low`]. When `floor` does not fit
+either, there is none, and the result is NaN.
+*/
+private double largestFitting(Fits)(scope Fits fits, double low, double high, double floor)
+{
+    // `lo` fits and `hi` does not: the largest fit lies between them.
+    double search(double lo, double hi)
+    {
+        foreach (_; 0 .. 20)
+        {
+            const size = (lo + hi) / 2;
+            if (fits(size))
+                lo = size;
+            else
+                hi = size;
+        }
+        return lo;
+    }
+
+    if (fits(high))
+        return high;
+    if (fits(low))
+        return search(low, high);
+    if (floor < low && fits(floor))
+        return search(floor, low);
+    return double.nan;
+}
+
 /// An obstacle a line band meets: a polygon, or a set of rectangles.
 private struct BandObstacle
 {
@@ -190,7 +224,9 @@ final class DynamicLayout : Page
     the title as laid out around the emblems. Widths are linear in the
     size (text-layout keeps them in design units), so one preparation at
     `probeSize` answers every size with its slot widths scaled by
-    `probeSize / size`.
+    `probeSize / size`. A region too short for the title at the page's
+    minimum size takes a smaller one, down to `minHeadlineSize`; below
+    that there is no fit, and the size is 0.
     */
     private double fitHeadlineFontSize(Kit kit, in FitKey key, const(BandObstacle)[] obstacles)
     {
@@ -209,18 +245,10 @@ final class DynamicLayout : Page
                 probeLines_, probeSize / size);
             return headlineFits(probe_, probeLines_, end);
         }
-        double best = low;
-        if (fits(high))
-            best = high;
-        else
-            foreach (_; 0 .. 20)
-            {
-                const size = (low + high) / 2;
-                if (fits(size))
-                    best = low = size;
-                else
-                    high = size;
-            }
+        // No size fits (a region too short for a line even at the
+        // smallest): 0, and the page draws no title.
+        const found = largestFitting(&fits, low, high, minHeadlineSize);
+        const best = found == found ? found : 0;
         fitKey_ = key;
         fitSize_ = best;
         return best;
@@ -388,13 +416,18 @@ final class DynamicLayout : Page
         const headlineFontSize = spinning && fitSize_ > 0 ? fitSize_
             : fitHeadlineFontSize(kit, fitKey, headlineObstacles[]);
         const headlineLineHeight = headlineFontSize * 0.92;
-        if (headlineFontSize != preparedSize_)
+        // A size of 0 is no fit at all: the title is left out, and the
+        // credit and body start at the headline region's top.
+        if (headlineFontSize > 0)
         {
-            kit.prepare(headline_, headlineText, headlineStyle(headlineFontSize));
-            preparedSize_ = headlineFontSize;
+            if (headlineFontSize != preparedSize_)
+            {
+                kit.prepare(headline_, headlineText, headlineStyle(headlineFontSize));
+                preparedSize_ = headlineFontSize;
+            }
+            layoutColumn(headline_, Cursor.init, headlineRegion, headlineLineHeight, headlineObstacles[],
+                Side.left, headlineLines_);
         }
-        layoutColumn(headline_, Cursor.init, headlineRegion, headlineLineHeight, headlineObstacles[], Side.left,
-            headlineLines_);
         headlineRects_.length = 0;
         headlineRects_.assumeSafeAppend;
         double headlineBottom = headlineRegion.y;
@@ -617,4 +650,26 @@ final class DynamicLayout : Page
     // A word wider than its slot, kept whole: it overflows.
     lines[0].slot = 20;
     assert(!headlineFits(p, lines, at));
+}
+
+@("pages.dynamic_layout.largestFitting")
+@safe unittest
+{
+    import std.math : isNaN;
+
+    // A 16 px headline region holds one line up to 16 / 0.92 px: the
+    // minimum, 23.4 px, does not fit, so the search relaxes it.
+    bool oneLine(double s) => s * 0.92 <= 16;
+    const s = largestFitting(&oneLine, 23.4, 60, minHeadlineSize);
+    assert(oneLine(s) && s > 16 / 0.92 - 0.01, "a size that fits, below the minimum");
+    // Nothing fits even at the floor: no size, rather than an unchecked one.
+    bool never(double) => false;
+    assert(largestFitting(&never, 23.4, 60, minHeadlineSize).isNaN);
+    // The top of the range fits: it is taken.
+    bool always(double) => true;
+    assert(largestFitting(&always, 23.4, 60, minHeadlineSize) == 60);
+    // Between the bounds, the answer is a size that passed.
+    bool upTo40(double s) => s <= 40;
+    const t = largestFitting(&upTo40, 23.4, 60, minHeadlineSize);
+    assert(upTo40(t) && t > 39.99);
 }
