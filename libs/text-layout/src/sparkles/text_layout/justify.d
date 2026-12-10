@@ -182,7 +182,8 @@ struct OptimalBreaker
 
     /**
     Breaks `p` into lines as wide as `widths`, one per line, the last
-    repeating: how a paragraph flows around an obstacle.
+    repeating: how a paragraph flows around an obstacle. The widths count
+    every line the call returns, across forced breaks.
 
     Fails with `invalidArgument` for no widths, a negative or non-finite
     one, options outside their domains or a `pre-wrap` paragraph, and with
@@ -594,8 +595,10 @@ struct OptimalBreaker
             scratch.projection = WrapProjectionScratch(projectionLines_[], projectionFragments_[],
                 projectionRecords_[], projectionStyles_[]);
             auto storage = WrapPlanStorage(planLines_[], planFragments_[], planRecords_[], planStyles_[]);
-            r = trySolveWrap(input, WrapGeometrySequence(geometry_[], true), provider, options, limits, scratch,
-                storage, plan);
+            // One width per output line: a forced break resets the scoring,
+            // never the width schedule.
+            const geometry = WrapGeometrySequence(geometry_[], true, byTotalLine: true);
+            r = trySolveWrap(input, geometry, provider, options, limits, scratch, storage, plan);
             if (r.status == WrapStatus.callbackFailure && gluesFull_)
                 glueCap *= 2;
             else if (r.status == WrapStatus.needScratch)
@@ -1191,4 +1194,32 @@ version (unittest)
     assert(lines[1].range.width == 10);
     assert(lineText(p, lines[1].range) == "\u00ADbb"); // from the soft hyphen, as greedy layout starts it
     assert(lineRuns!((LineRun r) {})(p, lines[1].range) == 10);
+}
+
+// One width per output line, across forced breaks: a separator ends a
+// paragraph-like run for scoring (its last line ragged, its demerits reset),
+// but the line after it takes the next width, as greedy layout's lines do.
+@("text_layout.justify.breakLines.widthsCountEveryLine")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    OptimalBreaker kp;
+    assert(prepare(e, p, "a\u2029bb", f).hasValue);
+    float[2] widths = [5, 10];
+    const lines = kp.breakLines(p, widths[]).value;
+    assert(lines.length == 2);
+    assert(lineText(p, lines[0].range) == "a" && lines[0].range.forced && !lines[0].overfull);
+    assert(lineText(p, lines[1].range) == "bb" && !lines[1].overfull);
+    // The schedule runs on past the break: the third line takes the third width.
+    assert(prepare(e, p, "a\u2029bb cc", f).hasValue);
+    float[3] wide = [5, 10, 10];
+    const more = kp.breakLines(p, wide[]).value;
+    assert(more.length == 3 && !more[1].overfull && !more[2].overfull);
+    assert(lineText(p, more[1].range) == "bb" && lineText(p, more[2].range) == "cc");
+    float[3] narrowLast = [5, 10, 5];
+    const narrow = kp.breakLines(p, narrowLast[]).value;
+    assert(narrow.length == 3 && narrow[2].overfull);
 }
