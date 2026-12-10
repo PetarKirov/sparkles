@@ -58,9 +58,6 @@ final class Demos
     Page[] pages;
     size_t current;
     bool hud = true;
-    /// `--shot`: capture after `shotFrames` frames, then quit.
-    string shotPath;
-    int shotFrames = 30;
 
     private MonoTime start_, last_;
     private bool started_;
@@ -69,7 +66,6 @@ final class Demos
     private PointerKind cursor_;
     private enum tabHeight = 44;
     private HitBox[] tabs_;
-    private int painted_;
     private MarkdownChat preloading_;
 
     ///
@@ -171,14 +167,6 @@ final class Demos
             h.pointerShape(cursor_ == PointerKind.hand ? PointerShape.pointer
                 : cursor_ == PointerKind.grab ? PointerShape.grab
                 : cursor_ == PointerKind.grabbing ? PointerShape.grabbing : PointerShape.default_);
-        }
-        ++painted_;
-        if (shotPath.length)
-        {
-            if (painted_ == shotFrames)
-                h.screenshot(shotPath);
-            if (painted_ > shotFrames + 10)
-                return h.quit();
         }
     }
 

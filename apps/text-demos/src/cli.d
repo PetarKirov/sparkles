@@ -39,11 +39,11 @@ struct TextDemos
     @(Option("font-dir", description: "Where the faces are (default: $SPARKLES_FONTS_PATH).", placeholder: "DIR"))
     string fontDir;
 
-    @(Option("shot", description: "Capture a screenshot here after --shot-frames refreshes, then quit.", placeholder: "PATH"))
+    @(Option("shot", description: "Capture the --shot-frames-th presented frame here, then quit.", placeholder: "PATH"))
     string shot;
 
-    @(Option("shot-frames", description: "Frames to run before --shot captures."))
-    int shotFrames = 30;
+    @(Option("shot-frames", description: "Which presented frame --shot captures: one the window submitted and the swapchain accepted for display, counted by the host (not a paint, and not a refresh seen)."))
+    uint shotFrames = 30;
 
     @(Option("no-hud", description: "Hide the timing readout."))
     bool noHud;
@@ -86,8 +86,6 @@ struct TextDemos
             return failRun("no NotoSans.ttf/NotoSerif.ttf in the font directory: pass --font-dir");
         if (page.length && !demos.select(page))
             return failRun("no page named " ~ page);
-        demos.shotPath = shot;
-        demos.shotFrames = shotFrames;
         demos.hud = !noHud;
         {
             import pages.markdown_chat : chatMessageCount, chatStress_ = chatStress;
@@ -111,10 +109,18 @@ struct TextDemos
             native: native,
             motion: true, // hover, drag
             pointerUnit: PointerUnit.pixels,
-            // A game loop: every page animates or may, and a frame count
-            // (`--shot-frames`) is then a count of refreshes.
+            // A game loop: every page animates or may, drawn every refresh.
             pacing: FramePacing.display,
         };
+        // `--shot` is the host's own capture (`--debug shot=PATH frames=N`):
+        // it counts the frames whose present the swapchain accepted and reads
+        // back the last of them, recorded into that frame's submitted
+        // commands — never a paint abandoned before submission.
+        if (shot.length)
+        {
+            cfg.native.debugging.shot = shot;
+            cfg.native.debugging.frames = shotFrames > 0 ? shotFrames : 1;
+        }
         if (!cfg.gui.noGui && !cfg.gui.tui)
             cfg.gui.gui = true;
         // The window's own faces (the title bar's, the interface's) come
