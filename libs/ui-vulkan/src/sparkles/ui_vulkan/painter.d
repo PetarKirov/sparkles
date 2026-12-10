@@ -1497,7 +1497,11 @@ if (isImageSource!Images)
     {
         uint slot;
         Size size;
-        if (w <= 0 || h <= 0 || alpha <= 0 || !resolveCounted(handle, slot, size))
+        // Every comparison with NaN is false, so each test is the positive
+        // one: a NaN or an infinity fails it and draws nothing.
+        static bool finite(float v) => v > -float.infinity && v < float.infinity;
+        if (!(w > 0 && h > 0 && alpha > 0 && finite(x) && finite(y) && finite(w) && finite(h)
+                && finite(alpha)) || !resolveCounted(handle, slot, size))
             return;
         // Collapsed by what the box covers in display pixels, as the
         // shader decides it, not by the map's determinant: a large box
@@ -1822,6 +1826,17 @@ unittest
     assert(p.instances.length == 2);
     assert(p.report[Degradation.imageDeferred] == before[Degradation.imageDeferred] + 1);
     assert(p.report.anotherFrame);
+
+    // Nor for a place, a size or an alpha that is not a finite number.
+    foreach (bad; [float.nan, float.infinity, -float.infinity])
+    {
+        p.imageMappedPx(ImageHandle(1, 1), bad, 0, 4, 4, turn, 0, 0, 40, 20);
+        p.imageMappedPx(ImageHandle(1, 1), 0, bad, 4, 4, turn, 0, 0, 40, 20);
+        p.imageMappedPx(ImageHandle(1, 1), 0, 0, bad, 4, turn, 0, 0, 40, 20);
+        p.imageMappedPx(ImageHandle(1, 1), 0, 0, 4, bad, turn, 0, 0, 40, 20);
+        p.imageMappedPx(ImageHandle(1, 1), 0, 0, 4, 4, turn, 0, 0, 40, 20, bad);
+    }
+    assert(p.instances.length == 2, "a record from a non-finite argument");
 }
 
 @("ui_vulkan.painter.aMinifyingMapIsNotACollapse")
