@@ -728,6 +728,14 @@ native wake cannot arm on this host — uring without the futex operations
 and its wakes would reach nobody — and a loop created with
 `LoopConfig.nativeWake = false` (`LoopGroupConfig.futexPark = No`).
 
+**The uring wake op re-arms with the word `reap` saw.** Each completion of
+the in-ring `FUTEX_WAIT` is re-armed expecting the wake word as `reap` read it
+on consuming that completion — in `reap` itself or, when the submission queue
+has no room there, at the next flush or wait, bounded or not, which first
+pushes a full queue to the kernel — so a wake that lands while the op is
+unarmed has already moved the word and the re-armed wait completes at once
+instead of sleeping through it.
+
 **The futex hash is pinned first.** From Linux 6.16 a process hashes its
 private futexes globally until its first `CLONE_VM` clone (a thread, the
 ring's own io-wq worker, and on later kernels `vfork`) gives it a private
