@@ -160,47 +160,62 @@ and **102 µs** in sparkles; preparing them takes 596 → **238** ns/unit new an
 Chrome 153 on an M5 Max; sparkles' under Xvfb and lavapipe on x86-64, so
 the comparison is indicative, not like for like):
 
-| Messages | First message on screen   | Memory              | Worst resize frame              |
-| -------- | ------------------------- | ------------------- | ------------------------------- |
-| 10,000   | 0.65–0.74 s → **0.18 s**³ | 48 MB → **37.9 MB** | 7.9–13.1 ms → **0.9 ms** layout |
-| 100,000  | 4.9–5.4 s → **0.80 s**    | 402 MB → **372 MB** | ~55 ms → **6.2–7.3 ms** layout  |
+| Messages | First message: on screen → painted³ | Memory              | Resident memory⁶    | Worst resize frame              |
+| -------- | ----------------------------------- | ------------------- | ------------------- | ------------------------------- |
+| 10,000   | 0.65–0.74 s → **0.13 s**            | 48 MB → **37.9 MB** | 504 MB → **217 MB** | 7.9–13.1 ms → **0.9 ms** layout |
+| 100,000  | 4.9–5.4 s → **0.70 s**              | 402 MB → **372 MB** | — → 838 MB          | ~55 ms → **6.2–7.3 ms** layout  |
 
-³ Time from `main` to the end of the first paint (the page's "first frame"),
-checked build, median of 9 runs (7 at 100,000) on a lightly loaded
+³ Not the same moment: pretext's figure is the first message on screen;
+sparkles' is the time from `main` to the end of the first paint's CPU work
+(the page's "first frame"), stamped before the frame is submitted to the
+GPU, rendered and presented, which this does not count. Checked build,
+median of 9 runs (5 at 100,000) on a lightly loaded
 16-core Ryzen 9 7940HX, under Xvfb with lavapipe, which is slower to start
 than a GPU driver. The text work — opening the faces, generating, parsing and
 preparing the messages — runs on a worker beside the window's start, so the
-first frame waits for whichever ends later:
+first frame waits for whichever ends later; at 10,000 messages that is now
+the window:
 
 | At 10,000 messages (ms)            | Before | After                  |
 | ---------------------------------- | ------ | ---------------------- |
-| Window and Vulkan device, to paint | ≈340⁵  | 125 (88 alone)         |
-| Opening the faces                  | 100⁴   | 40                     |
+| Window and Vulkan device, to paint | ≈340⁵  | 127                    |
+| Opening the faces                  | 100⁴   | 3                      |
 | Generating the messages            | 30⁴    | 24, beside the faces   |
-| Parsing the Markdown               | 40     | 49                     |
-| Preparing (after parsing ends)     | 250    | 74, on 4 workers       |
-| Text work, wall                    | 422    | 166, beside the window |
-| First frame                        | 776    | **178**                |
+| Parsing the Markdown               | 40     | 46                     |
+| Preparing (after parsing ends)     | 250    | 38, on 4 workers       |
+| Text work, wall                    | 422    | 107, beside the window |
+| First frame                        | 776    | **134**                |
 
 ⁴ Reported together as 131 ms. What the window's start lost: binding the
 interface's fallback faces hashed each one whole, byte by byte (170 ms), and
 finding them ran `fc-match` several times (110 ms); the demos now take
 their window's faces from their own bundle. The faces are mapped, not read
-(60 ms). Each preparing worker opens its own `TextEngine` over the same
-faces (`TextEngine.openFacesOf`, about 30 ms, all at once) and prepares
-batches while the parsing thread goes on; one per 2,500 messages, up to 8.
-`--chat-on-paint` builds in the first paint instead, after the window, as
-before: 0.25 s, or 0.42 s on one preparing thread (`--chat-threads 1`).
-Memory counts the prepared paragraphs and the width caches the thread
-keeps (the workers' are freed), where pretext's counts its JavaScript heap;
-the process's resident memory is 648 MB at 10,000 messages, 117 MB more
-than before, from the preparing workers (329 MB on one). The worst resize
-frame is the `--chat-stress` sweep's layout, whose heights are now counted
-on the preparing threads too.
+(60 ms), and a face's shaper no longer allocates a 2.6 MiB point workspace
+it rarely needs (37 ms over the chat's 30 faces). Each preparing worker
+opens its own `TextEngine` over the same faces (`TextEngine.openFacesOf`,
+now about 3 ms) and prepares batches while the parsing thread goes on;
+one per 2,500 messages, up to 8. `--chat-on-paint` builds in the first
+paint instead, after the window, as before. Memory counts the prepared
+paragraphs and the width caches the thread keeps (the workers' are freed),
+where pretext's counts its JavaScript heap. The worst resize frame is the
+`--chat-stress` sweep's layout, whose heights are now counted on the
+preparing threads too.
 
 ⁵ The first frame less the text work and the paint; timestamps put it at
 340 ms too, 170 of them hashing faces and most of the rest waiting on
 `fc-match`.
+
+⁶ The whole process, `VmRSS` when the thread is built (median of 9; the
+run's peak is 287 MB), against the Chromium renderer showing pretext's demo
+(headless Chromium 156, 504 MB, median of 5; with the browser's other
+processes, 991 MB). The demo was built for the browser by stripping its
+TypeScript with Node and loading `marked` 17.0.5 as a module. Before these
+changes the process held 531 MB, then 648 MB with the preparing workers:
+each face's shaper allocated a 2.6 MiB point workspace, 77 MB an engine.
+Of the 217 MB, the collected heap holds about 115 MB live, most of it
+before the chat is built (an empty page holds 100 MB of it, 20 MB of
+which is the window's cell face, Maple Mono, read whole), the C heap
+70 MB (the prepared paragraphs among it), and lavapipe's LLVM 20 MB.
 
 ## Gaps and next steps
 
