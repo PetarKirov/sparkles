@@ -4,10 +4,17 @@ the prepared text in one face at one bidi level, at an x offset from the
 line's left edge.
 
 Runs come out reordered by UAX #9 rules L1 and L2 over the line's pieces:
-white space at the line's end takes the paragraph level, and every maximal
+white space at the line's end takes the level of its bidi paragraph (in
+`pre-wrap`, each newline starts one), and every maximal
 sequence at or above each odd level from the highest down is reversed. A
-right-to-left run is drawn shaped right-to-left in `[x, x + width)`.
+soft-hyphen break's hyphen takes part at the level of the text it breaks.
+A right-to-left run is drawn shaped right-to-left in `[x, x + width)`.
 Pretext leaves this to the browser; a painter here gets it ready to draw.
+
+Positions add up to the width $(REF nextLine, sparkles,text_layout,layout)
+reports: an item's padding opens before its first visible run on the line
+and closes after its last, and `pre-wrap` white space at a line's end takes
+the room layout counted for it.
 
 With a `justify` width, the line's inner spaces stretch alike to fill it (CSS
 `text-align: justify`), or shrink to it when the line is wider (as an
@@ -38,10 +45,18 @@ struct LineRun
     bool box;
     /// The hyphen a soft-hyphen break shows (its text is "-").
     bool hyphen;
-    /// The run starts its item's part of this line: draw the item's leading padding before it.
+    /// The run starts `paddedItem`'s part of this line: draw that item's
+    /// leading padding before it.
     bool itemStart;
-    /// The run ends its item's part of this line.
+    /// The run ends `paddedItem`'s part of this line.
     bool itemEnd;
+    /**
+    The item whose padding (and decoration) the run sits in, which
+    `itemStart` and `itemEnd` open and close: `item`, except for a
+    soft-hyphen break's hyphen, drawn in its own item's font but inside the
+    padding of the text it follows, as layout charges it.
+    */
+    size_t paddedItem;
 
     /// Whether the run reads right to left.
     bool rtl() const @safe pure nothrow @nogc => (level & 1) != 0;
@@ -52,7 +67,9 @@ struct PaintOptions
 {
     /// Stretch (or shrink) inner spaces so the line is this wide; NaN for none.
     float justify = float.nan;
-    /// Keep runs of white space (e.g. to draw selection or debug overlays).
+    /// Report runs of white space too (e.g. to draw selection or debug
+    /// overlays): inner spaces and tabs, and the `pre-wrap` white space a
+    /// line's width counts at its end, never spaces that hang.
     bool keepSpaces;
 }
 
@@ -70,12 +87,11 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
         ubyte level;
         bool space;
         float width;
+        bool hyphen; // the hyphen a soft-hyphen break shows
     }
     UniqueBuffer!(Span, 32) spans;
 
     // 1. The line's pieces, clipped to its cursors, in logical order.
-    const last = line.end.cluster ? line.end.segment : line.end.segment - 1;
-    size_t innerSpaces;
     foreach (s; line.start.segment .. (line.end.cluster ? line.end.segment + 1 : line.end.segment))
     {
         const kind = p.kinds[s];
@@ -103,20 +119,47 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
             spans ~= Span(s, a, b, cast(uint) k, pc.level, space, w);
         }
     }
-    // Trailing white space hangs: drop it, unless kept.
+    // White space after the last visible span: collapsible spaces hang, and
+    // count for nothing, as in layout; pre-wrap spaces and tabs count as far
+    // as layout counts them (trimmed below), except before a hyphen, whose
+    // line ends at its content.
     size_t count = spans.length;
     while (count && spans[count - 1].space)
         --count;
+    size_t total = count;
+    if (!line.hyphenated)
+        while (total < spans.length && p.kinds[spans[total].segment] != SegmentKind.space)
+            ++total;
+    spans.length = total;
+    size_t innerSpaces;
     foreach (ref sp; spans[0 .. count])
         if (sp.space && p.kinds[sp.segment] != SegmentKind.tab)
             ++innerSpaces;
 
-    // Tabs advance to stops, in logical order.
+    // Tabs advance to stops, in logical order; what trails takes no more
+    // than the room layout gave it.
     {
         float x = 0;
         size_t lastItem = size_t.max;
-        foreach (ref sp; spans[0 .. count])
+        foreach (i, ref sp; spans[0 .. total])
         {
+            if (i == count && total > count)
+            {
+                // Layout's width past the content is the room the trailing white space takes.
+                float room = line.width - x;
+                foreach (ref t; spans[count .. total])
+                {
+                    if (p.kinds[t.segment] == SegmentKind.tab)
+                    {
+                        const stop = p.tabStop;
+                        t.width = (stop > 0 ? (cast(int) ((x + 1.0f / 128) / stop) + 1) * stop : x) - x;
+                    }
+                    t.width = t.width < room ? t.width : room > 0 ? room : 0;
+                    room -= t.width;
+                    x += t.width;
+                }
+                break;
+            }
             const kind = p.kinds[sp.segment];
             if (kind == SegmentKind.tab)
             {
@@ -135,15 +178,22 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
         }
     }
 
-    // 2. L1: what remains at the end at the paragraph level; L2: reverse.
-    const base = p.baseLevel;
+    // A soft-hyphen break's hyphen: the line's last span logically, at the
+    // level of the text it breaks, so reordering puts it beside that text.
+    const base = p.baseLevelAt(line.start.segment);
+    if (line.hyphenated)
     {
-        size_t k = count;
-        while (k && spans[k - 1].space)
-            spans[--k].level = base;
+        const shy = line.end.segment - 1;
+        spans ~= Span(shy, 0, 0, 0, count ? spans[count - 1].level : base, false,
+            p.itemInfo[p.itemOf(shy)].hyphenWidth, true);
     }
+    const n = spans.length;
+
+    // 2. L1: white space at the end at the paragraph level; L2: reverse.
+    foreach (ref sp; spans[count .. total])
+        sp.level = base;
     ubyte highest = base, lowestOdd = ubyte.max;
-    foreach (ref sp; spans[0 .. count])
+    foreach (ref sp; spans[0 .. n])
     {
         if (sp.level > highest)
             highest = sp.level;
@@ -151,14 +201,14 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
             lowestOdd = sp.level;
     }
     UniqueBuffer!(uint, 32) order;
-    foreach (i; 0 .. count)
+    foreach (i; 0 .. n)
         order ~= cast(uint) i;
     if (p.hasBidi && lowestOdd != ubyte.max)
     {
         for (int level = highest; level >= lowestOdd; --level)
         {
             size_t i;
-            while (i < count)
+            while (i < n)
             {
                 if (spans[order[i]].level < level)
                 {
@@ -166,7 +216,7 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
                     continue;
                 }
                 size_t j = i;
-                while (j < count && spans[order[j]].level >= level)
+                while (j < n && spans[order[j]].level >= level)
                     ++j;
                 // reverse order[i .. j]
                 for (size_t a = i, b = j - 1; a < b; ++a, --b)
@@ -196,47 +246,81 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
         else if (spaceWidth > 0)
             shrink = room > -spaceWidth ? -room / spaceWidth : 1;
     }
+    // The item whose padding a visible span sits in: a hyphen, which layout
+    // charges no padding of its own, sits in that of the text it follows, or
+    // in none on a line that shows nothing else.
+    enum size_t noPadding = size_t.max - 1;
+    const hyphenPadding = count ? p.itemOf(spans[count - 1].segment) : noPadding;
+    size_t paddedBy(ref const Span sp) => sp.hyphen ? hyphenPadding : p.itemOf(sp.segment);
+    // An item's padding opens before its first visible span on the line, in
+    // visual order, and closes after its last (as CSS pads an inline box that
+    // bidi reordering splits): once per line, as layout charges it, and white
+    // space between takes no part. The line's items are a contiguous range.
+    size_t minItem = size_t.max, maxItem = 0;
+    foreach (ref sp; spans[0 .. n])
+    {
+        const item = sp.space ? noPadding : paddedBy(sp);
+        if (item == noPadding)
+            continue;
+        minItem = item < minItem ? item : minItem;
+        maxItem = item > maxItem ? item : maxItem;
+    }
+    UniqueBuffer!(uint, 16) firstLast; // per item: its first and last visual index
+    if (minItem <= maxItem)
+    {
+        firstLast.length = 2 * (maxItem - minItem + 1);
+        firstLast[][] = uint.max;
+        foreach (vi; 0 .. n)
+        {
+            const sp = spans[order[vi]];
+            const item = sp.space ? noPadding : paddedBy(sp);
+            if (item == noPadding)
+                continue;
+            const k = 2 * (item - minItem);
+            if (firstLast[k] == uint.max)
+                firstLast[k] = cast(uint) vi;
+            firstLast[k + 1] = cast(uint) vi;
+        }
+    }
     float x = 0;
-    foreach (vi; 0 .. count)
+    foreach (vi; 0 .. n)
     {
         const sp = spans[order[vi]];
         const item = p.itemOf(sp.segment);
-        const prevItem = vi ? p.itemOf(spans[order[vi - 1]].segment) : size_t.max;
-        const nextItem = vi + 1 < count ? p.itemOf(spans[order[vi + 1]].segment) : size_t.max;
-        const extra = p.itemInfo[item].extraWidth;
         if (sp.space)
         {
             const kind = p.kinds[sp.segment];
-            const w = kind == SegmentKind.tab ? sp.width : sp.width + stretch - sp.width * shrink;
+            const inner = order[vi] < count && kind != SegmentKind.tab;
+            const w = inner ? sp.width + stretch - sp.width * shrink : sp.width;
             if (options.keepSpaces)
                 onRun(LineRun(p.text[p.piece(sp.segment, sp.piece).start .. p.piece(sp.segment, sp.piece).end], item,
-                    noFace, sp.level,
-                    x, w, false, false, false, false));
+                    noFace, sp.level, x, w, false, false, false, false, item));
             x += w;
             continue;
         }
-        const starts = item != prevItem;
-        const ends = item != nextItem;
+        const padding = paddedBy(sp);
+        const extra = padding == noPadding ? 0 : p.itemInfo[padding].extraWidth;
+        const starts = padding != noPadding && firstLast[2 * (padding - minItem)] == vi;
+        const ends = padding != noPadding && firstLast[2 * (padding - minItem) + 1] == vi;
+        const owner = padding == noPadding ? item : padding;
         if (starts)
             x += extra / 2;
-        const box = p.kinds[sp.segment] == SegmentKind.box;
-        const from = p.clusterStart(sp.segment, sp.fromCluster);
-        const to = p.clusterStart(sp.segment, sp.toCluster);
-        const pc = p.piece(sp.segment, sp.piece);
-        const a = from > pc.start ? from : pc.start;
-        const b = to < pc.end ? to : pc.end;
-        onRun(LineRun(box ? null : p.text[a .. b > a ? b : a], item, pc.face, sp.level, x, sp.width, box, false,
-            starts, ends));
+        if (sp.hyphen)
+            onRun(LineRun("-", item, 0, sp.level, x, sp.width, false, true, starts, ends, owner));
+        else
+        {
+            const box = p.kinds[sp.segment] == SegmentKind.box;
+            const from = p.clusterStart(sp.segment, sp.fromCluster);
+            const to = p.clusterStart(sp.segment, sp.toCluster);
+            const pc = p.piece(sp.segment, sp.piece);
+            const a = from > pc.start ? from : pc.start;
+            const b = to < pc.end ? to : pc.end;
+            onRun(LineRun(box ? null : p.text[a .. b > a ? b : a], item, pc.face, sp.level, x, sp.width, box, false,
+                starts, ends, owner));
+        }
         x += sp.width;
         if (ends)
             x += extra / 2;
-    }
-    if (line.hyphenated)
-    {
-        const item = p.itemOf(line.end.segment - 1);
-        const w = p.itemInfo[item].hyphenWidth;
-        onRun(LineRun("-", item, 0, base, base & 1 ? 0 : x, w, false, true, false, false));
-        x += w;
     }
     return x;
 }
@@ -244,8 +328,8 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
 version (unittest)
 {
     import sparkles.text_layout.font : fixedSetup, Font, TextEngine;
-    import sparkles.text_layout.layout : Cursor, nextLine;
-    import sparkles.text_layout.prepare : InlineItem, prepare, prepareInline;
+    import sparkles.text_layout.layout : Cursor, lineText, nextLine;
+    import sparkles.text_layout.prepare : InlineItem, prepare, prepareInline, PrepareOptions, WhiteSpace;
 }
 
 @("text_layout.paint.ltrRuns")
@@ -307,6 +391,178 @@ version (unittest)
     assert(xs == [0f, 20, 50] && w == line.width);
 }
 
+// A soft hyphen ending a right-to-left line takes its place in the visual
+// order at the level of the text it breaks, beside it, not over the line's
+// leftmost run.
+@("text_layout.paint.lineRuns.rtlHyphen")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "אב\u00ADגד", f).hasValue);
+    LineRange line;
+    assert(nextLine(p, 15, Cursor.init, line) && line.hyphenated && line.width == 15);
+    float[4] xs;
+    bool[4] hyphens;
+    size_t n;
+    const w = lineRuns!((LineRun r) { hyphens[n] = r.hyphen; xs[n++] = r.x; })(p, line);
+    assert(n == 2 && hyphens[0 .. 2] == [true, false] && xs[0 .. 2] == [0f, 5] && w == 15);
+
+    // A left-to-right word hyphenated in a right-to-left paragraph: the
+    // hyphen follows the word.
+    assert(prepare(e, p, "גד ab\u00ADcd", f).hasValue);
+    assert(nextLine(p, 30, Cursor.init, line) && line.hyphenated && line.width == 30);
+    n = 0;
+    const w2 = lineRuns!((LineRun r) { hyphens[n] = r.hyphen; xs[n++] = r.x; })(p, line);
+    assert(n == 3 && hyphens[0 .. 3] == [false, true, false] && xs[0 .. 3] == [0f, 10, 20] && w2 == 30);
+
+    // A line that shows only the hyphen pays no padding for it, as in layout.
+    InlineItem[1] items = [InlineItem.of("ab\u00ADcd", f, false, 4)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    bool hyphenOnly;
+    for (Cursor at; nextLine(p, 5, at, line); at = line.end)
+    {
+        hyphenOnly |= line.hyphenated && line.width == 5; // "a" and "b" each pay 4 px
+        assert(lineRuns!((LineRun r) {})(p, line) == line.width);
+    }
+    assert(hyphenOnly);
+}
+
+// A space at the end of a padded item, before the next item, leaves the
+// item's closing padding where layout counts it; an item that reordering
+// splits is padded once, around its visual extent.
+@("text_layout.paint.lineRuns.paddingBeforeSpace")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    InlineItem[2] items = [InlineItem.of("a ", f, false, 4), InlineItem.of("b", f)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    LineRange line;
+    assert(nextLine(p, 1000, Cursor.init, line) && line.width == 19);
+    float[4] xs;
+    size_t n;
+    const w = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line);
+    assert(n == 2 && xs[0 .. 2] == [2f, 14] && w == 19);
+
+    // "גד" opens the padded item, visually before "אב" of the item before it.
+    items = [InlineItem.of("ab אב", f), InlineItem.of(" גד cd", f, false, 4)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    assert(nextLine(p, 1000, Cursor.init, line) && line.width == 59);
+    n = 0;
+    const split = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line);
+    assert(n == 4 && xs == [0f, 17, 32, 47] && split == 59);
+}
+
+// Pre-wrap spaces that layout counts at a line's end are painted, and
+// counted, as far as layout counts them.
+@("text_layout.paint.lineRuns.preWrapTrailingSpaces")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    PrepareOptions o = { whiteSpace: WhiteSpace.preWrap };
+    assert(prepare(e, p, "a  \n", f, o).hasValue);
+    LineRange line;
+    assert(nextLine(p, 100, Cursor.init, line) && line.forced && line.width == 15);
+    assert(lineRuns!((LineRun r) {})(p, line) == 15);
+    float[2] xs = 0, ws = 0;
+    size_t n;
+    const kept = lineRuns!((LineRun r) { xs[n] = r.x; ws[n++] = r.width; })(p, line, PaintOptions(keepSpaces: true));
+    assert(n == 2 && xs == [0f, 5] && ws == [5f, 10] && kept == 15);
+
+    // Wrapped: the spaces count up to the line's width, no further.
+    assert(prepare(e, p, "ab   cd", f, o).hasValue);
+    assert(nextLine(p, 20, Cursor.init, line) && !line.forced && line.width == 20);
+    n = 0;
+    const wrapped = lineRuns!((LineRun r) { xs[n] = r.x; ws[n++] = r.width; })(p, line,
+        PaintOptions(keepSpaces: true));
+    assert(n == 2 && xs == [0f, 10] && ws == [10f, 10] && wrapped == 20);
+}
+
+// Each pre-wrap paragraph keeps its own direction: a right-to-left one
+// after a left-to-right one puts its trailing spaces on its left (L1 at its
+// own level), and its hyphen beside its text.
+@("text_layout.paint.lineRuns.paragraphLevels")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    PrepareOptions o = { whiteSpace: WhiteSpace.preWrap };
+    assert(prepare(e, p, "a\nאב  ", f, o).hasValue);
+    assert(p.baseLevel == 0 && p.baseLevelAt(0) == 0 && p.baseLevelAt(p.length - 1) == 1);
+    LineRange line;
+    assert(nextLine(p, 100, Cursor.init, line));
+    assert(nextLine(p, 100, line.end, line) && line.width == 20);
+    float[2] xs = -1;
+    size_t n;
+    const w = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line);
+    assert(n == 1 && xs[0] == 10 && w == 20);
+    n = 0;
+    lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line, PaintOptions(keepSpaces: true));
+    assert(n == 2 && xs == [0f, 10]);
+
+    // And the other way round: a left-to-right paragraph after a
+    // right-to-left one is laid out left to right.
+    assert(prepare(e, p, "אב\nab  ", f, o).hasValue);
+    assert(p.baseLevel == 1 && p.baseLevelAt(p.length - 1) == 0);
+    assert(nextLine(p, 100, Cursor.init, line));
+    assert(nextLine(p, 100, line.end, line));
+    n = 0;
+    lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line, PaintOptions(keepSpaces: true));
+    assert(n == 2 && xs == [0f, 10]);
+
+    // A hyphen on a line that shows nothing else takes its paragraph's level.
+    InlineItem[2] items = [InlineItem.of("a\n", f), InlineItem.of("אב­גד", f, false, 4)];
+    assert(prepareInline(e, p, items[], o).hasValue);
+    bool hyphenOnly;
+    for (Cursor at; nextLine(p, 5, at, line); at = line.end)
+        if (line.hyphenated && lineText(p, line).length == 0)
+        {
+            ubyte level = ubyte.max;
+            lineRuns!((LineRun r) { level = r.level; })(p, line);
+            assert(level == 1);
+            hyphenOnly = true;
+        }
+    assert(hyphenOnly);
+}
+
+// A soft hyphen that is an item of its own, after a padded item: the
+// hyphen sits in the padding of the text it follows, and its run says so,
+// while its glyph stays in its own item's font.
+@("text_layout.paint.lineRuns.hyphenPaddingOwner")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    InlineItem[3] items = [InlineItem.of("a", f, false, 4), InlineItem.of("­", f), InlineItem.of("bbb", f)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    LineRange line;
+    assert(nextLine(p, 14, Cursor.init, line) && line.hyphenated && line.width == 14);
+    LineRun[2] runs;
+    size_t n;
+    // Every field but the text, which borrows from `p`.
+    const w = lineRuns!((LineRun r) {
+        runs[n++] = LineRun(null, r.item, r.face, r.level, r.x, r.width, r.box, r.hyphen, r.itemStart, r.itemEnd,
+            r.paddedItem);
+    })(p, line);
+    assert(n == 2 && w == 14);
+    assert(runs[0].item == 0 && runs[0].paddedItem == 0 && runs[0].itemStart && !runs[0].itemEnd);
+    // The hyphen closes item 0's padding, in item 1's font.
+    assert(runs[1].hyphen && runs[1].item == 1 && runs[1].paddedItem == 0 && !runs[1].itemStart && runs[1].itemEnd);
+    assert(runs[0].x == 2 && runs[1].x == 7);
+}
+
 // Shrinking spaces of different sizes takes from each in proportion to its
 // width: none goes negative, and the pen never moves backwards.
 @("text_layout.paint.lineRuns.justifyShrinksInProportion")
@@ -330,4 +586,54 @@ version (unittest)
     n = 0;
     const tight = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, line, PaintOptions(11));
     assert(n == 3 && xs == [0f, 1, 6] && tight == 11);
+}
+
+// Layout is the source of truth for a line's width: painted, every line of
+// padded items, soft hyphens, right-to-left text and pre-wrap white space
+// is as wide as layout says, its runs never overlap, and justified it is
+// as wide as asked.
+@("text_layout.paint.lineRuns.agreesWithLayout")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    static immutable string[3] texts = ["ab  cd\tef  \ngh אב\u00ADגד ij\u00ADkl   \n  mn", "שלום ab\u00ADcd עולם ef",
+        "one two\u00ADthree  four\u200Bfive"];
+    foreach (text; texts)
+        foreach (ws; [WhiteSpace.normal, WhiteSpace.preWrap])
+            foreach (padding; [0f, 4])
+            {
+                Prepared p;
+                // Three items, split on scalar boundaries.
+                static size_t boundary(string s, size_t i)
+                {
+                    while (i < s.length && (s[i] & 0xC0) == 0x80)
+                        ++i;
+                    return i;
+                }
+                const a = boundary(text, 9), b = boundary(text, 20);
+                InlineItem[3] items = [InlineItem.of(text[0 .. a], f, false, padding),
+                    InlineItem.of(text[a .. b], f), InlineItem.of(text[b .. $], f, false, padding)];
+                PrepareOptions o = { whiteSpace: ws };
+                assert(prepareInline(e, p, items[], o).hasValue);
+                foreach (w; 1 .. 160)
+                {
+                    LineRange line;
+                    for (Cursor at; nextLine(p, w, at, line); at = line.end)
+                    {
+                        float end = 0;
+                        bool ordered = true;
+                        const painted = lineRuns!((LineRun r) {
+                            ordered &= r.x >= end - 1e-3f && r.width >= 0;
+                            end = r.x + r.width;
+                        })(p, line, PaintOptions(keepSpaces: true));
+                        assert(ordered);
+                        assert(painted > line.width - 1e-3f && painted < line.width + 1e-3f);
+                        const justified = lineRuns!((LineRun r) {})(p, line, PaintOptions(w));
+                        assert(line.forced || line.width > w || justified == painted
+                            || justified > w - 1e-3f && justified < w + 1e-3f);
+                    }
+                }
+            }
 }

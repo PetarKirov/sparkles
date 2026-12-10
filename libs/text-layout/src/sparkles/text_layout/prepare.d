@@ -197,6 +197,10 @@ struct Prepared
     package Vec!ItemInfo itemInfo_;
     package float tabStop_ = 0;
     package ubyte baseLevel_;
+    // Where a pre-wrap paragraph's base level differs from the one before:
+    // the segment it starts at, and its level (`baseLevel_` before the first).
+    package Vec!uint levelSegments_;
+    package Vec!ubyte levelChanges_;
     package bool hasBidi_;
     package bool multiItem_;
     // The fast path's units: one per break opportunity, when every segment
@@ -227,8 +231,25 @@ struct Prepared
     const(ubyte)[] flags() const return => flags_[];
     /// Per item: its font, padding and range.
     const(ItemInfo)[] itemInfo() const return => itemInfo_[];
-    /// The paragraph's base level: 0 left-to-right, 1 right-to-left.
+    /// The paragraph's base level: 0 left-to-right, 1 right-to-left. In
+    /// `pre-wrap`, where each newline starts a bidi paragraph, the first's.
     ubyte baseLevel() const => baseLevel_;
+
+    /// The base level of the bidi paragraph segment `i` is in: a `pre-wrap`
+    /// newline ends one, and the next finds its own direction.
+    ubyte baseLevelAt(size_t i) const
+    {
+        size_t lo = 0, hi = levelSegments_.length;
+        while (lo < hi)
+        {
+            const mid = (lo + hi) / 2;
+            if (levelSegments_[mid] <= i)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        return lo ? levelChanges_[lo - 1] : baseLevel_;
+    }
     /// Whether any piece is right-to-left.
     bool hasBidi() const => hasBidi_;
     /// The options the paragraph was prepared with.
@@ -325,6 +346,8 @@ struct Prepared
         itemInfo_.clear(releaseStorage: false);
         tabStop_ = 0;
         baseLevel_ = 0;
+        levelSegments_.clear(releaseStorage: false);
+        levelChanges_.clear(releaseStorage: false);
         hasBidi_ = multiItem_ = false;
         options_ = PrepareOptions.init;
         chunks_.clear(releaseStorage: false);
@@ -339,7 +362,8 @@ struct Prepared
         => text_.capacity + starts_.capacity * 4 + widths_.capacity * 4 + kinds_.capacity + flags_.capacity
             + items_.capacity * 2 + (clusterIndex_.capacity + clusterEnds_.capacity + clusterAdvances_.capacity
             + endSegments_.capacity + endStarts_.capacity + pieceSegments_.capacity + pieceStarts_.capacity
-            + chunkSegment_.capacity + chunkOf_.capacity) * 4
+            + chunkSegment_.capacity + chunkOf_.capacity + levelSegments_.capacity) * 4
+            + levelChanges_.capacity
             + pieces_.capacity * Piece.sizeof + segFaces_.capacity + segLevels_.capacity + itemInfo_.capacity * ItemInfo.sizeof + chunks_.capacity * Chunk.sizeof;
 
     /**
@@ -369,6 +393,8 @@ struct Prepared
         pieces_.shrinkToFit();
         segFaces_.shrinkToFit();
         segLevels_.shrinkToFit();
+        levelSegments_.shrinkToFit();
+        levelChanges_.shrinkToFit();
         itemInfo_.shrinkToFit();
         chunks_.shrinkToFit();
         chunkSegment_.shrinkToFit();
@@ -520,7 +546,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
     }
     if (anyRtl && options.resolveBidi)
     {
-        const r = resolveLevels(*s, options.direction, p.baseLevel_);
+        const r = resolveLevels(*s, options.direction, p);
         if (r != UnicodeStatus.ok)
             return layoutErr!size_t(r);
     }
@@ -587,6 +613,20 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
         s.segmentTokens ~= cast(uint) n;
     const segTok = s.segmentTokens[];
     const segCount = n ? segTok.length - 1 : 0;
+    // Bidi paragraphs start at the token after a newline, a segment's first.
+    foreach (ref at; p.levelSegments_[])
+    {
+        size_t lo = 0, hi = segCount;
+        while (lo < hi)
+        {
+            const mid = (lo + hi) / 2;
+            if (segTok[mid] < at)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        at = cast(uint) lo;
+    }
 
     // 5. Segments, measured.
     // Sized once and written by index: the per-segment arrays.
@@ -700,6 +740,8 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, s
     p.pieceStarts_ ~= cast(uint) p.pieces_.length;
     buildChunks(p);
     p.hasBidi_ = p.baseLevel_ != 0;
+    foreach (l; p.levelChanges_[])
+        p.hasBidi_ |= (l & 1) != 0;
     foreach (ref pc; p.pieces_[])
         p.hasBidi_ |= (pc.level & 1) != 0;
     foreach (i, l; p.segLevels_[])
@@ -861,7 +903,11 @@ private float measureSegment(ref TextEngine engine, ref Prepared p, in Font font
     return x;
 }
 
-private UnicodeStatus resolveLevels(ref Scratch s, BidiDirection direction, ref ubyte baseLevel)
+// Resolves each paragraph's levels into `s.levels`. The first paragraph's
+// base level goes to `p.baseLevel_`; where a later one's differs from the
+// one before, its first token and level go to `p.levelSegments_` (as a
+// token index, for the caller to map to a segment) and `p.levelChanges_`.
+private UnicodeStatus resolveLevels(ref Scratch s, BidiDirection direction, ref Prepared p)
     @safe nothrow @nogc
 {
     const tokens = s.tokens[];
@@ -887,8 +933,14 @@ private UnicodeStatus resolveLevels(ref Scratch s, BidiDirection direction, ref 
             return r.outcome.status;
         foreach (k, ref c; r.paragraph.cells)
             s.levels[from + k] = c.level == ubyte.max ? r.paragraph.baseLevel : c.level;
+        const level = r.paragraph.baseLevel;
         if (first)
-            baseLevel = r.paragraph.baseLevel;
+            p.baseLevel_ = level;
+        else if (level != (p.levelChanges_.length ? p.levelChanges_[$ - 1] : p.baseLevel_))
+        {
+            p.levelSegments_ ~= cast(uint) from;
+            p.levelChanges_ ~= level;
+        }
         first = false;
         from = to;
     }
