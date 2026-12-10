@@ -1,21 +1,36 @@
 // Opens the bench page in a running headless Chromium (DevTools protocol on
 // PORT) and polls #out until it reads DONE. Usage: node cdp.mjs PORT URL
 // Exits 0 with the rows on DONE; 1 when the page reports an error, the
-// browser closes the socket, a request goes unanswered, or 10 minutes pass.
+// browser closes the socket, a request goes unanswered, the page cannot be
+// opened and reached within the startup deadline, or 10 minutes pass.
 const [port, url] = process.argv.slice(2);
 const requestMs = 10_000;
+// One deadline for the whole startup: the request for a new target, its
+// answer's body, and the WebSocket's opening handshake. A browser that
+// accepts a connection and then stalls either step ends the run.
+// (`CDP_STARTUP_MS` shortens it, to try that.)
+const startupMs = Number(process.env.CDP_STARTUP_MS) || 30_000;
 const fail = message => {
   console.error(message);
   process.exit(1);
 };
-const targets = await (
-  await fetch(`http://127.0.0.1:${port}/json/new?${url}`, { method: 'PUT' })
-).json();
+const startup = setTimeout(
+  () => fail(`cannot open the page within ${startupMs} ms`),
+  startupMs,
+);
+const startupAbort = AbortSignal.timeout(startupMs);
+const targets = await fetch(`http://127.0.0.1:${port}/json/new?${url}`, {
+  method: 'PUT',
+  signal: startupAbort,
+})
+  .then(r => r.json())
+  .catch(e => fail(`cannot open the page: ${e.message}`));
 const ws = new WebSocket(targets.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => {
   ws.onopen = resolve;
   ws.onerror = () => reject(new Error('cannot reach the page'));
 }).catch(e => fail(e.message));
+clearTimeout(startup);
 let id = 0;
 const pending = new Map();
 ws.onmessage = m => {
