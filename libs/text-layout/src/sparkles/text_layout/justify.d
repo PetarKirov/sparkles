@@ -46,6 +46,7 @@ lowers it once. Keep a breaker per paragraph to keep each one lowered.
 */
 module sparkles.text_layout.justify;
 
+import sparkles.base.text.utf : UtfMode;
 import sparkles.base.text.wrap_solver;
 
 import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
@@ -537,8 +538,10 @@ struct OptimalBreaker
             grow(records, stateCap, glueCap);
             gluesUsed_ = 0;
             gluesFull_ = false;
+            // Malformed UTF-8 as preparation decoded it: each bad byte a
+            // replacement, never an encoding error here.
             const input = MeasurableInput(SourceSnapshot(p_.text), primitives_[], endpoints_[], records_[],
-                WrapDimension.physical);
+                WrapDimension.physical, malformed: UtfMode.replacement);
             WrapProvider provider;
             provider.exact = true;
             provider.lineIndependent = true; // a line's measure is its start and end alone
@@ -989,4 +992,21 @@ version (unittest)
     foreach (ref l; lines)
         total += l.demerits;
     assert(total == kp.stats.demerits);
+}
+
+// Malformed UTF-8 that preparation accepted (with replacement) breaks
+// optimally too, as it lays out greedily.
+@("text_layout.justify.breakLines.malformedUtf8")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "a\xFFb c", f).hasValue);
+    LineRange greedy;
+    assert(nextLine(p, 100, Cursor.init, greedy));
+    OptimalBreaker kp;
+    const r = kp.breakLines(p, 100);
+    assert(r.hasValue && r.value.length == 1 && r.value[0].range.end == greedy.end);
 }
