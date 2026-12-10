@@ -149,9 +149,11 @@ struct ChatBlock
 /// A message: its role and its blocks (`ChatThread.block(first + k)`).
 struct ChatMessage
 {
-    uint first;
-    ushort count;
-    Role role;
+    /// The first block and how many there are, as wide as the thread's
+    /// block storage: no message's count is cut short.
+    size_t first;
+    size_t count; /// ditto
+    Role role; ///
 }
 
 /// Every message's height and top at one chat width (tops leave out the banners).
@@ -456,7 +458,7 @@ final class ChatThread
             foreach (i, ref s; part)
             {
                 pending[i] = b.parseBlocks(parseMarkdown(s.markdown), Ctx.init);
-                messages ~= ChatMessage(cast(uint) blockCount_, cast(ushort) pending[i].length, s.role);
+                messages ~= ChatMessage(blockCount_, pending[i].length, s.role);
                 // Where each block goes, so the workers read nothing this thread grows.
                 foreach (ref p; pending[i])
                     p.target = &newBlock();
@@ -1022,6 +1024,21 @@ version (unittest)
     assert(q.marginTop == richBlockGap); // quotes and code tuck close to what precedes them
     assert(t.block(5).kind == BlockKind.code && t.block(5).marginTop == richBlockGap);
     assert(t.block(6).kind == BlockKind.rule && t.block(6).marginTop == blockGap + 2);
+}
+
+@("chatModel.blocks.moreThanAUshortOfBlocks")
+@system unittest
+{
+    // 65,536 thematic breaks are 65,536 blocks: a count narrowed to
+    // `ushort` stored zero, and the message measured and drew none of them.
+    import std.array : replicate;
+
+    TextEngine e;
+    auto t = testThread(e);
+    enum n = 1 << 16;
+    t.add([ChatSpec(Role.assistant, "---\n\n".replicate(n))]);
+    assert(t.blockCount == n);
+    assert(t.messages.length == 1 && t.messages[0].count == n);
 }
 
 @("chatModel.blocks.styles")
