@@ -25,8 +25,8 @@ import sparkles.base.text.errors : NoGcHook;
 import sparkles.base.text.grapheme : byGraphemeCluster;
 import sparkles.base.text.utf : decodeToken, UtfMode, UtfTokenKind;
 import sparkles.base.unique : makeUnique, Unique;
-import sparkles.font.cluster_shaping : ClusterDirection, ClusterGlyph, ClusterShaper, closeClusterShaper,
-    maxClusterGlyphs, openClusterShaper, shapeCluster;
+import sparkles.font.cluster_shaping : ClusterDirection, ClusterGlyph, ClusterShaper, ClusterShapeStatus,
+    closeClusterShaper, maxClusterGlyphs, openClusterShaper, shapeCluster;
 import sparkles.font.cmap : CharMap, charMap;
 import sparkles.font.errors : FontError, Tag;
 import sparkles.font.face : Face, openFace;
@@ -35,7 +35,7 @@ import sparkles.font.tables : hhea;
 import sparkles.font.units : Ppem;
 
 import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
-import sparkles.text_layout.run_cache : CachedRun, RunCache, runHash, Vec;
+import sparkles.text_layout.run_cache : CachedRun, ClusterFlag, RunCache, runHash, Vec;
 
 /// A face of a `TextEngine`.
 struct FaceId
@@ -163,8 +163,9 @@ struct FlowFace
     right to left with `rtl` (as a painter draws a run at an odd bidi level,
     mirrored brackets and all): its advance and, when it holds more than
     one grapheme cluster, each cluster's end and cumulative advance, in
-    design units, and whether shaping joins it to the next (HarfBuzz's
-    unsafe-to-break). Malformed UTF-8 is shaped as U+FFFD, as a painter
+    design units, and its `ClusterFlag`s: whether shaping joins it to the
+    next (HarfBuzz's unsafe-to-break), and whether a shaping call ended
+    after it. Malformed UTF-8 is shaped as U+FFFD, as a painter
     decoding with replacement draws it. Cached by text and direction; the
     view is valid until the face measures another run.
     */
@@ -178,18 +179,18 @@ struct FlowFace
         enum inlineClusters = 64;
         uint[inlineClusters] endsInline;
         float[inlineClusters] advInline;
-        ubyte[inlineClusters] joinsInline;
+        ubyte[inlineClusters] flagsInline;
         Vec!uint endsHeap;
         Vec!float advHeap;
-        Vec!ubyte joinsHeap;
+        Vec!ubyte flagsHeap;
         size_t count;
-        void record(uint end, float advance, bool joinsNext) @safe nothrow @nogc
+        void record(uint end, float advance, ubyte flags) @safe nothrow @nogc
         {
             if (count < inlineClusters && !endsHeap.length)
             {
                 endsInline[count] = end;
                 advInline[count] = advance;
-                joinsInline[count] = joinsNext;
+                flagsInline[count] = flags;
             }
             else
             {
@@ -197,25 +198,25 @@ struct FlowFace
                 {
                     endsHeap ~= endsInline[0 .. count];
                     advHeap ~= advInline[0 .. count];
-                    joinsHeap ~= joinsInline[0 .. count];
+                    flagsHeap ~= flagsInline[0 .. count];
                 }
                 endsHeap ~= end;
                 advHeap ~= advance;
-                joinsHeap ~= ubyte(joinsNext);
+                flagsHeap ~= flags;
             }
             ++count;
         }
         const total = isFixed ? measureFixed(text, &record) : measureShaped(text, rtl, &record);
         const(uint)[] ends = endsHeap.length ? endsHeap[] : endsInline[0 .. count];
         const(float)[] adv = advHeap.length ? advHeap[] : advInline[0 .. count];
-        const(ubyte)[] joins = joinsHeap.length ? joinsHeap[] : joinsInline[0 .. count];
+        const(ubyte)[] flags = flagsHeap.length ? flagsHeap[] : flagsInline[0 .. count];
         if (count <= 1)
         {
             ends = null;
             adv = null;
-            joins = null;
+            flags = null;
         }
-        return cache.insert(text, hash, total, ends, adv, joins);
+        return cache.insert(text, hash, total, ends, adv, flags);
     }
 
     private void cacheAsciiCoverage() @safe pure nothrow @nogc
@@ -226,7 +227,7 @@ struct FlowFace
                 asciiCovered_[c >> 6] |= 1UL << (c & 63);
     }
 
-    private alias Record = void delegate(uint, float, bool) @safe nothrow @nogc;
+    private alias Record = void delegate(uint, float, ubyte) @safe nothrow @nogc;
 
     private double measureFixed(scope const(char)[] text, scope Record record) const @safe nothrow @nogc
     {
@@ -244,93 +245,49 @@ struct FlowFace
                 i += d.result.consumed ? d.result.consumed : 1;
             }
             at += cast(uint) c.slice.length;
-            record(at, cast(float) pen, false);
+            record(at, cast(float) pen, 0);
         }
         return pen;
     }
 
-    // Shapes in chunks of whole clusters below the engine's per-call glyph
-    // bound, attributing each glyph's advance to the cluster holding its
-    // source byte. A cluster joins the one before when no glyph starts at
-    // it (a ligature spans both) or the engine flags one that does unsafe to
-    // break (kerning, cursive joining).
+    // Shapes in calls of whole clusters (`shapingCallEnd`'s), found in one
+    // pass over the run, attributing each glyph's advance to the cluster
+    // holding its source byte. A cluster joins the one before when no glyph
+    // starts at it (a ligature spans both) or the engine flags one that
+    // does unsafe to break (kerning, cursive joining); each call's last
+    // cluster is flagged `callEnd`.
     private double measureShaped(scope const(char)[] text, bool rtl, scope Record record) @safe nothrow @nogc
     {
         const direction = rtl ? ClusterDirection.rtl : ClusterDirection.ltr;
-        enum chunkBytes = 3 * maxClusterGlyphs / 2;
-        ClusterGlyph[maxClusterGlyphs] glyphs;
-        uint[64] clusterEnd;
-        double[64] clusterAdv;
-        bool[64] joinsNext, glyphStarts;
         double pen = 0;
-        size_t chunkStart;
-        auto clusters = byGraphemeCluster(text);
-        while (chunkStart < text.length)
+        uint[maxClusterGlyphs] ends;
+        size_t n, scalars;
+        uint start, end;
+        foreach (c; byGraphemeCluster(text))
         {
-            size_t n;
-            size_t chunkEnd = chunkStart;
-            while (!clusters.empty && n < clusterEnd.length)
+            const cps = scalarsIn(c.slice);
+            if (n && !callTakes(n + 1, end + c.slice.length - start, scalars + cps))
             {
-                const len = clusters.front.slice.length;
-                if (n && chunkEnd + len - chunkStart > chunkBytes)
-                    break;
-                chunkEnd += len;
-                clusterEnd[n] = cast(uint) chunkEnd;
-                clusterAdv[n] = 0;
-                joinsNext[n] = glyphStarts[n] = false;
-                ++n;
-                clusters.popFront();
+                pen = measureCall(text, start, ends[0 .. n], direction, pen, record);
+                start = end;
+                n = scalars = 0;
             }
-            if (!n)
-                break;
-            // `shaper_` is this face's live shaper (null shapes nothing), and
-            // the call writes at most `glyphs.length` glyphs into the local.
-            auto got = () @trusted {
-                return shapeCluster(shaper_, text[chunkStart .. chunkEnd], unitsPerEm_, 1, glyphs[], direction);
-            }();
-            if (!got) // the shaper takes only well-formed UTF-8
-                got = shapeReplaced(text[chunkStart .. chunkEnd], direction, glyphs[]);
-            if (!got) // more glyphs than one call shapes, or an engine failure: half an em per cluster
-                foreach (i; 0 .. n)
-                {
-                    clusterAdv[i] = unitsPerEm_ / 2.0;
-                    joinsNext[i] = i + 1 < n;
-                }
-            foreach (ref g; glyphs[0 .. got])
-            {
-                const at = chunkStart + g.cluster;
-                size_t k;
-                while (k + 1 < n && clusterEnd[k] <= at)
-                    ++k;
-                clusterAdv[k] += g.advance;
-                if (k && at == clusterEnd[k - 1])
-                {
-                    glyphStarts[k] = true;
-                    // Breaking before this glyph's cluster would change the shaping on both sides.
-                    if (g.flags & glyphUnsafeToBreak)
-                        joinsNext[k - 1] = true;
-                }
-            }
-            // A cluster no glyph starts shares its glyphs with the one before (a ligature).
-            if (got)
-                foreach (i; 1 .. n)
-                    joinsNext[i - 1] |= !glyphStarts[i];
-            foreach (i; 0 .. n)
-            {
-                pen += clusterAdv[i];
-                record(clusterEnd[i], cast(float) pen, joinsNext[i]);
-            }
-            chunkStart = chunkEnd;
+            end += cast(uint) c.slice.length;
+            ends[n++] = end;
+            scalars += cps;
         }
+        if (n)
+            pen = measureCall(text, start, ends[0 .. n], direction, pen, record);
         return pen;
     }
 
     // Shapes `text`, which holds malformed UTF-8, as decoding it with
     // replacement reads it: each malformed sequence as U+FFFD. Each glyph's
     // cluster is mapped back to its offset in `text`. 0 when `text` is well
-    // formed (its failure was another), too long, or shaping fails.
+    // formed (its failure was another, `status` left as it was), too long,
+    // or shaping fails, `status` saying why.
     private size_t shapeReplaced(scope const(char)[] text, ClusterDirection direction,
-        scope ClusterGlyph[] glyphs) @safe nothrow @nogc
+        scope ClusterGlyph[] glyphs, ref ClusterShapeStatus status) @safe nothrow @nogc
     {
         enum maxBytes = 3 * maxClusterGlyphs / 2;
         if (text.length > maxBytes)
@@ -344,7 +301,7 @@ struct FlowFace
             const d = decodeToken(text[i .. $], UtfMode.replacement);
             const used = d.result.consumed ? d.result.consumed : 1;
             const ok = d.token.kind == UtfTokenKind.scalar;
-            const bytes = ok ? text[i .. i + used] : "\uFFFD";
+            const bytes = ok ? text[i .. i + used] : "�";
             malformed |= !ok;
             foreach (b; bytes)
             {
@@ -355,13 +312,138 @@ struct FlowFace
         }
         if (!malformed)
             return 0;
+        // `shaper_` is this face's live shaper, writing at most `glyphs.length`.
         const got = () @trusted {
-            return shapeCluster(shaper_, replaced[0 .. m], unitsPerEm_, 1, glyphs, direction);
+            return shapeCluster(shaper_, replaced[0 .. m], unitsPerEm_, 1, glyphs, direction, &status);
         }();
         foreach (ref g; glyphs[0 .. got])
             g.cluster = g.cluster < m ? from[g.cluster] : cast(uint) text.length;
         return got;
     }
+    // One shaping call over the clusters from byte `start` ending at `ends`;
+    // one that shapes to more glyphs than a call holds (a leading mark's
+    // dotted circle), well formed or read with replacement, is measured
+    // again in halves, split between its clusters, as a painter draws it.
+    private double measureCall(scope const(char)[] text, uint start, scope const(uint)[] ends,
+        ClusterDirection direction, double pen, scope Record record) @safe nothrow @nogc
+    {
+        const n = ends.length;
+        ClusterGlyph[maxClusterGlyphs] glyphs;
+        double[maxClusterGlyphs] clusterAdv = 0;
+        bool[maxClusterGlyphs] joinsNext, glyphStarts;
+        ClusterShapeStatus status;
+        // `shaper_` is this face's live shaper (null shapes nothing), and
+        // the call writes at most `glyphs.length` glyphs into the local.
+        auto got = () @trusted {
+            return shapeCluster(shaper_, text[start .. ends[$ - 1]], unitsPerEm_, 1, glyphs[],
+                direction, &status);
+        }();
+        if (!got && status == ClusterShapeStatus.failed) // the shaper takes only well-formed UTF-8
+            got = shapeReplaced(text[start .. ends[$ - 1]], direction, glyphs[], status);
+        if (!got && status == ClusterShapeStatus.tooManyGlyphs && n > 1)
+        {
+            const mid = n / 2;
+            pen = measureCall(text, start, ends[0 .. mid], direction, pen, record);
+            return measureCall(text, ends[mid - 1], ends[mid .. $], direction, pen, record);
+        }
+        if (!got) // an engine failure, or one cluster past the cap: half an em per cluster
+            foreach (i; 0 .. n)
+            {
+                clusterAdv[i] = unitsPerEm_ / 2.0;
+                joinsNext[i] = i + 1 < n;
+            }
+        foreach (ref g; glyphs[0 .. got])
+        {
+            const at = start + g.cluster;
+            size_t k;
+            while (k + 1 < n && ends[k] <= at)
+                ++k;
+            clusterAdv[k] += g.advance;
+            if (k && at == ends[k - 1])
+            {
+                glyphStarts[k] = true;
+                // Breaking before this glyph's cluster would change the shaping on both sides.
+                if (g.flags & glyphUnsafeToBreak)
+                    joinsNext[k - 1] = true;
+            }
+        }
+        // A cluster no glyph starts shares its glyphs with the one before (a ligature).
+        if (got)
+            foreach (i; 1 .. n)
+                joinsNext[i - 1] |= !glyphStarts[i];
+        foreach (i; 0 .. n)
+        {
+            pen += clusterAdv[i];
+            record(ends[i], cast(float) pen, cast(ubyte) ((joinsNext[i] ? ClusterFlag.joinsNext : 0)
+                | (i + 1 == n ? ClusterFlag.callEnd : 0)));
+        }
+        return pen;
+    }
+}
+
+// Whether one shaping call takes `clusters` whole grapheme clusters of
+// `bytes` bytes and `scalars` code points: at most `maxClusterGlyphs`
+// clusters and code points, and half as many again bytes.
+private bool callTakes(size_t clusters, size_t bytes, size_t scalars) @safe pure nothrow @nogc
+    => clusters <= maxClusterGlyphs && bytes <= 3 * maxClusterGlyphs / 2 && scalars <= maxClusterGlyphs;
+
+// The code points of `cluster`, a malformed sequence one each.
+private size_t scalarsIn(scope const(char)[] cluster) @safe pure nothrow @nogc
+{
+    if (cluster.length == 1)
+        return 1;
+    size_t cps;
+    for (size_t i; i < cluster.length; ++cps)
+    {
+        const d = decodeToken(cluster[i .. $], UtfMode.replacement);
+        i += d.result.consumed ? d.result.consumed : 1;
+    }
+    return cps;
+}
+
+/**
+The end of the first shaping call a face measures `text` in from byte
+`from`, a grapheme cluster boundary: whole clusters, at most
+`maxClusterGlyphs` of them, of code points, and half as many again of bytes,
+and at least one. `FlowFace.measure` shapes a run call by call from its
+start (a call whose glyphs overflow, in halves between its clusters), and
+nothing joins across a call's end. Preparation keeps where each call ended
+(`Prepared.nextShapingSeam`), and `lineRuns` cuts runs there, so a painter
+shaping each run in one call draws the advances measured.
+*/
+size_t shapingCallEnd(scope const(char)[] text, size_t from) @safe pure nothrow @nogc
+in (from <= text.length)
+{
+    size_t end = from, clusters, scalars;
+    foreach (c; byGraphemeCluster(text[from .. $]))
+    {
+        const cps = scalarsIn(c.slice);
+        if (clusters && !callTakes(clusters + 1, end + c.slice.length - from, scalars + cps))
+            break;
+        end += c.slice.length;
+        ++clusters;
+        scalars += cps;
+    }
+    return end;
+}
+
+///
+@("text_layout.font.shapingCallEnd")
+@safe pure nothrow @nogc unittest
+{
+    char[100] ascii = 'm';
+    assert(shapingCallEnd(ascii[], 0) == 64 && shapingCallEnd(ascii[], 64) == 100);
+    assert(shapingCallEnd(ascii[], 30) == 94, "counted from where the call starts");
+    // Two-byte letters: 96 bytes, 48 clusters.
+    enum zhe = "ЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖ";
+    assert(shapingCallEnd(zhe, 0) == 96);
+    // A letter and a mark: two code points a cluster, 32 clusters.
+    enum marked = "e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301"
+        ~ "e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301"
+        ~ "e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301"
+        ~ "e\u0301e\u0301e\u0301e\u0301e\u0301";
+    assert(shapingCallEnd(marked, 0) == 32 * 3);
+    assert(shapingCallEnd("", 0) == 0);
 }
 
 // `ClusterGlyph.flags`' unsafe-to-break bit (HarfBuzz's

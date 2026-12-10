@@ -26,10 +26,22 @@ struct CachedRun
     const(uint)[] clusterEnds;
     /// ditto
     const(float)[] clusterAdvances;
-    /// Per grapheme cluster: nonzero when shaping joins it to the next one
-    /// (a kerned pair, a ligature, a cursive join), so the run broken there
-    /// and shaped as two would not measure the same.
-    const(ubyte)[] clusterJoins;
+    /// Per grapheme cluster: its `ClusterFlag` bits.
+    const(ubyte)[] clusterFlags;
+}
+
+/// What measuring a run learned about each of its clusters.
+enum ClusterFlag : ubyte
+{
+    /// Shaping joins the cluster to the next one (a kerned pair, a
+    /// ligature, a cursive join), so the run broken there and shaped as two
+    /// would not measure the same.
+    joinsNext = 1,
+    /// A shaping call ends after the cluster: the run was measured shaped
+    /// apart there (at a call's cap, or between the halves of a call whose
+    /// glyphs overflowed it), so a painter shaping across it would draw
+    /// other advances than were measured.
+    callEnd = 2,
 }
 
 /// FNV-1a over `text`, never 0 (0 marks an empty slot).
@@ -57,7 +69,7 @@ struct RunCache
     private Vec!char keys_;
     private Vec!uint ends_;
     private Vec!float advances_;
-    private Vec!ubyte joins_;
+    private Vec!ubyte flags_;
 
     @safe pure nothrow @nogc:
 
@@ -81,7 +93,7 @@ struct RunCache
                 && keys_[s.keyStart .. s.keyStart + s.keyLength] == text)
             {
                 run = CachedRun(s.advance, ends_[s.first .. s.first + s.count],
-                    advances_[s.first .. s.first + s.count], joins_[s.first .. s.first + s.count]);
+                    advances_[s.first .. s.first + s.count], flags_[s.first .. s.first + s.count]);
                 return true;
             }
         }
@@ -92,15 +104,15 @@ struct RunCache
     length; empty for one cluster) and returns the cached view.
     */
     CachedRun insert(scope const(char)[] text, ulong hash, double advance,
-        scope const(uint)[] clusterEnds, scope const(float)[] clusterAdvances, scope const(ubyte)[] clusterJoins)
-    in (clusterEnds.length == clusterAdvances.length && clusterJoins.length == clusterEnds.length)
+        scope const(uint)[] clusterEnds, scope const(float)[] clusterAdvances, scope const(ubyte)[] clusterFlags)
+    in (clusterEnds.length == clusterAdvances.length && clusterFlags.length == clusterEnds.length)
     {
         if ((used_ + 1) * 4 > slots_.length * 3)
             grow();
         const first = cast(uint) ends_.length;
         ends_ ~= clusterEnds;
         advances_ ~= clusterAdvances;
-        joins_ ~= clusterJoins;
+        flags_ ~= clusterFlags;
         const keyStart = cast(uint) keys_.length;
         keys_ ~= text;
         const mask = slots_.length - 1;
@@ -110,7 +122,7 @@ struct RunCache
         slots_[i] = Slot(hash, keyStart, cast(uint) text.length, first, cast(uint) clusterEnds.length, advance);
         ++used_;
         return CachedRun(advance, ends_[first .. first + clusterEnds.length],
-            advances_[first .. first + clusterEnds.length], joins_[first .. first + clusterEnds.length]);
+            advances_[first .. first + clusterEnds.length], flags_[first .. first + clusterEnds.length]);
     }
 
     /// Forgets everything, keeping the storage.
@@ -120,14 +132,14 @@ struct RunCache
         keys_.clear(releaseStorage: false);
         ends_.clear(releaseStorage: false);
         advances_.clear(releaseStorage: false);
-        joins_.clear(releaseStorage: false);
+        flags_.clear(releaseStorage: false);
         used_ = 0;
     }
 
     /// Bytes held by the table and its arenas.
     size_t bytes() const
         => slots_.capacity * Slot.sizeof + keys_.capacity + ends_.capacity * 4 + advances_.capacity * 4
-            + joins_.capacity;
+            + flags_.capacity;
 
     private void grow()
     {
@@ -156,11 +168,11 @@ struct RunCache
     RunCache c;
     uint[2] ends = [1, 2];
     float[2] adv = [10, 20];
-    ubyte[2] joins = [1, 0];
-    c.insert("ab", runHash("ab"), 20, ends[], adv[], joins[]);
+    ubyte[2] flags = [1, 0];
+    c.insert("ab", runHash("ab"), 20, ends[], adv[], flags[]);
     CachedRun r;
     assert(c.find("ab", runHash("ab"), r) && r.advance == 20 && r.clusterAdvances == [10f, 20f]
-        && r.clusterJoins == [ubyte(1), 0]);
+        && r.clusterFlags == [ubyte(1), 0]);
     assert(!c.find("abc", runHash("abc"), r));
     // Growth keeps every entry.
     char[4] k;

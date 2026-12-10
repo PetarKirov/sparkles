@@ -112,6 +112,23 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
             const b = pEnd < c1 ? pEnd : c1;
             if (a >= b && !(space || kind == SegmentKind.box))
                 continue;
+            if (kind == SegmentKind.text)
+            {
+                // A piece measured in several shaping calls is drawn as a
+                // run per call, cut where measurement's calls ended, so each
+                // run a painter shapes alone is what was measured.
+                uint seam = p.nextShapingSeam(s, a, b);
+                if (seam < b)
+                {
+                    for (uint x0 = a; x0 < b; seam = p.nextShapingSeam(s, seam, b))
+                    {
+                        spans ~= Span(s, x0, seam, cast(uint) k, pc.level, false,
+                            p.clusterPrefix(s, seam) - p.clusterPrefix(s, x0));
+                        x0 = seam;
+                    }
+                    continue;
+                }
+            }
             float w;
             if (kind == SegmentKind.tab)
                 w = 0; // placed below, by stop

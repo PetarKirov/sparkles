@@ -22,6 +22,7 @@ call leaves `dst` empty, never partly filled. Everything is `nothrow @nogc`.
 module sparkles.text_layout.prepare;
 
 import core.atomic : atomicOp;
+import core.bitop : bsf;
 import core.stdc.string : memcpy;
 import std.math.rounding : floor;
 import std.meta : AliasSeq;
@@ -35,7 +36,7 @@ import sparkles.base.text.utf : decodePrefix, UtfMode, UtfToken, UtfTokenKind;
 
 import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
 import sparkles.text_layout.font : ClusterSlot, FaceRole, Font, TextEngine;
-import sparkles.text_layout.run_cache : Vec;
+import sparkles.text_layout.run_cache : ClusterFlag, Vec;
 
 /// CSS `white-space`, as far as paragraph layout needs it.
 enum WhiteSpace : ubyte
@@ -207,7 +208,7 @@ struct Prepared
     package const(uint)[] endSegments_, endStarts_;
     package const(uint)[] pieceSegments_, pieceStarts_;
     package const(float)[] clusterAdvances_;
-    package const(ulong)[] joined_;
+    package const(ulong)[] joined_, seams_;
     package const(Piece)[] pieces_;
     package const(ubyte)[] segFaces_, segLevels_;
     package const(ItemInfo)[] itemInfo_;
@@ -387,6 +388,37 @@ struct Prepared
         return g / 64 >= joined.length || !((joined[g / 64] >> (g % 64)) & 1);
     }
 
+    /**
+    The first cluster `k` of segment `i`, `from < k < to`, that measurement
+    shaped in a call of its own from cluster `k - 1` (a call's cap, or the
+    halves of a call whose glyphs overflowed it), or `to` when there is none.
+    A run drawn across such a seam would be shaped as one call where it was
+    measured as two, so `lineRuns` cuts runs at every one. A word at a time:
+    no more than the clusters between `from` and the seam are looked at.
+    */
+    uint nextShapingSeam(size_t i, uint from, uint to) const
+    in (from <= to)
+    {
+        const seams = seams_;
+        if (!seams.length || to - from < 2)
+            return to;
+        const first = clusterIndex_[i];
+        // The seam before cluster `k` is bit `first + k - 1`.
+        size_t g = first + from;
+        const end = first + to - 1;
+        while (g < end && g / 64 < seams.length)
+        {
+            const word = seams[g / 64] >> (g % 64);
+            if (word)
+            {
+                const at = g + bsf(word);
+                return at < end ? cast(uint) (at - first + 1) : to;
+            }
+            g = (g / 64 + 1) * 64;
+        }
+        return to;
+    }
+
     /// The byte where segment `i`'s cluster `k` starts.
     uint clusterStart(size_t i, uint k) const
     {
@@ -530,13 +562,13 @@ struct Prepared
 private enum Column : ubyte
 {
     text, starts, widths, kinds, flags, items, clusterIndex, clusterEnds, endSegments, endStarts, pieceSegments,
-    pieceStarts, clusterAdvances, joined, pieces, segFaces, segLevels, itemInfo, levelSegments, levelChanges,
+    pieceStarts, clusterAdvances, joined, seams, pieces, segFaces, segLevels, itemInfo, levelSegments, levelChanges,
     chunks, chunkSegment, chunkOf,
 }
 
 private enum columnCount = Column.max + 1;
 private alias ColumnTypes = AliasSeq!(char, uint, float, SegmentKind, ubyte, ushort, uint, uint, uint, uint, uint,
-    uint, float, ulong, Piece, ubyte, ubyte, ItemInfo, uint, ubyte, Chunk, uint, uint);
+    uint, float, ulong, ulong, Piece, ubyte, ubyte, ItemInfo, uint, ubyte, Chunk, uint, uint);
 private alias columnNames = __traits(allMembers, Column);
 private static immutable size_t[columnCount] columnSizes = () {
     size_t[columnCount] sizes;
@@ -620,6 +652,10 @@ package struct PreparedColumns
     // the next (a kerned pair, a ligature), which a line never ends between;
     // empty while none is.
     Vec!ulong joined_;
+    // A bit per `clusterAdvances_` entry, set for a cluster a shaping call
+    // ended after within its piece (a call's cap, or the halves of a call
+    // whose glyphs overflowed), where paint cuts runs; empty while none is.
+    Vec!ulong seams_;
     Vec!Piece pieces_; // only segments without `onePiece`
     Vec!ubyte segFaces_, segLevels_; // per segment, for `onePiece`
     Vec!ItemInfo itemInfo_;
@@ -649,15 +685,34 @@ package struct PreparedColumns
     size_t length() const => widths_.length;
 
     // Marks the cluster `clusterAdvances_[g]` joined to the next.
-    void join(size_t g)
+    void join(size_t g) { setBit(joined_, g); }
+
+    // Marks a shaping call's end after the cluster `clusterAdvances_[g]`.
+    void seam(size_t g) { setBit(seams_, g); }
+
+    // Records cluster `g`'s measured `ClusterFlag`s, but for the last of its
+    // piece (`last`), which nothing follows within it.
+    void flagCluster(size_t g, ubyte flags, bool last)
     {
-        if (g / 64 >= joined_.length)
+        pragma(inline, true);
+        if (flags && !last)
         {
-            const old = joined_.length;
-            joined_.length = g / 64 + 1;
-            joined_[][old .. $] = 0;
+            if (flags & ClusterFlag.joinsNext)
+                join(g);
+            if (flags & ClusterFlag.callEnd)
+                seam(g);
         }
-        joined_[g / 64] |= 1UL << (g % 64);
+    }
+
+    private static void setBit(ref Vec!ulong bits, size_t g)
+    {
+        if (g / 64 >= bits.length)
+        {
+            const old = bits.length;
+            bits.length = g / 64 + 1;
+            bits[][old .. $] = 0;
+        }
+        bits[g / 64] |= 1UL << (g % 64);
     }
 
     // Empties every array, keeping its storage.
@@ -1167,8 +1222,7 @@ private float measureSegment(ref TextEngine engine, ref PreparedColumns p, in Fo
             if (r.clusterEnds.length == count)
                 foreach (q; 0 .. count)
                 {
-                    if (q + 1 < count && r.clusterJoins[q])
-                        p.join(base + q);
+                    p.flagCluster(base + q, r.clusterFlags[q], q + 1 == count);
                     advances[q] = x + cast(float) (r.clusterAdvances[q] * scale) + font.letterSpacing * (q + 1);
                 }
             else
@@ -1207,8 +1261,7 @@ private float measureSegment(ref TextEngine engine, ref PreparedColumns p, in Fo
             if (r.clusterEnds.length == count)
                 foreach (q; 0 .. count)
                 {
-                    if (q + 1 < count && r.clusterJoins[q])
-                        p.join(p.clusterAdvances_.length);
+                    p.flagCluster(p.clusterAdvances_.length, r.clusterFlags[q], q + 1 == count);
                     p.clusterEnds_ ~= pStart + r.clusterEnds[q];
                     p.clusterAdvances_ ~= x + cast(float) (r.clusterAdvances[q] * scale) + font.letterSpacing * (q + 1);
                 }

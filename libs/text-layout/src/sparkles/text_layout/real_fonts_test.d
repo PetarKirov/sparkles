@@ -84,6 +84,40 @@ private const(ubyte)[] bundled(string name) @system
     assert(bytes + 5 >= p.text.length); // spaces hang at wraps
 }
 
+// A shaping call whose glyphs overflow (a leading mark's dotted circle makes
+// 64 code points 65 glyphs) is measured in halves between its clusters, as
+// a painter draws it, not charged half an em a cluster.
+@("text_layout.realFonts.aCallPastTheGlyphCapIsMeasuredInHalves")
+@system unittest
+{
+    auto e = new TextEngine;
+    const font = Font(FontStack(e.openFace(bundled("DejaVuSansMono.ttf")).value), 20);
+    char[65] text = 'a';
+    text[0 .. 2] = "́";
+    assert(shapingCallEnd(text[], 0) == text.length, "one call, by the cap on code points");
+    const halves = e.width(font, text[0 .. 33]) + e.width(font, text[33 .. $]);
+    assert(abs(e.width(font, text[]) - halves) < 1e-3);
+    // Monospaced: the circle, the mark (no advance) and 63 letters.
+    assert(abs(halves - 64 * e.width(font, "a")) < 1e-2);
+}
+
+// The same call with its last letter malformed: shaped as U+FFFD, which
+// still makes 65 glyphs, it is measured in halves too, not charged half an
+// em a cluster.
+@("text_layout.realFonts.aReplacedCallPastTheGlyphCapIsMeasuredInHalves")
+@system unittest
+{
+    auto e = new TextEngine;
+    const font = Font(FontStack(e.openFace(bundled("DejaVuSansMono.ttf")).value), 20);
+    char[65] text = 'a';
+    text[0 .. 2] = "́";
+    text[$ - 1] = '\xFF';
+    const halves = e.width(font, text[0 .. 33]) + e.width(font, text[33 .. $]);
+    assert(abs(e.width(font, text[]) - halves) < 1e-3);
+    // Monospaced: the circle, the mark, 62 letters and the replacement.
+    assert(abs(halves - 64 * e.width(font, "a")) < 1e-2);
+}
+
 // A word broken between clusters to fit its lines: each line reports the
 // advance of what is drawn for it, every run shaped alone as a painter
 // shapes it. Kerning and ligatures across a boundary make the shaped
@@ -97,33 +131,107 @@ private const(ubyte)[] bundled(string name) @system
     // Shaping "AV" whole kerns the pair: drawn as "A" and "V" it would not be.
     assert(e.width(font, "AV") < e.width(font, "A") + e.width(font, "V"));
     Prepared p;
-    foreach (text; ["AV", "WAVE", "Type office AVAVAVAV", "mmmmmmmm"])
+    void check(in LineRange line)
+    {
+        float drawn = 0;
+        lineRuns!((LineRun r) {
+            if (r.face == noFace) // a space: nothing shaped
+            {
+                drawn += r.width;
+                return;
+            }
+            // A painter shapes a run in one call, as far as one call goes.
+            assert(shapingCallEnd(r.text, 0) == r.text.length, "a run is one shaping call");
+            const run = Font(FontStack(font.stack.faces[r.face]), font.size);
+            const shaped = e.width(run, r.text);
+            assert(abs(shaped - r.width) < 1e-2, "a run is as wide as its glyphs");
+            drawn += shaped;
+        })(p, line, PaintOptions(keepSpaces: true));
+        assert(abs(drawn - line.width) < 1e-2, "a line is as wide as its glyphs");
+    }
+    // Words past one shaping call (64 clusters): a kerned pair astride the
+    // seam, and a line that starts inside the word, after any number of
+    // clusters, which a painter shapes from there.
+    string longWord(string pair, size_t before, size_t after)
+    {
+        string s;
+        foreach (_; 0 .. before)
+            s ~= "m";
+        s ~= pair;
+        foreach (_; 0 .. after)
+            s ~= "m";
+        return s;
+    }
+    const texts = ["AV", "WAVE", "Type office AVAVAVAV", "mmmmmmmm", longWord("AV", 63, 0),
+        longWord("AVAVAV", 60, 70), "Type " ~ longWord("WAVE", 62, 1) ~ " office",
+        "ЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖAVЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖЖ",
+        // A leading mark's dotted circle makes this 64-cluster call 65
+        // glyphs: measured in halves, split between "A" and "V". A line
+        // starting after the mark must keep that split, not kern the pair.
+        "́" ~ longWord("AV", 30, 31)];
+    foreach (text; texts)
     {
         assert(prepare(*e, p, text, font).hasValue);
         foreach (w; [0f, 60, 100, 150, 200, 300])
         {
             LineRange line;
             for (Cursor at; nextLine(p, w, at, line); at = line.end)
-            {
-                float drawn = 0;
-                lineRuns!((LineRun r) {
-                    if (r.face == noFace) // a space: nothing shaped
-                    {
-                        drawn += r.width;
-                        return;
-                    }
-                    const run = Font(FontStack(font.stack.faces[r.face]), font.size);
-                    const shaped = e.width(run, r.text);
-                    assert(abs(shaped - r.width) < 1e-2, "a run is as wide as its glyphs");
-                    drawn += shaped;
-                })(p, line, PaintOptions(keepSpaces: true));
-                assert(abs(drawn - line.width) < 1e-2, "a line is as wide as its glyphs");
-            }
+                check(line);
+        }
+        // The first line at any width, the rest of the text on a second.
+        foreach (first; 0 .. 80)
+        {
+            LineRange line, rest;
+            if (!nextLine(p, first * 97.0f, Cursor.init, line))
+                continue;
+            check(line);
+            if (nextLine(p, float.infinity, line.end, rest))
+                check(rest);
         }
     }
     // Where shaping allows, a word still breaks between clusters.
     assert(prepare(*e, p, "mmmmmmmm", font).hasValue);
     assert(countLines(p, 200) > 1);
+}
+
+// A long word wrapped a cluster to a line costs time linear in its length:
+// preparing it, laying it out and painting every line. (Measuring each
+// shaping call from the word's start, or painting a line by walking the
+// word's calls from its start, made a four times longer word take more
+// than sixteen times as long.)
+@("text_layout.realFonts.aLongWordPaintsInLinearTime")
+@system unittest
+{
+    import core.time : Duration, MonoTime;
+
+    const sans = bundled("NotoSans.ttf");
+    Duration timeFor(size_t length)
+    {
+        auto text = new char[length];
+        text[] = 'm';
+        Duration best = Duration.max;
+        foreach (_; 0 .. 3)
+        {
+            auto e = new TextEngine;
+            const font = Font(FontStack(e.openFace(sans).value), 16);
+            Prepared p;
+            const start = MonoTime.currTime;
+            assert(prepare(*e, p, text, font).hasValue);
+            size_t lines, runs;
+            LineRange line;
+            for (Cursor at; nextLine(p, 0, at, line); at = line.end)
+            {
+                ++lines;
+                lineRuns!((LineRun r) { ++runs; })(p, line);
+            }
+            const took = MonoTime.currTime - start;
+            assert(lines > length / 2 && runs >= lines, "a word broken all along");
+            best = took < best ? took : best;
+        }
+        return best;
+    }
+    const short_ = timeFor(2048), long_ = timeFor(8192);
+    assert(long_ < short_ * 10, "four times the word takes more than ten times as long");
 }
 
 // A run is measured shaped in the direction it is drawn in, its resolved
