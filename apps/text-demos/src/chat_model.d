@@ -303,6 +303,13 @@ final class ChatThread
     private size_t blockCount_;
     private float[string] markerWidths_;
     private TaskPool pool_;
+    version (unittest)
+    {
+        // Tests' window into `add`: called after each group is handed to a
+        // worker, and the groups the workers finished.
+        void delegate() afterGroupPut;
+        shared size_t groupsPrepared;
+    }
 
     ///
     this(TextEngine* engine, ChatFonts fonts)
@@ -320,80 +327,186 @@ final class ChatThread
     /// Blocks held.
     size_t blockCount() const => blockCount_;
 
-    /// Time spent parsing and preparing, in milliseconds, by the last `add`.
+    /**
+    Time spent by the last `add`, in milliseconds: parsing, on the calling
+    thread, and preparing beyond it (on several threads, preparing runs
+    beside the parsing, and this is only what the parsing did not hide).
+    */
     double parseMs = 0, prepareMs = 0;
 
     /**
     Parses and prepares `specs`, appending them to the thread. Parsing runs
-    on this thread; preparing runs on `threads` threads (0: one per core),
-    each with its own engine over the same faces, opened in the same order
-    so every `FaceId` means the same face. Messages go in batches, so the
-    parsed trees of one batch are garbage before the next.
+    on this thread. With `threads` other than 1 (0: one per core), that many
+    workers prepare what it has parsed while it parses on, each with its own
+    engine over the same faces (`openFacesOf`). Messages go in batches, at
+    most a few in flight, so the parsed trees of a batch are garbage soon
+    after it is prepared.
+
+    Should parsing or preparing throw, every worker is joined before the
+    exception leaves, and the thread keeps the batches prepared before the
+    failing one: their messages, blocks and quotes, and nothing of the rest.
     */
     void add(in ChatSpec[] specs, uint threads = 1)
     {
-        import std.parallelism : totalCPUs;
-        import std.range : iota;
         import core.time : MonoTime;
+        import std.parallelism : task, totalCPUs;
 
-        if (threads != 1 && pool_ is null)
+        const n = threads ? threads : totalCPUs;
+        if (n > 1 && pool_ is null)
         {
-            const n = threads ? threads : totalCPUs;
-            if (n > 1)
-            {
-                pool_ = new TaskPool(n - 1);
-                pool_.isDaemon = true; // kept for layoutConversation
-            }
+            pool_ = new TaskPool(n);
+            pool_.isDaemon = true; // kept for layoutConversation
         }
         auto pool = pool_;
-        TextEngine*[] engines = [engine_];
-        if (pool !is null)
-            foreach (_; 0 .. pool.size)
-                engines ~= cloneEngine(*engine_);
+        // Each worker opens its engine's faces when it first prepares (about
+        // 30 ms, all of them at once, beside the parsing). Only worker `w`
+        // touches `engines[w]`; 0 is this thread, should it run a group
+        // itself while it waits: the thread's own engine.
+        auto engines = new TextEngine*[](pool is null ? 1 : pool.size + 1);
+        engines[0] = engine_;
+        // Released last, once no worker can use them (scope guards run in reverse).
+        scope (exit)
+            foreach (e; engines[1 .. $])
+                if (e !is null)
+                    destroy(*e);
+        void prepareGroup(Pending[][] group)
+        {
+            auto e = &engines[pool.workerIndex];
+            if (*e is null)
+                *e = cloneEngine(engine_);
+            foreach (blocks; group)
+                foreach (ref p; blocks)
+                    prepareBlock(**e, *p.target, p);
+            version (unittest)
+            {
+                import core.atomic : atomicOp;
+                atomicOp!"+="(groupsPrepared, 1);
+            }
+        }
+        alias Group = typeof(task(&prepareGroup, (Pending[][]).init));
+        enum inFlight = 3;
+        Group[][inFlight] batches; // ring: batch k's groups at k % inFlight
 
+        // Where each batch's messages, blocks and quotes start, and how many
+        // batches are prepared (`done`) and handed to the workers (`submitted`).
+        static struct Mark
+        {
+            size_t messages, blocks, rails;
+        }
+        Mark[] marks;
+        size_t done, submitted;
+        // Waits for batch `k`'s groups; false if one failed or was never handed
+        // over. Throws nothing while another exception unwinds: `rethrow` only
+        // on the way out.
+        bool join(size_t k, bool rethrow)
+        {
+            bool ok = true;
+            foreach (t; batches[k % inFlight])
+            {
+                if (t is null)
+                {
+                    ok = false; // never handed to a worker: the batch is not prepared
+                    continue;
+                }
+                if (rethrow)
+                    t.yieldForce;
+                else
+                    try
+                        t.yieldForce;
+                    catch (Throwable)
+                        ok = false;
+            }
+            return ok;
+        }
+        scope (failure)
+        {
+            // No worker outlives `add`: join every batch in flight, then keep
+            // only the prefix of batches that prepared.
+            bool ok = true;
+            foreach (k; done .. submitted)
+            {
+                const joined = join(k, false);
+                if (ok && joined)
+                    done = k + 1;
+                ok &= joined;
+            }
+            if (done < marks.length)
+            {
+                const m = marks[done];
+                foreach (i; m.blocks .. blockCount_)
+                    destroy(block(i));
+                blockCount_ = m.blocks;
+                messages.length = m.messages;
+                quoteRails.length = m.rails;
+            }
+        }
+
+        const start = MonoTime.currTime;
         parseMs = prepareMs = 0;
         messages.reserve(messages.length + specs.length);
         Builder b;
         b.thread = this;
-        enum batch = 4096;
-        for (size_t from = 0; from < specs.length; from += batch)
+        enum batch = 1024, group = 32;
+        for (size_t from = 0, k = 0; from < specs.length; from += batch, ++k)
         {
+            marks ~= Mark(messages.length, blockCount_, quoteRails.length);
             const part = specs[from .. min(specs.length, from + batch)];
             const t0 = MonoTime.currTime;
             auto pending = new Pending[][](part.length);
-            const base = messages.length;
-            foreach (k, ref s; part)
+            foreach (i, ref s; part)
             {
-                pending[k] = b.parseBlocks(parseMarkdown(s.markdown), Ctx.init);
-                messages ~= ChatMessage(cast(uint) blockCount_, cast(ushort) pending[k].length, s.role);
-                foreach (_; pending[k])
-                    newBlock();
+                pending[i] = b.parseBlocks(parseMarkdown(s.markdown), Ctx.init);
+                messages ~= ChatMessage(cast(uint) blockCount_, cast(ushort) pending[i].length, s.role);
+                // Where each block goes, so the workers read nothing this thread grows.
+                foreach (ref p; pending[i])
+                    p.target = &newBlock();
             }
-            const t1 = MonoTime.currTime;
+            parseMs += (MonoTime.currTime - t0).total!"usecs" / 1000.0;
             if (pool is null)
-                foreach (k; 0 .. part.length)
-                    prepareMessage(*engine_, base + k, pending[k]);
-            else
-                foreach (k; pool.parallel(iota(part.length), 32))
-                    prepareMessage(*engines[pool.workerIndex], base + k, pending[k]);
-            const t2 = MonoTime.currTime;
-            parseMs += (t1 - t0).total!"usecs" / 1000.0;
-            prepareMs += (t2 - t1).total!"usecs" / 1000.0;
+            {
+                foreach (blocks; pending)
+                    foreach (ref p; blocks)
+                        prepareBlock(*engine_, *p.target, p);
+                done = submitted = k + 1;
+                continue;
+            }
+            // The ring's slot for this batch: the batch `inFlight` before it.
+            if (k >= inFlight)
+            {
+                join(k - inFlight, true);
+                done = k - inFlight + 1;
+            }
+            // The slot holds every group the workers were handed, and the
+            // batch counts as submitted before the first: a throw between
+            // two groups leaves none a worker runs unjoined, and the batch,
+            // its groups never handed over unprepared, is not kept.
+            auto slot = &batches[k % inFlight];
+            *slot = new Group[]((pending.length + group - 1) / group);
+            submitted = k + 1;
+            foreach (g, ref t; *slot)
+            {
+                auto put = task(&prepareGroup, pending[g * group .. min(pending.length, (g + 1) * group)]);
+                pool.put(put);
+                t = put;
+                version (unittest)
+                    if (afterGroupPut !is null)
+                        afterGroupPut();
+            }
         }
-        foreach (e; engines[1 .. $])
-            destroy(*e);
+        foreach (k; done .. submitted)
+        {
+            join(k, true);
+            done = k + 1;
+        }
+        prepareMs = (MonoTime.currTime - start).total!"usecs" / 1000.0 - parseMs;
     }
 
     // An engine with `e`'s faces, opened in the same order: the same ids.
-    private static TextEngine* cloneEngine(ref TextEngine e)
+    private static TextEngine* cloneEngine(const(TextEngine)* e)
     {
         auto c = new TextEngine;
-        foreach (i; 0 .. e.faceCount)
-        {
-            const f = &e.face(FaceId(cast(ubyte) i));
-            const r = c.openFace(f.bytes, f.index, f.coordinates, f.role);
-            assert(r.hasValue && r.value.value == i, "cloning a text engine failed");
-        }
+        const r = c.openFacesOf(*e);
+        assert(r.hasValue, "cloning a text engine failed");
         return c;
     }
 
@@ -403,12 +516,6 @@ final class ChatThread
         if ((i >> chunkBits) == chunks_.length)
             chunks_ ~= new ChatBlock[](1 << chunkBits);
         return block(i);
-    }
-
-    private void prepareMessage(ref TextEngine engine, size_t index, Pending[] pending)
-    {
-        foreach (k, ref p; pending)
-            prepareBlock(engine, block(messages[index].first + k), p);
     }
 
     private void prepareBlock(ref TextEngine engine, ref ChatBlock b, ref Pending p)
@@ -616,6 +723,8 @@ private struct Pending
     ItemStyle[] styles;
     InlineItem[] items;
     string code;
+    // The block it becomes, set once parsed.
+    ChatBlock* target;
 }
 
 private struct Ctx
@@ -980,6 +1089,81 @@ version (unittest)
             assert(m.width <= messageWidths(t.messages[i].role, width).maxBubbleWidth);
         }
     }
+}
+
+@("chatModel.add.threadsPrepareAlike")
+@system unittest
+{
+    // Workers preparing beside the parsing, each with its own engine, give
+    // every block what one thread gives it.
+    const specs = createChatSpecs(2500);
+    TextEngine e1, e3;
+    auto one = testThread(e1), three = testThread(e3);
+    one.add(specs);
+    three.add(specs, 3);
+    assert(one.blockCount == three.blockCount && one.messages == three.messages);
+    ConversationLayout c1, c3;
+    foreach (width; [240.0, 860])
+    {
+        one.layoutConversation(c1, width);
+        three.layoutConversation(c3, width);
+        assert(c1.heights == c3.heights && c1.totalHeight == c3.totalHeight);
+    }
+    foreach (i; 0 .. one.blockCount)
+        assert(one.block(i).prepared.widths == three.block(i).prepared.widths);
+}
+
+@("chatModel.add.failureJoinsAndKeepsPrepared")
+@system unittest
+{
+    import std.exception : assertThrown;
+
+    // A full batch prepares on the workers while the next one fails to
+    // parse (malformed UTF-8 after an emphasis run): `add` returns only
+    // once the workers are done, keeping that batch and nothing after it.
+    const good = createChatSpecs(1024);
+    auto specs = good ~ ChatSpec(Role.user, "fine") ~ ChatSpec(Role.user, "x*\xFF*");
+    TextEngine e1, e3;
+    auto one = testThread(e1), three = testThread(e3);
+    one.add(good);
+    assertThrown(three.add(specs, 3));
+    assert(three.messages == one.messages && three.blockCount == one.blockCount);
+    assert(three.quoteRails == one.quoteRails);
+    foreach (i; 0 .. one.blockCount)
+        assert(one.block(i).prepared.widths == three.block(i).prepared.widths);
+    // The thread carries on: what it holds lays out, and more adds to it.
+    ConversationLayout c1, c3;
+    one.layoutConversation(c1, 520);
+    three.layoutConversation(c3, 520);
+    assert(c1.heights == c3.heights);
+    three.add([ChatSpec(Role.user, "after")], 3);
+    assert(three.messages.length == good.length + 1);
+
+    // On one thread too: the batch that failed leaves nothing behind.
+    TextEngine e;
+    auto t = testThread(e);
+    assertThrown(t.add([ChatSpec(Role.user, "fine"), ChatSpec(Role.user, "x*\xFF*")]));
+    assert(t.messages.length == 0 && t.blockCount == 0 && t.quoteRails.length == 0);
+}
+
+@("chatModel.add.failureBetweenGroupsJoinsWhatWasPut")
+@system unittest
+{
+    import core.atomic : atomicLoad;
+    import std.exception : assertThrown;
+
+    // A throw after a batch's first group went to a worker and before its
+    // second: `add` returns only once that group is done, and keeps none of
+    // the batch.
+    TextEngine e;
+    auto t = testThread(e);
+    t.afterGroupPut = () { throw new Exception("after the first group"); };
+    assertThrown(t.add(createChatSpecs(64), 2)); // two groups of 32
+    assert(atomicLoad(t.groupsPrepared) == 1);
+    assert(t.messages.length == 0 && t.blockCount == 0);
+    t.afterGroupPut = null;
+    t.add(createChatSpecs(64), 2);
+    assert(t.messages.length == 64);
 }
 
 @("chatModel.visibleRangeAndAnchor")

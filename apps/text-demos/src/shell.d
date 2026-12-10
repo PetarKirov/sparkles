@@ -17,6 +17,7 @@ import sparkles.ui.layout : Frame_ = Frame;
 import sparkles.ui.widget : Builder, WidgetKind, WidgetTree;
 
 import kit;
+import pages.markdown_chat : MarkdownChat;
 
 /// The pages, in tab order.
 Page[] allPages()
@@ -28,7 +29,6 @@ Page[] allPages()
     import pages.editorial : Editorial;
     import pages.ellipsis : Ellipsis;
     import pages.justification : Justification;
-    import pages.markdown_chat : MarkdownChat;
     import pages.masonry : Masonry;
     import pages.rich_note : RichNote;
 
@@ -70,6 +70,7 @@ final class Demos
     private enum tabHeight = 44;
     private HitBox[] tabs_;
     private int painted_;
+    private MarkdownChat preloading_;
 
     ///
     this(string fontDir)
@@ -92,6 +93,32 @@ final class Demos
         return false;
     }
 
+    /**
+    Opened on the Markdown Chat, starts building its thread beside the
+    window's start. The build uses `kit` on a worker, so until it has been
+    joined (`settle`) no page, the tab bar included, may touch the kit.
+    */
+    void preloadChat()
+    {
+        if (auto chat = cast(MarkdownChat) pages[current])
+        {
+            chat.preload(kit);
+            preloading_ = chat;
+        }
+    }
+
+    // Joins a preload: before every paint and event, since an event may
+    // switch the page before the first paint, and then the next paint would
+    // be another page's, on the kit the worker is still filling.
+    private void settle()
+    {
+        if (preloading_ is null)
+            return;
+        auto chat = preloading_;
+        preloading_ = null;
+        chat.settle();
+    }
+
     /// No widgets: everything is painted.
     WidgetTree view(H)(ref H h)
     {
@@ -102,6 +129,7 @@ final class Demos
     /// One frame: the page, then the tab bar over it.
     void paint(H)(ref H h, in WidgetTree, in Frame_[])
     {
+        settle();
         const now = MonoTime.currTime;
         if (!started_)
         {
@@ -233,6 +261,7 @@ final class Demos
     {
         if (isEndOfInput(e))
             return h.quit();
+        settle();
         bool mine;
         e.match!(
             (in KeyEvent k) {

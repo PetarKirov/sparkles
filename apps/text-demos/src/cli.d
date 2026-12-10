@@ -51,11 +51,14 @@ struct TextDemos
     @(Option("chat-messages", description: "Messages in the Markdown Chat's thread (default 10000).", placeholder: "N"))
     size_t chatMessages = 10_000;
 
-    @(Option("chat-threads", description: "Markdown Chat: threads preparing the messages (0: one per 12,500 messages).", placeholder: "N"))
+    @(Option("chat-threads", description: "Markdown Chat: threads preparing the messages while one parses (0: one per 2,500 messages, up to 8).", placeholder: "N"))
     uint chatThreads = 0;
 
     @(Option("chat-at", description: "Markdown Chat: open on this message instead of the last.", placeholder: "N"))
     size_t chatAt = size_t.max;
+
+    @(Option("chat-on-paint", description: "Markdown Chat: build the thread in the first paint, after the window's start, rather than beside it."))
+    bool chatOnPaint;
 
     @(Option("chat-stress", description: "Markdown Chat: sweep the chat's width from the start and print the worst frames."))
     bool chatStress;
@@ -95,6 +98,12 @@ struct TextDemos
             import pages.markdown_chat : chatAt_ = chatAt;
             chatAt_ = chatAt;
         }
+
+        // The chat is the one page with hundreds of milliseconds of work
+        // before its first frame: opened on it, that work runs beside the
+        // window's start (`--chat-on-paint` keeps it in the first paint).
+        if (!chatOnPaint)
+            demos.preloadChat();
 
         RunConfig cfg = {
             title: "text-demos",

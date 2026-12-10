@@ -18,6 +18,7 @@ End jump, Page Up/Down page.
 */
 module pages.markdown_chat;
 
+import core.thread : Thread;
 import core.time : MonoTime;
 import std.algorithm : max, min;
 import std.format : format;
@@ -38,9 +39,10 @@ __gshared size_t chatMessageCount = 10_000;
 /// Start the width sweep at once and report it (`--chat-stress`).
 __gshared bool chatStress;
 /**
-Threads preparing the thread (`--chat-threads`). 0 picks: each extra thread
-opens its own copy of the fonts (~80 ms), so one thread per 12,500 messages,
-up to the cores.
+Threads preparing the thread (`--chat-threads`), beside the one parsing. 0
+picks: each opens its own copy of the faces (about 30 ms, all at once, while
+the first messages are parsed), so one per 2,500 messages, up to 8 and the
+cores.
 */
 __gshared uint chatThreads = 0;
 /// Open with this message under the top banner instead of at the end (`--chat-at`).
@@ -134,7 +136,12 @@ final class MarkdownChat : Page
     private double sweepStart_ = -1;
     private int sweepFrames_;
     // What it costs.
-    private double generateMs_ = 0, prepareMs_ = 0, firstFrameMs_ = 0, layoutUs_ = 0;
+    private double fontsMs_ = 0, generateMs_ = 0, textWorkMs_ = 0, firstFrameMs_ = 0, layoutUs_ = 0;
+    // When the thread was built and the shell first needed the kit, after start.
+    private double builtAtMs_ = 0, paintAtMs_ = 0;
+    // Building on a worker while the window comes up (`preload`).
+    private Thread loader_;
+    private bool ready_, preloaded_;
     private double worstResizeLayoutUs_ = 0, worstResizeFrameUs_ = 0;
     private size_t resizeFrames_;
     private size_t bytes_, cacheBytes_, rssBytes_;
@@ -163,9 +170,47 @@ final class MarkdownChat : Page
     private static immutable Style codeBlockStyle = Style(Family.mono, 12, 500);
     private static immutable Style markerStyle = Style(Family.mono, 11, 600);
 
+    /**
+    Starts building the thread on a worker, while the window and the GPU
+    come up on this one. The worker opens faces in `kit` and grows its
+    caches, so nothing else may use `kit` until `settle` has joined it: the
+    shell calls `settle` before any paint or event, whichever page is
+    current by then.
+    */
+    void preload(Kit kit)
+    {
+        assert(thread_ is null && loader_ is null);
+        preloaded_ = true;
+        loader_ = new Thread({ build(kit); });
+        loader_.start();
+    }
+
+    /// Waits for the build `preload` started, if it is still running;
+    /// rethrows what it threw. The kit is this thread's again after it.
+    void settle()
+    {
+        if (loader_ is null)
+            return;
+        paintAtMs_ = (MonoTime.currTime - chatAppStart).total!"usecs" / 1000.0;
+        auto loader = loader_;
+        loader_ = null;
+        ready_ = true;
+        loader.join(); // rethrows what the build threw
+    }
+
     private void build(Kit kit)
     {
+        import chat_data : ChatSpec;
+
         const t0 = MonoTime.currTime;
+        // The messages are generated beside the opening of the faces.
+        const(ChatSpec)[] specs;
+        auto generator = new Thread({
+            const g0 = MonoTime.currTime;
+            specs = createChatSpecs(max(chatMessageCount, 3));
+            generateMs_ = micros(g0) / 1000;
+        });
+        generator.start();
         ChatFonts fonts;
         foreach (v; 0 .. 3)
             foreach (k; 0 .. 4)
@@ -174,13 +219,13 @@ final class MarkdownChat : Page
         fonts.chip = kit.font(chipStyle);
         fonts.codeBlock = kit.font(codeBlockStyle);
         fonts.marker = kit.font(markerStyle);
-        thread_ = new ChatThread(kit.engine, fonts);
-        const specs = createChatSpecs(max(chatMessageCount, 3));
-        const t1 = MonoTime.currTime;
-        generateMs_ = micros(t0) / 1000;
-        threadsUsed_ = chatThreads ? chatThreads : cast(uint) max(1, min(totalCPUs, specs.length / 12_500));
-        thread_.add(specs, threadsUsed_);
-        prepareMs_ = micros(t1) / 1000;
+        fontsMs_ = micros(t0) / 1000;
+        auto thread = new ChatThread(kit.engine, fonts);
+        generator.join();
+        threadsUsed_ = chatThreads ? chatThreads : cast(uint) max(1, min(totalCPUs, 8, specs.length / 2_500));
+        thread.add(specs, threadsUsed_);
+        thread_ = thread;
+        textWorkMs_ = micros(t0) / 1000;
         bytes_ = thread_.bytes;
         foreach (i; 0 .. kit.engine.faceCount)
             cacheBytes_ += kit.engine.face(FaceId(cast(ubyte) i)).cacheBytes;
@@ -192,6 +237,7 @@ final class MarkdownChat : Page
         }
         if (chatStress)
             startSweep();
+        builtAtMs_ = (MonoTime.currTime - chatAppStart).total!"usecs" / 1000.0;
     }
 
     private static size_t rss()
@@ -218,8 +264,13 @@ final class MarkdownChat : Page
     {
         const frame0 = MonoTime.currTime;
         auto kit = f.kit;
-        if (thread_ is null)
+        if (!ready_)
+        {
+            assert(loader_ is null, "the shell settles a preload before it paints");
+            paintAtMs_ = (frame0 - chatAppStart).total!"usecs" / 1000.0;
             build(kit);
+            ready_ = true;
+        }
 
         // The viewport: the page, or during the sweep a narrower one.
         double vw = f.width;
@@ -291,11 +342,16 @@ final class MarkdownChat : Page
         if (!reported_)
         {
             reported_ = true;
-            writefln("markdown-chat: %s messages, %s blocks · generated in %.0f ms · parsed %.0f ms + prepared %.0f ms"
-                ~ " (%s threads) = %.0f ms · first frame %.0f ms after start · prepared %.1f MB + width caches %.1f MB"
-                ~ " · RSS %.0f MB", thread_.messages.length, thread_.blockCount, generateMs_, thread_.parseMs,
-                thread_.prepareMs, threadsUsed_, prepareMs_, firstFrameMs_, bytes_ / 1e6,
-                cacheBytes_ / 1e6, rssBytes_ / 1e6);
+            // The text work (fonts, generating, parsing, preparing) and,
+            // when it ran beside the window's start, where it ended against
+            // the first paint: the first frame waits for the later of the two.
+            writefln("markdown-chat: %s messages, %s blocks · fonts %.0f ms (generated %.0f ms beside) · parsed %.0f ms"
+                ~ " + prepared %.0f ms more (%s threads) · text work %.0f ms%s · kit first needed %.0f ms after start,"
+                ~ " thread built %.0f ms · first frame %.0f ms after start · prepared %.1f MB + width caches %.1f MB"
+                ~ " · RSS %.0f MB", thread_.messages.length, thread_.blockCount, fontsMs_, generateMs_,
+                thread_.parseMs, thread_.prepareMs, threadsUsed_, textWorkMs_,
+                preloaded_ ? ", beside the window's start" : "",
+                paintAtMs_, builtAtMs_, firstFrameMs_, bytes_ / 1e6, cacheBytes_ / 1e6, rssBytes_ / 1e6);
             stdout.flush();
         }
         if (sweeping_ && sweepFrames_ % 10 == 0)
@@ -527,6 +583,8 @@ final class MarkdownChat : Page
 
     void event(ref Frame f, in Event e)
     {
+        if (!ready_)
+            return; // the thread is still being built
         e.match!(
             (in PointerEvent p) {
                 if (p.action == PointerAction.press)
