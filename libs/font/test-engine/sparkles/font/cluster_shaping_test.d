@@ -72,6 +72,35 @@ import sparkles.test_runner.skip : skipTest;
     assert(maxClusterGlyphs == 64, "the seam's named cap");
 }
 
+/// A run of 64 scalars can need 65 glyphs: a mark at the text's start gets
+/// a dotted circle. The call says so, distinct from a failure, and the run
+/// shaped in two halves between its clusters has every glyph.
+@("cluster_shaping.tooManyGlyphsIsRecoverable")
+@system unittest
+{
+    if (fontsPath() is null)
+        return skipTest("SPARKLES_FONTS_PATH is unset");
+    const face = openFace(bundled("DejaVuSansMono.ttf")).value;
+    auto inst = face.instance(InstanceSize.pixels(Ppem.fromInteger(16).value), null).value;
+    auto shaper = openClusterShaper(&inst);
+    if (shaper is null)
+        return skipTest("the engine cannot shape this face");
+    scope (exit)
+        closeClusterShaper(shaper);
+
+    char[65] run = 'a';
+    run[0 .. 2] = "́";
+    ClusterGlyph[maxClusterGlyphs] glyphs;
+    ClusterShapeStatus status;
+    assert(shapeCluster(shaper, run[], 16, 1, glyphs[], ClusterDirection.automatic, &status) == 0);
+    assert(status == ClusterShapeStatus.tooManyGlyphs);
+    assert(shapeCluster(shaper, run[0 .. 33], 16, 1, glyphs[], ClusterDirection.automatic, &status) == 33);
+    assert(status == ClusterShapeStatus.shaped, "a dotted circle, the mark and 31 letters");
+    assert(shapeCluster(shaper, run[33 .. $], 16, 1, glyphs[], ClusterDirection.automatic, &status) == 32);
+    assert(shapeCluster(null, "a", 16, 1, glyphs[], ClusterDirection.automatic, &status) == 0);
+    assert(status == ClusterShapeStatus.failed);
+}
+
 @("cluster_shaping.nullInstanceOpensNothing")
 @system unittest
 {

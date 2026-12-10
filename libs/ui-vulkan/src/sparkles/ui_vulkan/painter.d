@@ -1052,7 +1052,9 @@ if (isImageSource!Images)
             advance in pixels, unrounded. Clusters the face maps are shaped in
             runs of up to `maxClusterQuads` code points, so kerning holds
             within each; a longer run is cut after its last space where it
-            has one, else at a cluster boundary. One it lacks — an icon, a
+            has one, else at a cluster boundary; a run one call cannot
+            shape whole (more glyphs than it holds) is shaped again in
+            halves, between its clusters. One it lacks — an icon, a
             script it does not cover — is shaped alone in the cell font's
             faces and their fallbacks, on the run's baseline, advancing by its
             own advance. Bold without a bold face is the regular face drawn
@@ -1079,9 +1081,9 @@ if (isImageSource!Images)
                 // The left edge of a piece `width` wide at the pen.
                 int leftOf(double width) => x + nearest(mirrored ? total - pen - width : pen);
 
-                // `cps` shaped through `request`'s faces from the pen: false
-                // when the source could not.
-                bool place(scope const(uint)[] cps, in GlyphRequest request)
+                // `cps` shaped through `request`'s faces from the pen: what
+                // became of it, the pen moved only when it was drawn.
+                GlyphOutcome place(scope const(uint)[] cps, in GlyphRequest request)
                 {
                     double advance = 0;
                     GlyphQuad[maxClusterQuads] quads;
@@ -1091,7 +1093,7 @@ if (isImageSource!Images)
                     if (outcome == GlyphOutcome.full)
                         report.anotherFrame = true;
                     if (outcome != GlyphOutcome.drawn)
-                        return false;
+                        return outcome;
                     if (draw)
                     {
                         const at = leftOf(advance);
@@ -1103,23 +1105,51 @@ if (isImageSource!Images)
                         }
                     }
                     pen += advance;
-                    return true;
+                    return GlyphOutcome.drawn;
                 }
 
                 uint[maxClusterQuads] run;
                 size_t n;
                 size_t cut; // the run's length after its last space, or 0
+                size_t[maxClusterQuads] clusterAt; // where each of the run's clusters starts in it
+                size_t clusters;
+
+                // The run's clusters [c0, c1), ending at code point `to`,
+                // shaped as one call; one the source cannot shape (more
+                // glyphs than a call holds: a leading mark's dotted circle)
+                // is shaped again in halves, split between its clusters.
+                void placeClusters(size_t c0, size_t c1, size_t to)
+                {
+                    const from = clusterAt[c0];
+                    auto request = GlyphRequest(cast(dchar) run[from], style, false, colour, background);
+                    request.interfaceStep = cast(short) step;
+                    const outcome = place(run[from .. to], request);
+                    if (outcome == GlyphOutcome.drawn)
+                        return;
+                    if (outcome != GlyphOutcome.full && c1 - c0 > 1)
+                    {
+                        const mid = c0 + (c1 - c0) / 2;
+                        placeClusters(c0, mid, clusterAt[mid]);
+                        placeClusters(mid, c1, to);
+                        return;
+                    }
+                    report.count(Degradation.glyphMiss);
+                }
+
                 void flushFirst(size_t count)
                 {
                     if (!count)
                         return;
-                    auto request = GlyphRequest(cast(dchar) run[0], style, false, colour, background);
-                    request.interfaceStep = cast(short) step;
-                    if (!place(run[0 .. count], request))
-                        report.count(Degradation.glyphMiss);
+                    size_t k; // the clusters in run[0 .. count]
+                    while (k < clusters && clusterAt[k] < count)
+                        ++k;
+                    placeClusters(0, k, count);
                     foreach (i; count .. n)
                         run[i - count] = run[i];
                     n -= count;
+                    foreach (i; k .. clusters)
+                        clusterAt[i - k] = clusterAt[i] - count;
+                    clusters -= k;
                     cut = 0;
                 }
                 void flush() { flushFirst(n); }
@@ -1145,6 +1175,7 @@ if (isImageSource!Images)
                             if (n + cps.length > run.length)
                                 flush();
                         }
+                        clusterAt[clusters++] = n;
                         run[n .. n + cps.length] = cps[];
                         n += cps.length;
                         if (cps.length == 1 && cps[0] == ' ')
@@ -1155,7 +1186,7 @@ if (isImageSource!Images)
                     const cellsPx = (c.width > 0 ? c.width : 1) * m_.cellW;
                     const request = GlyphRequest(cast(dchar) cps[0], style, emojiPresentation(cps),
                         colour, background, cellsPx, s.size);
-                    if (place(cps, request))
+                    if (place(cps, request) == GlyphOutcome.drawn)
                         continue;
                     // One grapheme, its spacing after it in the run's direction:
                     // the glyph at the pen either way (right to left, the
@@ -2153,10 +2184,15 @@ version (unittest)
             if (calls < lengths.length)
                 lengths[calls] = r.cps.length;
             ++calls;
+            // A mark at the run's start gets a dotted circle (7 px): one
+            // glyph more than its code points, and past the cap, none.
+            const circle = r.cps.length && r.cps[0] == 0x301;
+            if (r.cps.length + circle > maxClusterQuads)
+                return GlyphOutcome.noGlyph;
             // Each code point its own cluster: spacing after it, which
             // right to left (glyphs in visual order) is before it.
             const rtl = r.direction == ClusterDirection.rtl;
-            double pen = 0;
+            double pen = circle ? 7 : 0;
             foreach (cp; r.cps)
             {
                 if (rtl)
@@ -2272,6 +2308,25 @@ unittest
     static assert(letters.length == 70);
     assert(p.flowWidthPx(70, letters) == 70 * 3);
     assert(p.images.calls == 2 && p.images.lengths[0] == 64 && p.images.lengths[1] == 6);
+}
+
+/// A batch whose glyphs overflow one shaping call (a leading mark's dotted
+/// circle makes 64 code points 65 glyphs) is shaped again in halves, split
+/// between its clusters, rather than dropped.
+@("ui_vulkan.painter.aBatchPastTheGlyphCapIsShapedInHalves")
+@safe pure nothrow @nogc
+unittest
+{
+    Painter!FakeInterface p;
+    p.begin(Size(200, 100), metrics10x20);
+    // U+0301 and 63 `i`: the circle and the mark 7 px each, the letters 3.
+    enum text = "\u0301iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii";
+    assert(p.flowWidthPx(70, text) == 7 + 7 + 63 * 3);
+    assert(p.images.calls == 3 && p.images.lengths[1] == 32 && p.images.lengths[2] == 32,
+        "the whole, refused; then each half of its 64 clusters");
+    const before = p.report[Degradation.glyphMiss];
+    assert(p.flowTextPx(70, text, 0, 0, v4(1, 1, 1, 1)) == 7 + 7 + 63 * 3);
+    assert(p.instances.length == 64 && p.report[Degradation.glyphMiss] == before, "every glyph drawn");
 }
 
 /// Right to left, a flow run's pieces are laid from its right end, so the

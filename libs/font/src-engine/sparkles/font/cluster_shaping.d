@@ -15,6 +15,17 @@ module sparkles.font.cluster_shaping;
 /// most this many, and a cluster needing more is refused whole.
 enum size_t maxClusterGlyphs = 64;
 
+/// What became of a `shapeCluster` call.
+enum ClusterShapeStatus : ubyte
+{
+    shaped,        /// glyphs written
+    /// The text shapes to more glyphs than the output holds (or than
+    /// `maxClusterGlyphs`): nothing is written, and shaping less of it at a
+    /// time, between grapheme clusters, recovers.
+    tooManyGlyphs,
+    failed,        /// no shaper, no text, a bad size, or the engine failed
+}
+
 /// Automatic script guessing, with an optional direction resolved by UAX #9.
 enum ClusterDirection : ubyte { automatic, ltr, rtl }
 
@@ -76,19 +87,23 @@ bool reinstanceClusterShaper(ClusterShaper* shaper, const(void)* instance) @syst
 /**
 Shapes the UTF-8 cluster `text` with `shaper` at `ppemNumerator /
 ppemDenominator` pixels per em into `glyphs`: how many it wrote, or 0 when
-shaping failed or `glyphs` is too short.
+shaping failed or `glyphs` is too short. `status`, when given, says which.
 */
 size_t shapeCluster(ClusterShaper* shaper, scope const(char)[] text, ulong ppemNumerator,
     ulong ppemDenominator, scope ClusterGlyph[] glyphs,
-    ClusterDirection direction = ClusterDirection.automatic) @system nothrow @nogc
+    ClusterDirection direction = ClusterDirection.automatic, ClusterShapeStatus* status = null) @system nothrow @nogc
 {
     import sparkles.base.text.layout_units : I128, Rational, U128;
     import sparkles.font.shaping : engineScript, SegmentProperties, ShapedGlyph, ShapeRequest, Shaper, ShapingDirection, SourceSpan;
-    import sparkles.font.errors : Tag;
+    import sparkles.font.errors : FontErrorKind, FontLimit, Tag;
     import sparkles.base.text.utf : decodeToken;
     import sparkles.base.text.unicode_tables : script, Script;
     import sparkles.font.units : Ppem, toPixels;
 
+    ClusterShapeStatus ignored;
+    if (status is null)
+        status = &ignored;
+    *status = ClusterShapeStatus.failed;
     if (shaper is null || text.length == 0)
         return 0;
     const ppem = Ppem.fromRational(Rational(I128(U128(ppemNumerator, 0)), U128(ppemDenominator, 0)));
@@ -121,7 +136,12 @@ size_t shapeCluster(ClusterShaper* shaper, scope const(char)[] text, ulong ppemN
     const result = (cast(Shaper*) shaper).shape(ShapeRequest(text, 0, text.length, properties,
         direction != ClusterDirection.automatic, null, true, true), shaped[0 .. glyphs.length], spans[], null, null);
     if (result.hasError)
+    {
+        if (result.error.kind == FontErrorKind.limitExceeded && result.error.limit == FontLimit.callerStorage)
+            *status = ClusterShapeStatus.tooManyGlyphs;
         return 0;
+    }
+    *status = ClusterShapeStatus.shaped;
     foreach (i, g; shaped[0 .. result.value.glyphCount])
         glyphs[i] = ClusterGlyph(g.glyphId, toPixels(g.xAdvance, ppem.value), toPixels(g.xOffset, ppem.value),
             toPixels(g.yOffset, ppem.value), g.cluster, g.flags);
