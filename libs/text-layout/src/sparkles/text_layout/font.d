@@ -20,6 +20,8 @@ Everything here is `nothrow @nogc`; failures are $(LREF LayoutResult)s.
 */
 module sparkles.text_layout.font;
 
+import sparkles.base.expected : err;
+import sparkles.base.text.errors : NoGcHook;
 import sparkles.base.text.grapheme : byGraphemeCluster;
 import sparkles.base.text.utf : decodeToken, UtfMode;
 import sparkles.base.unique : makeUnique, Unique;
@@ -453,6 +455,28 @@ struct TextEngine
         return layoutOk(FaceId(count_++));
     }
 
+    /**
+    Opens every face of `source` into this engine, which must have none, in
+    `source`'s order: each `FaceId` of `source` names the same face here.
+    The bytes stay borrowed from wherever `source` borrows them; the width
+    caches start empty. An engine is used from one thread at a time, so
+    preparing on several threads takes one engine per thread, made this way.
+    */
+    LayoutResult!size_t openFacesOf(ref const TextEngine source) @safe nothrow @nogc
+    in (count_ == 0, "openFacesOf fills an empty engine")
+    {
+        foreach (i; 0 .. source.count_)
+        {
+            const f = &source.faces_[i].get();
+            auto r = f.isFixed ? fixedFace(f.fixedAdvance_, f.unitsPerEm_, f.role_)
+                : openFace(f.bytes_, f.index_, f.coordinates, f.role_);
+            if (r.hasError)
+                return err!(size_t, NoGcHook)(r.error);
+            assert(r.value.value == i, "a face of the source opened as another's");
+        }
+        return layoutOk(size_t(count_));
+    }
+
     @safe nothrow @nogc
     {
         /// How many faces are open.
@@ -622,6 +646,7 @@ package void fixedSetup()(ref TextEngine e, out Font font, float size = 10, doub
     static assert(safe!(FlowFace.__dtor)());
     static assert(safe!(TextEngine.openFace)());
     static assert(safe!(TextEngine.fixedFace)());
+    static assert(safe!(TextEngine.openFacesOf)());
 }
 
 @("text_layout.font.fixedFace.measure")
@@ -643,6 +668,22 @@ package void fixedSetup()(ref TextEngine e, out Font font, float size = 10, doub
     assert(e.face(id).measure("ké").advance == 1500);
     const font = Font(FontStack(id), 10);
     assert(e.width(font, "abc") == 15);
+}
+
+@("text_layout.font.openFacesOf.sameIds")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    const text = e.fixedFace(500).value;
+    const emoji = e.fixedFace(600, 2048, FaceRole.emoji).value;
+    cast(void) e.face(text).measure("warm");
+    TextEngine c;
+    assert(c.openFacesOf(e).value == 2);
+    assert(c.face(text).unitsPerEm == 1000 && c.face(emoji).unitsPerEm == 2048);
+    assert(c.face(emoji).role == FaceRole.emoji && c.face(text).contentHash == e.face(text).contentHash);
+    assert(c.face(text).cachedRuns == 0, "the caches start empty");
+    const font = Font(FontStack(text, emoji), 16);
+    assert(c.width(font, "a🚀") == e.width(font, "a🚀"));
 }
 
 @("text_layout.font.faceFor.emojiFirst")
