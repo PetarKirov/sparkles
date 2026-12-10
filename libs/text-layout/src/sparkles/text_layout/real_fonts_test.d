@@ -154,6 +154,22 @@ private const(ubyte)[] bundled(string name) @system
     assert(abs(p.widths[0] - e.width(font, "x(")) < 1e-3);
 }
 
+// Malformed UTF-8 is measured as a painter decoding it with replacement
+// draws it, U+FFFD and all: the valid glyphs around it keep their advances,
+// not a half-em stand-in for every cluster of the run.
+@("text_layout.realFonts.malformedUtf8KeepsNeighbours")
+@system unittest
+{
+    auto e = new TextEngine;
+    const id = e.openFace(bundled("NotoSans.ttf")).value;
+    assert(e.face(id).covers(0xFFFD));
+    const font = Font(FontStack(id), 100);
+    Prepared p;
+    assert(prepare(*e, p, "iii\xFFiii", font).hasValue && p.length == 1);
+    assert(abs(p.widths[0] - e.width(font, "iii\uFFFDiii")) < 1e-2);
+    assert(abs(p.clusterPrefix(0, 1) - e.width(font, "i")) < 1e-2);
+}
+
 // With faces that map only part of ASCII, preparation's per-cluster faces
 // still match `faceForCached` asked cluster by cluster: an Arabic face first
 // takes its digits and punctuation, and Latin letters fall back.

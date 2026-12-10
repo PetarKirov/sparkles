@@ -23,7 +23,7 @@ module sparkles.text_layout.font;
 import sparkles.base.expected : err;
 import sparkles.base.text.errors : NoGcHook;
 import sparkles.base.text.grapheme : byGraphemeCluster;
-import sparkles.base.text.utf : decodeToken, UtfMode;
+import sparkles.base.text.utf : decodeToken, UtfMode, UtfTokenKind;
 import sparkles.base.unique : makeUnique, Unique;
 import sparkles.font.cluster_shaping : ClusterDirection, ClusterGlyph, ClusterShaper, closeClusterShaper,
     maxClusterGlyphs, openClusterShaper, shapeCluster;
@@ -164,8 +164,9 @@ struct FlowFace
     mirrored brackets and all): its advance and, when it holds more than
     one grapheme cluster, each cluster's end and cumulative advance, in
     design units, and whether shaping joins it to the next (HarfBuzz's
-    unsafe-to-break). Cached by text and direction; the view is valid until
-    the face measures another run.
+    unsafe-to-break). Malformed UTF-8 is shaped as U+FFFD, as a painter
+    decoding with replacement draws it. Cached by text and direction; the
+    view is valid until the face measures another run.
     */
     CachedRun measure(scope const(char)[] text, bool rtl = false) @safe nothrow @nogc
     {
@@ -284,9 +285,11 @@ struct FlowFace
                 break;
             // `shaper_` is this face's live shaper (null shapes nothing), and
             // the call writes at most `glyphs.length` glyphs into the local.
-            const got = () @trusted {
+            auto got = () @trusted {
                 return shapeCluster(shaper_, text[chunkStart .. chunkEnd], unitsPerEm_, 1, glyphs[], direction);
             }();
+            if (!got) // the shaper takes only well-formed UTF-8
+                got = shapeReplaced(text[chunkStart .. chunkEnd], direction, glyphs[]);
             if (!got) // more glyphs than one call shapes, or an engine failure: half an em per cluster
                 foreach (i; 0 .. n)
                 {
@@ -320,6 +323,44 @@ struct FlowFace
             chunkStart = chunkEnd;
         }
         return pen;
+    }
+
+    // Shapes `text`, which holds malformed UTF-8, as decoding it with
+    // replacement reads it: each malformed sequence as U+FFFD. Each glyph's
+    // cluster is mapped back to its offset in `text`. 0 when `text` is well
+    // formed (its failure was another), too long, or shaping fails.
+    private size_t shapeReplaced(scope const(char)[] text, ClusterDirection direction,
+        scope ClusterGlyph[] glyphs) @safe nothrow @nogc
+    {
+        enum maxBytes = 3 * maxClusterGlyphs / 2;
+        if (text.length > maxBytes)
+            return 0;
+        char[3 * maxBytes] replaced; // U+FFFD is three bytes, one malformed byte one
+        uint[3 * maxBytes] from;
+        size_t m;
+        bool malformed;
+        for (size_t i; i < text.length;)
+        {
+            const d = decodeToken(text[i .. $], UtfMode.replacement);
+            const used = d.result.consumed ? d.result.consumed : 1;
+            const ok = d.token.kind == UtfTokenKind.scalar;
+            const bytes = ok ? text[i .. i + used] : "\uFFFD";
+            malformed |= !ok;
+            foreach (b; bytes)
+            {
+                replaced[m] = b;
+                from[m++] = cast(uint) i;
+            }
+            i += used;
+        }
+        if (!malformed)
+            return 0;
+        const got = () @trusted {
+            return shapeCluster(shaper_, replaced[0 .. m], unitsPerEm_, 1, glyphs, direction);
+        }();
+        foreach (ref g; glyphs[0 .. got])
+            g.cluster = g.cluster < m ? from[g.cluster] : cast(uint) text.length;
+        return got;
     }
 }
 
