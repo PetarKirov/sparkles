@@ -1075,9 +1075,17 @@ if (isImageSource!Images)
                 const doubled = draw && bold && !s.bold;
                 // Right to left, each piece is placed from the run's end:
                 // its total is measured first.
+                // That pass is a measurement for this one, which counts what
+                // it degrades: its own counts are not kept.
                 const mirrored = draw && direction == ClusterDirection.rtl;
-                const total = mirrored ? interfaceRun(text, step, s, bold, 0, 0, colour, background,
-                    false, direction, spacing) : 0;
+                double total = 0;
+                if (mirrored)
+                {
+                    const counted = report;
+                    total = interfaceRun(text, step, s, bold, 0, 0, colour, background,
+                        false, direction, spacing);
+                    report = counted;
+                }
                 double pen = 0;
                 static int nearest(double v) => cast(int)(v >= 0 ? v + 0.5 : v - 0.5);
                 // The left edge of a piece `width` wide at the pen.
@@ -2382,6 +2390,11 @@ unittest
     assert(p.flowTextPx(70, "i" ~ "a" ~ marks64 ~ "i", 0, 0, v4(1, 1, 1, 1)) == 3 + 10 + 3);
     assert(p.report[Degradation.unshapedCluster] == before + 1, "counted");
     assert(p.images.lengths[0] == 1 && p.images.lengths[1] == 1, "its neighbours shaped alone");
+    // Right to left the run is measured before it is drawn: counted once.
+    const beforeRtl = p.report[Degradation.unshapedCluster];
+    assert(p.flowTextPx(70, "i" ~ "a" ~ marks64 ~ "i", 0, 0, v4(1, 1, 1, 1), ClusterDirection.rtl)
+        == 3 + 10 + 3);
+    assert(p.report[Degradation.unshapedCluster] == beforeRtl + 1, "counted once, right to left");
 }
 
 /// A bidi control the flow face lacks (an embedding's LRE and PDF, which
