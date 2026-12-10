@@ -11,6 +11,11 @@ shaping does not join them; an
 atomic item or object too wide for any line overflows its own line. Widths
 can change from line to line, which is how text flows around obstacles.
 
+An advance can be negative (letter spacing tighter than the glyphs), and
+moves the pen back. What fits is decided at break opportunities: a line
+fits when its content up to the opportunity it ends at fits, even where a
+segment before a negative one runs past the line on its own.
+
 `layout` and `lineStats` count; `walkLines` reports every line; `lineText`
 returns a line's bytes as a slice of the prepared text.
 */
@@ -166,6 +171,9 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
         line.forced = e >= n || (flags[e - 1] & SegmentFlag.mandatory) != 0;
     }
 
+    // Through what boundary a segment past the line still fits (see `fitsAhead`).
+    uint fitsThrough = 0;
+
     for (; i < n; ++i, c = 0)
     {
         const kind = kinds[i];
@@ -204,7 +212,8 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
             const item = p.itemOf(i);
             const extra = item != lastItem ? p.itemInfo[item].extraWidth : 0;
             const segW = c ? widths[i] - p.clusterPrefix(i, c) : widths[i];
-            if (w + extra + segW <= limit)
+            const through = w + extra + segW;
+            if (through <= limit || i < fitsThrough || (fitsThrough = fitsAhead(p, i, through, limit)) > i)
             {
                 w += extra + segW;
                 shown = w;
@@ -274,6 +283,48 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
     line.width = hangWidth();
     line.forced = true;
     return true;
+}
+
+/*
+A line fits when its content up to each break opportunity fits, which a
+segment that runs past the line can still do when a later negative advance
+(letter spacing tighter than the glyphs) brings the pen back before the next
+opportunity: as the chunks measure it. Segment `j` brings the line's advance
+to `through`; returns the boundary after the opportunity that ends what
+fits, or 0. Asked only once a segment does not fit: with no negative
+advance, nothing after it fits either. Kept out of line, off the walker's
+path.
+*/
+pragma(inline, false)
+private uint fitsAhead(ref const Prepared p, uint j, float through, float limit) @safe pure nothrow @nogc
+{
+    const n = p.length;
+    float s = through, content = through;
+    size_t item = p.itemOf(j);
+    for (;;)
+    {
+        if (p.flags[j] & (SegmentFlag.breakAfter | SegmentFlag.mandatory) || j + 1 >= n)
+            return content <= limit ? j + 1 : 0;
+        ++j;
+        switch (p.kinds[j])
+        {
+        case SegmentKind.text:
+        case SegmentKind.box:
+            const next = p.itemOf(j);
+            s += (next != item ? p.itemInfo[next].extraWidth : 0) + p.widths[j];
+            item = next;
+            content = s;
+            break;
+        case SegmentKind.space:
+        case SegmentKind.preservedSpace:
+            s += p.widths[j];
+            break;
+        case SegmentKind.zeroWidthBreak:
+            break;
+        default:
+            return 0; // a tab, soft hyphen or hard break: no chunk holds one
+        }
+    }
 }
 
 /// The line count at `maxWidth`, and its height at `lineHeight` per line.
@@ -722,4 +773,43 @@ version (unittest)
     assert(prepare(e, p, "A\u200B B", f).hasValue);
     assert(lines(e, p, 4, buf) == "A|B");
     assert(countLines(p, 4) == 2);
+}
+
+/*
+Negative advances (letter spacing tighter than the glyphs): a line fits
+when its content up to each break opportunity fits, so a segment past the
+line's end that a later negative advance brings back before the next
+opportunity stays on it. The chunks and the general path agree.
+*/
+@("text_layout.layout.nextLine.negativeAdvances")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f, back;
+    fixedSetup(e, f); // 5 px per scalar
+    back = f;
+    back.letterSpacing = -10; // −5 px per scalar
+    Prepared fast, slow;
+    InlineItem[4] items = [InlineItem.of("a", f), InlineItem.of("b", back), InlineItem.of(" cc", f),
+        InlineItem.of("d dd", back)];
+    assert(prepareInline(e, fast, items[]).hasValue && fast.chunked);
+    assert(prepareInline(e, slow, items[]).hasValue);
+    slow.dropChunkIndex(); // the general path only
+    foreach (w; [0f, 1, 4, 5, 9, 10, 14, 15, 20, 100])
+    {
+        LineRange a, b;
+        size_t count;
+        for (Cursor at;; at = a.end)
+        {
+            const more = nextLine(fast, w, at, a);
+            assert(more == nextLine(slow, w, at, b));
+            if (!more)
+                break;
+            assert(a.start == b.start && a.end == b.end && a.width == b.width && a.forced == b.forced);
+            ++count;
+        }
+        assert(countLines(fast, w) == count);
+    }
+    LineRange line;
+    assert(nextLine(slow, 1, Cursor.init, line) && line.end == Cursor(3, 0) && line.width == 0);
 }
