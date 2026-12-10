@@ -893,12 +893,15 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
     if (options.resolveBidi)
     foreach (ref t; tokens)
     {
-        // Nothing below U+0590 is right-to-left (R, AL, RLE, RLO or RLI).
+        // Resolution changes nothing unless some scalar is right to left (R,
+        // AL, RLE, RLO or RLI) or an Arabic number (AN), which goes up two
+        // levels and turns a neutral between two into R (`١-٢` is drawn
+        // `٢-١`). Nothing below U+0590 is any of them.
         if (t.scalar < 0x590)
             continue;
         const c = bidiClass(t.scalar);
-        if (c == BidiClass.R || c == BidiClass.AL || c == BidiClass.RLE || c == BidiClass.RLO
-            || c == BidiClass.RLI)
+        if (c == BidiClass.R || c == BidiClass.AL || c == BidiClass.AN || c == BidiClass.RLE
+            || c == BidiClass.RLO || c == BidiClass.RLI)
         {
             anyRtl = true;
             break;
@@ -2103,6 +2106,60 @@ in (text.length)
             const expected = sc == Script.Zyyy || sc == Script.Zinh || sc == Script.Zzzz ? 0 : sc + 1;
             assert(scriptGroup(c) == expected);
         }
+}
+
+// Arabic-Indic numbers (bidi class AN) are resolved even where nothing is
+// right to left: a neutral between two of them resolves to R (UAX #9 N1),
+// and `١-٢` is drawn `٢-١`. Each line comes out in the visual order base's
+// resolver gives it.
+@("text_layout.prepare.arabicNumbersResolveBidi")
+@safe nothrow @nogc unittest
+{
+    import sparkles.base.text.bidi : BidiCell;
+    import sparkles.text_layout.layout : Cursor, LineRange, nextLine;
+    import sparkles.text_layout.paint : LineRun, lineRuns;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    foreach (text; ["١-٢", "x١-٢y", "١٢/٣", "a١+٢", "٠"])
+    {
+        // Base's visual order, scalar by scalar.
+        UtfToken[8] tokens;
+        const n = decodePrefix(text, tokens[], UtfMode.replacement).written;
+        BidiCell[8] cells;
+        size_t[8] sequence, visual;
+        auto ws = BidiWorkspace(cells[0 .. n], sequence[0 .. n], visual[0 .. n]);
+        const r = resolveBidiParagraph(tokens[0 .. n], BidiDirection.automatic, ws);
+        assert(r.outcome.status == UnicodeStatus.ok);
+        char[32] expected;
+        size_t m;
+        foreach (k; r.paragraph.visualToLogical)
+            foreach (c; text[tokens[k].start .. tokens[k].end])
+                expected[m++] = c;
+
+        // Ours: the runs left to right, each right-to-left one read backwards.
+        assert(prepare(e, p, text, f).hasValue, text);
+        LineRange line;
+        assert(nextLine(p, 1000, Cursor.init, line), text);
+        char[32] got;
+        size_t g;
+        lineRuns!((LineRun run) {
+            if (!run.rtl)
+            {
+                got[g .. g + run.text.length] = run.text[];
+                g += run.text.length;
+                return;
+            }
+            UtfToken[8] scalars;
+            const s = decodePrefix(run.text, scalars[], UtfMode.replacement).written;
+            foreach_reverse (ref t; scalars[0 .. s])
+                foreach (c; run.text[t.start .. t.end])
+                    got[g++] = c;
+        })(p, line);
+        assert(got[0 .. g] == expected[0 .. m], text);
+    }
 }
 
 // `TextEngine.width` shapes a run a script at a time, as preparation does:
