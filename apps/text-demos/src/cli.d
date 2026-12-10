@@ -108,13 +108,13 @@ struct TextDemos
         };
         if (!cfg.gui.noGui && !cfg.gui.tui)
             cfg.gui.gui = true;
-        // On Android there is no fontconfig: the window's own faces (the
-        // title bar's, the interface's) come from the same extracted bundle,
-        // which `--font-dir` names to the demos (the shared option of that
-        // name is shadowed by theirs).
-        version (Android)
-            if (!cfg.gui.fontDir.length)
-                cfg.gui.fontDir = [faces];
+        // The window's own faces (the title bar's, the interface's) come
+        // from the bundle the pages draw with, which `--font-dir` names to
+        // the demos (the shared option of that name is shadowed by theirs).
+        // On Android there is no fontconfig; on the desktop, asking it
+        // (`fc-match`, run several times) took 110 ms of the window's start.
+        if (!cfg.gui.fontDir.length && faces.length)
+            cfg.gui.fontDir = [faces];
         return asRunResult(runApp(demos, cfg), "text-demos");
     }
 }

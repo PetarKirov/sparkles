@@ -134,7 +134,8 @@ final class Kit
     /// Device pixels per CSS pixel: pages work in CSS pixels, the kit draws in device pixels.
     double scale = 1;
     private string dir_;
-    private ubyte[][string] files_;
+    private const(ubyte)[][string] files_;
+    private Object[] maps_;
     private FaceId[string] faces_;
     private int[TextEngine.maxFaces] canvasFaces_ = -1;
     private Font[string] fonts_;
@@ -152,12 +153,28 @@ final class Kit
     /// Whether the directory holds the faces the demos need.
     bool ready() => exists(buildPath(dir_, "NotoSans.ttf")) && exists(buildPath(dir_, "NotoSerif.ttf"));
 
+    // A font file, mapped rather than read: the fallbacks run to tens of MiB
+    // (CJK 32, each Maple Mono 20, emoji 10), of which text touches a few
+    // pages, and reading them whole was most of the time opening the faces.
     private const(ubyte)[] file(string name)
     {
+        import std.mmfile : MmFile;
+
         if (auto b = name in files_)
             return *b;
         const path = buildPath(dir_, name);
-        ubyte[] bytes = exists(path) ? cast(ubyte[]) read(path) : null;
+        const(ubyte)[] bytes;
+        if (exists(path))
+        {
+            try
+            {
+                auto m = new MmFile(path);
+                maps_ ~= m; // mapped for the kit's life
+                bytes = cast(const(ubyte)[]) m[];
+            }
+            catch (Exception)
+                bytes = cast(const(ubyte)[]) read(path);
+        }
         files_[name] = bytes;
         return bytes;
     }
