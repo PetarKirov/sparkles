@@ -429,40 +429,57 @@ size_t walkLines(alias onLine)(ref const Prepared p, float maxWidth)
 
 /**
 The width of the widest line when only forced breaks apply (CSS
-max-content): spaces before a newline count.
+max-content), as an unbounded line reports it: collapsible spaces at a
+line's end hang and do not count, nor do those a forced break leaves at the
+next line's start; pre-wrap spaces and tabs before a newline do.
 */
 float naturalWidth(ref const Prepared p) @safe pure nothrow @nogc
 {
-    float best = 0, w = 0;
+    const pre = p.options.whiteSpace == WhiteSpace.preWrap;
+    float best = 0, w = 0, shown = 0;
     size_t lastItem = size_t.max;
+    bool lineStart = true; // collapsible spaces never start a line, as in `nextLine`
     foreach (i; 0 .. p.length)
     {
-        const kind = p.kinds[i];
-        if (kind == SegmentKind.hardBreak || p.flags[i] & SegmentFlag.mandatory)
-        {
-            if (kind != SegmentKind.hardBreak)
-                w += p.widths[i];
-            if (w > best)
-                best = w;
-            w = 0;
-            lastItem = size_t.max;
+        if (lineStart && p.kinds[i] == SegmentKind.space)
             continue;
-        }
-        if (kind == SegmentKind.tab)
+        lineStart = false;
+        final switch (p.kinds[i])
         {
+        case SegmentKind.hardBreak:
+            break;
+        case SegmentKind.space:
+        case SegmentKind.preservedSpace:
+            w += p.widths[i];
+            break;
+        case SegmentKind.tab:
             w = p.tabEnd(w);
-            continue;
-        }
-        if (kind == SegmentKind.text || kind == SegmentKind.box)
-        {
+            break;
+        case SegmentKind.zeroWidthBreak:
+        case SegmentKind.softHyphen:
+            break;
+        case SegmentKind.text:
+        case SegmentKind.box:
             const item = p.itemOf(i);
             if (item != lastItem)
                 w += p.itemInfo[item].extraWidth;
             lastItem = item;
+            w += p.widths[i];
+            shown = w;
+            break;
         }
-        w += p.widths[i];
+        if (p.kinds[i] == SegmentKind.hardBreak || p.flags[i] & SegmentFlag.mandatory)
+        {
+            const line = pre ? w : shown;
+            if (line > best)
+                best = line;
+            w = shown = 0;
+            lineStart = true;
+            lastItem = size_t.max;
+        }
     }
-    return w > best ? w : best;
+    const line = pre ? w : shown;
+    return line > best ? line : best;
 }
 
 /**
@@ -935,4 +952,30 @@ opportunity stays on it. The chunks and the general path agree.
     LineRange line;
     assert(nextLine(p, 2, Cursor.init, line) && line.width == 1 && line.end == Cursor(0, 2));
     assert(countLines(p, 2) == 2);
+}
+
+// The natural width leaves out collapsible spaces hanging at a line's end,
+// as an unbounded line does; pre-wrap spaces count.
+@("text_layout.layout.naturalWidth.trailingSpaces")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    // A collapsible space a hard break leaves at the start of a line does
+    // not start it.
+    foreach (text; ["a ", "a \u2029b", "a  ", "ab \nc", "a b", "a\u2029 b", "a\u2029  bb", "a\n \u200Bb"])
+    {
+        assert(prepare(e, p, text, f).hasValue, text);
+        LineRange line;
+        float widest = 0;
+        for (Cursor at; nextLine(p, float.infinity, at, line); at = line.end)
+            widest = line.width > widest ? line.width : widest;
+        assert(naturalWidth(p) == widest, text);
+    }
+    assert(prepare(e, p, "a ", f).hasValue && naturalWidth(p) == 5);
+    assert(prepare(e, p, "a ", f, PrepareOptions(whiteSpace: WhiteSpace.preWrap)).hasValue
+        && naturalWidth(p) == 10);
+    assert(prepare(e, p, "a\u2029 b", f).hasValue && naturalWidth(p) == 5);
 }
