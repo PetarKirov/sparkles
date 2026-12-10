@@ -144,6 +144,10 @@ enum SegmentFlag : ubyte
     /// The segment is drawn as one piece spanning all of it, kept as its face
     /// and level only (most segments are: a word in one face, or a space).
     onePiece = 8,
+    /// A splittable segment some cluster of which moves the pen back (letter
+    /// spacing tighter than the glyphs, or a negative advance the face
+    /// supplies): a longer prefix of it can be narrower than a shorter one.
+    pullsBack = 16,
 }
 
 /// Where a piece draws nothing (white space, controls).
@@ -1029,7 +1033,22 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
         case SegmentKind.text:
             w = measureSegment(engine, p, info.font, start, end, k0, k1, only, alone);
             if (clusterIndex[seg] != p.clusterAdvances_.length && !items[item].atomic)
+            {
                 f |= SegmentFlag.splittable;
+                const advances = p.clusterAdvances_[][clusterIndex[seg] .. $];
+                float previous = 0;
+                foreach (a; advances)
+                {
+                    if (a < previous)
+                    {
+                        f |= SegmentFlag.pullsBack;
+                        break;
+                    }
+                    previous = a;
+                }
+                if (w < previous)
+                    f |= SegmentFlag.pullsBack;
+            }
             break;
         case SegmentKind.space:
         case SegmentKind.preservedSpace:

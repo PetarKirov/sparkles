@@ -234,13 +234,24 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
                 // Break between clusters: as many as fit, where shaping lets
                 // the word break (never inside a kerned pair or a ligature,
                 // whose sides drawn apart are not the widths measured); on an
-                // empty line, up to the first such place at least.
+                // empty line, up to the first such place at least. A cluster
+                // can move the pen back — letter spacing tighter than the
+                // glyphs, or a negative advance the face itself supplies —
+                // and a longer prefix fit where a shorter one did not: in a
+                // segment whose measured advances do (`pullsBack`), past the
+                // first that does not fit every place is tried. Elsewhere the
+                // prefixes only grow, and the scan stops there, so a long
+                // word costs time linear in its length.
                 const base = p.clusterPrefix(i, c);
                 const count = p.clusterCount(i);
                 uint k = c, fit = c;
                 while (k < count && w + extra + p.clusterPrefix(i, k + 1) - base <= limit)
                     if (p.clusterBreakSafe(i, ++k))
                         fit = k;
+                if (k < count && f & SegmentFlag.pullsBack)
+                    for (++k; k < count; ++k)
+                        if (w + extra + p.clusterPrefix(i, k) - base <= limit && p.clusterBreakSafe(i, k))
+                            fit = k;
                 if (fit == c && !content)
                     for (fit = c + 1; fit < count && !p.clusterBreakSafe(i, fit);)
                         ++fit;
@@ -872,4 +883,56 @@ opportunity stays on it. The chunks and the general path agree.
         assert(nextLine(p, 4, Cursor.init, line) && !line.forced && line.width == 5);
         assert(lineRuns!((LineRun r) {})(p, line) == 5);
     }
+}
+
+// A negative advance the face itself supplies (a GPOS adjustment), with no
+// letter spacing: the longest prefix that fits is still kept. The fixed face
+// has no such advance of its own, so the test prepares with tight letter
+// spacing and then takes the spacing out of the item's font: the advances
+// are as measured, and the font no longer says to expect them.
+@("text_layout.layout.nextLine.breakWordFaceNegativeAdvance")
+@system nothrow @nogc unittest
+{
+    import sparkles.text_layout.prepare : ItemInfo, WordBreak;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px a letter, 10 px an ideograph
+    f.letterSpacing = -7; // clusters of 3, −2 and 3 px
+    Prepared p;
+    assert(prepare(e, p, "中a中", f, PrepareOptions(wordBreak: WordBreak.keepAll)).hasValue);
+    (cast(ItemInfo[]) p.itemInfo_)[0].font.letterSpacing = 0;
+    assert(p.length == 1 && p.flags[0] & SegmentFlag.pullsBack);
+    char[256] buf;
+    assert(lines(e, p, 2, buf) == "中a|中");
+    LineRange line;
+    assert(nextLine(p, 2, Cursor.init, line) && line.width == 1 && line.end == Cursor(0, 2));
+    assert(countLines(p, 2) == 2);
+    // Advances that only grow mark no segment: its scan stops at the first
+    // prefix that does not fit.
+    f.letterSpacing = 0;
+    assert(prepare(e, p, "中a中", f, PrepareOptions(wordBreak: WordBreak.keepAll)).hasValue);
+    assert(p.flags[0] & SegmentFlag.splittable && !(p.flags[0] & SegmentFlag.pullsBack));
+}
+
+// Advances that can be negative (letter spacing tighter than the glyphs):
+// a word broken between clusters keeps the longest prefix that fits, even
+// past a shorter one that does not.
+@("text_layout.layout.nextLine.breakWordNegativeAdvance")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.prepare : WordBreak;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px a letter, 10 px an ideograph
+    f.letterSpacing = -7; // clusters of 3, −2 and 3 px
+    Prepared p;
+    assert(prepare(e, p, "中a中", f, PrepareOptions(wordBreak: WordBreak.keepAll)).hasValue);
+    assert(p.length == 1);
+    char[256] buf;
+    assert(lines(e, p, 2, buf) == "中a|中");
+    LineRange line;
+    assert(nextLine(p, 2, Cursor.init, line) && line.width == 1 && line.end == Cursor(0, 2));
+    assert(countLines(p, 2) == 2);
 }
