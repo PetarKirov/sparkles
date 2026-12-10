@@ -25,6 +25,8 @@ them), except on a line that ends at a forced break.
 module sparkles.text_layout.paint;
 
 import sparkles.base.buffer : UniqueBuffer;
+import sparkles.base.text.unicode_tables : BidiClass, bidiClass;
+import sparkles.base.text.utf : decodeToken, UtfMode;
 
 import sparkles.text_layout.layout : LineRange;
 import sparkles.text_layout.prepare : noFace, Piece, Prepared, SegmentKind;
@@ -188,11 +190,114 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
         spans ~= Span(shy, 0, 0, 0, count ? spans[count - 1].level : base, false,
             p.itemInfo[p.itemOf(shy)].hyphenWidth, true);
     }
-    const n = spans.length;
 
-    // 2. L1: white space at the end at the paragraph level; L2: reverse.
-    foreach (ref sp; spans[count .. total])
-        sp.level = base;
+    // 2. L1: a segment separator (a tab) and a paragraph separator take the
+    // paragraph's level, and so does the white space before one and at the
+    // line's end (with isolates and removed formatting characters); a text
+    // span holding both kinds is split where its levels part. L2: reverse.
+    {
+        // Text span `i`, from its end back, `reset` holding while what
+        // follows is such white space: returns how many spans it added.
+        size_t resetText(size_t i, ref bool reset)
+        {
+            const sp = spans[i];
+            const s = sp.segment;
+            if (sp.fromCluster >= sp.toCluster)
+                return 0;
+            if (!reset)
+            {
+                // Separators are ASCII controls, U+0085 and U+2029.
+                bool candidate;
+                foreach (b; p.text[p.clusterStart(s, sp.fromCluster) .. p.clusterStart(s, sp.toCluster)])
+                    candidate |= b < 0x20 || b == 0xC2 || b == 0xE2;
+                if (!candidate)
+                    return 0;
+            }
+            // Runs of clusters at one level, last first: (first cluster, to base).
+            UniqueBuffer!(uint, 8) cuts;
+            UniqueBuffer!(bool, 8) based;
+            for (uint k = sp.toCluster; k-- > sp.fromCluster;)
+            {
+                bool white = true, separator;
+                const(char)[] cluster = p.text[p.clusterStart(s, k) .. p.clusterStart(s, k + 1)];
+                while (cluster.length)
+                {
+                    const d = decodeToken(cluster, UtfMode.replacement);
+                    const c = d.token.scalar;
+                    const bc = c == ' ' ? BidiClass.WS : bidiClass(c);
+                    separator |= bc == BidiClass.S || bc == BidiClass.B;
+                    white &= bc == BidiClass.WS || bc == BidiClass.BN || bc == BidiClass.FSI
+                        || bc == BidiClass.LRI || bc == BidiClass.RLI || bc == BidiClass.PDI
+                        || bc == BidiClass.LRE || bc == BidiClass.RLE || bc == BidiClass.LRO
+                        || bc == BidiClass.RLO || bc == BidiClass.PDF;
+                    cluster = cluster[d.result.consumed ? d.result.consumed : 1 .. $];
+                }
+                if (separator)
+                    reset = true;
+                else if (!white)
+                    reset = false;
+                const toBase = reset;
+                if (!based.length || based[$ - 1] != toBase)
+                {
+                    cuts ~= k;
+                    based ~= toBase;
+                }
+                else
+                    cuts[$ - 1] = k;
+            }
+            if (based.length == 1)
+            {
+                if (based[0])
+                    spans[i].level = base;
+                return 0;
+            }
+            // Split, in logical order: the last part keeps what the others
+            // leave of the span's width.
+            const parts = based.length, add = parts - 1;
+            spans.length = spans.length + add;
+            for (size_t j = spans.length - 1; j > i + add; --j)
+                spans[j] = spans[j - add];
+            float left = sp.width;
+            foreach (q; 0 .. parts)
+            {
+                const r = parts - 1 - q;
+                const a = cuts[r], b = r ? cuts[r - 1] : sp.toCluster;
+                Span part = sp;
+                part.fromCluster = a;
+                part.toCluster = b;
+                part.level = based[r] ? base : sp.level;
+                part.width = q + 1 < parts ? p.clusterPrefix(s, b) - p.clusterPrefix(s, a) : left;
+                left -= part.width;
+                spans[i + q] = part;
+            }
+            return add;
+        }
+
+        bool reset = !line.hyphenated;
+        for (size_t i = total; i-- > 0;)
+        {
+            const kind = p.kinds[spans[i].segment];
+            if (kind == SegmentKind.tab)
+            {
+                spans[i].level = base;
+                reset = true;
+            }
+            else if (spans[i].space)
+            {
+                if (reset)
+                    spans[i].level = base;
+            }
+            else if (kind == SegmentKind.text && p.hasBidi)
+            {
+                const added = resetText(i, reset);
+                count += added; // a text span is before `count`
+                total += added;
+            }
+            else
+                reset = false;
+        }
+    }
+    const n = spans.length;
     ubyte highest = base, lowestOdd = ubyte.max;
     foreach (ref sp; spans[0 .. n])
     {
@@ -376,6 +481,66 @@ version (unittest)
     lineRuns!((LineRun r) { same &= r.text == expected[n]; xs[n++] = r.x; })(p, line);
     assert(n == 4 && same);
     assert(xs == [0f, 15, 30, 45]);
+}
+
+// UAX #9 L1 inside a line: a tab, a segment separator, takes the paragraph's
+// level, and so does the white space before it, so reordering never carries
+// text across it. "אב\t12" resolves to levels 1, 1, 1, 2, 2; reversing the
+// tab with them would put "12" at the left edge.
+@("text_layout.paint.lineRuns.tabResetsLevel")
+@safe nothrow @nogc unittest
+{
+    import sparkles.base.text.bidi : BidiDirection;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    const options = PrepareOptions(whiteSpace: WhiteSpace.preWrap, direction: BidiDirection.ltr);
+    foreach (text; ["אב\t12", "אב \t12"])
+    {
+        assert(prepare(e, p, text, f, options).hasValue);
+        LineRange line;
+        assert(nextLine(p, 1000, Cursor.init, line));
+        static immutable string[2] expected = ["אב", "12"];
+        float[2] xs;
+        size_t n;
+        bool same = true;
+        lineRuns!((LineRun r) {
+            assert(n < 2);
+            same &= r.text == expected[n];
+            xs[n++] = r.x;
+        })(p, line);
+        assert(n == 2 && same, text);
+        assert(xs[0] == 0 && xs[1] == 40, text); // the tab ends at the first stop
+    }
+}
+
+// L1 at the end of a line reaches white space inside a text segment too: in
+// a right-to-left paragraph, an em space ending a left-to-right line takes
+// the paragraph's level and is drawn at the line's left, before the word.
+@("text_layout.paint.lineRuns.trailingWhiteSpaceInText")
+@safe nothrow @nogc unittest
+{
+    import sparkles.base.text.bidi : BidiDirection;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "ab\u2003cd", f, PrepareOptions(direction: BidiDirection.rtl)).hasValue);
+    LineRange line;
+    assert(nextLine(p, 15, Cursor.init, line) && line.end.segment == 1); // "ab\u2003"
+    static immutable string[2] expected = ["\u2003", "ab"];
+    float[2] xs;
+    size_t n;
+    bool same = true;
+    lineRuns!((LineRun r) {
+        assert(n < 2);
+        same &= r.text == expected[n];
+        xs[n++] = r.x;
+    })(p, line);
+    assert(n == 2 && same && xs[1] == 5);
 }
 
 @("text_layout.paint.inlinePadding")
