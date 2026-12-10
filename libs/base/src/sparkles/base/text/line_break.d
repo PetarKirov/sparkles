@@ -127,11 +127,55 @@ private bool wordInitialContext(L value)
     return hard(value) || value == L.SP || value == L.ZW || value == L.CB || value == L.GL;
 }
 
-private void precompute(scope const(UtfToken)[] input, scope LineBreakWorkspaceEntry[] entries)
+// The ASCII scalars' properties, read from the tables at compile time.
+private struct AsciiProperties
+{
+    LineBreakClass lineBreak;
+    GeneralCategory category;
+}
+
+private static immutable AsciiProperties[0x80] asciiProperties = () {
+    AsciiProperties[0x80] table;
+    foreach (dchar c; 0 .. 0x80)
+    {
+        table[c] = AsciiProperties(lineBreakClass(c), generalCategory(c));
+        const width = eastAsianWidthClass(c);
+        assert(width != EastAsianWidthClass.F && width != EastAsianWidthClass.W
+            && width != EastAsianWidthClass.H && table[c].category != GeneralCategory.Cn);
+        // What `precompute`'s printable-ASCII path takes for granted.
+        const lb = table[c].lineBreak;
+        if (c >= 0x20 && c < 0x7F)
+            assert(lb != L.AI && lb != L.SG && lb != L.XX && lb != L.CJ && lb != L.SA && lb != L.CM
+                && lb != L.ZWJ && lb != L.RI && lb != L.CB);
+    }
+    return table;
+}();
+
+// `shortcuts` off takes the general steps for every entry: the tests' oracle.
+private void precompute(bool shortcuts = true)(scope const(UtfToken)[] input,
+    scope LineBreakWorkspaceEntry[] entries)
 {
     size_t previous = absent;
     foreach (i, ref entry; entries)
     {
+        const scalar = input[i].scalar;
+        if (shortcuts && scalar >= 0x20 && scalar < 0x7F && input[i].kind != UtfTokenKind.opaqueByte)
+        {
+            // Printable ASCII, the bulk of Latin text: its class needs no
+            // LB1 resolution and is never ignored (LB9), East Asian, a
+            // potential emoji, dotted or regional; the steps below, in one
+            // write.
+            const raw = asciiProperties[scalar].lineBreak;
+            entry = LineBreakWorkspaceEntry(i, previous, absent,
+                raw != L.SP ? i : previous == absent ? absent : entries[previous].nonSpace,
+                raw, raw, asciiProperties[scalar].category, false, false, false, false,
+                raw == L.NU || (previous != absent && (raw == L.SY || raw == L.IS) && entries[previous].numeric),
+                false);
+            if (previous != absent)
+                entries[previous].next = i;
+            previous = i;
+            continue;
+        }
         entry = LineBreakWorkspaceEntry.init;
         entry.base = i;
         entry.previous = previous;
@@ -145,14 +189,23 @@ private void precompute(scope const(UtfToken)[] input, scope LineBreakWorkspaceE
             continue;
         }
         const cp = input[i].scalar;
-        entry.raw = lineBreakClass(cp);
+        if (cp < asciiProperties.length)
+        {
+            // Never East Asian wide, never unassigned (so never a potential emoji).
+            entry.raw = asciiProperties[cp].lineBreak;
+            entry.category = asciiProperties[cp].category;
+        }
+        else
+        {
+            entry.raw = lineBreakClass(cp);
+            entry.category = generalCategory(cp);
+            const width = eastAsianWidthClass(cp);
+            entry.eastAsian = width == EastAsianWidthClass.F || width == EastAsianWidthClass.W
+                || width == EastAsianWidthClass.H;
+            entry.potentialEmoji = entry.category == GeneralCategory.Cn
+                && unicodeProperty(cp, UnicodeProperty.ExtPict);
+        }
         entry.resolved = entry.raw;
-        entry.category = generalCategory(cp);
-        const width = eastAsianWidthClass(cp);
-        entry.eastAsian = width == EastAsianWidthClass.F || width == EastAsianWidthClass.W
-            || width == EastAsianWidthClass.H;
-        entry.potentialEmoji = entry.category == GeneralCategory.Cn
-            && unicodeProperty(cp, UnicodeProperty.ExtPict);
         entry.dotted = cp == 0x25CC;
         // LB1 default resolution. CB remains unresolved until LB20.
         if (entry.raw == L.AI || entry.raw == L.SG || entry.raw == L.XX)
@@ -189,7 +242,8 @@ private void precompute(scope const(UtfToken)[] input, scope LineBreakWorkspaceE
     }
 }
 
-private K opportunity(scope const(LineBreakWorkspaceEntry)[] entries, size_t index)
+// `shortcuts` off walks the rules for every pair: the tests' oracle.
+private K opportunity(bool shortcuts = true)(scope const(LineBreakWorkspaceEntry)[] entries, size_t index)
 {
     const immediateLeft = &entries[index - 1];
     const immediateRight = &entries[index];
@@ -200,6 +254,23 @@ private K opportunity(scope const(LineBreakWorkspaceEntry)[] entries, size_t ind
     const right = immediateRight;
     const a = left.resolved;
     const b = right.resolved;
+    // The commonest pairs, decided as the rules below decide them. Between
+    // two letters (neither a mark nor after a joiner) no rule before LB28
+    // applies. After a space, a letter breaks (LB18) unless the space run
+    // follows an opening bracket (LB14) or a quotation mark (LB15a); a
+    // letter is never a space, a hard break, an attached mark or ZW, so
+    // nothing before LB8 applies.
+    if (shortcuts && alphabetic(b) && right.base == index)
+    {
+        if (alphabetic(a) && immediateLeft.raw != L.ZWJ)
+            return K.prohibited; // LB28
+        if (a == L.SP)
+        {
+            const before = left.nonSpace;
+            if (before == absent || (entries[before].resolved != L.OP && entries[before].resolved != L.QU))
+                return K.allowed; // LB8 (ZW) or LB18
+        }
+    }
     // LB4–LB7 precede combining inheritance.
     if (a == L.BK) return K.mandatory;
     if (a == L.CR && right.raw == L.LF) return K.prohibited;
@@ -281,6 +352,55 @@ private K opportunity(scope const(LineBreakWorkspaceEntry)[] entries, size_t ind
     if (a == L.RI && b == L.RI && left.regionalOdd) return K.prohibited; // LB30a
     if ((a == L.EB || left.potentialEmoji) && b == L.EM) return K.prohibited; // LB30b
     return K.allowed; // LB31
+}
+
+// The shortcuts (printable ASCII entries in one write; letter pairs and a
+// letter after spaces decided early) agree with the general steps, entry by
+// entry and pair by pair, over random strings of every class they could
+// meet: brackets and quotes before spaces, marks, joiners, numbers, opaque
+// bytes.
+@("text.lineBreak.shortcutsMatchGeneralSteps")
+@safe pure nothrow @nogc
+unittest
+{
+    import sparkles.base.text.utf : decodePrefix, UtfMode;
+
+    static immutable string[] pieces = [
+        "a", "Z", "h", " ", "  ", "(", "[", "{", ")", "]", "}", "\"", "'", "\u00AB", "\u00BB", "\u2018",
+        "\u201C", "1", "9", ",", ".", ":", ";", "-", "/", "!", "?", "%", "$", "+", "#", "|", "~", "\t", "\n",
+        "\r", "\x01", "\u0301", "\u200D", "\u200B", "\u2060", "\u00A0", "\u05D0", "\u0627", "\u4E2D",
+        "\u3002", "\u0E01", "\U0001F600", "\U0001F3FB", "\U0001F1FA", "\u25CC", "\u0915", "\u094D",
+        "\xFF", "\u00AD", "\u2014", "\u2010",
+    ];
+    ulong rng = 0x2545F4914F6CDD1D;
+    char[128] text;
+    UtfToken[128] tokens;
+    LineBreakWorkspaceEntry[128] fast, general;
+    foreach (round; 0 .. 20_000)
+    {
+        size_t len;
+        const parts = 1 + rng % 20;
+        foreach (_; 0 .. parts)
+        {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            const piece = pieces[rng % pieces.length];
+            text[len .. len + piece.length] = piece;
+            len += piece.length;
+        }
+        foreach (mode; [UtfMode.replacement, UtfMode.opaque])
+        {
+            const d = decodePrefix(text[0 .. len], tokens[], mode);
+            const toks = tokens[0 .. d.written];
+            precompute!true(toks, fast[0 .. toks.length]);
+            precompute!false(toks, general[0 .. toks.length]);
+            assert(fast[0 .. toks.length] == general[0 .. toks.length]);
+            foreach (i; 1 .. toks.length)
+                assert(opportunity!true(general[0 .. toks.length], i)
+                    == opportunity!false(general[0 .. toks.length], i));
+        }
+    }
 }
 
 version (unittest)

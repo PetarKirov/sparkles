@@ -60,6 +60,7 @@ template utfEncoding(T) if (isUtfUnit!T)
 
 bool isUnicodeScalar(dchar value) @safe pure nothrow @nogc
 {
+    pragma(inline, true);
     return value <= 0x10FFFF && (value < 0xD800 || value > 0xDFFF);
 }
 

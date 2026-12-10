@@ -54,6 +54,7 @@ struct UnicodeBoundary
 /// Validate scalar tokens and lossless opaque-byte tokens before property lookup.
 bool validUnicodeToken(in UtfToken token) @safe pure nothrow @nogc
 {
+    pragma(inline, true);
     switch (token.kind)
     {
     case UtfTokenKind.scalar:
