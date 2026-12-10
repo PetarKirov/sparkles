@@ -255,6 +255,11 @@ glyph cache: coverage glyphs as single-channel atlas pages, colour glyphs as
 premultiplied RGBA pages. The canvas uploads the regions the cache reports
 written and owns no rasterizer. Until the font library's cache exists, the canvas's
 interim atlas holds them, rasterized by `sparkles:font` (decision [`UVX12`](./decisions.md)).
+A face bound again — the cell font, a fallback, the interface font, the
+specimen or a flow face — **must** keep its cached glyphs only where its
+bytes are the ones they were drawn from: bytes that differ anywhere, the
+same length or not, are another face, and no glyph of the old one may
+draw for them.
 
 **UVK19: Clusters.** In a cell text run, each grapheme cluster **must**
 occupy the cells its display width gives. A cluster that one glyph of the

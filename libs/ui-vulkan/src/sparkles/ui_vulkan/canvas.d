@@ -320,6 +320,9 @@ struct VulkanCanvas(B)
         CellFace face;
         UserCoordinate[maxFlowAxes] coordinates;
         size_t axes;
+        // `face.contentHash` is the canvas's hash of every byte, not a
+        // caller's identity: only such a hash names content wherever it is.
+        bool wholeHash;
     }
     private static struct FlowStep
     {
@@ -821,12 +824,12 @@ struct VulkanCanvas(B)
         scope (exit) pruneShapers();
         // A face's glyphs keep their atlas entries across a size change;
         // other bytes are another face. Identity is the bytes' content,
-        // not their address: the caller's bytes may die at the next call
+        // not their address: the caller's bytes may die after this call
         // and a different face be allocated where they lay, which a
-        // pointer would call the same face.
+        // pointer would call the same face. The replaced bytes live until
+        // this call returns, so a match at other storage is compared.
         uint serialOf(in CellFace face, in CellFace was)
-            => face.contentHash == was.contentHash && face.bytes.length == was.bytes.length
-                && face.face.index == was.face.index
+            => face.sameBytes(was) && face.face.index == was.face.index
                 ? was.serial : ++faceSerial_;
         CellFace[] opened;
         foreach (fb; fallbacks)
@@ -843,7 +846,7 @@ struct VulkanCanvas(B)
                 continue;
             CellFace was;
             foreach (ref old; fallbacks_)
-                if (old.contentHash == face.contentHash && old.bytes.length == fb.bytes.length)
+                if (face.sameBytes(old) && old.face.index == face.face.index)
                     was = old;
             face.serial = serialOf(face, was);
             opened ~= face;
@@ -970,8 +973,7 @@ struct VulkanCanvas(B)
                     // rebinding at another size; other content is another face.
                     const was = interfaceFaces_[0][style];
                     face.serial = step > 0 ? opened[0][style].serial
-                        : was.bytes.length && was.contentHash == face.contentHash
-                            && was.bytes.length == face.bytes.length ? was.serial : ++faceSerial_;
+                        : face.sameBytes(was) ? was.serial : ++faceSerial_;
                     opened[step][style] = face;
                     if (style == 0)
                         steps[step] = InterfaceStep(true, size,
@@ -1124,16 +1126,22 @@ struct VulkanCanvas(B)
     e.g. `wght` 300, 500, 800), an italic file, a colour emoji face — and
     measures and draws by handle (`flowSizeStep`, `flowWidthPx`,
     `flowTextPx`). `bytes` are borrowed and must outlive every use of the
-    handle; `index` picks a collection member; `contentHash` is the bytes'
-    identity where the caller already knows it (0: the canvas hashes them).
+    handle; `index` picks a collection member; `contentHash` is the caller's
+    identity for these bytes where it has one, saving the canvas hashing
+    them (0: the canvas hashes them whole, once per storage).
 
     Returns a handle ≥ 0, or -1 when the bytes hold no usable face, more
     than 16 coordinates are given, no shaping engine is linked, or
-    `maxFlowFaces` (64) are bound already. Binding the same storage (or the
-    same content), member and coordinates again returns the same handle;
-    content seen again at another address is rebound to it, the handle's
-    steps dropped. Each handle is its own atlas face (its own serial), so
-    weights of one file never share glyphs. Handles are never unbound.
+    `maxFlowFaces` (64) are bound already. Binding the same storage, member
+    and coordinates again returns the same handle. Content the canvas hashed
+    whole, seen again at another address (hashed whole there too), is
+    rebound to it, the handle's steps dropped. A supplied identity keys only
+    the storage it came with: it may be a sample of the bytes (as
+    text-layout's `FlowFace.contentHash` is), and the earlier bytes may be
+    gone, so nothing could confirm two storages hold the same face; other
+    storage under the same identity gets a handle of its own. Each handle
+    is its own atlas face (its own serial), so weights of one file never
+    share glyphs. Handles are never unbound.
     */
     int flowFace(const(ubyte)[] bytes, uint index, scope const(UserCoordinate)[] coordinates,
         ulong contentHash = 0) @system
@@ -1158,7 +1166,26 @@ struct VulkanCanvas(B)
                 if (b.face.bytes.ptr == bytes.ptr && b.face.bytes.length == bytes.length && sameMember(b)
                         && (!contentHash || b.face.contentHash == contentHash))
                     return cast(int) i;
-            const hash = contentHash ? contentHash : contentHashOf(bytes);
+            // The identity: the caller's, or another binding's of the same
+            // storage, or the bytes hashed whole. Only the last names the
+            // content wherever it is: the handle moves to the same content
+            // at another address, where the earlier bytes may be gone, so
+            // no comparison can confirm a sampled or supplied match.
+            ulong hash = contentHash;
+            bool whole;
+            if (!hash)
+                foreach (ref b; bound)
+                    if (b.face.bytes.ptr == bytes.ptr && b.face.bytes.length == bytes.length)
+                    {
+                        hash = b.face.contentHash;
+                        whole = b.wholeHash;
+                        break;
+                    }
+            if (!hash)
+            {
+                hash = contentHashOf(bytes, whole: true);
+                whole = true;
+            }
             const em = Ppem.fromInteger(16).value; // a reference em: steps size it
             // Another face of the same storage lends its parsed tables.
             CellFace* previous;
@@ -1173,9 +1200,11 @@ struct VulkanCanvas(B)
             if (!face.bytes.length)
                 return -1;
             // The same content at another address: the caller's earlier
-            // bytes may be gone, so the handle moves to these.
+            // bytes may be gone, so the handle moves to these. Known the
+            // same only when both were hashed whole.
             foreach (i, ref b; bound)
-                if (b.face.contentHash == hash && b.face.bytes.length == bytes.length && sameMember(b))
+                if (whole && b.wholeHash && b.face.contentHash == hash
+                        && b.face.bytes.length == bytes.length && sameMember(b))
                 {
                     face.serial = b.face.serial;
                     b.face = face;
@@ -1193,6 +1222,7 @@ struct VulkanCanvas(B)
             face.serial = ++faceSerial_;
             auto b = &flowFaces_[][flowFaceCount_];
             b.face = face;
+            b.wholeHash = whole;
             b.axes = coordinates.length;
             b.coordinates[0 .. coordinates.length] = coordinates[];
             return cast(int) flowFaceCount_++;
@@ -1352,8 +1382,8 @@ struct VulkanCanvas(B)
         if (!bound.bytes.length)
             return false;
         const old = specimenFaces_[0];
-        bound.serial = old.bytes.length && old.contentHash == bound.contentHash
-            && old.face.index == bound.face.index ? old.serial : ++faceSerial_;
+        bound.serial = bound.sameBytes(old) && old.face.index == bound.face.index
+            ? old.serial : ++faceSerial_;
         specimenFaces_[0] = bound;
         foreach (i; 1 .. specimenFaces_.length)
         {
@@ -1364,8 +1394,8 @@ struct VulkanCanvas(B)
                     coordinates, &previous, i - 1 < styleHashes.length ? styleHashes[i - 1] : 0)
                 : CellFace.init;
             if (sibling.bytes.length)
-                sibling.serial = previous.bytes.length && sibling.contentHash == previous.contentHash
-                    && sibling.face.index == previous.face.index ? previous.serial : ++faceSerial_;
+                sibling.serial = sibling.sameBytes(previous) && sibling.face.index == previous.face.index
+                    ? previous.serial : ++faceSerial_;
             specimenFaces_[i] = sibling;
         }
         // Fallbacks stay at their own defaults, sized to this specimen's line,
@@ -1383,8 +1413,8 @@ struct VulkanCanvas(B)
                     null, &specimenFallbacks_[i], extras[i].contentHash);
                 if (!fb.bytes.length) return false;
                 const previousFallback = specimenFallbacks_[i];
-                fb.serial = previousFallback.bytes.length && previousFallback.contentHash == fb.contentHash
-                    && previousFallback.face.index == fb.face.index ? previousFallback.serial : ++faceSerial_;
+                fb.serial = fb.sameBytes(previousFallback) && previousFallback.face.index == fb.face.index
+                    ? previousFallback.serial : ++faceSerial_;
                 specimenFallbacks_[i] = fb;
                 continue;
             }
@@ -2764,6 +2794,16 @@ private struct CellFace
     ulong contentHash; // of `bytes`, taken while they are known to live
     private HintScratch scratch;
 
+    // Whether these bytes are `was`'s, so its glyphs are this face's: the
+    // same identity and, at other storage, equal byte for byte. The identity
+    // samples a large face (`contentHashOf`), so only the comparison tells
+    // apart two same-length faces that differ where it does not look; it
+    // runs only where the identity agrees and the storage differs. Asked
+    // only while both bytes live: in the call that rebinds `was`.
+    bool sameBytes(in CellFace was) const @safe pure nothrow @nogc
+        => was.bytes.length && bytes.length == was.bytes.length && contentHash == was.contentHash
+            && (bytes.ptr is was.bytes.ptr || bytes == was.bytes);
+
     // `bytes` at `ppem`, or `CellFace.init` when they hold no usable face.
     static CellFace open(const(ubyte)[] bytes, Ppem size, uint index = 0,
         scope const(UserCoordinate)[] coordinates = null, CellFace* previous = null,
@@ -3170,16 +3210,43 @@ private Colour foregroundOf(vec4 c) @safe pure nothrow @nogc
     return Colour(b(c.x), b(c.y), b(c.z), b(c.w));
 }
 
-// A face's identity by content (FNV-1a): two binds of the same bytes keep
-// one atlas serial, and different bytes at a recycled address do not.
-private ulong contentHashOf(scope const(ubyte)[] bytes) @safe pure nothrow @nogc
+// A face's identity by content: two binds of the same bytes keep one atlas
+// serial, and different bytes at a recycled address do not. Hashed (BLAKE3,
+// its first eight bytes): the length, the first and the last 64 KiB, and 4
+// KiB at each sixteenth between — or, `whole`, every byte. Hashing whole
+// faces (FNV-1a, byte by byte) took 170 ms over a desktop's fallback faces,
+// and faulted every page of every mapped fallback in, before the first
+// frame: a CJK collection alone is 32 MiB. A sampled identity is a
+// candidate only: two same-length faces may differ where it does not look
+// (`CellFace.sameBytes` compares them), and a face whose earlier bytes may
+// be gone when it is matched (a flow face) is hashed whole.
+private ulong contentHashOf(scope const(ubyte)[] bytes, bool whole = false) @safe pure nothrow @nogc
 {
-    ulong h = 0xcbf2_9ce4_8422_2325;
-    foreach (b; bytes)
+    import sparkles.base.hash.blake3 : Blake3;
+
+    enum edge = 64 * 1024, sample = 4 * 1024, samples = 16;
+    Blake3 hasher;
+    ubyte[8] length;
+    foreach (i; 0 .. 8)
+        length[i] = cast(ubyte) (ulong(bytes.length) >> (8 * i));
+    hasher.put(length[]);
+    if (whole || bytes.length <= 2 * edge + samples * sample)
+        hasher.put(bytes);
+    else
     {
-        h ^= b;
-        h *= 0x0000_0100_0000_01b3;
+        hasher.put(bytes[0 .. edge]);
+        const middle = bytes.length - 2 * edge;
+        foreach (k; 1 .. samples)
+        {
+            const at = edge + middle / samples * k - sample / 2;
+            hasher.put(bytes[at .. at + sample]);
+        }
+        hasher.put(bytes[$ - edge .. $]);
     }
+    const digest = hasher.finish();
+    ulong h;
+    foreach (i; 0 .. 8)
+        h |= ulong(digest[i]) << (8 * i);
     return h;
 }
 
@@ -3190,6 +3257,27 @@ private ulong contentHashOf(scope const(ubyte)[] bytes) @safe pure nothrow @nogc
     assert(contentHashOf(cast(const(ubyte)[]) "face") != contentHashOf(cast(const(ubyte)[]) "facc"));
     assert(contentHashOf(cast(const(ubyte)[]) "face") != contentHashOf(cast(const(ubyte)[]) "faces"));
     assert(contentHashOf(null) != 0, "the empty face is nobody's hash by accident");
+}
+
+@("ui_vulkan.canvas.contentHashOfSamplesLargeFaces")
+@safe pure nothrow unittest
+{
+    // Past the sampled size: the head, the tail and the length all count.
+    auto a = new ubyte[](1 << 20);
+    auto b = a.dup;
+    assert(contentHashOf(a) == contentHashOf(b));
+    b[10] = 1;
+    assert(contentHashOf(a) != contentHashOf(b), "the table directory's bytes");
+    b[10] = 0;
+    b[$ - 1] = 1;
+    assert(contentHashOf(a) != contentHashOf(b), "the last bytes");
+    assert(contentHashOf(a) != contentHashOf(a[0 .. $ - 1]), "the length");
+    // Between the samples only the whole hash looks.
+    b[$ - 1] = 0;
+    b[64 * 1024 + 100] = 1;
+    assert(contentHashOf(a) == contentHashOf(b), "sampled: unseen");
+    assert(contentHashOf(a, whole: true) != contentHashOf(b, whole: true), "whole: seen");
+    assert(contentHashOf(a, whole: true) == contentHashOf(a.dup, whole: true));
 }
 
 // `ppem` scaled by `a / b`, exactly.
@@ -3332,6 +3420,82 @@ version (unittest) static if (canShape)
         }
         assert(bound == 64 && bound >= 32);
         assert(canvas.flowFace(sans, 0, wght(300), 0) == light, "a bound face is still found");
+    }
+}
+
+/// A face keeps its atlas serial at other storage only for the same bytes:
+/// a same-length face that differs where the sampled hash does not look is
+/// another atlas face, for the cell font, a fallback, the interface font,
+/// the specimen and a flow face alike, so no glyph of the old one is drawn
+/// for it.
+@("ui_vulkan.canvas.aSerialFollowsTheBytes")
+@system unittest
+{
+    static if (canShape)
+    {
+        import sparkles.ui.style : TypeStep;
+
+        const sans = testFont("NotoSans.ttf");
+        // A glyph byte past the first 64 KiB and before the first sample.
+        auto edited = sans.dup;
+        edited[64 * 1024 + 100] ^= 1;
+        assert(contentHashOf(edited) == contentHashOf(sans), "the sampled hash misses the edit");
+        const copy = sans.dup;
+        // On the heap: the interface font's binding is large for a test's stack.
+        auto canvas = new VulkanCanvas!DeviceMemoryBackend;
+        scope (exit) foreach (ref slot; canvas.shapers_) slot.release();
+        const metrics = TextMetrics(ascent: 18);
+        const ppem = Ppem.fromInteger(24).value;
+
+        const(ubyte)[][FaceStyle.max + 1] faces;
+        uint[2] cellSerials(const(ubyte)[] bytes)
+        {
+            faces[FaceStyle.regular] = bytes;
+            assert(canvas.cellFont(faces, ppem, metrics, [FallbackFace(bytes, ppem)]));
+            return [canvas.faces_[FaceStyle.regular].serial, canvas.fallbacks_[0].serial];
+        }
+        const cell = cellSerials(sans);
+        assert(cellSerials(copy) == cell, "the same bytes elsewhere: the same faces");
+        const changed = cellSerials(edited);
+        assert(changed[0] != cell[0] && changed[1] != cell[1], "other bytes: other faces");
+
+        int[TypeStep.max + 1] steps = 16;
+        uint interfaceSerial(const(ubyte)[] bytes)
+        {
+            assert(canvas.interfaceFont(bytes, null, steps));
+            return canvas.interfaceFaces_[0][0].serial;
+        }
+        const ui = interfaceSerial(sans);
+        assert(interfaceSerial(copy) == ui && interfaceSerial(edited) != ui);
+
+        uint specimenSerial(const(ubyte)[] bytes)
+        {
+            assert(canvas.specimenFont(bytes, 0, ppem, null, metrics));
+            return canvas.specimenFaces_[0].serial;
+        }
+        const specimen = specimenSerial(sans);
+        assert(specimenSerial(copy) == specimen && specimenSerial(edited) != specimen);
+
+        const flow = canvas.flowFace(sans, 0, null, 0);
+        assert(canvas.flowFace(copy, 0, null, 0) == flow, "the same bytes elsewhere: the same handle");
+        const other = canvas.flowFace(edited, 0, null, 0);
+        assert(other >= 0 && other != flow && canvas.flowSerial(other) != canvas.flowSerial(flow));
+
+        // A caller's identity, as the text demos pass text-layout's: a
+        // sample of the bytes, the same for both files. It keys only its own
+        // storage, so the edited file gets its own handle and atlas serial,
+        // and the first keeps its bytes.
+        auto first = sans.dup, second = edited.dup;
+        const sampled = contentHashOf(first);
+        assert(contentHashOf(second) == sampled);
+        const a = canvas.flowFace(first, 0, null, sampled);
+        const b = canvas.flowFace(second, 0, null, sampled);
+        assert(a >= 0 && b >= 0 && a != b, "one identity, two contents: two handles");
+        assert(canvas.flowSerial(a) != canvas.flowSerial(b));
+        assert(canvas.flowFaces_[][a].face.bytes is first && canvas.flowFaces_[][b].face.bytes is second);
+        assert(canvas.flowFace(first, 0, null, sampled) == a, "its own storage again: its handle");
+        // Bound again without one, the storage keeps the identity it came with.
+        assert(canvas.flowFace(second, 0, null, 0) == b);
     }
 }
 
