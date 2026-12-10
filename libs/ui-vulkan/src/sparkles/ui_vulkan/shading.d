@@ -175,13 +175,23 @@ target turned `canvasView.turn` quarter turns from it.
     {
         // The corner moved by the map about the box's centre; the texture
         // coordinate runs on past the box into the outset, where the
-        // fragment's coverage fades the clamped edge texels out.
+        // fragment's coverage fades the clamped edge texels out. The
+        // corner's offset is found from the half-extents and outsets, then
+        // mapped, and only then added to the centre: a narrow box far from
+        // the origin has corners that round to its centre in float32, and
+        // their difference would map to nothing.
         const mx = quadBox.x + quadBox.z * 0.5f;
         const my = quadBox.y + quadBox.w * 0.5f;
-        px = mx + quadEdge.x * (lx - mx) + quadEdge.y * (ly - my);
-        py = my + quadEdge.z * (lx - mx) + quadEdge.w * (ly - my);
-        tx = (lx - quadBox.x) / max(quadBox.z, 1e-6f);
-        ty = (ly - quadBox.y) / max(quadBox.w, 1e-6f);
+        const ox = (2.0f * cx - 1.0f) * (quadBox.z * 0.5f + outset);
+        const oy = (2.0f * cy - 1.0f) * (quadBox.w * 0.5f + outsetY);
+        px = mx + quadEdge.x * ox + quadEdge.y * oy;
+        py = my + quadEdge.z * ox + quadEdge.w * oy;
+        // Found in the box's own normalized space, 0 and 1 its edges and
+        // the outset past them a fraction of it: no floor on a narrow
+        // box's extent moves the coordinate, and nothing of it is lost to
+        // the box's position. The painter admits only positive extents.
+        tx = cx + (2.0f * cx - 1.0f) * (outset / quadBox.z);
+        ty = cy + (2.0f * cy - 1.0f) * (outsetY / quadBox.w);
     }
     const q = displayToTarget(v2(px, py), canvasView.extent, canvasView.turn);
     const target = targetExtent(canvasView.extent, canvasView.turn);

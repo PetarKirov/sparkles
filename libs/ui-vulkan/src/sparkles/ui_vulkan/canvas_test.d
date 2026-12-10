@@ -991,6 +991,31 @@ private ubyte[] solidImage(uint width, uint height, RgbColor c, ubyte alpha = 25
     assert(pixel(frame, 160, 12, 21)[0 .. 3] == [255, 0, 0]);
 }
 
+@("ui_vulkan.canvas.aNarrowMappedBoxSamplesWhereItLands")
+@system unittest
+{
+    // `UVK44`: a red|blue image in a box 2⁻²⁴ wide at x = 0, stretched 2²⁵
+    // times along x, covers display x from −1 to 1. Pixel 0, centred at
+    // x = 0.5, is three quarters across the box: the blue texel, wholly.
+    import sparkles.shaders : v4;
+
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    auto rig = new Rig;
+    rig.open("ui-vulkan-mapped-narrow", 16, 8);
+    scope (success)
+        rig.close();
+
+    ubyte[] rgba = [255, 0, 0, 255, 0, 0, 255, 255];
+    const h = rig.images.register(rgba, Size(2, 1));
+    const m = FrameMetrics(cellW: 10, cellH: 20);
+    enum float narrow = 1.0f / (1 << 24);
+    const frame = rig.draw((ref Canvas c) {
+        c.imageMappedPx(h, 0, 0, narrow, 1, v4(2.0f * (1 << 24), 0, 0, 1), 0, 0, 2, 1);
+    }, m, black);
+    assert(pixel(frame, 16, 0, 0)[0 .. 3] == [0, 0, 255], format("%s", pixel(frame, 16, 0, 0)));
+}
+
 @("ui_vulkan.canvas.imagesFilterPremultiplied")
 @system unittest
 {

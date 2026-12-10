@@ -361,6 +361,60 @@ unittest
     assert(fabs(x - 102) < 1e-3 && fabs(y - 42) < 1e-3, "the corner a pixel past the mapped box");
 }
 
+@("ui_vulkan.shading.aMappedImagesTexCoordIsInBoxSpace")
+@safe pure nothrow @nogc
+unittest
+{
+    // `UVK44`: a box 2⁻²⁴ wide at x = 0, stretched 2²⁵ times along x,
+    // covers two display pixels, −1 to 1 about its centre. The pixel centred
+    // at x = 0.5 is three quarters across it, so it samples at u = 0.75
+    // however narrow the box is: no floor on its width moves the coordinate.
+    const view = PushConstants!CanvasView(CanvasView(extent: v2(800, 600)));
+    enum float narrow = 1.0f / (1 << 24);
+    const m = v4(2.0f * (1 << 24), 0, 0, 1);
+    const o = mappedOutsets(narrow / 2, 0.5f, m);
+    const box = v4(0, 0, narrow, 1);
+    const shape = v4(QuadKind.image, 1, o.array[1], o.array[0]);
+    const left = canvasVertex(0, box, v4(1), m, shape, v4(0, 0, 1, 1), view);
+    const right = canvasVertex(1, box, v4(1), m, shape, v4(0, 0, 1, 1), view);
+    const lx = (left.position.array[0] + 1) / 2 * 800, rx = (right.position.array[0] + 1) / 2 * 800;
+    const t = (0.5f - lx) / (rx - lx);
+    const u = left.vTexCoord.array[0] + t * (right.vTexCoord.array[0] - left.vTexCoord.array[0]);
+    assert(fabs(u - 0.75f) < 1e-3);
+}
+
+@("ui_vulkan.shading.aTranslatedNarrowMappedImageKeepsItsCorners")
+@safe pure nothrow @nogc
+unittest
+{
+    // `UVK44`: the box 2⁻²⁴ wide stretched 2²⁵ times, moved to (100, 40).
+    // Its corners and its centre all round to x = 100 in float32, so the
+    // corners are found from the half-extents and outsets, then added to
+    // the centre: the quad reaches from 98 to 102 (the box from 99 to 101,
+    // a display pixel past each edge), 39 to 42 down, and the pixel
+    // centred at x = 100.5 still samples at u = 0.75.
+    const view = PushConstants!CanvasView(CanvasView(extent: v2(800, 600)));
+    enum float narrow = 1.0f / (1 << 24);
+    const m = v4(2.0f * (1 << 24), 0, 0, 1);
+    const o = mappedOutsets(narrow / 2, 0.5f, m);
+    const box = v4(100, 40, narrow, 1);
+    const shape = v4(QuadKind.image, 1, o.array[1], o.array[0]);
+    float[2][4] corners;
+    float[4] us;
+    foreach (i; 0 .. 4)
+    {
+        const v = canvasVertex(i, box, v4(1), m, shape, v4(0, 0, 1, 1), view);
+        corners[i] = [(v.position.array[0] + 1) / 2 * 800, (v.position.array[1] + 1) / 2 * 600];
+        us[i] = v.vTexCoord.array[0];
+    }
+    const float[2][4] want = [[98, 39], [102, 39], [98, 42], [102, 42]];
+    foreach (i; 0 .. 4)
+        assert(fabs(corners[i][0] - want[i][0]) < 1e-3 && fabs(corners[i][1] - want[i][1]) < 1e-3,
+            "a translated mapped corner");
+    const t = (100.5f - corners[0][0]) / (corners[1][0] - corners[0][0]);
+    assert(fabs(us[0] + t * (us[1] - us[0]) - 0.75f) < 1e-3);
+}
+
 @("ui_vulkan.shading.imageSampleCoord.keepsToTheCrop")
 @safe pure nothrow @nogc
 unittest
