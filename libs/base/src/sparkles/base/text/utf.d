@@ -388,6 +388,18 @@ private UtfResult prefixImpl(S, D)(scope const(S)[] source, scope D[] destinatio
     }
     while (true)
     {
+        static if (is(S == char) && is(D == UtfToken))
+        {
+            // An ASCII byte decodes alike in every mode: write its token
+            // without building the full decode result.
+            while (result.consumed < source.length && result.written < destination.length
+                && source[result.consumed] < 0x80)
+            {
+                const at = result.consumed;
+                destination[result.written++] = UtfToken(UtfTokenKind.scalar, source[at], 0, at, at + 1);
+                ++result.consumed;
+            }
+        }
         const decoded = decodeToken(source[result.consumed .. $], mode, isFinal,
             result.consumed);
         result.status = decoded.result.status;
@@ -664,6 +676,45 @@ private UtfResult streamImpl(S, D, bool oneToken = false)(ref UtfStream!S state,
             }
         }
         assert(reconstructed[0 .. written] == input);
+    }
+}
+
+// `decodePrefix` writes ASCII tokens without `decodeToken`: every token and
+// every result field still match a `decodeToken` loop, whatever the mode,
+// finality or capacity.
+@("text.utf.decodePrefix.asciiMatchesDecodeToken")
+@safe pure nothrow @nogc unittest
+{
+    static immutable string[] inputs = ["", "plain ascii", "a\xC3\xA9b", "\xE2\x82", "ab\xE2\x82",
+        "\x00\x7F\x80z", "x\xF0\x9F\x9A\x80y", "\xFFab"];
+    foreach (input; inputs)
+    foreach (mode; [UtfMode.strict, UtfMode.replacement, UtfMode.opaque])
+    foreach (isFinal; [true, false])
+    foreach (capacity; 0 .. 12)
+    {
+        UtfToken[12] got, want;
+        const r = decodePrefix(input, got[0 .. capacity], mode, isFinal);
+        // The reference: `prefixImpl` as it was, one `decodeToken` per token.
+        UtfResult e;
+        e.encoding = UtfEncoding.utf8;
+        while (true)
+        {
+            const d = decodeToken(input[e.consumed .. $], mode, isFinal, e.consumed);
+            e.status = d.result.status;
+            e.offset = d.result.offset;
+            e.reason = d.result.reason;
+            if (e.status != UtfStatus.ok)
+                break;
+            if (e.written == capacity)
+            {
+                e.status = UtfStatus.outputFull;
+                e.required = 1;
+                break;
+            }
+            want[e.written++] = d.token;
+            e.consumed += d.result.consumed;
+        }
+        assert(r == e && got[0 .. r.written] == want[0 .. e.written]);
     }
 }
 
