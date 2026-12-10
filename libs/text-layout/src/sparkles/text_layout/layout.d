@@ -555,7 +555,7 @@ version (unittest)
         ~ "punctuation ! (brackets) “quotes” — dashes — 1,234.5 numbers, and more words.";
     assert(prepare(e, fast, text, f).hasValue && fast.chunked);
     assert(prepare(e, slow, text, f).hasValue);
-    slow.chunkOf_.clear(releaseStorage: false); // the general path only
+    slow.dropChunkIndex(); // the general path only
     foreach (w; 1 .. 500)
     {
         LineRange a, b;
@@ -592,7 +592,7 @@ version (unittest)
         InlineItem[2] items = [InlineItem.of("a", f, true), InlineItem.of(second, f)];
         assert(prepareInline(e, fast, items[]).hasValue && fast.chunked);
         assert(prepareInline(e, slow, items[]).hasValue);
-        slow.chunkOf_.clear(releaseStorage: false); // the general path only
+        slow.dropChunkIndex(); // the general path only
         foreach (w; [4f, 5, 9, 10, 14, 15, 100])
         {
             LineRange a, b;

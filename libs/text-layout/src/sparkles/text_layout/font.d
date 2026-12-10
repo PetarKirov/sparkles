@@ -651,6 +651,7 @@ package struct Scratch
     import sparkles.base.text.line_break : LineBreakWorkspaceEntry;
     import sparkles.base.text.unicode_algorithm : UnicodeBoundary;
     import sparkles.base.text.utf : UtfToken;
+    import sparkles.text_layout.prepare : PreparedColumns;
 
     Vec!UtfToken tokens;
     Vec!UnicodeBoundary bounds;
@@ -663,6 +664,7 @@ package struct Scratch
     Vec!size_t bidiVisual;
     Vec!ClusterSlot clusters;
     Vec!size_t clusterStarts;
+    PreparedColumns build;
 }
 
 package struct ClusterSlot

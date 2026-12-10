@@ -22,6 +22,8 @@ call leaves `dst` empty, never partly filled. Everything is `nothrow @nogc`.
 module sparkles.text_layout.prepare;
 
 import core.atomic : atomicOp;
+import core.stdc.string : memcpy;
+import std.meta : AliasSeq;
 
 import sparkles.base.text.bidi : BidiDirection, BidiWorkspace, resolveBidiParagraph;
 import sparkles.base.text.grapheme : byGraphemeCluster, graphemeClusterStarts;
@@ -168,6 +170,10 @@ struct ItemInfo
 A prepared paragraph: parallel arrays layout walks without allocating.
 Move-only; reuse one value across `prepare` calls to reuse its storage.
 
+The arrays share one block, sized to what the paragraph holds: preparing
+into a new value allocates once, and into a value whose block is large
+enough, not at all.
+
 The slices its accessors and `lineText` return are views into that
 storage, bounded by the value's lifetime, and valid until it is next
 prepared, cleared or compacted. `clear` keeps the storage, so a view kept
@@ -177,43 +183,33 @@ which no `@safe` code can rule out a view still pointing into, so it is
 */
 struct Prepared
 {
-    package Vec!char text_;
-    package Vec!uint starts_;
-    package Vec!float widths_;
-    package Vec!SegmentKind kinds_;
-    package Vec!ubyte flags_;
-    package Vec!ushort items_;
-    package Vec!uint clusterIndex_;
-    package Vec!uint clusterEnds_; // only segments with a cluster of several bytes
-    // Sparse indexes, sorted by segment: the segments whose cluster ends are
-    // stored (`clusterEnds_` from `endStarts_[j]`), and those drawn as several
-    // pieces (`pieces_[pieceStarts_[j] .. pieceStarts_[j + 1]]`). Everywhere
-    // else a cluster is one byte, and a segment one piece or none.
-    package Vec!uint endSegments_, endStarts_;
-    package Vec!uint pieceSegments_, pieceStarts_;
-    package Vec!float clusterAdvances_;
-    // A bit per `clusterAdvances_` entry, set for a cluster shaping joins to
-    // the next (a kerned pair, a ligature), which a line never ends between;
-    // empty while none is.
-    package Vec!ulong joined_;
-    package Vec!Piece pieces_; // only segments without `onePiece`
-    package Vec!ubyte segFaces_, segLevels_; // per segment, for `onePiece`
-    package Vec!ItemInfo itemInfo_;
+    // Every array, each at an 8-byte aligned offset into `block_`, and the
+    // views of them (`point` sets them; nothing else writes them).
+    private Vec!ulong block_;
+    package const(char)[] text_;
+    package const(uint)[] starts_;
+    package const(float)[] widths_;
+    package const(SegmentKind)[] kinds_;
+    package const(ubyte)[] flags_;
+    package const(ushort)[] items_;
+    package const(uint)[] clusterIndex_;
+    package const(uint)[] clusterEnds_;
+    package const(uint)[] endSegments_, endStarts_;
+    package const(uint)[] pieceSegments_, pieceStarts_;
+    package const(float)[] clusterAdvances_;
+    package const(ulong)[] joined_;
+    package const(Piece)[] pieces_;
+    package const(ubyte)[] segFaces_, segLevels_;
+    package const(ItemInfo)[] itemInfo_;
+    package const(uint)[] levelSegments_;
+    package const(ubyte)[] levelChanges_;
+    package const(Chunk)[] chunks_;
+    package const(uint)[] chunkSegment_;
+    package const(uint)[] chunkOf_;
     package float tabStop_ = 0;
     package ubyte baseLevel_;
-    // Where a pre-wrap paragraph's base level differs from the one before:
-    // the segment it starts at, and its level (`baseLevel_` before the first).
-    package Vec!uint levelSegments_;
-    package Vec!ubyte levelChanges_;
     package bool hasBidi_;
     package bool multiItem_;
-    // The fast path's units: one per break opportunity, when every segment
-    // is plain text, a collapsible space or a zero-width break (no padding,
-    // hyphens, tabs or forced breaks). `chunkOf_[segment]` is the chunk a
-    // segment starts, or `noChunk`.
-    package Vec!Chunk chunks_;
-    package Vec!uint chunkSegment_;
-    package Vec!uint chunkOf_;
     // Some chunk starts with a collapsible space (after an atomic item),
     // which never starts a line.
     package bool spaceLedChunks_;
@@ -222,22 +218,49 @@ struct Prepared
 
     @disable this(this);
 
+    // Points every view at its column: `offsets[c]` bytes into `block_`,
+    // `lengths[c]` elements long.
+    private void point(in ColumnOffsets offsets, in size_t[columnCount] lengths) @safe pure nothrow @nogc
+    {
+        auto raw = (() @trusted => cast(const(ubyte)[]) block_[])();
+        static foreach (i, name; columnNames)
+        {{
+            const bytes = raw[offsets[i] .. offsets[i] + lengths[i] * ColumnTypes[i].sizeof];
+            // The views live as long as the block they point into, which
+            // this value owns: only `point` (after every change to the
+            // block) and `clear` write them.
+            () @trusted { mixin(name, "_ = cast(const(ColumnTypes[i])[]) bytes;"); }();
+        }}
+    }
+
+    // Where each view starts in `block_` (bytes) and its length.
+    private void where(out ColumnOffsets offsets, out size_t[columnCount] lengths) const @safe pure nothrow @nogc
+    {
+        const base = (() @trusted => cast(size_t) block_[].ptr)();
+        static foreach (i, name; columnNames)
+        {{
+            const view = mixin(name, "_");
+            lengths[i] = view.length;
+            offsets[i] = view.length ? (() @trusted => cast(size_t) view.ptr)() - base : 0;
+        }}
+    }
+
     @safe pure nothrow @nogc:
 
     /// The normalized text; every byte range below is into it.
-    const(char)[] text() const return => text_[];
+    const(char)[] text() const return => text_;
     /// Segment count.
     size_t length() const => widths_.length;
     /// Per segment: start byte; one more entry for the text's end.
-    const(uint)[] starts() const return => starts_[];
+    const(uint)[] starts() const return => starts_;
     /// Per segment: advance in pixels (tabs, breaks and soft hyphens: 0).
-    const(float)[] widths() const return => widths_[];
+    const(float)[] widths() const return => widths_;
     /// Per segment: what it is.
-    const(SegmentKind)[] kinds() const return => kinds_[];
+    const(SegmentKind)[] kinds() const return => kinds_;
     /// Per segment: `SegmentFlag` bits.
-    const(ubyte)[] flags() const return => flags_[];
+    const(ubyte)[] flags() const return => flags_;
     /// Per item: its font, padding and range.
-    const(ItemInfo)[] itemInfo() const return => itemInfo_[];
+    const(ItemInfo)[] itemInfo() const return => itemInfo_;
     /// The paragraph's base level: 0 left-to-right, 1 right-to-left. In
     /// `pre-wrap`, where each newline starts a bidi paragraph, the first's.
     ubyte baseLevel() const => baseLevel_;
@@ -246,11 +269,12 @@ struct Prepared
     /// newline ends one, and the next finds its own direction.
     ubyte baseLevelAt(size_t i) const
     {
-        size_t lo = 0, hi = levelSegments_.length;
+        const levelSegments = levelSegments_;
+        size_t lo = 0, hi = levelSegments.length;
         while (lo < hi)
         {
             const mid = (lo + hi) / 2;
-            if (levelSegments_[mid] <= i)
+            if (levelSegments[mid] <= i)
                 lo = mid + 1;
             else
                 hi = mid;
@@ -273,7 +297,7 @@ struct Prepared
     {
         if (flags_[i] & SegmentFlag.onePiece)
             return 1;
-        const j = find(pieceSegments_[], i);
+        const j = find(pieceSegments_, i);
         return j == size_t.max ? 0 : pieceStarts_[j + 1] - pieceStarts_[j];
     }
 
@@ -281,7 +305,7 @@ struct Prepared
     Piece piece(size_t i, size_t k) const
         => flags_[i] & SegmentFlag.onePiece
             ? Piece(starts_[i], starts_[i + 1], 0, 0, widths_[i], segFaces_[i], segLevels_[i])
-            : pieces_[pieceStarts_[find(pieceSegments_[], i)] + k];
+            : pieces_[pieceStarts_[find(pieceSegments_, i)] + k];
 
     // Where `segment` is in a sparse index, or size_t.max.
     private static size_t find(const(uint)[] segments, size_t segment)
@@ -301,7 +325,8 @@ struct Prepared
     /// Grapheme clusters in segment `i`.
     uint clusterCount(size_t i) const
     {
-        const n = clusterIndex_[i + 1] - clusterIndex_[i];
+        const clusterIndex = clusterIndex_;
+        const n = clusterIndex[i + 1] - clusterIndex[i];
         return n ? n : 1;
     }
 
@@ -310,8 +335,9 @@ struct Prepared
     {
         if (k == 0)
             return 0;
-        const first = clusterIndex_[i];
-        const n = clusterIndex_[i + 1] - first;
+        const clusterIndex = clusterIndex_;
+        const first = clusterIndex[i];
+        const n = clusterIndex[i + 1] - first;
         if (n == 0 || k >= n)
             return widths_[i];
         return clusterAdvances_[first + k - 1];
@@ -325,25 +351,15 @@ struct Prepared
     */
     bool clusterBreakSafe(size_t i, uint k) const
     {
-        if (!joined_.length || k == 0)
+        const joined = joined_;
+        if (!joined.length || k == 0)
             return true;
-        const first = clusterIndex_[i];
-        if (k >= clusterIndex_[i + 1] - first)
+        const clusterIndex = clusterIndex_;
+        const first = clusterIndex[i];
+        if (k >= clusterIndex[i + 1] - first)
             return true;
         const g = first + k - 1;
-        return g / 64 >= joined_.length || !((joined_[g / 64] >> (g % 64)) & 1);
-    }
-
-    // Marks the cluster `clusterAdvances_[g]` joined to the next.
-    package void join(size_t g)
-    {
-        if (g / 64 >= joined_.length)
-        {
-            const old = joined_.length;
-            joined_.length = g / 64 + 1;
-            joined_[][old .. $] = 0;
-        }
-        joined_[g / 64] |= 1UL << (g % 64);
+        return g / 64 >= joined.length || !((joined[g / 64] >> (g % 64)) & 1);
     }
 
     /// The byte where segment `i`'s cluster `k` starts.
@@ -351,99 +367,60 @@ struct Prepared
     {
         if (k == 0)
             return starts_[i];
-        const first = clusterIndex_[i];
-        const n = clusterIndex_[i + 1] - first;
+        const clusterIndex = clusterIndex_;
+        const first = clusterIndex[i];
+        const n = clusterIndex[i + 1] - first;
         if (n == 0 || k >= n)
             return starts_[i + 1];
-        const j = find(endSegments_[], i);
+        const j = find(endSegments_, i);
         return j == size_t.max ? starts_[i] + k : clusterEnds_[endStarts_[j] + k - 1];
     }
 
     /// Empties the paragraph, keeping its storage.
     void clear()
     {
-        empty();
-        starts_ ~= 0u;
-        clusterIndex_ ~= 0u;
-    }
-
-    // `clear` without the end entries of `starts_` and `clusterIndex_`,
-    // which preparation sizes with the rest (and so allocates once).
-    private void empty()
-    {
         revision_ = 0;
-        text_.clear(releaseStorage: false);
-        starts_.clear(releaseStorage: false);
-        widths_.clear(releaseStorage: false);
-        kinds_.clear(releaseStorage: false);
-        flags_.clear(releaseStorage: false);
-        items_.clear(releaseStorage: false);
-        clusterIndex_.clear(releaseStorage: false);
-        clusterEnds_.clear(releaseStorage: false);
-        clusterAdvances_.clear(releaseStorage: false);
-        joined_.clear(releaseStorage: false);
-        endSegments_.clear(releaseStorage: false);
-        endStarts_.clear(releaseStorage: false);
-        pieceSegments_.clear(releaseStorage: false);
-        pieceStarts_.clear(releaseStorage: false);
-        pieces_.clear(releaseStorage: false);
-        segFaces_.clear(releaseStorage: false);
-        segLevels_.clear(releaseStorage: false);
-        itemInfo_.clear(releaseStorage: false);
         tabStop_ = 0;
         baseLevel_ = 0;
-        levelSegments_.clear(releaseStorage: false);
-        levelChanges_.clear(releaseStorage: false);
         hasBidi_ = multiItem_ = spaceLedChunks_ = false;
         options_ = PrepareOptions.init;
-        chunks_.clear(releaseStorage: false);
-        chunkSegment_.clear(releaseStorage: false);
-        chunkOf_.clear(releaseStorage: false);
+        // `starts` and `clusterIndex` hold their end entry: 0.
+        if (block_.length < 2)
+            block_.length = 2;
+        block_[0] = block_[1] = 0;
+        ColumnOffsets offsets;
+        size_t[columnCount] lengths;
+        offsets[Column.clusterIndex] = 8;
+        lengths[Column.starts] = lengths[Column.clusterIndex] = 1;
+        point(offsets, lengths);
     }
 
     /// Bytes of storage the paragraph holds.
-    size_t bytes() const
-        => text_.capacity + starts_.capacity * 4 + widths_.capacity * 4 + kinds_.capacity + flags_.capacity
-            + items_.capacity * 2 + (clusterIndex_.capacity + clusterEnds_.capacity + clusterAdvances_.capacity
-            + endSegments_.capacity + endStarts_.capacity + pieceSegments_.capacity + pieceStarts_.capacity
-            + chunkSegment_.capacity + chunkOf_.capacity + levelSegments_.capacity) * 4
-            + levelChanges_.capacity + joined_.capacity * 8
-            + pieces_.capacity * Piece.sizeof + segFaces_.capacity + segLevels_.capacity + itemInfo_.capacity * ItemInfo.sizeof + chunks_.capacity * Chunk.sizeof;
+    size_t bytes() const => block_.capacity * ulong.sizeof;
 
     /**
-    Gives back the storage the paragraph's arrays grew past their lengths
-    (growth rounds each up to a power of two), at the cost of a reallocation
-    each: for a paragraph kept long after it was prepared, as every message of
-    a long chat history is. Preparing into it again grows them as usual.
+    Gives back the storage the paragraph holds past what it uses (a block
+    kept from a longer paragraph prepared into it before), at the cost of a
+    reallocation: for a paragraph kept long after it was prepared, as every
+    message of a long chat history is. Preparing into it again grows it as
+    usual.
 
-    `@system`: the arrays move, and an empty one is freed, so every view taken
-    from the paragraph dangles. Call it only while none is held.
+    `@system`: the block moves, and an empty one is freed, so every view
+    taken from the paragraph dangles. Call it only while none is held.
     */
     void compact() @system
     {
-        text_.shrinkToFit();
-        starts_.shrinkToFit();
-        widths_.shrinkToFit();
-        kinds_.shrinkToFit();
-        flags_.shrinkToFit();
-        items_.shrinkToFit();
-        clusterIndex_.shrinkToFit();
-        clusterEnds_.shrinkToFit();
-        clusterAdvances_.shrinkToFit();
-        joined_.shrinkToFit();
-        endSegments_.shrinkToFit();
-        endStarts_.shrinkToFit();
-        pieceSegments_.shrinkToFit();
-        pieceStarts_.shrinkToFit();
-        pieces_.shrinkToFit();
-        segFaces_.shrinkToFit();
-        segLevels_.shrinkToFit();
-        levelSegments_.shrinkToFit();
-        levelChanges_.shrinkToFit();
-        itemInfo_.shrinkToFit();
-        chunks_.shrinkToFit();
-        chunkSegment_.shrinkToFit();
-        chunkOf_.shrinkToFit();
+        ColumnOffsets offsets;
+        size_t[columnCount] lengths;
+        where(offsets, lengths);
+        size_t used;
+        foreach (c; 0 .. columnCount)
+            if (lengths[c])
+                used = used > offsets[c] + lengths[c] * columnSizes[c] ? used
+                    : offsets[c] + lengths[c] * columnSizes[c];
+        block_.length = (used + 7) / 8;
+        block_.shrinkToFit();
+        point(offsets, lengths);
     }
 
     /**
@@ -456,6 +433,218 @@ struct Prepared
 
     /// Whether lines can be filled chunk by chunk (see `Chunk`).
     bool chunked() const => chunks_.length != 0;
+
+    // Marks the cluster `clusterAdvances_[g]` joined to the next, as a face
+    // that kerns or ligates it would have (for tests: it copies the block).
+    package void join(size_t g)
+    {
+        PreparedColumns b;
+        static foreach (name; columnNames)
+            mixin("b.", name, "_ ~= ", name, "_;");
+        b.tabStop_ = tabStop_;
+        b.baseLevel_ = baseLevel_;
+        b.hasBidi_ = hasBidi_;
+        b.multiItem_ = multiItem_;
+        b.spaceLedChunks_ = spaceLedChunks_;
+        b.options_ = options_;
+        b.join(g);
+        const taken = take(b);
+        assert(taken, "the paragraph fit a block before");
+    }
+
+    // Forgets which segment starts which chunk, so lines take the general
+    // path (the tests' comparison of the two).
+    package void dropChunkIndex() { chunkOf_ = null; }
+
+    // Takes what `b` built: every array copied into the one block, grown
+    // (to exactly what it needs) only when too small. False, taking
+    // nothing, when the block would be larger than an address space holds.
+    package bool take(ref const PreparedColumns b)
+    {
+        ColumnOffsets offsets;
+        size_t[columnCount] lengths;
+        static foreach (i, name; columnNames)
+            lengths[i] = mixin("b.", name, "_.length");
+        const total = packColumns(lengths, offsets);
+        if (total > size_t.max - 7)
+            return false;
+        const words = (cast(size_t) total + 7) / 8;
+        if (block_.capacity < words)
+        {
+            // Give the old block back (without copying it), then size
+            // the new one exactly.
+            block_.clear();
+            block_.shrinkToFit();
+            block_.length = words;
+            block_.shrinkToFit();
+        }
+        else if (block_.length < words)
+            block_.length = words;
+        auto raw = (() @trusted => cast(ubyte[]) block_[])();
+        static foreach (i, name; columnNames)
+        {{
+            const from = (() @trusted => cast(const(ubyte)[]) mixin("b.", name, "_[]"))();
+            auto to = raw[offsets[i] .. offsets[i] + from.length];
+            // Disjoint (the builder's buffer and this block) and of equal
+            // length: a plain copy, without the runtime's overlap check.
+            if (from.length)
+                () @trusted { memcpy(to.ptr, from.ptr, from.length); }();
+        }}
+        point(offsets, lengths);
+        tabStop_ = b.tabStop_;
+        baseLevel_ = b.baseLevel_;
+        hasBidi_ = b.hasBidi_;
+        multiItem_ = b.multiItem_;
+        spaceLedChunks_ = b.spaceLedChunks_;
+        options_ = b.options_;
+        return true;
+    }
+}
+
+// `Prepared`'s arrays, in the order its block holds them.
+private enum Column : ubyte
+{
+    text, starts, widths, kinds, flags, items, clusterIndex, clusterEnds, endSegments, endStarts, pieceSegments,
+    pieceStarts, clusterAdvances, joined, pieces, segFaces, segLevels, itemInfo, levelSegments, levelChanges,
+    chunks, chunkSegment, chunkOf,
+}
+
+private enum columnCount = Column.max + 1;
+private alias ColumnTypes = AliasSeq!(char, uint, float, SegmentKind, ubyte, ushort, uint, uint, uint, uint, uint,
+    uint, float, ulong, Piece, ubyte, ubyte, ItemInfo, uint, ubyte, Chunk, uint, uint);
+private alias columnNames = __traits(allMembers, Column);
+private static immutable size_t[columnCount] columnSizes = () {
+    size_t[columnCount] sizes;
+    static foreach (i, T; ColumnTypes)
+        sizes[i] = T.sizeof;
+    return sizes;
+}();
+
+static assert(ColumnTypes.length == columnCount);
+
+// Byte offsets into a block, which may be larger than 4 GiB.
+private alias ColumnOffsets = size_t[columnCount];
+
+// Lays out columns `lengths` elements long in one block, in `Column` order,
+// each at an 8-byte aligned offset: each one's byte offset, and the block's
+// size in bytes.
+private ulong packColumns(in size_t[columnCount] lengths, out ColumnOffsets offsets) @safe pure nothrow @nogc
+{
+    ulong total;
+    static foreach (i; 0 .. columnCount)
+    {
+        total = (total + 7) & ~ulong(7);
+        offsets[i] = cast(size_t) total; // `total` fits while the block does
+        total += ulong(lengths[i]) * columnSizes[i];
+    }
+    return total;
+}
+
+// A paragraph of 100 million "a "s is 200 million segments: its later
+// columns start past 4 GiB, where a 32-bit offset wraps back into the
+// earlier ones (and copying a column there overwrites them).
+@("text_layout.prepare.packColumnsPast4GiB")
+@safe pure nothrow @nogc unittest
+{
+    // (A 32-bit address space cannot hold the block: `take` refuses it.)
+    static if (size_t.sizeof < 8)
+        return;
+    enum size_t segments = 200_000_000;
+    size_t[columnCount] lengths;
+    lengths[Column.text] = segments;
+    lengths[Column.starts] = lengths[Column.clusterIndex] = segments + 1;
+    lengths[Column.widths] = lengths[Column.kinds] = lengths[Column.flags] = segments;
+    lengths[Column.segFaces] = lengths[Column.segLevels] = segments;
+    lengths[Column.chunks] = lengths[Column.chunkOf] = segments / 2;
+    lengths[Column.chunkSegment] = segments / 2 + 1;
+    ColumnOffsets offsets;
+    const total = packColumns(lengths, offsets);
+    ulong end;
+    foreach (i; 0 .. columnCount)
+    {
+        assert(offsets[i] >= end && offsets[i] % 8 == 0, "columns overlap");
+        end = offsets[i] + ulong(lengths[i]) * columnSizes[i];
+    }
+    assert(total == end && total > uint.max);
+}
+
+/*
+A paragraph as preparation builds it: `Prepared`'s arrays, each in a
+buffer of its own, which `TextEngine` keeps from paragraph to paragraph so
+building allocates nothing once they are large enough. `Prepared.take`
+then copies them into the paragraph's one block.
+*/
+package struct PreparedColumns
+{
+    Vec!char text_;
+    Vec!uint starts_;
+    Vec!float widths_;
+    Vec!SegmentKind kinds_;
+    Vec!ubyte flags_;
+    Vec!ushort items_;
+    Vec!uint clusterIndex_;
+    Vec!uint clusterEnds_; // only segments with a cluster of several bytes
+    // Sparse indexes, sorted by segment: the segments whose cluster ends are
+    // stored (`clusterEnds_` from `endStarts_[j]`), and those drawn as several
+    // pieces (`pieces_[pieceStarts_[j] .. pieceStarts_[j + 1]]`). Everywhere
+    // else a cluster is one byte, and a segment one piece or none.
+    Vec!uint endSegments_, endStarts_;
+    Vec!uint pieceSegments_, pieceStarts_;
+    Vec!float clusterAdvances_;
+    // A bit per `clusterAdvances_` entry, set for a cluster shaping joins to
+    // the next (a kerned pair, a ligature), which a line never ends between;
+    // empty while none is.
+    Vec!ulong joined_;
+    Vec!Piece pieces_; // only segments without `onePiece`
+    Vec!ubyte segFaces_, segLevels_; // per segment, for `onePiece`
+    Vec!ItemInfo itemInfo_;
+    // Where a pre-wrap paragraph's base level differs from the one before:
+    // the segment it starts at, and its level (`baseLevel_` before the first).
+    Vec!uint levelSegments_;
+    Vec!ubyte levelChanges_;
+    // The fast path's units: one per break opportunity, when every segment
+    // is plain text, a collapsible space or a zero-width break (no padding,
+    // hyphens, tabs or forced breaks). `chunkOf_[segment]` is the chunk a
+    // segment starts, or `noChunk`.
+    Vec!Chunk chunks_;
+    Vec!uint chunkSegment_;
+    Vec!uint chunkOf_;
+    float tabStop_ = 0;
+    ubyte baseLevel_;
+    bool hasBidi_;
+    bool multiItem_;
+    bool spaceLedChunks_;
+    PrepareOptions options_;
+
+    @disable this(this);
+
+    @safe pure nothrow @nogc:
+
+    // Segment count.
+    size_t length() const => widths_.length;
+
+    // Marks the cluster `clusterAdvances_[g]` joined to the next.
+    void join(size_t g)
+    {
+        if (g / 64 >= joined_.length)
+        {
+            const old = joined_.length;
+            joined_.length = g / 64 + 1;
+            joined_[][old .. $] = 0;
+        }
+        joined_[g / 64] |= 1UL << (g % 64);
+    }
+
+    // Empties every array, keeping its storage.
+    void empty()
+    {
+        static foreach (name; columnNames)
+            mixin(name, "_.clear(releaseStorage: false);");
+        tabStop_ = 0;
+        baseLevel_ = 0;
+        hasBidi_ = multiItem_ = spaceLedChunks_ = false;
+        options_ = PrepareOptions.init;
+    }
 }
 
 /// Prepares `text` in `font` into `dst`: the segment count, or why not.
@@ -479,8 +668,11 @@ words, and an atomic item's own leading and trailing spaces are dropped.
 LayoutResult!size_t prepareInline(ref TextEngine engine, ref Prepared dst, scope const(InlineItem)[] items,
     in PrepareOptions options = PrepareOptions.init) @safe nothrow @nogc
 {
-    dst.empty();
-    auto r = prepareImpl(engine, dst, items, options);
+    auto built = &engine.scratch.build;
+    built.empty();
+    auto r = prepareImpl(engine, *built, items, options);
+    if (r.hasValue && !dst.take(*built))
+        r = layoutErr!size_t(LayoutErrorKind.textTooLong, built.text_.length);
     if (r.hasError)
         dst.clear();
     else
@@ -493,7 +685,7 @@ private shared ulong lastRevision;
 // A revision no preparation has had: one process-wide counter.
 private ulong nextRevision() @safe nothrow @nogc => atomicOp!"+="(lastRevision, 1);
 
-private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref Prepared p, scope const(InlineItem)[] items,
+private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColumns p, scope const(InlineItem)[] items,
     in PrepareOptions options) @safe nothrow @nogc
 {
     if (items.length > ushort.max)
@@ -829,7 +1021,7 @@ struct Chunk
 /// `Prepared.chunkOf_` for a segment that starts no chunk.
 package enum uint noChunk = uint.max;
 
-private void buildChunks(ref Prepared p) @safe pure nothrow @nogc
+private void buildChunks(ref PreparedColumns p) @safe pure nothrow @nogc
 {
     const n = p.length;
     if (!n || p.options_.whiteSpace != WhiteSpace.normal)
@@ -914,7 +1106,7 @@ private void appendPreWrap(ref Vec!char buf, scope const(char)[] s) @safe pure n
 // than one cluster. Returns the segment's advance in pixels.
 // A segment drawn as one piece leaves it in `only` with `alone` set,
 // rather than appending it to `p.pieces_`.
-private float measureSegment(ref TextEngine engine, ref Prepared p, in Font font, uint start, uint end, size_t k0,
+private float measureSegment(ref TextEngine engine, ref PreparedColumns p, in Font font, uint start, uint end, size_t k0,
     size_t k1, out Piece only, out bool alone) @safe nothrow @nogc
 {
     auto s = &engine.scratch;
@@ -1080,7 +1272,7 @@ in (tokens.length && levels.length == tokens.length)
 // base level goes to `p.baseLevel_`; where a later one's differs from the
 // one before, its first token and level go to `p.levelSegments_` (as a
 // token index, for the caller to map to a segment) and `p.levelChanges_`.
-private UnicodeStatus resolveLevels(ref Scratch s, BidiDirection direction, ref Prepared p)
+private UnicodeStatus resolveLevels(ref Scratch s, BidiDirection direction, ref PreparedColumns p)
     @safe nothrow @nogc
 {
     const tokens = s.tokens[];
@@ -1160,6 +1352,30 @@ version (unittest)
     assert(prepare(e, p, "prepared again", f).hasValue && p.text == "prepared again");
 }
 
+// Every array shares one block, sized to the paragraph: re-preparing a
+// shorter one keeps it, a longer one replaces it, and `compact` trims a
+// block kept from a longer paragraph without changing what it holds.
+@("text_layout.prepare.oneBlock")
+@system nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    enum long_ = "a paragraph long enough to need a larger block than the short one";
+    assert(prepare(e, p, long_, f).hasValue);
+    const longBytes = p.bytes;
+    assert(longBytes < 64 * long_.length, "sized to what it holds");
+    assert(prepare(e, p, "short one", f).value == 3 && p.bytes == longBytes);
+    assert(p.text == "short one" && p.widths == [25f, 5, 15] && p.clusterPrefix(2, 2) == 10);
+    p.compact();
+    assert(p.bytes < longBytes);
+    assert(p.text == "short one" && p.widths == [25f, 5, 15] && p.clusterPrefix(2, 2) == 10);
+    assert(p.starts == [0, 5, 6, 9] && p.chunked);
+    p.clear();
+    assert(p.length == 0 && p.starts == [0] && p.text == "");
+}
+
 @("text_layout.prepare.views.compactIsSystem")
 @safe nothrow @nogc unittest
 {
@@ -1172,7 +1388,7 @@ version (unittest)
     // `clear` keeps the storage: a view kept past it still points into the
     // paragraph's own live block.
     p.clear();
-    assert(p.text_.capacity >= 3 && p.text_[].ptr is view.ptr);
+    assert(p.bytes >= 3 && p.text_.ptr is view.ptr);
     // `compact` would free it under the view, so `@safe` code cannot call it.
     static assert(!__traits(compiles, () @safe { p.compact(); }));
 }
