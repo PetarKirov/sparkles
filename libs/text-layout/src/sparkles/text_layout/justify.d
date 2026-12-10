@@ -37,7 +37,9 @@ each line's ratio, badness, fitness and demerits beside it.
 
 The solver measures each candidate line through a provider that reads
 prefix sums of the paragraph's widths, so trying a line costs O(1) and a
-line that cannot fit is skipped before the solver assembles it.
+line that cannot fit is skipped before the solver assembles it. A line's
+width ends at its last visible segment: spaces hanging before a zero-width
+space are not its content, as they are not for `lineText`.
 
 Everything is `nothrow @nogc`; the breaker keeps its storage between calls,
 and the lowered paragraph too: breaking the same prepared paragraph again
@@ -130,6 +132,9 @@ struct OptimalBreaker
     private Vec!SourceRecord records_;
     private Vec!WrapPrimitive hyphens_;     // each soft-hyphen endpoint's pre-break hyphen
     private Vec!uint endpointSegment_;      // segment count consumed by each endpoint
+    // Each endpoint's visible end: its segment count less the spaces and
+    // zero-width breaks hanging at its end (what `lineText` shows).
+    private Vec!uint visibleEnd_;
     // Prefix sums per segment boundary: natural width, stretch, shrink.
     private Vec!double width_, space_, stretch_, shrink_;
     private Vec!uint nextContent_;          // first segment ≥ i that is not a space
@@ -314,6 +319,7 @@ struct OptimalBreaker
         records_.clear(releaseStorage: false);
         hyphens_.clear(releaseStorage: false);
         endpointSegment_.clear(releaseStorage: false);
+        visibleEnd_.clear(releaseStorage: false);
         width_.clear(releaseStorage: false);
         space_.clear(releaseStorage: false);
         stretch_.clear(releaseStorage: false);
@@ -338,8 +344,10 @@ struct OptimalBreaker
         endpoints_.length = n;
         endpointSegment_.length = n;
         width_[0] = space_[0] = stretch_[0] = shrink_[0] = 0;
+        visibleEnd_.length = n;
         size_t endpointCount;
         size_t lastItem = size_t.max;
+        uint lastVisible; // the boundary after the last segment a line shows
         // What a line's natural width may add to the prefix sums: an item's
         // padding paid again, and a hyphen.
         double reserve = 0;
@@ -408,6 +416,8 @@ struct OptimalBreaker
             if (!(width_[i + 1] + 2 * reserve <= maxPixels && stretch_[i + 1] <= maxPixels
                     && shrink_[i + 1] <= maxPixels))
                 return false;
+            if (kind != SegmentKind.space && kind != SegmentKind.zeroWidthBreak)
+                lastVisible = cast(uint) (i + 1);
             prim.advance = units(dw);
             if (kind == SegmentKind.space)
             {
@@ -452,10 +462,12 @@ struct OptimalBreaker
                 && (last || f & SegmentFlag.mandatory))
                 primitives_[i].opportunity = OpportunityTag.forced;
             endpoints_[endpointCount] = e;
+            visibleEnd_[endpointCount] = lastVisible;
             endpointSegment_[endpointCount++] = cast(uint) (i + 1);
         }
         endpoints_.length = endpointCount;
         endpointSegment_.length = endpointCount;
+        visibleEnd_.length = endpointCount;
         // A discretionary or penalty with no endpoint of its own cannot be taken.
         {
             size_t k;
@@ -490,12 +502,13 @@ struct OptimalBreaker
     private static long units(double px) @safe pure nothrow @nogc => cast(long) (px * unit + 0.5);
 
     // The natural width of the line from boundary `from` to endpoint `e`: its
-    // content, the padding of an item it starts inside, and a hyphen.
+    // content up to its visible end, the padding of an item it starts inside,
+    // and a hyphen.
     private double naturalWidth(size_t from, size_t e) const @safe nothrow @nogc
     {
         const ep = endpoints_[e];
         const start = nextContent_[from];
-        const end = ep.contentEnd;
+        const end = visibleEnd_[e];
         if (end <= start)
             return ep.pre.length ? ep.pre[0].advance / unit : 0;
         double w = width_[end] - width_[start];
@@ -620,7 +633,7 @@ struct OptimalBreaker
         const e = key.endpoint;
         const ep = endpoints_[e];
         const start = nextContent_[from];
-        const end = ep.contentEnd > start ? ep.contentEnd : start;
+        const end = visibleEnd_[e] > start ? visibleEnd_[e] : start;
         const natural = units(naturalWidth(from, e));
         long glue = units(space_[end] - space_[start]);
         long stretch = units(stretch_[end] - stretch_[start]);
@@ -672,7 +685,8 @@ struct OptimalBreaker
         {
             const next = e + 1;
             if (emergency_ || next >= endpoints_.length || ep.paragraphEnd || units(naturalWidth(from, next))
-                    - units(shrink_[endpoints_[next].contentEnd] - shrink_[start]) > geometry.capacity)
+                    - units(shrink_[visibleEnd_[next] > start ? visibleEnd_[next] : start] - shrink_[start])
+                    > geometry.capacity)
                 stretch = 1;
         }
         if (gluesUsed_ == glues_.length)
@@ -1009,4 +1023,25 @@ version (unittest)
     OptimalBreaker kp;
     const r = kp.breakLines(p, 100);
     assert(r.hasValue && r.value.length == 1 && r.value[0].range.end == greedy.end);
+}
+
+// A space hanging before a zero-width space is not the line's content: the
+// line is as wide as `lineText` and `lineRuns` show it.
+@("text_layout.justify.breakLines.hangingSpaceBeforeZeroWidthSpace")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    assert(prepare(e, p, "a ​", f).hasValue);
+    OptimalBreaker kp;
+    auto lines = kp.breakLines(p, 5).value;
+    assert(lines.length == 1 && lineText(p, lines[0].range) == "a");
+    assert(!lines[0].overfull && lines[0].range.width == 5);
+    // Mid-paragraph, the hanging space neither widens the line nor stretches.
+    assert(prepare(e, p, "aa ​bb", f).hasValue);
+    lines = kp.breakLines(p, 10).value;
+    assert(lines.length == 2 && lineText(p, lines[0].range) == "aa");
+    assert(!lines[0].overfull && lines[0].range.width == 10 && lines[0].ratio == 0);
 }
