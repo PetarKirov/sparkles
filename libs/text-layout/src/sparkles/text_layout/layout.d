@@ -71,7 +71,9 @@ bool nextLine(ref const Prepared p, float maxWidth, Cursor start, out LineRange 
     if (start.cluster == 0 && start.segment < p.chunkOf_.length)
     {
         const first = p.chunkOf_[start.segment];
-        if (first != noChunk)
+        // A chunk that starts with a collapsible space (after an atomic
+        // item) cannot start a line with it: the general path skips it.
+        if (first != noChunk && !(p.spaceLedChunks_ && p.kinds_[start.segment] == SegmentKind.space))
         {
             const chunks = p.chunks_[];
             const limit = maxWidth + fitEpsilon;
@@ -134,6 +136,23 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
 
     // The width a pre-wrap line ending in spaces reports: they count while they fit.
     float hangWidth() => pre ? (w <= limit ? w : (shown > maxWidth ? shown : maxWidth)) : shown;
+
+    // Ends a line whose last piece overflows it at segment `j`. White space
+    // after the piece hangs on the line, as after content that fits, up to a
+    // break after it; a hard break after that ends the line with it, rather
+    // than making an empty line of its own.
+    void endOverfull(uint j)
+    {
+        uint e = j;
+        while (e < n && (kinds[e] == SegmentKind.space || kinds[e] == SegmentKind.preservedSpace))
+            ++e;
+        if (e < n && kinds[e] == SegmentKind.hardBreak)
+            ++e;
+        else if (e == j || e < n && !(flags[e - 1] & SegmentFlag.breakAfter))
+            e = j;
+        line.end = Cursor(e, 0);
+        line.forced = e >= n || (flags[e - 1] & SegmentFlag.mandatory) != 0;
+    }
 
     for (; i < n; ++i, c = 0)
     {
@@ -201,16 +220,19 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
                     k = c + 1;
                 if (k > c)
                 {
-                    line.end = k >= count ? Cursor(i + 1, 0) : Cursor(i, k);
                     line.width = w + extra + p.clusterPrefix(i, k) - base;
+                    if (k >= count)
+                        endOverfull(i + 1);
+                    else
+                        line.end = Cursor(i, k);
                     return true;
                 }
             }
             else if (!content)
             {
                 // An unbreakable piece wider than any line: it overflows its own.
-                line.end = Cursor(i + 1, 0);
                 line.width = w + extra + segW;
+                endOverfull(i + 1);
                 return true;
             }
             line.end = Cursor(i, c);
@@ -268,13 +290,15 @@ size_t countLines(ref const Prepared p, float maxWidth) @safe pure nothrow @nogc
         const chunks = p.chunks_[];
         const n = chunks.length;
         const limit = maxWidth + fitEpsilon;
+        const spaceLed = p.spaceLedChunks_;
         size_t i;
         while (i < n)
         {
             float w = chunks[i].content;
-            if (w > limit)
+            if (w > limit || spaceLed && p.kinds_[p.chunkSegment_[i]] == SegmentKind.space)
             {
-                // Too wide for any line: split it, until a line ends on a chunk again.
+                // Too wide for any line, or a line would start with a space:
+                // segment by segment, until a line ends on a chunk again.
                 Cursor at = Cursor(p.chunkSegment_[i], 0);
                 LineRange line;
                 do
@@ -544,4 +568,82 @@ version (unittest)
             ++general;
         assert(countLines(fast, w * 0.75f) == general);
     }
+}
+
+// An atomic item too wide for its line, then an ordinary space: the space
+// starts no line of its own. The chunks agree with the general path, and
+// `countLines` with both.
+@("text_layout.layout.nextLine.atomicThenSpace")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared fast, slow;
+    static immutable string[3] seconds = ["  b", " b c", " !b"];
+    foreach (second; seconds)
+    {
+        InlineItem[2] items = [InlineItem.of("a", f, true), InlineItem.of(second, f)];
+        assert(prepareInline(e, fast, items[]).hasValue && fast.chunked);
+        assert(prepareInline(e, slow, items[]).hasValue);
+        slow.chunkOf_.clear(releaseStorage: false); // the general path only
+        foreach (w; [4f, 5, 9, 10, 14, 15, 100])
+        {
+            LineRange a, b;
+            size_t count;
+            for (Cursor at;; at = a.end)
+            {
+                const more = nextLine(fast, w, at, a);
+                assert(more == nextLine(slow, w, at, b));
+                if (!more)
+                    break;
+                assert(a.start == b.start && a.end == b.end && a.width == b.width && a.forced == b.forced);
+                assert(lineText(fast, a).length, "no blank line");
+                ++count;
+            }
+            assert(countLines(fast, w) == count);
+        }
+    }
+    char[256] buf;
+    InlineItem[2] items = [InlineItem.of("a", f, true), InlineItem.of(" b", f)];
+    assert(prepareInline(e, fast, items[]).hasValue);
+    assert(lines(e, fast, 4, buf) == "a|b");
+}
+
+// A grapheme too wide for its line, right before a hard break: the break
+// ends that line, rather than making an empty one of its own; pre-wrap
+// spaces between hang on it.
+@("text_layout.layout.nextLine.overfullBeforeHardBreak")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    PrepareOptions o = { whiteSpace: WhiteSpace.preWrap };
+    char[256] buf;
+    assert(prepare(e, p, "A\nB", f, o).hasValue);
+    assert(lines(e, p, 4, buf) == "A|B");
+    assert(countLines(p, 4) == 2);
+    LineRange line;
+    assert(nextLine(p, 4, Cursor.init, line) && line.forced && line.width == 5);
+    // The last cluster of a word split between clusters.
+    assert(prepare(e, p, "AB\nC", f, o).hasValue);
+    assert(lines(e, p, 4, buf) == "A|B|C");
+    // An unbreakable atomic item.
+    InlineItem[2] items = [InlineItem.of("AB", f, true), InlineItem.of("\nC", f)];
+    assert(prepareInline(e, p, items[], o).hasValue);
+    assert(lines(e, p, 4, buf) == "AB|C");
+    // Spaces between the grapheme and the break hang on its line (kept in
+    // its text, as before any newline, but not counted).
+    assert(prepare(e, p, "A  \nB", f, o).hasValue);
+    assert(lines(e, p, 4, buf) == "A  |B");
+    assert(nextLine(p, 4, Cursor.init, line) && line.forced && line.width == 5);
+    // And where the line wraps after them: no line of spaces alone.
+    assert(prepare(e, p, "A  B", f, o).hasValue);
+    assert(lines(e, p, 4, buf) == "A|B");
+    assert(nextLine(p, 4, Cursor.init, line) && !line.forced && line.width == 5);
+    // A blank line the text asks for stays.
+    assert(prepare(e, p, "A\n\nB", f, o).hasValue);
+    assert(lines(e, p, 4, buf) == "A||B");
 }

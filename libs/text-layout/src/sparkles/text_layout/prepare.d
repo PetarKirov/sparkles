@@ -210,6 +210,9 @@ struct Prepared
     package Vec!Chunk chunks_;
     package Vec!uint chunkSegment_;
     package Vec!uint chunkOf_;
+    // Some chunk starts with a collapsible space (after an atomic item),
+    // which never starts a line.
+    package bool spaceLedChunks_;
     package PrepareOptions options_;
     package ulong revision_;
 
@@ -348,7 +351,7 @@ struct Prepared
         baseLevel_ = 0;
         levelSegments_.clear(releaseStorage: false);
         levelChanges_.clear(releaseStorage: false);
-        hasBidi_ = multiItem_ = false;
+        hasBidi_ = multiItem_ = spaceLedChunks_ = false;
         options_ = PrepareOptions.init;
         chunks_.clear(releaseStorage: false);
         chunkSegment_.clear(releaseStorage: false);
@@ -793,6 +796,7 @@ private void buildChunks(ref Prepared p) @safe pure nothrow @nogc
         }
         if (p.flags_[i] & SegmentFlag.breakAfter)
         {
+            p.spaceLedChunks_ |= p.kinds_[first] == SegmentKind.space;
             p.chunkOf_[first] = cast(uint) p.chunks_.length;
             p.chunks_ ~= Chunk(content, trail);
             p.chunkSegment_ ~= first;
