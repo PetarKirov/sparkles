@@ -139,18 +139,29 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
     float hangWidth() => pre ? (w <= limit ? w : (shown > maxWidth ? shown : maxWidth)) : shown;
 
     // Ends a line whose last piece overflows it at segment `j`. White space
-    // after the piece hangs on the line, as after content that fits, up to a
-    // break after it; a hard break after that ends the line with it, rather
-    // than making an empty line of its own.
+    // and invisible segments (zero-width spaces, soft hyphens) after the
+    // piece hang on the line, as after content that fits, up to a break
+    // after them; a hard break or the paragraph's end after that ends the
+    // line with it, rather than making an empty line of its own. Before
+    // anything else, a soft hyphen keeps its break (and its hyphen) for the
+    // next line.
     void endOverfull(uint j)
     {
         uint e = j;
-        while (e < n && (kinds[e] == SegmentKind.space || kinds[e] == SegmentKind.preservedSpace))
+        while (e < n && (kinds[e] == SegmentKind.space || kinds[e] == SegmentKind.preservedSpace
+                || kinds[e] == SegmentKind.zeroWidthBreak || kinds[e] == SegmentKind.softHyphen))
             ++e;
         if (e < n && kinds[e] == SegmentKind.hardBreak)
             ++e;
-        else if (e == j || e < n && !(flags[e - 1] & SegmentFlag.breakAfter))
+        else if (e < n)
+        {
             e = j;
+            while (e < n && (kinds[e] == SegmentKind.space || kinds[e] == SegmentKind.preservedSpace
+                    || kinds[e] == SegmentKind.zeroWidthBreak))
+                ++e;
+            if (e == j || e < n && !(flags[e - 1] & SegmentFlag.breakAfter))
+                e = j;
+        }
         line.end = Cursor(e, 0);
         line.forced = e >= n || (flags[e - 1] & SegmentFlag.mandatory) != 0;
     }
@@ -678,4 +689,37 @@ version (unittest)
     LineRange line;
     assert(nextLine(p, 1, Cursor.init, line) && line.width == 10 && line.end == Cursor(0, 2));
     assert(countLines(p, 1) == 4);
+}
+
+// Invisible segments (a zero-width space, a soft hyphen) between an overfull
+// piece and a hard break hang on its line as spaces do: the break ends that
+// line, rather than an empty line of its own. A blank line the text asks
+// for stays.
+@("text_layout.layout.nextLine.overfullInvisibleBeforeHardBreak")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    PrepareOptions o = { whiteSpace: WhiteSpace.preWrap };
+    char[256] buf;
+    static immutable string[4] texts = ["A\u200B\nB", "A\u00AD\nB", "A\u200B \u200B\nB", "AB\u200B\nC"];
+    static immutable string[4] expected = ["A|B", "A|B", "A\u200B |B", "A|B|C"];
+    static immutable size_t[4] counts = [2, 2, 2, 3];
+    foreach (i, text; texts)
+    {
+        assert(prepare(e, p, text, f, o).hasValue);
+        assert(lines(e, p, 4, buf) == expected[i]);
+        assert(countLines(p, 4) == counts[i]);
+        LineRange line;
+        assert(nextLine(p, 4, Cursor.init, line) && line.forced == (i != 3) && line.width == 5);
+    }
+    assert(prepare(e, p, "A\u200B\n\nB", f, o).hasValue);
+    assert(lines(e, p, 4, buf) == "A||B");
+    // Collapsible white space: a zero-width space and a space after the
+    // overfull piece hang on its line, where it wraps.
+    assert(prepare(e, p, "A\u200B B", f).hasValue);
+    assert(lines(e, p, 4, buf) == "A|B");
+    assert(countLines(p, 4) == 2);
 }
