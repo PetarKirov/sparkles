@@ -148,6 +148,38 @@ size_t shapeCluster(ClusterShaper* shaper, scope const(char)[] text, ulong ppemN
     return result.value.glyphCount;
 }
 
+/**
+Whether shaping hides `cp`: a default-ignorable scalar, as HarfBuzz 14.6.0
+lists them (`hb_unicode_funcs_t::is_default_ignorable`), which the shaper
+draws as nothing, at no advance, whether or not the face maps it: joiners
+(U+200C, U+200D, U+2060), bidi controls, variation selectors, tags, the
+soft hyphen, invisible operators, U+FEFF and the like.
+
+The one coverage policy for scalars that show no ink: a face need not map
+one to draw a run that holds it, and it stays in the run's shaping input (a
+joiner still joins, a selector still selects). Text layout's coverage
+(`sparkles:text-layout`) and the Vulkan painter's (`sparkles:ui-vulkan`)
+both read it, so a run measured whole is drawn whole.
+*/
+bool hiddenByShaping(dchar cp) @safe pure nothrow @nogc
+{
+    if (cp <= 0xFFFF)
+        switch (cp >> 8)
+        {
+            case 0x00: return cp == 0x00AD;
+            case 0x03: return cp == 0x034F;
+            case 0x06: return cp == 0x061C;
+            case 0x17: return cp >= 0x17B4 && cp <= 0x17B5;
+            case 0x18: return cp >= 0x180B && cp <= 0x180F;
+            case 0x20: return cp >= 0x200B && cp <= 0x200F || cp >= 0x202A && cp <= 0x202E
+                || cp >= 0x2060 && cp <= 0x206F;
+            case 0xFE: return cp >= 0xFE00 && cp <= 0xFE0F || cp == 0xFEFF;
+            case 0xFF: return cp >= 0xFFF0 && cp <= 0xFFF8;
+            default: return false;
+        }
+    return cp >= 0x1D173 && cp <= 0x1D17A || cp >= 0xE0000 && cp <= 0xE0FFF;
+}
+
 /// Destroys a shaper `openClusterShaper` made; null is ignored.
 void closeClusterShaper(ClusterShaper* shaper) @system nothrow @nogc
 {

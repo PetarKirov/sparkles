@@ -22,7 +22,7 @@ without a driver.
 */
 module sparkles.ui_vulkan.painter;
 
-import sparkles.font.cluster_shaping : ClusterDirection;
+import sparkles.font.cluster_shaping : ClusterDirection, hiddenByShaping;
 
 import std.traits : EnumMembers;
 
@@ -341,15 +341,13 @@ enum bool hasInterfaceFace(S) = shapesClusters!S && is(typeof((ref S s) {
     bool mapped = s.interfaceMaps(0, false, dchar('a'));
 }));
 
-/// Whether `cp` shows ink of its own: not a joiner, a variation selector or a
-/// tag, which only join glyphs or pick their face, nor a bidi control (ALM,
-/// LRM, RLM, LRE to RLO, LRI to PDI), which only steers reordering. Each
-/// still reaches the shaper, which draws none of them.
-bool shownCodepoint(uint cp) @safe pure nothrow @nogc
-    => cp != 0x200C && cp != 0x200D && !(cp >= 0xFE00 && cp <= 0xFE0F)
-        && !(cp >= 0xE0020 && cp <= 0xE007F) && !(cp >= 0xE0100 && cp <= 0xE01EF)
-        && cp != 0x061C && cp != 0x200E && cp != 0x200F && !(cp >= 0x202A && cp <= 0x202E)
-        && !(cp >= 0x2066 && cp <= 0x2069);
+/// Whether `cp` shows ink of its own: not a scalar the shaper hides
+/// (`hiddenByShaping`: a joiner, a variation selector, a tag, a bidi
+/// control, …), which only joins glyphs, picks their face or steers
+/// reordering. Each still reaches the shaper, which draws none of them; a
+/// face need not map one. Text layout reads the same policy, so a run it
+/// measured whole is drawn whole.
+bool shownCodepoint(uint cp) @safe pure nothrow @nogc => !hiddenByShaping(cast(dchar) cp);
 
 /**
 `direction`, or — where it is `automatic` — `rtl` when the first strong
@@ -2165,11 +2163,11 @@ unittest
 version (unittest)
 {
     // `FakeGlyphs` with an interface face at every step: a 14 px box on an
-    // 11 px baseline, no bold face, mapping all but `★` and the bidi
-    // controls. It shapes a run one glyph per code point, `i` 3 px wide and
-    // every other 7 (but for a bidi control or a joiner, which it hides, as
-    // a shaper hides default ignorables), and shapes nothing in the cell
-    // font, which then draws glyph by glyph.
+    // 11 px baseline, no bold face, mapping all but `★` and the scalars a
+    // shaper hides (`hiddenByShaping`: joiners, bidi controls, …). It shapes
+    // a run one glyph per code point, `i` 3 px wide and every other 7 (but
+    // for a hidden one, which it draws as nothing, as a shaper does), and
+    // shapes nothing in the cell font, which then draws glyph by glyph.
     private struct FakeInterface
     {
         FakeGlyphs base;
@@ -2186,9 +2184,7 @@ version (unittest)
         bool interfaceMaps(int, bool, dchar cp) const @safe pure nothrow @nogc
             => cp != '★' && !hidden(cp);
 
-        static bool hidden(uint cp) @safe pure nothrow @nogc
-            => cp == 0x200D || cp == 0x200E || cp == 0x200F || (cp >= 0x202A && cp <= 0x202E)
-                || (cp >= 0x2066 && cp <= 0x2069);
+        static bool hidden(uint cp) @safe pure nothrow @nogc => hiddenByShaping(cast(dchar) cp);
 
         GlyphOutcome resolveCluster(in ClusterRequest r, scope GlyphQuad[] quads, out size_t count)
             @safe pure nothrow @nogc
@@ -2396,6 +2392,28 @@ unittest
     assert(p.report[Degradation.noGlyph] == 0 && p.report[Degradation.glyphMiss] == 0);
     p.images.calls = 0;
     assert(p.flowWidthPx(70, "W\u200DW") == 14 && p.images.calls == 1 && p.images.lengths[0] == 3);
+}
+
+/// A word joiner, and every other scalar the shaper hides
+/// (`hiddenByShaping`), takes no cell where the flow face lacks it, as text
+/// layout, which reads the same policy, measured it: it stays in the shaped
+/// run, drawn as nothing.
+@("ui_vulkan.painter.aHiddenScalarTakesNoCell")
+@safe pure nothrow @nogc
+unittest
+{
+    Painter!FakeInterface p;
+    p.begin(Size(200, 100), metrics10x20);
+    foreach (text; ["W\u2060W", "W\uFEFFW", "W\u034FW", "W\u2064W", "W\u00ADW", "W\u200BW"])
+    {
+        p.images.calls = 0;
+        assert(p.flowWidthPx(70, text) == 14, text);
+        assert(p.images.calls == 1 && p.images.lengths[0] == 3, "one run, the hidden scalar in it");
+        const before = p.instances.length;
+        assert(p.flowTextPx(70, text, 0, 0, v4(1, 1, 1, 1)) == 14, text);
+        assert(p.instances.length == before + 2, "the two letters' glyphs, nothing else");
+    }
+    assert(p.report[Degradation.noGlyph] == 0 && p.report[Degradation.glyphMiss] == 0);
 }
 
 /// Right to left, a flow run's pieces are laid from its right end, so the

@@ -27,7 +27,7 @@ import sparkles.base.text.unicode_tables : script, Script;
 import sparkles.base.text.utf : decodeToken, UtfMode, UtfTokenKind;
 import sparkles.base.unique : makeUnique, Unique;
 import sparkles.font.cluster_shaping : ClusterDirection, ClusterGlyph, ClusterShaper, ClusterShapeStatus,
-    closeClusterShaper, maxClusterGlyphs, openClusterShaper, shapeCluster;
+    closeClusterShaper, hiddenByShaping, maxClusterGlyphs, openClusterShaper, shapeCluster;
 import sparkles.font.cmap : CharMap, charMap;
 import sparkles.font.errors : FontError, Tag;
 import sparkles.font.face : Face, openFace;
@@ -129,10 +129,11 @@ struct FlowFace
         /// Bytes the measured-width cache holds.
         size_t cacheBytes() const => cache_[0].bytes + cache_[1].bytes;
 
-        /// Whether the face maps `cp` (default ignorables count as mapped).
+        /// Whether the face maps `cp` (a scalar shaping hides,
+        /// `hiddenByShaping`, counts as mapped).
         bool covers(dchar cp) const
         {
-            if (isFixed || ignorable(cp))
+            if (isFixed || hiddenByShaping(cp))
                 return true;
             return hasCmap_ && cmap_.glyph(cp) != 0;
         }
@@ -454,15 +455,24 @@ in (from <= text.length)
 // glyph's cluster and shaping each side alone would shape it differently.
 private enum uint glyphUnsafeToBreak = 1;
 
-/// Whether `cp` is a default-ignorable, joining or modifier scalar no face needs to map alone
-/// (a bidi control among them: ALM, LRM, RLM, LRE to RLO, LRI to PDI).
-bool ignorable(dchar cp) @safe pure nothrow @nogc
-    => cp == 0x200B || cp == 0x200C || cp == 0x200D || cp == 0x2060 || cp == 0xFEFF
-        || cp == 0x061C || cp == 0x200E || cp == 0x200F || (cp >= 0x202A && cp <= 0x202E)
-        || (cp >= 0x2066 && cp <= 0x2069)
-        || (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0xE0100 && cp <= 0xE01EF)
-        || (cp >= 0xE0020 && cp <= 0xE007F) || cp == 0x00AD || (cp >= 0x1F3FB && cp <= 0x1F3FF)
-        || cp == 0x20E3;
+/**
+Whether `cp` is a scalar no face needs to map: one shaping hides
+(`sparkles:font`'s `hiddenByShaping`: joiners, bidi controls, variation
+selectors, tags, …), which shows no ink of its own. The one policy text
+layout's coverage and the Vulkan painter's share, so a run measured whole is
+drawn whole. (An emoji modifier or a keycap's enclosing mark shows ink, so a
+face must map it.)
+*/
+bool ignorable(dchar cp) @safe pure nothrow @nogc => hiddenByShaping(cp);
+
+@("text_layout.font.ignorable.sharedPolicy")
+@safe pure nothrow @nogc unittest
+{
+    foreach (dchar cp; [0x2060, 0x200D, 0x200C, 0xFEFF, 0x202A, 0x2066, 0xFE0F, 0xE0041, 0x00AD, 0x034F])
+        assert(ignorable(cp));
+    foreach (dchar cp; ['a', ' ', 0x1F3FB, 0x20E3, 0x2010, 0xFFFD])
+        assert(!ignorable(cp));
+}
 
 /// Whether a cluster asks for emoji presentation: a pictograph, or VS16.
 bool emojiPresentation(scope const(char)[] cluster) @safe pure nothrow @nogc
