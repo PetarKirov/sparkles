@@ -77,55 +77,6 @@ double easeOutCubic(double t) @safe pure nothrow @nogc => 1 - pow(1 - (t < 0 ? 0
 /// Rounds to the nearest whole pixel.
 int px(double v) @safe pure nothrow @nogc => cast(int) round(v);
 
-/**
-The pen of a letter-spaced run drawn cluster by cluster in logical order,
-each cluster followed by `spacing`. Left to right it starts at `left`;
-right to left at `left + total` (the run's advance, spacing included) and
-moves leftwards, so the run's first cluster is its rightmost and the run
-still occupies [`left`, `left + total`).
-*/
-struct SpacedPen
-{
-    double pen, spacing;
-    bool rtl;
-
-    ///
-    this(double left, double total, double spacing, bool rtl) @safe pure nothrow @nogc
-    {
-        this.pen = rtl ? left + total : left;
-        this.spacing = spacing;
-        this.rtl = rtl;
-    }
-
-    /// The left edge of the next cluster, `advance` wide; moves past it and its spacing.
-    double place(double advance) @safe pure nothrow @nogc
-    {
-        if (rtl)
-        {
-            const at = pen - advance;
-            pen = at - spacing;
-            return at;
-        }
-        const at = pen;
-        pen += advance + spacing;
-        return at;
-    }
-}
-
-@("kit.SpacedPen.visualOrder")
-@safe pure nothrow @nogc
-unittest
-{
-    // Clusters 10 and 20 wide, 2 apart: 34 in all, from x = 5.
-    auto ltr = SpacedPen(5, 34, 2, false);
-    assert(ltr.place(10) == 5 && ltr.place(20) == 17);
-    // Right to left the first (logical) cluster is the rightmost, and the
-    // run fills the same span.
-    auto rtl = SpacedPen(5, 34, 2, true);
-    assert(rtl.place(10) == 29 && rtl.place(20) == 7);
-    assert(rtl.pen == 5);
-}
-
 /// The fonts, the paragraph engine, and drawing.
 final class Kit
 {
@@ -309,34 +260,11 @@ final class Kit
             if (st < 0)
                 return;
             const c = colourOf is null ? colour : colourOf(r.item);
-            if (info.font.letterSpacing != 0)
-                drawSpaced(st, r, info.font.letterSpacing, left, baseline, c);
-            else
-                canvas.flowTextAtBaselinePx(st, r.text, px(left * scale), px(baseline * scale), c,
-                    r.rtl ? ClusterDirection.rtl : ClusterDirection.ltr);
+            // Letter spacing as prepare measured it, after each grapheme in
+            // the run's direction, laid between the run's shaped glyphs.
+            canvas.flowTextAtBaselinePx(st, r.text, px(left * scale), px(baseline * scale), c,
+                r.rtl ? ClusterDirection.rtl : ClusterDirection.ltr, info.font.letterSpacing * scale);
         })(p, line, options);
-    }
-
-    // Letter-spaced text: cluster by cluster, each followed by its spacing
-    // (as layout counts it), in visual order: right to left, the run's
-    // first cluster is its rightmost, so the run is measured first.
-    private void drawSpaced(int st, in LineRun r, float spacing, float left, float baseline, vec4 colour)
-    {
-        import sparkles.base.text.grapheme : byGraphemeCluster;
-        const dir = r.rtl ? ClusterDirection.rtl : ClusterDirection.ltr;
-        double total = 0;
-        if (r.rtl)
-            foreach (c; byGraphemeCluster(r.text))
-                total += canvas.flowWidthPx(st, c.slice, dir) + spacing * scale;
-        auto pen = SpacedPen(left * scale, total, spacing * scale, r.rtl);
-        foreach (c; byGraphemeCluster(r.text))
-        {
-            const adv = r.rtl ? canvas.flowWidthPx(st, c.slice, dir) : 0;
-            const at = r.rtl ? pen.place(adv) : pen.pen;
-            const drawn = canvas.flowTextAtBaselinePx(st, c.slice, px(at), px(baseline * scale), colour, dir);
-            if (!r.rtl)
-                pen.place(drawn);
-        }
     }
 
     /**
