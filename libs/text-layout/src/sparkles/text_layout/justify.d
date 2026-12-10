@@ -1111,3 +1111,27 @@ version (unittest)
     OptimalBreaker kp;
     assert(kp.breakLines(p, 50).error.kind == LayoutErrorKind.outOfRange);
 }
+
+// Paint stretches a line's spaces as the solver did: each by its share of
+// their stretchability, so a narrow space stretches less than a wide one.
+@("text_layout.justify.breakLines.paintStretchesAsSolved")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.prepare : InlineItem, prepareInline;
+    TextEngine e;
+    Font f, big;
+    fixedSetup(e, f); // 5 px per scalar
+    fixedSetup(e, big, 20); // 10 px per scalar
+    Prepared p;
+    InlineItem[2] items = [InlineItem.of("a ", f), InlineItem.of("b c dd", big)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    OptimalBreaker kp;
+    const lines = kp.breakLines(p, 47.5f).value;
+    assert(lines.length == 2 && lineText(p, lines[0].range) == "a b c");
+    // 40 px of content stretched by 7.5 px: the 5 px space by 2.5, the 10 px one by 5.
+    assert(lines[0].ratio > 0.999f && lines[0].ratio < 1.001f);
+    float[3] xs;
+    size_t n;
+    const w = lineRuns!((LineRun r) { xs[n++] = r.x; })(p, lines[0].range, PaintOptions(47.5f));
+    assert(n == 3 && xs[0] == 0 && xs[1] == 12.5f && xs[2] == 37.5f && w == 47.5f);
+}

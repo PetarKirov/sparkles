@@ -16,10 +16,11 @@ reports: an item's padding opens before its first visible run on the line
 and closes after its last, and `pre-wrap` white space at a line's end takes
 the room layout counted for it.
 
-With a `justify` width, the line's inner spaces stretch alike to fill it (CSS
+With a `justify` width, the line's inner spaces stretch to fill it (CSS
 `text-align: justify`), or shrink to it when the line is wider (as an
-optimal break may set it), each by its share of their width, except on a
-line that ends at a forced break.
+optimal break may set it), each by its share of their width (as
+$(REF OptimalBreaker, sparkles,text_layout,justify) stretches and shrinks
+them), except on a line that ends at a forced break.
 */
 module sparkles.text_layout.paint;
 
@@ -231,9 +232,10 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
     }
 
     // 3. Positions, left to right, with padding per item run and justification.
-    // Inner spaces stretch alike; they shrink each by its share of their
-    // width, so none goes past zero and the pen never moves back.
-    float stretch = 0, shrink = 0;
+    // Inner spaces stretch and shrink each by its share of their width, as
+    // the optimal breaker's glue does (alike, when none has width), so none
+    // goes past zero and the pen never moves back.
+    float stretch = 0, grow = 0, shrink = 0;
     if (options.justify == options.justify && !line.forced && innerSpaces)
     {
         float spaceWidth = 0;
@@ -241,7 +243,9 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
             if (sp.space && p.kinds[sp.segment] != SegmentKind.tab)
                 spaceWidth += sp.width;
         const room = options.justify - line.width;
-        if (room >= 0)
+        if (room >= 0 && spaceWidth > 0)
+            grow = room / spaceWidth;
+        else if (room >= 0)
             stretch = room / innerSpaces;
         else if (spaceWidth > 0)
             shrink = room > -spaceWidth ? -room / spaceWidth : 1;
@@ -291,7 +295,7 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
         {
             const kind = p.kinds[sp.segment];
             const inner = order[vi] < count && kind != SegmentKind.tab;
-            const w = inner ? sp.width + stretch - sp.width * shrink : sp.width;
+            const w = inner ? sp.width + stretch + sp.width * (grow - shrink) : sp.width;
             if (options.keepSpaces)
                 onRun(LineRun(p.text[p.piece(sp.segment, sp.piece).start .. p.piece(sp.segment, sp.piece).end], item,
                     noFace, sp.level, x, w, false, false, false, false, item));
