@@ -262,5 +262,6 @@ public paragraph operation or actual consumer at the changed path.
 Do not add compatibility shims for proposed APIs. When a slice disproves a contract
 assumption, update the owning contract and acceptance scenario before proceeding.
 The next executable work for this tree is Stage 0 review and the real fixed-object
-feasibility experiment once base's relevant implementation exists; shaped work
-cannot begin by inventing the absent font library.
+feasibility experiment once base's relevant implementation exists. Shaped work
+builds on `libs/font`, which exists (see the gates above), and is never
+started by inventing a font library of its own.
