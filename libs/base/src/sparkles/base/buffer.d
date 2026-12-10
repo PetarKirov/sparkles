@@ -14,8 +14,8 @@ import std.algorithm.comparison : max;
 import std.array : overlap;
 import std.range.primitives : ElementType, hasLength, hasSlicing, isInputRange;
 import std.experimental.allocator : makeArray, expandArray, dispose;
-import std.traits : hasElaborateAssign, hasElaborateDestructor,
-    hasIndirections;
+import std.traits : hasElaborateAssign, hasElaborateCopyConstructor,
+    hasElaborateDestructor, hasIndirections;
 import std.experimental.allocator.building_blocks.affix_allocator : AffixAllocator;
 import std.experimental.allocator.common : platformAlignment;
 
@@ -719,6 +719,20 @@ pure nothrow @nogc
                 (() @trusted { _inline[l] = element; })();
                 _length = l + 1;
                 return;
+            }
+            // The same for a sole owner's block with a free slot: no block
+            // to clone and nothing to grow, so nothing else to do. Not for
+            // an element whose copies are observable (a postblit, a copy
+            // constructor or an `opAssign`): the path below copies it as
+            // growth does, and a block with room must store the same value.
+            static if (unique && !hasElaborateCopyConstructor!T && !hasElaborateAssign!T)
+            {
+                if (onHeap && l < (() @trusted => _block.length)())
+                {
+                    (() @trusted { _block[l] = element; })();
+                    _length = l + 1;
+                    return;
+                }
             }
             T tmp = element;
             T[] tail = ensureUniqueStorage(extraLen: 1);
@@ -1438,12 +1452,20 @@ pure nothrow @nogc
             }
 
             const needed = max(newLen, minCapacity);
-            const capacity = roundedCapacity(needed);
 
             static if (unique)
             {
                 // Sole owner by construction — no reference count to read, never a
-                // clone.
+                // clone. A block with room is the common case: return its tail
+                // before rounding a capacity nothing will allocate.
+                if (onHeap && needed <= this.capacity)
+                    return (() @trusted => _block[oldLen .. newLen])();
+            }
+
+            const capacity = roundedCapacity(needed);
+
+            static if (unique)
+            {
                 if (!onHeap)
                 {
                     // inline -> heap: allocate a fresh block and move the inline
@@ -2649,6 +2671,45 @@ unittest
     measure!(SharedBuffer!(int, 4))("SharedBuffer!(int, 4)");
 }
 
+/// Appending into a block that already has room, as a builder reused across
+/// iterations does: what one `~=` costs each policy once nothing grows. A
+/// `unique` buffer is the sole owner of its block, so the append is a
+/// capacity test, a store and a length update (`BUF17`).
+@("Buffer.bench.appendWithinCapacity")
+@benchCases @system
+unittest
+{
+    import sparkles.test_runner.bench : BenchTiming, benchCase, blackBox;
+
+    enum n = 4096;
+
+    static struct Refill(B)
+    {
+        enum timing = BenchTiming.batched;
+        B buf;
+
+        void setup() { buf.reserve(n); }
+
+        void timed()
+        {
+            buf.clear(releaseStorage: false);
+            foreach (i; 0 .. blackBox(n))
+                buf ~= cast(int) i;
+            blackBox(buf.length);
+        }
+    }
+
+    static void measure(B)(string policy)
+    {
+        benchCase(Refill!B(), labels: ["policy": policy, "elements": "4096"]);
+    }
+
+    measure!(HeapBuffer!(int, Storage.unique))("HeapBuffer!(int, Storage.unique)");
+    measure!(UniqueBuffer!(int, 4))("UniqueBuffer!(int, 4)");
+    measure!(HeapBuffer!int)("HeapBuffer!int (copy-on-write)");
+    measure!(SharedBuffer!(int, 4))("SharedBuffer!(int, 4)");
+}
+
 /// A reservation must not write to what it reserved. Capacity beyond `length`
 /// is not part of the value (`BUF9`), so there is nothing to initialise it to,
 /// and initialising it anyway turns `reserve` from an `mmap` into an `mmap`
@@ -3227,6 +3288,60 @@ unittest
     check!(UniqueBuffer!(int, 8))();             // inline
     check!(UniqueBuffer!(int, 2))();             // spilled to the heap
     check!(HeapBuffer!(int, Storage.unique))();
+}
+
+/// An append that fits a `unique` buffer's block writes the element and the
+/// length: the block stays where it is, its capacity as it was, and only an
+/// append past it grows the block, to the next power of two (`BUF17`).
+@("Buffer.unique.appendWithinCapacity")
+@safe pure nothrow @nogc
+unittest
+{
+    static void check(B)()
+    {
+        B b;
+        b.reserve(8);
+        const block = (() @trusted => (cast(const) b)[].ptr)();
+        foreach (i; 0 .. 8)
+            b ~= i;
+        b.length = 6;
+        b ~= 6;
+        int[1] seven = [7];
+        b ~= seven[];
+        assert((cast(const) b)[] == [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert(b.capacity == 8 && (() @trusted => (cast(const) b)[].ptr)() is block);
+        b ~= 8;
+        assert(b.capacity == 16 && b.length == 9 && (cast(const) b)[][$ - 1] == 8);
+    }
+
+    check!(UniqueBuffer!(int, 2))();
+    check!(HeapBuffer!(int, Storage.unique))();
+}
+
+// The within-capacity append stores what the growing append stores: an
+// element type whose copies are observable (a postblit or a copy
+// constructor) sees the same copies whether its block had room or grew.
+@("Buffer.unique.appendWithinCapacityCopiesAsGrowth")
+@safe pure nothrow @nogc
+unittest
+{
+    static struct Counted
+    {
+        int copies;
+        this(this) @safe pure nothrow @nogc { ++copies; }
+    }
+
+    static void check(B)()
+    {
+        Counted c;
+        B roomy, grown;
+        roomy.reserve(4);
+        roomy ~= c; // fits the reserved block
+        grown ~= c; // allocates the block
+        assert(roomy[0].copies == grown[0].copies);
+    }
+
+    check!(HeapBuffer!(Counted, Storage.unique))();
 }
 
 @("Buffer.cow.refCountLifetime")
