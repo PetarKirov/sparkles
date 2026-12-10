@@ -10,6 +10,7 @@
  */
 module sparkles.base.buffer;
 
+import core.internal.lifetime : emplaceInitializer;
 import std.algorithm.comparison : max;
 import std.array : overlap;
 import std.range.primitives : ElementType, hasLength, hasSlicing, isInputRange;
@@ -551,7 +552,7 @@ pure nothrow @nogc
                 if (rhs.onHeap)
                     ++rhs.ctrl().refCount; // acquire rhs before releasing self
 
-                releaseStorage();
+                dropContents();
 
                 if (rhs.onHeap)
                 {
@@ -573,7 +574,7 @@ pure nothrow @nogc
     {
         static if (hasHeap)
         {
-            releaseStorage();
+            dropContents();
             if (rhs.onHeap)
             {
                 _lenBits = rhs._lenBits;
@@ -584,6 +585,9 @@ pure nothrow @nogc
                 // the block this buffer had just taken.
                 rhs._block = null;
                 rhs._lenBits = 0;
+                // Its inline slots are what the block wrote over them: not
+                // elements, for its destructor to destroy (`BUF18`).
+                rhs.resetInline();
                 return this;
             }
         }
@@ -597,7 +601,15 @@ pure nothrow @nogc
         /// Destructor: drop this owner's reference; dispose heap memory at zero.
         // `releaseStorage` directly, not `clear`: for a heap-only policy `clear`
         // deliberately keeps the block, and this is the one place it must go.
-        ~this() @safe { releaseStorage(); }
+        // The inline slots share a union with the block, and the language
+        // destroys no union member: a buffer still inline destroys them here.
+        ~this() @safe
+        {
+            static if (hasInline)
+                if (!onHeap)
+                    return destroyInline();
+            releaseStorage(revertToInline: false);
+        }
 
     // ─────────────────────────────────────────────────────────────────────────
     // element access — const path shares; mutable path clones if shared
@@ -878,16 +890,13 @@ pure nothrow @nogc
                     // the new block, fill it with the inline elements and range elements,
                     // and only then overwrite the union by assigning _block.
                     T[] nb = allocateBlock(roundedCapacity(newLen));
-                    copyElements(nb[0 .. oldLen], _inline[0 .. oldLen]);
                     size_t i = oldLen;
                     foreach (e; elements)
                         nb[i++] = e;
 
-                    () @trusted {
-                        _block = nb;
-                        setResidency(true);
-                        _length = newLen;
-                    }();
+                    moveInlineTo(nb);
+                    setResidency(true);
+                    _length = newLen;
                 }
                 else
                 {
@@ -1220,6 +1229,7 @@ pure nothrow @nogc
                     result._block = _block; // transfer ownership (refCount already 1)
                     _block = null; // relinquish: our destructor must not free the block
                     _lenBits = 0;
+                    resetInline(); // nor destroy what the block wrote over the slots (`BUF18`)
                     return result;
                 }
             }
@@ -1471,10 +1481,7 @@ pure nothrow @nogc
                     // inline -> heap: allocate a fresh block and move the inline
                     // elements into it before the union is repurposed as `_block`.
                     T[] nb = allocateBlock(capacity);
-                    () @trusted {
-                        copyElements(nb[0 .. oldLen], _inline[0 .. oldLen]);
-                        _block = nb;
-                    }();
+                    moveInlineTo(nb);
                     setResidency(true);
                     return nb[oldLen .. newLen];
                 }
@@ -1500,9 +1507,15 @@ pure nothrow @nogc
                 // Reached both to clone a shared block and to leave the inline
                 // slots for the first time (`refCount` reads 0 while inline, so
                 // the `rc == 1` fast path above is heap-only by construction).
-                T[] oldBlock = this.view;
                 T[] newBlock = allocateBlock(max(this.capacity, capacity));
-                copyElements(newBlock[0 .. oldLen], oldBlock[]);
+                static if (hasInline)
+                    if (!onHeap)
+                    {
+                        moveInlineTo(newBlock);
+                        setResidency(true);
+                        return newBlock[oldLen .. newLen];
+                    }
+                copyElements(newBlock[0 .. oldLen], this.view);
                 () @trusted {
                     if (rc > 1) --ctrl().refCount;
                     _block = newBlock;
@@ -1515,7 +1528,13 @@ pure nothrow @nogc
         // Drop this owner's heap reference. If refCount hits 0, destroy and free the
         // block. Nulls `_block` so no dangling/aliased pointer survives in the union
         // (callers reset `_length` and/or reassign `_block` afterwards).
-        private void releaseStorage() @trusted
+        //
+        // The block overwrote the inline slots, so a buffer that lives on
+        // (`clear`, `shrinkToFit`, an assignment) gets them back as `T.init`
+        // objects: the next append assigns over them, and an assignment reads
+        // what it replaces. Only the destructor, which never reads them
+        // again, passes `revertToInline: false`.
+        private void releaseStorage(bool revertToInline = true) @trusted
         {
             if (!onHeap)
                 return;
@@ -1531,6 +1550,71 @@ pure nothrow @nogc
             }
             _block = null;
             setResidency(false);
+            if (revertToInline)
+                resetInline();
+        }
+
+        // Makes the inline slots `T.init` objects again, without reading
+        // them: they hold what a block wrote over them, or elements already
+        // destroyed or relocated. Whoever leaves the heap without disposing
+        // of its own inline elements calls this, so that the inline slots
+        // hold live `T`s whenever the buffer is inline (`BUF18`).
+        private void resetInline() scope @trusted
+        {
+            static if (hasInline && blockNeedsInit)
+                foreach (ref slot; _inline)
+                    emplaceInitializer(slot);
+        }
+
+        // Gives up what this buffer holds before it takes another's: the
+        // block, or the inline elements, destroyed and reset to `T.init`.
+        private void dropContents() scope @trusted
+        {
+            if (onHeap)
+                return releaseStorage();
+            static if (hasInline)
+            {
+                destroyInline();
+                resetInline();
+            }
+        }
+
+        // Every inline slot holds a live `T` while the buffer is inline —
+        // `T.init`, an element, or one `popBack` left behind for the next
+        // assignment to destroy — and the union hides them from the
+        // language's own destruction. These two are the only ways out:
+        // the destructor, and the move to the heap. A heap-only policy's
+        // `_inline` is `T[0]`, which leaves nothing for either to do.
+        private void destroyInline() scope @trusted
+        {
+            static if (hasElaborateDestructor!T)
+                foreach (ref slot; _inline)
+                    destroy!false(slot);
+        }
+
+        // Inline -> heap: the elements MOVE into `nb` (a bitwise
+        // relocation, as a D value may always be moved), so no copy is
+        // left behind for nobody to destroy; the slots past them are
+        // destroyed. The union is the block's from here on.
+        private void moveInlineTo(T[] nb) scope @trusted
+        in (nb.length >= _length)
+        {
+            const n = _length;
+            static if (__traits(isPOD, T))
+                copyElements(nb[0 .. n], _inline[0 .. n]);
+            else
+            {
+                if (n)
+                {
+                    import core.stdc.string : memcpy;
+
+                    memcpy(cast(void*) nb.ptr, cast(const void*) _inline.ptr, n * T.sizeof);
+                }
+                static if (hasElaborateDestructor!T)
+                    foreach (ref slot; _inline[n .. N])
+                        destroy!false(slot);
+            }
+            _block = nb;
         }
     }
 } // pure nothrow @nogc
@@ -2316,6 +2400,201 @@ unittest
 
     check!(HeapBuffer!(Hooked, Storage.unique))();
     check!(UniqueBuffer!(Hooked, 2))();
+}
+
+// Giving the block back reverts the buffer to its inline slots, which the
+// block had overwritten: those slots must hold real `T` objects again before
+// the next append assigns over them. An element whose `T.init` is not zero
+// (`tag = 1`) checks it in its own destructor (`BUF18`).
+@("Buffer.releaseStorage.inlineSlotsReinitialized")
+@safe pure nothrow @nogc
+unittest
+{
+    static struct Guarded
+    {
+        int tag = 1;
+        ~this() @safe pure nothrow @nogc
+        {
+            assert(tag == 1 || tag == 2, "destroyed a slot the block overwrote");
+        }
+    }
+
+    static void check(B)()
+    {
+        {
+            B b;
+            b.reserve(4);
+            static if (__traits(hasMember, B, "shrinkToFit"))
+                b.shrinkToFit(); // empty: gives the block back
+            else
+                b.clear();
+            assert(!b.onHeap);
+            b ~= Guarded(2);
+            b ~= Guarded(2);
+            assert(b.length == 2 && b[0].tag == 2 && b[1].tag == 2);
+        }
+        {
+            B b;
+            b.reserve(4);
+            b.clear(); // the same release, through `clear`
+            b ~= Guarded(2);
+            assert(b[0].tag == 2);
+        }
+    }
+
+    check!(UniqueBuffer!(Guarded, 2))();
+    check!(SharedBuffer!(Guarded, 2))();
+}
+
+// Every element is destroyed exactly once, across the inline -> heap move
+// and back: the move hands the inline elements to the block (it does not
+// leave copies behind), the block's release leaves nothing in the inline
+// slots to destroy twice, and a buffer still inline destroys what it holds
+// (`BUF18`).
+// An element with a copy constructor (not a postblit) inside another struct:
+// a reference count, as `Text` in an `Edit` keeps one (`BUF18`).
+@("Buffer.inline.copyConstructedLifetime")
+@safe nothrow @nogc
+unittest
+{
+    static int live;
+    static struct Counted
+    {
+        int id;
+        this(int id) @safe nothrow @nogc { this.id = id; debug ++live; }
+        this(ref scope const Counted other) @safe nothrow @nogc { id = other.id; debug if (id) ++live; }
+        ~this() @safe nothrow @nogc { debug if (id) --live; }
+    }
+    static struct Wrapped
+    {
+        size_t from, to;
+        Counted counted;
+        this(size_t from, size_t to, Counted counted) @safe nothrow @nogc
+        {
+            this.from = from;
+            this.to = to;
+            this.counted = counted;
+        }
+    }
+
+    static void check(B)()
+    {
+        live = 0;
+        foreach (n; 1 .. 7)
+        {
+            {
+                B b;
+                foreach (i; 0 .. n)
+                    b.put(Wrapped(i, i, Counted(cast(int) i + 1)));
+                debug assert(live == n, "an element was copied or destroyed in passing");
+            }
+            debug assert(live == 0, "an element was destroyed twice or never");
+        }
+    }
+
+    check!(UniqueBuffer!(Wrapped, 4))();
+    check!(SharedBuffer!(Wrapped, 4))();
+}
+
+@("Buffer.inline.elementLifetime")
+@safe nothrow @nogc
+unittest
+{
+    import core.lifetime : move;
+
+    static int live;
+    static struct Tracked
+    {
+        size_t a, b; // past the slice the block writes over the union
+        int id;
+        this(int id) @safe nothrow @nogc { this.id = id; debug ++live; }
+        this(this) @safe nothrow @nogc { debug if (id) ++live; }
+        ~this() @safe nothrow @nogc { debug if (id) --live; }
+    }
+    static assert(Tracked.sizeof * 2 > (Tracked[]).sizeof);
+
+    static void check(B)()
+    {
+        live = 0;
+        {
+            B b;
+            b ~= Tracked(1);
+        }
+        debug assert(live == 0, "an inline element was never destroyed");
+        {
+            B b;
+            b ~= Tracked(1);
+            b ~= Tracked(2);
+            b ~= Tracked(3); // inline -> heap
+            debug assert(live == 3, "the move left copies behind");
+            b.length = 0;
+            static if (__traits(hasMember, B, "shrinkToFit"))
+                b.shrinkToFit(); // destroys 1, 2, 3 with the block
+            else
+                b.clear(); // the same, through `clear`
+            debug assert(live == 0);
+            b ~= Tracked(4);
+            b ~= Tracked(5);
+            debug assert(live == 2, "a released element was destroyed again");
+        }
+        debug assert(live == 0, "an element was destroyed twice or never");
+        {
+            B b;
+            b ~= Tracked(1);
+            b ~= Tracked(2);
+            b.popBack();
+            b ~= Tracked(3);
+            b ~= Tracked(4); // inline -> heap, with a popped slot behind it
+            debug assert(live == 3);
+        }
+        debug assert(live == 0);
+        // A heap buffer handing its block on is left inline, and what the
+        // block wrote over the inline slots is not elements to destroy: the
+        // slots past the block's slice still hold the bits of the elements
+        // the move to the heap relocated.
+        {
+            B a;
+            a ~= Tracked(1);
+            a ~= Tracked(2);
+            a ~= Tracked(3); // inline -> heap
+            {
+                B b;
+                b ~= Tracked(4); // inline: replaced, so destroyed, by the block
+                b = move(a);
+                debug assert(live == 3, "the replaced inline element survived");
+            }
+            debug assert(live == 0, "the moved-from buffer destroyed relocated bits");
+        }
+        static if (__traits(hasMember, B, "toShared"))
+        {
+            {
+                B a;
+                a ~= Tracked(1);
+                a ~= Tracked(2);
+                a ~= Tracked(3);
+                auto s = a.toShared();
+                debug assert(live == 3);
+            }
+            debug assert(live == 0, "the buffer that gave its block away destroyed relocated bits");
+        }
+        else
+        {
+            {
+                B a;
+                a ~= Tracked(1);
+                a ~= Tracked(2);
+                a ~= Tracked(3);
+                B b;
+                b ~= Tracked(4);
+                b = a; // shares the block, replacing the inline element
+                debug assert(live == 3, "the replaced inline element survived");
+            }
+            debug assert(live == 0);
+        }
+    }
+
+    check!(UniqueBuffer!(Tracked, 2))();
+    check!(SharedBuffer!(Tracked, 2))();
 }
 
 @("Buffer.reserve")
