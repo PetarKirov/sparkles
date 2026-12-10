@@ -144,15 +144,17 @@ struct FlowFace
             return ((asciiCovered_[c >> 6] >> (c & 63)) & 1) != 0;
         }
 
-        /// Whether the face maps every scalar of `cluster`.
+        /// Whether the face maps every scalar of `cluster`, each malformed
+        /// sequence read as U+FFFD, as it is shaped and drawn.
         bool coversCluster(scope const(char)[] cluster) const
         {
             while (cluster.length)
             {
-                const d = decodeToken(cluster);
-                if (!d.result.consumed || !covers(d.token.scalar))
+                const d = decodeToken(cluster, UtfMode.replacement);
+                const cp = d.token.kind == UtfTokenKind.scalar ? d.token.scalar : dchar(0xFFFD);
+                if (!covers(cp))
                     return false;
-                cluster = cluster[d.result.consumed .. $];
+                cluster = cluster[d.result.consumed ? d.result.consumed : 1 .. $];
             }
             return true;
         }

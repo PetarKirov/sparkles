@@ -278,6 +278,30 @@ private const(ubyte)[] bundled(string name) @system
     assert(abs(p.clusterPrefix(0, 1) - e.width(font, "i")) < 1e-2);
 }
 
+// A malformed byte, drawn as U+FFFD, takes the face of the stack that maps
+// U+FFFD, not the primary that maps neither it nor the byte: Noto Sans
+// Hebrew lacks U+FFFD, Noto Sans has it.
+@("text_layout.realFonts.malformedUtf8TakesTheReplacementsFace")
+@system unittest
+{
+    auto e = new TextEngine;
+    const hebrew = e.openFace(bundled("NotoSansHebrew.ttf")).value;
+    const sans = e.openFace(bundled("NotoSans.ttf")).value;
+    assert(!e.face(hebrew).covers(0xFFFD) && e.face(sans).covers(0xFFFD));
+    const font = Font(FontStack(hebrew, sans), 100);
+    assert(e.faceFor(font, "\xFF") == 1 && e.faceFor(font, "\xE2\x82") == 1);
+    Prepared p;
+    assert(prepare(*e, p, "אאא\xFFאאא", font).hasValue && p.length == 1);
+    bool replaced;
+    foreach (k; 0 .. p.pieceCount(0))
+    {
+        const pc = p.piece(0, k);
+        if (p.text[pc.start .. pc.end] == "\xFF")
+            replaced = pc.face == 1 && abs(pc.width - e.width(Font(FontStack(sans), 100), "�")) < 1e-2;
+    }
+    assert(replaced, "the replacement is measured in the face that draws it");
+}
+
 // A face is found again by everything that names it: its storage, its member
 // index (all of it, not its low byte), its coordinates and its role.
 @("text_layout.realFonts.openFaceIdentity")
