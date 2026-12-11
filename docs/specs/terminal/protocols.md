@@ -49,7 +49,7 @@ embedder's API](#the-embedder-s-api) lists what an embedder wires.
 
 ## What the engine provides
 
-Read from the pinned libghostty-vt headers (`1.0.0`, tag `vt-1.0.0`,
+Read from the pinned libghostty-vt headers (`1.1.0`, tag `vt-1.1.0`,
 `include/ghostty/vt/`), not from its documentation:
 
 | Facility                                                | Provided as                                                                                                                                                | Left to the host                                                                     |
