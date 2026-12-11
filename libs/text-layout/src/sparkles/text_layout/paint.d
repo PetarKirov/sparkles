@@ -271,6 +271,11 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
                 else
                     cuts[$ - 1] = k;
             }
+            // A span already at the paragraph's level keeps it whole: cut,
+            // its parts would be drawn as runs of their own, each shaped
+            // apart from the other, where measurement shaped them together.
+            if (sp.level == base)
+                return 0;
             if (based.length == 1)
             {
                 if (based[0])
@@ -953,4 +958,27 @@ version (unittest)
     assert(prepareInline(e, p, boxed[], pre).hasValue);
     assert(nextLine(p, 0, Cursor.init, line) && line.width == 3);
     assert(lineRuns!((LineRun r) {})(p, line, PaintOptions(keepSpaces: true)) == 3);
+}
+
+// Rule L1 puts white space and isolate initiators at a line's end at the
+// paragraph's level. A span already at that level is not cut there: its
+// parts, drawn as runs of their own, would each be shaped alone where
+// measurement shaped them together (Roboto kerns "T" with the space after
+// it; `realFonts.l1KeepsABaseLevelSpanWhole` measures it).
+@("text_layout.paint.lineRuns.l1KeepsABaseLevelSpanWhole")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    InlineItem[1] items = [InlineItem.of("T \u2067\n\u2028", f, true)];
+    assert(prepareInline(e, p, items[]).hasValue && p.hasBidi);
+    LineRange line;
+    assert(nextLine(p, 0, Cursor.init, line));
+    // The piece at level 0 is one run, the space the isolate holds another.
+    bool whole;
+    size_t n;
+    lineRuns!((LineRun r) { whole |= n++ == 0 && r.text == "T \u2067"; })(p, line);
+    assert(n == 2 && whole);
 }

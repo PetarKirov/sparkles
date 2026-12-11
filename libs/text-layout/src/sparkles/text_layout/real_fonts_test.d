@@ -194,6 +194,32 @@ private const(ubyte)[] bundled(string name) @system
     assert(countLines(p, 200) > 1);
 }
 
+// Rule L1 at a line's end leaves a span already at the paragraph's level
+// whole: Roboto kerns "T" with the space after it, so "T" cut from it and
+// shaped alone would be drawn wider than measured. (The property tests'
+// minimised case, at 23 px.)
+@("text_layout.realFonts.l1KeepsABaseLevelSpanWhole")
+@system unittest
+{
+    auto e = new TextEngine;
+    const roboto = bundled("Roboto-Regular.ttf");
+    const id = e.openFace(roboto).value;
+    const font = Font(FontStack(id), 23);
+    assert(abs(e.width(font, "T ") - e.width(font, "T") - e.width(font, " ")) > 0.1, "kerned");
+    Prepared p;
+    InlineItem[1] items = [InlineItem.of("T \u2067\n\u2028", font, true)];
+    assert(prepareInline(*e, p, items[]).hasValue);
+    LineRange line;
+    assert(nextLine(p, 0, Cursor.init, line));
+    float drawn = 0;
+    lineRuns!((LineRun r) {
+        const shaped = e.width(font, r.text);
+        assert(abs(shaped - r.width) < 1e-2, "a run is as wide as its glyphs");
+        drawn += shaped;
+    })(p, line);
+    assert(abs(drawn - line.width) < 1e-2);
+}
+
 // A long word wrapped a cluster to a line costs time linear in its length:
 // preparing it, laying it out and painting every line. (Measuring each
 // shaping call from the word's start, or painting a line by walking the
