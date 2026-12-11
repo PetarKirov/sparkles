@@ -1207,6 +1207,23 @@ it, as Chromium and WebKit place tabs. (CSS Text 3 §4.2 and Firefox take
     assert(lineRuns!((LineRun r) {})(p, line) == 27.5);
 }
 
+// A pen exactly half a space short of a stop, give or take rounding, reaches
+// it: `lineRuns` sums the pen in another order than layout, and picked the
+// stop after where layout did not. (The property tests' case: 5.1 px
+// scalars and stops every 12.75 px put a tab 10.2 px in, half a space short.)
+@("text_layout.layout.tabMinimumAdvanceRounding")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar: half a space is 2.5 px
+    Prepared p;
+    assert(prepare(e, p, "ab\tc", f, PrepareOptions(whiteSpace: WhiteSpace.preWrap, tabSize: 2.5)).hasValue);
+    assert(p.tabEnd(10) == 12.5);
+    assert(p.tabEnd(10 + 1e-4f) == 12.5 && p.tabEnd(10 - 1e-4f) == 12.5);
+    assert(p.tabEnd(10.1f) == 25);
+}
+
 /*
 U+3000 IDEOGRAPHIC SPACE (and the other breaking space separators) at a
 line's end hangs, as CSS Text 3 §4.1.3 hangs them: unconditionally where

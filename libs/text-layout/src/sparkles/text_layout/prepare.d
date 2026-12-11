@@ -341,7 +341,7 @@ struct Prepared
     /**
     Where a tab whose pen is at `x` ends: the first tab stop past `x` (a stop
     less than 1/128 px ahead counts as reached), or the one after it when
-    that one is less than `tabMinAdvance` ahead, or `x`
+    that one is less than `tabMinAdvance` ahead (by more than 1/128 px), or `x`
     when tabs take no room. Layout, `naturalWidth` and `lineRuns` all place
     tabs by it. The stop's index is a `double`, never narrowed: a tiny
     interval has stops past any integer's range.
@@ -352,7 +352,10 @@ struct Prepared
         if (!(stop > 0))
             return x;
         double end = (floor((double(x) + 1.0 / 128) / stop) + 1) * stop;
-        if (end - x < tabMinAdvance_)
+        // Within 1/128 px of the minimum counts as reaching it, as for the
+        // stop itself: the pen sums to `x` in another order in `lineRuns`
+        // than in layout, and must not pick another stop by rounding.
+        if (end - x < tabMinAdvance_ - 1.0 / 128)
             end += stop;
         return cast(float) end;
     }
