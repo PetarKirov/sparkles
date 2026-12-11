@@ -22,7 +22,7 @@ then GUI, then mobile. The first consumers are `ui-gallery` and the docs site;
 (D18). Milestones here are design-system milestones (M0–M10). Where a gate
 depends on another specification's milestone, the family is named: font M4 and
 M7 ([font PLAN](../font/PLAN.md)),
-[text-layout TL-M3](../text-layout/PLAN.md#_5-tl-m3-real-contextual-shaped-flow),
+text-layout's [delivery order](../text-layout/PLAN.md#delivery-order-after-the-slice),
 and [base/text M5](../base/text/PLAN.md#_6-m5-concrete-clean-cutovers).
 
 ## Milestones
@@ -58,8 +58,11 @@ over the one `universalKeys` table) and print their effective tables. The TUI
 host quits on `Ctrl-C` unless the keyboard is grabbed (D47, D48).
 
 **M9 notes.** `GLY7` is a text-layout `shapedFlow` paragraph inside the
-widget's cell rect (D53). Its gate is text-layout TL-M3, which is itself gated
-on font M4 and M7; there is no interim implementation. `GLY11`'s fallback chains
+widget's cell rect (D53). Its gate is step 3 of text-layout's
+[delivery order](../text-layout/PLAN.md#delivery-order-after-the-slice), which
+builds on the delivered shaped-flow slice once steps 1 and 2 (the property
+harness and the shared glyph-run contract) land; it does not wait for TL-M3's
+open obligations. There is no interim implementation. `GLY11`'s fallback chains
 and code-point routes come from font M7.
 
 ## Standing gates
@@ -90,7 +93,7 @@ _One section describing the state, updated at each interruption._
   scrollbar's `trackLit` is a paint choice, not a state; the inspector
   header's spans choose their slot per span; the twoslash, source-view and hue
   views' slot declarations (`TOK6`).
-- **Gated elsewhere:** `GLY7` on text-layout TL-M3 (← font M4/M7); `GLY11` on
+- **Gated elsewhere:** `GLY7` on text-layout's delivery-order steps 1–2; `GLY11` on
   font M7; `GLY12` and the `terminalUnclustered` form of `GLY6` on base/text
   M5's TUI-grid cutover; `GLY5` on the text-sizing proposal's M0 and base/text's
   scaled footprints (OQ5, D54); `LAY10`/`LAY14` evidence on base/text M5 (D51).
@@ -99,6 +102,6 @@ _One section describing the state, updated at each interruption._
   component (draft specification; milestones E0–E2 after acceptance). Beside them: Windows Terminal and the Linux console into the
   `O5` corpus, with a person at the machine (iTerm2, Apple Terminal, macOS
   Ghostty and WezTerm are in); M4 once the owner's design session has
-  happened; `GLY7` once text-layout TL-M3 lands.
+  happened; `GLY7` once text-layout's delivery-order steps 1–2 land.
 
 → [Overview](./index.md) · [Testing](./testing.md)
