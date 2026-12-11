@@ -33,10 +33,23 @@
       # VirtualSize is then the content and SizeOfRawData is file-aligned.
       #
       # Editing a linked Mach-O invalidates its code signature, and arm64
-      # macOS kills an unsigned binary at exec, so on Darwin the edit is
-      # followed by an ad-hoc re-sign (the linker's own kind of signature).
-      # sigtool's `codesign` execs `codesign_allocate` (cctools) from PATH,
-      # which a bare `runCommand` (step 2) does not have.
+      # macOS kills an unsigned binary at exec. llvm-objcopy re-signs what it
+      # edits: when the input has a signature, it writes a fresh ad-hoc one
+      # (the linker's own kind) while it lays out `__LINKEDIT`, so the layout
+      # it writes already holds the signature.
+      #
+      # So nothing re-signs after it. llvm-objcopy puts a new
+      # `__BUILD_INFO` segment at the first page past `__LINKEDIT` as the
+      # input has it, and sigtool's `codesign` writes a larger signature
+      # than the one it replaces (a requirements blob and two special
+      # slots, about 1 KiB more), growing `__LINKEDIT` in place without
+      # moving what follows: when that crossed a page boundary, `__LINKEDIT`
+      # ran into `__BUILD_INFO` (`media-hw-probe` on aarch64-darwin). Its
+      # own signature adds only the hashes of the pages the edit adds (128
+      # bytes for the 16 KiB segment), and when `remove-references-to` has
+      # run, the sigtool signature it left is larger still, so `__LINKEDIT`
+      # shrinks. A binary without a signature, which llvm-objcopy leaves
+      # unsigned, fails the build, and so do segments that still overlap.
       buildInfoObjcopy =
         {
           section,
@@ -61,9 +74,18 @@
         edit
         + lib.optionalString (lib.hasInfix "," section && pkgs.stdenv.hostPlatform.isDarwin) ''
 
-          PATH=${pkgs.cctools}/bin:$PATH ${pkgs.darwin.sigtool}/bin/codesign -f -s - ${target}
+          ${machoSigned target}
           ${machoSegmentsDisjoint target}
         '';
+
+      # Fails when a Mach-O carries no code signature, which arm64 macOS
+      # refuses to exec (see `buildInfoObjcopy`).
+      machoSigned = target: ''
+        if ! llvm-objdump --macho --private-headers ${target} | grep 'cmd LC_CODE_SIGNATURE' > /dev/null; then
+          echo "Mach-O has no code signature: "${target} >&2
+          exit 1
+        fi
+      '';
 
       # Fails when two segments of a Mach-O overlap in memory, the layout
       # macOS refuses to exec (see `buildInfoSectionName`). A section's
