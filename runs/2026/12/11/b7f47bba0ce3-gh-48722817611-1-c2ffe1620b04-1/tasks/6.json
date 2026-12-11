@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/hue-raylib","series":"d0e12fb5c48a2c2b3023d6a90c60e653c8b869cb68a756583a8f18d33a63c7c5","outcome":"passed","start":44579582000,"end":56330310500,"metrics":{"task.wall":11750728500}}]}

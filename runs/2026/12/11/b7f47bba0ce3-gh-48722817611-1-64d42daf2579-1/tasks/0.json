@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:terminal-view:sanitize:parallel","series":"1158cd3decc0650f4bb5737e6816952289a7eb9af0b888130e7b3edcc339c291","outcome":"passed","start":653725974700,"end":654738910700,"metrics":{"task.wall":1012936000}}]}
