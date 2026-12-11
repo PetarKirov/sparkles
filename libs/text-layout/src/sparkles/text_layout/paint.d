@@ -180,7 +180,12 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
                     {
                         t.width = p.tabEnd(x) - x;
                     }
-                    t.width = t.width < room ? t.width : room > 0 ? room : 0;
+                    // Toward the room, never past it nor past zero: white
+                    // space narrowed past zero (letter spacing tighter than a
+                    // space) moves the pen back only as far as layout
+                    // counted it, and hangs (takes nothing) where it did not.
+                    t.width = t.width >= 0 ? (t.width < room ? t.width : room > 0 ? room : 0)
+                        : (t.width > room ? t.width : room < 0 ? room : 0);
                     room -= t.width;
                     x += t.width;
                 }
@@ -921,4 +926,31 @@ version (unittest)
             textFace = r.face;
     })(p, line);
     assert(textFace == 1 && hyphenFace == 1 && hyphenWidth == 5);
+}
+
+// `pre-wrap` white space narrowed past zero (letter spacing of -12 px on a
+// 5 px space) at a line's end is drawn as layout counts it: moving the pen
+// back where the line's width counts it, hanging where it does not. (The
+// property tests' minimised cases.)
+@("text_layout.paint.lineRuns.negativeTrailingWhiteSpace")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Font tight = f;
+    tight.letterSpacing = -12;
+    const pre = PrepareOptions(whiteSpace: WhiteSpace.preWrap);
+    Prepared p;
+    LineRange line;
+    // Alone, the space is the line: -7 px.
+    InlineItem[1] alone = [InlineItem.of(" ", tight)];
+    assert(prepareInline(e, p, alone[], pre).hasValue);
+    assert(nextLine(p, 0, Cursor.init, line) && line.width == -7);
+    assert(lineRuns!((LineRun r) {})(p, line, PaintOptions(keepSpaces: true)) == -7);
+    // After a box too wide for the line, it hangs: the line is the box.
+    InlineItem[2] boxed = [InlineItem.object(3, f), InlineItem.of(" ", tight)];
+    assert(prepareInline(e, p, boxed[], pre).hasValue);
+    assert(nextLine(p, 0, Cursor.init, line) && line.width == 3);
+    assert(lineRuns!((LineRun r) {})(p, line, PaintOptions(keepSpaces: true)) == 3);
 }
