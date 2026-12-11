@@ -887,26 +887,89 @@ VFS's asynchronous-backend milestone
 **Where:** SPEC §5.4 (`runOnce`) and §5.6; `backend/uring.d`
 (`submitAndWait`, `rearmWake`), `loop.d` (`isBackpressure`).
 
-When `io_uring_enter` takes none of the queued entries (`EAGAIN` when the
-kernel cannot allocate requests, `EBUSY` on kernels that refuse while
-completions overflow), it returns at once without waiting. `runOnce` treats
-both as backpressure: it reaps, reports `timedOut`, and the caller comes
-round again. While the refusal lasts, every wait is one more refused
-`io_uring_enter`, so the thread spins instead of sleeping, with or without a
-deadline.
+**Refusal.** An `io_uring_enter` that takes none of the queued entries
+returns at once, without waiting: `EAGAIN` when the kernel cannot allocate
+requests. (Refusing with `EBUSY` while completions overflowed went away
+upstream before this library's 6.1 floor.) `runOnce` treats it as
+backpressure: it reaps, which may still find completions and report
+`dispatched`, and the caller comes round again. While the refusal lasts,
+every wait is one more refused enter, so the thread spins instead of
+sleeping, with or without a deadline.
 
-The wake re-arm meets the same refusal: an unbounded wait whose wake op the
-kernel would not take falls back to a 10 ms wait, which only matters when the
-refusal was transient and the next enter submits the queue and then waits.
-A refusal that persists fails that enter too, at once, so the fallback does
-not bound the spin.
+**Partial progress.** An enter that takes some of the entries also returns
+without waiting, and the rest stay queued for the next one. That is progress,
+not the spin above.
 
-**Options:** (A) after a refused submission, wait for completions without
-submitting (`to_submit = 0` with `GETEVENTS`, bounded by the caller's
-deadline): a completion is what frees the requests or the overflow; (B)
-count consecutive refusals and report a hard error past a limit; (C) leave
-it, as no ordinary path has been seen to keep the kernel refusing.
+**The wake op.** The push that frees the uring wake op a slot meets the same
+refusal. While it lasts the op stays unarmed and every wait is capped at
+10 ms (SPEC §5.6). The cap matters only when the refusal passes between that
+push and the wait's own enter, which then submits the queue and sleeps; a
+refusal that persists fails that enter too, at once, so the cap does not
+bound the spin.
 
-**Leaning:** (A): it keeps the wait a real park
-and needs no limit. Which kernels still return `EBUSY` on submission is
-unverified.
+**Options:** (A) after a refused enter, wait for completions without
+submitting (`to_submit = 0` with `GETEVENTS`): a completion is what frees
+the requests. That wait stays bounded by the caller's deadline, and by the
+10 ms cap whenever the wake op is unarmed or no accepted operation is sure to
+complete, or it could park for good; (B) count consecutive refusals and
+report a hard error past a limit; (C) leave it, as no ordinary path has been
+seen to keep the kernel refusing.
+
+**Leaning:** (A), bounded as stated: it keeps the wait a park and needs no
+limit.
+
+<a id="o34-a-linked-pair-the-kernel-cuts-in-two"></a>
+
+## O34 — A linked pair the kernel cuts in two
+
+**Where:** fiber-parker.md EFP22 and its evidence row; `backend/uring.d`
+(`trySubmit` of `OpFutexWait`/`OpFutexWaitv`, `linkDeadline`, and the wake
+re-arm's push of a full queue).
+
+A timed ring park queues `[FUTEX_WAIT | IO_LINK, LINK_TIMEOUT]` and publishes
+the queue's tail only after both entries are written, as EFP22 requires. The
+kernel need not consume them together: when it allocates a request for the
+wait and fails to for the timeout, the enter ends short, the chain issued so
+far goes out without its timeout, and the next enter sees the timeout with no
+wait to link to. The wait then outlives its deadline, woken only by a
+delivery. `IORING_SETUP_SUBMIT_ALL` does not help: it continues past a failed
+entry, not past a failed allocation. EFP22's evidence (the pair "reach[es]
+the kernel in one submission") assumes the kernel consumed the whole queue.
+The cut needs an allocation failure, so it has not been seen; it predates the
+wake re-arm, whose push of a full queue is one more enter that can cut it.
+
+**Options:** (A) a scheduler-owned deadline for timed ring parks: the
+deadline sweep (SPEC §8.3) cancels a wait its timeout never ended, so the
+linked timeout is an optimisation rather than the guarantee; (B) detect a
+short enter that ends between the two entries of a pair, and cancel and
+rewrite the orphaned wait; (C) leave it, documented.
+
+**Leaning:** (A): deadlines are already a scheduler service, and it covers a
+cut however the kernel makes it. A fault-injection test cutting a pair (an
+enter that consumes one entry) belongs with it.
+
+<a id="o35-what-a-dropped-completion-does-to-the-loop"></a>
+
+## O35 — What a dropped completion does to the loop
+
+**Where:** SPEC §5.4; `loop.d` (`runOnce`), `backend/uring.d` (`reap`).
+
+§5.4 described a two-phase reap (batch-copy the completions, advance the
+head, then dispatch) and an internal drain cycle on `EBADR`. The loop does
+neither: `reap` pops one completion and dispatches it before the next, and a
+wait that fails with anything but backpressure goes to the fatal hook before
+reaping (§5.2). §5.4 now says so.
+
+Overflow itself is recoverable and needs nothing from the loop: the kernel
+keeps completions that find the queue full on its backlog and flushes them on
+the next `GETEVENTS` as space frees, the wake op's included. Only when the
+kernel cannot allocate a backlog entry does it drop a completion; it then
+reports `EBADR` on a later enter. A dropped completion leaves its operation,
+possibly the wake op, unable to reach a terminal completion, and the loop
+cannot tell which, so the fatal hook is the right answer. What stays open is
+whether to build the batch reap §5.4 used to promise.
+
+**Options:** (A) keep the one-at-a-time dispatch and the fatal `EBADR`, as now
+specified; (B) implement the batch reap.
+
+**Leaning:** (A) until a measurement or a callback shows the need.
