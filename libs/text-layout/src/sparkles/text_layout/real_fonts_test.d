@@ -436,3 +436,26 @@ private const(ubyte)[] bundled(string name) @system
             assert(width == 0, text);
     }
 }
+
+/*
+A tab whose next stop is nearer than half a space goes to the stop after it,
+as Chromium and WebKit place tabs (the browser oracle's `tabs-inline` and
+`tabs-columns`): "Age" in Noto Sans at 16 px ends 4.19 px short of the first
+stop, more than half a space (2.08 px) and less than CSS Text 3's 0.5ch
+(4.58 px, which Firefox takes), and its tab stops there.
+*/
+@("text_layout.realFonts.tabMinimumAdvanceIsHalfASpace")
+@system unittest
+{
+    auto e = new TextEngine;
+    const sans = e.openFace(bundled("NotoSans.ttf")).value;
+    const font = Font(FontStack(sans), 16);
+    const space = e.width(font, " "), age = e.width(font, "Age");
+    Prepared p;
+    assert(prepare(*e, p, "Age\tX", font, PrepareOptions(whiteSpace: WhiteSpace.preWrap)).hasValue);
+    assert(p.tabMinAdvance == space / 2);
+    const stop = p.tabStop;
+    assert(stop - age > space / 2 && stop - age < e.width(font, "0") / 2);
+    assert(p.tabEnd(age) == stop);
+    assert(p.tabEnd(stop - space / 4) == 2 * stop);
+}

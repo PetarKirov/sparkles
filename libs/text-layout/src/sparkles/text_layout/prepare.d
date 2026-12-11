@@ -232,6 +232,7 @@ struct Prepared
     package const(uint)[] chunkSegment_;
     package const(uint)[] chunkOf_;
     package float tabStop_ = 0;
+    package float tabMinAdvance_ = 0;
     package ubyte baseLevel_;
     package bool hasBidi_;
     package bool multiItem_;
@@ -323,20 +324,28 @@ struct Prepared
     PrepareOptions options() const => options_;
     /// The tab stop interval, in pixels.
     float tabStop() const => tabStop_;
+    /// The least a tab advances: half a space of the first item's font, as
+    /// Chromium and WebKit take it (CSS Text 3 §4.2, and Firefox, take
+    /// 0.5ch); 0 when tabs take no room.
+    float tabMinAdvance() const => tabMinAdvance_;
 
     /**
     Where a tab whose pen is at `x` ends: the first tab stop past `x` (a stop
-    less than 1/128 px ahead counts as reached), or `x` when tabs take no
-    room. Layout, `naturalWidth` and `lineRuns` all place tabs by it. The
-    stop's index is a `double`, never narrowed: a tiny interval has stops
-    past any integer's range.
+    less than 1/128 px ahead counts as reached), or the one after it when
+    that one is less than `tabMinAdvance` ahead, or `x`
+    when tabs take no room. Layout, `naturalWidth` and `lineRuns` all place
+    tabs by it. The stop's index is a `double`, never narrowed: a tiny
+    interval has stops past any integer's range.
     */
     float tabEnd(float x) const
     {
         const stop = tabStop_;
         if (!(stop > 0))
             return x;
-        return cast(float) ((floor((double(x) + 1.0 / 128) / stop) + 1) * stop);
+        double end = (floor((double(x) + 1.0 / 128) / stop) + 1) * stop;
+        if (end - x < tabMinAdvance_)
+            end += stop;
+        return cast(float) end;
     }
 
     /// Segment `i`'s text.
@@ -462,7 +471,7 @@ struct Prepared
     void clear()
     {
         revision_ = 0;
-        tabStop_ = 0;
+        tabStop_ = tabMinAdvance_ = 0;
         baseLevel_ = 0;
         hasBidi_ = multiItem_ = irregularChunks_ = unshaped_ = false;
         options_ = PrepareOptions.init;
@@ -524,6 +533,7 @@ struct Prepared
         static foreach (name; columnNames)
             mixin("b.", name, "_ ~= ", name, "_;");
         b.tabStop_ = tabStop_;
+        b.tabMinAdvance_ = tabMinAdvance_;
         b.baseLevel_ = baseLevel_;
         b.hasBidi_ = hasBidi_;
         b.multiItem_ = multiItem_;
@@ -575,6 +585,7 @@ struct Prepared
         }}
         point(offsets, lengths);
         tabStop_ = b.tabStop_;
+        tabMinAdvance_ = b.tabMinAdvance_;
         baseLevel_ = b.baseLevel_;
         hasBidi_ = b.hasBidi_;
         multiItem_ = b.multiItem_;
@@ -698,6 +709,7 @@ package struct PreparedColumns
     Vec!uint chunkSegment_;
     Vec!uint chunkOf_;
     float tabStop_ = 0;
+    float tabMinAdvance_ = 0;
     ubyte baseLevel_;
     bool hasBidi_;
     bool multiItem_;
@@ -748,7 +760,7 @@ package struct PreparedColumns
     {
         static foreach (name; columnNames)
             mixin(name, "_.clear(releaseStorage: false);");
-        tabStop_ = 0;
+        tabStop_ = tabMinAdvance_ = 0;
         baseLevel_ = 0;
         hasBidi_ = multiItem_ = irregularChunks_ = unshaped_ = false;
         options_ = PrepareOptions.init;
@@ -875,6 +887,9 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
     }
     if (items.length)
         p.tabStop_ = options.tabSize * p.itemInfo_[0].spaceWidth;
+    // A tab advances at least half a space (see `tabMinAdvance`).
+    if (p.tabStop_ > 0)
+        p.tabMinAdvance_ = 0.5f * p.itemInfo_[0].spaceWidth;
     const text = p.text_[];
 
     // 2. Tokens and UAX #14 opportunities.

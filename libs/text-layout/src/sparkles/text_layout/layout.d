@@ -1134,3 +1134,27 @@ and a line before a newline keeps its spaces' room.
     assert(nextLine(p, 100, Cursor.init, line) && line.width == 30);
     assert(naturalWidth(p) == 30);
 }
+
+/*
+A tab whose next stop is less than half a space away goes to the stop after
+it, as Chromium and WebKit place tabs. (CSS Text 3 §4.2 and Firefox take
+0.5ch; the fixed face's `0` is as wide as its space. The real-font test
+`tabMinimumAdvanceIsHalfASpace` tells the two apart.)
+*/
+@("text_layout.layout.tabMinimumAdvance")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.paint : LineRun, lineRuns;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar: half a space is 2.5 px
+    Prepared p;
+    LineRange line;
+    // Stops every 11.25 px: "ab" ends 1.25 px short of the first.
+    assert(prepare(e, p, "ab\tc", f, PrepareOptions(whiteSpace: WhiteSpace.preWrap, tabSize: 2.25)).hasValue);
+    assert(p.tabEnd(10) == 22.5 && p.tabEnd(8.75) == 11.25 && p.tabEnd(8.76) == 22.5 && p.tabEnd(0) == 11.25);
+    assert(nextLine(p, 100, Cursor.init, line) && line.width == 27.5);
+    assert(naturalWidth(p) == 27.5);
+    assert(lineRuns!((LineRun r) {})(p, line) == 27.5);
+}
