@@ -347,7 +347,10 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
                 if (reset)
                     spans[i].level = base;
             }
-            else if (kind == SegmentKind.text && p.hasBidi)
+            // Not in a paragraph prepared without resolving bidi: its pieces
+            // are all at level 0, measured whole, and a cut here would draw a
+            // run of a piece apart from the rest of it.
+            else if (kind == SegmentKind.text && p.hasBidi && p.options.resolveBidi)
             {
                 const added = resetText(i, reset);
                 count += added; // a text span is before `count`
@@ -1010,4 +1013,29 @@ version (unittest)
     size_t n;
     lineRuns!((LineRun r) { whole |= n++ == 0 && r.text == "T \u2067"; })(p, line);
     assert(n == 2 && whole);
+}
+
+// A paragraph prepared without resolving bidi has every piece at level 0,
+// measured whole, even in a right-to-left paragraph: rule L1 cuts none of
+// them at a tab. (The property tests' minimised case: an atomic `pre-wrap`
+// item of a tab and a combining mark, whose mark drawn alone takes a dotted
+// circle; `realFonts.unresolvedBidiCutsNoRunAtATab` measures it.)
+@("text_layout.paint.lineRuns.unresolvedBidiCutsNoRunAtATab")
+@safe nothrow @nogc unittest
+{
+    import sparkles.base.text.bidi : BidiDirection;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    InlineItem[1] items = [InlineItem.of("\t\u0308", f, true)];
+    const o = PrepareOptions(whiteSpace: WhiteSpace.preWrap, direction: BidiDirection.rtl, resolveBidi: false);
+    assert(prepareInline(e, p, items[], o).hasValue);
+    LineRange line;
+    assert(nextLine(p, 0, Cursor.init, line));
+    size_t n;
+    bool whole;
+    lineRuns!((LineRun r) { whole |= n++ == 0 && r.text == "\t\u0308" && r.level == 0; })(p, line);
+    assert(n == 1 && whole);
 }

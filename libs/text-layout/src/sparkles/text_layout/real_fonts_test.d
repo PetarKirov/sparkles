@@ -220,6 +220,32 @@ private const(ubyte)[] bundled(string name) @system
     assert(abs(drawn - line.width) < 1e-2);
 }
 
+// Unresolved bidi in a right-to-left paragraph: an atomic `pre-wrap` item of
+// a tab and a combining mark is measured as one run, and drawn as one, not
+// cut at the tab by rule L1 (the mark drawn alone takes a dotted circle,
+// 9.5 px it was not measured with). The property tests' minimised case.
+@("text_layout.realFonts.unresolvedBidiCutsNoRunAtATab")
+@system unittest
+{
+    import sparkles.base.text.bidi : BidiDirection;
+
+    auto e = new TextEngine;
+    const font = Font(FontStack(e.openFace(bundled("NotoSans.ttf")).value), 16);
+    Prepared p;
+    InlineItem[1] items = [InlineItem.of("\t\u0308", font, true)];
+    const o = PrepareOptions(whiteSpace: WhiteSpace.preWrap, direction: BidiDirection.rtl, resolveBidi: false);
+    assert(prepareInline(*e, p, items[], o).hasValue);
+    LineRange line;
+    assert(nextLine(p, 0, Cursor.init, line));
+    float drawn = 0;
+    lineRuns!((LineRun r) {
+        const shaped = e.width(font, r.text);
+        assert(abs(shaped - r.width) < 1e-2, "a run is as wide as its glyphs");
+        drawn += shaped;
+    })(p, line);
+    assert(abs(drawn - line.width) < 1e-2);
+}
+
 // A long word wrapped a cluster to a line costs time linear in its length:
 // preparing it, laying it out and painting every line. (Measuring each
 // shaping call from the word's start, or painting a line by walking the
