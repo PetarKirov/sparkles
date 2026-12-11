@@ -1,0 +1,411 @@
+# text-layout against three browsers
+
+Where `sparkles:text-layout` breaks lines and measures them as Chromium,
+Firefox and WebKit do, where it does not, and why, voted the way the UI-Q9
+layout oracle votes.
+
+**Last reviewed:** December 11, 2026
+
+|                       |                                                                                                                                                          |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Question**          | For each script and feature, does `nextLine` put line breaks where the browsers' vote puts them, and are its line widths within the vote's tolerance?    |
+| **Engine under test** | [`sparkles:text-layout`][tl-layout] on branch `pre-text-comparison` at `6ca3bdddf` (PR #829): `prepare` once, then `nextLine` from the paragraph's start |
+| **Engines probed**    | Chromium 156.0.8078.47, Firefox 158.0.1, WebKitGTK 2.54.1 (`MiniBrowser`), the `ui-research` dev shell's                                                 |
+| **Fonts**             | Ten files from the bundled Noto set (`$SPARKLES_FONTS_PATH`), served to the browsers as web fonts and opened by text-layout from the same bytes          |
+| **Corpus**            | 51 paragraphs in 17 groups, each at six widths (90, 140, 210, 320, 480 and 4000 px): 306 cases ([`fixtures.jsonl`][fixtures])                            |
+| **Method**            | The [CSS Grid oracle][oracle]'s harness and vote ([§5.4][oracle-vote]), with its [fractional-font tier][tier] for widths                                 |
+| **Harness**           | [`experiments/browser-oracle/`][tool]: a D tool (`text-layout-browser-oracle`); results in [`results/`][results]                                         |
+
+**The answer in one line:** wherever the browsers agree with one another,
+text-layout breaks where they do, except in the places it does not tailor
+UAX #14 (dictionary scripts, Japanese small kana and the prolonged sound
+mark, and Blink's and WebKit's rules for `/` and `-`). Its widths are
+unbiased against the browsers (mean error −0.026 px). Four of its
+behaviours differ from all three engines and are not tailoring:
+`pre-wrap` trailing spaces, U+3000 at a line's end, the CSS minimum tab
+advance, and colour-emoji advances.
+
+## Questions
+
+| #   | Question                                                                         | Answer                                                          |
+| --- | -------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Q1  | How often does text-layout agree with the vote, per script and feature?          | [Summary](#summary)                                             |
+| Q2  | Where it disagrees, is it an expected tailoring gap or something else?           | [Expected gaps](#expected-gaps), [Findings](#findings)          |
+| Q3  | Are its widths biased against the browsers'?                                     | [Widths and bias](#widths-and-bias)                             |
+| Q4  | Where do the browsers disagree among themselves?                                 | [The browsers among themselves](#the-browsers-among-themselves) |
+| Q5  | What would text-layout need to match the vote, and which tailorings matter most? | [What would match the vote](#what-would-match-the-vote)         |
+
+## Method
+
+### Fixtures
+
+Each fixture is a paragraph, a `lang`, a primary face, `white-space`
+(`normal` or `pre-wrap`) and `word-break` (`normal` or `keep-all`). The
+groups cover English prose, punctuation, numbers, kerning and ligatures,
+hyphens and slashes; long words; URLs (Latin and in Chinese); soft hyphens
+(English, German compounds); zero-width spaces (English identifiers, Thai
+words); Chinese (prose, mixed Latin, numbers, `keep-all`); CJK punctuation
+(dense brackets, quotes and ellipses, U+3000 between clauses, Japanese
+marks); Japanese (prose, small kana, iteration marks, mixed Latin,
+`keep-all`); Arabic (prose, numbers, tashkeel, mixed Latin); Hebrew (prose,
+mixed Latin, niqqud and maqaf); Hindi (prose, conjuncts, numbers); Thai
+(prose, mixed Latin); Lao and Khmer; mixed direction (Latin with Arabic and
+Hebrew, Arabic with an English quotation, numbers, brackets); emoji (ZWJ
+sequences, flags, skin tones, keycaps, emoji in Chinese, a run of twenty);
+`pre-wrap` (runs of spaces, blank lines, trailing spaces, CJK with U+3000)
+and tabs (columns, and runs of growing words).
+
+The CSS Grid oracle's own text fixtures are Ahem `H` runs and em-sized
+atoms ([`engine-utopia`][oracle-schema]): they measure no script, so none is
+reused here. The harness is reused whole (below).
+
+### Fonts: the same bytes on both sides
+
+The stack is the fixture's primary face, then Noto Sans, Noto Sans Hebrew,
+Arabic, Devanagari and Thai, one Noto Sans CJK member (JP when the primary is
+Japanese, else SC) and Noto Color Emoji, eight faces at most
+([`fonts.d`][fonts-d]). Every file comes from `$SPARKLES_FONTS_PATH`. The
+CJK collection (`NotoSansCJK-VF.otf.ttc`) cannot be addressed by member from
+`@font-face`, so the tool extracts members 2 (SC) and 0 (JP) into fonts of
+their own, every table copied byte for byte. The tool writes a manifest of
+the ten files' SHA-256 digests; the browsers are served those files, text-
+layout opens the same files, and every run checks the digests first. Each
+engine loads the faces through the `FontFace` API and the run aborts unless
+all ten report `loaded`, so no system font is used. Variable faces are set
+at `wght` 400 and `wdth` 100 on both sides (`font-weight: 400`,
+`font-stretch: 100%`, `font-optical-sizing: none` in CSS).
+
+Firefox's font sanitizer drops a web font's colour bitmap tables, and with
+them Noto Color Emoji (the load fails with `NetworkError`). The tool starts
+Firefox through a wrapper that writes
+`gfx.downloadable_fonts.keep_color_bitmaps = true` into the harness's fresh
+profile ([`app.d`][app-d] `firefoxWrapper`).
+
+### The browsers' side
+
+One batch page per engine ([`page.d`][page-d]), served by the CSS Grid
+oracle's harness ([`harness.d`][harness-d], linked into the tool unchanged):
+the same launchers, `xvfb-run -dpi 96` for WebKitGTK, one process group per
+engine, one `POST` of every result. Each case is a `div` of the case's width
+at 16 px with a 48 px `line-height`, `overflow-wrap: break-word`,
+`hyphens: manual`, `tab-size: 8`, `dir="auto"` and the fixture's `lang`.
+
+A line is read from the boxes of its graphemes (`Intl.Segmenter`, then
+`Range.getClientRects`). With one inline box and a fixed `line-height`,
+every line box is exactly 48 px tall, so a grapheme's line is the 48 px band
+its box's centre falls in; the tool checks that the lines found fill the
+paragraph's height. Where a range reports a box on the previous line too
+(Chromium gives the grapheme after a taken soft hyphen the hyphen's box),
+the later line wins and only boxes in a line's own band count toward its
+width. White space stays on the line it follows, and a preserved newline
+ends its line.
+
+- **A break** is located by the number of **visible code points** before
+  the line's first grapheme: spaces, tabs, newlines, U+200B and U+00AD do
+  not count. Where engines put a space at a break (hanging, collapsed, at
+  the next line's start) then does not move the break.
+- **A line's width** is the extent of its graphemes' boxes, trailing white
+  space left out (and leading white space too, in `normal`). A taken soft
+  hyphen's box counts. The start edge is the line's origin, so the width is
+  the end edge: comparing it compares an edge, not a sum of widths.
+
+### text-layout's side
+
+[`tl.d`][tl-d] prepares each fixture once with `prepare` in the same stack
+(`PrepareOptions.whiteSpace`, `.wordBreak`; direction automatic, bidi
+resolved) and calls `nextLine` from `Cursor.init` until it returns false,
+recording each line's start (as visible code points before it) and
+`LineRange.width`.
+
+### The vote
+
+Two votes per case, both in the oracle's terms:
+
+- **The strict vote** is the [fractional-font tier][tier]'s rule. The
+  breaks must be identical; each line's width is the median of three
+  voters, each within 1 px of it, or the midpoint of two voters within 1 px
+  of each other, the third dissenting. text-layout must break at the same
+  positions and put every line's end within `[lo, hi]`. An engine votes
+  only if it passes the tier's probe in every face the fixture is set in: a
+  lone glyph, alone and as a run of four, must measure the face's own
+  advance within 1/64 px. **WebKitGTK fails it** in every face but the emoji
+  face: it snaps glyph advances to whole pixels (Latin `H` 12 px against
+  11.856; Hebrew `ש` 11 against 11.684), as the oracle found for Ahem. It
+  therefore votes only on `emoji-dense`, and Chromium and Firefox vote as a
+  pair everywhere else. For the bitmap emoji face the probe asks only that
+  advances do not round (below).
+- **The breaks vote** ignores widths, and all three engines vote on where
+  lines break: agreed, majority (two of three) or disputed. It keeps
+  WebKit's voice on breaks, which its whole-pixel advances move only near a
+  fit.
+
+A disagreement gets a class from the characters around the two breaks
+(dictionary script; CJK line-break tailoring; after `/`; after `-` before a
+digit; after a maqaf; a line within 1 px of the width), and a few were
+classified by hand in [`triage.jsonl`][triage] after reading the case.
+
+## Summary
+
+Per group: the cases, each vote's agreed/majority/disputed counts, and how
+many of the cases with a golden text-layout matches. "Strict" is breaks and
+widths; "breaks" is breaks alone.
+
+| Group             | Cases | Strict A/M/D | text-layout = strict | Strict disagreements                   | Breaks A/M/D | text-layout = breaks | Breaks disagreements                       |
+| ----------------- | ----: | :----------: | -------------------: | -------------------------------------- | :----------: | -------------------: | ------------------------------------------ |
+| English           |    30 |    0/26/4    |              26 / 26 |                                        |   19/10/1    |              26 / 29 | solidus 2, hyphen-digit 1                  |
+| Long words        |     6 |    0/6/0     |                6 / 6 |                                        |    2/4/0     |                6 / 6 |                                            |
+| URLs              |    12 |    0/1/11    |                1 / 1 |                                        |    3/3/6     |                3 / 6 | solidus 3                                  |
+| Soft hyphens      |    12 |    0/12/0    |              11 / 12 | fit-boundary 1                         |    7/5/0     |              11 / 12 | fit-boundary 1                             |
+| Zero-width spaces |    12 |    0/12/0    |              12 / 12 |                                        |    10/2/0    |              12 / 12 |                                            |
+| Chinese           |    24 |    0/0/24    |                    — |                                        |    6/18/0    |              24 / 24 |                                            |
+| CJK punctuation   |    24 |    0/0/24    |                    — |                                        |    8/6/10    |              12 / 14 | cjk-tailoring 1, space-separator-hang 1    |
+| Japanese          |    30 |    0/0/30    |                    — |                                        |    7/23/0    |              18 / 30 | cjk-tailoring 12                           |
+| Arabic            |    24 |    0/24/0    |              24 / 24 |                                        |    20/4/0    |              24 / 24 |                                            |
+| Hebrew            |    18 |    0/14/4    |              14 / 14 |                                        |    11/5/2    |              16 / 16 |                                            |
+| Hindi             |    18 |    0/17/1    |              17 / 17 |                                        |    15/2/1    |              17 / 17 |                                            |
+| Thai              |    12 |    0/8/4     |                2 / 8 | dictionary 6                           |    7/2/3     |                2 / 9 | dictionary 7                               |
+| Lao and Khmer     |    12 |    0/8/4     |                5 / 8 | dictionary 3                           |    8/4/0     |               5 / 12 | dictionary 7                               |
+| Mixed direction   |    24 |    0/23/1    |              23 / 23 |                                        |    20/4/0    |              23 / 24 | hyphen-digit 1                             |
+| Emoji             |    18 |    6/6/6     |              11 / 12 | emoji-advance 1                        |    13/5/0    |              18 / 18 |                                            |
+| `pre-wrap`        |    18 |    0/17/1    |               8 / 17 | prewrap-hang 9                         |    15/3/0    |              17 / 18 | space-separator-hang 1                     |
+| Tabs              |    12 |    0/2/10    |                1 / 2 | tab-min-advance 1                      |    6/4/2     |              10 / 10 |                                            |
+| **All**           |   306 |  6/176/124   |        **161 / 182** | dictionary 9, prewrap-hang 9, 3 others |  177/104/25  |        **244 / 281** | dictionary 14, cjk-tailoring 13, 10 others |
+
+By class, over both votes (a case can count in each):
+
+| Class                  | Expected?  | Cases (strict / breaks) | Fixtures                                                                      |
+| ---------------------- | ---------- | ----------------------: | ----------------------------------------------------------------------------- |
+| `dictionary`           | yes        |                  9 / 14 | `th-prose`, `th-latin`, `lo-prose`, `km-prose`                                |
+| `cjk-tailoring`        | yes        |                  0 / 13 | `ja-small-kana`, `ja-prose`, `ja-iteration-marks`, `ja-latin`, `cjk-punct-ja` |
+| `prewrap-hang`         | no         |                   9 / 0 | `prewrap-spaces` (4 widths), `prewrap-trailing` (5)                           |
+| `solidus`              | no         |                   0 / 5 | `en-hyphens-slashes`, `url-en`, `url-zh`                                      |
+| `hyphen-digit`         | no         |                   0 / 2 | `en-numbers`, `bidi-numbers`                                                  |
+| `space-separator-hang` | no         |                   0 / 2 | `cjk-ideographic-space`, `prewrap-cjk`                                        |
+| `tab-min-advance`      | no         |                   1 / 0 | `tabs-inline`                                                                 |
+| `emoji-advance`        | no         |                   1 / 0 | `emoji-prose`                                                                 |
+| `fit-boundary`         | no (noise) |                   1 / 1 | `shy-en@480`                                                                  |
+
+The strict vote leaves every Chinese, Japanese and CJK punctuation case
+disputed: Chromium and Firefox space CJK punctuation differently (below), so
+their widths, and often their breaks, never agree within 1 px.
+
+## Expected gaps
+
+- **No dictionary breaking (Thai, Lao, Khmer).** UAX #14's LB1 resolves SA
+  to AL, so text-layout breaks a run of Thai only at spaces, while every
+  engine segments words with a dictionary. It loses 14 of the 21 cases with
+  a breaks golden, every one where a Thai, Lao or Khmer run must wrap. The
+  engines also disagree among themselves on Thai at narrow widths
+  (`th-prose` at 90 to 210 px is disputed even for breaks): their
+  dictionaries split words differently.
+  With U+200B between words (`zwsp-th`) text-layout matches every case.
+- **CJK `line-break: normal`.** UAX #14 untailored resolves CJ (small kana,
+  `ー`) to NS, so no line may start with `ッ`, `ャ`, `ー`, `ぉ`. CSS's
+  `line-break: normal` for CJK lets a line start with them
+  ([CSS Text 3 §5.3][css-line-break]), and Chromium and WebKit do so in
+  all 13 cases (`キャッ|シュ`, `ニャ|ー`, `フォ|ーマンス`, `コーヒ|ー`).
+  Firefox is the dissent in each: its narrower punctuation (below) moves
+  its breaks elsewhere. These are 12 of Japanese's 30 cases. Chinese has no
+  CJ characters in the corpus and text-layout matches all 24 Chinese cases.
+
+## Findings
+
+Disagreements that are not the expected tailoring gaps:
+
+1. **`pre-wrap` trailing spaces count toward the width**
+   (`prewrap-spaces@90,140,210,320`, `prewrap-trailing@90…480`). Breaks
+   match in every case, but a line that wraps after spaces reports their
+   advance as well, up to the available width:
+   [`nextLine`][tl-layout]'s `hangWidth` is "The width a pre-wrap line
+   ending in spaces reports: they count while they fit." All three engines
+   hang them unconditionally ([CSS Text 3 §4.1.3][css-hang]). The hang probe
+   shows it directly: right-aligned in 100 px, `"abc"` and 3 (or 40) spaces
+   before a wrap leave a gap of 0 px after the `c` in all three engines, and
+   12.48 px (73.50 px) by text-layout's width. The line's text is the same;
+   only `LineRange.width` differs, so a right-aligned or centred `pre-wrap`
+   line sits a space or more off. This one class accounts for the whole of
+   the positive bias across matching breaks (below).
+2. **U+3000 at a line's end does not hang** (`cjk-ideographic-space@140`,
+   `prewrap-cjk@140`). CSS hangs other space separators at a line's end
+   ([CSS Text 3 §4.1.3][css-hang]); text-layout gives U+3000 the `text`
+   segment kind, so it must fit. Because UAX #14 forbids a break before it
+   (BA), the ideograph before it moves to the next line too:
+   `第五句|话　` against the browsers' `第五句话　|`. Both Chromium and
+   Firefox (and WebKit) hang it.
+3. **No minimum tab advance** (`tabs-inline@4000`, 33 px short). CSS skips
+   to the following tab stop when the next is less than 0.5ch away
+   ([CSS Text 3 §4.2][css-tab]); Chromium and Firefox both do (after
+   `ffffff`, 0.24 px short of the stop at 266.24 px, both jump to
+   299.5 px). [`Prepared.tabEnd`][tl-prepare] takes "the first tab stop past
+   `x`". Breaks agree; every later tab on the line is a stop early.
+4. **Colour-emoji advances** (`emoji-prose@4000`: 903.88 px against
+   Chromium's 904.39 and Firefox's 904.97, over 12 emoji). text-layout
+   advances Noto Color Emoji by its `hmtx` (2550/2048 em, 19.922 px at
+   16 px); Chromium uses the bitmap strike's scaled metrics (19.969 px)
+   and Firefox rounds to 20 px. Each emoji is 0.047 px narrower than in
+   Chromium and 0.078 px narrower than in Firefox; the pair rule asks for
+   1 px of each, so a line of about 13 emoji falls outside the window. For
+   this face the probe cannot require the `hmtx` advance (no engine uses
+   it), only that a run of four is four times one.
+5. **Breaking after `/` and after `-` before a digit** (`solidus`:
+   `en-hyphens-slashes@210,320`, `url-en@210,480`, `url-zh@320`;
+   `hyphen-digit`: `en-numbers@140`, `bidi-numbers@480`). Here the breaks
+   vote is Chromium and WebKit against Firefox, and text-layout sides with
+   Firefox. Chromium and WebKit never break after a solidus before a letter
+   (`and/or|input/output`, and a URL moves to its own line whole, `See|https…`),
+   and they break after a hyphen before a digit (`2026-|12-11`). Untailored
+   UAX #14 allows the first (nothing forbids SY ÷ AL) and forbids the
+   second (LB21 `× HY`, LB25 `HY × NU`), which is what Firefox and text-layout
+   do. Blink forked from WebKit, and the two still share this behaviour; it
+   is a browser tailoring, not a text-layout fault, but it is the majority.
+6. **One fit at the edge** (`shy-en@480`). The browsers fit
+   `…remains un-` into 480 px (479.86 and 479.88 px wide); text-layout does
+   not, and breaks before `un`. A line 0.14 px from the edge is the rounding
+   the 1 px tolerance exists for, met at a break.
+
+No other disagreement: Arabic (tashkeel, digits, mixed Latin), Hebrew
+(niqqud; the maqaf, where Chromium and WebKit break after it and Firefox
+does not, text-layout with the majority), Hindi conjuncts, mixed direction,
+soft hyphens, zero-width spaces, long words and `keep-all` all match.
+
+## Widths and bias
+
+The [tier's bias check][tier] over the 679 lines of the cases text-layout
+matches (strict vote, voters' edges not all integral): text-layout's mean
+signed error against the golden is **−0.0257 px**; Chromium's is −0.0031 px
+and Firefox's +0.0078 px against the pair's midpoint, so W = 0.0078 and the
+bound is 0.0578 px. text-layout passes. Over every case whose breaks match,
+the width findings included (740 lines), the mean is +0.248 px, all of it
+from finding 1 and the tab finding.
+
+In the groups the strict vote cannot settle, text-layout's widths still
+line up with one engine each:
+
+| Group           | Lines within 1 px of Chromium (breaks equal) | Of Firefox | Of WebKit |
+| --------------- | -------------------------------------------: | ---------: | --------: |
+| Chinese         |                        106 / 106 (≤ 0.09 px) |     0 / 11 |  92 / 106 |
+| CJK punctuation |                                      22 / 32 |     2 / 18 |   89 / 89 |
+| Japanese        |                                      59 / 63 |     0 / 12 |   55 / 63 |
+| Emoji           |                                      66 / 66 |    45 / 54 |   46 / 61 |
+
+text-layout sets CJK punctuation full-width, as WebKitGTK does. Chromium
+trims the space between adjacent punctuation (`。「`: 8 px of 16), the
+default `text-spacing-trim` of CSS Text 4; Firefox sets `，` and `。` at
+half an em even mid-sentence, and its kana narrower still
+(`で` 14.62 px, `る` 14.33 px in its probe). In Japanese, text-layout's
+remaining gap to Chromium is kerning: it shapes each segment alone, and
+between ideographs and kana every grapheme is a segment, so a pair Noto
+Sans CJK JP kerns (`で` before `あ`, −0.16 px in Chromium) is not kerned.
+`TextEngine.width`, which shapes the whole sample in one call, gives
+191.84 px for the JP probe where `prepare` gives 192.
+
+## The browsers among themselves
+
+- **WebKitGTK rounds glyph advances to whole pixels** at 16 px in every
+  outline face (the probe), so it does not vote on widths; its breaks equal
+  the strict golden's in 142 of the 176 cases it could not vote on.
+- **Chromium and WebKit tailor `/` and `-`** the same way (finding 5); Firefox
+  follows UAX #14.
+- **CJK punctuation spacing** differs three ways (above), which is why no
+  CJK case has a strict golden.
+- **Tabs:** Firefox places stops at multiples of 33.33 px (its 1/60 px space
+  of 4.1667 px times eight) where Chromium and text-layout use 33.28 px, and
+  it wraps a lone tab onto a line of its own in `tabs-inline@90`; ten of the
+  twelve tab cases have no strict golden.
+- **The maqaf:** Chromium and WebKit break after it, Firefox does not.
+
+## What would match the vote
+
+In order of how many cases each would recover:
+
+1. **Dictionary segmentation for SA scripts** (14 cases): word boundaries
+   for Thai, Lao, Khmer (and Myanmar) runs, from ICU's dictionaries or a
+   compact word list, fed to the line breaker as break opportunities. Even
+   then the engines disagree at narrow widths.
+2. **CSS `line-break: normal` for CJK** (13 cases): resolve CJ to ID rather
+   than NS (a `strict`/`normal`/`loose` option, `normal` by default) so a
+   line may start with small kana and `ー`.
+3. **Hang `pre-wrap` trailing spaces** (9 cases, widths only): make
+   `hangWidth` report `shown` in `pre-wrap` as in `normal`.
+4. **Blink/WebKit's `/` and `-` tailoring** (7 cases): only if the goal is
+   the majority; Firefox and UAX #14 side with text-layout as it is.
+5. **Hang U+3000 and the other space separators at a line's end** (2
+   cases): give them a hanging segment kind.
+6. **The 0.5ch minimum tab advance** (1 case here; every tab that lands
+   close to a stop): in `tabEnd`, skip to the next stop when the advance
+   would be under half the `0` advance of the first face.
+7. **Emoji advances from the bitmap strike** (1 case; long emoji runs):
+   scale `CBDT` strike metrics as the engines do. Chromium and Firefox still
+   differ (19.97 against 20 px).
+
+CJK punctuation trimming (`text-spacing-trim`) is not on the list: no
+majority asks for it.
+
+## Reproducing
+
+From the repository root on Linux, in the `ui-research` dev shell, which
+carries the three engines and `$SPARKLES_FONTS_PATH`:
+
+```bash
+nix develop .#ui-research -c bash -c '
+  cd docs/research/text-layout/experiments/browser-oracle/tool &&
+  dub build -b checked && ./build/text-layout-browser-oracle all'
+```
+
+`all` runs `fonts` (copies and extracts the ten faces into `build/fonts/`
+with their digests), `browsers` (one run per engine, about 1, 2 and 6 s),
+`layout` (text-layout's lines) and `vote` (writes
+[`goldens.jsonl`][results] and `comparison.jsonl`, prints the tables above
+and the findings). Each takes its own command too; `browsers firefox` runs
+one engine. `TLO_DEBUG=<fixture,…>` adds every grapheme's box and line to
+those fixtures' records. Two runs of all three engines and of text-layout
+gave identical lines.
+
+The records: `results/raw/<engine>.jsonl` is a header (engine, version,
+user agent, the fonts' digests, the probe) and one case a line;
+`goldens.jsonl` holds both votes per case with every engine's breaks and
+widths; `comparison.jsonl` holds text-layout's lines and both verdicts, with
+the first differing break and the text around it (`|` at the vote's break,
+`^` at text-layout's).
+
+## Status
+
+Complete for the corpus above, run on December 11, 2026. Not covered:
+`word-break: break-all`, `line-break: strict`/`loose`/`anywhere`, inline
+items (`prepareInline`), letter spacing, justification and the optimal
+breaker, sizes other than 16 px, vertical text, and Korean and Myanmar.
+
+## Sources
+
+- [`layout.d`][tl-layout], [`prepare.d`][tl-prepare]: `nextLine`,
+  `hangWidth`, `Prepared.tabEnd`, `SegmentKind`.
+- [A CSS Grid oracle][oracle] and its goldens' [schema][oracle-schema],
+  which defines the vote and the fractional-font tier.
+- [CSS Text Module Level 3][css-text]: white space processing, tab size,
+  `line-break`.
+- [UAX #14: Unicode Line Breaking Algorithm][uax14].
+- The [pretext comparison](./comparison.md), whose feature matrix lists the
+  dictionary and tailoring gaps.
+
+<!-- References -->
+
+[tl-layout]: ../../../libs/text-layout/src/sparkles/text_layout/layout.d
+[tl-prepare]: ../../../libs/text-layout/src/sparkles/text_layout/prepare.d
+[oracle]: ../ui-layout/css-grid-oracle.md
+[oracle-vote]: ../ui-layout/css-grid-oracle.md#_5-4-multi-engine-agreement-policy
+[oracle-schema]: ../ui-authoring/experiments/ui-q9-iter/fixtures/oracle/SCHEMA.md
+[tier]: ../ui-authoring/experiments/ui-q9-iter/fixtures/oracle/SCHEMA.md#the-fractional-font-tier
+[fixtures]: ./experiments/browser-oracle/fixtures.jsonl
+[triage]: ./experiments/browser-oracle/triage.jsonl
+[tool]: ./experiments/browser-oracle/tool/source/app.d
+[results]: ./experiments/browser-oracle/results/goldens.jsonl
+[app-d]: ./experiments/browser-oracle/tool/source/app.d
+[page-d]: ./experiments/browser-oracle/tool/source/tlo/page.d
+[tl-d]: ./experiments/browser-oracle/tool/source/tlo/tl.d
+[fonts-d]: ./experiments/browser-oracle/tool/source/tlo/fonts.d
+[harness-d]: ../ui-layout/experiments/css-grid-oracle/tool/source/oracle/harness.d
+[css-text]: https://www.w3.org/TR/css-text-3/
+[css-hang]: https://www.w3.org/TR/css-text-3/#white-space-phase-2
+[css-tab]: https://www.w3.org/TR/css-text-3/#tab-size-property
+[css-line-break]: https://www.w3.org/TR/css-text-3/#line-break-property
+[uax14]: https://www.unicode.org/reports/tr14/

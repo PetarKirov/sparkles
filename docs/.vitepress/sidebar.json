@@ -8904,7 +8904,11 @@
         "link": "/research/text-layout/",
         "items": [
           { "text": "Pretext", "link": "/research/text-layout/pretext/" },
-          { "text": "Comparison", "link": "/research/text-layout/comparison" }
+          { "text": "Comparison", "link": "/research/text-layout/comparison" },
+          {
+            "text": "Browser oracle",
+            "link": "/research/text-layout/browser-oracle"
+          }
         ]
       },
       {
