@@ -554,6 +554,27 @@ size_t countLines(ref const Prepared p, float maxWidth, size_t budget) @safe pur
 }
 
 /**
+The first baseline of a line box `lineHeight` pixels tall set in a font
+`ascent` above and `descent` below its baseline (both positive), from the
+box's top: CSS 2 §10.8.1's half-leading model, the leading (`lineHeight -
+(ascent + descent)`, negative when the line is shorter than the font)
+split evenly above and below the content area. Line `k`'s baseline is
+`k * lineHeight` lower. The font's metrics come from
+`TextEngine.ascent(font)` and `descent(font)`.
+*/
+float baseline(float ascent, float descent, float lineHeight) @safe pure nothrow @nogc
+    => (lineHeight - (ascent + descent)) / 2 + ascent;
+
+///
+@("text_layout.layout.baseline")
+@safe pure nothrow @nogc unittest
+{
+    assert(baseline(8, 2, 10) == 8);        // line-height = the content area: the ascent
+    assert(baseline(8, 2, 12.5f) == 9.25f); // half the leading above
+    assert(baseline(8, 2, 6) == 6);         // negative leading
+}
+
+/**
 Calls `onLine(line)` for every line at `maxWidth`, in order; returns the
 line count. Attributes infer from `onLine`.
 */
