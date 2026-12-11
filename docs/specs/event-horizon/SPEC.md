@@ -683,12 +683,18 @@ instead of one `TIMEOUT` op per timer: [open-issues](./open-issues.md) O18.)
 
 ### 5.4 Running and re-entrancy
 
-`runOnce` performs: flush → `submitAndWait(1, timeout)` → two-phase reap
-(batch-copy CQEs, advance the CQ head, **then** dispatch callbacks). Under
-`exclusive` mode this is the only point where completions are delivered — the
-`DEFER_TASKRUN` contract. Callbacks run on the loop thread and **may submit
-but must not re-enter `runOnce`** (contract-checked). CQ overflow (`-EBADR`
-under `nodrop`) triggers an internal drain cycle before surfacing an error.
+`runOnce` performs: `submitAndWait(1, timeout)` (one enter that submits what
+is queued and waits) → reap, which pops each completion and dispatches it
+before popping the next. Under `exclusive` mode the kernel posts deferred
+completions only inside a waiting enter — the `DEFER_TASKRUN` contract — and
+the loop delivers them from `runOnce` and from the reaps it makes between
+flushes to place a held op (`submitHeld`, [fiber-parker.md](./fiber-parker.md)
+EFP22). Callbacks run on the loop thread and **may submit but must not
+re-enter `runOnce`** (contract-checked). A completion queue that overflows
+loses nothing: the kernel keeps the overflow and flushes it on a later wait. A
+completion the kernel had to drop surfaces as `EBADR` from a later enter, which
+is not backpressure, so the loop invokes the fatal hook (§5.2) before reaping
+(open-issues O35).
 `run()` loops `runOnce` until `stop()` or until the loop is drained (no live
 ops, no timers). Off-thread stop: set the flag, then `waker().wake()`.
 
@@ -728,13 +734,20 @@ native wake cannot arm on this host — uring without the futex operations
 and its wakes would reach nobody — and a loop created with
 `LoopConfig.nativeWake = false` (`LoopGroupConfig.futexPark = No`).
 
-**The uring wake op re-arms with the word `reap` saw.** Each completion of
-the in-ring `FUTEX_WAIT` is re-armed expecting the wake word as `reap` read it
-on consuming that completion — in `reap` itself or, when the submission queue
-has no room there, at the next flush or wait, bounded or not, which first
-pushes a full queue to the kernel — so a wake that lands while the op is
-unarmed has already moved the word and the re-armed wait completes at once
-instead of sleeping through it.
+**The uring wake op re-arms with the word `reap` saw.** `reap` reads the wake
+word, atomically, as it consumes the wake op's completion, and re-arms the
+in-ring `FUTEX_WAIT` expecting that value: at once or, when the submission
+queue has no room, at the next flush or wait, bounded or not, which first
+pushes the full queue to the kernel. A wake before that read coalesces into
+the completion being reaped, which ends the owner's wait like any other. A
+wake after it has moved the word, so the re-armed wait, once the kernel
+accepts it, completes at once instead of sleeping through that wake. The
+comparison assumes the 32-bit word has not wrapped back to the value read,
+2³² wakes within one re-arm. While the kernel refuses the push, the op stays
+unarmed and every wait is capped at 10 ms (open-issues O33). A completion that
+is neither a wake (`0`), a moved word (`-EAGAIN`) nor a cancellation
+(`-ECANCELED`) is not re-armed: the loop reports it to the fatal hook (§5.2),
+as re-arming a request the kernel keeps failing would spin.
 
 **The futex hash is pinned first.** From Linux 6.16 a process hashes its
 private futexes globally until its first `CLONE_VM` clone (a thread, the
