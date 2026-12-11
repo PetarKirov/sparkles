@@ -170,7 +170,7 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
         uint e = j;
         while (e < n && (kinds[e] == SegmentKind.space || kinds[e] == SegmentKind.preservedSpace
                 || kinds[e] == SegmentKind.tab || kinds[e] == SegmentKind.zeroWidthBreak
-                || kinds[e] == SegmentKind.softHyphen))
+                || kinds[e] == SegmentKind.softHyphen || flags[e] & SegmentFlag.hangs))
             ++e;
         if (e < n && kinds[e] == SegmentKind.hardBreak)
             ++e;
@@ -226,6 +226,17 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
             const item = p.itemOf(i);
             const extra = item != lastItem ? p.itemInfo[item].extraWidth : 0;
             const segW = c ? widths[i] - p.clusterPrefix(i, c) : widths[i];
+            if (f & SegmentFlag.hangs)
+            {
+                // U+3000 and its kind: shown once something follows, and
+                // hanging, as a pre-wrap space does, at the line's end.
+                if (extra != 0)
+                    shown = w += extra;
+                w += segW;
+                lastItem = item;
+                held = true;
+                break;
+            }
             const through = w + extra + segW;
             if (through <= limit || i < fitsThrough || (fitsThrough = fitsAhead(p, i, through, limit)) > i)
             {
@@ -341,7 +352,8 @@ private uint fitsAhead(ref const Prepared p, uint j, float through, float limit)
             const next = p.itemOf(j);
             s += (next != item ? p.itemInfo[next].extraWidth : 0) + p.widths[j];
             item = next;
-            content = s;
+            if (!(p.flags[j] & SegmentFlag.hangs))
+                content = s;
             break;
         case SegmentKind.space:
         case SegmentKind.preservedSpace:
@@ -486,7 +498,8 @@ float naturalWidth(ref const Prepared p) @safe pure nothrow @nogc
                 w += p.itemInfo[item].extraWidth;
             lastItem = item;
             w += p.widths[i];
-            shown = w;
+            if (!(p.flags[i] & SegmentFlag.hangs)) // shown once something follows
+                shown = w;
             break;
         }
         if (p.kinds[i] == SegmentKind.hardBreak || p.flags[i] & SegmentFlag.mandatory)
@@ -518,7 +531,8 @@ const(char)[] lineText(return ref const Prepared p, in LineRange line) @safe pur
     {
         const k = p.kinds[endSeg - 1];
         const hangs = k == SegmentKind.space || k == SegmentKind.hardBreak || k == SegmentKind.softHyphen
-            || k == SegmentKind.zeroWidthBreak || (k == SegmentKind.preservedSpace && !line.forced);
+            || k == SegmentKind.zeroWidthBreak || ((k == SegmentKind.preservedSpace
+            || p.flags[endSeg - 1] & SegmentFlag.hangs) && !line.forced);
         if (!hangs)
             break;
         --endSeg;
@@ -1157,4 +1171,74 @@ it, as Chromium and WebKit place tabs. (CSS Text 3 §4.2 and Firefox take
     assert(nextLine(p, 100, Cursor.init, line) && line.width == 27.5);
     assert(naturalWidth(p) == 27.5);
     assert(lineRuns!((LineRun r) {})(p, line) == 27.5);
+}
+
+/*
+U+3000 IDEOGRAPHIC SPACE (and the other breaking space separators) at a
+line's end hangs, as CSS Text 3 §4.1.3 hangs them: unconditionally where
+the line wraps, so the ideograph before it (no break before U+3000, class
+BA) stays on the line, and in `normal` at the paragraph's end too;
+conditionally in `pre-wrap` before a forced break or at the paragraph's
+end. Anywhere else it is shown: a paragraph's leading U+3000 indents it.
+The chunks, the general path and `countLines` agree.
+*/
+@("text_layout.layout.nextLine.ideographicSpaceHangs")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.paint : LineRun, lineRuns;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 10 px an ideograph, U+3000 too
+    Prepared fast, slow;
+    char[256] buf;
+    LineRange line;
+    assert(prepare(e, fast, "中中　中中", f).hasValue && fast.chunked);
+    assert(lines(e, fast, 25, buf) == "中中|中中");
+    assert(nextLine(fast, 25, Cursor.init, line) && line.width == 20);
+    assert(lineRuns!((LineRun r) {})(fast, line) == 20);
+    assert(countLines(fast, 25) == 2);
+    // At the paragraph's end, in `normal`: it hangs.
+    assert(prepare(e, fast, "中　", f).hasValue);
+    assert(nextLine(fast, 100, Cursor.init, line) && line.width == 10);
+    assert(naturalWidth(fast) == 10);
+    // At a line's start: shown.
+    assert(prepare(e, fast, "　中", f).hasValue);
+    assert(nextLine(fast, 100, Cursor.init, line) && line.width == 20);
+    assert(naturalWidth(fast) == 20);
+    // In `pre-wrap`: it hangs at a wrap, and counts while it fits at the end.
+    const o = PrepareOptions(whiteSpace: WhiteSpace.preWrap);
+    assert(prepare(e, slow, "中中　中中", f, o).hasValue);
+    assert(lines(e, slow, 25, buf) == "中中|中中");
+    assert(nextLine(slow, 25, Cursor.init, line) && line.width == 20);
+    assert(prepare(e, slow, "中　", f, o).hasValue);
+    assert(nextLine(slow, 100, Cursor.init, line) && line.width == 20);
+    assert(nextLine(slow, 15, Cursor.init, line) && line.width == 15);
+    assert(lineRuns!((LineRun r) {})(slow, line) == 15);
+    // The chunks and the general path agree.
+    static immutable texts = ["中中　中中　　中 a　b", "　中中　中", "a 　中　　",
+        "中　」中"];
+    foreach (text; texts)
+    {
+        assert(prepare(e, fast, text, f).hasValue && fast.chunked, text);
+        assert(prepare(e, slow, text, f).hasValue, text);
+        slow.dropChunkIndex();
+        foreach (w; 1 .. 80)
+        {
+            LineRange a, b;
+            size_t count;
+            for (Cursor at;; at = a.end)
+            {
+                const more = nextLine(fast, w, at, a);
+                assert(more == nextLine(slow, w, at, b), text);
+                if (!more)
+                    break;
+                assert(a.start == b.start && a.end == b.end && a.width == b.width && a.forced == b.forced, text);
+                assert(lineRuns!((LineRun r) {})(fast, a) == a.width, text);
+                ++count;
+            }
+            assert(countLines(fast, w) == count, text);
+            assert(lineStats(fast, w).lineCount == count, text);
+        }
+    }
 }

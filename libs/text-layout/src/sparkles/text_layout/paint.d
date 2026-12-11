@@ -32,7 +32,7 @@ import sparkles.base.text.unicode_tables : BidiClass, bidiClass;
 import sparkles.base.text.utf : decodeToken, UtfMode;
 
 import sparkles.text_layout.layout : LineRange;
-import sparkles.text_layout.prepare : noFace, Piece, Prepared, SegmentKind;
+import sparkles.text_layout.prepare : noFace, Piece, Prepared, SegmentFlag, SegmentKind;
 
 /// One drawable run of a line.
 struct LineRun
@@ -147,11 +147,11 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
         }
     }
     // White space after the last visible span: collapsible spaces hang, and
-    // count for nothing, as in layout; pre-wrap spaces and tabs count as far
-    // as layout counts them (trimmed below), except before a hyphen, whose
-    // line ends at its content.
+    // count for nothing, as in layout; pre-wrap spaces, tabs and hanging
+    // space separators (U+3000) count as far as layout counts them (trimmed
+    // below), except before a hyphen, whose line ends at its content.
     size_t count = spans.length;
-    while (count && spans[count - 1].space)
+    while (count && (spans[count - 1].space || p.flags[spans[count - 1].segment] & SegmentFlag.hangs))
         --count;
     size_t total = count;
     if (!line.hyphenated)
@@ -548,9 +548,10 @@ version (unittest)
     }
 }
 
-// L1 at the end of a line reaches white space inside a text segment too: in
-// a right-to-left paragraph, an em space ending a left-to-right line takes
-// the paragraph's level and is drawn at the line's left, before the word.
+// L1 at the end of a line reaches white space outside a space segment too:
+// in a right-to-left paragraph, an em space ending a left-to-right line
+// takes the paragraph's level and is drawn at the line's left, before the
+// word. It hangs (CSS Text 3 §4.1.3), so it takes no room there.
 @("text_layout.paint.lineRuns.trailingWhiteSpaceInText")
 @safe nothrow @nogc unittest
 {
@@ -562,17 +563,18 @@ version (unittest)
     Prepared p;
     assert(prepare(e, p, "ab\u2003cd", f, PrepareOptions(direction: BidiDirection.rtl)).hasValue);
     LineRange line;
-    assert(nextLine(p, 15, Cursor.init, line) && line.end.segment == 1); // "ab\u2003"
+    assert(nextLine(p, 15, Cursor.init, line) && line.end.segment == 2 && line.width == 10); // "ab\u2003"
     static immutable string[2] expected = ["\u2003", "ab"];
-    float[2] xs;
+    float[2] xs, ws;
     size_t n;
     bool same = true;
-    lineRuns!((LineRun r) {
+    const w = lineRuns!((LineRun r) {
         assert(n < 2);
         same &= r.text == expected[n];
-        xs[n++] = r.x;
+        xs[n] = r.x;
+        ws[n++] = r.width;
     })(p, line);
-    assert(n == 2 && same && xs[1] == 5);
+    assert(n == 2 && same && xs == [0f, 0] && ws == [0f, 10] && w == 10);
 }
 
 @("text_layout.paint.inlinePadding")

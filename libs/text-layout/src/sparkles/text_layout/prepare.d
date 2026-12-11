@@ -155,6 +155,10 @@ enum SegmentFlag : ubyte
     /// spacing tighter than the glyphs, or a negative advance the face
     /// supplies): a longer prefix of it can be narrower than a shorter one.
     pullsBack = 16,
+    /// A text segment of U+3000 IDEOGRAPHIC SPACE or another space separator a
+    /// line may break after: at a line's end it hangs (CSS Text 3 §4.1.3),
+    /// as a `pre-wrap` space does; anywhere else it is shown.
+    hangs = 32,
 }
 
 /// Where a piece draws nothing (white space, controls).
@@ -981,7 +985,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
             return SegmentKind.softHyphen;
         if (c == 0x200B)
             return SegmentKind.zeroWidthBreak;
-        return SegmentKind.text;
+        return hangingSpace(c) ? hangingText : SegmentKind.text;
     }
     static bool single(SegmentKind k) => k == SegmentKind.tab || k == SegmentKind.hardBreak
         || k == SegmentKind.softHyphen || k == SegmentKind.zeroWidthBreak;
@@ -1066,7 +1070,10 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
         const item = tokenItem[k0];
         const start = cast(uint) tokens[k0].start;
         const end = k1 < n ? cast(uint) tokens[k1].start : cast(uint) text.length;
-        const kind = kindOf(k0);
+        // A hanging space separator is text, flagged.
+        const scanned = kindOf(k0);
+        const hanging = scanned == hangingText;
+        const kind = hanging ? SegmentKind.text : scanned;
         ubyte f;
         if (k1 < n)
         {
@@ -1096,6 +1103,8 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
         {
         case SegmentKind.text:
             w = measureSegment(engine, p, info.font, start, end, k0, k1, only, alone);
+            if (hanging)
+                f |= SegmentFlag.hangs;
             if (clusterIndex[seg] != p.clusterAdvances_.length && !items[item].atomic)
             {
                 f |= SegmentFlag.splittable;
@@ -1189,7 +1198,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
 /**
 A run between two break opportunities, for the fast path: `content` is its
 advance through its last visible segment, `trail` the collapsible spaces
-after that, which hang at a line's end.
+(and hanging space separators) after that, which hang at a line's end.
 */
 struct Chunk
 {
@@ -1220,18 +1229,31 @@ private void buildChunks(ref PreparedColumns p) @safe pure nothrow @nogc
     p.chunkOf_[][] = noChunk;
     float content = 0, trail = 0;
     uint first = 0;
+    bool shows; // the run holds something but hanging white space
     foreach (i; 0 .. n)
     {
         const k = p.kinds_[i];
-        if (k == SegmentKind.space)
+        if (k == SegmentKind.space || p.flags_[i] & SegmentFlag.hangs)
             trail += p.widths_[i];
         else if (k != SegmentKind.zeroWidthBreak)
         {
             content += trail + p.widths_[i];
             trail = 0;
+            shows = true;
         }
         if (p.flags_[i] & SegmentFlag.breakAfter)
         {
+            // Hanging space separators after a collapsible space (a break
+            // before them) hang with it: a line that fits up to them fits
+            // past them, so the break before them is never the one taken.
+            if (!shows && trail != 0 && p.chunks_.length && p.flags_[first] & SegmentFlag.hangs)
+            {
+                p.chunks_[$ - 1].trail += trail;
+                trail = 0;
+                first = cast(uint) i + 1;
+                continue;
+            }
+            shows = false;
             p.irregularChunks_ |= p.kinds_[first] == SegmentKind.space || content == 0;
             p.chunkOf_[first] = cast(uint) p.chunks_.length;
             p.chunks_ ~= Chunk(content, trail);
@@ -1762,6 +1784,22 @@ private void mergeCuts(ref Vec!uint tokens, scope const(uint)[] cuts) @safe pure
 // reads them as combining marks). (A form feed, a newline and a carriage
 // return are white space normalization already turned into a space or a
 // newline.)
+/*
+What `prepareImpl`'s segmentation calls a hanging space separator's kind,
+so that one is a segment of its own (though no line may break before it).
+Its segment is `SegmentKind.text`, flagged `SegmentFlag.hangs`.
+*/
+private enum SegmentKind hangingText = cast(SegmentKind) ubyte.max;
+
+/*
+A space separator (general category Zs) that hangs at a line's end, as CSS
+Text 3 §4.1.3 hangs "other space separators": those a line may break after
+(UAX #14 class BA). U+0020 is a space segment of its own; U+00A0, U+2007
+and U+202F glue (GL), so no line ends at one.
+*/
+private bool hangingSpace(dchar c) @safe pure nothrow @nogc
+    => c >= 0x1680 && (c == 0x3000 || c >= 0x2000 && c <= 0x200A && c != 0x2007 || c == 0x1680 || c == 0x205F);
+
 private bool mandatorySeparator(dchar c) @safe pure nothrow @nogc
     => c == 0x2029 || c == 0x2028 || c == 0x85 || c == '\v' || c >= 0x1C && c <= 0x1E;
 

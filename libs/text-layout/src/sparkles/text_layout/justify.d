@@ -434,8 +434,10 @@ struct OptimalBreaker
             if (!(width_[i + 1] + 2 * reserve <= maxPixels && stretch_[i + 1] <= maxPixels
                     && shrink_[i + 1] <= maxPixels))
                 return false;
-            // A soft hyphen shows only as the hyphen of an endpoint that takes it.
-            if (kind == SegmentKind.text || kind == SegmentKind.box)
+            // A soft hyphen shows only as the hyphen of an endpoint that
+            // takes it; a hanging space separator (U+3000), only once
+            // something follows it on the line.
+            if ((kind == SegmentKind.text || kind == SegmentKind.box) && !(p.flags[i] & SegmentFlag.hangs))
                 lastVisible = cast(uint) (i + 1);
             prim.advance = units(dw);
             if (kind == SegmentKind.space)
@@ -1302,4 +1304,20 @@ version (unittest)
     // A forced break still ends an empty line.
     assert(prepare(e, p, "a\u2029\u2029b", f).hasValue);
     assert(check(p, kp.breakLines(p, 10).value, 3));
+}
+
+// U+3000 at a line's end hangs as it does in `nextLine`: the ideograph
+// before it stays on the line, which is as wide as what it shows.
+@("text_layout.justify.breakLines.ideographicSpaceHangs")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 10 px an ideograph, U+3000 too
+    Prepared p;
+    OptimalBreaker kp;
+    assert(prepare(e, p, "\u4e2d\u4e2d\u3000\u4e2d\u4e2d", f).hasValue);
+    const lines = kp.breakLines(p, 20).value;
+    assert(lines.length == 2 && !lines[0].overfull && lines[0].range.width == 20);
+    assert(lineText(p, lines[0].range) == "\u4e2d\u4e2d" && lines[1].range.width == 20);
 }
