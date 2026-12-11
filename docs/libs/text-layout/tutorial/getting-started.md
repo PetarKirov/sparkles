@@ -38,6 +38,7 @@ const s = lineStats(p, 320);        // s.maxLineWidth: shrink-wrap a bubble to i
 const natural = naturalWidth(p);    // the width with no wrapping at all
 const narrowest = p.minContent;     // the widest word: no line narrower holds it whole
 const clamped = countLines(p, 320, 4); // 4 when it has 4 or more: a 3-line clamp is cut
+const top = baseline(engine.ascent(font), engine.descent(font), 22); // line k's: + k * 22
 ```
 
 To draw, walk the lines and their runs. `lineText` is a slice of the prepared
