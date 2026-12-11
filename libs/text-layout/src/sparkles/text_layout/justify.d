@@ -145,6 +145,10 @@ struct OptimalBreaker
     private Vec!uint itemFirstContent_;    // each item's first text or box segment
     // Prefix sums per segment boundary: natural width, stretch, shrink.
     private Vec!double width_, space_, stretch_, shrink_;
+    // Each endpoint's last hanging space separator (U+3000) past its visible
+    // end that opens a padded item, or `uint.max`: only the glyph hangs, so
+    // a line counts what comes before it and its padding.
+    private Vec!uint paddedEnd_;
     private Vec!uint nextContent_;          // first segment ≥ i that is not a space
     private Vec!uint nextVisible_;          // first segment ≥ i that is text or a box
     private Vec!uint firstEndpoint_;        // first endpoint a line from i can end at
@@ -338,6 +342,7 @@ struct OptimalBreaker
         space_.clear(releaseStorage: false);
         stretch_.clear(releaseStorage: false);
         shrink_.clear(releaseStorage: false);
+        paddedEnd_.clear(releaseStorage: false);
         nextContent_.clear(releaseStorage: false);
         nextVisible_.clear(releaseStorage: false);
         firstEndpoint_.clear(releaseStorage: false);
@@ -356,6 +361,7 @@ struct OptimalBreaker
         space_.length = n + 1;
         stretch_.length = n + 1;
         shrink_.length = n + 1;
+        paddedEnd_.length = n;
         endpoints_.length = n;
         endpointSegment_.length = n;
         width_[0] = space_[0] = stretch_[0] = shrink_[0] = 0;
@@ -365,6 +371,7 @@ struct OptimalBreaker
         size_t lastItem = size_t.max;
         uint lastVisible; // the boundary after the last segment a line shows
         uint lastShown;   // the same, a text segment of hidden scalars left out
+        uint lastPadded = uint.max; // the last hanging separator that opens a padded item
         // What a line's natural width may add to the prefix sums: an item's
         // padding paid again, and a hyphen.
         double reserve = 0;
@@ -397,6 +404,8 @@ struct OptimalBreaker
                     if (!representable(extra))
                         return false;
                     dw += extra;
+                    if (p.flags[i] & SegmentFlag.hangs && extra != 0)
+                        lastPadded = cast(uint) i;
                     reserve = extra > reserve ? extra : reserve;
                 }
                 lastItem = item;
@@ -495,12 +504,14 @@ struct OptimalBreaker
             endpoints_[endpointCount] = e;
             visibleEnd_[endpointCount] = lastVisible;
             shownEnd_[endpointCount] = lastShown;
+            paddedEnd_[endpointCount] = lastPadded != uint.max && lastPadded >= lastVisible ? lastPadded : uint.max;
             endpointSegment_[endpointCount++] = cast(uint) (i + 1);
         }
         endpoints_.length = endpointCount;
         endpointSegment_.length = endpointCount;
         visibleEnd_.length = endpointCount;
         shownEnd_.length = endpointCount;
+        paddedEnd_.length = endpointCount;
         // A discretionary or penalty with no endpoint of its own cannot be taken.
         {
             size_t k;
@@ -553,16 +564,22 @@ struct OptimalBreaker
         const ep = endpoints_[e];
         const start = nextContent_[from];
         const end = visibleEnd_[e];
-        if (end <= start)
-            return ep.pre.length ? ep.pre[0].advance / unit : 0;
-        double w = width_[end] - width_[start];
+        const stop = endpointSegment_[e];
+        const p = p_;
+        // A hanging space separator past the visible end that opens a padded
+        // item: only its glyph hangs, the padding and all before it count.
+        const padded = paddedEnd_[e];
+        double w = 0;
+        if (p !is null && padded != uint.max && padded >= start)
+            w = width_[padded] - width_[start] + p.itemInfo[p.itemOf(padded)].extraWidth;
+        else if (end > start)
+            w = width_[end] - width_[start];
         // An item whose first text or box on the line comes after the item's
         // first (where lowering charged its padding) pays its padding on this
         // line too: the item of what the line shows first, not of an
         // invisible segment (a soft hyphen not taken) it starts on.
-        const p = p_;
         const first = nextVisible_[start];
-        if (p !is null && first < end)
+        if (p !is null && first < stop)
         {
             const item = p.itemOf(first);
             if (itemFirstContent_[item] < first)
@@ -1332,6 +1349,32 @@ version (unittest)
     const lines = kp.breakLines(p, 20).value;
     assert(lines.length == 2 && !lines[0].overfull && lines[0].range.width == 20);
     assert(lineText(p, lines[0].range) == "\u4e2d\u4e2d" && lines[1].range.width == 20);
+}
+
+// U+3000 hangs; the padding of an item it opens does not: a line ending at
+// the separator counts the padding, and the space before it, as `nextLine`
+// does.
+@("text_layout.justify.breakLines.hangingSeparatorPadding")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.prepare : InlineItem, prepareInline;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar, 10 px U+3000
+    Prepared p;
+    OptimalBreaker kp;
+    InlineItem[2] items = [InlineItem.of("a b ", f), InlineItem.of("\u3000cd", f, false, 20)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    // At 42, "cd" does not fit after the padding and the separator: the
+    // first line ends at the separator, 20 px of text and space and 20 of
+    // padding.
+    const lines = kp.breakLines(p, 42).value;
+    LineRange greedy;
+    assert(nextLine(p, 42, Cursor.init, greedy) && greedy.width == 40);
+    assert(lines.length == 2 && lines[0].range.end == greedy.end && lines[0].range.width == 40);
+    // The next line starts inside the item: its padding again, and "cd".
+    assert(lines[1].range.width == 30);
 }
 
 // A segment of hidden scalars (a bidi control) shows nothing, though it

@@ -98,7 +98,6 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
         bool space;
         float width;
         bool hyphen; // the hyphen a soft-hyphen break shows
-        bool hanging; // a space separator (U+3000) hanging at the line's end
     }
     UniqueBuffer!(Span, 32) spans;
 
@@ -150,14 +149,26 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
     // White space after the last visible span: collapsible spaces hang, and
     // count for nothing, as in layout; pre-wrap spaces, tabs and hanging
     // space separators (U+3000) count as far as layout counts them (trimmed
-    // below), except before a hyphen, whose line ends at its content.
+    // below), except before a hyphen, whose line ends at its content. The
+    // padding of an item a hanging separator opens counts, and so does the
+    // white space before it.
     size_t count = spans.length;
     while (count && (spans[count - 1].space || p.flags[spans[count - 1].segment] & SegmentFlag.hangs))
         --count;
     size_t total = count;
     if (!line.hyphenated)
+    {
+        size_t opened = count ? p.itemOf(spans[count - 1].segment) : size_t.max;
+        foreach (k; count .. spans.length)
+            if (!spans[k].space && p.itemOf(spans[k].segment) != opened)
+            {
+                opened = p.itemOf(spans[k].segment);
+                if (p.itemInfo[opened].extraWidth != 0)
+                    total = k + 1;
+            }
         while (total < spans.length && p.kinds[spans[total].segment] != SegmentKind.space)
             ++total;
+    }
     spans.length = total;
     size_t innerSpaces;
     foreach (ref sp; spans[0 .. count])
@@ -175,35 +186,20 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
             {
                 // Layout's width past the content is the room the trailing white space takes.
                 float room = line.width - x;
-                // A space separator (U+3000) there opens its item's padding
-                // only as layout charges it: when kept white space (a tab, a
-                // pre-wrap space) follows it, at a forced break or the
-                // paragraph's end, and as far as the room holds it. Otherwise
-                // it hangs, and opens none.
-                bool followed;
-                foreach_reverse (ref t; spans[count .. total])
-                    if (t.space)
-                        followed = true;
-                    else
-                        t.hanging = !followed;
                 foreach (ref t; spans[count .. total])
                 {
-                    if (!t.space && !t.hanging)
+                    // A space separator (U+3000) there hangs, but the padding
+                    // of an item it opens does not: layout counts it.
+                    if (!t.space)
                     {
                         const item = p.itemOf(t.segment);
                         if (item != lastItem)
                         {
                             const extra = p.itemInfo[item].extraWidth;
-                            if (line.forced && room >= extra)
-                            {
-                                x += extra;
-                                room -= extra;
-                            }
-                            else
-                                t.hanging = true;
+                            x += extra;
+                            room -= extra;
                         }
-                        if (!t.hanging)
-                            lastItem = item;
+                        lastItem = item;
                     }
                     if (p.kinds[t.segment] == SegmentKind.tab)
                     {
@@ -433,7 +429,7 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
     // in none on a line that shows nothing else.
     enum size_t noPadding = size_t.max - 1;
     const hyphenPadding = count ? p.itemOf(spans[count - 1].segment) : noPadding;
-    size_t paddedBy(ref const Span sp) => sp.hanging ? noPadding : sp.hyphen ? hyphenPadding : p.itemOf(sp.segment);
+    size_t paddedBy(ref const Span sp) => sp.hyphen ? hyphenPadding : p.itemOf(sp.segment);
     // An item's padding opens before its first visible span on the line, in
     // visual order, and closes after its last (as CSS pads an inline box that
     // bidi reordering splits): once per line, as layout charges it, and white

@@ -154,7 +154,6 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
     size_t lastItem = size_t.max;
     bool content;         // the line holds something visible
     bool held;            // or preserved white space, which shows too
-    float pending = 0;    // padding opened by hanging space separators, not yet charged
 
     // The width a line ending at a forced break or the paragraph's end
     // reports. Pre-wrap white space there hangs conditionally (CSS Text 3
@@ -168,14 +167,26 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
     // after them; a hard break or the paragraph's end after that ends the
     // line with it, rather than making an empty line of its own. A soft
     // hyphen there hangs too, its break taken without a hyphen: on the next
-    // line, with nothing before it, it would show a hyphen alone.
+    // line, with nothing before it, it would show a hyphen alone. A hanging
+    // space separator that opens a padded item does not hang its padding:
+    // after a break, it starts the next line; with none before it, it stays,
+    // and the line counts its padding.
     void endOverfull(uint j)
     {
         uint e = j;
+        size_t item = p.itemOf(j - 1);
         while (e < n && (kinds[e] == SegmentKind.space || kinds[e] == SegmentKind.preservedSpace
                 || kinds[e] == SegmentKind.tab || kinds[e] == SegmentKind.zeroWidthBreak
                 || kinds[e] == SegmentKind.softHyphen || flags[e] & SegmentFlag.hangs))
+        {
+            if (flags[e] & SegmentFlag.hangs && p.itemOf(e) != item)
+            {
+                item = p.itemOf(e);
+                if (p.itemInfo[item].extraWidth != 0 && flags[e - 1] & SegmentFlag.breakAfter)
+                    break;
+            }
             ++e;
+        }
         if (e < n && kinds[e] == SegmentKind.hardBreak)
             ++e;
         else if (e < n) // up to the last break among them, if any
@@ -183,6 +194,14 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
                 --e;
         line.end = Cursor(e, 0);
         line.forced = e >= n || (flags[e - 1] & SegmentFlag.mandatory) != 0;
+        // The padding of the separators kept.
+        item = p.itemOf(j - 1);
+        foreach (s; j .. e)
+            if (flags[s] & SegmentFlag.hangs && p.itemOf(s) != item)
+            {
+                item = p.itemOf(s);
+                line.width += p.itemInfo[item].extraWidth;
+            }
     }
 
     // Through what boundary a segment past the line still fits (see `fitsAhead`).
@@ -203,15 +222,11 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
             w += widths[i];
             break;
         case SegmentKind.preservedSpace:
-            // Kept white space after a hanging space separator: the padding
-            // it opened is charged (and hangs, with it, where the line wraps).
-            w += pending + widths[i];
-            pending = 0;
+            w += widths[i];
             held = true;
             break;
         case SegmentKind.tab:
-            w = p.tabEnd(w + pending);
-            pending = 0;
+            w = p.tabEnd(w);
             held = true;
             break;
         case SegmentKind.zeroWidthBreak:
@@ -232,21 +247,44 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
         case SegmentKind.text:
         case SegmentKind.box:
             const item = p.itemOf(i);
-            const own = item != lastItem ? p.itemInfo[item].extraWidth : 0;
+            const extra = item != lastItem ? p.itemInfo[item].extraWidth : 0;
             const segW = c ? widths[i] - p.clusterPrefix(i, c) : widths[i];
             if (f & SegmentFlag.hangs)
             {
                 // U+3000 and its kind: shown once something follows, and
-                // hanging, as a pre-wrap space does, at the line's end. The
-                // padding of an item it opens is charged with what follows
-                // it: where it hangs, the padding hangs with it.
-                pending += own;
+                // hanging, as a pre-wrap space does, at the line's end. Only
+                // the glyph hangs (CSS Text 3 §4.1.3): the padding of an item
+                // it opens is the line's like any content, and must fit. If
+                // it does not, the line ends at its last break, or before
+                // the separator after content with none; on a line with
+                // nothing before it, it overflows.
+                if (extra != 0)
+                {
+                    const through = w + extra;
+                    if (!(through <= limit || i < fitsThrough
+                            || (fitsThrough = fitsAhead(p, i, through, limit, segW)) > i))
+                    {
+                        if (brk.segment != uint.max)
+                        {
+                            line.end = brk;
+                            line.width = brkWidth;
+                            line.hyphenated = brkHyphen;
+                            return true;
+                        }
+                        if (content)
+                        {
+                            line.end = Cursor(i, c);
+                            line.width = shown;
+                            return true;
+                        }
+                    }
+                    shown = w = through;
+                }
                 w += segW;
                 lastItem = item;
                 held = true;
                 break;
             }
-            const extra = own + pending;
             const through = w + extra + segW;
             // What shows nothing (a bidi control, a joiner) ends no line on
             // its own: before anything visible it is held, whatever its
@@ -257,7 +295,6 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
                 || (fitsThrough = fitsAhead(p, i, through, limit)) > i)
             {
                 w += extra + segW;
-                pending = 0;
                 shown = w;
                 lastItem = item;
                 content |= !hidden;
@@ -371,16 +408,17 @@ A line fits when its content up to each break opportunity fits, which a
 segment that runs past the line can still do when a later negative advance
 (letter spacing tighter than the glyphs) brings the pen back before the next
 opportunity: as the chunks measure it. Segment `j` brings the line's advance
-to `through`; returns the boundary after the opportunity that ends what
-fits, or 0. Asked only once a segment does not fit: with no negative
+to `through`, and `hung` more that hangs (a space separator's glyph, after
+its item's padding); returns the boundary after the opportunity that ends
+what fits, or 0. Asked only once a segment does not fit: with no negative
 advance, nothing after it fits either. Kept out of line, off the walker's
 path.
 */
 pragma(inline, false)
-private uint fitsAhead(ref const Prepared p, uint j, float through, float limit) @safe pure nothrow @nogc
+private uint fitsAhead(ref const Prepared p, uint j, float through, float limit, float hung = 0) @safe pure nothrow @nogc
 {
     const n = p.length;
-    float s = through, content = through;
+    float s = through + hung, content = through;
     size_t item = p.itemOf(j);
     for (;;)
     {
@@ -391,8 +429,11 @@ private uint fitsAhead(ref const Prepared p, uint j, float through, float limit)
         {
         case SegmentKind.text:
         case SegmentKind.box:
+            // An item's padding is content; a hanging separator's glyph is not.
             const next = p.itemOf(j);
-            s += (next != item ? p.itemInfo[next].extraWidth : 0) + p.widths[j];
+            if (next != item && p.itemInfo[next].extraWidth != 0)
+                content = s += p.itemInfo[next].extraWidth;
+            s += p.widths[j];
             item = next;
             if (!(p.flags[j] & SegmentFlag.hangs))
                 content = s;
@@ -511,7 +552,7 @@ next line's start; pre-wrap spaces and tabs before a newline do.
 float naturalWidth(ref const Prepared p) @safe pure nothrow @nogc
 {
     const pre = p.options.whiteSpace == WhiteSpace.preWrap;
-    float best = 0, w = 0, shown = 0, pending = 0;
+    float best = 0, w = 0, shown = 0;
     size_t lastItem = size_t.max;
     bool lineStart = true; // collapsible spaces never start a line, as in `nextLine`
     foreach (i; 0 .. p.length)
@@ -524,15 +565,11 @@ float naturalWidth(ref const Prepared p) @safe pure nothrow @nogc
         case SegmentKind.hardBreak:
             break;
         case SegmentKind.space:
+        case SegmentKind.preservedSpace:
             w += p.widths[i];
             break;
-        case SegmentKind.preservedSpace: // charges the padding a hanging separator opened, as in `nextLine`
-            w += pending + p.widths[i];
-            pending = 0;
-            break;
         case SegmentKind.tab:
-            w = p.tabEnd(w + pending);
-            pending = 0;
+            w = p.tabEnd(w);
             break;
         case SegmentKind.zeroWidthBreak:
         case SegmentKind.softHyphen:
@@ -540,18 +577,14 @@ float naturalWidth(ref const Prepared p) @safe pure nothrow @nogc
         case SegmentKind.text:
         case SegmentKind.box:
             const item = p.itemOf(i);
-            if (item != lastItem)
-                pending += p.itemInfo[item].extraWidth;
+            // An item's padding shows, before a hanging space separator
+            // too; the separator itself is shown once something follows.
+            if (item != lastItem && p.itemInfo[item].extraWidth != 0)
+                shown = w += p.itemInfo[item].extraWidth;
             lastItem = item;
             w += p.widths[i];
-            // A hanging space separator is shown once something follows,
-            // the padding of an item it opens with it, as in `nextLine`.
             if (!(p.flags[i] & SegmentFlag.hangs))
-            {
-                w += pending;
-                pending = 0;
                 shown = w;
-            }
             break;
         }
         if (p.kinds[i] == SegmentKind.hardBreak || p.flags[i] & SegmentFlag.mandatory)
@@ -559,7 +592,7 @@ float naturalWidth(ref const Prepared p) @safe pure nothrow @nogc
             const line = pre ? w : shown;
             if (line > best)
                 best = line;
-            w = shown = pending = 0;
+            w = shown = 0;
             lineStart = true;
             lastItem = size_t.max;
         }
@@ -1341,12 +1374,12 @@ The chunks, the general path and `countLines` agree.
 }
 
 /*
-The padding of an item a hanging space separator (U+3000) opens hangs with
-it: charged with what follows it on the line (text, a box, kept white
-space), never where the separator hangs. `nextLine`, `naturalWidth` and
-`lineRuns` agree. (The property tests' minimised cases: layout charged the
-padding where the separator hung, `naturalWidth` did not, and `lineRuns`
-placed a tab after the separator from a pen without it.)
+A hanging space separator's glyph hangs; the padding of an item it opens
+does not (CSS Text 3 §4.1.3 hangs glyphs, never box decorations): the line
+counts it wherever it sits, at a wrap, at the paragraph's end, before a tab.
+`nextLine`, `naturalWidth` and `lineRuns` agree. (The property tests'
+minimised cases: layout once charged the padding where `naturalWidth` did
+not, and `lineRuns` placed a tab after the separator from a pen without it.)
 */
 @("text_layout.layout.nextLine.hangingSeparatorPadding")
 @safe nothrow @nogc unittest
@@ -1360,22 +1393,66 @@ placed a tab after the separator from a pen without it.)
     LineRange line;
     const pre = PrepareOptions(whiteSpace: WhiteSpace.preWrap);
     float painted(in LineRange l) => lineRuns!((LineRun r) {})(p, l, PaintOptions(keepSpaces: true));
-    // Hanging at a wrap: the line is "e" alone.
+    // After an overflowing "e" and a break: the padded item starts the next line.
     InlineItem[2] wrapped = [InlineItem.of("e ", f), InlineItem.of("\u3000\u05E9", f, false, 40)];
     assert(prepareInline(e, p, wrapped[]).hasValue);
     assert(nextLine(p, 0, Cursor.init, line) && line.width == 5 && painted(line) == 5);
-    // Hanging at the paragraph's end: no width, and no natural width.
+    assert(line.end == Cursor(2, 0));
+    // At the paragraph's end: the glyph hangs, the padding counts.
     InlineItem[1] alone = [InlineItem.of("\u3000", f, false, 1)];
     assert(prepareInline(e, p, alone[]).hasValue);
-    assert(nextLine(p, float.infinity, Cursor.init, line) && line.width == 0 && painted(line) == 0);
-    assert(naturalWidth(p) == 0);
-    // Counted while it fits at a pre-wrap paragraph's end: still no padding.
+    assert(nextLine(p, float.infinity, Cursor.init, line) && line.width == 1 && painted(line) == 1);
+    assert(naturalWidth(p) == 1);
+    // Counted while it fits at a pre-wrap paragraph's end, the padding too.
     InlineItem[2] counted = [InlineItem.of("a", f), InlineItem.of("\u3000", f, false, 40)];
     assert(prepareInline(e, p, counted[], pre).hasValue);
-    assert(nextLine(p, 100, Cursor.init, line) && line.width == 15 && painted(line) == 15);
-    // Followed by a tab: shown, its padding before it moving the tab's stop.
+    assert(nextLine(p, 100, Cursor.init, line) && line.width == 55 && painted(line) == 55);
+    // Followed by a tab: its padding before it moving the tab's stop.
     InlineItem[1] tabbed = [InlineItem.of("\u3000\t\u0301", f, false, 7.5)];
     assert(prepareInline(e, p, tabbed[], pre).hasValue);
     assert(nextLine(p, 0, Cursor.init, line) && line.width == 45 && painted(line) == 45);
     assert(naturalWidth(p) == 45);
+}
+
+/*
+Where a hanging space separator opens a padded item and the padding does
+not fit, the line breaks before the item, as Chromium, Firefox and WebKit
+do; were the padding to hang with the separator, the line would keep both.
+Where it fits, the line counts it, the separator hanging after it.
+*/
+@("text_layout.layout.nextLine.hangingSeparatorPaddingFits")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.paint : LineRun, lineRuns;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar, 10 px U+3000
+    Prepared p;
+    char[256] buf;
+    InlineItem[2] items = [InlineItem.of("ab ", f), InlineItem.of("\u3000cd", f, false, 20)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    // 15 + 20 > 30: "ab" alone, then the padding and the separator, then
+    // "cd" with the padding again (it is charged on every line).
+    assert(lines(e, p, 30, buf) == "ab||cd"); // a hanging separator is not in a line's text
+    LineRange line;
+    assert(nextLine(p, 30, Cursor.init, line) && line.width == 10);
+    assert(nextLine(p, 30, line.end, line) && line.width == 20);
+    assert(nextLine(p, 30, line.end, line) && line.width == 30);
+    // 15 + 20 <= 40: the padding counts, the separator hangs.
+    assert(lines(e, p, 40, buf) == "ab|cd");
+    assert(nextLine(p, 40, Cursor.init, line) && line.width == 35);
+    assert(lineRuns!((LineRun r) {})(p, line) == 35);
+    assert(lineStats(p, 40) == LineStats(2, 35) && countLines(p, 30) == 3);
+    // Without "cd", the padding counts at the paragraph's end too.
+    InlineItem[2] last = [InlineItem.of("ab ", f), InlineItem.of("\u3000", f, false, 20)];
+    assert(prepareInline(e, p, last[]).hasValue);
+    assert(naturalWidth(p) == 35);
+    assert(lines(e, p, 30, buf) == "ab|\u3000");
+    // An ideograph before it allows no break before U+3000: the line
+    // breaks at the opportunity before the ideograph.
+    InlineItem[2] cjk = [InlineItem.of("\u4e2d\u4e2d", f), InlineItem.of("\u3000\u4e2d", f, false, 20)];
+    assert(prepareInline(e, p, cjk[]).hasValue);
+    assert(lines(e, p, 35, buf) == "\u4e2d|\u4e2d|\u4e2d");
+    assert(lines(e, p, 40, buf) == "\u4e2d\u4e2d|\u4e2d");
 }
