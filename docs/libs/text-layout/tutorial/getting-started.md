@@ -36,6 +36,7 @@ Lay it out as often as you like, at any width:
 const m = layout(p, 320, 22);       // m.lineCount, m.height
 const s = lineStats(p, 320);        // s.maxLineWidth: shrink-wrap a bubble to it
 const natural = naturalWidth(p);    // the width with no wrapping at all
+const narrowest = p.minContent;     // the widest word: no line narrower holds it whole
 ```
 
 To draw, walk the lines and their runs. `lineText` is a slice of the prepared
