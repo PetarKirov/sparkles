@@ -637,6 +637,10 @@ private string checkImpl(ref TextEngine e, const ref Fonts fonts, const ref Case
         const n = generalLines(*general, w, widest);
         if (countLines(*fast, w) != n)
             return format!"countLines: at %s, %s lines; the segment walker %s"(w, countLines(*fast, w), n);
+        foreach (budget; [0, 1, 2, n / 2, n, n + 1])
+            if (countLines(*fast, w, budget) != (budget < n ? budget : n))
+                return format!"countLines: at %s under a budget of %s, %s lines; the segment walker %s"(w, budget,
+                    countLines(*fast, w, budget), n);
         const stats = lineStats(*fast, w);
         if (stats.lineCount != n || !(abs(stats.maxLineWidth - widest) <= 1e-5f * (1 + abs(widest))))
             return format!"lineStats: at %s, %s; the segment walker %s lines, widest %s"(w, stats, n, widest);

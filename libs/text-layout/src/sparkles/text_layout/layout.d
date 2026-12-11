@@ -482,8 +482,22 @@ LineStats lineStats(ref const Prepared p, float maxWidth) @safe pure nothrow @no
 
 /// The line count at `maxWidth`.
 size_t countLines(ref const Prepared p, float maxWidth) @safe pure nothrow @nogc
+    => countLines(p, maxWidth, size_t.max);
+
+/**
+The line count at `maxWidth`, stopping at `budget` lines: the count, or
+`budget` when the paragraph has at least that many (ask for one more line
+than a clamp allows to learn whether it is cut). The work is bounded by the
+budget, not the paragraph: the chunk fast path and the general walker it
+falls back to share one early exit, after each line they count.
+*/
+size_t countLines(ref const Prepared p, float maxWidth, size_t budget) @safe pure nothrow @nogc
 {
     size_t lines;
+    if (budget == 0)
+        return 0;
+    // The one early exit, after every line counted: the fast path's and the walker's.
+    pragma(inline, true) bool full() => ++lines >= budget;
     if (p.chunked)
     {
         // The hot loop: a line is chunks while their content fits.
@@ -509,14 +523,16 @@ size_t countLines(ref const Prepared p, float maxWidth) @safe pure nothrow @nogc
                 {
                     if (!nextLineGeneral(p, maxWidth, at, line))
                         return lines;
-                    ++lines;
+                    if (full())
+                        return lines;
                     at = line.end;
                 }
                 while (at.cluster != 0 || at.segment < p.length && p.chunkOf_[at.segment] == noChunk);
                 i = at.segment < p.length ? p.chunkOf_[at.segment] : n;
                 continue;
             }
-            ++lines;
+            if (full())
+                return lines;
             w += chunks[i].trail;
             ++i;
             while (i < n)
@@ -532,7 +548,8 @@ size_t countLines(ref const Prepared p, float maxWidth) @safe pure nothrow @nogc
     }
     LineRange line;
     for (Cursor at; nextLine(p, maxWidth, at, line); at = line.end)
-        ++lines;
+        if (full())
+            break;
     return lines;
 }
 
@@ -1568,4 +1585,52 @@ scalars, which ends no line, counts with the run after it.
         assert(prepare(e, p, text, f, pre).hasValue);
         fitsExactly(text);
     }
+}
+
+/*
+A budgeted count is the full count cut at the budget: on the chunk fast
+path, on the general walker alone, and where the fast path hands lines to
+the walker (a word wider than the line, a leading hanging separator, a
+hidden scalar) and takes the next one back; in `pre-wrap`, on the walker.
+*/
+@("text_layout.layout.countLines.budget")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar, 10 px an ideograph and U+3000
+    static immutable string[6] texts = ["the quick brown fox jumps over the lazy dog",
+        "a extraordinarily long words interleave with short ones",
+        "x\u200By\u200Bz overlongwordoverlongword q", "one",
+        "\u4E2D\u4E2D\u3000\u4E2D\u4E2D\u3000\u3000\u4E2D a\u3000b", "a \u2066bcd efghijklmn \u2066 o"];
+    static immutable PrepareOptions[2] modes = [PrepareOptions.init,
+        PrepareOptions(whiteSpace: WhiteSpace.preWrap)];
+    foreach (mode; modes)
+        foreach (text; texts)
+        {
+            Prepared fast, slow;
+            assert(prepare(e, fast, text, f, mode).hasValue);
+            assert(prepare(e, slow, text, f, mode).hasValue);
+            slow.dropChunkIndex();
+            foreach (w; [0f, 7, 20, 33, 50, 64, 1000])
+            {
+                // The general walker alone, line by line (`nextLine` without the chunk index).
+                size_t walked(size_t budget)
+                {
+                    size_t k;
+                    LineRange line;
+                    for (Cursor at; k < budget && nextLine(slow, w, at, line); at = line.end)
+                        ++k;
+                    return k;
+                }
+                const total = countLines(fast, w);
+                assert(walked(size_t.max) == total, text);
+                foreach (budget; 0 .. total + 3)
+                {
+                    const want = budget < total ? budget : total;
+                    assert(countLines(fast, w, budget) == want, text);
+                    assert(walked(budget) == want, text);
+                }
+            }
+        }
 }
