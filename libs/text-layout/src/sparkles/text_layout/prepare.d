@@ -252,6 +252,8 @@ struct Prepared
     package bool unshaped_;
     package PrepareOptions options_;
     package ulong revision_;
+    // The widest unbreakable run (CSS min-content), found while preparing.
+    package float minContent_ = 0;
 
     @disable this(this);
 
@@ -483,6 +485,7 @@ struct Prepared
     void clear()
     {
         revision_ = 0;
+        minContent_ = 0;
         tabStop_ = tabMinAdvance_ = 0;
         baseLevel_ = 0;
         hasBidi_ = multiItem_ = irregularChunks_ = unshaped_ = false;
@@ -536,6 +539,24 @@ struct Prepared
 
     /// Whether lines can be filled chunk by chunk (see `Chunk`).
     bool chunked() const => chunks_.length != 0;
+
+    /**
+    The paragraph's min-content width (CSS Sizing 3 §5.1): its widest run
+    between two break opportunities a line takes, as a line holding only
+    that run reports it (where letter spacing pulls the pen back, the
+    widest the pen reaches at a visible segment in it, which the line must
+    fit). White space that hangs at a wrap does not count: collapsible
+    spaces, `pre-wrap` spaces and tabs, and the glyph of a hanging space
+    separator (U+3000 and its kind); an item's padding, a soft-hyphen
+    break's hyphen and white space inside the run do. A segment that shows
+    nothing (only scalars shaping hides) ends no line of its own: it is
+    measured with the run after it, and after white space alone, with that
+    white space, then shown. Found while preparing, so asking costs a load.
+    Not `lineStats(p, 0).maxLineWidth`: at width 0 a word wider than its
+    line breaks between clusters (`overflow-wrap: break-word`), which
+    min-content does not consider.
+    */
+    float minContent() const => minContent_;
 
     // Marks the cluster `clusterAdvances_[g]` joined to the next, as a face
     // that kerns or ligates it would have (for tests: it copies the block).
@@ -822,8 +843,280 @@ LayoutResult!size_t prepareInline(ref TextEngine engine, ref Prepared dst, scope
     if (r.hasError)
         dst.clear();
     else
+    {
         dst.revision_ = nextRevision();
+        dst.minContent_ = minContentOf(dst);
+    }
     return r;
+}
+
+/*
+The widest run between two break opportunities (`Prepared.minContent`), as
+`nextLine` fills a line holding it, at a width it fits: a line must fit each
+visible segment as the pen reaches it (its widest such prefix counts, wider
+than the run where a later advance pulls the pen back); an item's padding
+counts once per line it reaches, before a hanging separator's glyph too. A
+line ends at a break once it shows something (a soft hyphen's adding its
+hyphen), the white space before the break hanging.
+
+Before anything is shown a line ends at no break of its own accord: white
+space, or a segment of scalars shaping hides, alone shows nothing, and is
+taken whatever its width. After a line that showed something, the white
+space up to the next hidden or visible segment hangs on it, and a line
+starts at the last break before that segment. From there, and from the
+paragraph's start or a forced break, the line runs on, a hidden segment
+showing everything before it; a later break starts a line too where this
+line recorded it (it holds white space: `pre-wrap` spaces, tabs, a hanging
+separator) or where the line before may have taken the hidden segment. The
+widest such start is kept as a running maximum, so the pass stays linear. At
+the visible segment, a line holding white space ends at its recorded break
+where the segment does not fit; one holding none takes the segment, and the
+run goes on from the widest such start.
+*/
+private float minContentOf(ref const Prepared p) @safe pure nothrow @nogc
+{
+    // The widest line from some start: its width, and the item it reached.
+    static struct Reach
+    {
+        float w = -float.infinity;
+        size_t lastItem = size_t.max;
+
+        bool any() const => w > -float.infinity;
+        void widen(in Reach r)
+        {
+            if (r.w > w)
+                this = r;
+        }
+    }
+    float best = 0;
+    void note(float width)
+    {
+        if (width > best)
+            best = width;
+    }
+    // A line showing something: its width, what it shows, its last item.
+    float w = 0, shown = 0;
+    size_t lastItem = size_t.max;
+    bool content;
+    // Before anything shows: the widest starts holding no white space
+    // (`bare`), and holding some, with no break since (`open`: the break
+    // is not recorded, a soft hyphen's never is) or with one (`closed`). `tail`: just after a break
+    // that ended a line showing something, whose white space hangs on it,
+    // so a line starts at the last break before the first segment it
+    // cannot take. `afterShown`: that line may also take what follows, a
+    // hidden segment, and end at any later break (a soft hyphen's with its
+    // hyphen, `prevShown` its width before it).
+    Reach bare, open, closed, fr = Reach(0);
+    bool frAtStart = true, tail, afterShown;
+    float prevW = 0, prevShown = 0;
+    size_t prevItem = size_t.max;
+    void restart(bool afterContent)
+    {
+        if (afterContent)
+        {
+            prevW = w;
+            prevShown = shown;
+            prevItem = lastItem;
+        }
+        content = false;
+        tail = afterShown = afterContent;
+        bare = open = closed = Reach.init;
+        fr = Reach(0);
+        frAtStart = true;
+    }
+    foreach (i; 0 .. p.length)
+    {
+        const k = p.kinds_[i];
+        const f = p.flags_[i];
+        const item = p.itemOf(i);
+        const width = p.widths_[i];
+        const extra = p.itemInfo_[item].extraWidth;
+        const hidden = k == SegmentKind.text && (f & SegmentFlag.hidden) != 0;
+        const hangs = (f & SegmentFlag.hangs) != 0;
+        if (content)
+        {
+            // The run of a line showing something, to its next break.
+            final switch (k)
+            {
+            case SegmentKind.space:
+            case SegmentKind.preservedSpace:
+                w += width;
+                break;
+            case SegmentKind.tab:
+                w = p.tabEnd(w);
+                break;
+            case SegmentKind.text:
+            case SegmentKind.box:
+                if (item != lastItem && extra != 0)
+                    note(shown = w += extra);
+                lastItem = item;
+                w += width;
+                if (!hangs)
+                    note(shown = w);
+                break;
+            case SegmentKind.softHyphen:
+                if (f & SegmentFlag.breakAfter)
+                {
+                    note(shown + p.itemInfo_[item].hyphenWidth);
+                    restart(true);
+                }
+                continue;
+            case SegmentKind.zeroWidthBreak:
+            case SegmentKind.hardBreak:
+                break;
+            }
+            if (f & SegmentFlag.mandatory || k == SegmentKind.hardBreak)
+                restart(false);
+            else if (f & SegmentFlag.breakAfter)
+                restart(true);
+            continue;
+        }
+        // Nothing shown yet. `fr`: a line starting at the last break, kept
+        // apart from `bare` until it takes a text or a box, as it takes the
+        // item's padding anew; `frAtStart` while nothing is in it, when it
+        // skips collapsible spaces.
+        Reach through(Reach r)
+        {
+            if (r.any)
+            {
+                r.w += (item != r.lastItem ? extra : 0) + width;
+                r.lastItem = item;
+            }
+            return r;
+        }
+        // The widest start through segment `i`.
+        Reach next()
+        {
+            Reach r = through(bare);
+            r.widen(through(fr));
+            fr = Reach.init;
+            return r;
+        }
+        // The widest start, before segment `i`.
+        Reach start()
+        {
+            Reach r = bare;
+            r.widen(fr);
+            fr = Reach.init;
+            return r;
+        }
+        final switch (k)
+        {
+        case SegmentKind.space:
+            // Collapsible spaces never start a line.
+            bare.w += width;
+            if (!frAtStart)
+                fr.w += width;
+            open.w += width;
+            closed.w += width;
+            prevW += width;
+            break;
+        case SegmentKind.preservedSpace:
+        case SegmentKind.tab:
+            open.widen(start());
+            bare = Reach.init;
+            if (k == SegmentKind.tab)
+            {
+                if (open.any)
+                    open.w = p.tabEnd(open.w);
+                if (closed.any)
+                    closed.w = p.tabEnd(closed.w);
+                prevW = p.tabEnd(prevW);
+            }
+            else
+            {
+                open.w += width;
+                closed.w += width;
+                prevW += width;
+            }
+            break;
+        case SegmentKind.text:
+        case SegmentKind.box:
+            if (hangs)
+            {
+                // Its padding shows; its glyph hangs. Padding must fit:
+                // the line before takes it or a line starts here.
+                open.widen(start());
+                bare = Reach.init;
+                closed = through(closed);
+                if (open.any && item != open.lastItem && extra != 0)
+                {
+                    note(open.w += extra);
+                    tail = false;
+                }
+                open.lastItem = item;
+                open.w += width;
+                if (item != prevItem)
+                    prevShown = prevW += extra;
+                prevItem = item;
+                prevW += width;
+                break;
+            }
+            if (hidden)
+            {
+                // Shows nothing, and shows everything before it.
+                tail = false;
+                bare = next();
+                open = through(open);
+                closed = through(closed);
+                note(bare.w); // (a missing start is -infinity, never the widest)
+                note(open.w);
+                note(closed.w);
+                prevW += (item != prevItem ? extra : 0) + width;
+                prevItem = item;
+                prevShown = prevW;
+                break;
+            }
+            // The first visible segment: from the widest start holding no
+            // white space, or failing one, from the white space.
+            Reach from = next();
+            from.widen(through(open));
+            if (!from.any)
+                from = through(closed);
+            note(shown = w = from.w);
+            lastItem = from.lastItem;
+            content = true;
+            if (f & SegmentFlag.mandatory)
+                restart(false);
+            else if (f & SegmentFlag.breakAfter)
+                restart(true);
+            continue;
+        case SegmentKind.softHyphen:
+            // No break before anything shown; the line before may end here.
+            if (f & SegmentFlag.breakAfter && afterShown)
+            {
+                note(prevShown + p.itemInfo_[item].hyphenWidth);
+                bare.widen(fr);
+                fr = Reach(0);
+                frAtStart = true;
+            }
+            else
+                frAtStart = false;
+            continue;
+        case SegmentKind.zeroWidthBreak:
+        case SegmentKind.hardBreak:
+            frAtStart = false;
+            break;
+        }
+        if (f & SegmentFlag.mandatory || k == SegmentKind.hardBreak)
+            restart(false);
+        else if (f & SegmentFlag.breakAfter)
+        {
+            if (tail)
+                bare = open = closed = fr = Reach.init; // all before hangs on the line before
+            closed.widen(open); // recorded now
+            open = Reach.init;
+            // A line may start here where this line recorded the break (it
+            // holds white space), or where the line before may end.
+            if (tail || closed.any || afterShown)
+            {
+                bare.widen(fr);
+                fr = Reach(0);
+                frAtStart = true;
+            }
+        }
+    }
+    return best;
 }
 
 private shared ulong lastRevision;

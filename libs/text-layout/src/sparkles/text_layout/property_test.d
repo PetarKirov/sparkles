@@ -650,6 +650,15 @@ private string checkImpl(ref TextEngine e, const ref Fonts fonts, const ref Case
         if (!close(natural, widest))
             return format!"naturalWidth: %s, but the widest unbounded line is %s"(natural, widest);
     }
+    {
+        // At min-content every run fits: no line breaks inside a segment or is wider.
+        const m = fast.minContent;
+        LineRange l;
+        size_t k;
+        for (Cursor at; nextLine(*general, m, at, l) && k < 1_000_000; at = l.end, ++k)
+            if (l.end.cluster != 0 || !(l.width <= m + fitEpsilon))
+                return format!"minContent: %s, but line %s at it is %s"(m, k, show(l));
+    }
 
     // Measure against paint, greedy lines.
     foreach (i, l; lines)

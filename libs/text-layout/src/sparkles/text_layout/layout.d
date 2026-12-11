@@ -1482,3 +1482,90 @@ Where it fits, the line counts it, the separator hanging after it.
     assert(lines(e, p, 35, buf) == "\u4e2d|\u4e2d|\u4e2d");
     assert(lines(e, p, 40, buf) == "\u4e2d\u4e2d|\u4e2d");
 }
+
+/*
+Min-content is the widest run between break opportunities: at that width no
+line needs an emergency break (none ends inside a segment, none is wider),
+and just below it one does. White space hanging at a wrap does not count, a
+hanging separator's glyph neither, its item's padding does; a run of hidden
+scalars, which ends no line, counts with the run after it.
+*/
+@("text_layout.prepare.minContent")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar, 10 px an ideograph and U+3000
+    Prepared p;
+    // At `minContent` every line fits whole; 1 px less, some line does not.
+    void fitsExactly(string what)
+    {
+        const m = p.minContent;
+        LineRange line;
+        for (Cursor at; nextLine(p, m, at, line); at = line.end)
+            assert(line.end.cluster == 0 && line.width <= m, what);
+        bool split;
+        for (Cursor at; nextLine(p, m - 1, at, line); at = line.end)
+            split |= line.end.cluster != 0 || line.width > m - 1;
+        assert(split, what);
+    }
+    assert(prepare(e, p, "the quick brown fox", f).hasValue);
+    assert(p.minContent == 25);
+    assert(lineStats(p, 0).maxLineWidth == 5, "at 0 every word breaks between clusters");
+    assert(prepare(e, p, "  lead  and trail  ", f).hasValue && p.minContent == 25);
+    assert(prepare(e, p, "hy\u00ADphen\u00ADation", f).hasValue && p.minContent == 25); // "phen-"
+    const pre = PrepareOptions(whiteSpace: WhiteSpace.preWrap);
+    assert(prepare(e, p, "ab  cd", f, pre).hasValue && p.minContent == 10);
+    // A tab before a wrap hangs, as pre-wrap spaces do.
+    assert(prepare(e, p, "a\tb", f, pre).hasValue && p.minContent == 5);
+    assert(prepare(e, p, "", f).hasValue && p.minContent == 0);
+    InlineItem[2] items = [InlineItem.of("ab", f, true, 6), InlineItem.of(" cdef", f)];
+    assert(prepareInline(e, p, items[]).hasValue && p.minContent == 20);
+    fitsExactly("padded atom");
+    // U+3000 hangs; the padding of the item it opens counts, on the line it
+    // opens and again on the next ("cd" after the padding: 30).
+    InlineItem[2] hanging = [InlineItem.of("ab ", f), InlineItem.of("\u3000cd", f, false, 20)];
+    assert(prepareInline(e, p, hanging[]).hasValue && p.minContent == 30);
+    fitsExactly("hanging separator");
+    assert(prepare(e, p, "ab\u3000\u3000cdef", f).hasValue && p.minContent == 20);
+    // A hidden scalar ends no line: it counts with what follows it.
+    InlineItem[2] hidden = [InlineItem.of("\u2066", f), InlineItem.of("w", f)];
+    assert(prepareInline(e, p, hidden[]).hasValue && p.minContent == 10);
+    fitsExactly("hidden");
+    // After white space alone, it joins that line, the white space then shown;
+    // after a soft hyphen with nothing shown before it, no break is taken.
+    // (The property tests' minimised cases.)
+    assert(prepare(e, p, "\u2009 \u202C", f).hasValue && p.minContent == 15);
+    fitsExactly("separator, space, hidden");
+    assert(prepare(e, p, " \u2066", f, pre).hasValue && p.minContent == 10);
+    fitsExactly("pre-wrap space, hidden");
+    assert(prepare(e, p, "\t\u00ADl", f, pre).hasValue && p.minContent == 45);
+    fitsExactly("tab, soft hyphen");
+    // White space, then what shows nothing: the line goes on past every break.
+    assert(prepare(e, p, " \u00AD\u202D", f, pre).hasValue);
+    fitsExactly("pre-wrap space, soft hyphen, hidden");
+    assert(prepare(e, p, "\t \t\u202D", f, pre).hasValue);
+    fitsExactly("tabs, hidden");
+    InlineItem[2] heldHidden = [InlineItem.of(" \u3000", f), InlineItem.of("\u200F", f)];
+    assert(prepareInline(e, p, heldHidden[], pre).hasValue && p.minContent == 20);
+    fitsExactly("space, ideographic space, hidden");
+    // A line may start at a hidden segment after held white space, or after a
+    // zero-width space: what follows counts from there.
+    InlineItem[2] flag = [InlineItem.of("\u6587 \t \u202C", f), InlineItem.of("\U0001F1F8", f)];
+    assert(prepareInline(e, p, flag[], PrepareOptions(whiteSpace: WhiteSpace.preWrap, tabSize: 0.001)).hasValue);
+    assert(p.minContent == 15);
+    fitsExactly("tab, hidden, flag");
+    assert(prepare(e, p, "fie\u6587\u3072 \t\u200B\uFE0F\u200B\u00A0e\u0301\u0416eff", f, pre).hasValue);
+    fitsExactly("tab, zero-width spaces, hidden");
+    assert(prepare(e, p, "\u0915 \u3000 \u061C\rVy", f).hasValue);
+    fitsExactly("ideographic space, hidden, carriage return");
+    static immutable string[5] texts = ["a bb ccc dddd", "x\u200Bverylong y", "jump\u00ADing frogs",
+        "\u4E2D\u6587\u3000ab cd\u3000", "a \u2066bcd e"];
+    foreach (text; texts)
+    {
+        assert(prepare(e, p, text, f).hasValue);
+        fitsExactly(text);
+        assert(prepare(e, p, text, f, pre).hasValue);
+        fitsExactly(text);
+    }
+}
