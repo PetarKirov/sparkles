@@ -1106,6 +1106,92 @@ unittest
     assert(resumed == 1);
 }
 
+@("fiberPark.ring.aWakeAHeldRetryReapsStillEndsTheParkedWait")
+@system
+unittest
+{
+    import core.time : Duration;
+    import sparkles.base.sync.seam : WakeCount;
+    import sparkles.event_horizon.backend.probe : LoopMode;
+    import sparkles.event_horizon.op : Completion;
+    import sparkles.event_horizon.sched : FiberTask;
+    import sparkles.test_runner.skip : skipTest;
+
+    // A tick drains its inboxes, then writes a ring sleep whose wait a stray
+    // wake ended (EFP7); the queue is full and the kernel refuses the flush
+    // once, so the held submission reaps (EFP22) and consumes the loop's
+    // wake, here an idle nudge with no post behind it. The tick must not
+    // then park as if nothing had happened. Cooperative mode, where a
+    // completion is posted on the way out of any syscall, lets that reap
+    // see the wake at all.
+    LoopConfig cfg;
+    cfg.backend.mode = LoopMode.cooperative;
+    cfg.backend.sqEntries = 2;
+    Sched s;
+    schedOrSkip(s, SchedOptions(fiberPark: FiberPark.ring), cfg);
+    scope (success) s.destroy(); // a failed run is abandoned instead
+    if (!s.ringPark)
+        skipTest("the ring path needs the futex operations (Linux 6.7)");
+    static if (!__traits(hasMember, typeof(s.loop.testBackend()), "testRefusals"))
+        skipTest("the backend cannot refuse a submission on cue");
+    else
+    {
+        auto waker = s.loop.waker();
+        assert(waker.hasValue);
+
+        Semaphore sem;
+        FiberTask sleeper;
+        bool stop;
+        uint nudges;
+        assert(!s.spawn(() {
+            sleeper = Sched.tryCurrent();
+            sem.acquire();
+        }).hasError);
+        assert(!s.spawn(() {
+            while (!stop)
+            {
+                s.parkUntilWake();
+                ++nudges;
+            }
+        }).hasError);
+        cast(void) s.tick(); // both park; the sleep's wait is written
+        assert(s.loop.inFlight == 1 && nudges == 0);
+
+        // A stray wake ends the written wait during a busy tick, which
+        // requeues the sleep without nudging the idle waiter.
+        assert(!s.spawn(() {
+            NativePlatform.seamWake(sleeper.park.word, WakeCount.all);
+        }).hasError);
+        cast(void) s.tick();
+        assert(s.loop.inFlight == 0, "the stray wake was not reaped in the busy tick");
+
+        // The queue fills with timers; the nudge lands; the next flush is
+        // refused once.
+        static void noop(void*, ref Completion) nothrow @nogc {}
+        assert(s.loop.submitAfter(1.seconds, &noop, null).hasValue);
+        assert(s.loop.submitAfter(1.seconds, &noop, null).hasValue);
+        waker.value.wake();
+        s.loop.testBackend.testRefusals = 1;
+
+        const start = MonoTime.currTime;
+        cast(void) s.tick(500.msecs);
+        assert(s.loop.testBackend.testRefusals == 0, "the flush was not refused");
+        cast(void) s.tick(Duration.zero);
+        assert(nudges == 1, "the tick parked on a wake its own retry had reaped");
+        assert(MonoTime.currTime - start < 400.msecs);
+
+        stop = true;
+        sem.release();
+        waker.value.wake();
+        const until = MonoTime.currTime + 5.seconds;
+        while (s.liveFibers != 0 || s.loop.inFlight != 0)
+        {
+            assert(MonoTime.currTime < until, "the test's fibers and timers never ended");
+            cast(void) s.tick(100.msecs);
+        }
+    }
+}
+
 @("fiberPark.ring.aForeignWakeBeforeTheSubmissionPointSubmitsNothing")
 @system
 unittest

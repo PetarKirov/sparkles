@@ -809,6 +809,20 @@ if (isCompletionBackend!Backend)
     /// not treat that as deadlock.
     bool wakerArmed() const @safe pure nothrow @nogc => _wakeArmed;
 
+    /**
+    Whether a wake completion was dispatched since the last call, which
+    clears it. A reap outside the owner's wait (`submitHeld`'s retry, or
+    a busy tick's, fiber-parker.md EFP9 and EFP22) can consume the wake
+    that announced a post the owner has not drained yet, or an idle nudge
+    that carries no post at all; the owner asks before it parks.
+    */
+    bool takeWakeDispatched() @safe pure nothrow @nogc
+    {
+        const was = _wakeDispatched;
+        _wakeDispatched = false;
+        return was;
+    }
+
     /// The loop's monotonic clock.
     MonoTime now() const => MonoTime.currTime;
 
@@ -861,6 +875,7 @@ private:
         // tearing down. Wakes carry no payload by design.
         if (slot.cls == OpClass.wake)
         {
+            _wakeDispatched = true;
             static if (fdWaker)
             if (!wakeIsNative)
             {
@@ -1102,6 +1117,8 @@ private:
     WakeCell* _wakeCell;
     bool _nativeWakeAllowed = true;
     bool _wakeShutdown;
+    /// A wake completion was dispatched (`takeWakeDispatched`).
+    bool _wakeDispatched;
     uint _cancelInFlight;
     /// The pending-cancel set: a doubly linked list threaded through the
     /// slots' `pendPrev`/`pendNext` (indices; `uint.max` = none), FIFO.
@@ -1113,6 +1130,8 @@ private:
     /// mechanics), and make the next implicit flush fail hard.
     package bool testHoldCancels;
     package int testFlushErrno;
+    /// Test seam: the backend, for a test that drives it below the loop.
+    package ref Backend testBackend() return @safe pure nothrow @nogc => _backend;
     static if (fdWaker)
     {
         int _wakeReadFd = -1;
