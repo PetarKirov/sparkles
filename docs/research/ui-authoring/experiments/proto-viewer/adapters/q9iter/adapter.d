@@ -260,7 +260,8 @@ struct Proto
                         flipRight.toUi(ui).mapKeyed!(k => k, k => ui.animatedCard(key: k, label: cardName(k)))));
             case Page.splitter:
                 return ui.box(layout: Lay(w: Sizing.grow, h: Sizing.grow), children:
-                    ui.splitter(fraction: split, panes: ui.text(text: para), ui.text(text: para)));
+                    ui.splitter(fraction: split, panes: ui.text(text: para, wrap: Wrap.words),
+                        ui.text(text: para, wrap: Wrap.words)));
         }
     }
 
