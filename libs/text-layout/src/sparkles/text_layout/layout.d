@@ -194,14 +194,23 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
                 --e;
         line.end = Cursor(e, 0);
         line.forced = e >= n || (flags[e - 1] & SegmentFlag.mandatory) != 0;
-        // The padding of the separators kept.
+        // The padding of the separators kept, and all before it: only their
+        // glyphs hang, as in a line that fits.
         item = p.itemOf(j - 1);
+        float through = line.width;
         foreach (s; j .. e)
+        {
             if (flags[s] & SegmentFlag.hangs && p.itemOf(s) != item)
             {
                 item = p.itemOf(s);
-                line.width += p.itemInfo[item].extraWidth;
+                if (p.itemInfo[item].extraWidth != 0)
+                    line.width = through += p.itemInfo[item].extraWidth;
             }
+            if (kinds[s] == SegmentKind.tab)
+                through = p.tabEnd(through);
+            else if (kinds[s] != SegmentKind.hardBreak)
+                through += widths[s];
+        }
     }
 
     // Through what boundary a segment past the line still fits (see `fitsAhead`).
@@ -1398,6 +1407,23 @@ not, and `lineRuns` placed a tab after the separator from a pen without it.)
     assert(prepareInline(e, p, wrapped[]).hasValue);
     assert(nextLine(p, 0, Cursor.init, line) && line.width == 5 && painted(line) == 5);
     assert(line.end == Cursor(2, 0));
+    // After an overflowing ideograph with no break before it: it stays, and
+    // the line counts the thin space before its padding too.
+    InlineItem[2] kept = [InlineItem.of("文 ", f), InlineItem.of("　", f, false, 7.5)];
+    assert(prepareInline(e, p, kept[]).hasValue);
+    assert(nextLine(p, 0, Cursor.init, line) && line.width == 22.5 && painted(line) == 22.5);
+    // Before a soft hyphen's hyphen, the padding counts too.
+    InlineItem[2] hyphened = [InlineItem.of("́", f), InlineItem.of("　­د", f, false, 1)];
+    assert(prepareInline(e, p, hyphened[]).hasValue);
+    assert(nextLine(p, 15, Cursor.init, line) && line.hyphenated && line.width == 11 && painted(line) == 11);
+    // White space narrowed past zero before the padding counts whole, as
+    // anything before content does.
+    Font tight = f;
+    tight.letterSpacing = -12;
+    InlineItem[2] narrowed = [InlineItem.of("oi ", tight), InlineItem.of("　", tight, false, 40)];
+    assert(prepareInline(e, p, narrowed[]).hasValue);
+    // "oi" -14, the space -7, the padding 40; U+3000 (-2) hangs.
+    assert(nextLine(p, float.infinity, Cursor.init, line) && line.width == 19 && painted(line) == 19);
     // At the paragraph's end: the glyph hangs, the padding counts.
     InlineItem[1] alone = [InlineItem.of("\u3000", f, false, 1)];
     assert(prepareInline(e, p, alone[]).hasValue);

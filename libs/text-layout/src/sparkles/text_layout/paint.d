@@ -150,13 +150,13 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
     // count for nothing, as in layout; pre-wrap spaces, tabs and hanging
     // space separators (U+3000) count as far as layout counts them (trimmed
     // below), except before a hyphen, whose line ends at its content. The
-    // padding of an item a hanging separator opens counts, and so does the
-    // white space before it.
+    // padding of an item a hanging separator opens counts, before a hyphen
+    // too, and so does all before it: only the separator's glyph hangs.
     size_t count = spans.length;
     while (count && (spans[count - 1].space || p.flags[spans[count - 1].segment] & SegmentFlag.hangs))
         --count;
     size_t total = count;
-    if (!line.hyphenated)
+    size_t padded; // past the last such separator, or 0
     {
         size_t opened = count ? p.itemOf(spans[count - 1].segment) : size_t.max;
         foreach (k; count .. spans.length)
@@ -164,11 +164,12 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
             {
                 opened = p.itemOf(spans[k].segment);
                 if (p.itemInfo[opened].extraWidth != 0)
-                    total = k + 1;
+                    total = padded = k + 1;
             }
+    }
+    if (!line.hyphenated)
         while (total < spans.length && p.kinds[spans[total].segment] != SegmentKind.space)
             ++total;
-    }
     spans.length = total;
     size_t innerSpaces;
     foreach (ref sp; spans[0 .. count])
@@ -184,9 +185,11 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
         {
             if (i == count && total > count)
             {
-                // Layout's width past the content is the room the trailing white space takes.
-                float room = line.width - x;
-                foreach (ref t; spans[count .. total])
+                // Layout's width past the content is the room the trailing
+                // white space takes (a hyphen's aside).
+                float room = line.width - x
+                    - (line.hyphenated ? p.itemInfo[p.itemOf(line.end.segment - 1)].hyphenWidth : 0);
+                foreach (k, ref t; spans[count .. total])
                 {
                     // A space separator (U+3000) there hangs, but the padding
                     // of an item it opens does not: layout counts it.
@@ -209,8 +212,10 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
                     // space narrowed past zero (letter spacing tighter than a
                     // space) moves the pen back only as far as layout
                     // counted it, and hangs (takes nothing) where it did not.
-                    t.width = t.width >= 0 ? (t.width < room ? t.width : room > 0 ? room : 0)
-                        : (t.width > room ? t.width : room < 0 ? room : 0);
+                    // Before a padded separator, layout counts it whole.
+                    if (count + k + 1 >= padded)
+                        t.width = t.width >= 0 ? (t.width < room ? t.width : room > 0 ? room : 0)
+                            : (t.width > room ? t.width : room < 0 ? room : 0);
                     room -= t.width;
                     x += t.width;
                 }
