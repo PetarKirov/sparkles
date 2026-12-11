@@ -878,7 +878,15 @@ private:
                     _wakeArmed = false;
                 }
             }
-            // A native wake keeps no armed op; nothing to re-arm.
+            // A native wake keeps no armed op; nothing to re-arm. A backend
+            // whose wake op failed in a way it does not re-arm on has no wake
+            // source left, and re-arming would only repeat the failure: that
+            // is a hard backend failure (SPEC §5.2, §5.6).
+            static if (is(typeof(_backend.wakeFailure()) : int))
+                if (wakeIsNative)
+                    if (const failure = _backend.wakeFailure())
+                        fatal(ioError(failure, OpKind.futexWait,
+                            IoErrorStage.completion, "the native wake op failed"));
             return;
         }
 
@@ -2296,13 +2304,24 @@ version (unittest)
         _exit(43);
         assert(0);
     }
+
+    /// 44 for the native wake op's `EBADF` at completion, 45 for anything else.
+    private noreturn exitWithWakeFailure(in IoError why) nothrow @nogc @trusted
+    {
+        import core.stdc.errno : EBADF;
+        import core.sys.posix.unistd : _exit;
+
+        _exit(why.code == EBADF && why.stage == IoErrorStage.completion
+            && why.op == OpKind.futexWait ? 44 : 45);
+        assert(0);
+    }
 }
 
 @("loop.fatal.childBody")
 @system
 unittest
 {
-    import core.time : minutes;
+    import core.time : minutes, msecs;
     import std.process : environment;
 
     // The body of the subprocess tests below: a no-op in the ordinary run,
@@ -2312,12 +2331,40 @@ unittest
         return;
 
     LoopConfig cfg;
-    cfg.fatalHook = mode == "hook" ? &exitWith42 : &exitWith43;
+    cfg.fatalHook = mode == "hook" ? &exitWith42
+        : mode == "wake" ? &exitWithWakeFailure : &exitWith43;
     cfg.backend.sqEntries = 2;
     DefaultLoop loop;
     createOrSkip(loop, cfg);
     if (mode == "hook")
         loop.fatal(ioError(5, OpKind.none, IoErrorStage.submit, "test"));
+
+    // "wake": the native wake op completes with an error it is not re-armed
+    // on. A close of no descriptor carrying its token stands in for a
+    // FUTEX_WAIT the kernel rejects. 46: this host has no native wake.
+    if (mode == "wake")
+    {
+        import core.sys.posix.unistd : _exit;
+
+        static if (hasNativeWake!(typeof(loop._backend)))
+        {
+            auto waker = loop.waker();
+            assert(waker.hasValue);
+            if (!loop.wakeIsNative)
+                _exit(46);
+            // A live timer keeps `runOnce` waiting rather than drained.
+            Seen live;
+            cast(void) loop.submitAfter(1.minutes, &onSeen, &live);
+            assert(loop._backend.flush().hasValue); // room for the stand-in
+            OpSlot slot;
+            assert(loop._backend.trySubmit(OpClose(-1), loop._wakeToken, slot));
+            foreach (_; 0 .. 8)
+                cast(void) loop.runOnce(100.msecs);
+            assert(0, "a failed wake op must end through the hook");
+        }
+        else
+            _exit(46);
+    }
 
     // "flush": the next implicit retry flush fails hard. Two unflushed
     // submissions fill the tiny SQ; the third takes the retry path.
@@ -2352,4 +2399,7 @@ unittest
     assert(runChild("hook") == 42, "a direct fatal() ends through the hook");
     assert(runChild("flush") == 43,
         "a hard error on the implicit retry flush ends through the hook");
+    const wake = runChild("wake");
+    if (wake != 46)
+        assert(wake == 44, "a failed native wake op ends through the hook");
 }
