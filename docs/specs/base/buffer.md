@@ -119,7 +119,7 @@ values. This is unlike `shared_ptr`, where a mutation propagates.
 | `BUF15` | `clear` must take whether to give the block back. The default does — a finished buffer should not sit on memory — but a builder reused across iterations says otherwise and keeps what it reserved. A policy without `Storage.inline` has nothing to revert to and keeps its block either way.                                                                                                                                                                                        | full    |
 | `BUF16` | A mutable element access — `opSlice`, `opIndex`, `front`, `back` — must do no uniqueness work on a `Storage.unique` or inline-only policy, which own their storage by construction, and only an inlined reference-count test on a copy-on-write one, with the clone outlined. A hot loop that indexes a unique buffer must cost what indexing a slice costs.                                                                                                                          | full    |
 | `BUF17` | An append — `put`, `~=`, a growing `length` — that fits a `Storage.unique` buffer's block must store the elements and the length and nothing else: no capacity is computed and no growth path entered until the block is full. A builder refilling a reused buffer must cost what writing a slice costs. An element whose copies are observable (a postblit, a copy constructor, an `opAssign`) is stored as the growth path stores it, so room in the block never changes the value. | full    |
-| `BUF18` | Every element must be destroyed exactly once, whatever residency it passes through. The inline slots share a union with the block, which the language destroys no member of, so a buffer still inline destroys them itself; the move to the heap relocates the elements rather than copying them; and giving the block back restores the inline slots to `T.init` objects before anything assigns over them.                                                                          | full    |
+| `BUF18` | Every element must be destroyed exactly once, whatever residency it passes through. The inline slots share a union with the block, which the language destroys no member of, so a buffer still inline destroys them itself; the move to the heap relocates the elements rather than copying them; and a buffer that gives its block back, or hands it to another buffer, restores its inline slots to `T.init` objects before anything assigns over them.                             | full    |
 
 ## 4. Bounded writing (`WRT`)
 
@@ -392,6 +392,14 @@ dub test :base                        # unit tests, including the escape static 
 dub test :base -- --better-c          # the policies usable without druntime
 nix run .#ci -- examples verify --include-files docs/specs/base/buffer.md
 ```
+
+`BUF18` is checked by `Buffer.inline.elementLifetime`,
+`Buffer.inline.copyConstructedLifetime` and
+`Buffer.releaseStorage.inlineSlotsReinitialized`, each over a unique and a
+copy-on-write policy. The first two count live elements inside `debug` blocks, so
+only a build with `-debug` (the `unittest` build type `dub test` uses) checks
+them; the third asserts in the element's destructor and checks every build that
+keeps assertions.
 
 Each requirement above that concerns a compile-time rejection — `BUF2`, `BUF3`,
 `BUF6`, `BUF7`, `WRT1`, `WRT5`, `TMP1`, `TMP2`, `CST3` — must be pinned by a
