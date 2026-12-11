@@ -7987,6 +7987,157 @@
         ]
       },
       {
+        "text": "Render Hardware Interfaces",
+        "link": "/research/rhi/",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Overview",
+            "link": "/research/rhi/"
+          },
+          {
+            "text": "Concepts",
+            "link": "/research/rhi/concepts"
+          },
+          {
+            "text": "Comparison",
+            "link": "/research/rhi/comparison"
+          },
+          {
+            "text": "No Graphics API",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "The proposal",
+                "link": "/research/rhi/no-graphics-api/"
+              },
+              {
+                "text": "The implementation",
+                "link": "/research/rhi/no-graphics-api/implementation"
+              }
+            ]
+          },
+          {
+            "text": "Native APIs",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "Native APIs, 2023–2026",
+                "link": "/research/rhi/native-apis"
+              },
+              {
+                "text": "WebGPU",
+                "link": "/research/rhi/webgpu"
+              }
+            ]
+          },
+          {
+            "text": "Thin cross-API layers",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "NRI",
+                "link": "/research/rhi/nri"
+              },
+              {
+                "text": "The Forge",
+                "link": "/research/rhi/the-forge"
+              },
+              {
+                "text": "blade",
+                "link": "/research/rhi/blade"
+              }
+            ]
+          },
+          {
+            "text": "Bindless-first",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "Daxa",
+                "link": "/research/rhi/daxa"
+              }
+            ]
+          },
+          {
+            "text": "Tracked cross-API RHIs",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "wgpu",
+                "link": "/research/rhi/wgpu"
+              },
+              {
+                "text": "NVRHI",
+                "link": "/research/rhi/nvrhi"
+              },
+              {
+                "text": "Diligent Engine",
+                "link": "/research/rhi/diligent"
+              },
+              {
+                "text": "SDL GPU",
+                "link": "/research/rhi/sdl-gpu"
+              },
+              {
+                "text": "LLGL",
+                "link": "/research/rhi/llgl"
+              }
+            ]
+          },
+          {
+            "text": "Immediate / legacy-style",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "sokol_gfx",
+                "link": "/research/rhi/sokol-gfx"
+              },
+              {
+                "text": "bgfx",
+                "link": "/research/rhi/bgfx"
+              }
+            ]
+          },
+          {
+            "text": "Engine RHIs",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "Unreal RHI",
+                "link": "/research/rhi/unreal-rhi"
+              },
+              {
+                "text": "Godot RenderingDevice",
+                "link": "/research/rhi/godot-rendering-device"
+              },
+              {
+                "text": "Filament backend",
+                "link": "/research/rhi/filament-backend"
+              },
+              {
+                "text": "Wicked Engine",
+                "link": "/research/rhi/wicked-engine"
+              }
+            ]
+          },
+          {
+            "text": "Sparkles",
+            "collapsed": true,
+            "items": [
+              {
+                "text": "D landscape",
+                "link": "/research/rhi/d-landscape"
+              },
+              {
+                "text": "Sparkles baseline",
+                "link": "/research/rhi/sparkles-baseline"
+              }
+            ]
+          }
+        ]
+      },
+      {
         "text": "Vulkan Bindings & Wrappers",
         "link": "/research/vulkan/",
         "collapsed": true,
