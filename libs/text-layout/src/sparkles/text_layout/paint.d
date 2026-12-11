@@ -661,8 +661,9 @@ version (unittest)
     assert(n == 4 && xs == [0f, 17, 32, 47] && split == 59);
 }
 
-// Pre-wrap spaces that layout counts at a line's end are painted, and
-// counted, as far as layout counts them.
+// Pre-wrap spaces that layout counts at a line's end (before a forced
+// break) are painted, and counted, as far as layout counts them; where the
+// line wraps they hang, and take none.
 @("text_layout.paint.lineRuns.preWrapTrailingSpaces")
 @safe nothrow @nogc unittest
 {
@@ -680,13 +681,20 @@ version (unittest)
     const kept = lineRuns!((LineRun r) { xs[n] = r.x; ws[n++] = r.width; })(p, line, PaintOptions(keepSpaces: true));
     assert(n == 2 && xs == [0f, 5] && ws == [5f, 10] && kept == 15);
 
-    // Wrapped: the spaces count up to the line's width, no further.
+    // Before a forced break past the line's width: up to it, no further.
+    assert(nextLine(p, 10, Cursor.init, line) && line.forced && line.width == 10);
+    n = 0;
+    const clipped = lineRuns!((LineRun r) { xs[n] = r.x; ws[n++] = r.width; })(p, line,
+        PaintOptions(keepSpaces: true));
+    assert(n == 2 && xs == [0f, 5] && ws == [5f, 5] && clipped == 10);
+
+    // Wrapped: the spaces hang, and take no room.
     assert(prepare(e, p, "ab   cd", f, o).hasValue);
-    assert(nextLine(p, 20, Cursor.init, line) && !line.forced && line.width == 20);
+    assert(nextLine(p, 20, Cursor.init, line) && !line.forced && line.width == 10);
     n = 0;
     const wrapped = lineRuns!((LineRun r) { xs[n] = r.x; ws[n++] = r.width; })(p, line,
         PaintOptions(keepSpaces: true));
-    assert(n == 2 && xs == [0f, 10] && ws == [10f, 10] && wrapped == 20);
+    assert(n == 2 && xs == [0f, 10] && ws == [10f, 0] && wrapped == 10);
 }
 
 // Each pre-wrap paragraph keeps its own direction: a right-to-left one

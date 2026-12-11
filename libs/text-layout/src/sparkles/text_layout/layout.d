@@ -152,7 +152,10 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
     bool content;         // the line holds something visible
     bool held;            // or preserved white space, which shows too
 
-    // The width a pre-wrap line ending in spaces reports: they count while they fit.
+    // The width a line ending at a forced break or the paragraph's end
+    // reports. Pre-wrap white space there hangs conditionally (CSS Text 3
+    // §4.1.3): it counts while it fits. Where a line wraps it hangs
+    // whatever the mode, and the line reports `shown` (see `brkWidth`).
     float hangWidth() => pre ? (w <= limit ? w : (shown > maxWidth ? shown : maxWidth)) : shown;
 
     // Ends a line whose last piece overflows it at segment `j`. White space
@@ -294,11 +297,13 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
             line.forced = true;
             return true;
         }
-        // A break before anything to show would end an empty line.
+        // A break before anything to show would end an empty line. White
+        // space before a wrap hangs unconditionally, pre-wrap spaces and
+        // tabs too: the line reports what it shows.
         if (f & SegmentFlag.breakAfter && (content || held))
         {
             brk = Cursor(i + 1, 0);
-            brkWidth = kind == SegmentKind.preservedSpace || kind == SegmentKind.tab ? hangWidth() : shown;
+            brkWidth = shown;
             brkHyphen = false;
         }
     }
@@ -1052,10 +1057,11 @@ opportunity stays on it. The chunks and the general path agree.
     assert(prepare(e, fast, "\u200Bbbbb", f).hasValue);
     assert(lines(e, fast, 10, buf) == "\u200Bbb|bb");
     assert(countLines(fast, 10) == 2);
-    // Pre-wrap spaces are something to show: a break after them ends a line.
+    // Pre-wrap spaces are something to show: a break after them ends a
+    // line, which they hang past (it reports no width).
     assert(prepare(e, fast, "  bbbb", f, PrepareOptions(whiteSpace: WhiteSpace.preWrap)).hasValue);
     LineRange line;
-    assert(nextLine(fast, 15, Cursor.init, line) && line.end == Cursor(1, 0) && line.width == 10);
+    assert(nextLine(fast, 15, Cursor.init, line) && line.end == Cursor(1, 0) && line.width == 0);
     assert(countLines(fast, 15) == 3);
 }
 
@@ -1082,4 +1088,49 @@ opportunity stays on it. The chunks and the general path agree.
     LineRange line;
     for (Cursor at; nextLine(slow, float.nan, at, line); at = line.end)
         assert(line.width == line.width);
+}
+
+/*
+Pre-wrap white space at a line's end hangs as CSS Text 3 §4.1.3 hangs it:
+unconditionally where the line wraps (spaces and tabs alike, and a line of
+nothing else reports no width), conditionally before a forced break or at
+the paragraph's end, where it counts as far as it fits. Chromium and
+Firefox both do: right-aligned, a wrapped line ends at its last letter,
+and a line before a newline keeps its spaces' room.
+*/
+@("text_layout.layout.nextLine.preWrapSpacesHangAtWrap")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.paint : LineRun, lineRuns;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar
+    Prepared p;
+    const o = PrepareOptions(whiteSpace: WhiteSpace.preWrap);
+    char[256] buf;
+    LineRange line;
+    // Spaces before a wrap: the line reports "abc" alone.
+    assert(prepare(e, p, "abc   defgh", f, o).hasValue);
+    assert(lines(e, p, 40, buf) == "abc|defgh");
+    assert(nextLine(p, 40, Cursor.init, line) && !line.forced && line.width == 15);
+    assert(lineRuns!((LineRun r) {})(p, line) == 15);
+    assert(lineStats(p, 40).maxLineWidth == 25);
+    // More spaces than the line is wide: the same.
+    assert(prepare(e, p, "abc            defgh", f, o).hasValue);
+    assert(nextLine(p, 40, Cursor.init, line) && line.end == Cursor(2, 0) && line.width == 15);
+    // A tab before a wrap hangs too.
+    assert(prepare(e, p, "abc\tdefghijk", f, o).hasValue);
+    assert(nextLine(p, 50, Cursor.init, line) && !line.forced && line.width == 15);
+    assert(lineRuns!((LineRun r) {})(p, line) == 15);
+    // A line of spaces alone, wrapped: nothing to show, no width.
+    assert(prepare(e, p, "  bbbb", f, o).hasValue);
+    assert(nextLine(p, 15, Cursor.init, line) && line.end == Cursor(1, 0) && line.width == 0);
+    // Before a newline, and at the paragraph's end, spaces count while they fit.
+    assert(prepare(e, p, "abc   \nx", f, o).hasValue);
+    assert(nextLine(p, 100, Cursor.init, line) && line.forced && line.width == 30);
+    assert(nextLine(p, 20, Cursor.init, line) && line.forced && line.width == 20);
+    assert(prepare(e, p, "abc   ", f, o).hasValue);
+    assert(nextLine(p, 100, Cursor.init, line) && line.width == 30);
+    assert(naturalWidth(p) == 30);
 }
