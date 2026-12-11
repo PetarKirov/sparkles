@@ -85,6 +85,8 @@ are proposed names for the contract, not existing public symbols.
 4. Candidate measurement and final realization use the same resolved typography,
    boundary context and adjustment decisions. Exact means exact for that declared
    discrete model, not for unknown fonts or an unsearched typographic continuum.
+   Whatever the model, a line's reported width is the advance its painted glyphs
+   take (TL-059).
 5. One immutable source snapshot underlies logical identities, projections and
    layout results. Reflow changes geometry, not source identity.
 6. Results commit atomically into caller-owned storage; limits and arithmetic
@@ -460,6 +462,24 @@ A shaped line contains positioned glyph occurrences referencing immutable font
 instances, object rectangles, source/cluster maps, anchors, baseline, advance and
 ink bounds. It has no renderer handles. Overfull advance, protruding ink and object
 ink overflow are distinct observations; visual clipping belongs to the consumer.
+
+**TL-059: Measure equals paint.** The width a layout reports for a line **must**
+equal the summed advance of the glyphs a painter draws for that line's runs, with
+every requested adjustment applied. This holds whether the painter draws glyphs
+the layout delivers or shapes each run it is given in one call. The equality
+**must** hold across shaping-call seams, fallback faces, bidi reordering,
+justification, a soft hyphen's break, tabs, letter spacing, separators and inline
+item edges with their padding. Break positions are chosen against reported widths,
+so where shaping a span whole differs from shaping its parts, composition **must**
+either measure the parts as they are drawn or offer no break between them.
+Equality is exact in base's `LayoutUnit` (TL-019). A result reported in
+floating-point pixels **may** differ only by the rounding of summing the same
+advances in another order.
+
+_Rationale:_ A line measured narrower than it paints overruns its measure or its
+neighbour; one measured wider breaks early and leaves a gap. Hit-testing and
+selection read the reported geometry under TL-025, so any difference also puts a
+click on the wrong glyph.
 
 **TL-022: Independent caches.** Caller-owned font resource/shape caches **must** be
 independent of paragraph candidate/width/layout caches. A width change **may** reuse

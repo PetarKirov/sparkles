@@ -18,8 +18,9 @@ from shaped composition and publication handoff evidence.
 
 [The specification](./SPEC.md) owns requirements and [the plan](./PLAN.md) owns
 milestone state. All scenarios here are **planned and unverified** unless a scoped
-evidence record says otherwise. No test names below imply an existing test symbol
-or executable package. Documentation publication and link checks cannot certify
+evidence record says otherwise. No scenario label below implies an existing test
+symbol or executable package; the evidence ledger names the tests that exist.
+Documentation publication and link checks cannot certify
 paragraph correctness.
 
 A layout's shape and its reference shape can share the same font engine. Such a
@@ -237,6 +238,19 @@ when feasible; stable logical-order residual distribution is observable at glyph
 origins. For insufficient shrink/stretch, explicit overfull/ragged policy reports
 its residual while strict policy rejects. Clipping must not masquerade as fit.
 
+**S7 — Measure equals paint (TL-059).** Lay a paragraph out at a sweep of widths,
+greedy and optimal. For every line, shape each painted run again outside the
+layout, in the face and direction the run names and in one call, as a painter
+does; sum the advances with the requested justification applied. The sum must
+equal the reported line width. The paragraphs cover a word longer than one shaping
+call with a kerned pair astride the seam, a line starting inside such a word,
+fallback across faces, mixed-direction lines, justified and overfull lines, a
+soft-hyphen break, `pre-wrap` tabs, negative letter spacing, paragraph separators
+and padded inline items. Where two layout paths exist, such as a whole-chunk fast
+path and a segment walker, both report the same breaks and widths. Measuring a
+word whole while allowing a break inside it must fail a retained fixture whose
+shaped whole differs from its parts.
+
 ### Interaction and consumer surfaces
 
 **I1 — Source, cluster and glyph identity (TL-004/TL-023/TL-038/TL-045/TL-054).** Use a decomposed
@@ -378,15 +392,28 @@ arithmetic case and an engine failure that would otherwise appear as zero glyphs
 
 ## 3. Evidence ledger
 
-| Requirement area                   | Scenario IDs | Status     | Evidence and remaining gap                                                                                                                                                                                                                                                       |
-| ---------------------------------- | ------------ | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Shaped-flow slice (TL-M3, first)   | none         | delivered  | `libs/text-layout` tests, `libs/text-layout/src/sparkles/text_layout/real_fonts_test.d` over the bundled fonts, `libs/text-layout/examples/corpus-bench.d`, the ten `apps/text-demos` pages ([the slice](./PLAN.md#_1-progress-and-dependencies)); none of them a scenario below |
-| Plan/projection/ownership          | P1–P5, R1    | unverified | The slice is ahead of TL-M1 and runs none of these; TL-004, TL-007 and TL-009 remain open                                                                                                                                                                                        |
-| Base analysis and cell integration | A1–A4, C1    | unverified | Planned; dependency conformance and historical cell probes are not integration proof                                                                                                                                                                                             |
-| Real contextual shaping and caches | S1–S6, R1    | unverified | The slice shapes real fonts, but not across segment boundaries (TL-016); a pinned font corpus is required                                                                                                                                                                        |
-| Source/visual interaction          | I1–I4, C1    | unverified | Planned; no real-font caret/reflow consumer capture supplied                                                                                                                                                                                                                     |
-| Publication typography             | U1–U5        | unverified | Planned; actual vertical/elongation/math capabilities and host integration required                                                                                                                                                                                              |
-| Alternatives/page/export seam      | F1–F5        | unverified | Planned; no complete alternative search or host handoff executed                                                                                                                                                                                                                 |
+| Requirement area                   | Scenario IDs | Status     | Evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------------------------------- | ------------ | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Shaped-flow slice (TL-M3, first)   | none         | delivered  | `libs/text-layout` tests, `libs/text-layout/src/sparkles/text_layout/real_fonts_test.d` over the bundled fonts, `libs/text-layout/examples/corpus-bench.d`, the ten `apps/text-demos` pages ([the slice](./PLAN.md#the-delivered-slice)); none of them a scenario below                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Plan/projection/ownership          | P1–P5, R1    | unverified | The slice is ahead of TL-M1 and runs none of these; TL-004, TL-007 and TL-009 remain open                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Base analysis and cell integration | A1–A4, C1    | unverified | Planned; dependency conformance and historical cell probes are not integration proof                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Real contextual shaping and caches | S1–S6, R1    | unverified | The slice shapes real fonts, but not across segment boundaries (TL-015, TL-017) and picks fallback faces by coverage (TL-016); a pinned font corpus is required                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Measure equals paint (TL-059)      | S7           | partial    | Real fonts: `text_layout.realFonts.emergencyBreaksMatchPaint`, `text_layout.realFonts.measuredInResolvedDirection`. Fixed face: `text_layout.paint.lineRuns.agreesWithLayout`, `text_layout.paint.lineRuns.hyphenFace`, `text_layout.paint.lineRuns.justifyShrinksInProportion`, `text_layout.justify.breakLines.paintStretchesAsSolved`, `text_layout.justify.breakLines.overfullPaintedNatural`, `text_layout.justify.breakLines.separatorTakesNoWidth`. Fast path against walker: `text_layout.layout.fastPathAgrees`, `text_layout.layout.nextLine.atomicThenSpace`, `text_layout.layout.nextLine.negativeAdvances`, `text_layout.layout.nextLine.noEmptyLineBeforeContent`, `text_layout.layout.nextLine.nanWidth`. Gaps: below the table |
+| Source/visual interaction          | I1–I4, C1    | unverified | Planned; no real-font caret/reflow consumer capture supplied                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Publication typography             | U1–U5        | unverified | Planned; actual vertical/elongation/math capabilities and host integration required                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Alternatives/page/export seam      | F1–F5        | unverified | Planned; no complete alternative search or host handoff executed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+
+**TL-059's gaps.** The paragraphs are hand-picked; step 1 of
+[the delivery order](./PLAN.md#delivery-order-after-the-slice) generates them. The
+real-font tests cover one face's shaping-call seams and kerning, not fallback or
+mixed-direction lines end to end, which only the fixed face covers. Each run is
+reshaped through the layout's own engine, not by the renderer that draws it
+(`sparkles:ui-vulkan`'s canvas). Widths are compared as `float` within 0.01 px,
+not in `LayoutUnit`.
+
+At `ed65b1bd5` on x86_64-linux, `dub test :text-layout` filtered to the tests the
+row names passed with real fonts from `$SPARKLES_FONTS_PATH`: fourteen tests, as
+the filter also matched `text_layout.layout.nextLine.separatorTakesNoWidth`.
 
 Specification revisions carry no behavioral evidence. Documentation build and link
 checks never change a behavioral row to verified.
@@ -395,6 +422,7 @@ checks never change a behavioral row to verified.
 | ------------------------------------- | ----------------------------------------------------- | -------------------- |
 | TL-001–TL-038, reviewed 2026-10-04    | nothing: no compiler, test, renderer or paragraph run | none                 |
 | TL-039–TL-058 split out, TL-052 added | nothing: no compiler, test, renderer or paragraph run | none                 |
+| TL-059 and S7 added                   | nothing: no compiler, test, renderer or paragraph run | none                 |
 
 Each subsequent evidence entry records requirement IDs, scenario/test and execution
 count, source revision or explicit dirty-tree snapshot, exact command, environment,
@@ -424,7 +452,7 @@ claims in the specification.
 | Review                    | Revision and scope                                                                                                                      | Result                                                                        |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | Independent, read-only    | TL-001–TL-038 as reviewed 2026-10-04: paragraph validation, provider/state identities, font integration, visual maps, publication seams | no blocking defect after scoped rechecks; no implementation executed          |
-| Recheck of the split text | TL-039–TL-058, including TL-052's cell-grid reordering rule                                                                             | open: gates owner acceptance ([plan](./PLAN.md#_1-progress-and-dependencies)) |
+| Recheck of the split text | TL-039–TL-059, including TL-052's cell-grid reordering rule                                                                             | open: gates owner acceptance ([plan](./PLAN.md#_1-progress-and-dependencies)) |
 
 | Finding                                                                       | Disposition                    | Contract and falsifying trace                                                           |
 | ----------------------------------------------------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------- |

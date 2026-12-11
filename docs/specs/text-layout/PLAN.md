@@ -9,18 +9,26 @@ reviewed: 2026-10-04
 ## Abstract
 
 This plan delivers paragraph composition in independently executable slices. A
-font-independent rich paragraph plan comes first; physical text composition waits
-for real font matching and shaping, not a placeholder provider. Later slices add
-interaction and publication interfaces with actual-font and host-boundary evidence.
+first shaped-flow slice over real fonts exists: it prepares a paragraph once and
+lays it out at any width by arithmetic. The slices after it put a property and
+differential harness around that slice in CI, give measurement and renderers one
+shaped glyph-run contract, and move the engine into the toolkit's widgets before
+interaction and publication interfaces. Fixed-object plans, cell-grid integration
+and publication typography remain specified but unscheduled.
 
 ## Introduction
 
 The [specification](./SPEC.md) owns the behavioral requirements, [testing](./testing.md)
 owns acceptance scenarios and evidence, and [decisions](./decisions.md) owns the
-architectural trade-offs. This is the sole milestone tracker for text-layout. Its
-slices run from Stage 0 review through fixed-object plans (TL-M1), cell-grid
-integration (TL-M2), shaped flow (TL-M3), interaction (TL-M4), publication
-typography (TL-M5) and the alternatives/page/export handoff (TL-M6).
+architectural trade-offs. This is the sole milestone tracker for text-layout.
+
+Its milestones keep the names the contract was planned with: Stage 0 review,
+fixed-object plans (TL-M1), cell-grid integration (TL-M2), shaped flow (TL-M3),
+interaction (TL-M4), publication typography (TL-M5) and the alternatives, page and
+export handoff (TL-M6). Delivery did not follow that numbering. The first shaped
+flow slice of TL-M3 shipped before TL-M1 and TL-M2, and the owner's order in
+[§1](#delivery-order-after-the-slice) sequences what follows it. Sections 3–8 keep
+each milestone's obligations and acceptance, whatever its place in that order.
 
 ## 1. Progress and dependencies
 
@@ -30,39 +38,147 @@ font integration are separate gates; passing one does not imply another.
 | Gate                                                | State                                                                       | Passes when                                                                                                  |
 | --------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Owner approves owned text foundations and this seam | passed (scope discussion, 2026-10-04)                                       | —                                                                                                            |
-| Independent contract review of the specification    | passed through TL-038 ([testing](./testing.md#independent-contract-review)) | a recheck covers TL-039–TL-058, split from reviewed text, and TL-052's cell-grid reordering rule             |
+| Independent contract review of the specification    | passed through TL-038 ([testing](./testing.md#independent-contract-review)) | a recheck covers TL-039–TL-059, split from reviewed text, and TL-052's cell-grid reordering rule             |
 | Owner acceptance of the specification               | pending                                                                     | the owner records acceptance after Stage 0's exit gate                                                       |
 | `libs/font` exists with real shaping                | passed (font M4 and M7 delivered)                                           | [font M4](../font/PLAN.md#m4-shaping) and [font M7](../font/PLAN.md#m7-discovery-and-fallback) are delivered |
-| `libs/text-layout` exists                           | passed (2026-12-09, a shaped-flow slice; see below)                         | TL-M1 delivers its first executable operation                                                                |
+| `libs/text-layout` exists                           | passed (2026-12-09, the shaped-flow slice below)                            | a slice delivers its first executable paragraph operation                                                    |
 
-| Slice                                                   | State                                         | Delivery prerequisite                                                                           |
-| ------------------------------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Stage 0: contract review and bounded feasibility        | contract review complete; feasibility pending | Repaired-trace review recorded in testing.md; experiments require actual base/font capabilities |
-| TL-M1: fixed-object plan and projections                | not started                                   | Stage 0; actual base rich primitive/solver APIs                                                 |
-| TL-M2: analysis and cell-grid paragraph integration     | not started                                   | Actual base owned Unicode/cell behavior and conformance                                         |
-| TL-M3: real shaped-flow paragraphs                      | in progress (first slice delivered)           | Actual font M2/M4/M7; contextual measurement feasibility                                        |
-| TL-M4: source/visual interaction and consumer cutover   | not started                                   | TL-M2/TL-M3 for each enabled mode                                                               |
-| TL-M5: publication typography and object composition    | not started                                   | TL-M3/TL-M4; actual font publication capabilities                                               |
-| TL-M6: alternatives, fragmentation and page/export seam | not started                                   | Actual base exact alternatives; TL-M5 for enabled typography                                    |
+The slices, in delivery order:
 
-**The first shaped-flow slice (2026-12-09).** By the owner's decision, a
-pixel paragraph engine was delivered ahead of TL-M1 and TL-M2 to give
-`sparkles` a counterpart to pretext's prepare/layout split
-([comparison](../../research/text-layout/comparison.md)). `libs/text-layout`
-prepares paragraphs over base's UAX #14, #29 and #9 and font's HarfBuzz shaping
-(real faces, variable instances, per-grapheme fallback), lays them out by
-arithmetic at fixed or varying widths, and yields lines' runs in visual order.
-It follows TL-001's ownership rules. It does not yet implement TL-004's
-snapshot identities, TL-007's atomic publication (a failed call leaves the
-destination empty rather than unchanged), TL-009's declared limits, or the
-contextual measurement across segment boundaries of TL-016. Those remain open
-in TL-M3, and the slice is not a TL-M1 deliverable. Evidence:
-`libs/text-layout` tests (including `real_fonts_test.d` over the bundled
-fonts), `libs/text-layout/examples/corpus-bench.d`, and the ten demo pages of
-`apps/text-demos`.
+| Slice                                                     | State                                                                   | Delivery prerequisite                                                                           |
+| --------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Stage 0: contract review and bounded feasibility          | contract review complete; feasibility pending                           | Repaired-trace review recorded in testing.md; experiments require actual base/font capabilities |
+| TL-M3: real shaped-flow paragraphs                        | in progress: [the slice](#the-delivered-slice) delivered, the rest open | Actual font M2/M4/M7; contextual measurement feasibility                                        |
+| Steps 1–3 of [the order](#delivery-order-after-the-slice) | not started                                                             | The delivered slice; step 2 belongs to the UI-Q9 work, step 3 to design-system M9               |
+| TL-M4: source/visual interaction and consumer cutover     | not started; step 4                                                     | TL-M2/TL-M3 for each enabled mode; step 2's glyph-run contract                                  |
+| TL-M6: alternatives, fragmentation and page/export seam   | not started; step 4, after TL-M4                                        | Actual base exact alternatives; TL-M5 only for typography a request enables                     |
 
-Package dependencies and delivery dependencies are different. The proposed package
-imports base and font. TL-M1's fixed-object operations must execute without loading
+These milestones hold no place in the owner's order. Each starts only when the owner
+schedules it or a consumer needs it:
+
+| Slice                                                | State       | Delivery prerequisite                                   |
+| ---------------------------------------------------- | ----------- | ------------------------------------------------------- |
+| TL-M1: fixed-object plan and projections             | not started | Stage 0; actual base rich primitive/solver APIs         |
+| TL-M2: analysis and cell-grid paragraph integration  | not started | Actual base owned Unicode/cell behavior and conformance |
+| TL-M5: publication typography and object composition | not started | TL-M3/TL-M4; actual font publication capabilities       |
+
+### The delivered slice
+
+By the owner's decision, a pixel paragraph engine was delivered ahead of TL-M1 and
+TL-M2 (2026-12-09), as `sparkles`' counterpart to pretext's prepare/layout split
+([comparison](../../research/text-layout/comparison.md)). It is the first TL-M3
+slice. It is not a TL-M1 deliverable, and TL-M1 is not renamed to cover it.
+
+**What it implements.** Each item names the public entry point that carries it.
+
+- **Preparation** (`prepare`, `prepareInline`). White space is normalized as CSS
+  `white-space: normal` or `pre-wrap` does. Line-break opportunities come from
+  base's UAX #14 (`lineOpportunities`), grapheme clusters from base, and bidi
+  levels from base's UAX #9 (`resolveBidiParagraph`). The text is cut into
+  _segments_, the units a line is filled with, each measured through
+  `sparkles:font`'s HarfBuzz cluster shaper at any variable-font instance, shaped
+  in its resolved direction, a script run at a time, in shaping calls of at most
+  `maxClusterGlyphs` clusters. A `FontStack` picks a face per grapheme cluster.
+  Inline items carry styled text, atomic runs, fixed-width objects, padding and
+  letter spacing; soft hyphens, zero-width spaces, tabs and forced breaks are
+  segments of their own.
+- **Greedy layout** (`nextLine`, with `layout`, `lineStats`, `walkLines`,
+  `naturalWidth` and `lineText` over it) at fixed or per-line widths. A word too
+  wide for its line breaks between clusters shaping does not join. A chunked fast
+  path fills lines whole chunks at a time and agrees with the segment walker.
+- **Optimal breaking** (`OptimalBreaker`) lowers a prepared paragraph to boxes,
+  glue and penalties for base's Knuth–Plass solver (`WrapSolver.knuthPlass`).
+- **Paint** (`lineRuns`) yields a line's runs in visual order (UAX #9 L1 and L2),
+  each a slice of the prepared text in one face at one level, justified on request
+  within the breaker's shrink limit.
+- **Width cache** (`RunCache`): each face caches run widths in design units by
+  text and direction, independent of any paragraph, so one entry serves every
+  pixel size.
+
+**Against the contract.** Every requirement below was checked against the code at
+`ed65b1bd5`. The table claims nothing for a requirement it does not name.
+
+| Requirement                     | State in the slice | What the code does                                                                                                                                                       |
+| ------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| TL-001 unique owners            | met                | Unicode through base's UTF, grapheme, line-break, bidi and table modules; shaping through font's cluster shaper; no `std.uni` or `std.utf`                               |
+| TL-002 backend neutrality       | partial            | No window, GPU or atlas; widths are pixels at the caller's font size, with no separate device scale                                                                      |
+| TL-003 explicit mode            | open               | Shaped flow only, implicitly; no request names a mode, and there is no cell-grid mode                                                                                    |
+| TL-004 qualified identities     | open               | `Prepared.revision` is a process-unique preparation number used as a cache key; cursors and lines carry none, and nothing returns `staleIdentity`                        |
+| TL-005 no implicit editing      | open               | Preparation stores normalized text; its byte ranges index that text, not the source, with no provenance map                                                              |
+| TL-007 atomic effects           | open               | A failed preparation leaves the destination empty, not unchanged                                                                                                         |
+| TL-008 structured exhaustion    | partial            | `LayoutErrorKind` names eleven failures; `staleIdentity`, `missingFont`, `workLimit` and the capacity outcomes are absent                                                |
+| TL-009, TL-039 declared limits  | open               | Limits are fixed constants (64 faces, 65 535 items, 4 GiB of text), not declared per request                                                                             |
+| TL-014 whole-paragraph analysis | met for its inputs | UAX #14 and UAX #9 run over the whole normalized paragraph; no tailoring or hyphenation input exists to version                                                          |
+| TL-015 itemization              | open               | Shaping is partitioned at segments, which are break-opportunity units, as well as at face, level and script                                                              |
+| TL-016 context-safe fallback    | open               | Fallback picks a face per grapheme cluster by character-map coverage, not through font's whole-span fallback (FTD5, FTD7)                                                |
+| TL-017, TL-049 exact candidates | open               | A candidate line's width is a sum of separately shaped segments; nothing is shaped across a segment boundary                                                             |
+| TL-018 break safety             | partial            | A word breaks only between clusters shaping does not join; no unsafe-to-break flag is consulted, and paint reshapes rather than realizing a token                        |
+| TL-019 physical scale           | open               | Widths are `float` pixels, not base's `LayoutUnit`; only the optimal breaker converts to the solver's fixed point                                                        |
+| TL-020 line bidi                | partial            | Visual run order per line from resolved levels; alignment is left to the host                                                                                            |
+| TL-021 justification            | partial            | Inner spaces stretch or shrink in proportion within `spaceShrink`; applied adjustments are not reported                                                                  |
+| TL-022 independent caches       | partial            | Each face's width cache is independent of paragraphs and keyed by text and direction; nothing keys on snapshot, projection or base and font revisions                    |
+| TL-023 complete mapping         | open               | Runs carry text slices, item, face and level, but no glyph or cluster identities                                                                                         |
+| TL-024, TL-055 carets           | open               | TL-M4                                                                                                                                                                    |
+| TL-032 alternatives             | open               | One Knuth–Plass optimum, no ranked alternatives                                                                                                                          |
+| TL-051 no silent downgrade      | partial            | A word too wide for its line always breaks between clusters, never inside one; that emergency break is not a request policy                                              |
+| TL-059 measure equals paint     | partial            | Each run's measured width equals its advance shaped again through the engine; the renderer's own shaping is not in the loop ([testing](./testing.md#_3-evidence-ledger)) |
+
+Because the renderer reshapes each run's text rather than drawing glyphs the layout
+measured, the slice holds layout and paint together only through TL-059. Nine
+review rounds of the slice found that rule broken in about three findings of
+five: at shaping-call seams, fallback faces, bidi reordering, justification, soft
+hyphens, tabs, letter spacing, separators and inline item edges. That is why the
+order below starts with a harness that checks it on generated paragraphs and then
+removes the second shaping pass.
+
+Evidence: `libs/text-layout`'s tests, `real_fonts_test.d` over the bundled fonts,
+`libs/text-layout/examples/corpus-bench.d`, the ten demo pages of
+`apps/text-demos`, and the [three-browser comparison](../../research/text-layout/browser-oracle.md),
+a research harness outside CI.
+
+### Delivery order after the slice
+
+The owner set this order once the slice merged. Each step starts when the one
+before it is delivered; step 5 is filler, taken up whenever no other step is
+ready.
+
+| Step | Work                                                                         | Owner                                                                            | Text-layout obligations                                             |
+| ---- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| 1    | A property and differential test harness, run in CI                          | text-layout                                                                      | TL-059 and every row the slice meets or partially meets             |
+| 2    | One shaped glyph-run contract shared by measurement and renderers            | the [UI-Q9](../ui/authoring.md#_16-open-questions) work                          | TL-018 realization, TL-023 glyph identities, TL-025 shared geometry |
+| 3    | Text-layout inside `sparkles:ui` widgets                                     | [design-system M9](../design-system/PLAN.md), [GLY7](../design-system/glyphs.md) | TL-025 and TL-036 for the migrated widgets                          |
+| 4    | Carets, selection and IME (TL-M4), then pagination and PDF handoff (TL-M6)   | text-layout                                                                      | Those milestones' obligations                                       |
+| 5    | Language data: hyphenation patterns, dictionary line breaking, CJK tailoring | decided when taken up                                                            | TL-014's explicit, versioned tailoring and hyphenation inputs       |
+
+**Step 1.** Properties run over generated paragraphs with retained seeds and
+minimized counterexamples ([testing §4](./testing.md#_4-sampling-and-limits-of-evidence)):
+measure equals paint (TL-059), the chunked fast path against the segment walker,
+and greedy against optimal breaking where both must agree. Differential checks
+compare with an independent reference, such as one-line shaping outside the
+engine; the browser comparison needs browsers the CI shell does not carry, so it
+stays research until a CI job can run it. Delivered when these run in CI's
+text-layout tests.
+
+**Step 2.** The painter draws the glyphs the layout measured instead of reshaping a
+run's text, so TL-059 holds by construction rather than by agreement of two
+shaping passes. The contract belongs to the UI-Q9 work that defines what a renderer
+reads from layout; text-layout consumes it.
+
+**Step 3.** GLY7's proportional documentation prose is a shaped-flow paragraph in
+a widget's rect (SPEC §6). The design-system plan gates GLY7 on TL-M3; in this order
+it follows steps 1 and 2 on the delivered slice, not TL-M3's open obligations.
+
+**Step 5.** SPEC §2 assigns hyphenation dictionaries to the document host, and
+base owns UAX #14 and its tailorings; the [browser comparison](../../research/text-layout/browser-oracle.md#what-would-match-the-vote)
+ranks which tailorings matter most.
+
+**TL-M3's open obligations** are not a numbered step. TL-004 and TL-007 are TL-M4
+obligations too, so they land no later than step 4; TL-009 is a TL-M6 obligation as
+well. Contextual measurement (TL-015, TL-017, TL-018) and context-safe fallback
+(TL-016) are unscheduled; step 1's harness is where their failing cases are kept.
+
+Package dependencies and delivery dependencies are different. The package imports
+base and font. TL-M1's fixed-object operations must execute without loading
 font bytes or linking a fabricated engine; organizing those operations into a
 font-independent module is permitted, but creating an empty `font` package to make
 a build succeed is not. A shaped public configuration must not be released until
@@ -72,8 +188,8 @@ instances/metrics; later publication data gates are additional, not substitutes.
 
 Downstream consumers wait on these slices without becoming text-layout milestones.
 [Design-system M9](../design-system/PLAN.md)'s proportional documentation runs
-([GLY7](../design-system/glyphs.md)) wait on TL-M3, which itself waits on font M4
-and M7; no interim `raylib-text` paragraph engine stands in for it.
+([GLY7](../design-system/glyphs.md)) are step 3 above; no interim `raylib-text`
+paragraph engine stands in for text-layout.
 
 ## 2. Stage 0: agreement and experiments
 
@@ -173,7 +289,12 @@ cell measure preserves snapshot-qualified logical identities.
 ## 5. TL-M3: real contextual shaped flow
 
 **Obligations.** TL-001–TL-003, TL-006–TL-009, TL-014–TL-023, TL-037, TL-039–TL-041,
-TL-045 and TL-047–TL-054.
+TL-045, TL-047–TL-054 and TL-059.
+
+**State.** [The delivered slice](#the-delivered-slice) meets TL-001, and TL-014 for
+the inputs it takes; it meets TL-002, TL-008, TL-018, TL-020–TL-022, TL-051 and
+TL-059 in part, and the rest of this milestone's obligations not at all. Its segment-local
+shaping is not the exact contextual provider this milestone delivers.
 
 **Prerequisites.** Real font M2, M4 and M7, including the refined contextual input,
 flags, physical scale and whole-span fallback contracts. The font engine's Unicode
@@ -200,6 +321,10 @@ verified. TL-M1 must not be renamed to satisfy this milestone.
 ## 6. TL-M4: interaction and clean consumer migration
 
 **Obligations.** TL-004–TL-007, TL-013, TL-023–TL-025, TL-036, TL-055, TL-056.
+
+The owner's order names input-method composition with this milestone. The
+specification has no IME requirement, so one is written and reviewed before this
+milestone's acceptance can cover it.
 
 **Deliverable.** Source/glyph/logical/visual mappings, caret affinity, selection and
 raw-source versus visible-text copy. Migrate one actual consumer end-to-end, naming
@@ -239,6 +364,10 @@ line fitting, and unprovided capabilities reject without mutating prior output.
 **Obligations.** TL-032–TL-035, TL-058, and TL-004/TL-007/TL-009/TL-039 for all
 handoff operations.
 
+The owner's order calls this step pagination and PDF. Text-layout's part is the
+fragmentation, page feedback and export handoff; TL-035 leaves PDF serialization,
+font embedding and tagged structure to an export host above it.
+
 **Deliverable.** Real alternative layouts with objective provenance/completeness,
 immutable fragments and revisioned continuations, finite host geometry feedback,
 and glyph/source/logical-order export. Build only a bounded exercise host to prove
@@ -261,7 +390,7 @@ public paragraph operation or actual consumer at the changed path.
 
 Do not add compatibility shims for proposed APIs. When a slice disproves a contract
 assumption, update the owning contract and acceptance scenario before proceeding.
-The next executable work for this tree is Stage 0 review and the real fixed-object
-feasibility experiment once base's relevant implementation exists. Shaped work
-builds on `libs/font`, which exists (see the gates above), and is never
-started by inventing a font library of its own.
+The next executable work for this tree is step 1 of
+[the delivery order](#delivery-order-after-the-slice): the property and
+differential harness in CI. Shaped work builds on `libs/font`, which exists (see
+the gates above), and is never started by inventing a font library of its own.
