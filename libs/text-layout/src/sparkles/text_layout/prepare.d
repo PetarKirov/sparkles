@@ -35,7 +35,7 @@ import sparkles.base.text.unicode_tables : BidiClass, bidiClass, GeneralCategory
 import sparkles.base.text.utf : decodePrefix, decodeToken, UtfMode, UtfReason, UtfStatus, UtfToken, UtfTokenKind;
 
 import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
-import sparkles.text_layout.font : ClusterSlot, FaceId, FaceRole, Font, scriptGroup, TextEngine;
+import sparkles.text_layout.font : ClusterSlot, FaceId, FaceRole, Font, ignorable, scriptGroup, TextEngine;
 import sparkles.text_layout.run_cache : ClusterFlag, RunOutcome, Vec;
 
 /// CSS `white-space`, as far as paragraph layout needs it.
@@ -159,6 +159,11 @@ enum SegmentFlag : ubyte
     /// line may break after: at a line's end it hangs (CSS Text 3 §4.1.3),
     /// as a `pre-wrap` space does; anywhere else it is shown.
     hangs = 32,
+    /// A text segment that shows nothing: every scalar in it is one shaping
+    /// hides (a bidi control, a joiner, a variation selector). It may
+    /// advance (letter spacing, a face that gives it a width), but a line
+    /// holding nothing else would show nothing.
+    hidden = 64,
 }
 
 /// Where a piece draws nothing (white space, controls).
@@ -1105,6 +1110,17 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
             w = measureSegment(engine, p, info.font, start, end, k0, k1, only, alone);
             if (hanging)
                 f |= SegmentFlag.hangs;
+            {
+                bool shows;
+                foreach (ref t; tokens[k0 .. k1])
+                    if (t.kind != UtfTokenKind.scalar || !ignorable(t.scalar))
+                    {
+                        shows = true;
+                        break;
+                    }
+                if (!shows)
+                    f |= SegmentFlag.hidden;
+            }
             if (clusterIndex[seg] != p.clusterAdvances_.length && !items[item].atomic)
             {
                 f |= SegmentFlag.splittable;
@@ -1219,8 +1235,11 @@ private void buildChunks(ref PreparedColumns p) @safe pure nothrow @nogc
     foreach (i; 0 .. n)
     {
         const k = p.kinds_[i];
+        // A segment that shows nothing ends no line on its own, which a
+        // chunk of it alone would: the general path decides.
         if (!(k == SegmentKind.text || k == SegmentKind.space || k == SegmentKind.zeroWidthBreak
-                || k == SegmentKind.box) || (p.flags_[i] & SegmentFlag.mandatory) && i + 1 < n)
+                || k == SegmentKind.box) || (p.flags_[i] & SegmentFlag.mandatory) && i + 1 < n
+                || p.flags_[i] & SegmentFlag.hidden)
             return;
     }
     p.chunkOf_.length = n;

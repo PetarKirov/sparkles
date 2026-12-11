@@ -21,6 +21,9 @@ returns a line's bytes as a slice of the prepared text.
 */
 module sparkles.text_layout.layout;
 
+import sparkles.base.text.utf : decodeToken, UtfMode, UtfTokenKind;
+
+import sparkles.text_layout.font : ignorable;
 import sparkles.text_layout.prepare : noChunk, Prepared, SegmentFlag, SegmentKind, WhiteSpace;
 
 /// A position in a prepared paragraph: a segment and a cluster within it.
@@ -238,12 +241,18 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
                 break;
             }
             const through = w + extra + segW;
-            if (through <= limit || i < fitsThrough || (fitsThrough = fitsAhead(p, i, through, limit)) > i)
+            // What shows nothing (a bidi control, a joiner) ends no line on
+            // its own: before anything visible it is held, whatever its
+            // advance, with what follows it.
+            const hidden = kind == SegmentKind.text && (f & SegmentFlag.hidden
+                || c && !content && !showsSomething(p.text[p.clusterStart(i, c) .. p.starts[i + 1]]));
+            if (hidden && !content || through <= limit || i < fitsThrough
+                || (fitsThrough = fitsAhead(p, i, through, limit)) > i)
             {
                 w += extra + segW;
                 shown = w;
                 lastItem = item;
-                content = true;
+                content |= !hidden;
                 break;
             }
             // It does not fit.
@@ -277,9 +286,18 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
                     for (++k; k < count; ++k)
                         if (w + extra + p.clusterPrefix(i, k) - base <= limit && p.clusterBreakSafe(i, k))
                             fit = k;
-                if (fit == c && !content)
-                    for (fit = c + 1; fit < count && !p.clusterBreakSafe(i, fit);)
-                        ++fit;
+                if (!content)
+                {
+                    // A line shows something: it holds at least the first
+                    // cluster that does (the clusters before it show nothing).
+                    uint shows = c;
+                    while (shows + 1 < count
+                            && !showsSomething(p.text[p.clusterStart(i, shows) .. p.clusterStart(i, shows + 1)]))
+                        ++shows;
+                    if (fit <= shows)
+                        for (fit = shows + 1; fit < count && !p.clusterBreakSafe(i, fit);)
+                            ++fit;
+                }
                 if (fit > c)
                 {
                     line.width = w + extra + p.clusterPrefix(i, fit) - base;
@@ -322,6 +340,22 @@ private bool nextLineGeneral(ref const Prepared p, float maxWidth, Cursor start,
     line.width = hangWidth();
     line.forced = true;
     return true;
+}
+
+// Whether `bytes` show something: a scalar shaping does not hide, or a
+// malformed sequence (drawn as U+FFFD). Asked only off the walker's path:
+// at a line's start, of a word that does not fit.
+pragma(inline, false)
+private bool showsSomething(scope const(char)[] bytes) @safe pure nothrow @nogc
+{
+    while (bytes.length)
+    {
+        const d = decodeToken(bytes, UtfMode.replacement);
+        if (d.token.kind != UtfTokenKind.scalar || !ignorable(d.token.scalar))
+            return true;
+        bytes = bytes[d.result.consumed ? d.result.consumed : 1 .. $];
+    }
+    return false;
 }
 
 /*
@@ -1241,4 +1275,32 @@ The chunks, the general path and `countLines` agree.
             assert(lineStats(fast, w).lineCount == count, text);
         }
     }
+}
+
+// A line that wraps shows something. A hidden scalar (a bidi control, a
+// variation selector), which may still advance, is held with what follows
+// it before anything visible, whether it is a cluster of a word, a segment
+// or an item of its own. (The property tests' minimised cases.)
+@("text_layout.layout.nextLine.hiddenScalarsEndNoLine")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar, hidden ones too
+    Prepared p;
+    char[256] buf;
+    assert(prepare(e, p, "\u202A\u3002", f).hasValue);
+    assert(lines(e, p, 0, buf) == "\u202A\u3002");
+    InlineItem[2] items = [InlineItem.of("\uFE0F", f), InlineItem.of("\u092E", f)];
+    assert(prepareInline(e, p, items[]).hasValue && p.flags[0] & SegmentFlag.hidden);
+    assert(lines(e, p, 0, buf) == "\uFE0F\u092E");
+    items = [InlineItem.of("\u2066", f), InlineItem.of("w", f)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    assert(countLines(p, 0) == 1 && lineStats(p, 0).lineCount == 1);
+    // After something visible, the line still ends where it may.
+    assert(prepare(e, p, "a \u2066b", f).hasValue);
+    assert(lines(e, p, 0, buf) == "a|\u2066b");
+    // A hidden segment keeps a paragraph off the chunks, whose lines would end after it.
+    assert(prepare(e, p, "a \u2066 b", f).hasValue && !p.chunked);
+    assert(lines(e, p, 0, buf) == "a|\u2066 b");
 }

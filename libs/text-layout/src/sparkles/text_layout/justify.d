@@ -139,7 +139,10 @@ struct OptimalBreaker
     // Each endpoint's visible end: its segment count less the spaces, zero-width
     // breaks and soft hyphens hanging at its end (what `lineText` shows).
     private Vec!uint visibleEnd_;
-    private Vec!uint itemFirstContent_;     // each item's first text or box segment
+    // Each endpoint's shown end: the boundary after the last segment before
+    // it that shows something (a text segment of hidden scalars does not).
+    private Vec!uint shownEnd_;
+    private Vec!uint itemFirstContent_;    // each item's first text or box segment
     // Prefix sums per segment boundary: natural width, stretch, shrink.
     private Vec!double width_, space_, stretch_, shrink_;
     private Vec!uint nextContent_;          // first segment ≥ i that is not a space
@@ -327,6 +330,7 @@ struct OptimalBreaker
         hyphens_.clear(releaseStorage: false);
         endpointSegment_.clear(releaseStorage: false);
         visibleEnd_.clear(releaseStorage: false);
+        shownEnd_.clear(releaseStorage: false);
         itemFirstContent_.clear(releaseStorage: false);
         itemFirstContent_.length = p.itemInfo.length;
         itemFirstContent_[][] = uint.max;
@@ -356,9 +360,11 @@ struct OptimalBreaker
         endpointSegment_.length = n;
         width_[0] = space_[0] = stretch_[0] = shrink_[0] = 0;
         visibleEnd_.length = n;
+        shownEnd_.length = n;
         size_t endpointCount;
         size_t lastItem = size_t.max;
         uint lastVisible; // the boundary after the last segment a line shows
+        uint lastShown;   // the same, a text segment of hidden scalars left out
         // What a line's natural width may add to the prefix sums: an item's
         // padding paid again, and a hyphen.
         double reserve = 0;
@@ -439,6 +445,10 @@ struct OptimalBreaker
             // something follows it on the line.
             if ((kind == SegmentKind.text || kind == SegmentKind.box) && !(p.flags[i] & SegmentFlag.hangs))
                 lastVisible = cast(uint) (i + 1);
+            // Nor does a text segment of hidden scalars (bidi controls), ever.
+            if (kind == SegmentKind.text && !(p.flags[i] & (SegmentFlag.hangs | SegmentFlag.hidden))
+                || kind == SegmentKind.box)
+                lastShown = cast(uint) (i + 1);
             prim.advance = units(dw);
             if (kind == SegmentKind.space)
             {
@@ -484,11 +494,13 @@ struct OptimalBreaker
                 primitives_[i].opportunity = OpportunityTag.forced;
             endpoints_[endpointCount] = e;
             visibleEnd_[endpointCount] = lastVisible;
+            shownEnd_[endpointCount] = lastShown;
             endpointSegment_[endpointCount++] = cast(uint) (i + 1);
         }
         endpoints_.length = endpointCount;
         endpointSegment_.length = endpointCount;
         visibleEnd_.length = endpointCount;
+        shownEnd_.length = endpointCount;
         // A discretionary or penalty with no endpoint of its own cannot be taken.
         {
             size_t k;
@@ -523,7 +535,7 @@ struct OptimalBreaker
             foreach (i; 0 .. n + 1)
             {
                 while (k < endpoints_.length && (endpoints_[k].end <= i
-                        || !endpoints_[k].paragraphEnd && visibleEnd_[k] <= i))
+                        || !endpoints_[k].paragraphEnd && shownEnd_[k] <= i))
                     ++k;
                 firstEndpoint_[i] = cast(uint) k;
             }
@@ -1320,4 +1332,22 @@ version (unittest)
     const lines = kp.breakLines(p, 20).value;
     assert(lines.length == 2 && !lines[0].overfull && lines[0].range.width == 20);
     assert(lineText(p, lines[0].range) == "\u4e2d\u4e2d" && lines[1].range.width == 20);
+}
+
+// A segment of hidden scalars (a bidi control) shows nothing, though it
+// advances: no line ends after it alone. (The property tests' case: the
+// first line was the U+2069 alone.)
+@("text_layout.justify.breakLines.noLineOfHiddenScalars")
+@safe nothrow @nogc unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar, U+2069 too
+    Prepared p;
+    OptimalBreaker kp;
+    assert(prepare(e, p, "\u2069\u2014i\u05E9\u05D1\u05DC", f).hasValue);
+    assert(p.flags[0] & SegmentFlag.hidden);
+    foreach (w; [5.0f, 10, 15, 20, 25.9213f])
+        foreach (ref l; kp.breakLines(p, w).value)
+            assert(l.range.forced || lineText(p, l.range) != "\u2069");
 }
