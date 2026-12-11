@@ -720,6 +720,8 @@ struct Sched
             return ioOk(RunStatus.dispatched);
         if (_liveFibers == 0 && _loop.inFlight == 0)
             return ioOk(RunStatus.drained);
+        if (wakeConsumedBeforeParking())
+            return ioOk(RunStatus.dispatched);
 
         // Clamp the wait to the earliest armed deadline or alarm.
         Duration eff = timeout;
@@ -751,6 +753,8 @@ struct Sched
         }
 
         auto r = wait();
+        // A wake this wait reaped is handled below, as every wait's is.
+        cast(void) _loop.takeWakeDispatched();
         if (r.hasError)
             return r;
         bool swept = sweepDeadlines();
@@ -809,6 +813,8 @@ struct Sched
                 return ioOk(RunStatus.dispatched);
             if (_liveFibers == 0 && _loop.inFlight == 0)
                 return ioOk(RunStatus.drained);
+            if (wakeConsumedBeforeParking())
+                return ioOk(RunStatus.dispatched);
 
             // Clamp to the earliest armed deadline or alarm; the hosted wait
             // always blocks on the host source, so no sleep arm is needed.
@@ -818,6 +824,7 @@ struct Sched
                 eff = until;
 
             auto r = _loop.runHostedOnce(host, eff);
+            cast(void) _loop.takeWakeDispatched(); // see tick()
             if (r.hasError)
                 return r;
             bool swept = sweepDeadlines();
@@ -1106,6 +1113,29 @@ private:
             a = next;
         }
         return swept;
+    }
+
+    /**
+    Before a tick parks: whether a reap since its drains, a held op's retry
+    or a busy tick's (fiber-parker.md EFP9, EFP22), consumed a wake. That
+    wake may have announced a post the drains missed, or been an idle nudge
+    with no post at all, and nothing else will end the wait: the tick drains
+    again, nudges the idle waiter and returns instead of parking.
+    */
+    bool wakeConsumedBeforeParking() @trusted nothrow @nogc
+    {
+        if (!_loop.takeWakeDispatched())
+            return false;
+        cast(void) drainBlockingInbox();
+        cast(void) drainWakeInbox();
+        if (_idleWaiter !is null)
+        {
+            auto t = _idleWaiter;
+            _idleWaiter = null;
+            if (!t.enqueued)
+                enqueue(t);
+        }
+        return true;
     }
 
     /// Owner-thread drain of the blocking-completion inbox: every posted
