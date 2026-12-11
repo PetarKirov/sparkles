@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/text-demos","series":"4707647fb3e21683bd6ee3b94ebb32466ebe41aa47167a734fc0e683a90636c7","outcome":"passed","start":395445578200,"end":591024561200,"metrics":{"task.wall":195578983000}}]}
