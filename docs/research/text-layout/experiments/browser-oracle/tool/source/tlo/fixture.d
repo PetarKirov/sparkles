@@ -10,12 +10,26 @@ import std.file : readText;
 import std.json : JSONValue, parseJSON;
 import std.utf : byDchar;
 
+/**
+ * A run of a fixture's text, padded as an inline element is: `padding` pixels
+ * of `padding-inline-start` with `box-decoration-break: clone` in the
+ * browsers, the item's `extraWidth` in text-layout (each charges it on every
+ * line the run reaches).
+ */
+struct Item
+{
+    string text;
+    double padding = 0;
+}
+
 /// One paragraph, laid out at each of `widths`.
 struct Fixture
 {
     string name, group, lang, primary, text;
     bool preWrap, keepAll;
     double[] widths;
+    /// The paragraph as inline items (`prepareInline`), when it has any; `text` is their concatenation.
+    Item[] items;
 }
 
 /// The fixtures of `path`: JSON Lines, a header (schema, note, default widths), then one fixture a line.
@@ -37,7 +51,14 @@ Fixture[] loadFixtures(string path)
         x.group = f["group"].str;
         x.lang = f["lang"].str;
         x.primary = f["primary"].str;
-        x.text = f["text"].str;
+        if ("items" in f.object)
+            foreach (it; f["items"].array)
+            {
+                x.items ~= Item(it["text"].str, "padding" in it.object ? num(it["padding"]) : 0);
+                x.text ~= it["text"].str;
+            }
+        else
+            x.text = f["text"].str;
         x.preWrap = "whiteSpace" in f.object && f["whiteSpace"].str == "preWrap";
         x.keepAll = "wordBreak" in f.object && f["wordBreak"].str == "keepAll";
         x.widths = "widths" in f.object ? f["widths"].array.map!num.array : defaults.dup;

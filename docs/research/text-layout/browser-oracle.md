@@ -6,26 +6,29 @@ layout oracle votes.
 
 **Last reviewed:** December 11, 2026
 
-|                       |                                                                                                                                                                                                                    |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Question**          | For each script and feature, does `nextLine` put line breaks where the browsers' vote puts them, and are its line widths within the vote's tolerance?                                                              |
-| **Engine under test** | [`sparkles:text-layout`][tl-layout] as of PR #829 with its [three oracle fixes](#findings) (pre-wrap hanging, U+3000 hanging, the minimum tab advance): `prepare` once, then `nextLine` from the paragraph's start |
-| **Engines probed**    | Chromium 156.0.8078.47, Firefox 158.0.1, WebKitGTK 2.54.1 (`MiniBrowser`), the `ui-research` dev shell's                                                                                                           |
-| **Fonts**             | Ten files from the bundled Noto set (`$SPARKLES_FONTS_PATH`), served to the browsers as web fonts and opened by text-layout from the same bytes                                                                    |
-| **Corpus**            | 51 paragraphs in 17 groups, each at six widths (90, 140, 210, 320, 480 and 4000 px): 306 cases ([`fixtures.jsonl`][fixtures])                                                                                      |
-| **Method**            | The [CSS Grid oracle][oracle]'s harness and vote ([§5.4][oracle-vote]), with its [fractional-font tier][tier] for widths                                                                                           |
-| **Harness**           | [`experiments/browser-oracle/`][tool]: a D tool (`text-layout-browser-oracle`); results in [`results/`][results]                                                                                                   |
+|                       |                                                                                                                                                                                                                                                                  |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Question**          | For each script and feature, does `nextLine` put line breaks where the browsers' vote puts them, and are its line widths within the vote's tolerance?                                                                                                            |
+| **Engine under test** | [`sparkles:text-layout`][tl-layout] as of PR #829 with its [oracle fixes](#findings) (pre-wrap hanging, U+3000 hanging, the minimum tab advance, a hanging separator's padding): `prepare` (or `prepareInline`) once, then `nextLine` from the paragraph's start |
+| **Engines probed**    | Chromium 156.0.8078.47, Firefox 158.0.1, WebKitGTK 2.54.1 (`MiniBrowser`), the `ui-research` dev shell's                                                                                                                                                         |
+| **Fonts**             | Ten files from the bundled Noto set (`$SPARKLES_FONTS_PATH`), served to the browsers as web fonts and opened by text-layout from the same bytes                                                                                                                  |
+| **Corpus**            | 54 paragraphs in 18 groups, each at six widths (90, 140, 210, 320, 480 and 4000 px) or, for padded items, five of their own: 321 cases ([`fixtures.jsonl`][fixtures])                                                                                            |
+| **Method**            | The [CSS Grid oracle][oracle]'s harness and vote ([§5.4][oracle-vote]), with its [fractional-font tier][tier] for widths                                                                                                                                         |
+| **Harness**           | [`experiments/browser-oracle/`][tool]: a D tool (`text-layout-browser-oracle`); results in [`results/`][results]                                                                                                                                                 |
 
 **The answer in one line:** wherever the browsers agree with one another,
 text-layout breaks where they do, except in the places it does not tailor
 UAX #14 (dictionary scripts, Japanese small kana and the prolonged sound
 mark, and Blink's and WebKit's rules for `/` and `-`). Its widths are
-unbiased against the browsers (mean error −0.026 px). Of the four
+unbiased against the browsers (mean error −0.023 px). Of the four
 behaviours the first run found differing from all three engines, three are
 fixed (`pre-wrap` trailing spaces, U+3000 at a line's end, the minimum tab
 advance), raising the strict vote from 161 to 171 of 182 and the breaks
 vote from 244 to 246 of 281. Colour-emoji advances remain: the engines
-round the bitmap strike's advance two different ways.
+round the bitmap strike's advance two different ways. An inline item's
+padding after a hanging space separator counts toward its line in all
+three engines, and text-layout now counts it too: with the padded fixtures
+the corpus scores 187 of 198 strict and 261 of 296 on breaks.
 
 ## Questions
 
@@ -54,8 +57,19 @@ mixed Latin, niqqud and maqaf); Hindi (prose, conjuncts, numbers); Thai
 (prose, mixed Latin); Lao and Khmer; mixed direction (Latin with Arabic and
 Hebrew, Arabic with an English quotation, numbers, brackets); emoji (ZWJ
 sequences, flags, skin tones, keycaps, emoji in Chinese, a run of twenty);
-`pre-wrap` (runs of spaces, blank lines, trailing spaces, CJK with U+3000)
-and tabs (columns, and runs of growing words).
+`pre-wrap` (runs of spaces, blank lines, trailing spaces, CJK with U+3000);
+tabs (columns, and runs of growing words); and padding (an inline item
+padded 40 px, or 24 px, that opens with U+3000 or U+2009, after a Latin
+word and a space or after Chinese, at widths where its padding alone does
+not fit after what comes before it, where the line wraps right after the
+separator, and wider).
+
+A fixture of padded items lists them (`items`, each a `text` and a
+`padding`); its text is their concatenation. The browsers set a padded
+item as a `span` with `padding-inline-start` and
+`box-decoration-break: clone`, which charges the padding on every line the
+item reaches, as `InlineItem.extraWidth` does; text-layout prepares the
+items with `prepareInline`.
 
 The CSS Grid oracle's own text fixtures are Ahem `H` runs and em-sized
 atoms ([`engine-utopia`][oracle-schema]): they measure no script, so none is
@@ -109,7 +123,12 @@ ends its line.
 - **A line's width** is the extent of its graphemes' boxes, trailing white
   space left out (and leading white space too, in `normal`). A taken soft
   hyphen's box counts. The start edge is the line's origin, so the width is
-  the end edge: comparing it compares an edge, not a sum of widths.
+  the end edge: comparing it compares an edge, not a sum of widths. A space
+  separator that hangs (U+1680, U+2000 to U+200A but U+2007, U+205F,
+  U+3000) at the line's end is left out as white space is, the line ending
+  where it starts: what comes before it, an item's padding included,
+  counts. A padded fixture's lines are measured to their end edge from the
+  paragraph's origin, so padding at a line's start counts too.
 
 ### text-layout's side
 
@@ -169,9 +188,14 @@ widths; "breaks" is breaks alone.
 | Lao and Khmer     |    12 |    0/8/4     |                5 / 8 | dictionary 3           |    8/4/0     |               5 / 12 | dictionary 7                              |
 | Mixed direction   |    24 |    0/23/1    |              23 / 23 |                        |    20/4/0    |              23 / 24 | hyphen-digit 1                            |
 | Emoji             |    18 |    6/6/6     |              11 / 12 | emoji-advance 1        |    13/5/0    |              18 / 18 |                                           |
-| `pre-wrap`        |    18 |    0/17/1    |              17 / 17 |                        |    15/3/0    |              18 / 18 |                                           |
+| `pre-wrap`        |    18 |    0/18/0    |              18 / 18 |                        |    15/3/0    |              18 / 18 |                                           |
 | Tabs              |    12 |    0/2/10    |                2 / 2 |                        |    6/4/2     |              10 / 10 |                                           |
-| **All**           |   306 |  6/176/124   |        **171 / 182** | dictionary 9, 2 others |  177/104/25  |        **246 / 281** | dictionary 14, cjk-tailoring 13, 8 others |
+| Padding           |    15 |    0/15/0    |              15 / 15 |                        |    11/4/0    |              15 / 15 |                                           |
+| **All**           |   321 |  6/192/123   |        **187 / 198** | dictionary 9, 2 others |  188/108/25  |        **261 / 296** | dictionary 14, cjk-tailoring 13, 8 others |
+
+`pre-wrap` has one strict golden more than before (`prewrap-cjk@140`, 18 of
+18): a hanging U+3000 at a line's end no longer counts toward the browsers'
+widths, and Chromium and Firefox then agree.
 
 Before the fixes below, the same run scored 161 / 182 strict and 244 / 281
 on breaks: `pre-wrap` 8 / 17 strict (9 lines counting their hanging spaces)
@@ -191,11 +215,12 @@ By class, over both votes (a case can count in each):
 
 Fixed since the first run, each now matching every vote it has:
 
-| Class                  | Cases (strict / breaks) | Fixtures                                            |
-| ---------------------- | ----------------------: | --------------------------------------------------- |
-| `prewrap-hang`         |                   9 / 0 | `prewrap-spaces` (4 widths), `prewrap-trailing` (5) |
-| `space-separator-hang` |                   0 / 2 | `cjk-ideographic-space`, `prewrap-cjk`              |
-| `tab-min-advance`      |                   1 / 0 | `tabs-inline`                                       |
+| Class                  | Cases (strict / breaks) | Fixtures                                             |
+| ---------------------- | ----------------------: | ---------------------------------------------------- |
+| `prewrap-hang`         |                   9 / 0 | `prewrap-spaces` (4 widths), `prewrap-trailing` (5)  |
+| `space-separator-hang` |                   0 / 2 | `cjk-ideographic-space`, `prewrap-cjk`               |
+| `tab-min-advance`      |                   1 / 0 | `tabs-inline`                                        |
+| `padding-hang`         |                  11 / 6 | `padding-u3000`, `padding-u2009`, `padding-u3000-zh` |
 
 The strict vote leaves every Chinese, Japanese and CJK punctuation case
 disputed: Chromium and Firefox space CJK punctuation differently (below), so
@@ -268,7 +293,32 @@ Disagreements that are not the expected tailoring gaps:
    `tabEnd` now skips a stop nearer than half a space of the first item's
    font (`Prepared.tabMinAdvance`), the majority: with 0.5ch it lost those
    two breaks cases.
-4. **Colour-emoji advances** (`emoji-prose@4000`: 903.88 px against
+4. **Fixed: a hanging separator's padding hung with it**
+   (`padding-u3000`, `padding-u2009`, `padding-u3000-zh`, the fixtures added
+   for it). Where an inline item opens with a space separator that hangs,
+   text-layout let the item's padding hang with the separator when nothing
+   followed it on the line, and charged it with what followed otherwise.
+   All three engines count the padding toward the line it sits on and hang
+   only the glyph, as CSS Text 3 §4.1.3 hangs glyphs and never box
+   decorations: `Lorem ` then an item padded 40 px opening with U+3000 or
+   U+2009 breaks before the item at 60 px in Chromium, Firefox and WebKit
+   (the padding does not fit after `Lorem `), where the old rule kept
+   `Lorem`, the padding and the separator on the first line; at 100 and
+   140 px the first line is 92.5 px wide, the padding counted, where the
+   old rule reported 48.3. After Chinese, where UAX #14 forbids a break
+   before U+3000, the engines break before the ideograph instead:
+   `第一句|话　` at 66 px. The page's padded-hang probe (`abc ` and an item
+   padded 20 px opening with the separator, right-aligned in 100 px) puts
+   the separator 0 px (Firefox, U+3000) or its own advance (Chromium,
+   WebKit) inside the line's end, never 20 px past it: no engine hangs the
+   padding. [`nextLine`][tl-layout] now asks the padding to fit like any
+   content, breaking at the line's last opportunity when it does not, and
+   `naturalWidth`, `lineRuns` and the optimal breaker count it alike. The
+   15 cases match both votes. The old rule matched 4 of 15 strict and 9
+   of 15 on breaks: its breaks differed at 36 and 60 px in both Latin
+   fixtures and at 44 and 66 px in the Chinese one, and its widths at 100
+   and 140 px (Latin) and 90 px (Chinese), where the padding ended a line.
+5. **Colour-emoji advances** (`emoji-prose@4000`: 903.88 px against
    Chromium's 904.39 and Firefox's 904.97, over 12 emoji). Not fixed.
    text-layout advances Noto Color Emoji by its `hmtx` (2550/2048 em,
    19.922 px at 16 px), as HarfBuzz's own font functions do. The face's
@@ -284,7 +334,7 @@ Disagreements that are not the expected tailoring gaps:
    `CBLC`/`CBDT` metrics `sparkles:font` does not parse; the probe does not
    require the `hmtx` advance for this face (no engine uses it), only that
    a run of four is four times one.
-5. **Breaking after `/` and after `-` before a digit** (`solidus`:
+6. **Breaking after `/` and after `-` before a digit** (`solidus`:
    `en-hyphens-slashes@210,320`, `url-en@210,480`, `url-zh@320`;
    `hyphen-digit`: `en-numbers@140`, `bidi-numbers@480`). Here the breaks
    vote is Chromium and WebKit against Firefox, and text-layout sides with
@@ -295,7 +345,7 @@ Disagreements that are not the expected tailoring gaps:
    second (LB21 `× HY`, LB25 `HY × NU`), which is what Firefox and text-layout
    do. Blink forked from WebKit, and the two still share this behaviour; it
    is a browser tailoring, not a text-layout fault, but it is the majority.
-6. **One fit at the edge** (`shy-en@480`). The browsers fit
+7. **One fit at the edge** (`shy-en@480`). The browsers fit
    `…remains un-` into 480 px (479.86 and 479.88 px wide); text-layout does
    not, and breaks before `un`. A line 0.14 px from the edge is the rounding
    the 1 px tolerance exists for, met at a break.
@@ -307,13 +357,14 @@ soft hyphens, zero-width spaces, long words and `keep-all` all match.
 
 ## Widths and bias
 
-The [tier's bias check][tier] over the 739 lines of the cases text-layout
+The [tier's bias check][tier] over the 839 lines of the cases text-layout
 matches (strict vote, voters' edges not all integral): text-layout's mean
-signed error against the golden is **−0.0255 px**; Chromium's is −0.0036 px
-and Firefox's +0.0079 px against the pair's midpoint, so W = 0.0079 and the
-bound is 0.0579 px. text-layout passes. Over every case whose breaks match,
-the emoji finding included (740 lines), the mean is −0.0266 px; before the
-fixes it was +0.248 px, all of it from the `pre-wrap` and tab findings.
+signed error against the golden is **−0.0233 px**; Chromium's is −0.0028 px
+and Firefox's +0.0066 px against the pair's midpoint, so W = 0.0066 and the
+bound is 0.0566 px. text-layout passes. Over every case whose breaks match,
+the emoji finding included (840 lines), the mean is −0.0243 px; before the
+first fixes it was +0.248 px, all of it from the `pre-wrap` and tab
+findings.
 
 In the groups the strict vote cannot settle, text-layout's widths still
 line up with one engine each:
@@ -356,6 +407,17 @@ Sans CJK JP kerns (`で` before `あ`, −0.16 px in Chromium) is not kerned.
   U+3000 and Firefox counts it; in `pre-wrap` both count trailing spaces
   and U+3000 there while they fit.
 - **The maqaf:** Chromium and WebKit break after it, Firefox does not.
+- **U+3000 at a wrap:** Chromium and Firefox hang it; WebKit counts it, so
+  a line that fits only with it hanging breaks earlier in WebKit
+  (`padding-u3000@100`, `padding-u3000-zh@44,66,90`, the four breaks cases
+  where the padding fixtures' vote is a majority). In the padded-hang probe,
+  where the separator fits, Firefox draws U+3000 0 px wide at the line's end
+  and Chromium and WebKit draw it whole. All three count the padding before
+  it. A wider sweep of the padded fixtures (every 4 px from 40 to 240 px)
+  found Chromium alone keeping `Lorem `, the padding and U+3000 on one
+  overflowing line at 52 px, where `Lorem ` with its space is 52.5 px, and
+  breaking after U+3000 at a few exact fits (`padding-u3000-zh@72, 120`);
+  Firefox and WebKit break before the item there, as text-layout does.
 
 ## What would match the vote
 
@@ -376,7 +438,8 @@ In order of how many cases each would recover:
 
 The first run's list also held hanging `pre-wrap` trailing spaces, hanging
 U+3000 and the minimum tab advance; all three are done
-([Findings](#findings) 1 to 3).
+([Findings](#findings) 1 to 3), as is counting a hanging separator's
+padding (finding 4).
 
 CJK punctuation trimming (`text-spacing-trim`) is not on the list: no
 majority asks for it.
@@ -393,7 +456,7 @@ nix develop .#ui-research -c bash -c '
 ```
 
 `all` runs `fonts` (copies and extracts the ten faces into `build/fonts/`
-with their digests), `browsers` (one run per engine, about 1, 2 and 6 s),
+with their digests), `browsers` (one run per engine, about 1, 3 and 9 s),
 `layout` (text-layout's lines) and `vote` (writes
 [`goldens.jsonl`][results] and `comparison.jsonl`, prints the tables above
 and the findings). Each takes its own command too; `browsers firefox` runs
@@ -410,11 +473,12 @@ the first differing break and the text around it (`|` at the vote's break,
 
 ## Status
 
-Complete for the corpus above, run on December 11, 2026, and run again
-the same day after findings 1 to 3 were fixed (the browsers' lines
-identical, text-layout's as above). Not covered:
-`word-break: break-all`, `line-break: strict`/`loose`/`anywhere`, inline
-items (`prepareInline`), letter spacing, justification and the optimal
+Complete for the corpus above, run on December 11, 2026, run again the
+same day after findings 1 to 3 were fixed (the browsers' lines identical,
+text-layout's as above), and again with the padded fixtures after finding 4
+was fixed. Not covered: `word-break: break-all`,
+`line-break: strict`/`loose`/`anywhere`, inline items (`prepareInline`)
+beyond the padded fixtures, letter spacing, justification and the optimal
 breaker, sizes other than 16 px, vertical text, and Korean and Myanmar.
 
 ## Sources

@@ -429,6 +429,13 @@ void vote(in Fixture[] fixtures)
         (engines ~ "text-layout").map!(e => format!"%s %.3f/%.3f"(e, num(raw[e]["probe"]["hang"]["3"]),
             num(raw[e]["probe"]["hang"]["40"]))).join(", "));
     writeln();
+    // 0: the padding counts and the separator hangs; 20: both hang; minus
+    // the separator's advance: neither hangs.
+    writeln("Padded-hang probe (where a space separator opening a span padded 20 px starts against a right-aligned wrapped line's end, U+3000 and U+2009): ",
+        (engines ~ "text-layout").filter!(e => "paddedHang" in raw[e]["probe"].object)
+            .map!(e => format!"%s %.3f/%.3f"(e, num(raw[e]["probe"]["paddedHang"]["U+3000"]["sepLeft"]),
+            num(raw[e]["probe"]["paddedHang"]["U+2009"]["sepLeft"]))).join(", "));
+    writeln();
     writeln("Findings (not an expected tailoring gap):");
     foreach (f; findings)
         writeln("- ", f);

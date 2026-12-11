@@ -37,6 +37,10 @@ string batchPage(in Fixture[] fixtures)
 {
     JSONValue[] fx;
     foreach (f; fixtures)
+    {
+        JSONValue[] items;
+        foreach (it; f.items)
+            items ~= JSONValue(["text": JSONValue(it.text), "padding": JSONValue(it.padding)]);
         fx ~= JSONValue([
             "name": JSONValue(f.name),
             "lang": JSONValue(f.lang),
@@ -45,7 +49,9 @@ string batchPage(in Fixture[] fixtures)
             "ws": JSONValue(f.preWrap ? "pre-wrap" : "normal"),
             "wb": JSONValue(f.keepAll ? "keep-all" : "normal"),
             "widths": JSONValue(f.widths),
+            "items": JSONValue(items),
         ]);
+    }
     JSONValue[] faces;
     foreach (ff; faceFiles)
         faces ~= JSONValue(["family": ff.family, "file": ff.file, "role": ff.role]);
@@ -55,6 +61,7 @@ string batchPage(in Fixture[] fixtures)
     // `$TLO_DEBUG` names fixtures whose every grapheme box is reported too;
     // `</` in the data would end the script element.
     const data = JSONValue(["fixtures": JSONValue(fx), "faces": JSONValue(faces), "probes": JSONValue(probes),
+        "paddedFamily": JSONValue(cssFamilies(stackFor("latin"))),
         "debug": JSONValue(environment.get("TLO_DEBUG", ""))])
         .toString.replace("</", `<\/`);
     return pageTemplate.replace("%DATA%", data);
@@ -77,6 +84,10 @@ private enum pageTemplate = `<!doctype html>
 <script>
 const DATA = %DATA%;
 const post = (path, body) => fetch(path, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
+// A space separator that hangs at a line's end (CSS Text 3 §4.1.3): U+1680,
+// U+2000 to U+200A but U+2007, U+205F, U+3000. Where it ends a line, the
+// line's content ends where it starts.
+const hangs = g => /^[\u1680\u2000-\u2006\u2008-\u200A\u205F\u3000]$/.test(g);
 const isWs = g => g === " " || g === "\t" || g === "\n" || g === "\r" || g === "\r\n" || g === "\u200B";
 const visible = cp => !(cp === 0x20 || cp === 0x09 || cp === 0x0A || cp === 0x0D || cp === 0x200B || cp === 0xAD);
 function visCount(s) { let n = 0; for (const ch of s) if (visible(ch.codePointAt(0))) ++n; return n; }
@@ -143,6 +154,33 @@ function probe() {
         r.hang[n] = d.getBoundingClientRect().right - rg.getBoundingClientRect().right;
         d.remove();
     }
+    // Does an inline element's padding hang with the space separator that
+    // opens it? A right-aligned line "abc " + a span padded 20 px at its
+    // start, opening with the separator, wrapped before a long word: where
+    // the separator starts against the line's end. 0: the padding counts and
+    // the separator hangs; 20: both hang; minus the separator's advance:
+    // neither does.
+    r.paddedHang = {};
+    for (const sep of ["\u3000", "\u2009"]) {
+        const d = document.createElement("div");
+        d.className = "p";
+        d.style.cssText += ";width:100px;text-align:right;font-family:" + DATA.paddedFamily;
+        d.append("abc ");
+        const s = document.createElement("span");
+        s.style.cssText = "padding-inline-start:20px;box-decoration-break:clone;-webkit-box-decoration-break:clone";
+        s.textContent = sep + "x".repeat(30);
+        d.appendChild(s);
+        host.appendChild(d);
+        const rg = document.createRange();
+        rg.setStart(s.firstChild, 0);
+        rg.setEnd(s.firstChild, 1);
+        r.paddedHang[sep === "\u3000" ? "U+3000" : "U+2009"] = {
+            sepLeft: rg.getBoundingClientRect().left - d.getBoundingClientRect().right,
+            sepWidth: rg.getBoundingClientRect().width,
+            lines: Math.round(d.getBoundingClientRect().height / 48),
+        };
+        d.remove();
+    }
     return r;
 }
 
@@ -163,9 +201,34 @@ function measure(fx, width, seg) {
     div.style.fontFamily = fx.family;
     div.style.whiteSpace = fx.ws;
     div.style.wordBreak = fx.wb;
-    div.textContent = fx.text;
+    // The text nodes and where each starts in the paragraph's text: one, or
+    // one per item, a padded item's inside a span.
+    const nodes = [];
+    if (fx.items.length) {
+        let at = 0;
+        for (const it of fx.items) {
+            const t = document.createTextNode(it.text);
+            if (it.padding > 0) {
+                const s = document.createElement("span");
+                s.style.cssText = "padding-inline-start:" + it.padding + "px;box-decoration-break:clone;-webkit-box-decoration-break:clone";
+                s.appendChild(t);
+                div.appendChild(s);
+            } else
+                div.appendChild(t);
+            nodes.push({ node: t, start: at, end: at + it.text.length });
+            at += it.text.length;
+        }
+    } else {
+        div.textContent = fx.text;
+        nodes.push({ node: div.firstChild, start: 0, end: fx.text.length });
+    }
     host.appendChild(div);
-    const node = div.firstChild;
+    // A position in the text as a (node, offset): a start in the node it
+    // starts, an end in the node it ends.
+    const locate = (i, end) => {
+        const n = nodes.find(n => end ? n.start < i && i <= n.end : n.start <= i && i < n.end) || nodes[nodes.length - 1];
+        return [n.node, i - n.start];
+    };
     const content = div.getBoundingClientRect();
     const range = document.createRange();
     // Every line box is exactly one line-height (48 px) tall: one inline box,
@@ -183,8 +246,8 @@ function measure(fx, width, seg) {
         lines.push(cur);
     };
     for (const { segment: g, index } of seg.segment(fx.text)) {
-        range.setStart(node, index);
-        range.setEnd(node, index + g.length);
+        range.setStart(...locate(index, false));
+        range.setEnd(...locate(index + g.length, true));
         const rects = [...range.getClientRects()].filter(r => r.height > 0);
         const item = { g, rects, ws: isWs(g), shy: g === "\u00AD" };
         if (fx.ws === "pre-wrap" && (g === "\n" || g === "\r\n")) {
@@ -208,7 +271,14 @@ function measure(fx, width, seg) {
     const out = [];
     for (const ln of lines) {
         let items = ln.items.slice();
-        while (items.length && items[items.length - 1].ws) items.pop();
+        // Trailing white space is left out, and so is a hanging space
+        // separator, the line ending where it starts.
+        let hungFrom = null;
+        while (items.length && (items[items.length - 1].ws || hangs(items[items.length - 1].g))) {
+            const it = items.pop();
+            const own = it.rects.filter(r => band(r) === ln.idx);
+            if (hangs(it.g) && own.length) hungFrom = Math.min(...own.map(r => r.left));
+        }
         if (fx.ws !== "pre-wrap") while (items.length && items[0].ws) items.shift();
         const rects = [];
         let shyShown = false;
@@ -216,13 +286,16 @@ function measure(fx, width, seg) {
             for (const r of it.rects)
                 if (band(r) === ln.idx && (!it.shy || r.width > 0)) { rects.push(r); if (it.shy) shyShown = true; }
         const u = rects.length ? union(rects) : { left: content.left, right: content.left };
+        if (hungFrom !== null && hungFrom - content.left > u.right - content.left) u.right = hungFrom;
         const last = ln.items.length ? ln.items[ln.items.length - 1] : null;
         out.push({
             vis: visCount(fx.text.slice(0, ln.start)),
             cp: cpCount(fx.text.slice(0, ln.start)),
             left: u.left - content.left,
             right: u.right - content.left,
-            width: u.right - u.left,
+            // A padded paragraph (left to right) measures to its end edge: a
+            // line opening with padding starts at the origin, not its first glyph.
+            width: fx.items.length ? u.right - content.left : u.right - u.left,
             forced: ln.forced,
             endsShy: !!(last && last.shy) || (items.length > 0 && items[items.length - 1].shy),
             shyShown,

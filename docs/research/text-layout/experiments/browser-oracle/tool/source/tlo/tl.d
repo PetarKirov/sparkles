@@ -83,6 +83,24 @@ JSONValue layoutAll(in Fixture[] fixtures, string fontDir)
         hang[n.to!string] = JSONValue(l.width - oneLine(["latin"], "abc"));
     }
 
+    // The page's padded-hang probe: "abc " then an item padded 20 px that
+    // opens with a space separator, wrapped at 100 px and right-aligned:
+    // where the separator starts against the line's end.
+    JSONValue[string] paddedHang;
+    foreach (sep; [["U+3000", "\u3000"], ["U+2009", "\u2009"]])
+    {
+        import std.array : replicate;
+
+        InlineItem[2] items = [InlineItem.of("abc ", fontOf(stackFor("latin"))),
+            InlineItem.of(sep[1] ~ "x".replicate(30), fontOf(stackFor("latin")), false, 20)];
+        if (prepareInline(*e, p, items[]).hasError)
+            throw new Exception("cannot prepare the padded-hang probe");
+        LineRange l;
+        nextLine(p, 100, Cursor.init, l);
+        const before = e.width(fontOf(stackFor("latin")), "abc ") + 20;
+        paddedHang[sep[0]] = JSONValue(["sepLeft": JSONValue(before - l.width), "lineWidth": JSONValue(l.width)]);
+    }
+
     JSONValue[] cases;
     JSONValue[string] facesUsed;
     foreach (fx; fixtures)
@@ -90,7 +108,10 @@ JSONValue layoutAll(in Fixture[] fixtures, string fontDir)
         PrepareOptions o;
         o.whiteSpace = fx.preWrap ? WhiteSpace.preWrap : WhiteSpace.normal;
         o.wordBreak = fx.keepAll ? WordBreak.keepAll : WordBreak.normal;
-        auto r = prepare(*e, p, fx.text, fontOf(stackFor(fx.primary)), o);
+        InlineItem[] items;
+        foreach (it; fx.items)
+            items ~= InlineItem.of(it.text, fontOf(stackFor(fx.primary)), false, cast(float) it.padding);
+        auto r = items.length ? prepareInline(*e, p, items, o) : prepare(*e, p, fx.text, fontOf(stackFor(fx.primary)), o);
         if (r.hasError)
         {
             foreach (w; fx.widths)
@@ -138,6 +159,7 @@ JSONValue layoutAll(in Fixture[] fixtures, string fontDir)
         }
     }
     return JSONValue(["probe": JSONValue(["samples": JSONValue(samples), "glyphs": JSONValue(glyphs),
-        "runs": JSONValue(runs), "hang": JSONValue(hang)]),
+        "runs": JSONValue(runs), "hang": JSONValue(hang),
+        "paddedHang": JSONValue(paddedHang)]),
         "faces": JSONValue(facesUsed), "cases": JSONValue(cases)]);
 }

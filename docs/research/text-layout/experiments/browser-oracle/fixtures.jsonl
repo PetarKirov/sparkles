@@ -50,3 +50,6 @@
 {"name":"prewrap-cjk","group":"pre-wrap","lang":"zh","primary":"cjk-sc","whiteSpace":"preWrap","text":"\u7b2c\u4e00\u884c\n\u7b2c\u4e8c\u884c\u5f88\u957f\u5f88\u957f\u5f88\u957f\u5f88\u957f\u5f88\u957f\u5f88\u957f\u5f88\u957f\u5f88\u957f\n  \u7b2c\u4e09\u884c\u3000\u5168\u89d2\u7a7a\u683c\u3000\u4e4b\u540e"}
 {"name":"tabs-columns","group":"Tabs","lang":"en","primary":"latin","whiteSpace":"preWrap","text":"Name\tAge\tCity\nAlice\t30\tParis\nBob\t4\tLondon\nCharlotte\t102\tRio de Janeiro"}
 {"name":"tabs-inline","group":"Tabs","lang":"en","primary":"latin","whiteSpace":"preWrap","text":"a\tbb\tccc\tdddd\teeeee\tffffff\tggggggg\thhhhhhhh\tiiiiiiiii\tj"}
+{"name":"padding-u3000","group":"Padding","lang":"en","primary":"latin","items":[{"text":"Lorem "},{"text":"\u3000ipsum dolor sit","padding":40},{"text":" amet."}],"widths":[36,60,100,140,4000]}
+{"name":"padding-u2009","group":"Padding","lang":"en","primary":"latin","items":[{"text":"Lorem "},{"text":"\u2009ipsum dolor sit","padding":40},{"text":" amet."}],"widths":[36,60,100,140,4000]}
+{"name":"padding-u3000-zh","group":"Padding","lang":"zh","primary":"cjk-sc","items":[{"text":"\u7b2c\u4e00\u53e5\u8bdd"},{"text":"\u3000\u7b2c\u4e8c\u53e5\u8bdd\u3000\u7b2c\u4e09\u53e5\u8bdd","padding":24}],"widths":[44,66,90,126,4000]}
