@@ -56,6 +56,7 @@ import sparkles.event_horizon.op : CompletionFlags, FutexDeadline, FutexWaitvEnt
     OpSymlinkAt, OpUnlinkAt,
     OpTimeout, OpToken, OpWaitid, OpWrite, SockAddr;
 
+import core.atomic : atomicLoad, atomicStore;
 import core.stdc.errno : EAGAIN, EBUSY, EINTR, ENOBUFS, ENOMEM, errno, ETIME;
 import core.sys.linux.sys.prctl : prctl;
 import core.sys.posix.unistd : _SC_NPROCESSORS_ONLN, sysconf;
@@ -126,7 +127,7 @@ struct UringBackend
         _io = Uring.init;
         _wakeTokenRaw = 0;
         _wakeWaitInFlight = false;
-        _wakeWord = 0;
+        atomicStore(_wakeWord, 0);
         _wakeExpected = 0;
     }
 
@@ -163,18 +164,18 @@ struct UringBackend
         if (_wakeTokenRaw != 0)
         {
             WakeTarget w;
-            w.futex = cast(shared(uint)*) &_wakeWord;
+            w.futex = &_wakeWord;
             return w;
         }
         _wakeTokenRaw = token.raw;
-        _wakeExpected = _wakeWord;
+        _wakeExpected = atomicLoad(_wakeWord);
         if (!submitFutexWait())
         {
             _wakeTokenRaw = 0;
             return WakeTarget.init;
         }
         WakeTarget w;
-        w.futex = cast(shared(uint)*) &_wakeWord;
+        w.futex = &_wakeWord;
         return w;
     }
 
@@ -757,7 +758,7 @@ struct UringBackend
                 // Snapshot after the CQE so a wake that raced the completion
                 // is visible as *word != expected and fails-fast on re-arm
                 // (or parks on the new value). Coalescing, not a lost wake.
-                _wakeExpected = _wakeWord;
+                _wakeExpected = atomicLoad(_wakeWord);
                 cast(void) submitFutexWait();
             }
             sink(c);
@@ -870,14 +871,15 @@ private:
             e.prepFutexWait(word, val, FUTEX_BITSET_MATCH_ANY,
                 FUTEX2_SIZE_U32 | FUTEX2_PRIVATE, 0);
             e.user_data = user;
-        })(&_wakeWord, expected, ud);
+        })(cast(uint*) &_wakeWord, expected, ud);
         _wakeWaitInFlight = true;
         return true;
     }
 
     Uring _io;
     BackendCaps _caps;
-    uint _wakeWord;
+    /// Bumped by `Waker.wake` on any thread, read here with `atomicLoad`.
+    shared uint _wakeWord;
     uint _wakeExpected;
     ulong _wakeTokenRaw;
     bool _wakeWaitInFlight;
