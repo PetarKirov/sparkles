@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:twoslash:sanitize:parallel","series":"7b2d8eb5cc86af1a5514e505645692a3c12a4b2675e72ce1c90262b8f754102b","outcome":"passed","start":885088981200,"end":885195516200,"metrics":{"task.wall":106535000}}]}

@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:raylib-text:sanitize:parallel","series":"e78f5a5d4e42ba6e57f23e3b64e20e0b61abfdd46c4f9849a5b1ff2602a2c739","outcome":"passed","start":824497383600,"end":824577729000,"metrics":{"task.wall":80345400}}]}
