@@ -1,0 +1,7 @@
+{"schema":"sparkles.text-layout-browser-oracle.triage/1","note":"Hand classes for disagreements the heuristics leave as other or as a bare width: key is <fixture>@<width> or <fixture> for a break, with #width for a width."}
+{"key":"prewrap-spaces#width","class":"prewrap-hang","note":"spaces ending a wrapped pre-wrap line count toward its width while they fit; all three engines hang them (the hang probe)"}
+{"key":"prewrap-trailing#width","class":"prewrap-hang","note":"spaces ending a wrapped pre-wrap line count toward its width while they fit; all three engines hang them (the hang probe)"}
+{"key":"prewrap-cjk","class":"space-separator-hang","note":"U+3000 at the line's end does not hang, so the ideograph before it (no break before U+3000, class BA) moves down; the engines hang it"}
+{"key":"cjk-ideographic-space","class":"space-separator-hang","note":"U+3000 at the line's end does not hang, so the ideograph before it (no break before U+3000, class BA) moves down; the engines hang it"}
+{"key":"tabs-inline#width","class":"tab-min-advance","note":"a tab that would advance less than 0.5ch goes to the following stop in CSS (both Chromium and Firefox do); text-layout stops at the near one"}
+{"key":"emoji-prose#width","class":"emoji-advance","note":"Noto Color Emoji's hmtx advance (19.92 px) against the bitmap strike's scaled metrics the engines use (Chromium 19.97, Firefox 20)"}

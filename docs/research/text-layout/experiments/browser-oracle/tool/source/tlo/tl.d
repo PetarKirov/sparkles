@@ -1,0 +1,143 @@
+/**
+ * `sparkles:text-layout`'s side: each fixture prepared once in the stack the
+ * browsers use, from the same font files, then laid out at each width with
+ * `nextLine`, one line after another from the paragraph's start.
+ */
+module tlo.tl;
+
+import std.algorithm : sort;
+import std.conv : to;
+import std.file : read;
+import std.json : JSONValue;
+import std.path : buildPath;
+
+import sparkles.font.errors : Tag;
+import sparkles.font.instance : UserCoordinate;
+import sparkles.text_layout;
+
+import tlo.fixture : Fixture, visibleCount;
+import tlo.fonts : face, faceFiles, stackFor;
+import tlo.page : probeSamples;
+
+/// Lays every fixture out at every width; the run, shaped like an engine's.
+JSONValue layoutAll(in Fixture[] fixtures, string fontDir)
+{
+    auto e = new TextEngine;
+    // The browsers apply `font-weight: 400` and `font-stretch: 100%` to a
+    // variable face; the same instance here (an axis a face lacks is ignored).
+    UserCoordinate[2] regular = [UserCoordinate(Tag("wght"), 400 << 16), UserCoordinate(Tag("wdth"), 100 << 16)];
+    FaceId[string] ids;
+    const(ubyte)[][] keep;
+    foreach (f; faceFiles)
+    {
+        auto bytes = cast(const(ubyte)[]) read(buildPath(fontDir, f.file));
+        keep ~= bytes;
+        auto id = f.emoji ? e.openFace(bytes, 0, null, FaceRole.emoji) : e.openFace(bytes, 0, regular[]);
+        if (id.hasError)
+            throw new Exception("cannot open " ~ f.file);
+        ids[f.role] = id.value;
+    }
+    Font fontOf(in string[] roles)
+    {
+        FaceId[8] s;
+        foreach (i, r; roles)
+            s[i] = ids[r];
+        return Font(FontStack(s[0 .. roles.length]), 16);
+    }
+
+    Prepared p;
+    // A probe is one line of a paragraph in that face alone (bidi resolved,
+    // so right-to-left samples are shaped right to left, as the browsers do).
+    float oneLine(in string[] roles, string text)
+    {
+        auto r = prepare(*e, p, text, fontOf(roles));
+        if (r.hasError)
+            throw new Exception("cannot prepare probe " ~ text);
+        LineRange l;
+        nextLine(p, 1e6, Cursor.init, l);
+        return l.width;
+    }
+
+    JSONValue[string] samples, glyphs, runs;
+    foreach (pr; probeSamples)
+    {
+        samples[pr[0]] = JSONValue(oneLine([pr[0]], pr[1]));
+        // One shaping call over the whole sample, as a browser shapes a run.
+        runs[pr[0]] = JSONValue(e.width(fontOf([pr[0]]), pr[1]));
+        glyphs[pr[0]] = JSONValue([oneLine([pr[0]], pr[2]), oneLine([pr[0]], pr[2] ~ pr[2] ~ pr[2] ~ pr[2])]);
+    }
+
+    // The page's hang probe: what the spaces ending a wrapped pre-wrap line
+    // add to its width (right-aligned, the gap they leave after the "c").
+    JSONValue[string] hang;
+    foreach (n; [3, 40])
+    {
+        import std.array : replicate;
+
+        PrepareOptions o;
+        o.whiteSpace = WhiteSpace.preWrap;
+        if (prepare(*e, p, "abc" ~ " ".replicate(n) ~ "x".replicate(30), fontOf(["latin"]), o).hasError)
+            throw new Exception("cannot prepare the hang probe");
+        LineRange l;
+        nextLine(p, 100, Cursor.init, l);
+        hang[n.to!string] = JSONValue(l.width - oneLine(["latin"], "abc"));
+    }
+
+    JSONValue[] cases;
+    JSONValue[string] facesUsed;
+    foreach (fx; fixtures)
+    {
+        PrepareOptions o;
+        o.whiteSpace = fx.preWrap ? WhiteSpace.preWrap : WhiteSpace.normal;
+        o.wordBreak = fx.keepAll ? WordBreak.keepAll : WordBreak.normal;
+        auto r = prepare(*e, p, fx.text, fontOf(stackFor(fx.primary)), o);
+        if (r.hasError)
+        {
+            foreach (w; fx.widths)
+                cases ~= JSONValue(["name": JSONValue(fx.name), "width": JSONValue(w),
+                    "error": JSONValue("prepare failed")]);
+            continue;
+        }
+        // The faces the text is set in (cmap coverage through the stack): an
+        // engine votes on the fixture only if its probe passes in each.
+        const stack = stackFor(fx.primary);
+        bool[string] used;
+        foreach (i; 0 .. p.length)
+            foreach (k; 0 .. p.pieceCount(i))
+                if (p.piece(i, k).face != noFace)
+                    used[stack[p.piece(i, k).face]] = true;
+        auto usedRoles = used.keys;
+        usedRoles.sort;
+        facesUsed[fx.name] = JSONValue(usedRoles);
+        const textVis = visibleCount(p.text);
+        foreach (w; fx.widths)
+        {
+            JSONValue[] lines;
+            Cursor at;
+            LineRange line;
+            while (nextLine(p, cast(float) w, at, line))
+            {
+                size_t start = p.starts[line.start.segment];
+                if (line.start.cluster) // inside a segment broken between clusters
+                {
+                    const t = lineText(p, line);
+                    start = (() @trusted => cast(size_t)(t.ptr - p.text.ptr))();
+                }
+                lines ~= JSONValue([
+                    "vis": JSONValue(visibleCount(p.text[0 .. start])),
+                    "width": JSONValue(cast(double) line.width),
+                    "forced": JSONValue(line.forced),
+                    "hyphenated": JSONValue(line.hyphenated),
+                ]);
+                if (!(at < line.end))
+                    break;
+                at = line.end;
+            }
+            cases ~= JSONValue(["name": JSONValue(fx.name), "width": JSONValue(w), "lines": JSONValue(lines),
+                "textVis": JSONValue(textVis), "unshaped": JSONValue(p.unshaped)]);
+        }
+    }
+    return JSONValue(["probe": JSONValue(["samples": JSONValue(samples), "glyphs": JSONValue(glyphs),
+        "runs": JSONValue(runs), "hang": JSONValue(hang)]),
+        "faces": JSONValue(facesUsed), "cases": JSONValue(cases)]);
+}
