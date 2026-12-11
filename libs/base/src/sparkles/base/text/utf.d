@@ -719,6 +719,64 @@ private UtfResult streamImpl(S, D, bool oneToken = false)(ref UtfStream!S state,
     }
 }
 
+// The same over random byte strings (seeded): ASCII runs around every kind
+// of well-formed and malformed sequence, in every mode, finality and
+// capacity, so the ASCII loop meets each defect at each position it can.
+@("text.utf.decodePrefix.asciiMatchesDecodeToken.random")
+@safe pure nothrow @nogc unittest
+{
+    static immutable string[] pieces = ["a", "Z", " ", "\x00", "\x7F", "hello", "\xC3\xA9", "\xE2\x82\xAC",
+        "\xF0\x9F\x9A\x80", "\x80", "\xBF", "\xC0\x80", "\xC1\xBF", "\xC3", "\xE2\x82", "\xE2", "\xF0\x9F\x9A",
+        "\xF0\x9F", "\xED\xA0\x80", "\xED\x9F\xBF", "\xEF\xBF\xBF", "\xF4\x8F\xBF\xBF", "\xF4\x90\x80\x80",
+        "\xF5", "\xFF", "\xE0\x80\x80", "\xF0\x80\x80\x80", "\xF8\x88\x80\x80\x80"];
+    ulong rng = 0x9E3779B97F4A7C15;
+    ulong next()
+    {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        return rng;
+    }
+    char[128] text;
+    UtfToken[40] got, want;
+    foreach (round; 0 .. 3000)
+    {
+        size_t len;
+        foreach (_; 0 .. 1 + next() % 12)
+        {
+            const piece = pieces[next() % pieces.length];
+            text[len .. len + piece.length] = piece;
+            len += piece.length;
+        }
+        const input = text[0 .. len];
+        static immutable UtfMode[3] modes = [UtfMode.strict, UtfMode.replacement, UtfMode.opaque];
+        const mode = modes[next() % 3];
+        const isFinal = next() % 2 == 0;
+        const capacity = next() % (got.length + 1);
+        const r = decodePrefix(input, got[0 .. capacity], mode, isFinal);
+        UtfResult e;
+        e.encoding = UtfEncoding.utf8;
+        while (true)
+        {
+            const d = decodeToken(input[e.consumed .. $], mode, isFinal, e.consumed);
+            e.status = d.result.status;
+            e.offset = d.result.offset;
+            e.reason = d.result.reason;
+            if (e.status != UtfStatus.ok)
+                break;
+            if (e.written == capacity)
+            {
+                e.status = UtfStatus.outputFull;
+                e.required = 1;
+                break;
+            }
+            want[e.written++] = d.token;
+            e.consumed += d.result.consumed;
+        }
+        assert(r == e && got[0 .. r.written] == want[0 .. e.written]);
+    }
+}
+
 @("text.utf.prefixDefectBeforeCapacity")
 @safe pure nothrow @nogc unittest
 {

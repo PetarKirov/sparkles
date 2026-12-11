@@ -494,18 +494,22 @@ version (unittest)
                 }
     }
 
-    @("text.wrap.knuthPlassLineIndependentAndTailCertificatesKeepThePlan") unittest
+    // Solves words of `advances` between spaces of 3 (stretch 2, shrink 1) at
+    // `capacity` four ways, with and without the tail certificates and line
+    // independence, and asserts the same plan from each, never at more
+    // labels or measurements. True when there is a plan; `fewerStates` and
+    // `fewerMeasurements` say what the fast paths saved.
+    private bool solveFourWays(scope const(long)[] advances, long capacity, WrapRatio bound,
+        out bool fewerStates, out bool fewerMeasurements, size_t scratch = 1 << 16)
     {
-        // Sixty words of 2–9 units between spaces of 3 (stretch 2, shrink 1).
-        enum words = 60;
+        const words = advances.length;
         WrapPrimitive[] primitives;
         WrapEndpoint[] endpoints;
         SourceRecord[] records;
         char[] source;
-        auto provider = WordProvider(new long[](1), new long[](1), new long[](1), new MeasuredGlue[](1 << 16));
-        foreach (w; 0 .. words)
+        auto provider = WordProvider(new long[](1), new long[](1), new long[](1), new MeasuredGlue[](scratch));
+        foreach (w, advance; advances)
         {
-            const advance = 2 + (w * 7) % 8;
             const at = source.length;
             foreach (_; 0 .. advance)
                 source ~= 'x';
@@ -531,59 +535,100 @@ version (unittest)
             }
             endpoints ~= WrapEndpoint(end: primitives.length,
                 contentEnd: last ? primitives.length : primitives.length - 1, sourceEnd: source.length,
-                alternativeId: endpoints.length + 1, tag: last ? OpportunityTag.forced : OpportunityTag.optional, terminal: last, paragraphEnd: last);
+                alternativeId: endpoints.length + 1, tag: last ? OpportunityTag.forced : OpportunityTag.optional,
+                terminal: last, paragraphEnd: last);
         }
         auto input = MeasurableInput(SourceSnapshot(cast(string) source), primitives, endpoints, records,
             WrapDimension.physical);
+        WrapGeometry[1] geometry = [WrapGeometry(capacity: capacity)];
+        const options = WrapSolverOptions(solver: WrapSolver.knuthPlass, stretchTolerance: bound,
+            terminal: TerminalAdjustment.ragged, linePenalty: 10, fitnessDemerit: 10_000);
+        // [certified tail][line independent]
+        WrapPlan[2][2] plans;
+        WrapResult[2][2] results;
+        foreach (certify; 0 .. 2)
+            foreach (lines; 0 .. 2)
+            {
+                provider.used = 0;
+                provider.certify = certify == 1;
+                WrapProvider measured;
+                measured.exact = true;
+                measured.lineIndependent = lines == 1;
+                measured.measure = &provider.measure;
+                results[certify][lines] = trySolveWrap(input, WrapGeometrySequence(geometry[], true), measured,
+                    options, grants(), solverScratch(512, scratch), planStorage(512), plans[certify][lines]);
+            }
+        assert(results[0][0].succeeded || results[0][0].status == WrapStatus.noFeasiblePlan);
+        const base = plans[0][0];
+        foreach (certify; 0 .. 2)
+            foreach (lines; 0 .. 2)
+            {
+                assert(results[certify][lines].status == results[0][0].status);
+                if (!results[0][0].succeeded)
+                    continue;
+                const plan = plans[certify][lines];
+                assert(plan.objective == base.objective && plan.lines.length == base.lines.length);
+                foreach (i, ref line; plan.lines)
+                    assert(line.sourceEnd == base.lines[i].sourceEnd
+                        && line.adjustment == base.lines[i].adjustment && line.fitness == base.lines[i].fitness);
+                // Each saving is real: no more labels, no more candidates measured.
+                assert(plan.usage.states <= base.usage.states
+                    && plan.usage.measurements <= base.usage.measurements);
+            }
+        if (!results[0][0].succeeded)
+            return false;
+        fewerMeasurements = plans[1][1].usage.measurements < base.usage.measurements;
+        fewerStates = plans[0][1].usage.states < base.usage.states;
+        return true;
+    }
+
+    @("text.wrap.knuthPlassLineIndependentAndTailCertificatesKeepThePlan") unittest
+    {
+        // Sixty words of 2–9 units.
+        long[60] advances;
+        foreach (w, ref a; advances)
+            a = 2 + (w * 7) % 8;
         size_t solved;
         bool fewerStates;
         foreach (capacity; [20L, 31, 45, 64])
             foreach (bound; [WrapRatio(1, 1), WrapRatio(10, 1)])
             {
-                WrapGeometry[1] geometry = [WrapGeometry(capacity: capacity)];
-                const options = WrapSolverOptions(solver: WrapSolver.knuthPlass, stretchTolerance: bound,
-                    terminal: TerminalAdjustment.ragged, linePenalty: 10, fitnessDemerit: 10_000);
-                // [certified tail][line independent]
-                WrapPlan[2][2] plans;
-                WrapResult[2][2] results;
-                foreach (certify; 0 .. 2)
-                    foreach (lines; 0 .. 2)
-                    {
-                        provider.used = 0;
-                        provider.certify = certify == 1;
-                        WrapProvider measured;
-                        measured.exact = true;
-                        measured.lineIndependent = lines == 1;
-                        measured.measure = &provider.measure;
-                        results[certify][lines] = trySolveWrap(input, WrapGeometrySequence(geometry[], true), measured,
-                            options, grants(), solverScratch(512, 1 << 16), planStorage(512), plans[certify][lines]);
-                    }
-                assert(results[0][0].succeeded || results[0][0].status == WrapStatus.noFeasiblePlan);
-                const base = plans[0][0];
-                foreach (certify; 0 .. 2)
-                    foreach (lines; 0 .. 2)
-                    {
-                        assert(results[certify][lines].status == results[0][0].status);
-                        if (!results[0][0].succeeded)
-                            continue;
-                        const plan = plans[certify][lines];
-                        assert(plan.objective == base.objective && plan.lines.length == base.lines.length);
-                        foreach (i, ref line; plan.lines)
-                            assert(line.sourceEnd == base.lines[i].sourceEnd
-                                && line.adjustment == base.lines[i].adjustment && line.fitness == base.lines[i].fitness);
-                        // Each saving is real: no more labels, no more candidates measured.
-                        assert(plan.usage.states <= base.usage.states
-                            && plan.usage.measurements <= base.usage.measurements);
-                    }
-                if (results[0][0].succeeded)
-                {
-                    assert(plans[1][1].usage.measurements < base.usage.measurements);
-                    fewerStates |= plans[0][1].usage.states < base.usage.states;
-                    ++solved;
-                }
+                bool states, measurements;
+                if (!solveFourWays(advances[], capacity, bound, states, measurements))
+                    continue;
+                assert(measurements);
+                fewerStates |= states;
+                ++solved;
             }
         assert(solved >= 6); // the narrowest column needs a looser bound
         assert(fewerStates); // labels that differ only in line counts merge
+    }
+
+    // The same four ways over random paragraphs (seeded): one to forty words
+    // of 1–14 units, at random widths and stretch bounds, overfull words
+    // included.
+    @("text.wrap.knuthPlassFastPathsKeepThePlan.random") unittest
+    {
+        ulong state = 0x2545_F491_4F6C_DD1D;
+        ulong next()
+        {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            return state;
+        }
+        size_t solved;
+        foreach (round; 0 .. 200)
+        {
+            auto advances = new long[](1 + next() % 40);
+            foreach (ref a; advances)
+                a = 1 + next() % 14;
+            const capacity = 2 + cast(long) (next() % 70);
+            const bound = next() % 2 ? WrapRatio(1, 1) : WrapRatio(1 + next() % 10, 1 + next() % 3);
+            bool states, measurements;
+            solved += solveFourWays(advances, capacity, bound, states, measurements, 1 << 12);
+        }
+        assert(solved > 50);
     }
 
     @("text.wrap.rankedAlternativesDistinctEqualBoundaryIdsConstraintsAndAtomicList") unittest

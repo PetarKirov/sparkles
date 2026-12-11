@@ -4767,3 +4767,161 @@ unittest
     static assert(!__traits(compiles, SharedBuffer!Handle.init));
     static assert(!__traits(compiles, handles.toShared()));
 }
+
+// Every growable storage policy against a plain array, over random (seeded)
+// sequences of appends (an element, a slice, a slice of the buffer itself,
+// an input range), `reserve`, a growing or shrinking `length`, `popBack`,
+// both `clear`s, `shrinkToFit`, and, for a copy-on-write buffer, copies
+// written through on either side: each append's fast path (free inline or
+// unique heap slots, the inline bulk copy) against the growth path, with
+// elements plain, holding indirections, and with a postblit.
+@("Buffer.appendModel.everyPolicy")
+@system unittest
+{
+    import std.algorithm.iteration : map;
+    import std.meta : AliasSeq;
+    import std.range : iota;
+    import std.traits : hasMember;
+
+    static struct Counted
+    {
+        int value;
+        this(this) @safe pure nothrow @nogc {} // an elaborate copy: unique appends take the copying path
+    }
+    static T make(T)(int v)
+    {
+        static if (is(T == int))
+            return v;
+        else static if (is(T == string))
+        {
+            static immutable string[5] texts = ["", "a", "bc", "def", "ghij"];
+            return texts[v % 5];
+        }
+        else
+            return T(v);
+    }
+    static void check(B, T)(ref B b, const(T)[] model, size_t step)
+    {
+        assert(b.length == model.length, "length");
+        foreach (i, ref e; model)
+            assert(b[i] == e, "element");
+    }
+
+    ulong state = 0x6A09_E667_F3BC_C908;
+    ulong next()
+    {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        return state;
+    }
+    void exercise(B, T)()
+    {
+        enum copyable = __traits(isCopyable, B);
+        exerciseRounds!(B, T, copyable)();
+    }
+    void exerciseRounds(B, T, bool copyable)()
+    {
+        foreach (round; 0 .. 60)
+        {
+            B b;
+            T[] model;
+            static if (copyable)
+            {
+                B copy;
+                T[] copyModel;
+            }
+            foreach (step; 0 .. 60)
+            {
+                const v = cast(int) (next() % 1000);
+                final switch (next() % 11)
+                {
+                case 0:
+                    b.put(make!T(v));
+                    model ~= make!T(v);
+                    break;
+                case 1:
+                    b ~= make!T(v);
+                    model ~= make!T(v);
+                    break;
+                case 2:
+                    auto fresh = new T[](next() % 9);
+                    foreach (i, ref e; fresh)
+                        e = make!T(v + cast(int) i);
+                    b.put(fresh);
+                    model ~= fresh;
+                    break;
+                case 3:
+                    // A slice of the buffer itself, which growth may move.
+                    if (!model.length)
+                        break;
+                    const from = next() % model.length, to = from + next() % (model.length - from + 1);
+                    b.put(b[from .. to]);
+                    model ~= model[from .. to];
+                    break;
+                case 4:
+                    const n = cast(int) (next() % 7);
+                    b.put(iota(n).map!(i => make!T(v + i)));
+                    foreach (i; 0 .. n)
+                        model ~= make!T(v + i);
+                    break;
+                case 5:
+                    b.reserve(next() % 40);
+                    break;
+                case 6:
+                    const n = next() % (model.length + 5);
+                    b.length = n;
+                    if (n <= model.length)
+                        model = model[0 .. n];
+                    else
+                        foreach (_; model.length .. n)
+                            model ~= T.init;
+                    break;
+                case 7:
+                    if (model.length)
+                    {
+                        b.popBack();
+                        model = model[0 .. $ - 1];
+                    }
+                    break;
+                case 8:
+                    b.clear(next() % 2 == 0);
+                    model = null;
+                    break;
+                case 9:
+                    static if (hasMember!(B, "shrinkToFit"))
+                        b.shrinkToFit();
+                    break;
+                case 10:
+                    // A copy, kept while the original changes (and changed while kept).
+                    static if (copyable)
+                    {
+                        if (next() % 2)
+                        {
+                            copy = b;
+                            copyModel = model.dup;
+                        }
+                        else
+                        {
+                            copy.put(make!T(v));
+                            copyModel ~= make!T(v);
+                        }
+                    }
+                    break;
+                }
+                check!(B, T)(b, model, step);
+                static if (copyable)
+                    check!(B, T)(copy, copyModel, step);
+            }
+        }
+    }
+    static foreach (T; AliasSeq!(int, string, Counted))
+    {
+        exercise!(UniqueBuffer!(T, 1), T)();
+        exercise!(UniqueBuffer!(T, 4), T)();
+        exercise!(SharedBuffer!(T, 1), T)();
+        exercise!(SharedBuffer!(T, 4), T)();
+        exercise!(HeapBuffer!T, T)();
+        exercise!(HeapBuffer!(T, Storage.unique), T)();
+    }
+}
