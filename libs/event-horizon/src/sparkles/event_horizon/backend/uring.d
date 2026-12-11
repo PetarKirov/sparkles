@@ -57,7 +57,7 @@ import sparkles.event_horizon.op : CompletionFlags, FutexDeadline, FutexWaitvEnt
     OpTimeout, OpToken, OpWaitid, OpWrite, SockAddr;
 
 import core.atomic : atomicLoad, atomicStore;
-import core.stdc.errno : EAGAIN, EBUSY, EINTR, ENOBUFS, ENOMEM, errno, ETIME;
+import core.stdc.errno : EAGAIN, EBUSY, ECANCELED, EINTR, ENOBUFS, ENOMEM, errno, ETIME;
 import core.sys.linux.sys.prctl : prctl;
 import core.sys.posix.unistd : _SC_NPROCESSORS_ONLN, sysconf;
 
@@ -129,6 +129,7 @@ struct UringBackend
         _wakeWaitInFlight = false;
         atomicStore(_wakeWord, 0);
         _wakeExpected = 0;
+        _wakeFailure = 0;
     }
 
     /// The capability surface negotiated by `open`.
@@ -658,7 +659,20 @@ struct UringBackend
 
     /// Whether the wake op is bound but has no wait queued or in the kernel.
     private bool wakeUnarmed() const @safe pure nothrow @nogc
-        => _wakeTokenRaw != 0 && !_wakeWaitInFlight;
+        => _wakeTokenRaw != 0 && !_wakeWaitInFlight && _wakeFailure == 0;
+
+    /// Whether a wake op completion with `res` is re-armed: a wake (`0`), a
+    /// moved word (`-EAGAIN`) or a cancellation (`-ECANCELED`). Any other
+    /// result the kernel would only repeat (SPEC §5.6).
+    private static bool wakeResultRearms(int res) @safe pure nothrow @nogc
+        => res >= 0 || res == -EAGAIN || res == -ECANCELED;
+
+    /**
+    The errno the wake op last completed with when that result is not one
+    it re-arms on, or `0`. Such a wake op stays unarmed for good: the loop
+    reports it to its fatal hook (SPEC §5.6).
+    */
+    int wakeFailure() const @safe pure nothrow @nogc => _wakeFailure;
 
     /// An `io_uring_enter` error the caller retries rather than dies of: the
     /// loop's backpressure set (`EventLoop.isBackpressure`).
@@ -755,11 +769,17 @@ struct UringBackend
             if (c.userData == _wakeTokenRaw && _wakeTokenRaw != 0)
             {
                 _wakeWaitInFlight = false;
-                // Snapshot after the CQE so a wake that raced the completion
-                // is visible as *word != expected and fails-fast on re-arm
-                // (or parks on the new value). Coalescing, not a lost wake.
-                _wakeExpected = atomicLoad(_wakeWord);
-                cast(void) submitFutexWait();
+                if (wakeResultRearms(c.res))
+                {
+                    // Snapshot after the CQE so a wake that raced the
+                    // completion is visible as *word != expected and
+                    // fails fast on re-arm (or parks on the new value).
+                    // Coalescing, not a lost wake.
+                    _wakeExpected = atomicLoad(_wakeWord);
+                    cast(void) submitFutexWait();
+                }
+                else
+                    _wakeFailure = -c.res;
             }
             sink(c);
             ++n;
@@ -883,6 +903,7 @@ private:
     uint _wakeExpected;
     ulong _wakeTokenRaw;
     bool _wakeWaitInFlight;
+    int _wakeFailure;
 
     /// Test seam, declared in every build so that the library and a
     /// consumer's `-unittest` compile agree on the layout (build-graph
@@ -1268,6 +1289,50 @@ unittest
 
     const flushed = b.flush();
     assert(flushed.hasValue && flushed.value == 3, "the flush miscounted");
+}
+
+@("backend.uring.aFailedWakeOpIsNotRearmed")
+@safe nothrow @nogc
+unittest
+{
+    import core.stdc.errno : EBADF;
+
+    // A wake op completion that is neither a wake, a moved word nor a
+    // cancellation is not re-armed: the kernel would fail it again, and the
+    // loop would spin on the failures. A close of no descriptor, carrying the
+    // wake op's token, stands in for a FUTEX_WAIT the kernel rejects.
+    UringBackend b;
+    BackendConfig cfg;
+    cfg.sqEntries = 2;
+    openOrSkip(b, cfg);
+    scope (exit) b.close();
+    if (!b.nativeWakeUsable)
+    {
+        import sparkles.test_runner.skip : skipTest;
+        skipTest("the in-ring FUTEX_WAIT needs Linux 6.7");
+    }
+    assert(b.nativeWaker(wakeToken));
+    assert(b.flush().hasValue);
+    OpSlot slot;
+    assert(b.trySubmit(OpClose(-1), wakeToken, slot));
+
+    int failed;
+    const soon = KernelTimespec(1, 0);
+    const until = MonoTime.currTime + 2.seconds;
+    while (failed == 0)
+    {
+        assert(MonoTime.currTime < until, "the stand-in never completed");
+        waitOnce(b, &soon);
+        cast(void) b.reap((ref const RawCompletion c) @safe nothrow @nogc {
+            if (c.userData == wakeToken.raw && c.res < 0)
+                failed = c.res;
+        });
+    }
+    assert(failed == -EBADF);
+    assert(b.wakeFailure == EBADF);
+    assert(b._io.capacity == 2, "the failed wake op was re-armed");
+    const flushed = b.flush();
+    assert(flushed.hasValue && flushed.value == 0, "a flush re-armed the failed wake op");
 }
 
 /**
