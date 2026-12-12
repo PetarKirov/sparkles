@@ -54,6 +54,14 @@ walkLines!((in LineRange line) {
 })(p, 320);
 ```
 
+Shaping a run again on its own can shape it differently from how it was
+measured: a mark can lose its base, a pair its kerning. To draw what layout
+measured, set `engine.glyphCapture` while preparing. It receives every glyph
+the measurement shaped, with its byte offset in the prepared text, its face
+and the face's scale; a run's glyphs are those whose offsets fall in its
+slice of the text. Capture shapes each measured run a second time, so leave it
+unset when nothing draws.
+
 Flowing text around an obstacle means giving each line its own width, from
 the cursor where the last one ended:
 

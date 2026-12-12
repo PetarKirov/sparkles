@@ -18,9 +18,9 @@ subConfiguration "sparkles:font" "engine"
 
 configuration "library" {
     targetType "library"
-    // Tests over the bundled fonts, and the property tests: only the test
-    // build compiles them.
-    excludedSourceFiles "src/sparkles/text_layout/real_fonts_test.d" "src/sparkles/text_layout/property_test.d"
+    // Tests over the bundled fonts, the property tests and the shared glyph
+    // runs' regressions: only the test build compiles them.
+    excludedSourceFiles "src/sparkles/text_layout/real_fonts_test.d" "src/sparkles/text_layout/property_test.d" "src/sparkles/text_layout/shared_glyphs_test.d"
 }
 
 configuration "unittest" {

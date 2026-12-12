@@ -34,6 +34,8 @@ import sparkles.base.text.unicode_algorithm : UnicodeBoundaryKind, UnicodeStatus
 import sparkles.base.text.unicode_tables : BidiClass, bidiClass, GeneralCategory, generalCategory, Script, script;
 import sparkles.base.text.utf : decodePrefix, decodeToken, UtfMode, UtfReason, UtfStatus, UtfToken, UtfTokenKind;
 
+import sparkles.font.cluster_shaping : ClusterGlyph;
+
 import sparkles.text_layout.errors : LayoutErrorKind, LayoutResult, layoutErr, layoutOk;
 import sparkles.text_layout.font : ClusterSlot, FaceId, FaceRole, Font, ignorable, scriptGroup, TextEngine;
 import sparkles.text_layout.run_cache : ClusterFlag, RunOutcome, Vec;
@@ -1693,6 +1695,8 @@ private float measureSegment(ref TextEngine engine, ref PreparedColumns p, in Fo
         const id = font.stack.faces[0];
         const scale = engine.scale(id, font.size);
         const r = engine.face(id).measure(p.text_[start .. end], (levels[k0] & 1) != 0);
+        if (engine.glyphCapture !is null)
+            captureGlyphs(engine, p, id, scale, (levels[k0] & 1) != 0, start, end);
         if (r.outcome != RunOutcome.shaped)
             noteOutcome(*s, id, r.outcome);
         const count = end - start;
@@ -1793,6 +1797,19 @@ private float measurePieces(bool scripted)(ref TextEngine engine, ref PreparedCo
     return x;
 }
 
+// Hands `TextEngine.glyphCapture` the glyphs of the run just measured,
+// `p.text_[from .. to]` in face `id`: the same shaping calls, offsets in
+// the prepared text.
+pragma(inline, false)
+private void captureGlyphs(ref TextEngine engine, ref PreparedColumns p, FaceId id, float scale, bool rtl,
+    uint from, uint to) @safe nothrow @nogc
+{
+    auto sink = engine.glyphCapture;
+    engine.face(id).glyphs(p.text_[from .. to], rtl, (in ClusterGlyph g) {
+        sink(from + g.cluster, id, scale, g);
+    });
+}
+
 // Measures `run`, clusters from byte `from` in face `id` (`scale` pixels a
 // design unit), as one shaping call: its advance in pixels. With `many`,
 // records each cluster's end and advance from the pen at `x`.
@@ -1804,6 +1821,8 @@ private float measureRun(ref TextEngine engine, ref PreparedColumns p, in Font f
     const r = engine.face(id).measure(p.text_[from .. to], rtl);
     if (r.outcome != RunOutcome.shaped)
         noteOutcome(engine.scratch, id, r.outcome);
+    if (engine.glyphCapture !is null)
+        captureGlyphs(engine, p, id, scale, rtl, from, to);
     const count = cast(uint) run.length;
     const w = cast(float) (r.advance * scale) + font.letterSpacing * count;
     if (many)
@@ -2717,4 +2736,29 @@ in (text.length)
     three[1] = InlineItem.object(5, f);
     assert(prepareInline(e, p, three[], o).hasValue);
     assert(p.text == "a\n￼\nb");
+}
+
+// While `TextEngine.glyphCapture` is set, preparation hands it every glyph it
+// measured with, at its byte offset in the prepared text: as wide, together,
+// as the text segments measured. (White space is not shaped: no glyph.)
+@("text_layout.prepare.glyphCapture")
+@system nothrow unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar
+    float total = 0;
+    uint[8] at;
+    size_t n;
+    e.glyphCapture = (uint offset, FaceId, float scale, in ClusterGlyph g) @safe nothrow @nogc {
+        total += g.advance * scale;
+        if (n < at.length)
+            at[n] = offset;
+        ++n;
+    };
+    Prepared p;
+    assert(prepare(e, p, "ab  cd", f).hasValue && p.text == "ab cd");
+    e.glyphCapture = null;
+    assert(n == 4 && at[0 .. 4] == [0, 1, 3, 4] && total == 20);
+    assert(total == p.widths[0] + p.widths[2]);
 }
