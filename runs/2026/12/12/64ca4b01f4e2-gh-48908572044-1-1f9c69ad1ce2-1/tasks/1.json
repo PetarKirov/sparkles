@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-core-cli-table-bench-ticker","series":"2cc7118043c93ca9db7b267a989f358a65cb61cb87a7ef05f04fcd597a425e90","outcome":"passed","start":282773069600,"end":293905047700,"metrics":{"task.wall":11131978100}}]}

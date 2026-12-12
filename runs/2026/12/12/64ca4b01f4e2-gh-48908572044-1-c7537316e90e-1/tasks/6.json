@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:vulkan-wsi-shaders","series":"cf21a44f6c9a300b16fb8625a67a6b4aa7a1c3064162651429ce9413579945af","outcome":"passed","start":332911766200,"end":339092787400,"metrics":{"task.wall":6181021200}}]}

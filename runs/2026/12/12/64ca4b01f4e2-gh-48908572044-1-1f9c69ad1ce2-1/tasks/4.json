@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-ui-runtime-numeric-property","series":"906d93c1f1ac27ca7585d81faee598e05497a4a4fddde84d78ec6fd90d2e0e65","outcome":"passed","start":316294498600,"end":327727696200,"metrics":{"task.wall":11433197600}}]}

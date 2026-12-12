@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:desktop/example-event-horizon-pty-drain","series":"d6b2f05d65e43eff1e5dc173333bcf8573178ad57066bfc744cfea06225bf31f","outcome":"passed","start":305161852300,"end":316294496100,"metrics":{"task.wall":11132643800}}]}
