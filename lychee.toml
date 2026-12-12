@@ -247,6 +247,12 @@ headers = { "User-Agent" = "curl/8.7.1" }
 [hosts."defoe.sourceforge.net"]
 headers = { "User-Agent" = "curl/8.7.1" }
 
+# llgl.sourceforge.io (LLGL docs, cited from docs/research/rhi/llgl.md) returns
+# HTTP 403 to the Firefox User-Agent and HTTP 200 to curl, same as the
+# SourceForge hosts above. Exact-hostname key, so it needs its own block.
+[hosts."llgl.sourceforge.io"]
+headers = { "User-Agent" = "curl/8.7.1" }
+
 # code.haverbeke.berlin rejects the synthetic Firefox User-Agent with HTTP 403,
 # but responds with HTTP 200 to curl.
 [hosts."code.haverbeke.berlin"]
