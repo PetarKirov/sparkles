@@ -161,3 +161,8 @@ apps/hue/twoslash
 # deep-dive is reproducible offline with
 # `nix shell nixpkgs#mercurial -c hg help filesets`.
 ^https?://repo\.mercurial-scm\.org/
+
+# unrealengine.com tech blog (cited from docs/research/rhi/unreal-rhi.md) returns
+# HTTP 403 to automated checkers with both the Firefox and curl User-Agents.
+# Narrowed to the tech-blog path so the rest of the site stays checked.
+^https://(www\.)?unrealengine\.com/en-US/tech-blog/
