@@ -19,7 +19,7 @@ line wider than its width is one piece that cannot break.
 A failing case prints its seed and a minimised form: items and scalars
 dropped, options and widths simplified, while the same property fails.
 The quick tier runs in every `ci test :text-layout`; the deep tier is
-`@slow`, a CI job of its own. `TEXT_LAYOUT_SEED` (a number) replaces the
+`@slow`, a CI job of its own. `TEXT_LAYOUT_SEED` (decimal or `0x` hex) replaces the
 deep tier's seed and `TEXT_LAYOUT_CASES` its case count, to search further:
 
 ---
@@ -823,10 +823,18 @@ private ulong caseSeed(ulong base, size_t i)
     return rng.next();
 }
 
+// A failure prints its seed in hex, so a `0x` prefix (and `_` separators,
+// as D writes them) are accepted along with decimal.
 private ulong envOr(string name, ulong fallback)
 {
-    const v = environment.get(name);
-    return v.length ? v.to!ulong : fallback;
+    import std.algorithm : filter;
+    import std.array : array;
+    import std.uni : toLower;
+
+    const v = environment.get(name).filter!(c => c != '_').array.toLower;
+    if (!v.length)
+        return fallback;
+    return v.length > 2 && v[0 .. 2] == "0x" ? v[2 .. $].to!ulong(16) : v.to!ulong;
 }
 
 /*
