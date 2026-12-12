@@ -956,21 +956,21 @@ private string run(ref TextEngine e, const ref Fonts fonts, ulong seed, size_t c
     assert(failed is null, failed);
 }
 
-// The deep tier: 40 000 cases on the fixed faces and 5 000 on the real
-// fonts, from `TEXT_LAYOUT_SEED` and `TEXT_LAYOUT_CASES` when they are set.
-// The real-font defects larger searches found, each a run shaped again in a
+// The deep tier: 70 000 cases on the fixed faces and 5 000 on the real
+// fonts, about 12 s on a workstation; `TEXT_LAYOUT_SEED` replaces the seed,
+// and `TEXT_LAYOUT_CASES` the fixed faces' count, an eighth of it on the
+// real fonts. The fixed faces pass 200 000 cases on every seed tried. The
+// real-font defects larger searches found, each a run shaped again in a
 // context its painter does not see (Indic dandas and marks after other
 // scripts, Roboto's kerning in a right-to-left run after U+061C), pass drawn
 // from the glyphs measurement shaped; `sharedGlyphRegressions` keeps them.
-// At 200 000 cases the fixed faces still find one open defect: an optimal
-// line over a vertical tab and a padded U+3000 draws wider than it measures
-// (seed 7, case 123327; seed 12345, case 139694). The default count stops
-// short of it, so CI stays green.
 @("text_layout.property.deep")
 @slow @system unittest
 {
     const seed = envOr("TEXT_LAYOUT_SEED", 0xDEE9_0001);
-    const cases = cast(size_t) envOr("TEXT_LAYOUT_CASES", 40_000);
+    const searching = environment.get("TEXT_LAYOUT_CASES").length != 0;
+    const cases = cast(size_t) envOr("TEXT_LAYOUT_CASES", 70_000);
+    const realCases = searching ? cases / 8 : 5_000;
     auto e = new TextEngine;
     const fonts = fixedFonts(*e);
     string failed = run(*e, fonts, seed, cases, "fixed faces");
@@ -978,7 +978,7 @@ private string run(ref TextEngine e, const ref Fonts fonts, ulong seed, size_t c
     Fonts real_;
     const(ubyte)[][] keep;
     if (realFonts(*r, real_, keep))
-        failed ~= run(*r, real_, seed + 1, cases / 8, "real fonts");
+        failed ~= run(*r, real_, seed + 1, realCases, "real fonts");
     assert(failed is null, failed);
     if (!keep.length)
         skipTest("SPARKLES_FONTS_PATH is not set: only the fixed faces ran");
