@@ -63,6 +63,10 @@
 # docs.vulkan.org blocks GitHub Actions' shared IPs with HTTP 403 (live + 200
 # locally), same pattern as registry.khronos.org above
 ^https?://docs\.vulkan\.org/
+# dev.vulkan.org's hosted Vulkanised talk PDFs (cited from
+# docs/research/rhi/godot-rendering-device.md) get the same GitHub Actions 403
+# (live + 200 locally); narrowed to the /user/pages/ asset path
+^https://dev\.vulkan\.org/user/pages/
 # wiki.haskell.org intermittently 502/503s for GitHub Actions' shared IPs (live +
 # 200 locally; research/vulkan/concepts.md cites the "Phantom type" HaskellWiki page)
 ^https?://wiki\.haskell\.org/
