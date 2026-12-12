@@ -19,7 +19,7 @@ line wider than its width is one piece that cannot break.
 A failing case prints its seed and a minimised form: items and scalars
 dropped, options and widths simplified, while the same property fails.
 The quick tier runs in every `ci test :text-layout`; the deep tier is
-`@slow`, a CI job of its own. `TEXT_LAYOUT_SEED` (a number) replaces the
+`@slow`, a CI job of its own. `TEXT_LAYOUT_SEED` (decimal or `0x` hex) replaces the
 deep tier's seed and `TEXT_LAYOUT_CASES` its case count, to search further:
 
 ---
@@ -823,10 +823,18 @@ private ulong caseSeed(ulong base, size_t i)
     return rng.next();
 }
 
+// A failure prints its seed in hex, so a `0x` prefix (and `_` separators,
+// as D writes them) are accepted along with decimal.
 private ulong envOr(string name, ulong fallback)
 {
-    const v = environment.get(name);
-    return v.length ? v.to!ulong : fallback;
+    import std.algorithm : filter;
+    import std.array : array;
+    import std.uni : toLower;
+
+    const v = environment.get(name).filter!(c => c != '_').array.toLower;
+    if (!v.length)
+        return fallback;
+    return v.length > 2 && v[0 .. 2] == "0x" ? v[2 .. $].to!ulong(16) : v.to!ulong;
 }
 
 /*
@@ -881,19 +889,23 @@ private string run(ref TextEngine e, const ref Fonts fonts, ulong seed, size_t c
     assert(failed is null, failed);
 }
 
-// The deep tier: 40 000 cases on the fixed faces and 5 000 on the real
-// fonts, from `TEXT_LAYOUT_SEED` and `TEXT_LAYOUT_CASES` when they are set.
-// Larger searches still find open defects on the real fonts, all of a run
+// The deep tier: 70 000 cases on the fixed faces and 5 000 on the real
+// fonts, about 12 s on a workstation; `TEXT_LAYOUT_SEED` replaces the seed,
+// and `TEXT_LAYOUT_CASES` the fixed faces' count, an eighth of it on the
+// real fonts. The fixed faces pass 200 000 cases on every seed tried. On
+// the real fonts larger searches still find open defects, all of a run
 // shaped in a context its painter does not see: the script or direction a
 // run is shaped in taken from text around it (Indic dandas and marks after
 // other scripts, a Hebrew point after Latin quotes, Roboto's kerning in a
-// right-to-left run after U+061C). The default count stops short of them,
-// so CI stays green.
+// right-to-left run after U+061C). Their default count stops short of
+// them, so CI stays green.
 @("text_layout.property.deep")
 @slow @system unittest
 {
     const seed = envOr("TEXT_LAYOUT_SEED", 0xDEE9_0001);
-    const cases = cast(size_t) envOr("TEXT_LAYOUT_CASES", 40_000);
+    const searching = environment.get("TEXT_LAYOUT_CASES").length != 0;
+    const cases = cast(size_t) envOr("TEXT_LAYOUT_CASES", 70_000);
+    const realCases = searching ? cases / 8 : 5_000;
     auto e = new TextEngine;
     const fonts = fixedFonts(*e);
     string failed = run(*e, fonts, seed, cases, "fixed faces");
@@ -901,7 +913,7 @@ private string run(ref TextEngine e, const ref Fonts fonts, ulong seed, size_t c
     Fonts real_;
     const(ubyte)[][] keep;
     if (realFonts(*r, real_, keep))
-        failed ~= run(*r, real_, seed + 1, cases / 8, "real fonts");
+        failed ~= run(*r, real_, seed + 1, realCases, "real fonts");
     assert(failed is null, failed);
     if (!keep.length)
         skipTest("SPARKLES_FONTS_PATH is not set: only the fixed faces ran");

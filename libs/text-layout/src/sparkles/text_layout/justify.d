@@ -569,22 +569,26 @@ struct OptimalBreaker
         // A hanging space separator past the visible end that opens a padded
         // item: only its glyph hangs, the padding and all before it count.
         const padded = paddedEnd_[e];
-        double w = 0;
-        if (p !is null && padded != uint.max && padded >= start)
-            w = width_[padded] - width_[start] + p.itemInfo[p.itemOf(padded)].extraWidth;
-        else if (end > start)
-            w = width_[end] - width_[start];
         // An item whose first text or box on the line comes after the item's
         // first (where lowering charged its padding) pays its padding on this
         // line too: the item of what the line shows first, not of an
         // invisible segment (a soft hyphen not taken) it starts on.
         const first = nextVisible_[start];
-        if (p !is null && first < stop)
-        {
-            const item = p.itemOf(first);
-            if (itemFirstContent_[item] < first)
-                w += p.itemInfo[item].extraWidth;
-        }
+        const reopened = p !is null && first < stop && itemFirstContent_[p.itemOf(first)] < first
+            ? p.itemInfo[p.itemOf(first)].extraWidth : 0;
+        double w = 0;
+        if (p !is null && padded != uint.max && padded >= start)
+            w = width_[padded] - width_[start] + p.itemInfo[p.itemOf(padded)].extraWidth;
+        else if (end > start)
+            w = width_[end] - width_[start];
+        // A line that shows only hanging separators, the first inside an
+        // item that started before the line (after a forced break, say):
+        // that separator opens the item's padding on this line, which
+        // `paddedEnd_` (an item's first content alone) cannot see. Only its
+        // glyph hangs: the white space before it counts, as the padding does.
+        else if (reopened != 0 && p.flags[first] & SegmentFlag.hangs)
+            w = width_[first] - width_[start];
+        w += reopened;
         if (ep.pre.length)
             w += ep.pre[0].advance / unit;
         return w;
@@ -1375,6 +1379,31 @@ version (unittest)
     assert(lines.length == 2 && lines[0].range.end == greedy.end && lines[0].range.width == 40);
     // The next line starts inside the item: its padding again, and "cd".
     assert(lines[1].range.width == 30);
+}
+
+// A line that starts inside a padded item (here after a forced break) and
+// shows only a hanging separator of it: the separator opens the item's
+// padding on that line, so the padding counts and so does the space before
+// it, as in `nextLine` and `lineRuns`. (The property tests' case.)
+@("text_layout.justify.breakLines.hangingSeparatorPaddingAfterForcedBreak")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.prepare : InlineItem, prepareInline;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f); // 5 px per scalar, spaces too
+    Prepared p;
+    OptimalBreaker kp;
+    InlineItem[1] items = [InlineItem.of("i\u000B­ 　", f, false, 7.5)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    const lines = kp.breakLines(p, 0).value;
+    assert(lines.length == 2);
+    LineRange greedy;
+    assert(nextLine(p, 0, lines[1].range.start, greedy) && greedy.end == lines[1].range.end);
+    assert(greedy.width == 12.5);
+    assert(lineRuns!((LineRun r) {})(p, lines[1].range) == 12.5);
+    assert(lines[1].range.width == 12.5);
 }
 
 // A segment of hidden scalars (a bidi control) shows nothing, though it
