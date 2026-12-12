@@ -6,11 +6,14 @@ Two classes of defect are looked for:
 $(UL
     $(LI $(B A fast path diverging from its general path:) the greedy chunk
     walk against the segment walker (`dropChunkIndex`), and both against
-    `countLines`, `lineStats` and `walkLines`; `naturalWidth` against an
-    unbounded `nextLine`.)
+    `countLines` (whole and under a budget), `lineStats` and `walkLines`;
+    `naturalWidth` against an unbounded `nextLine`; at `minContent`, no
+    line breaking inside a segment.)
     $(LI $(B Measure disagreeing with paint:) the width a line reports
-    against the runs `lineRuns` gives it, each shaped alone as a painter
-    shapes it, for greedy and optimal lines.)
+    against the runs `lineRuns` gives it, each drawn from the glyphs
+    preparation measured it with (`TextEngine.glyphCapture`), for greedy
+    and optimal lines. Drawn from each run shaped alone instead, real
+    fonts fail it: the regression tests below keep both.)
 )
 And invariants of every line: it makes progress, the lines cover the text
 once, a line that wraps shows something (and a hyphen never alone), and a
@@ -42,6 +45,7 @@ import sparkles.base.text.bidi : BidiDirection;
 import sparkles.base.text.grapheme : byGraphemeCluster;
 import sparkles.base.text.unicode_tables : GeneralCategory, generalCategory;
 import sparkles.base.text.utf : decodeToken, UtfMode, UtfTokenKind;
+import sparkles.font.cluster_shaping : ClusterGlyph;
 import sparkles.test_runner.attributes : slow;
 import sparkles.test_runner.skip : skipTest;
 import sparkles.text_layout;
@@ -531,22 +535,52 @@ private size_t generalLines(ref const Prepared general, float w, out float wides
     return n;
 }
 
-// The advance a painter draws run `r` at: shaped alone in its face, in its
-// direction, with the item's letter spacing per cluster.
-private float painted(ref TextEngine e, ref const Prepared p, in LineRun r)
+// What the paint property draws a run from.
+private enum Painter
+{
+    // The glyphs preparation measured with (`TextEngine.glyphCapture`): a
+    // painter that keeps them draws what layout measured.
+    measuredGlyphs,
+    // Each run shaped again on its own, as a painter without them does: the
+    // defects the shared glyphs close (the regression tests show them).
+    alone,
+}
+
+// The glyph advances preparation captured, summed by byte: `ink[b]` is the
+// advance, in pixels, of the glyphs whose source starts before byte `b`.
+private struct Captured
+{
+    float[] ink;
+
+    float between(size_t from, size_t to) const => ink[to] - ink[from];
+}
+
+// The advance a painter draws run `r` at, with the item's letter spacing
+// per cluster: from the glyphs measurement captured, or shaped alone in its
+// face and direction.
+private float painted(ref TextEngine e, ref const Prepared p, in LineRun r, Painter painter,
+    const ref Captured glyphs)
 {
     const font = p.itemInfo[r.item].font;
     const id = font.stack.faces[r.face];
     size_t clusters;
     foreach (_; byGraphemeCluster(r.text))
         ++clusters;
+    // (A hyphenated line's hyphen is no slice of the text: measured alone, it is drawn alone.)
+    const inText = r.text.ptr >= p.text.ptr && r.text.ptr + r.text.length <= p.text.ptr + p.text.length;
+    if (painter == Painter.measuredGlyphs && inText)
+    {
+        const from = r.text.ptr - p.text.ptr;
+        return glyphs.between(from, from + r.text.length) + font.letterSpacing * clusters;
+    }
     const run = e.face(id).measure(r.text, r.rtl);
     return cast(float) (run.advance * e.scale(id, font.size)) + font.letterSpacing * clusters;
 }
 
 // What `lineRuns` gives `line`, checked against what a painter draws: each
 // run as wide as its glyphs, and the line as wide as layout reported.
-private string paint(ref TextEngine e, ref const Prepared p, const ref Case c, in LineRange line, string what)
+private string paint(ref TextEngine e, ref const Prepared p, const ref Case c, in LineRange line, string what,
+    Painter painter, const ref Captured glyphs)
 {
     string failure;
     float sum = 0;
@@ -569,11 +603,12 @@ private string paint(ref TextEngine e, ref const Prepared p, const ref Case c, i
                     literal(r.text));
             else
             {
-                const shaped = painted(e, p, r);
+                const shaped = painted(e, p, r, painter, glyphs);
                 if (!close(shaped, r.width)
                     && !(spaceSeparators(r.text) && r.width * shaped >= 0 && abs(r.width) <= abs(shaped) + 0.02f))
-                    failure = format!"paint: %s %s: run %s%s is %s wide, shaped alone %s"(what, show(line),
-                        literal(r.text), r.rtl ? " (rtl)" : "", r.width, shaped);
+                    failure = format!"paint: %s %s: run %s%s is %s wide, %s %s"(what, show(line),
+                        literal(r.text), r.rtl ? " (rtl)" : "", r.width,
+                        painter == Painter.alone ? "shaped alone" : "its measured glyphs", shaped);
             }
         }
         sum += abs(r.width);
@@ -585,15 +620,16 @@ private string paint(ref TextEngine e, ref const Prepared p, const ref Case c, i
     return null;
 }
 
-private string check(ref TextEngine e, const ref Fonts fonts, const ref Case c)
+private string check(ref TextEngine e, const ref Fonts fonts, const ref Case c,
+    Painter painter = Painter.measuredGlyphs)
 {
     try
-        return checkImpl(e, fonts, c);
+        return checkImpl(e, fonts, c, painter);
     catch (Throwable t)
         return format!"threw: %s at %s:%s"(t.msg, t.file, t.line);
 }
 
-private string checkImpl(ref TextEngine e, const ref Fonts fonts, const ref Case c)
+private string checkImpl(ref TextEngine e, const ref Fonts fonts, const ref Case c, Painter painter)
 {
     InlineItem[] items;
     foreach (ref it; c.items)
@@ -615,7 +651,33 @@ private string checkImpl(ref TextEngine e, const ref Fonts fonts, const ref Case
     const options = PrepareOptions(whiteSpace: c.whiteSpace, wordBreak: c.wordBreak, direction: c.direction,
         tabSize: c.tabSize, resolveBidi: c.resolveBidi);
     auto fast = new Prepared, general = new Prepared;
+    // The glyphs measurement shaped, for the painter: captured while `fast` is prepared.
+    float[] inkAt;
+    void delegate(uint, FaceId, float, in ClusterGlyph) capture = (uint at, FaceId, float scale, in ClusterGlyph g) {
+        if (at >= inkAt.length)
+        {
+            const old = inkAt.length;
+            inkAt.length = at + 1;
+            inkAt[old .. $] = 0; // (a float starts NaN)
+        }
+        inkAt[at] += cast(float) (g.advance * scale);
+    };
+    // (A test: the sink grows a GC array, which the `@nogc` sink type does not allow.)
+    e.glyphCapture = cast(PreparedGlyphSink) capture;
     const r = prepareInline(e, *fast, items, options);
+    e.glyphCapture = null;
+    Captured glyphs;
+    if (r.hasValue)
+    {
+        const old = inkAt.length;
+        inkAt.length = fast.text.length + 1;
+        if (old < inkAt.length)
+            inkAt[old .. $] = 0;
+        glyphs.ink = new float[inkAt.length + 1];
+        glyphs.ink[0] = 0;
+        foreach (b, a; inkAt)
+            glyphs.ink[b + 1] = glyphs.ink[b] + a;
+    }
     const r2 = prepareInline(e, *general, items, options);
     if (r.hasValue != r2.hasValue)
         return "determinism: preparing twice gave different results";
@@ -666,7 +728,7 @@ private string checkImpl(ref TextEngine e, const ref Fonts fonts, const ref Case
 
     // Measure against paint, greedy lines.
     foreach (i, l; lines)
-        if (auto f = paint(e, *fast, c, l, format!"greedy line %s"(i)))
+        if (auto f = paint(e, *fast, c, l, format!"greedy line %s"(i), painter, glyphs))
             return f;
 
     // The optimal breaker, where it takes the paragraph.
@@ -686,7 +748,7 @@ private string checkImpl(ref TextEngine e, const ref Fonts fonts, const ref Case
             if (!l.forced && !showsSomething(*fast, l))
                 return format!"optimal: line %s shows nothing but wraps: %s %s"(i, show(l),
                     literal(lineText(*fast, l)));
-            if (auto f = paint(e, *fast, c, l, format!"optimal line %s"(i)))
+            if (auto f = paint(e, *fast, c, l, format!"optimal line %s"(i), painter, glyphs))
                 return f;
             at = l.end;
         }
@@ -896,12 +958,14 @@ private string run(ref TextEngine e, const ref Fonts fonts, ulong seed, size_t c
 
 // The deep tier: 40 000 cases on the fixed faces and 5 000 on the real
 // fonts, from `TEXT_LAYOUT_SEED` and `TEXT_LAYOUT_CASES` when they are set.
-// Larger searches still find open defects on the real fonts, all of a run
-// shaped in a context its painter does not see: the script or direction a
-// run is shaped in taken from text around it (Indic dandas and marks after
-// other scripts, a Hebrew point after Latin quotes, Roboto's kerning in a
-// right-to-left run after U+061C). The default count stops short of them,
-// so CI stays green.
+// The real-font defects larger searches found, each a run shaped again in a
+// context its painter does not see (Indic dandas and marks after other
+// scripts, Roboto's kerning in a right-to-left run after U+061C), pass drawn
+// from the glyphs measurement shaped; `sharedGlyphRegressions` keeps them.
+// At 200 000 cases the fixed faces still find one open defect: an optimal
+// line over a vertical tab and a padded U+3000 draws wider than it measures
+// (seed 7, case 123327; seed 12345, case 139694). The default count stops
+// short of it, so CI stays green.
 @("text_layout.property.deep")
 @slow @system unittest
 {
@@ -918,4 +982,30 @@ private string run(ref TextEngine e, const ref Fonts fonts, ulong seed, size_t c
     assert(failed is null, failed);
     if (!keep.length)
         skipTest("SPARKLES_FONTS_PATH is not set: only the fixed faces ran");
+}
+
+// The deep tier's measure-against-paint failures (real fonts, from the seed
+// + 1): each run shaped alone differs from its measurement (a mark that
+// loses its base, a pair that loses its kerning in a right-to-left run, an
+// isolate before "T", U+0301 after a tab), and drawn from the glyphs
+// measurement shaped, the whole case passes.
+@("text_layout.property.sharedGlyphRegressions")
+@system unittest
+{
+    auto e = new TextEngine;
+    Fonts fonts;
+    const(ubyte)[][] keep;
+    if (!realFonts(*e, fonts, keep))
+        skipTest("SPARKLES_FONTS_PATH is not set: run inside the dev shell");
+    static immutable ulong[2][8] repros = [[11, 7220], [44, 2988], [0x5EED_0001, 3396], [0xDEE9_0001, 7161], [7, 3093],
+        [22, 20006], [104, 18404], [12345, 23963]];
+    foreach (ref r; repros)
+    {
+        const c = generate(caseSeed(r[0] + 1, cast(size_t) r[1]));
+        const alone = check(*e, fonts, c, Painter.alone);
+        assert(alone !is null && tagOf(alone) == "paint",
+            format!"seed 0x%X case %s no longer fails shaped alone: %s"(r[0], r[1], alone));
+        const shared_ = check(*e, fonts, c);
+        assert(shared_ is null, format!"seed 0x%X case %s: %s"(r[0], r[1], shared_));
+    }
 }

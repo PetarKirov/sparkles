@@ -98,6 +98,8 @@ struct FlowFace
     private Vec!uint spareEnds_;
     private Vec!float spareAdvances_;
     private Vec!ubyte spareFlags_;
+    // While `glyphs` runs: where each shaping call's glyphs go (null otherwise).
+    private GlyphSink glyphSink_;
 
     @disable this(this);
 
@@ -250,6 +252,65 @@ struct FlowFace
         return CachedRun(total, spareEnds_[], spareAdvances_[], spareFlags_[], outcome_);
     }
 
+    /**
+    The glyphs `measure` shapes `text` into, in the same shaping calls (a
+    call whose glyphs overflow split in the same halves), each with its
+    source byte offset in `text`, in design units: what a painter draws so
+    that a run is drawn as it was measured, never shaped again on its own.
+    A run shaped alone can shape differently from the same bytes measured
+    inside a longer run: a mark loses its base (a dotted circle), a pair
+    its kerning. A fixed-advance face gives a glyph per scalar, its id the
+    scalar. A cluster measured at half an em (unshaped, or in a call the
+    engine failed) gives glyph 0 (`.notdef`) that wide, so the glyphs
+    always advance as far as `measure` says. Not cached: a preparation asks
+    once per piece.
+    */
+    void glyphs(scope const(char)[] text, bool rtl, scope GlyphSink sink) @safe nothrow @nogc
+    {
+        if (isFixed)
+        {
+            uint at;
+            foreach (c; byGraphemeCluster(text))
+            {
+                for (size_t i = 0; i < c.slice.length;)
+                {
+                    const d = decodeToken(c.slice[i .. $], UtfMode.replacement);
+                    const cp = d.token.scalar;
+                    const adv = (cp >= 0x2E80 && cp < 0xFFFF) || cp >= 0x1F000 ? 2 * fixedAdvance_ : fixedAdvance_;
+                    sink(ClusterGlyph(cp, adv, 0, 0, at));
+                    i += d.result.consumed ? d.result.consumed : 1;
+                }
+                at += cast(uint) c.slice.length;
+            }
+            return;
+        }
+        // The sink lives for this call only: cleared before returning.
+        () @trusted { glyphSink_ = sink; }();
+        scope (exit) glyphSink_ = null;
+        const outcome = outcome_;
+        cast(void) measureShaped(text, rtl, (uint, float, ubyte) {});
+        outcome_ = outcome;
+    }
+
+    ///
+    @("text_layout.font.FlowFace.glyphs")
+    @safe nothrow @nogc unittest
+    {
+        TextEngine e;
+        const id = e.fixedFace(500).value;
+        // A fixed face's glyphs are its scalars, each with its byte offset.
+        uint[4] ids, at;
+        double advance = 0;
+        size_t n;
+        e.face(id).glyphs("ab c", false, (in ClusterGlyph g) {
+            ids[n] = g.glyph;
+            at[n++] = g.cluster;
+            advance += g.advance;
+        });
+        assert(n == 4 && ids == [uint('a'), 'b', ' ', 'c'] && at == [0, 1, 2, 3]);
+        assert(advance == e.face(id).measure("ab c").advance); // as far as measurement went
+    }
+
     private void cacheAsciiCoverage() @safe pure nothrow @nogc
     {
         asciiCovered_[] = 0;
@@ -382,6 +443,13 @@ struct FlowFace
             pen = measureCall(text, start, ends[0 .. mid], direction, pen, record);
             return measureCall(text, ends[mid - 1], ends[mid .. $], direction, pen, record);
         }
+        if (glyphSink_ !is null)
+            foreach (g; glyphs[0 .. got])
+            {
+                auto o = g;
+                o.cluster = start + g.cluster;
+                glyphSink_(o);
+            }
         // No glyphs from a call that shaped is a run of nothing but scalars
         // the shaper deleted (hidden, in a face with no space to show them
         // as): zero wide, not a failure.
@@ -402,6 +470,9 @@ struct FlowFace
             {
                 clusterAdv[i] = unitsPerEm_ / 2.0;
                 joinsNext[i] = i + 1 < n;
+                // Drawn as `.notdef`, as wide as measured.
+                if (glyphSink_ !is null)
+                    glyphSink_(ClusterGlyph(0, unitsPerEm_ / 2.0, 0, 0, i ? ends[i - 1] : start));
             }
         }
         foreach (ref g; glyphs[0 .. got])
@@ -539,6 +610,12 @@ bool emojiPresentation(scope const(char)[] cluster) @safe pure nothrow @nogc
     return false;
 }
 
+/// Where preparation hands each glyph it measured with (`TextEngine.glyphCapture`).
+alias PreparedGlyphSink = void delegate(uint at, FaceId face, float scale, in ClusterGlyph glyph) @safe nothrow @nogc;
+
+/// Where `FlowFace.glyphs` puts each glyph (`cluster`: its source byte offset in the run).
+alias GlyphSink = void delegate(in ClusterGlyph) @safe nothrow @nogc;
+
 /// A primary face and up to seven fallbacks, in order.
 struct FontStack
 {
@@ -599,6 +676,14 @@ struct TextEngine
     private enum faceSlots = 1024;
     private FaceSlot[faceSlots] faceCache_;
     package Scratch scratch;
+    /**
+    While set, preparation hands it every glyph it measures with, from the
+    shaping calls measurement made (`FlowFace.glyphs` over each measured
+    run): its byte offset in the prepared text, its face, the face's
+    pixels per design unit at the item's size, and the glyph (design
+    units). A painter that draws these draws what was measured.
+    */
+    PreparedGlyphSink glyphCapture;
 
     @disable this(this);
 
