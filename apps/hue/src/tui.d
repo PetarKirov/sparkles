@@ -424,6 +424,12 @@ struct PreviewTui
     private long hoverNowMs;
     // The pointer is on the popup drawn last: a lingering popup stays.
     private bool hoverOverPopup;
+    // When the shown token became the shown one, on the frame clock: its
+    // emphasis stroke fades in from there. `-1`: drawn whole (no clock, or
+    // opened by the application).
+    private long hotSinceMs = -1;
+    // How long the stroke takes to fade in.
+    private enum hotFadeMs = 300;
 
     /**
     The terminal's declared input (`TRG1`): resolves the popup's trigger
@@ -511,16 +517,33 @@ struct PreviewTui
     {
         if (!hoverFrameClock)
             return false;
+        // A stroke that was fading changed too, the tick it ends on included.
+        const wasFading = hotFading;
         hoverNowMs = nowMs;
         const was = hoverSel;
         syncHover();
-        return hoverSel != was;
+        return hoverSel != was || wasFading || hotFading;
     }
 
     /// Milliseconds until hover intent next changes on its own, for the
     /// host's wake; `long.max` when nothing is armed (`TRG10`).
     long hoverWakeAfter() const @safe pure nothrow @nogc
-        => hoverFrameClock ? hoverTrig.wakeAfter(hoverNowMs) : long.max;
+        => !hoverFrameClock ? long.max
+            : hotFading ? 16 : hoverTrig.wakeAfter(hoverNowMs);
+
+    // Whether the shown token's stroke is still fading in.
+    private bool hotFading() const @safe pure nothrow @nogc
+        => hoverSel >= 0 && hotSinceMs >= 0 && hoverNowMs - hotSinceMs < hotFadeMs;
+
+    // The stroke's opacity now: 0 when its token became the shown one,
+    // whole `hotFadeMs` later.
+    private ubyte hotStrokeAlpha() const @safe pure nothrow @nogc
+    {
+        if (hotSinceMs < 0 || hoverNowMs - hotSinceMs >= hotFadeMs)
+            return 0xFF;
+        const t = hoverNowMs - hotSinceMs;
+        return cast(ubyte)((t < 0 ? 0 : t) * 0xFF / hotFadeMs);
+    }
 
     /**
     Whether Back or Escape `k` is the popup's: it closes the popup drawn on
@@ -547,7 +570,10 @@ struct PreviewTui
             if (ni + 1 == vis)
                 hoverSel = cast(int) i;
         if (hoverSel != was)
+        {
             hoverExpanded = null;
+            hotSinceMs = hoverSel >= 0 && hoverFrameClock ? hoverNowMs : -1;
+        }
         if (hoverSel < 0)
             hoverPopupRect = Rect.init;
     }
@@ -1333,6 +1359,26 @@ struct PreviewTui
             hoverPopupRect = Rect.init;
             return;
         }
+        // The shown token's emphasis (`TRG13`'s fade): a stroke under it in
+        // the hover underline's colour at full strength, fading in on the
+        // frame clock, so the token the popup answers stands out from its
+        // dotted neighbours. Only a window draws a line that fine.
+        static if (__traits(hasMember, T, "strokeUnder"))
+        {
+            import sparkles.ui.style : resolveSlot;
+
+            const stroke = resolveSlot(defaultTwoslashPalette(schemeForBackground(pageBg)),
+                Slot.hoverUnderline, pageFg, pageBg).fg;
+            const shx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
+            foreach (ref const r; rs)
+            {
+                const gy = bodyTop + r.y - top;
+                if (gy < bodyTop || gy >= bodyTop + bodyRows())
+                    continue;
+                g.strokeUnder(originX + padX + r.x - shx, cast(int) gy, r.width,
+                    stroke, hotStrokeAlpha);
+            }
+        }
         // With a grammar cache the signature renders as resolved-color spans
         // inside the widget model (the same mapping the GUI uses).
         TextSpan[] sig = cache !is null
@@ -1362,8 +1408,19 @@ struct PreviewTui
         // views as an empty tree — nothing to paint until the answer lands.
         if (!tree.nodes.length)
             return;
-        auto frames = layout(tree);
-        auto ops = buildDisplayList(tree, frames, pal, pageFg, pageBg);
+        // In the faces the target draws: a window's docs face is
+        // proportional, and wraps where it runs out, not where as many cells
+        // would (`GLY10`). A terminal's target measures in cells.
+        static if (__traits(hasMember, T, "measure"))
+            auto tm = g.measure;
+        else
+        {
+            import sparkles.ui.layout : CellMeasure;
+
+            CellMeasure tm;
+        }
+        auto frames = layout(tree, Constraints.init, tm);
+        auto ops = buildDisplayList(tree, frames, pal, pageFg, pageBg, tm);
 
         // Keep it inside the pane on both axes: slide left rather than shrink
         // when it would overhang the right edge (a narrower popup would only
@@ -1883,6 +1940,7 @@ struct PreviewTui
         {
             hoverTrig.open(hoverNodes[c.forceHover] + 1, OpenCause.none);
             syncHover();
+            hotSinceMs = -1; // a capture photographs it whole
         }
     }
 
@@ -3612,6 +3670,18 @@ unittest
     assert(t.hoverWakeAfter <= 300, "the host is asked to wake for the warm-up");
     assert(t.tickHover(1000 + 300), "the warm-up passed");
     assert(popupShown);
+
+    // The token's stroke fades in from there (`TRG13`): transparent when it
+    // shows, half way at 150 ms, whole at 300, with the host asked for
+    // frames until it is — the tick it ends on repaints too.
+    assert(t.hotStrokeAlpha == 0);
+    assert(t.hoverWakeAfter == 16, "a fading stroke wants frames");
+    assert(t.tickHover(1000 + 450));
+    assert(t.hotStrokeAlpha > 0x70 && t.hotStrokeAlpha < 0x90);
+    assert(t.tickHover(1000 + 600), "the tick the fade ends on repaints");
+    assert(t.hotStrokeAlpha == 0xFF);
+    assert(!t.tickHover(1000 + 616), "and then nothing changes");
+    assert(t.hoverWakeAfter > 16);
 
     // Escape closes it; held, its repeats are spent rather than read as a
     // second Escape; the release ends the hold.

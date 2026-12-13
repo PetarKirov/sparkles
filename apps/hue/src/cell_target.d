@@ -27,6 +27,7 @@ module cell_target;
 import sparkles.base.term_color : RgbColor;
 import sparkles.ui.canvas : DrawOp, RuleEdge;
 import sparkles.ui.geometry : Point, Rect;
+import sparkles.ui.layout : DelegateMeasure;
 import sparkles.ui_tui : CellStyle, Color, Grid, paintGrid;
 
 /// True when `T` carries every operation hue's cell painting uses.
@@ -286,6 +287,10 @@ struct CanvasTarget(C)
     RgbColor pageBg;  /// ditto
     /// How much of a tinted cell's background shows over its text.
     ubyte tintAlpha = 0x60;
+    /// How the host measures text in the faces it draws (`GLY10`), so a
+    /// widget that wraps prose wraps it where the window's face runs out,
+    /// not where its cells would; unset, a run is as wide as its cells.
+    DelegateMeasure measure;
 
     ushort cols() const @safe pure nothrow @nogc => cols_; ///
     ushort rows() const @safe pure nothrow @nogc => rows_; ///
@@ -342,6 +347,15 @@ struct CanvasTarget(C)
     /// The rule's glyph over the cell at `(x, y)`.
     void ruleCell(int x, int y, in CellStyle st)
         => canvas.textRun(Point(x, y), "│", Visual(fg: fgOf(st)));
+
+    /// A hairline under `w` cells from `(x, y)`, in `fg` at `alpha`: the
+    /// emphasis a window draws under the token the pointer is on. A grid
+    /// has no line finer than a cell, so only this target has it.
+    void strokeUnder(int x, int y, int w, in RgbColor fg, ubyte alpha)
+    {
+        static if (__traits(compiles, canvas.rule(Rect.init, RuleEdge.bottom, Visual.init)))
+            canvas.rule(Rect(x, y, w, 1), RuleEdge.bottom, Visual(fg: fg, fgAlpha: alpha));
+    }
 
     /// A divider down `h` cells from `(x, y)`: the hairline a window
     /// draws where the canvas has one, else a `│` in each cell.
