@@ -449,6 +449,9 @@ struct GalleryState
     /// The held left press was the menu's (spent), not the dock's: only
     /// then is its release the menu's too.
     bool overlayPressSpent;
+    /// The menu item the held left press began on, `size_t.max` for none:
+    /// a release chooses an item only when its press began on it.
+    size_t overlayPressItem = size_t.max;
     /// The Escape that closed the menu is still held: its auto-repeat is
     /// the menu's, not the shell's quit.
     bool overlayEscapeHeld;
@@ -456,6 +459,15 @@ struct GalleryState
     Key overlayEscapeKey;
     /// ditto — a press began on the actions button
     bool overlayButtonArmed;
+    /// ditto — the left press in flight began on the demo, so its release
+    /// is the demo's wherever it lands
+    bool overlayPressInDemo;
+    /// ditto — the last painted frame showed the menu: its page was up and
+    /// its anchor in view
+    bool overlayMenuShown;
+    /// ditto — the menu is open but the last painted frame hid it (its
+    /// anchor scrolled out of view): no item of it is on screen
+    bool overlayMenuHidden;
     size_t themeListTop;     /// first visible row of the theme browser
     size_t componentsTab;    /// the Components page's active tab
     size_t componentsAction = size_t.max; /// …and its last activated segment

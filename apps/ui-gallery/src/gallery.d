@@ -17,8 +17,8 @@ import core.time : Duration, msecs;
 import std.conv : text;
 
 import sparkles.base.term_control : PointerShape;
-import sparkles.input : ColorSchemeEvent, CompositionEvent, Event, isDismiss, Key, KeyAction, KeyEvent, match,
-    PasteEvent,
+import sparkles.input : ColorSchemeEvent, CompositionEvent, Event, FocusEvent, isDismiss, Key, KeyAction,
+    KeyEvent, match, PasteEvent,
     PointerAction, PointerButton, PointerEvent, ResizeEvent, WheelEvent;
 import sparkles.terminal_view.cell_paint : paintCells;
 import sparkles.ui.components.dock : Axis, DockContainer, PaneId, RouteKind;
@@ -44,7 +44,8 @@ import sparkles.ui.lantern : ltnStep = step, StepKind;
 import kit;
 import pages.split_page : dividerKey, splitMax = maxPane, splitMin = minPane;
 import pages.terminal_page : paneHeight, termPaneKey, terminalOwns = ownsId;
-import pages.overlays_page : closeOverlayMenu = closeMenu, overlayMenuPainted = painted;
+import pages.overlays_page : closeOverlayMenu = closeMenu, cancelOverlayPress = cancelPress,
+    overlayMenuPainted = painted;
 import registry : claimPageHits, overlaysPageIndex, pages, propertyPageIndex, stepPage,
     terminalPageIndex;
 import sparkles.ui.overlay : DismissReason;
@@ -520,8 +521,29 @@ struct Gallery
             (in PasteEvent p) { onPaste(p); },
             (in ColorSchemeEvent c) { onColorScheme(c); },
             (in CompositionEvent c) { onComposition(h, c); },
+            (in FocusEvent f) { onWindowFocus(f); },
             (in _) {},
         );
+    }
+
+    /// The window losing focus cancels a press in progress, as the input
+    /// adapter releases its buttons, and offers the open menu that cause
+    /// to close (`DSM`).
+    private void onWindowFocus(in FocusEvent f) @safe
+    {
+        if (f.focused)
+            return;
+        cancelOverlayPress(s); // its release must not reopen the menu, nor be spent
+        // The shell's dock lets go of its press too: that release goes to
+        // another window, and a pane it kept would own the next drag.
+        const route = dock.handle(Event(PointerEvent(action: PointerAction.release,
+            button: PointerButton.left, pos: Point(-1, -1))));
+        if (route.relayout)
+            reflexCentre();
+        // Only a menu on screen is dismissed: one on a page not shown, not
+        // yet painted since its page came back, or scrolled away, waits.
+        if (s.overlayMenuOpen && s.overlayMenuShown && !s.overlayMenuFresh)
+            cast(void) closeOverlayMenu(s, DismissReason.windowDeactivated);
     }
 
     /// A paste belongs where the keys go: into the focused shell, which the
@@ -589,7 +611,7 @@ struct Gallery
     void paint(H)(ref H h, in WidgetTree tree, in Frame[] frames)
     {
         // What this frame shows is on screen from here on (`DSM9`).
-        overlayMenuPainted(s);
+        overlayMenuPainted(s, tree, frames);
         if (s.page != terminalPageIndex || !s.terms.any)
             return;
         auto tv = store.byId(s.terms.tabs[s.terms.active].id);
@@ -1267,7 +1289,17 @@ struct Gallery
     {
         if (to >= pages.length || to == s.page)
             return;
+        // Leaving Overlays ends a press on its demo: the release will come
+        // to another page, and its dock must not keep the capture.
+        if (s.page == overlaysPageIndex)
+            cancelOverlayPress(s);
+        s.overlayMenuShown = false; // until this page paints it
         s.page = to;
+        // Coming back to Overlays, its open menu is not on screen until the
+        // page paints: until then no press arms an item or counts as
+        // outside it (`DSM9`).
+        if (to == overlaysPageIndex && s.overlayMenuOpen)
+            s.overlayMenuFresh = true;
         dock.reveal(paneNav, Rect(0, cast(int) to, 1, 1));
         // A new page starts at its top. Carrying the previous page's offset
         // would land a short page scrolled past its own end. The bar's own
@@ -1381,6 +1413,15 @@ struct Gallery
             reportPointerShape(h);
             return;
         }
+
+        // A left press anywhere is a new gesture: the item the Overlays
+        // page remembered from an earlier press, perhaps on that page before
+        // a page switch, is forgotten; that page records it again if the
+        // press is its own. A pointer leaving the window cancels the press,
+        // whichever page is showing when it leaves.
+        if ((p.action == PointerAction.press && p.button == PointerButton.left)
+            || p.action == PointerAction.leave)
+            s.overlayPressItem = size_t.max;
 
         // The dock's dividers first (`DCK13`): a press on the seam between
         // two panes starts a resize, and a live resize owns the pointer
@@ -2469,6 +2510,87 @@ version (unittest)
         button: PointerButton.left, pos: Point(2, bar.y)))], 96, 24);
     assert(!g.dock.scrollOf(Gallery.paneContent).v.dragging);
     assert(g.s.capture.isFree, "the release freed the pointer for everything");
+}
+
+@("ui_gallery.gallery.aPressOnAnotherPageForgetsTheOverlaysItem")
+@safe unittest
+{
+    import registry : pageIndexOf;
+
+    // Press an Overlays item, switch pages and release there: the page never
+    // sees that release. A press on the other page must still forget the
+    // item, or a release back on Overlays would choose it.
+    Gallery g;
+    g.s.page = overlaysPageIndex;
+    g.s.overlayPressItem = 1;
+    g.s.page = pageIndexOf("dock");
+    drive(g, [Event(PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: Point(40, 10)))], 96, 24);
+    assert(g.s.overlayPressItem == size_t.max);
+
+    // The same for a pointer leaving the window while another page shows.
+    g.s.overlayPressItem = 1;
+    drive(g, [Event(PointerEvent(action: PointerAction.leave, pos: Point(-1, -1)))], 96, 24);
+    assert(g.s.overlayPressItem == size_t.max, "a leave on another page cancels it");
+
+    // Leaving Overlays mid-press cancels it there and then, its dock's
+    // capture included: that release will come to another page. The press
+    // is a real one, on the demo's divider, which the dock drags.
+    import pages.overlays_page : filesCols;
+
+    g.s.page = overlaysPageIndex;
+    drive(g, [Event(PointerEvent(action: PointerAction.move, pos: Point(40, 10)))], 96, 24);
+    // (the page lays its dock out when it handles a pointer event)
+    g.s.overlayPressInDemo = true; // as the page's handler records it
+    g.s.overlayButtonArmed = true;
+    cast(void) g.s.overlayDock.handle(cast(const) Event(PointerEvent(
+        action: PointerAction.press, button: PointerButton.left, pos: Point(filesCols, 1))));
+    assert(g.s.overlayDock.resizing, "the divider took the press");
+    g.setPage(pageIndexOf("dock"));
+    assert(!g.s.overlayDock.resizing, "leaving the page ends the dock's drag");
+    assert(!g.s.overlayPressInDemo && !g.s.overlayButtonArmed, "and the page's press");
+
+    // And for the window losing focus, which also offers the menu that cause.
+    g.s.overlayPressItem = 1;
+    g.s.overlayButtonArmed = true;
+    g.s.overlayPressSpent = true;
+    g.s.overlayMenuOpen = true;
+    g.s.overlayMenuFresh = false;
+    drive(g, [Event(FocusEvent(focused: false))], 96, 24);
+    assert(g.s.overlayPressItem == size_t.max, "focus out cancels the press");
+    assert(!g.s.overlayButtonArmed, "and the trigger's, so its release opens nothing");
+    assert(!g.s.overlayPressSpent, "and the next release is not the demo's to spend");
+    assert(g.s.overlayMenuOpen, "a menu on a page not shown stays open");
+    g.s.page = overlaysPageIndex;
+    drive(g, [Event(FocusEvent(focused: false))], 96, 24);
+    assert(!g.s.overlayMenuOpen && g.s.overlayMenuClosed == DismissReason.windowDeactivated,
+        "on screen, it closes");
+    g.s.page = pageIndexOf("dock");
+
+    // Back on Overlays, the open menu waits for a paint before a press can
+    // arm one of its items: the previous page is what is on screen.
+    g.s.overlayMenuOpen = true;
+    g.s.overlayMenuFresh = false;
+    g.setPage(overlaysPageIndex);
+    assert(g.s.overlayMenuFresh);
+    // Focus lost before that paint: the menu was never on screen.
+    g.onWindowFocus(FocusEvent(focused: false));
+    assert(g.s.overlayMenuOpen, "a menu not yet painted is not dismissed");
+
+    // A press in the content the window then loses never sees its release:
+    // the shell's own dock lets go of it too, so the next drag on a divider
+    // is the divider's.
+    g.s.overlayMenuOpen = false;
+    drive(g, [Event(PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: Point(60, 10)))], 96, 24);
+    drive(g, [Event(FocusEvent(focused: false))], 96, 24);
+    assert(g.dock.dividers.length, "precondition: the shell has a divider");
+    const seam = g.dock.dividers[0].rect;
+    drive(g, [Event(PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: seam.origin))], 96, 24);
+    assert(g.dock.resizing, "the divider takes the next press");
+    drive(g, [Event(PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: seam.origin))], 96, 24);
 }
 
 @("ui_gallery.gallery.componentsScrollbarsReachThePageThroughTheShell")
