@@ -1040,8 +1040,32 @@ struct PreviewTui
             vm.showPreview = false;
             vm.rebuild();
         }
+        keepViewChoice();
         refreshHover();
         clampTop();
+    }
+
+    // The view the reader picked with `v`, carried to the next document they
+    // open (`GNV3`): a declined preview stays declined, plain stays plain.
+    // A document with no preview to decline says nothing about previews.
+    private bool previewDeclined, plainChosen;
+
+    private void noteViewChoice() @safe pure nothrow @nogc
+    {
+        if (vm.preview.present || vm.tw.code.length || vm.diff.files.length)
+            previewDeclined = !vm.showPreview;
+        plainChosen = vm.plainSyntax;
+    }
+
+    private void keepViewChoice() @system
+    {
+        const before = vm.showPreview, plainBefore = vm.plainSyntax;
+        if (previewDeclined)
+            vm.showPreview = false;
+        if (!vm.showPreview)
+            vm.plainSyntax = plainChosen;
+        if (vm.showPreview != before || vm.plainSyntax != plainBefore)
+            vm.rebuild();
     }
 
     /**
@@ -1457,6 +1481,10 @@ struct PreviewTui
         g.ops(pageBg, ops, originX, y);
     }
 
+    /// Where the document stands in the set its host walks with `[`/`]`
+    /// (`GNV2`), as `i/n files`; empty, the header shows only the line.
+    string setPosition;
+
     private void paintHeader(T)(ref T g) @system
     {
         import std.conv : text;
@@ -1476,7 +1504,8 @@ struct PreviewTui
             : preview ? "preview"
             : vm.plainSyntax ? "plain" : "raw"), slot: Slot.gutter));
         const pos = b.add(Widget(kind: WidgetKind.text,
-            text: text(top + 1, "/", lineCount), slot: Slot.gutter));
+            text: setPosition.length ? text(setPosition, " · ", top + 1, "/", lineCount)
+                : text(top + 1, "/", lineCount), slot: Slot.gutter));
         paintBar(g, 0, [name], [mid], [pos], b, focused);
     }
 
@@ -2181,6 +2210,7 @@ struct PreviewTui
 
             case Command.toggleView:
                 vm.cycleView();
+                noteViewChoice();
                 relayout();
                 break;
 
