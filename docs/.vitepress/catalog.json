@@ -1,0 +1,2261 @@
+[
+  {
+    "category": "tooling",
+    "cmd": "dub run :ci -- --help",
+    "id": "apps/ci",
+    "kind": "cli-tool",
+    "links": {
+      "docs": "/specs/ci/task-dag/SPEC"
+    },
+    "specs": ["specs/ci"],
+    "status": "active",
+    "summary": "Repository CI helper: task-DAG test runner, markdown example verifier, sidebar/catalog/link audits, and coverage checks.",
+    "tags": ["Task DAG", "CI"],
+    "title": "ci"
+  },
+  {
+    "category": "ui",
+    "cmd": "dub run :diagram -- --tui",
+    "id": "apps/diagram",
+    "kind": "example-app",
+    "links": {
+      "docs": "/specs/diagram/"
+    },
+    "specs": ["specs/diagram"],
+    "status": "active",
+    "summary": "Infinite-canvas diagram board on sparkles:ui-app with a camera, dense entity store, orthogonal connectors, and modal settings.",
+    "tags": ["TUI", "Vulkan GUI"],
+    "title": "diagram"
+  },
+  {
+    "category": "viewer",
+    "cmd": "nix run github:PetarKirov/sparkles#hue -- README.md",
+    "id": "apps/hue",
+    "kind": "flagship-app",
+    "links": {
+      "docs": "/apps/hue/"
+    },
+    "specs": ["specs/hue"],
+    "status": "active",
+    "summary": "Interactive syntax-highlighting code, markdown, diff, and pull request viewer powered by tree-sitter and sparkles:syntax.",
+    "tags": ["ANSI", "HTML", "TUI", "Vulkan", "APK"],
+    "title": "hue"
+  },
+  {
+    "category": "tooling",
+    "cmd": "dub run :nix-eval -- --help",
+    "id": "apps/nix-eval",
+    "kind": "cli-tool",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "specs": ["specs/nix"],
+    "status": "active",
+    "summary": "Demo CLI for sparkles:nix that evaluates Nix expressions or flake outputs and pretty-prints values.",
+    "tags": ["Nix"],
+    "title": "nix-eval"
+  },
+  {
+    "category": "tooling",
+    "cmd": "dub run :release -- --help",
+    "id": "apps/release",
+    "kind": "cli-tool",
+    "links": {
+      "docs": "/guidelines/release"
+    },
+    "specs": ["specs/release"],
+    "status": "active",
+    "summary": "Monorepo SemVer release automation: tag scanning, commit summarization, bump suggestions, and publishing.",
+    "tags": ["SemVer"],
+    "title": "release"
+  },
+  {
+    "category": "graphics",
+    "cmd": "dub run :shader-compile -- --help",
+    "id": "apps/shader-compile",
+    "kind": "cli-tool",
+    "links": {
+      "docs": "/libs/shaders/"
+    },
+    "specs": ["specs/shaders"],
+    "status": "active",
+    "summary": "Single-source D shader pipeline (EFX20): compiles @compute/@fragment D modules via ldc2-vulkan to SPIR-V and GLSL.",
+    "tags": ["EFX20", "SPIR-V"],
+    "title": "shader-compile"
+  },
+  {
+    "category": "terminal",
+    "cmd": "nix run github:PetarKirov/sparkles#terminal",
+    "id": "apps/terminal",
+    "kind": "flagship-app",
+    "links": {
+      "docs": "/apps/terminal/"
+    },
+    "specs": ["specs/terminal"],
+    "status": "active",
+    "summary": "Minimal, fast terminal emulator pairing Ghostty’s VT engine with a @nogc render loop, Kitty graphics, and HarfBuzz shaping.",
+    "tags": ["libghostty-vt", "Vulkan", "APK"],
+    "title": "terminal"
+  },
+  {
+    "category": "language",
+    "cmd": "dub run :twoslash-extract -- --help",
+    "id": "apps/twoslash-extract",
+    "kind": "cli-tool",
+    "links": {
+      "docs": "/libs/twoslash/"
+    },
+    "specs": ["specs/twoslash"],
+    "status": "active",
+    "summary": "Batch D twoslash extractor over sparkles:twoslash-d emitting .twoslash.json payloads for hue and static HTML galleries.",
+    "tags": ["DMD", "Twoslash"],
+    "title": "twoslash-extract"
+  },
+  {
+    "category": "tooling",
+    "id": "apps/terminal-benchmark",
+    "internal": true,
+    "kind": "cli-tool",
+    "links": {
+      "docs": "/apps/terminal/"
+    },
+    "specs": ["specs/terminal"],
+    "status": "active",
+    "summary": "Render-CPU benchmark harness for the terminal emulator (/proc CPU sampling across idle/render/churn scenarios).",
+    "tags": ["Benchmark"],
+    "title": "terminal-benchmark"
+  },
+  {
+    "category": "graphics",
+    "cmd": "dub run :text-lab -- --gui",
+    "id": "apps/text-lab",
+    "kind": "example-app",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "active",
+    "summary": "Live Vulkan text-rendering specimen lab with interactive compositing, contrast, hinting, shaping toggles, and a pixel loupe.",
+    "tags": ["Vulkan GUI", "APK"],
+    "title": "text-lab"
+  },
+  {
+    "category": "ui",
+    "cmd": "nix run github:PetarKirov/sparkles#ui-gallery",
+    "id": "apps/ui-gallery",
+    "kind": "example-app",
+    "links": {
+      "docs": "/apps/ui-gallery/"
+    },
+    "specs": ["specs/ui-gallery"],
+    "status": "active",
+    "summary": "Browsable catalog of the sparkles:ui toolkit — widgets, layouts, 36 themes, and live embedded terminal-in-terminal tabs.",
+    "tags": ["TUI", "Vulkan GUI"],
+    "title": "ui-gallery"
+  },
+  {
+    "category": "editor",
+    "cmd": "dub run :editor -- --gui",
+    "id": "apps/editor",
+    "kind": "flagship-app",
+    "links": {
+      "spec": "/specs/editor/SPEC"
+    },
+    "status": "active",
+    "summary": "Code-editor showcase built on the shared UI editor and command palette: independent tabs, multi-cursor editing and branching undo, Lantern key guide, live theme/language pickers, and background session recovery.",
+    "tags": ["TUI", "Vulkan GUI"],
+    "title": "editor",
+    "specs": ["specs/editor"]
+  },
+  {
+    "category": "ui",
+    "id": "libs/android",
+    "kind": "library",
+    "links": {
+      "docs": "/apps/terminal/android"
+    },
+    "specs": ["specs/android-dev-env"],
+    "status": "active",
+    "summary": "Android NativeActivity glue, asset bundle extraction, and JNI bridges.",
+    "tags": ["NativeActivity", "JNI"],
+    "title": "sparkles:android"
+  },
+  {
+    "category": "ui",
+    "id": "libs/appearance",
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "active",
+    "summary": "Desktop appearance preferences (scheme, accent, contrast, fonts) via settings portal.",
+    "tags": ["Portal", "Theme"],
+    "title": "sparkles:appearance"
+  },
+  {
+    "category": "foundation",
+    "id": "libs/base",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/base/"
+    },
+    "specs": ["specs/base"],
+    "status": "active",
+    "summary": "Buffer family, Expected, Unicode 18 codecs & boundaries, capability VFS, parking-lot sync, styled IES, prettyPrint, CoreLogger.",
+    "tags": ["@nogc", "@safe"],
+    "title": "sparkles:base"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/text-wasm",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/base/text-wasm).",
+    "tags": ["Internal"],
+    "title": "sparkles:text-wasm"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/text-conformance",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/base/tools/text-conformance).",
+    "tags": ["Internal"],
+    "title": "sparkles:text-conformance"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/build-primitives",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/build-primitives/task-dag/SPEC"
+    },
+    "specs": ["specs/build-primitives"],
+    "status": "active",
+    "summary": ".gitignore filesets, content addressing (castore/NAR/git), and Event Horizon task DAG executor.",
+    "tags": ["Filesets", "Task DAG"],
+    "title": "sparkles:build-primitives"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/ci-provider",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/build-primitives/task-dag/SPEC"
+    },
+    "specs": ["specs/build-primitives"],
+    "status": "active",
+    "summary": "Zero-dependency CI provider detection and log annotations (GitHub, GitLab, Buildkite, Azure).",
+    "tags": ["-betterC", "WASI"],
+    "title": "sparkles:ci-provider"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/code-instrumentation",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/code-instrumentation/"
+    },
+    "status": "active",
+    "summary": "Multi-format code coverage ingestion (DMD .lst, gcov, LCOV, V8, llvm-cov) and overlay planning.",
+    "tags": ["Coverage"],
+    "title": "sparkles:code-instrumentation"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/core-cli",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/core-cli/SPEC"
+    },
+    "specs": ["specs/core-cli"],
+    "status": "active",
+    "summary": "@Command/@Option UDA parser, --option=? help, PromptPolicy prompts, and runStreaming.",
+    "tags": ["CLI", "Prompts"],
+    "title": "sparkles:core-cli"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/table-wasm",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/core-cli/table-wasm).",
+    "tags": ["Internal"],
+    "title": "sparkles:table-wasm"
+  },
+  {
+    "category": "foundation",
+    "id": "libs/dbus",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/event-horizon/"
+    },
+    "status": "active",
+    "summary": "Minimal D-Bus client over Unix sockets (SASL EXTERNAL, AddMatch, signals).",
+    "tags": ["@nogc", "IPC"],
+    "title": "sparkles:dbus"
+  },
+  {
+    "category": "language",
+    "id": "libs/diff",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/hue/diff-view"
+    },
+    "specs": ["specs/hue"],
+    "status": "active",
+    "summary": "Text diff engine with Myers line diff, linematch alignment, and unified-patch parser/emitter.",
+    "tags": ["@nogc", "Myers"],
+    "title": "sparkles:diff"
+  },
+  {
+    "category": "language",
+    "id": "libs/dmd-fmt",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/dmd-fmt/"
+    },
+    "specs": ["specs/dmd-fmt"],
+    "status": "active",
+    "summary": "DMD-lexer token-spine formatter with author’s-breaks + structural reindent and convergence checks.",
+    "tags": ["Token Spine"],
+    "title": "sparkles:dmd-fmt"
+  },
+  {
+    "category": "language",
+    "id": "libs/dmd-lsp",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/dmd-lsp/"
+    },
+    "specs": ["specs/dmd-lsp"],
+    "status": "active",
+    "summary": "DMD-frontend-as-a-library semantic oracle (diagnostics, tipAt, definitionAt).",
+    "tags": ["DMD Frontend"],
+    "title": "sparkles:dmd-lsp"
+  },
+  {
+    "category": "language",
+    "id": "libs/doc-view",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/doc-view/"
+    },
+    "specs": ["specs/hue"],
+    "status": "active",
+    "summary": "Unified document pipeline (code, markdown, DSV, diff, twoslash) and viewer model.",
+    "tags": ["Pipeline", "Widgets"],
+    "title": "sparkles:doc-view"
+  },
+  {
+    "category": "language",
+    "id": "libs/docs",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/docs/"
+    },
+    "specs": ["specs/docs"],
+    "status": "active",
+    "summary": "Markdown static-site generator, sidebar/glossary/catalog schemas, and mirrored source listings.",
+    "tags": ["SSG", "Schema"],
+    "title": "sparkles:docs"
+  },
+  {
+    "category": "data",
+    "id": "libs/dql",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/dql/SPEC"
+    },
+    "specs": ["specs/dql"],
+    "status": "active",
+    "summary": "D Query Language engine for path-based aggregate addressing and typed constraint filtering.",
+    "tags": ["Zero-Alloc", "Query"],
+    "title": "sparkles:dql"
+  },
+  {
+    "category": "language",
+    "id": "libs/dsv",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/hue/dsv-preview"
+    },
+    "specs": ["specs/hue"],
+    "status": "active",
+    "summary": "Dialect-sniffing, tolerant RFC 4180 DSV parser with raw-byte-span cell identity.",
+    "tags": ["@nogc", "RFC 4180"],
+    "title": "sparkles:dsv"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/dub-manifest",
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "specs": ["specs/build-primitives"],
+    "status": "active",
+    "summary": "Strongly typed dub.sdl / dub.json / single-file recipe schema and parser.",
+    "tags": ["dub.sdl"],
+    "title": "sparkles:dub-manifest"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/dub-manifest-nix-wasm",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/dub-manifest/dub-manifest-nix-wasm).",
+    "tags": ["Internal"],
+    "title": "sparkles:dub-manifest-nix-wasm"
+  },
+  {
+    "category": "ui",
+    "id": "libs/font",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/font/"
+    },
+    "specs": ["specs/font"],
+    "status": "active",
+    "summary": "Pure-D OpenType/TrueType font parser over borrowed bytes with zero C library dependencies.",
+    "tags": ["Pure D", "OpenType"],
+    "title": "sparkles:font"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/font-oracle",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/font-oracle).",
+    "tags": ["Internal"],
+    "title": "sparkles:font-oracle"
+  },
+  {
+    "category": "foundation",
+    "id": "libs/event-horizon",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/event-horizon/"
+    },
+    "specs": ["specs/event-horizon"],
+    "status": "active",
+    "summary": "Completion-first event loop with callback, direct-style fiber, and native Effect!T algebraic-effect APIs.",
+    "tags": ["io_uring", "kqueue", "IOCP"],
+    "title": "sparkles:event-horizon"
+  },
+  {
+    "category": "foundation",
+    "id": "libs/event-horizon-sys",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/base/vfs/backends"
+    },
+    "specs": ["specs/base"],
+    "status": "active",
+    "summary": "Loop-free syscall layer: BlockingVfs (*at / openat2 / O_NOFOLLOW_ANY), OwnedFd/BorrowedFd, and OS error tables.",
+    "tags": ["Syscall", "VFS"],
+    "title": "sparkles:event-horizon-sys"
+  },
+  {
+    "category": "data",
+    "id": "libs/fuzzy",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/fuzzy/"
+    },
+    "specs": ["specs/fuzzy"],
+    "status": "active",
+    "summary": "Bounded allocation-free fuzzy search with Thompson-NFA globs and affine-gap ranking.",
+    "tags": ["Zero-Alloc", "NFA"],
+    "title": "sparkles:fuzzy"
+  },
+  {
+    "category": "ui",
+    "id": "libs/ghostty",
+    "kind": "library",
+    "links": {
+      "docs": "/apps/terminal/"
+    },
+    "specs": ["specs/terminal"],
+    "status": "active",
+    "summary": "D bindings and ImportC integration layer for libghostty-vt.",
+    "tags": ["ImportC", "VT"],
+    "title": "sparkles:ghostty"
+  },
+  {
+    "category": "foundation",
+    "id": "libs/http",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/event-horizon/"
+    },
+    "status": "active",
+    "summary": "HTTP/1.1 request parser and minimal server API over sparkles:event-horizon.",
+    "tags": ["@nogc", "HTTP/1.1"],
+    "title": "sparkles:http"
+  },
+  {
+    "category": "ui",
+    "id": "libs/image",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/image/"
+    },
+    "status": "active",
+    "summary": "Pure-D PNG decoder and RGBA encoder held to stb_image over PngSuite.",
+    "tags": ["Pure D", "PNG"],
+    "title": "sparkles:image"
+  },
+  {
+    "category": "ui",
+    "id": "libs/input",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/ui/input"
+    },
+    "specs": ["specs/ui"],
+    "status": "active",
+    "summary": "Abstract, capability-tiered input vocabulary shared by every sparkles:ui target.",
+    "tags": ["Regular", "Input"],
+    "title": "sparkles:input"
+  },
+  {
+    "category": "ui",
+    "id": "libs/math",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/math/"
+    },
+    "specs": ["specs/math"],
+    "status": "active",
+    "summary": "Small math primitives and Vector types for graphics and UI geometry.",
+    "tags": ["Vectors"],
+    "title": "sparkles:math"
+  },
+  {
+    "category": "foundation",
+    "id": "libs/metadata",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/metadata/"
+    },
+    "status": "active",
+    "summary": "Dependency-free passive UDA vocabulary (WireName, WireCase, Label, Description, Range).",
+    "tags": ["Zero Deps", "UDA"],
+    "title": "sparkles:metadata"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/profiling",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/profiling/SPEC"
+    },
+    "specs": ["specs/profiling"],
+    "status": "active",
+    "summary": "Frame-time histograms, hitch attribution, Chrome trace export, and hardware PMU counters.",
+    "tags": ["perf_event", "Tracy"],
+    "title": "sparkles:profiling"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/profiling-counters",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/profiling-counters).",
+    "tags": ["Internal"],
+    "title": "sparkles:profiling-counters"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/nix",
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "specs": ["specs/nix"],
+    "status": "active",
+    "summary": "D bindings for the Nix C API (eval, store, flakes) with Expected error handling.",
+    "tags": ["ImportC", "RAII"],
+    "title": "sparkles:nix"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/raylib-text",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/raylib-text).",
+    "tags": ["Internal"],
+    "title": "sparkles:raylib-text"
+  },
+  {
+    "category": "foundation",
+    "id": "libs/reflection",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/reflection/"
+    },
+    "status": "active",
+    "summary": "Dependency-free structural reflection kernel (typeKindOf) and indexed field/property primitives.",
+    "tags": ["Zero Deps", "CTFE"],
+    "title": "sparkles:reflection"
+  },
+  {
+    "category": "ui",
+    "id": "libs/shaders",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/shaders/"
+    },
+    "specs": ["specs/shaders"],
+    "status": "active",
+    "summary": "Single-source D shaders (vec2/vec3/vec4, GLSL built-ins, @compute/@fragment) running on CPU and GPU.",
+    "tags": ["dcompute", "SPIR-V"],
+    "title": "sparkles:shaders"
+  },
+  {
+    "category": "language",
+    "id": "libs/source-view",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/doc-view/"
+    },
+    "specs": ["specs/hue"],
+    "status": "active",
+    "summary": "Source viewing and markdown rendering components mapping ASTs into sparkles:ui WidgetTree nodes.",
+    "tags": ["Widgets"],
+    "title": "sparkles:source-view"
+  },
+  {
+    "category": "language",
+    "id": "libs/syntax",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/syntax/"
+    },
+    "specs": ["specs/syntax"],
+    "status": "active",
+    "summary": "Engine-agnostic highlight-event stream, theme layer, ANSI/HTML emitters, and structural Markdown AST.",
+    "tags": ["Tree-sitter", "AST"],
+    "title": "sparkles:syntax"
+  },
+  {
+    "category": "ui",
+    "id": "libs/terminal-view",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/ui-app/terminal-view"
+    },
+    "specs": ["specs/ui-app"],
+    "status": "active",
+    "summary": "Embeddable terminal emulator component extracted from apps/terminal.",
+    "tags": ["libghostty-vt"],
+    "title": "sparkles:terminal-view"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/test-attributes",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/test-attributes).",
+    "tags": ["Internal"],
+    "title": "sparkles:test-attributes"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/test-harness",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/test-harness).",
+    "tags": ["Internal"],
+    "title": "sparkles:test-harness"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/test-runner",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/test-runner/"
+    },
+    "specs": ["specs/test-runner"],
+    "status": "active",
+    "summary": "Parallel out-of-process unittest runner with compile-time, betterC, WASI, and benchmark modes.",
+    "tags": ["@ctfe", "@betterC", "@wasm"],
+    "title": "sparkles:test-runner"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/test-runner-core",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/test-runner-core).",
+    "tags": ["Internal"],
+    "title": "sparkles:test-runner-core"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/test-runner-impl",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/test-runner-impl).",
+    "tags": ["Internal"],
+    "title": "sparkles:test-runner-impl"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/test-utils",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/test-utils).",
+    "tags": ["Internal"],
+    "title": "sparkles:test-utils"
+  },
+  {
+    "category": "ui",
+    "id": "libs/text-buffer",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/text-buffer/"
+    },
+    "specs": ["specs/text-buffer"],
+    "status": "active",
+    "summary": "Persistent UTF-8 summary-tree rope, ChangeSet edits as values, and branching undo history.",
+    "tags": ["@nogc", "Rope"],
+    "title": "sparkles:text-buffer"
+  },
+  {
+    "category": "language",
+    "id": "libs/tree-sitter",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/syntax/"
+    },
+    "specs": ["specs/syntax"],
+    "status": "active",
+    "summary": "D bindings for the tree-sitter C runtime and grammar dlopen loader.",
+    "tags": ["ImportC", "Grammars"],
+    "title": "sparkles:tree-sitter"
+  },
+  {
+    "category": "ui",
+    "id": "libs/tui",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/tui/"
+    },
+    "specs": ["specs/tui"],
+    "status": "active",
+    "summary": "Packed 2D terminal cell grid, retained diff compositor, and SGR-1006 input decoding.",
+    "tags": ["Cell Grid", "SGR-1006"],
+    "title": "sparkles:tui"
+  },
+  {
+    "category": "language",
+    "id": "libs/twoslash",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/twoslash/"
+    },
+    "specs": ["specs/twoslash"],
+    "status": "active",
+    "summary": "Twoslash render overlay on sparkles:syntax for HTML, ANSI, and UI widgets.",
+    "tags": ["Type Overlays"],
+    "title": "sparkles:twoslash"
+  },
+  {
+    "category": "language",
+    "id": "libs/twoslash-d",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/twoslash/"
+    },
+    "specs": ["specs/twoslash"],
+    "status": "active",
+    "summary": "D twoslash analyzer (^?, ---cut---, @errors) over sparkles:dmd-lsp.",
+    "tags": ["DMD", "Twoslash"],
+    "title": "sparkles:twoslash-d"
+  },
+  {
+    "category": "language",
+    "id": "libs/twoslash-protocol",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/twoslash/"
+    },
+    "specs": ["specs/twoslash"],
+    "status": "active",
+    "summary": "Opaque twoslash node model and wired JSON ingest shared by producers and renderers.",
+    "tags": ["Wire Model"],
+    "title": "sparkles:twoslash-protocol"
+  },
+  {
+    "category": "ui",
+    "id": "libs/ui",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/ui/"
+    },
+    "specs": ["specs/ui"],
+    "status": "active",
+    "summary": "Canvas-first three-level UI toolkit: semantic Theme, flat-arena widgets, box-flow layout, terminal components, keymap/lantern.",
+    "tags": ["DbI", "isCanvas!T"],
+    "title": "sparkles:ui"
+  },
+  {
+    "category": "ui",
+    "id": "libs/ui-app",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/ui-app/"
+    },
+    "specs": ["specs/ui-app"],
+    "status": "active",
+    "summary": "Application host (--gui/--tui/--html), display probing, Android lifecycle, and deterministic headless recording.",
+    "tags": ["TUI", "Vulkan", "Android"],
+    "title": "sparkles:ui-app"
+  },
+  {
+    "category": "ui",
+    "id": "libs/ui-raylib",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/ui/"
+    },
+    "status": "active",
+    "summary": "Raylib GPU canvas and input adapter for sparkles:ui.",
+    "tags": ["Raylib"],
+    "title": "sparkles:ui-raylib"
+  },
+  {
+    "category": "ui",
+    "id": "libs/ui-sdl3",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/ui-sdl3/native-wayland-resize-handoff"
+    },
+    "specs": ["specs/ui-sdl3"],
+    "status": "active",
+    "summary": "SDL3 windowing and Vulkan surface adapter for sparkles:ui.",
+    "tags": ["SDL3", "Vulkan"],
+    "title": "sparkles:ui-sdl3"
+  },
+  {
+    "category": "ui",
+    "id": "libs/ui-tui",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/tui/"
+    },
+    "specs": ["specs/tui"],
+    "status": "active",
+    "summary": "Terminal cell-grid canvas backend over sparkles:tui.",
+    "tags": ["TUI"],
+    "title": "sparkles:ui-tui"
+  },
+  {
+    "category": "ui",
+    "id": "libs/ui-vulkan",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/ui-vulkan/SPEC"
+    },
+    "specs": ["specs/ui-vulkan"],
+    "status": "active",
+    "summary": "Vulkan canvas backend on sparkles:wsi with sub-allocated device memory and per-frame staging arenas.",
+    "tags": ["Vulkan"],
+    "title": "sparkles:ui-vulkan"
+  },
+  {
+    "category": "data",
+    "id": "libs/versions",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/versions/"
+    },
+    "specs": ["specs/versions"],
+    "status": "active",
+    "summary": "Ecosystem-aware versioning (SemVer, PEP 440, Maven, Debian, CalVer, DMD) with VERS/pURL interop.",
+    "tags": ["DbI", "VERS/pURL"],
+    "title": "sparkles:versions"
+  },
+  {
+    "category": "ui",
+    "id": "libs/vulkan",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/vulkan/memory"
+    },
+    "specs": ["specs/vulkan"],
+    "status": "active",
+    "summary": "Typed Vulkan bindings, compile-time sType, and device-memory sub-allocator.",
+    "tags": ["Vulkan"],
+    "title": "sparkles:vulkan"
+  },
+  {
+    "category": "ui",
+    "id": "libs/vulkan-wsi",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/window-system-integration/SPEC"
+    },
+    "specs": ["specs/window-system-integration"],
+    "status": "active",
+    "summary": "Renderer bridge above native WSI owning instance, surface, device, and swapchain lifecycle.",
+    "tags": ["Vulkan", "WSI"],
+    "title": "sparkles:vulkan-wsi"
+  },
+  {
+    "category": "ui",
+    "id": "libs/wsi",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/window-system-integration/SPEC"
+    },
+    "specs": ["specs/window-system-integration"],
+    "status": "active",
+    "summary": "Native desktop window-system integration sharing Event Horizon’s wait.",
+    "tags": ["Wayland", "X11", "Win32", "AppKit"],
+    "title": "sparkles:wsi"
+  },
+  {
+    "category": "foundation",
+    "id": "libs/wired",
+    "kind": "library",
+    "links": {
+      "docs": "/libs/wired/"
+    },
+    "specs": ["specs/wired"],
+    "status": "active",
+    "summary": "Compile-time-reflected wire format with JSON surface and priority-resolved scalar configuration.",
+    "tags": ["CTFE", "JSON"],
+    "title": "sparkles:wired"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/wired-wasm",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/wired/wired-wasm).",
+    "tags": ["Internal"],
+    "title": "sparkles:wired-wasm"
+  },
+  {
+    "category": "tooling",
+    "id": "libs/wired-sdl-select",
+    "internal": true,
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "Internal support sub-package (libs/wired-sdl-select).",
+    "tags": ["Internal"],
+    "title": "sparkles:wired-sdl-select"
+  },
+  {
+    "category": "apps",
+    "id": "specs/android-dev-env",
+    "informedBy": ["research/android-dev-env"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/android-dev-env/SPEC"
+    },
+    "owner": "sparkles:terminal",
+    "status": "draft",
+    "summary": "NativeActivity, JNI threading, and SwiftShader Vulkan headless testing.",
+    "tags": ["sparkles:terminal"],
+    "title": "Android Dev Env"
+  },
+  {
+    "category": "apps",
+    "id": "specs/application-packaging",
+    "informedBy": ["research/application-packaging"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/application-packaging/SPEC"
+    },
+    "owner": "sparkles:packaging",
+    "status": "draft",
+    "summary": "Cross-platform packaging, Nix closures, and mobile asset bundling.",
+    "tags": ["sparkles:packaging"],
+    "title": "Application Packaging"
+  },
+  {
+    "category": "core",
+    "id": "specs/base",
+    "informedBy": [
+      "research/safe-path-traversal",
+      "research/fine-grained-locking"
+    ],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/base/buffer"
+    },
+    "status": "draft",
+    "summary": "Buffer storage policies, capability VFS, parking-lot sync, and custom float primitives.",
+    "tags": ["Proposed"],
+    "title": "Base: Buffer, VFS & Sync"
+  },
+  {
+    "category": "core",
+    "id": "specs/build-primitives",
+    "informedBy": [
+      "research/build-systems",
+      "research/content-addressing",
+      "research/fileset-languages"
+    ],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/build-primitives/task-dag/SPEC"
+    },
+    "status": "draft",
+    "summary": "Filesets, .gitignore resolution, content addressing, and Event Horizon task execution.",
+    "tags": ["Proposed"],
+    "title": "Build Primitives & Task DAG"
+  },
+  {
+    "category": "apps",
+    "id": "specs/ci",
+    "informedBy": ["research/monorepo-tooling", "research/build-systems"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/ci/task-dag/SPEC"
+    },
+    "status": "draft",
+    "summary": "Repository CI subcommands, task-DAG execution, and verification checks.",
+    "tags": ["Proposed"],
+    "title": "CI"
+  },
+  {
+    "category": "apps",
+    "id": "specs/core-cli",
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/core-cli/SPEC"
+    },
+    "owner": "sparkles:core-cli",
+    "status": "accepted",
+    "summary": "@Command/@Option parsing, PromptPolicy prompts, and process streaming.",
+    "tags": ["sparkles:core-cli"],
+    "title": "Core-CLI"
+  },
+  {
+    "category": "apps",
+    "id": "specs/design-system",
+    "informedBy": ["research/platform-ui-guidelines"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/design-system/SPEC"
+    },
+    "owner": "sparkles:ui",
+    "status": "accepted",
+    "summary": "Shared Midnight Aurora tokens, semantic slots, and glyph vocabulary.",
+    "tags": ["sparkles:ui"],
+    "title": "Design System"
+  },
+  {
+    "category": "apps",
+    "id": "specs/diagram",
+    "informedBy": ["research/ui-layout"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/diagram/"
+    },
+    "owner": "sparkles:diagram",
+    "status": "accepted",
+    "summary": "Infinite-canvas diagram board on sparkles:ui-app.",
+    "tags": ["sparkles:diagram"],
+    "title": "Diagram"
+  },
+  {
+    "category": "apps",
+    "id": "specs/dman",
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/dman/"
+    },
+    "owner": "sparkles:dman",
+    "status": "draft",
+    "summary": "Proposed D documentation/manual viewer specification.",
+    "tags": ["sparkles:dman"],
+    "title": "Dman (Proposed)"
+  },
+  {
+    "category": "language",
+    "id": "specs/dmd-fmt",
+    "informedBy": ["research/code-formatting"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/dmd-fmt/"
+    },
+    "owner": "sparkles:dmd-fmt",
+    "status": "accepted",
+    "summary": "DMD-lexer token-spine formatter, group reconstruction, and convergence verification.",
+    "tags": ["sparkles:dmd-fmt"],
+    "title": "DMD-FMT"
+  },
+  {
+    "category": "language",
+    "id": "specs/dmd-lsp",
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/dmd-lsp/"
+    },
+    "owner": "sparkles:dmd-lsp",
+    "status": "accepted",
+    "summary": "One-pass in-memory DMD frontend semantic oracle (diagnostics, tipAt, definitionAt).",
+    "tags": ["sparkles:dmd-lsp"],
+    "title": "DMD-LSP"
+  },
+  {
+    "category": "apps",
+    "id": "specs/docs",
+    "informedBy": ["research/autological-artifacts"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/docs/"
+    },
+    "owner": "sparkles:docs",
+    "status": "accepted",
+    "summary": "Static site discovery, mirror tree, API doc generator, glossary, and project catalog.",
+    "tags": ["sparkles:docs"],
+    "title": "Docs SSG & Catalog"
+  },
+  {
+    "category": "language",
+    "id": "specs/dql",
+    "informedBy": ["research/sql"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/dql/SPEC"
+    },
+    "owner": "sparkles:dql",
+    "status": "accepted",
+    "summary": "D Query Language path addressing and zero-allocation predicate filtering.",
+    "tags": ["sparkles:dql"],
+    "title": "DQL"
+  },
+  {
+    "category": "core",
+    "id": "specs/event-horizon",
+    "informedBy": [
+      "research/async-io",
+      "research/algebraic-effects",
+      "research/coroutines"
+    ],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/event-horizon/SPEC"
+    },
+    "owner": "sparkles:event-horizon",
+    "status": "accepted",
+    "summary": "Completion-first io_uring / kqueue / IOCP event loop and native Effect!T algebraic effects.",
+    "tags": ["sparkles:event-horizon"],
+    "title": "Event Horizon"
+  },
+  {
+    "category": "ui",
+    "id": "specs/font",
+    "informedBy": ["research/font-libraries"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/font/SPEC"
+    },
+    "owner": "sparkles:font",
+    "status": "accepted",
+    "summary": "Pure-D OpenType/TrueType parsing and HarfBuzz differential verification.",
+    "tags": ["sparkles:font"],
+    "title": "Font"
+  },
+  {
+    "category": "apps",
+    "id": "specs/font-explorer",
+    "informedBy": ["research/font-libraries"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/font-explorer/SPEC"
+    },
+    "owner": "sparkles:font-explorer",
+    "status": "accepted",
+    "summary": "Proposed interactive font specimen and glyph inspector.",
+    "tags": ["sparkles:font-explorer"],
+    "title": "Font Explorer (Proposed)"
+  },
+  {
+    "category": "language",
+    "id": "specs/fuzzy",
+    "informedBy": ["research/fuzzy-matching", "research/full-text-search"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/fuzzy/SPEC"
+    },
+    "owner": "sparkles:fuzzy",
+    "status": "accepted",
+    "summary": "Bounded allocation-free fuzzy search with Thompson-NFA globs and affine-gap ranking.",
+    "tags": ["sparkles:fuzzy"],
+    "title": "Fuzzy Search"
+  },
+  {
+    "category": "apps",
+    "id": "specs/hue",
+    "informedBy": ["research/diff-review", "research/android-dev-env"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/hue/"
+    },
+    "owner": "sparkles:hue",
+    "status": "accepted",
+    "summary": "Multi-backend code/diff/PR/DSV/markdown viewer, gallery SSG, and Android packaging.",
+    "tags": ["sparkles:hue"],
+    "title": "Hue"
+  },
+  {
+    "category": "ui",
+    "id": "specs/math",
+    "informedBy": ["research/units-of-measure"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/math/SPEC"
+    },
+    "owner": "sparkles:math",
+    "status": "accepted",
+    "summary": "Vectors and graphics math primitives.",
+    "tags": ["sparkles:math"],
+    "title": "Math"
+  },
+  {
+    "category": "apps",
+    "id": "specs/nix",
+    "informedBy": ["research/build-systems"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/nix/SPEC"
+    },
+    "owner": "sparkles:nix",
+    "status": "draft",
+    "summary": "D bindings for the Nix C API (eval, store, flakes).",
+    "tags": ["sparkles:nix"],
+    "title": "Nix Bindings"
+  },
+  {
+    "category": "language",
+    "id": "specs/parsing",
+    "informedBy": ["research/parsing"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/parsing/"
+    },
+    "owner": "sparkles:parsing",
+    "status": "draft",
+    "summary": "Incremental parsing and grammar loading contracts.",
+    "tags": ["sparkles:parsing"],
+    "title": "Parsing"
+  },
+  {
+    "category": "core",
+    "id": "specs/profiling",
+    "informedBy": ["research/cpu-pmu"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/profiling/SPEC"
+    },
+    "owner": "sparkles:profiling",
+    "status": "draft",
+    "summary": "Frame-time histograms, hitch attribution, Chrome trace export, and hardware performance counters.",
+    "tags": ["sparkles:profiling"],
+    "title": "Profiling & PMU"
+  },
+  {
+    "category": "apps",
+    "id": "specs/release",
+    "informedBy": ["research/monorepo-tooling"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/release/SPEC"
+    },
+    "owner": "sparkles:release",
+    "status": "accepted",
+    "summary": "Monorepo SemVer tag scanning, changelog generation, and publishing.",
+    "tags": ["sparkles:release"],
+    "title": "Release"
+  },
+  {
+    "category": "ui",
+    "id": "specs/shaders",
+    "informedBy": ["research/shading-languages"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/shaders/SPEC"
+    },
+    "owner": "sparkles:shaders",
+    "status": "accepted",
+    "summary": "Single-source D shaders (vec2/3/4, GLSL built-ins, dcompute SPIR-V/GLSL).",
+    "tags": ["sparkles:shaders"],
+    "title": "Shaders"
+  },
+  {
+    "category": "language",
+    "id": "specs/syntax",
+    "informedBy": ["research/parsing"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/syntax/"
+    },
+    "owner": "sparkles:syntax",
+    "status": "accepted",
+    "summary": "Engine-agnostic highlight-event stream, theme vocabulary, and tree-sitter precise mode.",
+    "tags": ["sparkles:syntax"],
+    "title": "Syntax"
+  },
+  {
+    "category": "apps",
+    "id": "specs/terminal",
+    "informedBy": ["research/tui-libraries", "research/android-dev-env"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/terminal/"
+    },
+    "owner": "sparkles:terminal",
+    "status": "accepted",
+    "summary": "libghostty-vt integration, Kitty graphics, synchronized output, and Android APK.",
+    "tags": ["sparkles:terminal"],
+    "title": "Terminal"
+  },
+  {
+    "category": "apps",
+    "id": "specs/test-runner",
+    "informedBy": ["research/cpu-pmu", "research/sanitizers"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/test-runner/SPEC"
+    },
+    "owner": "sparkles:test-runner",
+    "status": "accepted",
+    "summary": "Out-of-process worker protocol and @ctfe/@betterC/@wasm/@benchmark modes.",
+    "tags": ["sparkles:test-runner"],
+    "title": "Test Runner"
+  },
+  {
+    "category": "ui",
+    "id": "specs/text-buffer",
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/text-buffer/SPEC"
+    },
+    "owner": "sparkles:text-buffer",
+    "status": "draft",
+    "summary": "Persistent UTF-8 summary-tree rope, ChangeSet edits, and branching undo history.",
+    "tags": ["sparkles:text-buffer"],
+    "title": "Text Buffer"
+  },
+  {
+    "category": "ui",
+    "id": "specs/text-layout",
+    "informedBy": ["research/simd-unicode", "research/font-libraries"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/text-layout/SPEC"
+    },
+    "owner": "sparkles:text-layout",
+    "status": "draft",
+    "summary": "Proposed line-breaking, shaping, and bidi layout contract.",
+    "tags": ["sparkles:text-layout"],
+    "title": "Text Layout (Proposed)"
+  },
+  {
+    "category": "apps",
+    "id": "specs/toolchain",
+    "informedBy": ["research/monorepo-tooling"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/toolchain/SPEC"
+    },
+    "owner": "sparkles",
+    "status": "draft",
+    "summary": "D compiler, ldc2-vulkan, and Nix toolchain integration.",
+    "tags": ["sparkles"],
+    "title": "Toolchain"
+  },
+  {
+    "category": "ui",
+    "id": "specs/tui",
+    "informedBy": ["research/tui-libraries"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/tui/"
+    },
+    "owner": "sparkles:tui",
+    "status": "accepted",
+    "summary": "Packed 2D cell grid, retained diff compositor, and SGR-1006 input decoding.",
+    "tags": ["sparkles:tui"],
+    "title": "TUI Substrate"
+  },
+  {
+    "category": "language",
+    "id": "specs/twoslash",
+    "informedBy": ["research/anchored-overlays"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/twoslash/SPEC"
+    },
+    "owner": "sparkles:twoslash",
+    "status": "accepted",
+    "summary": "D twoslash notation, analyzer contract, and .twoslash.json emitter.",
+    "tags": ["sparkles:twoslash"],
+    "title": "Twoslash"
+  },
+  {
+    "category": "ui",
+    "id": "specs/ui",
+    "informedBy": [
+      "research/ui-backend-seam",
+      "research/ui-layout",
+      "research/platform-ui-guidelines"
+    ],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/ui/"
+    },
+    "owner": "sparkles:ui",
+    "status": "accepted",
+    "summary": "Canvas-first isCanvas!T seam, box-flow layout, flat-arena widgets, keymap/lantern, and input.",
+    "tags": ["sparkles:ui"],
+    "title": "UI Toolkit"
+  },
+  {
+    "category": "ui",
+    "id": "specs/ui-app",
+    "informedBy": ["research/ui-backend-seam"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/ui-app/"
+    },
+    "owner": "sparkles:ui-app",
+    "status": "accepted",
+    "summary": "Backend-agnostic application host (--gui/--tui/--html), headless recording, and TerminalView.",
+    "tags": ["sparkles:ui-app"],
+    "title": "UI App & TerminalView"
+  },
+  {
+    "category": "apps",
+    "id": "specs/ui-gallery",
+    "informedBy": ["research/ui-backend-seam"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/ui-gallery/"
+    },
+    "owner": "sparkles:ui-gallery",
+    "status": "accepted",
+    "summary": "Interactive widget catalog and embedded TerminalView proof.",
+    "tags": ["sparkles:ui-gallery"],
+    "title": "UI Gallery"
+  },
+  {
+    "category": "ui",
+    "id": "specs/ui-sdl3",
+    "informedBy": ["research/window-system-integration", "research/vulkan"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/ui-sdl3/native-wayland-resize-handoff"
+    },
+    "status": "draft",
+    "summary": "SDL3 windowing and Vulkan surface adapter for sparkles:ui.",
+    "tags": ["Proposed"],
+    "title": "UI SDL3"
+  },
+  {
+    "category": "ui",
+    "id": "specs/ui-skia",
+    "informedBy": ["research/ui-backend-seam"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/ui-skia/canvas-seam-friction"
+    },
+    "status": "draft",
+    "summary": "Proposed Skia-backed canvas exploration for sparkles:ui.",
+    "tags": ["Proposed"],
+    "title": "UI Skia (Proposed)"
+  },
+  {
+    "category": "ui",
+    "id": "specs/ui-vulkan",
+    "informedBy": ["research/vulkan"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/ui-vulkan/SPEC"
+    },
+    "owner": "sparkles:ui-vulkan",
+    "status": "draft",
+    "summary": "Vulkan canvas backend over sparkles:wsi with per-frame staging arenas.",
+    "tags": ["sparkles:ui-vulkan"],
+    "title": "UI Vulkan"
+  },
+  {
+    "category": "language",
+    "id": "specs/versions",
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/versions/SPEC"
+    },
+    "owner": "sparkles:versions",
+    "status": "accepted",
+    "summary": "Ecosystem-aware versioning schemes and VERS/pURL interop.",
+    "tags": ["sparkles:versions"],
+    "title": "Versions"
+  },
+  {
+    "category": "ui",
+    "id": "specs/vulkan",
+    "informedBy": ["research/vulkan"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/vulkan/memory"
+    },
+    "owner": "sparkles:vulkan",
+    "status": "draft",
+    "summary": "Device-memory sub-allocator, per-frame arenas, and typed Vulkan handles.",
+    "tags": ["sparkles:vulkan"],
+    "title": "Vulkan Memory & Dispatch"
+  },
+  {
+    "category": "ui",
+    "id": "specs/window-system-integration",
+    "informedBy": ["research/window-system-integration"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/window-system-integration/SPEC"
+    },
+    "owner": "sparkles:wsi",
+    "status": "accepted",
+    "summary": "Native Wayland, X11, Win32, and AppKit windowing integrated with Event Horizon.",
+    "tags": ["sparkles:wsi"],
+    "title": "Window System Integration"
+  },
+  {
+    "category": "core",
+    "id": "specs/wired",
+    "informedBy": ["research/serde"],
+    "kind": "spec",
+    "links": {
+      "spec": "/specs/wired/SPEC"
+    },
+    "owner": "sparkles:wired",
+    "status": "accepted",
+    "summary": "Compile-time-reflected wire format and priority-resolved scalar configuration.",
+    "tags": ["sparkles:wired"],
+    "title": "Wired"
+  },
+  {
+    "category": "systems",
+    "id": "research/algebraic-effects",
+    "kind": "research",
+    "links": {
+      "research": "/research/algebraic-effects/"
+    },
+    "summary": "Effect handlers, one-shot continuations, and ergonomic async composition.",
+    "title": "Algebraic Effects"
+  },
+  {
+    "category": "compilers",
+    "id": "research/anchored-overlays",
+    "kind": "research",
+    "links": {
+      "research": "/research/anchored-overlays/"
+    },
+    "summary": "Twoslash-style type annotations and source-span anchoring.",
+    "title": "Anchored Overlays"
+  },
+  {
+    "category": "systems",
+    "id": "research/android-dev-env",
+    "kind": "research",
+    "links": {
+      "research": "/research/android-dev-env/"
+    },
+    "summary": "NativeActivity, JNI threading, and SwiftShader Vulkan testing.",
+    "title": "Android Dev Env"
+  },
+  {
+    "category": "systems",
+    "id": "research/application-packaging",
+    "kind": "research",
+    "links": {
+      "research": "/research/application-packaging/"
+    },
+    "summary": "Cross-platform bundles, Nix closures, and mobile packaging.",
+    "title": "Application Packaging"
+  },
+  {
+    "category": "systems",
+    "id": "research/async-io",
+    "kind": "research",
+    "links": {
+      "research": "/research/async-io/"
+    },
+    "summary": "Completion-first event loops across io_uring, kqueue, and IOCP.",
+    "title": "Async I/O"
+  },
+  {
+    "category": "compilers",
+    "id": "research/autological-artifacts",
+    "kind": "research",
+    "links": {
+      "research": "/research/autological-artifacts/"
+    },
+    "summary": "Self-verifying documentation, runnable examples, and CI-pinned specs.",
+    "title": "Autological Artifacts"
+  },
+  {
+    "category": "data",
+    "id": "research/binary-formats",
+    "kind": "research",
+    "links": {
+      "research": "/research/binary-formats/"
+    },
+    "summary": "ASN.1, Protobuf, Cap’n Proto, CBOR, SSZ, and IPLD survey.",
+    "title": "Binary Formats"
+  },
+  {
+    "category": "systems",
+    "id": "research/build-systems",
+    "kind": "research",
+    "links": {
+      "research": "/research/build-systems/"
+    },
+    "summary": "Task DAGs, incremental builds, and Bazel/Buck2/Shake/Nix comparisons.",
+    "title": "Build Systems"
+  },
+  {
+    "category": "compilers",
+    "id": "research/code-formatting",
+    "kind": "research",
+    "links": {
+      "research": "/research/code-formatting/"
+    },
+    "summary": "Token-spine formatting, Wadler-Lindig pretty-printing, and dmd-fmt.",
+    "title": "Code Formatting"
+  },
+  {
+    "category": "systems",
+    "id": "research/content-addressing",
+    "kind": "research",
+    "links": {
+      "research": "/research/content-addressing/"
+    },
+    "summary": "castore, NAR, Git trees, iroh/Bao, and Merkleized storage.",
+    "title": "Content Addressing"
+  },
+  {
+    "category": "systems",
+    "id": "research/coroutines",
+    "kind": "research",
+    "links": {
+      "research": "/research/coroutines/"
+    },
+    "summary": "Stackful fibers vs. stackless coroutines and scheduler integration.",
+    "title": "Coroutines"
+  },
+  {
+    "category": "compilers",
+    "id": "research/cpu-pmu",
+    "kind": "research",
+    "links": {
+      "research": "/research/cpu-pmu/"
+    },
+    "summary": "Hardware perf_event counters, rdpmc, and microbenchmarking.",
+    "title": "CPU PMU"
+  },
+  {
+    "category": "data",
+    "id": "research/diff-review",
+    "kind": "research",
+    "links": {
+      "research": "/research/diff-review/"
+    },
+    "summary": "Myers line diff, linematch alignment, and structural refinement.",
+    "title": "Diff Review"
+  },
+  {
+    "category": "systems",
+    "id": "research/fileset-languages",
+    "kind": "research",
+    "links": {
+      "research": "/research/fileset-languages/"
+    },
+    "summary": ".gitignore, Jujutsu filesets, globs, and sans-I/O resolution.",
+    "title": "Fileset Languages"
+  },
+  {
+    "category": "systems",
+    "id": "research/fine-grained-locking",
+    "kind": "research",
+    "links": {
+      "research": "/research/fine-grained-locking/"
+    },
+    "summary": "Parking-lot mutexes, futexes, and lock-free synchronization.",
+    "title": "Fine Grained Locking"
+  },
+  {
+    "category": "graphics",
+    "id": "research/font-libraries",
+    "kind": "research",
+    "links": {
+      "research": "/research/font-libraries/"
+    },
+    "summary": "OpenType/TrueType table parsing, cmap selection, and HarfBuzz.",
+    "title": "Font Libraries"
+  },
+  {
+    "category": "data",
+    "id": "research/full-text-search",
+    "kind": "research",
+    "links": {
+      "research": "/research/full-text-search/"
+    },
+    "summary": "Inverted indexes, scoring models, and bounded memory search.",
+    "title": "Full Text Search"
+  },
+  {
+    "category": "data",
+    "id": "research/fuzzy-matching",
+    "kind": "research",
+    "links": {
+      "research": "/research/fuzzy-matching/"
+    },
+    "summary": "Thompson-NFA globs, affine-gap ranking, and frecency scoring.",
+    "title": "Fuzzy Matching"
+  },
+  {
+    "category": "graphics",
+    "id": "research/images",
+    "kind": "research",
+    "links": {
+      "research": "/research/images/"
+    },
+    "summary": "PNG decoding, color spaces, and premultiplied alpha.",
+    "title": "Images"
+  },
+  {
+    "category": "systems",
+    "id": "research/iroh",
+    "kind": "research",
+    "links": {
+      "research": "/research/iroh/"
+    },
+    "summary": "iroh P2P content transfer and verified streaming.",
+    "title": "iroh"
+  },
+  {
+    "category": "systems",
+    "id": "research/linux-on-macos",
+    "kind": "research",
+    "links": {
+      "research": "/research/linux-on-macos/"
+    },
+    "summary": "Cross-compilation, virtualization, and container workflows.",
+    "title": "Linux On Macos"
+  },
+  {
+    "category": "graphics",
+    "id": "research/manim",
+    "kind": "research",
+    "links": {
+      "research": "/research/manim/"
+    },
+    "summary": "Programmatic animation and vector scene graphs.",
+    "title": "Manim"
+  },
+  {
+    "category": "compilers",
+    "id": "research/monorepo-tooling",
+    "kind": "research",
+    "links": {
+      "research": "/research/monorepo-tooling/"
+    },
+    "summary": "Workspace graphs, release automation, and CI orchestration.",
+    "title": "Monorepo Tooling"
+  },
+  {
+    "category": "compilers",
+    "id": "research/parsing",
+    "kind": "research",
+    "links": {
+      "research": "/research/parsing/"
+    },
+    "summary": "Tree-sitter grammars, incremental lexing, and error recovery.",
+    "title": "Parsing"
+  },
+  {
+    "category": "graphics",
+    "id": "research/platform-ui-guidelines",
+    "kind": "research",
+    "links": {
+      "research": "/research/platform-ui-guidelines/"
+    },
+    "summary": "Desktop appearance portals, accent colors, and titlebar conventions.",
+    "title": "Platform UI Guidelines"
+  },
+  {
+    "category": "data",
+    "id": "research/property-tree",
+    "kind": "research",
+    "links": {
+      "research": "/research/property-tree/"
+    },
+    "summary": "Live-editable property trees and reflection-driven settings.",
+    "title": "Property Tree"
+  },
+  {
+    "category": "systems",
+    "id": "research/safe-path-traversal",
+    "kind": "research",
+    "links": {
+      "research": "/research/safe-path-traversal/"
+    },
+    "summary": "Capability VFS, *at syscalls, openat2, and O_NOFOLLOW_ANY.",
+    "title": "Safe Path Traversal"
+  },
+  {
+    "category": "compilers",
+    "id": "research/sanitizers",
+    "kind": "research",
+    "links": {
+      "research": "/research/sanitizers/"
+    },
+    "summary": "AddressSanitizer, UndefinedBehaviorSanitizer, and fuzzing integration.",
+    "title": "Sanitizers"
+  },
+  {
+    "category": "data",
+    "id": "research/sean-parent",
+    "kind": "research",
+    "links": {
+      "research": "/research/sean-parent/"
+    },
+    "summary": "Value semantics, Regular types, and polymorphism without inheritance.",
+    "title": "Sean Parent"
+  },
+  {
+    "category": "data",
+    "id": "research/serde",
+    "kind": "research",
+    "links": {
+      "research": "/research/serde/"
+    },
+    "summary": "Compile-time reflection, wire formats, and zero-alloc codecs.",
+    "title": "Serde"
+  },
+  {
+    "category": "graphics",
+    "id": "research/shading-languages",
+    "kind": "research",
+    "links": {
+      "research": "/research/shading-languages/"
+    },
+    "summary": "Single-source shaders, dcompute, SPIR-V, and GLSL cross-compilation.",
+    "title": "Shading Languages"
+  },
+  {
+    "category": "graphics",
+    "id": "research/simd-unicode",
+    "kind": "research",
+    "links": {
+      "research": "/research/simd-unicode/"
+    },
+    "summary": "SIMD UTF-8 validation, boundary segmentation, and Unicode 18.",
+    "title": "SIMD Unicode"
+  },
+  {
+    "category": "data",
+    "id": "research/sql",
+    "kind": "research",
+    "links": {
+      "research": "/research/sql/"
+    },
+    "summary": "Typed query DSLs and zero-allocation predicate evaluation.",
+    "title": "SQL"
+  },
+  {
+    "category": "graphics",
+    "id": "research/tui-libraries",
+    "kind": "research",
+    "links": {
+      "research": "/research/tui-libraries/"
+    },
+    "summary": "Cell-grid diffing, DEC 2026 synchronized output, and SGR-1006.",
+    "title": "TUI Libraries"
+  },
+  {
+    "category": "graphics",
+    "id": "research/ui-backend-seam",
+    "kind": "research",
+    "links": {
+      "research": "/research/ui-backend-seam/"
+    },
+    "summary": "Canvas-first DbI seams unifying terminal and GPU rendering.",
+    "title": "UI Backend Seam"
+  },
+  {
+    "category": "graphics",
+    "id": "research/ui-layout",
+    "kind": "research",
+    "links": {
+      "research": "/research/ui-layout/"
+    },
+    "summary": "Box-flow layout algorithms and constraint solving.",
+    "title": "UI Layout"
+  },
+  {
+    "category": "graphics",
+    "id": "research/ui-virtualization",
+    "kind": "research",
+    "links": {
+      "research": "/research/ui-virtualization/"
+    },
+    "summary": "Virtualized scrolling lists and viewport windowing.",
+    "title": "UI Virtualization"
+  },
+  {
+    "category": "data",
+    "id": "research/units-of-measure",
+    "kind": "research",
+    "links": {
+      "research": "/research/units-of-measure/"
+    },
+    "summary": "Dimensional analysis types and unit-safe geometry.",
+    "title": "Units Of Measure"
+  },
+  {
+    "category": "graphics",
+    "id": "research/vulkan",
+    "kind": "research",
+    "links": {
+      "research": "/research/vulkan/"
+    },
+    "summary": "Device-memory sub-allocators, frame arenas, and synchronization.",
+    "title": "Vulkan"
+  },
+  {
+    "category": "graphics",
+    "id": "research/window-system-integration",
+    "kind": "research",
+    "links": {
+      "research": "/research/window-system-integration/"
+    },
+    "summary": "Wayland, X11, Win32, AppKit lifecycle, and surface handoff.",
+    "title": "Window System Integration"
+  },
+  {
+    "category": "graphics",
+    "id": "apps/font-explorer",
+    "internal": true,
+    "kind": "example-app",
+    "links": {
+      "spec": "/specs/font-explorer/SPEC"
+    },
+    "specs": ["specs/font-explorer"],
+    "status": "upcoming",
+    "summary": "Interactive font specimen and glyph inspector.",
+    "tags": ["Planned"],
+    "title": "font-explorer"
+  },
+  {
+    "id": "apps/fsx",
+    "kind": "cli-tool",
+    "title": "fsx",
+    "category": "tooling",
+    "tags": ["fileset", "iroh"],
+    "summary": "Copy, list and compare the files a fileset selects, from a directory or an iroh peer, every copy verified.",
+    "cmd": "dub run :fsx -- --help",
+    "links": {
+      "docs": "/apps/fsx/"
+    },
+    "status": "active",
+    "specs": ["specs/fsx"]
+  },
+  {
+    "id": "apps/fileset-explorer",
+    "kind": "example-app",
+    "title": "fileset-explorer",
+    "category": "ui",
+    "tags": ["TUI", "fileset"],
+    "summary": "Write a fileset and watch what it selects: a live tree, its numbers, help, and translations into other build systems.",
+    "cmd": "dub run :fileset-explorer",
+    "links": {
+      "docs": "/apps/fileset-explorer/"
+    },
+    "status": "active",
+    "specs": ["specs/fileset-explorer"]
+  },
+  {
+    "id": "libs/fileset-tools",
+    "kind": "library",
+    "title": "sparkles:fileset-tools",
+    "category": "tooling",
+    "tags": ["fileset"],
+    "summary": "Resolve, name, copy and verify the members a fileset selects from a tree: the engine of fsx and the fileset explorer.",
+    "links": {
+      "docs": "/libs/fileset-tools/"
+    },
+    "status": "active",
+    "specs": ["specs/fsx"]
+  },
+  {
+    "id": "libs/iroh-send",
+    "kind": "library",
+    "title": "sparkles:iroh-send",
+    "category": "tooling",
+    "tags": ["iroh"],
+    "summary": "sendme's send as a library loaded at run time: a fileset served over iroh, its ticket and progress.",
+    "links": {
+      "docs": "/libs/iroh-send/"
+    },
+    "status": "active",
+    "specs": ["specs/fsx"]
+  },
+  {
+    "id": "libs/build-graph",
+    "kind": "library",
+    "title": "sparkles:build-graph",
+    "category": "tooling",
+    "tags": ["DAG", "store"],
+    "summary": "The build graph: variants, actions, local execution and the store.",
+    "links": {},
+    "status": "active"
+  },
+  {
+    "id": "libs/d-source",
+    "kind": "library",
+    "title": "sparkles:d-source",
+    "category": "language",
+    "tags": ["D", "lexer"],
+    "summary": "Facts about D source text without semantics: DMD's tokens, version mentions and imports.",
+    "links": {},
+    "status": "active"
+  },
+  {
+    "id": "libs/recovery",
+    "kind": "library",
+    "title": "sparkles:recovery",
+    "category": "data",
+    "tags": ["crash recovery"],
+    "summary": "Crash recovery storage: leased private directories, numbered immutable generations and a coalescing background writer.",
+    "links": {},
+    "status": "active"
+  },
+  {
+    "id": "libs/unittest-layout",
+    "kind": "library",
+    "title": "sparkles:unittest-layout",
+    "category": "tooling",
+    "tags": ["lint"],
+    "summary": "The unittest layout lint: version (unittest) must change nothing a dependent can observe.",
+    "links": {
+      "docs": "/libs/unittest-layout/"
+    },
+    "status": "active"
+  },
+  {
+    "id": "specs/editor",
+    "kind": "spec",
+    "title": "Editor",
+    "category": "apps",
+    "summary": "Practical code editor and showcase of the shared editing libraries: multi-cursor editing, branching undo, a key guide and background recovery.",
+    "tags": ["sparkles:editor"],
+    "links": {
+      "spec": "/specs/editor/SPEC"
+    },
+    "status": "accepted",
+    "owner": "sparkles:editor"
+  },
+  {
+    "id": "specs/fsx",
+    "kind": "spec",
+    "title": "fsx",
+    "category": "apps",
+    "summary": "Fileset copy, list and compare tool with every copy verified, over local directories or iroh peers.",
+    "tags": ["sparkles:fileset-tools"],
+    "links": {
+      "spec": "/specs/fsx/SPEC"
+    },
+    "status": "draft",
+    "owner": "sparkles:fileset-tools"
+  },
+  {
+    "id": "specs/fileset-explorer",
+    "kind": "spec",
+    "title": "Fileset explorer",
+    "category": "apps",
+    "summary": "Application for writing a fileset and seeing what it selects as it is written.",
+    "tags": ["fileset-explorer"],
+    "links": {
+      "spec": "/specs/fileset-explorer/SPEC"
+    },
+    "status": "draft",
+    "owner": "fileset-explorer"
+  },
+  {
+    "category": "tooling",
+    "id": "apps/dub-forward",
+    "internal": true,
+    "kind": "cli-tool",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "internal",
+    "summary": "The dev shells’ forwarding dub executable that dispatches in-repo build/test/run onto ci.",
+    "tags": ["Internal", "Build"],
+    "title": "dub-forward"
+  },
+  {
+    "category": "data",
+    "id": "apps/repo-stats",
+    "kind": "cli-tool",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "active",
+    "summary": "Find and query the biggest open-source GitHub projects by country, with content-addressed caching and DQL filtering.",
+    "tags": ["DQL", "Store"],
+    "title": "repo-stats"
+  },
+  {
+    "category": "ui",
+    "id": "apps/text-demos",
+    "kind": "example-app",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "specs": ["specs/text-layout"],
+    "status": "active",
+    "summary": "Interactive pretext paragraph-layout demos built on sparkles:text-layout and sparkles:ui-app.",
+    "tags": ["Text Layout", "UI"],
+    "title": "text-demos"
+  },
+  {
+    "category": "foundation",
+    "id": "libs/store",
+    "kind": "library",
+    "links": {
+      "docs": "/guidelines/packages"
+    },
+    "status": "active",
+    "summary": "Content-addressed local store over the capability VFS: atomic publication, lease journals, corruption quarantine, and LRU eviction.",
+    "tags": ["VFS", "Content Addressing"],
+    "title": "sparkles:store"
+  },
+  {
+    "category": "ui",
+    "id": "libs/text-layout",
+    "kind": "library",
+    "links": {
+      "docs": "/specs/text-layout/SPEC"
+    },
+    "specs": ["specs/text-layout"],
+    "status": "active",
+    "summary": "Pixel paragraph layout, line-breaking, shaping measurement, and baseline alignment.",
+    "tags": ["Text", "Layout"],
+    "title": "sparkles:text-layout"
+  },
+  {
+    "category": "systems",
+    "id": "research/reactive-programming",
+    "kind": "research",
+    "links": {
+      "research": "/research/reactive-programming/"
+    },
+    "summary": "Survey of push/pull streams, fine-grained signals, FRP, and synchronous languages for event-horizon.",
+    "title": "Reactive Programming"
+  },
+  {
+    "category": "graphics",
+    "id": "research/rhi",
+    "kind": "research",
+    "links": {
+      "research": "/research/rhi/"
+    },
+    "summary": "Survey of Render Hardware Interfaces (RHIs) and No Graphics API proposals for a sparkles RHI in D.",
+    "title": "Render Hardware Interfaces"
+  },
+  {
+    "category": "graphics",
+    "id": "research/text-layout",
+    "kind": "research",
+    "links": {
+      "research": "/research/text-layout/"
+    },
+    "summary": "Paragraph layout without renderer queries: pretext comparison and browser-oracle verification.",
+    "title": "Text Layout"
+  },
+  {
+    "category": "graphics",
+    "id": "research/ui-animation",
+    "kind": "research",
+    "links": {
+      "research": "/research/ui-animation/"
+    },
+    "summary": "Breadth-first survey of how UI frameworks, web platforms, and animation engines express motion.",
+    "title": "UI Animation"
+  },
+  {
+    "category": "graphics",
+    "id": "research/ui-authoring",
+    "kind": "research",
+    "links": {
+      "research": "/research/ui-authoring/"
+    },
+    "summary": "Compile-and-run experiments comparing expression-based UI component authoring patterns in D.",
+    "title": "UI Authoring"
+  }
+]
