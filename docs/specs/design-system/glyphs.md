@@ -209,7 +209,10 @@ grows the chrome text with its cells. Wrapped prose breaks where its measured
 width runs out, and a line laid out at the width it measures stays one line: a
 single space that collapsing whitespace leaves as it was is the source's own
 byte, so the line measures as one run rather than word by word, each word
-rounded up (`ui.layout.styledMeasure.proseFitsTheWidthItMeasures`). Violation: an
+rounded up (`ui.layout.styledMeasure.proseFitsTheWidthItMeasures`). A
+component painting into cells of its own lays such prose out through the
+host's measurer where the host has one: hue's type popup does, through its
+window target's `measure`. Violation: an
 interface run whose painted extent leaves its layout rect, or two runs on one
 line drawn at different baselines.
 

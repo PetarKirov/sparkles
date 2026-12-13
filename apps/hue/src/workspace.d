@@ -2794,6 +2794,17 @@ struct WorkspaceTui
             const sz = h.size;
             auto target = CanvasTarget!(typeof(canvas))(canvas,
                 cast(ushort) sz.width, cast(ushort) sz.height, pageFg, pageBg);
+            // A host that draws faces of its own measures text in them
+            // (`GLY10`): the popup's docs wrap where its face runs out.
+            static if (__traits(hasMember, H, "textMeasure"))
+            {
+                import sparkles.ui.style : TextStyle;
+
+                auto tm = h.textMeasure();
+                target.measure.styledWidth = (scope const(char)[] s, in TextStyle st) @trusted
+                    => tm.width(s, st);
+                target.measure.styledRows = (in TextStyle st) @trusted => tm.rows(st);
+            }
             // `EFX21`: the CRT brackets the frame's root, every cell of
             // the window, the partial one at the edge included.
             const crtOn = hostRunsEffects && crt.enabled;
