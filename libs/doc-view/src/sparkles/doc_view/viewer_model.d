@@ -728,7 +728,7 @@ struct ViewerModel
     it is `0` whenever the gutter is off — in which case the split is a no-op
     and the paint is one pass, as it was.
     */
-    int pinnedCols() => gutterWidth(channels);
+    int pinnedCols() const @safe pure nothrow @nogc => gutterWidth(channels);
 
     /// The width the document itself is laid out at: the pane minus the chrome
     /// the reserved channels take. Every producer that wraps its own content

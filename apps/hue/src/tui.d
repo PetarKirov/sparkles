@@ -593,8 +593,11 @@ struct PreviewTui
     private size_t hoverNodeAt(Point pos) @safe
     {
         const hx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
-        // The document starts `padX` columns in and `bodyTop` rows down.
-        if (pos.x < padX)
+        // The document starts `padX` columns in and `bodyTop` rows down;
+        // scrolled sideways, the pinned gutter covers its first columns;
+        // past its last, the scrollbar paints over what it lays out.
+        if (pos.x < padX || pos.x - padX >= contentWidth
+            || (hx > 0 && pos.x - padX < vm.pinnedCols))
             return 0;
         const off = sourceOffsetAt(mdTree, mdFrames,
             Point(pos.x - padX + hx, cast(int)(top + (pos.y - bodyTop))));
@@ -802,6 +805,11 @@ struct PreviewTui
         const chromeRows = bareChrome ? 0 : 1;
         return height > chromeRows ? height - chromeRows : 1;
     }
+
+    /// The body rows actually on screen: none when the chrome fills the pane
+    /// (`bodyRows` keeps one there, for the scroll arithmetic).
+    private int shownBodyRows() const @safe pure nothrow @nogc
+        => height > (bareChrome ? 0 : 1) ? bodyRows() : 0;
 
     private long maxTop() const @safe pure nothrow @nogc
         => vm.maxTopFor(bodyRows());
@@ -1216,12 +1224,17 @@ struct PreviewTui
             return;
         const hx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
         const x = originX + padX + col - hx;
-        if (x < originX + padX || x >= originX + padX + contentWidth)
+        // Scrolled sideways, the pinned gutter keeps its columns: the ruler
+        // is the document's, so it shows only right of them.
+        const pinned = hx > 0 ? vm.pinnedCols : 0;
+        if (x < originX + padX + pinned || x >= originX + padX + contentWidth)
             return;
-        const rows = bodyRows();
+        // No body rows when the header fills the pane (`bodyRows` is at
+        // least one, for the scroll arithmetic).
+        const rows = shownBodyRows;
         CellStyle ruler = cellStyle(pageFg, true, pageBg, 0);
         ruler.fg = Color.fromRgb(mix(pageBg, pageFg, 0.5));
-        foreach (y; 1 .. rows + 1)
+        foreach (y; bodyTop .. bodyTop + rows)
         {
             g.ruleCell(x, y, ruler);
         }
@@ -1264,7 +1277,9 @@ struct PreviewTui
     // out of the chrome rows. Selection tints the painted rows in place.
     private void paintMarkdown(T)(ref T g) @system
     {
-        const rows = bodyRows();
+        // `bodyRows` is at least one, for the scroll arithmetic; a pane its
+        // header fills paints no body at all.
+        const rows = shownBodyRows;
         const hx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
         const pinned = hx > 0 ? vm.pinnedCols : 0;
         // Two passes when the content is scrolled sideways past a pinned
@@ -1273,16 +1288,23 @@ struct PreviewTui
         // The clips partition the ops — `[0, pinned)` is chrome, everything
         // from `pinned` on is document — so neither pass filters anything. With
         // `hx == 0`, `pinned` is 0 and this is the single pass it was.
-        if (pinned > 0)
+        // The chrome pass gets no more than the pane has: a clip past it
+        // would paint into whatever lies beside the pane.
+        const chromeCols = pinned < contentWidth ? pinned : contentWidth;
+        if (chromeCols > 0 && rows > 0)
             g.ops(pageBg, mdOps, originX + padX, cast(int)(bodyTop - top),
-                Rect(0, cast(int) top, pinned, rows));
-        g.ops(pageBg, mdOps, originX + padX - hx, cast(int)(bodyTop - top),
-            Rect(pinned + hx, cast(int) top, contentWidth - pinned, rows));
+                Rect(0, cast(int) top, chromeCols, rows));
+        // An empty clip means "unclipped" to a target, so a pane the pinned
+        // chrome fills has no document pass at all, rather than one painted
+        // over the chrome and past the pane.
+        if (contentWidth > pinned && rows > 0)
+            g.ops(pageBg, mdOps, originX + padX - hx, cast(int)(bodyTop - top),
+                Rect(pinned + hx, cast(int) top, contentWidth - pinned, rows));
 
         // The horizontal bar (IXB2): the last body row, when wide content
         // (a fence line, a table) clips — the same component/machine as
         // the vertical bar, horizontal axis.
-        if (!externalScroll && vm.hOverflows())
+        if (!externalScroll && vm.hOverflows() && rows > 0)
         {
             import sparkles.ui.components.chrome : scrollbar;
 
@@ -1305,7 +1327,7 @@ struct PreviewTui
                 if (gy < bodyTop || gy >= bodyTop + rows)
                     continue;
                 foreach (x; r.x - hx .. r.x - hx + r.width)
-                    if (x >= 0 && x < contentWidth)
+                    if (x >= pinned && x < contentWidth)
                         g.tintBg(originX + padX + x, cast(int) gy, inspFill);
             }
         }
@@ -1327,8 +1349,10 @@ struct PreviewTui
                 const gy = bodyTop + r.y - top;
                 if (gy < bodyTop || gy >= bodyTop + rows)
                     continue;
+                // Not under the pinned gutter: what scrolled beneath it is
+                // hidden, and so is its tint.
                 foreach (x; r.x - hx .. r.x - hx + r.width)
-                    if (x >= 0 && x < contentWidth)
+                    if (x >= pinned && x < contentWidth)
                         g.tintBg(originX + padX + x, cast(int) gy, fill);
             }
         }
@@ -1403,7 +1427,17 @@ struct PreviewTui
         // An anchor scrolled out of the document's rows draws no popup, as
         // the arena drops one (`LYR`): it is not on screen, so it takes
         // nothing, until scrolled back.
-        if (rs[0].y < top || rs[0].y >= top + bodyRows())
+        // So across: scrolled sideways, the anchor moves with the document,
+        // and one under the pinned gutter or past the pane's right is gone.
+        const hx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
+        const ax = cast(int) rs[0].x - hx;
+        const pinned = hx > 0 ? vm.pinnedCols : 0;
+        // What of the token shows lies between the gutter and the right
+        // edge; with none of it there (a gutter that fills the pane), none.
+        const shownFrom = ax > pinned ? ax : pinned;
+        const shownTo = ax + cast(int) rs[0].width < contentWidth
+            ? ax + cast(int) rs[0].width : contentWidth;
+        if (rs[0].y < top || rs[0].y >= top + shownBodyRows || shownFrom >= shownTo)
         {
             hoverPopupRect = Rect.init;
             return;
@@ -1438,7 +1472,7 @@ struct PreviewTui
         // Without this the popup grows to whatever the signature measures and
         // walks off the pane.
         const pal = defaultTwoslashPalette(schemeForBackground(pageBg));
-        const avail = width - (rs[0].x + padX) - 1;
+        const avail = width - (shownFrom + padX) - 1;
         // Through the *registry* overload: the ddoc is markdown, and without
         // it the popup shows `### Examples` and fence markers as literal text
         // while the document one pane over renders them properly. The theme
@@ -1482,7 +1516,9 @@ struct PreviewTui
         // The popup sits one row below the anchor's row (`PLC4`: the slide
         // stops at the pane's edge).
         const box = frames[tree.root].rect;
-        const at = place(PlaceRequest(anchor: Rect(rs[0].x + padX, cast(int)(rs[0].y - top), rs[0].width, 1),
+        // Anchored to the part of the token that shows.
+        const at = place(PlaceRequest(anchor: Rect(shownFrom + padX, cast(int)(rs[0].y - top),
+            shownTo - shownFrom, 1),
             content: box.size, gap: 1, adjust: Adjust.slide), Rect(0, 0, width, height));
         const ox = at.rect.x, oy = at.rect.y;
         // Pane-local, as the pointer events the dock delivers are.
@@ -2555,11 +2591,18 @@ struct PreviewTui
         // other branch here ignores — arms the hover shape; a press on the
         // ruler grabs; the grab's drag/release retarget the width.
         const cx = e.pos.x - padX; // the pane cell's document column
-        const rulerColF = cast(double)(cx
-            + (vm.hOverflows() ? cast(int) vm.hsb.offset : 0));
+        const rulerHx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
+        const rulerColF = cast(double)(cx + rulerHx);
+        // Scrolled sideways, the pinned gutter covers the document's first
+        // columns: the ruler is not painted there, so it is not grabbed
+        // there either.
+        // Nor off the body's rows: a pane the header fills paints none.
+        const bodyRowsNow = shownBodyRows;
+        const overGutter = (rulerHx > 0 && cx < vm.pinnedCols) || cx >= contentWidth
+            || e.pos.y < bodyTop || e.pos.y >= bodyTop + bodyRowsNow;
         if (e.button == PointerButton.none && e.action == PointerAction.move)
         {
-            rulerHover = formatPreviewRulerHits(vm, rulerColF);
+            rulerHover = !overGutter && formatPreviewRulerHits(vm, rulerColF);
             // A link under the pointer wants the hand (`MDP25`), kept here for
             // the same reason the ruler's hover is: the workspace composes
             // pane shapes without a position.
@@ -2623,7 +2666,7 @@ struct PreviewTui
             formatPreviewRulerPointer(vm, e.action, rulerColF);
             return true;
         }
-        if (e.button == PointerButton.left && e.action == PointerAction.press
+        if (e.button == PointerButton.left && e.action == PointerAction.press && !overGutter
             && formatPreviewRulerPointer(vm, PointerAction.press, rulerColF))
         {
             rulerHover = true;
@@ -3823,6 +3866,100 @@ unittest
     assert(!t.popSel.active, "a click is no selection");
 }
 
+@("tui.twoslash.noHoverUnderThePinnedGutter")
+@system
+unittest
+{
+    import sparkles.syntax : LabelSet;
+    import sparkles.twoslash.protocol : Node;
+    import std.array : replicate;
+
+    // Scrolled sideways, the pinned gutter covers the document's first
+    // columns: a hover token under it is not hovered there.
+    const code = "const bbbb = a" ~ "Z".replicate(200) ~ "\n";
+    TwoslashReturn tw = {code: code, nodes: [
+        Node(type: NodeType.hover, start: 6, length: 4, line: 0,
+            character: 6, text: "const bbbb: any"),
+    ]};
+    static immutable(Theme)[1] themes = [builtinDark];
+    static immutable string[1] names = ["dark"];
+    PreviewTui t;
+    t.labels = LabelSet.standard();
+    t.names = names[];
+    t.themes = themes[];
+    t.resize(40, 8);
+    t.setDocument("x.twoslash.json", code,
+        [HighlightEvent.sourceSpan(0, code.length)], PreviewModel.init,
+        startPreview: true, tw);
+    assert(t.vm.hOverflows() && t.vm.pinnedCols > 0, "precondition: a wide line, a gutter");
+
+    int at = -1;
+    foreach (x; 0 .. 40)
+        if (at < 0 && t.hoverNodeAt(Point(x, t.bodyTop)))
+            at = x;
+    assert(at > t.padX, "precondition: the token is hovered unscrolled");
+
+    // Its first column under the scrollbar, the scrollbar does not hover it.
+    assert(!t.externalScroll, "precondition: the pane paints its scrollbar");
+    t.width = at + 1;
+    t.relayout();
+    assert(t.contentWidth == at - t.padX, "precondition: the scrollbar covers it");
+    assert(!t.hoverNodeAt(Point(at, t.bodyTop)), "the scrollbar hovers no hidden token");
+    t.width = 40;
+    t.relayout();
+
+    // Its popup, cycled open, follows the token across a sideways scroll.
+    Grid g;
+    g.resize(40, 8);
+    t.handle(Event(KeyEvent(key: Key.char_, ch: 'p')));
+    t.paint(g);
+    assert(t.hoverPopupRect != Rect.init, "precondition: the popup shows");
+    // A pane its header fills shows no document row, nor the popup.
+    t.height = 1;
+    t.relayout();
+    Grid flat;
+    flat.resize(40, 1);
+    t.popupOnScreen = false;
+    t.paint(flat);
+    assert(t.hoverPopupRect == Rect.init && !t.popupOnScreen, "no popup in a header-only pane");
+    t.height = 8;
+    t.relayout();
+    t.paint(g);
+    assert(t.hoverPopupRect != Rect.init, "precondition: the popup shows again");
+    const x0 = t.hoverPopupRect.x;
+    assert(t.vm.scrollHorizontal(1));
+    t.paint(g);
+    assert(t.hoverPopupRect.x == x0 - 1, "the popup moves with its token");
+    // Half under the gutter, it hangs from the half that shows.
+    {
+        const half = (at - t.padX) - (t.vm.pinnedCols - 2);
+        t.vm.scrollHorizontal(half - cast(long) t.vm.hsb.offset);
+        t.paint(g);
+        assert(t.hoverPopupRect.x >= t.padX + t.vm.pinnedCols, "from the shown half");
+        t.vm.scrollHorizontal(1 - cast(long) t.vm.hsb.offset);
+    }
+
+    // Wholly under the gutter: its last column at the gutter's last.
+    const under = (at - t.padX) - (t.vm.pinnedCols - 4);
+    assert(t.vm.scrollHorizontal(under - cast(long) t.vm.hsb.offset), "precondition: it scrolls");
+    assert(!t.hoverNodeAt(Point(t.padX, t.bodyTop)), "the gutter hovers no hidden token");
+    t.paint(g);
+    assert(t.hoverPopupRect == Rect.init, "no popup for a token under the gutter");
+
+    // A pane the gutter fills shows none of a token straddling its edge.
+    const pinned = t.vm.pinnedCols;
+    t.width = pinned + 1 + t.padX;
+    t.relayout();
+    assert(t.contentWidth == pinned, "precondition: the gutter fills the pane");
+    const want = (at - t.padX) - (pinned - 1); // the token from one column left of the edge
+    t.vm.scrollHorizontal(want - cast(long) t.vm.hsb.offset);
+    assert(t.vm.hsb.offset == want, "precondition: the token straddles the gutter's edge");
+    Grid narrow;
+    narrow.resize(cast(ushort) t.width, 8);
+    t.paint(narrow);
+    assert(t.hoverPopupRect == Rect.init, "no popup for a token the pane cannot show");
+}
+
 @("tui.twoslash.popupTimingRepeatsAndHiddenAnchor")
 @system
 unittest
@@ -4022,6 +4159,80 @@ version (HueDmdFmt)
     g.resize(80, 10);
     t.paint(g);
     assert(g[61, 1].grapheme == "│", "no ruler glyph at the width column");
+    {
+        // A pane the header fills has no body for the ruler to cross.
+        const tall = t.height;
+        t.height = 1;
+        t.relayout();
+        Grid one;
+        one.resize(80, 1);
+        t.paint(one);
+        // A bare pane has no header: its one row is body, and the ruler
+        // crosses it there, at row 0.
+        t.bareChrome = true;
+        t.relayout();
+        Grid bare;
+        bare.resize(80, 1);
+        t.paint(bare);
+        const bareX = t.originX + t.padX + formatPreviewRulerCol(t.vm);
+        assert(bare[cast(ushort) bareX, 0].grapheme == "│", "the ruler on a bare pane's one row");
+        t.bareChrome = false;
+        t.height = tall;
+        t.relayout();
+    }
+    {
+        // Scrolled sideways so the ruler's column lies under the pinned
+        // gutter: the gutter keeps its cells, and the ruler shows nowhere.
+        const ruler = formatPreviewRulerCol(t.vm);
+        assert(t.vm.pinnedCols > 0, "precondition: a gutter to pin");
+        t.vm.contentCols = 400;
+        assert(t.vm.scrollHorizontal(ruler), "precondition: it scrolls");
+        Grid pan;
+        pan.resize(80, 10);
+        t.paint(pan);
+        foreach (y; 1 .. 10)
+            assert(pan[cast(ushort)(t.originX + t.padX), cast(ushort) y].grapheme != "│",
+                "no ruler in the gutter");
+        // Nor is it hovered or grabbed there.
+        const gutterCell = Point(t.originX + t.padX, 2);
+        t.handle(Event(PointerEvent(button: PointerButton.none, action: PointerAction.move,
+            pos: gutterCell)));
+        assert(!t.rulerHovering, "no hover over the gutter");
+        t.handle(Event(PointerEvent(button: PointerButton.left, action: PointerAction.press,
+            pos: gutterCell)));
+        assert(!formatPreviewRulerDragging(t.vm), "no grab over the gutter");
+        t.handle(Event(PointerEvent(button: PointerButton.left, action: PointerAction.release,
+            pos: gutterCell)));
+        // Scrolled so the ruler's column lands on the scrollbar's, past the
+        // document's right edge: not painted there, so not hovered there.
+        {
+            const wide = t.width;
+            t.width = ruler / 2; // narrower than the ruler's column
+            t.relayout();
+            const edge = t.contentWidth;
+            t.vm.contentCols = 400;
+            t.vm.scrollHorizontal(ruler - edge - cast(long) t.vm.hsb.offset);
+            assert(t.vm.hsb.offset == ruler - edge, "precondition: the ruler at the edge");
+            t.handle(Event(PointerEvent(button: PointerButton.none, action: PointerAction.move,
+                pos: Point(t.originX + t.padX + edge, 2))));
+            assert(!t.rulerHovering, "no ruler over the scrollbar");
+            t.width = wide;
+            t.relayout();
+            t.vm.contentCols = 400;
+            t.vm.scrollHorizontal(ruler - cast(long) t.vm.hsb.offset);
+        }
+        t.vm.scrollHorizontal(-ruler);
+        // Unscrolled, its column on the header row is no ruler either; on
+        // the body it is.
+        t.handle(Event(PointerEvent(button: PointerButton.none, action: PointerAction.move,
+            pos: Point(t.originX + t.padX + ruler, 0))));
+        assert(!t.rulerHovering, "no hover on the header");
+        t.handle(Event(PointerEvent(button: PointerButton.none, action: PointerAction.move,
+            pos: Point(t.originX + t.padX + ruler, 2))));
+        assert(t.rulerHovering, "on the body, the ruler");
+        t.handle(Event(PointerEvent(button: PointerButton.none, action: PointerAction.move,
+            pos: Point(20, 2))));
+    }
 
     // RUL6: a bare move over the ruler arms the hover shape; off it, not.
     assert(t.handle(Event(PointerEvent(button: PointerButton.none,
@@ -4366,6 +4577,45 @@ unittest
     // numbers is the scrolled text, so the two cameras really are separate.
     assert(row(3).canFind("ZZZ"), row(3));
     assert(!row(1).canFind("alpha"), "line 1's text scrolled out from under it");
+    // A search match scrolled beneath the gutter is hidden, tint and all:
+    // line 3's number cells look like line 2's.
+    t.vm.search("ZZZZ");
+    assert(t.vm.matchRects.length, "precondition: the long token matches");
+    g.resize(40, 8);
+    t.paint(g);
+    foreach (x; 0 .. t.vm.pinnedCols)
+        assert(g[cast(ushort) x, 3].style.bg == g[cast(ushort) x, 2].style.bg,
+            "a hidden match tinted the gutter");
+    t.vm.search("");
+
+    // A pane so narrow the pinned chrome fills it: the document pass has no
+    // room, so it paints nothing (an empty clip would have meant none).
+    t.width = 3;
+    t.relayout();
+    assert(t.vm.hsb.offset > 0 && t.contentWidth <= t.vm.pinnedCols,
+        "precondition: the gutter fills the pane");
+    g.resize(3, 8);
+    t.paint(g);
+    assert(row(3).canFind("3") && !row(3).canFind("Z"), row(3));
+    // On a wider target, nothing lands past the pane's own columns.
+    g.resize(12, 8);
+    t.paint(g);
+    foreach (y; 0 .. 8)
+        foreach (x; 3 .. 12)
+            assert(g[cast(ushort) x, cast(ushort) y].grapheme == " ", row(cast(ushort) y));
+
+    // A pane its header fills paints no document body below it, and no
+    // horizontal bar over the header. (The vertical scrollbar in the last
+    // column sizes itself apart, as on main.)
+    t.width = 40;
+    t.height = 1;
+    t.relayout();
+    g.resize(40, 4);
+    t.paint(g);
+    assert(!row(0).canFind("━") && !row(0).canFind("─"), row(0));
+    foreach (y; 1 .. 4)
+        foreach (x; 0 .. 39)
+            assert(g[cast(ushort) x, cast(ushort) y].grapheme == " ", row(cast(ushort) y));
 }
 
 @("tui.search.matchesArePainted")
