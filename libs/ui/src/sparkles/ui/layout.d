@@ -1912,3 +1912,38 @@ struct StyledMeasure
     assert(first[t].paintSpanLines[0] is first[t].spanLines[0], "painted as laid out");
     assert(spanLineWidth(second[t].paintSpanLines[0]) == 10, "unclipped, so whole");
 }
+
+@("ui.layout.styledMeasure.proseFitsTheWidthItMeasures")
+@safe unittest
+{
+    import sparkles.ui.style : FontRole;
+    import sparkles.ui.widget : Builder;
+    import sparkles.ui.wrap : TextSpan, TextWrap;
+
+    // A face that rounds each measured run up to whole cells: a line of
+    // prose measures as one run, so its words are not each rounded up. Laid
+    // out at the width it measured, it must fit on one line: the wrap and
+    // the measure agree on what one run is (`GLY10`). A space the collapse
+    // left as it was is the source's own byte, so it does not split the run.
+    struct HalfWidth
+    {
+        enum bool monotonePrefixes = true;
+        int width(scope const(char)[] s) const pure nothrow @nogc
+            => cast(int) visibleWidth(s);
+        int width(scope const(char)[] s, in TextStyle st) const pure nothrow @nogc
+            => st.fontRole == FontRole.docs
+                ? (cast(int) visibleWidth(s) + 1) / 2 : cast(int) visibleWidth(s);
+        int rows(in TextStyle) const pure nothrow @nogc => 1;
+    }
+    auto b = Builder();
+    const st = TextStyle(fontRole: FontRole.docs);
+    auto w = Widget(kind: WidgetKind.rich,
+        spans: [TextSpan("Doubles a number, the ddoc travels into the hover popup.", textStyle: st)],
+        textStyle: st, wrap: TextWrap.greedy);
+    w.width.max = 56;
+    const rich = b.add(w);
+    const frames = layout(b.finish(b.container(WidgetKind.column, [rich])),
+        Constraints.init, HalfWidth());
+    assert(frames[rich].rect.width == 28, "56 characters at half a cell each");
+    assert(frames[rich].spanLines.length == 1, "and they fit the width they measured");
+}

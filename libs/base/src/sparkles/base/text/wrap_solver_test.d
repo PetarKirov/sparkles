@@ -219,6 +219,23 @@ version (unittest)
         size_t extent;
         assert(tryCopyOriginal(plan, original[], extent).succeeded && original[] == "a  b");
         assert(cellToSource(plan, 0, 2, WrapAffinity.before).sourceBoundary == 3);
+
+        // A run that is one plain space collapses to itself: its byte is the
+        // source's own, so the line stays one source run for a face that
+        // measures runs whole. Two spaces collapse to one replacement.
+        options.solver = WrapSolver.init;
+        foreach (text, bool ownByte; ["a b": true, "a  b": false])
+        {
+            plan = cellWrapPlan(text, options);
+            bool sawSpace;
+            foreach (ref const fragment; plan.fragments)
+                if (fragment.bytes == " ")
+                {
+                    sawSpace = true;
+                    assert((fragment.provenance == ProvenanceKind.original) == ownByte, text);
+                }
+            assert(sawSpace && render(plan) == "a b", text);
+        }
     }
 
     @("text.wrap.trimmedLeadingWhitespaceDoesNotBlockOverfullUnits")

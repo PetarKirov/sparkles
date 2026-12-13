@@ -1363,6 +1363,23 @@ private struct CellProjector
                 while (runEnd < last && (atoms[runEnd].formatting || white(runEnd)))
                 { if (!atoms[runEnd].formatting) consumedEnd = atoms[runEnd].end; ++runEnd; }
                 const retained = cursor > firstContent && (runEnd < lastContent || hyphen);
+                // A run that is already one plain space collapses to itself:
+                // the byte is the source's own, not a replacement, so a run
+                // of prose stays one source run on either side of it.
+                if (retained && runEnd == cursor + 1
+                    && source.bytes[atoms[cursor].start .. atoms[cursor].end] == " ")
+                {
+                    const atom = atoms[cursor];
+                    auto r = append(WrapFragment(kind: FragmentKind.bytes,
+                        bytes: source.bytes[atom.start .. atom.end],
+                        sourceStart: atom.start, sourceEnd: atom.end, consumedStart: atom.start,
+                        consumedEnd: atom.end, sourceRecordOrdinal: cursor, anchor: atom.start,
+                        styleBefore: atom.styleBefore, styleAfter: atom.styleAfter,
+                        provenance: ProvenanceKind.original));
+                    if (!r.succeeded) return r;
+                    cursor = runEnd;
+                    continue;
+                }
                 bool emitted;
                 foreach (a; cursor .. runEnd)
                 {
