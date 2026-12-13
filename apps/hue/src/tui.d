@@ -18,7 +18,10 @@ import sparkles.diff.model : DiffDoc;
 import sparkles.doc_view.diff_session : DiffSession, SessionEntry;
 import sparkles.doc_view.diff_view : TypeOverlay;
 import sparkles.source_view.markdown : FenceScroll, TableScroll;
-import sparkles.doc_view.table_select : serializeTable, TableCopyFormat, TableRegion;
+import sparkles.doc_view.table_select : serializeTable, TableCopyFormat, TableRegion,
+    tableSelection;
+import selection_drag : Regime, SelectionDrag, SelectionHit;
+import sparkles.ui.components.table : GridHit;
 import sparkles.doc_view.scroll_latch : LatchTarget, ScrollLatch;
 import sparkles.doc_view.dsv_view : DsvCopy, serializeGridCopy;
 import core.time : Duration, msecs;
@@ -68,7 +71,7 @@ import sparkles.ui.geometry : Constraints, Point, Rect, SizeSpec;
 import sparkles.ui.hit_ids : HitRegistry;
 import sparkles.ui.layout : Frame, layout;
 import sparkles.ui.state : DisclosureState, DocRow, HoverTarget,
-    ScrollbarState, scrollbarThumb, Selection, selectionRects, sourceOffsetAt,
+    ScrollbarState, scrollbarThumb, selectionRects, sourceOffsetAt,
     Timeline;
 import sparkles.ui.style : defaultTwoslashPalette, schemeForBackground, Slot,
     TextStyle;
@@ -236,10 +239,10 @@ struct PreviewTui
     // one matcher is necessary, one input is what makes it sufficient).
     private InputState inp;
 
-    // Selection (mouse drag) → OSC 52 copy: the shared STM3 machine over
-    // visual line indices; `selBg` tints the selected lines. `clip` holds a
-    // pending OSC 52 sequence that the loop flushes after a copy.
-    private Selection!long sel;
+    // Selection (mouse drag) → the clipboard: a range of source bytes, or
+    // cells of one table (`SEL1`, `TBL1`, `TBL4`); `selBg` tints what it
+    // covers. Source bytes outlive a relayout, so a resize keeps it.
+    private SelectionDrag sel;
     private RgbColor selBg;
 
     // Search-match tints, in cell space. The window paints translucent gold
@@ -643,14 +646,34 @@ struct PreviewTui
     /// explorer pane when ←/→ cycles the theme (`XPL5`).
     size_t themeIndex() const @safe pure nothrow @nogc => themeIdx;
 
-    /// The active line selection, read-only — the workspace (and its tests)
+    /// The active selection, read-only — the workspace (and its tests)
     /// observe it to verify pointer-capture routing.
-    Selection!long selection() const @safe pure nothrow @nogc => sel;
+    SelectionDrag selection() const @safe pure nothrow @nogc => sel;
 
-    /// Sets the active line selection.
-    void setSelection(Selection!long s) @safe pure nothrow @nogc
+    /// Sets the active selection.
+    void setSelection(SelectionDrag s) @safe pure nothrow @nogc
     {
         sel = s;
+    }
+
+    /// Selects visual lines `first` to `last` inclusive: the source they
+    /// show, from the first content row's start to the last one's end.
+    void selectLines(long first, long last) @safe pure nothrow @nogc
+    {
+        size_t a = size_t.max, b;
+        foreach (i; (first < 0 ? 0 : first) .. last + 1)
+        {
+            if (i >= lineCount)
+                break;
+            const r = mdRows[cast(size_t) i];
+            if (r.srcStart == size_t.max)
+                continue; // a decoration row
+            if (r.srcStart < a)
+                a = r.srcStart;
+            if (r.srcEnd > b)
+                b = r.srcEnd;
+        }
+        sel = a < b ? SelectionDrag.ofSource(a, b) : SelectionDrag.init;
     }
 
     /// Sets the pane size in cells (the workspace arranges; `relayout` after).
@@ -826,19 +849,10 @@ struct PreviewTui
         vm.clampView();
     }
 
-    private void clampSel() @safe pure nothrow @nogc
-    {
-        if (!sel.active)
-            return;
-        const last = lineCount - 1;
-        long clamp(long v) => v > last ? last : (v < 0 ? 0 : v);
-        sel = Selection!long(true, clamp(sel.anchor), clamp(sel.focus));
-    }
-
-    // Copy the selected visual lines' **original source** (SEL parity): the min
-    // src offset .. max src end over the selected lines' content runs (decoration
-    // runs have no src offset and are excluded), written to the system clipboard
-    // via OSC 52. Clears the selection.
+    // Copy the selection's **original source** (`SEL4`): a text range is
+    // `source[min .. max]` (SGR-stripped under `--ansi-copy strip`), a
+    // table's cells serialize per `--table-copy` (`TBL2`), and the part of
+    // one cell is its characters as they are. Clears the selection.
     private void copySelection() @system
     {
         if (vm.hasInspectExtent)
@@ -848,36 +862,63 @@ struct PreviewTui
             if (s < e && e <= vm.source.length)
                 writeClipboard(vm.source[s .. e]);
             vm.clearInspectExtent();
-            sel = Selection!long.cleared;
+            sel = SelectionDrag.init;
             return;
         }
-        if (!sel.active || lineCount == 0)
+        if (!sel.active)
             return;
-        const lo = sel.lo, hi = sel.hi;
-        size_t a = size_t.max, b;
-        bool any;
-        foreach (i; lo .. hi + 1)
+        const(char)[] txt;
+        if (sel.regime == Regime.text)
         {
-            if (i < 0 || i >= lineCount)
-                continue;
-            // The aggregated identity channel: one source range per row.
-            const r = mdRows[cast(size_t) i];
-            if (r.srcStart == size_t.max)
-                continue; // decoration-only row (band, border, rule)
-            any = true;
-            if (r.srcStart < a)
-                a = r.srcStart;
-            if (r.srcEnd > b)
-                b = r.srcEnd;
+            const a = cast(size_t) sel.selMin, b = cast(size_t) sel.selMax;
+            if (b <= vm.source.length)
+                txt = ansiCopyStrip ? stripSgr(vm.source[a .. b]) : vm.source[a .. b];
         }
-        if (!any || a >= b || b > source.length)
+        else
         {
-            sel = Selection!long.cleared;
-            return;
+            const ti = sel.selTable;
+            const dims = vm.tableDims(ti);
+            const reg = tableSelection(sel.tblAnchor, sel.tblHead, sel.tblShift,
+                sel.tblAlt, dims.rows, dims.cols);
+            const(char)[] cellText(size_t r, size_t c)
+            {
+                foreach (ref const mc; vm.cellList)
+                    if (mc.table == ti && mc.row == r && mc.col == c
+                        && mc.span.end <= vm.source.length)
+                        return vm.source[mc.span.start .. mc.span.end];
+                return "";
+            }
+            txt = serializeGridCopy(dsvCopy, reg, dims.rows, dims.cols,
+                &cellText, tableFmt);
         }
-        writeClipboard(ansiCopyStrip ? stripSgr(source[a .. b]) : source[a .. b]);
-        sel = Selection!long.cleared;
+        sel = SelectionDrag.init;
+        if (!txt.length)
+            return;
+        writeClipboard(txt);
         showToast("Copied to clipboard", success: true);
+    }
+
+    // The source range of table `ti`'s cells `reg` covers, each as the
+    // `[start, end)` of its bytes, for the tint.
+    private void eachSelectedCell(scope void delegate(size_t lo, size_t hi) @system dg) @system
+    {
+        const ti = sel.selTable;
+        const dims = vm.tableDims(ti);
+        const reg = tableSelection(sel.tblAnchor, sel.tblHead, sel.tblShift,
+            sel.tblAlt, dims.rows, dims.cols);
+        foreach (ref const mc; vm.cellList)
+        {
+            if (mc.table != ti)
+                continue;
+            if (reg.subCell)
+            {
+                if (mc.row == reg.row && mc.col == reg.col)
+                    dg(mc.span.start + reg.charLo, mc.span.start + reg.charHi);
+            }
+            else if (mc.row >= reg.rowLo && mc.row <= reg.rowHi
+                && mc.col >= reg.colLo && mc.col <= reg.colHi)
+                dg(mc.span.start, mc.span.end);
+        }
     }
 
     // Queue `text` for the system clipboard. The PAYLOAD, not a sequence:
@@ -959,7 +1000,7 @@ struct PreviewTui
         tableFmt = TableCopyFormat.tsv;
         hoverTrig.anchorGone(); // `DSM8`: a new document
         hoverSel = -1;
-        sel = Selection!long.cleared;
+        sel = SelectionDrag.init;
         inp.close();
         vm.inlineFoldMarker = true;
         vm.widthCols = width < 9 ? 8 : width - 1;
@@ -1217,17 +1258,31 @@ struct PreviewTui
             }
         }
 
+        // The selection (`SEL4`, `TBL2`): the rects of the source it covers,
+        // char-precise, through the identity channel once more. A table's
+        // cells tint by their own bytes, the part of one cell by its
+        // characters.
         if (!sel.active)
             return;
         const selFill = Color.fromRgb(selBg);
-        foreach (i; sel.lo .. sel.hi + 1)
+        void tintSource(size_t lo, size_t hi)
         {
-            const gy = bodyTop + i - top;
-            if (gy < bodyTop || gy >= bodyTop + rows)
-                continue;
-            foreach (x; 0 .. (contentWidth > 0 ? contentWidth : 0))
-                g.tintBg(originX + padX + x, cast(int) gy, selFill);
+            if (hi <= lo)
+                return;
+            foreach (r; selectionRects(mdTree, mdFrames, lo, hi))
+            {
+                const gy = bodyTop + r.y - top;
+                if (gy < bodyTop || gy >= bodyTop + rows)
+                    continue;
+                foreach (x; r.x - hx .. r.x - hx + r.width)
+                    if (x >= 0 && x < contentWidth)
+                        g.tintBg(originX + padX + x, cast(int) gy, selFill);
+            }
         }
+        if (sel.regime == Regime.text)
+            tintSource(cast(size_t) sel.selMin, cast(size_t) sel.selMax);
+        else
+            eachSelectedCell(&tintSource);
     }
 
     // The selected hover token's popup (twoslash documents), composited over
@@ -1590,11 +1645,16 @@ struct PreviewTui
             clampTop();
             return;
         }
-        const rowIdx = sel.active ? sel.lo : top;
-        if (rowIdx < 0 || rowIdx >= cast(long) mdRows.length
-            || mdRows[cast(size_t) rowIdx].srcStart == size_t.max)
-            return;
-        vm.foldAt(cast(long) mdRows[cast(size_t) rowIdx].srcStart, op);
+        // At the selection's start, else the top row's.
+        if (sel.active && sel.regime == Regime.text)
+            vm.foldAt(sel.selMin, op);
+        else
+        {
+            if (top < 0 || top >= cast(long) mdRows.length
+                || mdRows[cast(size_t) top].srcStart == size_t.max)
+                return;
+            vm.foldAt(cast(long) mdRows[cast(size_t) top].srcStart, op);
+        }
         clampTop();
     }
 
@@ -2502,7 +2562,7 @@ struct PreviewTui
             // doesn't select): the hit targets are in document cell
             // coordinates, topmost last, and a fence's id encodes its
             // body's source offset. Otherwise start (press) or extend
-            // (drag) a line selection.
+            // (drag) a selection.
             const line = top + (e.pos.y - 1);
             // Content hits live in the (possibly) horizontally scrolled
             // space — the paint shifts left by the bar's offset (IXB2).
@@ -2576,13 +2636,60 @@ struct PreviewTui
                 if (dsvHeaderSortAt(p, e.mods.shift))
                     return true;
             }
+            // A pinned gutter strip addresses itself, not the code scrolled
+            // under it (see `ViewerModel.pinnedCols`).
+            const pinned = hx > 0 ? vm.pinnedCols : 0;
+            const hit = selectionHitAt(Point(cx < pinned ? cx : cx + hx, cast(int) line));
             if (e.action == PointerAction.press)
+            {
                 vm.clearInspectExtent();
-            sel = e.action == PointerAction.press
-                ? Selection!long.started(line) : sel.extended(line);
-            clampSel();
+                cast(void) sel.begin(hit);
+            }
+            else
+                sel.extend(hit, e.mods.shift, e.mods.alt);
         }
         return true;
+    }
+
+    // What a selection finds at document cell `p` (`SEL1`, `TBL4`): a
+    // table cell, with the character in it; else the source byte there;
+    // else, over a decoration, its row's whole source span.
+    private SelectionHit selectionHitAt(Point p) @system
+    {
+        SelectionHit h;
+        if (p.y < 0 || p.y >= cast(long) mdRows.length)
+            return h;
+        const off = sourceOffsetAt(mdTree, mdFrames, p);
+        foreach (ref const kr; vm.cells)
+            if (kr.rect.contains(p))
+            {
+                const cellStart = kr.key - ViewerModel.tableKeyBase;
+                foreach (ref const mc; vm.cellList)
+                    if (mc.span.start == cellStart)
+                    {
+                        h.ok = h.table = true;
+                        h.tableIdx = mc.table;
+                        h.cell = GridHit(mc.row, mc.col,
+                            off >= cast(long) cellStart ? cast(size_t)(off - cellStart) : 0);
+                        h.lo = h.hi = off >= 0 ? off : cast(long) cellStart;
+                        return h;
+                    }
+                break;
+            }
+        if (off >= 0)
+        {
+            h.ok = true;
+            h.lo = h.hi = off;
+            return h;
+        }
+        const r = mdRows[cast(size_t) p.y];
+        if (r.srcStart != size_t.max)
+        {
+            h.ok = true;
+            h.lo = cast(long) r.srcStart;
+            h.hi = cast(long) r.srcEnd;
+        }
+        return h;
     }
 
     version (unittest)
@@ -2811,10 +2918,10 @@ unittest
     const topBefore = t.top;
     assert(t.handle(Event(PointerEvent(button: PointerButton.left,
         action: PointerAction.press, pos: Point(5, 2)))));
-    assert(t.sel.active);
+    assert(t.sel.regime == Regime.text, "a press on text starts a selection");
     assert(t.handle(Event(PointerEvent(button: PointerButton.left,
         action: PointerAction.drag, pos: Point(59, 3)))));
-    assert(t.sel.active && t.sel.lo != t.sel.hi, "the selection extended");
+    assert(t.sel.active && t.sel.selMax > t.sel.selMin, "the selection extended");
     assert(t.top == topBefore, "a selection drag never scrolls the thumb");
 }
 
@@ -3195,7 +3302,7 @@ unittest
         if (r.srcStart >= 17 && r.srcStart != size_t.max && r.srcEnd <= 23)
             bodyRow = i;
     assert(bodyRow > 0);
-    t.sel = Selection!long.started(bodyRow);
+    t.selectLines(bodyRow, bodyRow);
     t.handle(Event(KeyEvent(key: Key.char_, ch: 'z')));
     t.handle(Event(KeyEvent(key: Key.char_, ch: 'z')));
     assert(t.mdRows.length < openRows, "the fold collapsed the fence");
@@ -3206,7 +3313,7 @@ unittest
         if (r.srcStart == 12)
             ph = i;
     assert(ph >= 0, "placeholder row with the fold's source identity");
-    t.sel = Selection!long.started(ph);
+    t.selectLines(ph, ph);
     t.handle(Event(KeyEvent(key: Key.char_, ch: 'z')));
     t.handle(Event(KeyEvent(key: Key.char_, ch: 'a'))); // za, like zz
     assert(t.mdRows.length == openRows, "the fold reopened");
@@ -3722,6 +3829,127 @@ version (HueDmdFmt)
     assert(!t.inputActive);
 }
 
+version (unittest)
+{
+    import sparkles.input : Mods;
+
+    // A left press, drag or release at pane cell (x, y), with `mods`.
+    private Event leftAt(PointerAction a, int x, int y, Mods mods = Mods.init) @safe pure nothrow @nogc
+        => Event(PointerEvent(button: PointerButton.left, action: a,
+            pos: Point(x, y), mods: mods));
+}
+
+@("tui.selection.dragSelectsCharacters")
+@system unittest
+{
+    import sparkles.syntax : HighlightEvent, LabelSet;
+
+    // `SEL1`: a drag selects the source bytes between its ends, not whole
+    // lines, and only those are tinted and copied.
+    const src = "alpha beta gamma\nsecond line\n";
+    HighlightEvent[1] ev = [HighlightEvent.sourceSpan(0, src.length)];
+    static immutable(Theme)[1] themes = [builtinDark];
+    static immutable string[1] names = ["dark"];
+    PreviewTui t;
+    t.title = "doc.txt";
+    t.source = src;
+    t.events = ev[];
+    t.labels = LabelSet.standard();
+    t.names = names[];
+    t.themes = themes[];
+    t.width = 40;
+    t.height = 6;
+    t.relayout();
+
+    // The text starts one column in (the pad), on row 1 under the header:
+    // `b` of "beta" is at x 7, the space after it at x 11.
+    t.handle(leftAt(PointerAction.press, 7, 1));
+    t.handle(leftAt(PointerAction.drag, 11, 1));
+    t.handle(leftAt(PointerAction.release, 11, 1));
+    assert(t.vm.source[t.sel.selMin .. t.sel.selMax] == "beta",
+        t.vm.source[t.sel.selMin .. t.sel.selMax]);
+
+    Grid g;
+    g.resize(40, 6);
+    t.paint(g);
+    const plain = g[cast(ushort) 1, cast(ushort) 1].style.bg;
+    assert(g[cast(ushort) 7, cast(ushort) 1].style.bg != plain, "the selected cells are tinted");
+    assert(g[cast(ushort) 10, cast(ushort) 1].style.bg != plain);
+    assert(g[cast(ushort) 11, cast(ushort) 1].style.bg == plain, "and only those");
+    assert(g[cast(ushort) 1, cast(ushort) 2].style.bg == plain, "the next line is not");
+
+    // Backwards, across a line break, it is the same kind of range.
+    t.handle(leftAt(PointerAction.press, 3, 2));
+    t.handle(leftAt(PointerAction.drag, 13, 1));
+    assert(t.vm.source[t.sel.selMin .. t.sel.selMax] == "amma\nse",
+        t.vm.source[t.sel.selMin .. t.sel.selMax]);
+
+    assert(t.runCommand(Command.copySelection));
+    assert(t.takeClipboard == "amma\nse");
+    assert(!t.sel.active, "a copy clears the selection");
+}
+
+@("tui.selection.aDragInATableSelectsItsCells")
+@system unittest
+{
+    import sparkles.doc_view.dsv_view : adaptDsv, DsvCopy, DsvFlags;
+    import sparkles.syntax : LabelSet;
+
+    // `TBL1`: a drag that starts on a table cell selects in the grid: within
+    // one cell its characters, across cells a rectangle of whole cells,
+    // which Shift widens to whole rows.
+    const src = "name,qty\nbanana,2\napple,3\ncherry,1\n";
+    auto adapted = adaptDsv(src, "csv", DsvFlags());
+    PreviewModel pm = { present: true, doc: adapted.doc,
+        tableExtras: adapted.extras };
+    static immutable(Theme)[1] themes = [builtinDark];
+    static immutable string[1] names = ["dark"];
+    PreviewTui t;
+    t.labels = LabelSet.standard();
+    t.names = names[];
+    t.themes = themes[];
+    t.width = 40;
+    t.height = 12;
+    t.relayout();
+    t.setDocument("fruit.csv", adapted.text, null, pm, startPreview: true);
+    t.dsvCopy = DsvCopy.of(src, adapted.info);
+
+    // The screen row of the first body cell whose text is `text`.
+    int rowOf(string text)
+    {
+        foreach (ref const mc; t.vm.cellList)
+            if (t.vm.source[mc.span.start .. mc.span.end] == text)
+                foreach (r; selectionRects(t.mdTree, t.mdFrames, mc.span.start, mc.span.end))
+                    return 1 + r.y - cast(int) t.top;
+        assert(0, text);
+    }
+    const nameX = t.headerCellX("name"), qtyX = t.headerCellX("qty");
+    assert(nameX >= 0 && qtyX >= 0);
+    const yBanana = rowOf("banana"), yApple = rowOf("apple");
+
+    // Within "banana": its first three characters. `headerCellX` is the
+    // cell's first column, its padding; the text starts one further in.
+    t.handle(leftAt(PointerAction.press, nameX + 1, yBanana));
+    t.handle(leftAt(PointerAction.drag, nameX + 4, yBanana));
+    assert(t.sel.regime == Regime.table);
+    assert(t.runCommand(Command.copySelection));
+    assert(t.takeClipboard == "ban");
+
+    // From "banana" to apple's quantity: the four cells between.
+    t.handle(leftAt(PointerAction.press, nameX, yBanana));
+    t.handle(leftAt(PointerAction.drag, qtyX, yApple));
+    assert(t.runCommand(Command.copySelection));
+    const rect = t.takeClipboard.idup;
+    assert(rect == "banana\t2\napple\t3", rect);
+
+    // Shift snaps one cell's drag to its whole row.
+    t.handle(leftAt(PointerAction.press, nameX, yApple));
+    t.handle(leftAt(PointerAction.drag, nameX + 1, yApple, Mods(shift: true)));
+    assert(t.runCommand(Command.copySelection));
+    const row = t.takeClipboard.idup;
+    assert(row == "apple\t3", row);
+}
+
 // ── the resize contract (`NAV5`/`NAV6`, issue #299) ──────────────────────────
 
 @("tui.resize.keepsTheFirstLineInPlace")
@@ -3975,7 +4203,7 @@ unittest
         // were wrong, and both are ordinary picker-preview state.
         t.vm.search("alpha");
         // Across the pane's bottom edge, which is where `gy == rows`.
-        t.setSelection(Selection!long.started(0).extended(9));
+        t.selectLines(0, 9);
 
         Grid g;
         g.resize(30, 6);
