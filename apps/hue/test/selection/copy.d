@@ -50,9 +50,12 @@ struct TuiModeAdapter
 
     void select(long minOffset, long maxOffset)
     {
-        // Left-press at row 1 (content row) selects the line
+        // The paragraph is one line on content row 1, one column in (the
+        // pad): drag from the first offset's cell to the last one's.
         t.handle(Event(PointerEvent(action: PointerAction.press,
-            button: PointerButton.left, pos: Point(1, 1))));
+            button: PointerButton.left, pos: Point(1 + cast(int) minOffset, 1))));
+        t.handle(Event(PointerEvent(action: PointerAction.drag,
+            button: PointerButton.left, pos: Point(1 + cast(int) maxOffset, 1))));
     }
 
     bool sendKey(in KeyEvent k)

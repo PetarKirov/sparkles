@@ -67,6 +67,7 @@ import explorer : ExplorerTui;
 import field_clipboard : FieldClipboardSeam;
 import keymap : Command;
 import gui_state : GuiCapture, ResizeDebounce;
+import selection_drag : Regime, SelectionDrag;
 import sparkles.ui.editor.field : FieldSetup, RequestClipboard;
 import sparkles.ui.editor.keys : windowTarget;
 import inspector_pane : InspectorPane;
@@ -343,7 +344,6 @@ struct WorkspaceTui
         if (initialLine == 0)
             return;
 
-        import sparkles.ui.state : Selection;
         import source_loc : SourceLoc;
 
         const loc = SourceLoc("", initialLine, initialCol, endLine, endCol);
@@ -381,13 +381,13 @@ struct WorkspaceTui
             viewer.vm.scrollTo(targetVisual);
             if (initialCol > 0 || endCol > 0)
             {
-                viewer.setSelection(Selection!long.cleared);
+                viewer.setSelection(SelectionDrag.init);
                 viewer.vm.setInspectExtent(sByte, eByte);
             }
             else
             {
                 viewer.vm.clearInspectExtent();
-                viewer.setSelection(Selection!long(true, targetVisual, endVisual));
+                viewer.selectLines(targetVisual, endVisual);
             }
         }
     }
@@ -4532,11 +4532,11 @@ unittest
     // when the drag crosses into the tree pane — and never steals focus.
     assert(w.handle(Event(PointerEvent(button: PointerButton.left,
         action: PointerAction.press, pos: Point(60, 2)))));
-    assert(w.viewer.selection.active);
+    assert(w.viewer.selection.regime == Regime.text, "the press began a selection");
     assert(!w.treeFocused, "the press focused the viewer");
     assert(w.handle(Event(PointerEvent(button: PointerButton.left,
         action: PointerAction.drag, pos: Point(5, 5)))));
-    assert(w.viewer.selection.active && w.viewer.selection.lo != w.viewer.selection.hi,
+    assert(w.viewer.selection.active,
         "the selection extended across the divider");
     assert(!w.treeFocused, "a drag never steals focus");
     assert(w.handle(Event(PointerEvent(button: PointerButton.left,
@@ -4660,11 +4660,11 @@ unittest
     assert(w.handle(Event(PointerEvent(action: PointerAction.press,
         button: PointerButton.left, pos: edge))));
     const before = w.viewer.selection;
-    assert(before.active && w.dock.nextTickIn() != Duration.max);
+    assert(before.regime == Regime.text && w.dock.nextTickIn() != Duration.max);
 
     assert(w.tickDock(16.msecs), "the edge tick emitted a synthetic drag");
     assert(w.viewer.vm.top > 0, "the content advanced under the held pointer");
-    assert(w.viewer.selection.hi > before.hi,
+    assert(w.viewer.selection.selMax > before.selMax,
         "the unchanged pointer extended over the newly revealed row");
 
     w.handle(Event(PointerEvent(action: PointerAction.release,
@@ -5249,6 +5249,12 @@ unittest
     static immutable(Theme)[1] themes = [builtinDark];
     static immutable string[1] names = ["dark"];
     const labels = LabelSet.standard();
+    import std.algorithm.searching : count;
+
+    // A line selection is the source those lines show.
+    static const(char)[] selected(ref WorkspaceTui w)
+        => w.viewer.vm.source[cast(size_t) w.viewer.selection.selMin
+            .. cast(size_t) w.viewer.selection.selMax];
 
     const src = "line one\nline two identifier\nline three\nline four\n";
     auto initialDoc = WorkspaceDoc(title: "test.d", source: src,
@@ -5269,8 +5275,7 @@ unittest
     w.endCol = 0;
     w.arrange(80, 24);
     assert(w.viewer.selection.active);
-    assert(w.viewer.selection.lo == 1);
-    assert(w.viewer.selection.hi == 1);
+    assert(selected(w) == "line two identifier", selected(w));
 
     // 2. Line range with column extent: line 2 col 10 to line 2 col 20 ("identifier")
     w.initialLine = 2;
@@ -5302,8 +5307,10 @@ unittest
 
     assert(w.viewer.vm.top == 2, "line 3 is at the top");
     assert(w.viewer.selection.active);
-    assert(w.viewer.selection.lo == 2, "selection starts at line 3 (row 2)");
-    assert(w.viewer.selection.hi == 4, "selection ends at line 5 (row 4)");
+    assert(w.viewer.vm.source[0 .. w.viewer.selection.selMin].count('\n') == 2,
+        "the selection starts on line 3");
+    assert(w.viewer.vm.source[0 .. w.viewer.selection.selMax].count('\n') == 4,
+        "and ends on line 5");
 }
 
 @("workspace.searchAgreesAcrossBackends")
