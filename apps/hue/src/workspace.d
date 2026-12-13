@@ -37,6 +37,8 @@ import sparkles.ui_app.host : noSetup, noShutdown, PointerUnit, quitOnClose, Run
     TouchGestures;
 import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui_app.run : run, RunOutcome;
+import sparkles.input.gesture : PointF;
+import sparkles.input.surface : admitOntoSurface, PointerCapture;
 import sparkles.input : EndOfInput, Event, isEndOfInput, isNoEvent, Key, KeyAction,
     KeyEvent, linesPerNotch, match, mousePointer, NoEvent, PasteEvent, PointerAction,
     PointerButton, PointerEvent, ResizeEvent, WheelEvent, Gesture, GestureEvent;
@@ -48,7 +50,8 @@ import sparkles.ui.hit_ids : HitKey, HitRegistry;
 import sparkles.ui.state : HoverState, hoverTargets, PressState;
 import sparkles.ui.layout : Frame, layout;
 import sparkles.ui.widget : Builder, Visibility, Widget, WidgetKind, WidgetTree;
-import sparkles.ui.crt : CrtEffect;
+import sparkles.ui.crt : CrtEffect, crtUiContextOf;
+import sparkles.ui.frame_list : FrameList;
 import sparkles.ui.effect : EffectId, EffectRegistry;
 import sparkles.ui.geometry : Point, Rect, Size, SizeSpec;
 import crt_config : applyCrtCapture, applyCrtConfig;
@@ -578,9 +581,14 @@ struct WorkspaceTui
         tree.focused = treeFocused;
         viewer.focused = !treeFocused || !treeVisible;
 
+        // The panes and the modals as regions of the frame's record, the
+        // focused one named, for the CRT to find (`EFX23`).
+        enum groups = __traits(hasMember, T, "beginGroup");
         if (treeVisible)
         {
+            static if (groups) g.beginGroup(treeFocused);
             tree.paint(g, hitRegistry);
+            static if (groups) g.endGroup();
             // The dividers the container placed: a full-height │ rule,
             // tinted toward the focused side — the tree's accent when the
             // tree holds focus, the muted chrome color otherwise.
@@ -590,7 +598,9 @@ struct WorkspaceTui
             foreach (ref d; dock.dividers)
                 g.vrule(d.rect.x, d.rect.y, d.rect.height, div);
         }
+        static if (groups) g.beginGroup(viewer.focused);
         viewer.paint(g);
+        static if (groups) g.endGroup();
         if (inspVisible)
         {
             paintInspector(g);
@@ -610,9 +620,12 @@ struct WorkspaceTui
         // draws it, over the bar gutter.
         if (height > 0)
             viewer.paintInputLineAt(g, 0, height - 1, width);
+        // A modal is focused while it shows: the last focused region wins.
+        static if (groups) g.beginGroup(true);
         paintPicker(g);
         paintSettings(g);
         paintDsvPalette(g);
+        static if (groups) g.endGroup();
     }
 
     /// The overlay's frame-stable geometry: two equal panels, sized by the
@@ -2662,6 +2675,7 @@ struct WorkspaceTui
         {
             seeded = true;
             applyCaptureSeeds();
+            seedPointer(h);
             dirty = true;
         }
 
@@ -2731,7 +2745,13 @@ struct WorkspaceTui
             crt.toggle();
             return;
         }
-        if (!handle(throughGlass(h, e)))
+        // A real pointer ends a seeded one (`PTR4`).
+        if (!seedingPointer && e.match!((in PointerEvent _) => true, (in WheelEvent _) => true, _ => false))
+            pointerSeeded = false;
+        Event admitted;
+        if (!throughGlass(h, e, admitted))
+            return; // a press or a wheel where the glass shows nothing
+        if (!handle(admitted))
             h.quit();
         if (clipSeam !is null)
         {
@@ -2742,27 +2762,81 @@ struct WorkspaceTui
 
     // A system pointer over the curved tube is seen where the glass puts
     // it: its position maps back onto the flat cells before routing
-    // (`PTR2`), from the pixel the window measured (`HST22`).
-    private Event throughGlass(H)(ref H h, in Event e)
+    // (`PTR2`), from the pixel the window measured (`HST22`). Where the
+    // warp leaves bezel the glass shows no cell (`PTR3`): there a move
+    // arrives as `leave`, so hover ends, and a press or a wheel is dropped,
+    // so nothing starts a capture there; a held button's events are clamped
+    // onto the glass and delivered, its release always. One intake rules on
+    // every pointer event the workspace reads (`PTR4`). `false`: drop it.
+    private bool throughGlass(H)(ref H h, in Event e, out Event admitted)
     {
+        admitted = e;
         static if (__traits(compiles, h.pointerPixels, h.pixels, h.cellWidth))
         {
             if (!(hostRunsEffects && crt.enabled && crt.systemPointer))
-                return e;
+            {
+                glassCapture.reset();
+                return true;
+            }
             const px = h.pixels;
-            const raw = h.pointerPixels;
+            const raw = pointerOf(h);
             const cw = h.cellWidth, ch = h.cellHeight;
             if (px.width <= 0 || px.height <= 0 || cw <= 0 || ch <= 0)
-                return e;
-            const u = crt.mapPointerToUi(raw.x, raw.y, px.width, px.height);
-            const cell = Point(cast(int)(u.x / cw), cast(int)(u.y / ch));
-            return e.match!(
-                (in PointerEvent p) { PointerEvent q = p; q.pos = cell; return Event(q); },
-                (in WheelEvent w) { WheelEvent q = w; q.pos = cell; return Event(q); },
-                (_) => e);
+                return true;
+            // The event's own position is in cells; the glass maps the pixel
+            // the window measured, which is the same pointer, finer.
+            Point toGlass(in Point)
+            {
+                const u = crt.mapPointerToUi(raw.x, raw.y, px.width, px.height);
+                return Point(cast(int) u.x, cast(int) u.y);
+            }
+            Event onGlass;
+            if (!admitOntoSurface(glassCapture, &toGlass, e, onGlass, px.width, px.height))
+                return false;
+            Point cellOf(in Point p) => Point(p.x / cw, p.y / ch);
+            admitted = onGlass.match!(
+                (in PointerEvent p) { PointerEvent q = p; q.pos = cellOf(p.pos); return Event(q); },
+                (in WheelEvent w) { WheelEvent q = w; q.pos = cellOf(w.pos); return Event(q); },
+                (_) => onGlass);
+            return true;
         }
         else
-            return e;
+            return true;
+    }
+
+    // Which button the glass saw go down, so a drag that strays onto the
+    // bezel keeps its capture and its release (`PTR3`).
+    private PointerCapture glassCapture;
+
+    // The frame the window painted, recorded for the CRT to react to
+    // (`EFX23`); its storage is kept from frame to frame.
+    private FrameList crtFrame;
+
+    // `HUE_GUI_POINTER`: a pointer no window system sent, standing in for
+    // the host's until a real one moves (`PTR4`).
+    private PointF seededPointer;
+    private bool pointerSeeded, seedingPointer;
+
+    // The pointer, in the window's pixels: the seeded one while it stands.
+    private PointF pointerOf(H)(ref H h) => pointerSeeded ? seededPointer : h.pointerPixels;
+
+    // The capture's pointer, synthesized as the move a window system would
+    // have sent and put through the same intake — the glass's rule, the
+    // routing, the hover — not merely placed (`PTR4`).
+    private void seedPointer(H)(ref H h)
+    {
+        static if (__traits(compiles, h.pointerPixels, h.cellWidth))
+        {
+            if (!capture.pointerSet || h.cellWidth <= 0 || h.cellHeight <= 0)
+                return;
+            seededPointer = capture.pointer;
+            pointerSeeded = seedingPointer = true;
+            scope (exit)
+                seedingPointer = false;
+            handle(h, Event(PointerEvent(action: PointerAction.move,
+                pos: Point(cast(int)(capture.pointer.x / h.cellWidth),
+                    cast(int)(capture.pointer.y / h.cellHeight)))));
+        }
     }
 
     /// The renderer, inside the frame the host opened (`HST13`): hue's own
@@ -2808,6 +2882,14 @@ struct WorkspaceTui
             // `EFX21`: the CRT brackets the frame's root, every cell of
             // the window, the partial one at the edge included.
             const crtOn = hostRunsEffects && crt.enabled;
+            // `EFX23`: what the tube reacts to is read from what this frame
+            // painted, so the frame is recorded as it paints.
+            const harvest = crtOn && crt.uiReactive;
+            if (harvest)
+            {
+                crtFrame.reset();
+                target.frame = &crtFrame;
+            }
             static if (__traits(compiles, canvas.pushEffect(Rect.init, crtEffect)))
                 if (crtOn)
                     canvas.pushEffect(Rect(0, 0, sz.width + 1, sz.height + 1), crtEffect);
@@ -2816,10 +2898,17 @@ struct WorkspaceTui
                 if (crtOn)
                 {
                     // This frame's values, and the bracket closes.
-                    static if (__traits(compiles, h.pointerPixels, h.pixels))
+                    static if (__traits(compiles, h.pointerPixels, h.pixels, h.cellWidth))
                     {
                         const px = h.pixels;
-                        const ptr = h.pointerPixels;
+                        const ptr = pointerOf(h);
+                        if (harvest && h.cellWidth > 0 && h.cellHeight > 0)
+                        {
+                            target.flush();
+                            crt.setUiContext(crtUiContextOf(crtFrame,
+                                Point(cast(int)(ptr.x / h.cellWidth), cast(int)(ptr.y / h.cellHeight)),
+                                h.cellWidth, h.cellHeight));
+                        }
                         crt.writeParams(fxRegistry, crtEffect, px.width, px.height, ptr.x, ptr.y);
                     }
                     canvas.popEffect();
@@ -3607,6 +3696,14 @@ unittest
         "the bracket holds the whole frame");
     assert(h.visible == !w.crt.drawsOwnPointer, "the window's pointer yields to the tube's");
 
+    // `EFX23`: what the tube reacts to is what the frame painted. The
+    // document holds focus; its pane is the focused box, the text under
+    // the pointer (cell 4, 1) the hover box, and the tree's divider the split.
+    const ctx = w.crt.uiContext;
+    assert(ctx.focusBox.w > 0 && ctx.focusBox.h > 0, "the focused pane, as painted");
+    assert(ctx.splitDivider.h > 0, "the divider the dock drew");
+    assert(ctx.hoverBox.w > 0 && ctx.hoverBox.y == 20, "the run under the pointer");
+
     w.handle(h, Event(KeyEvent(Key.f12)));
     cast(void) w.view(h);
     assert(!w.crt.enabled && !kinds().canFind(OpKind.pushEffect), "F12 turns it off");
@@ -3627,6 +3724,79 @@ unittest
     cast(void) t.view(r);
     t.handle(r, Event(KeyEvent(Key.f12)));
     assert(!t.crt.enabled, "inert on cells");
+}
+
+@("workspace.crtPointerOffTheGlassLeavesAndIsSwallowed")
+@system
+unittest
+{
+    import sparkles.input.gesture : PointF;
+    import sparkles.ui_app.record : RecordingHost;
+
+    // `PTR3`: the warp leaves bezel at the tube's corners, where the glass
+    // shows no cell. A move there arrives as `leave` and a press is
+    // swallowed; once a button is down on the glass, its drag is clamped
+    // onto it and its release delivered wherever it lands. `PTR4`: the
+    // capture's pointer is a move through that same intake.
+    static struct GlassHost
+    {
+        RecordingHost rec;
+        alias rec this;
+        PointF at = PointF(400, 240);
+        void effects(const(EffectRegistry)*, RgbColor) {}
+        void pointerVisible(bool) {}
+        PointF pointerPixels() const => at;
+        Size pixels() const => Size(800, 480);
+        int cellWidth() const => 10;
+        int cellHeight() const => 20;
+    }
+
+    WorkspaceTui w;
+    auto tmp = fixtureWorkspace(w, "hue-workspace-glass");
+    GlassHost h;
+    h.size = Size(80, 24);
+    cast(void) w.view(h);
+    w.crt.enabled = true;
+    w.crt.systemPointer = true;
+
+    Event admitted;
+    Event pointer(PointerAction a, PointerButton b = PointerButton.none)
+        => Event(PointerEvent(action: a, button: b, pos: Point(0, 0)));
+    PointerAction actionOf(in Event e)
+        => e.match!((in PointerEvent p) => p.action, _ => PointerAction.move);
+
+    // In the corner: off the glass.
+    h.at = PointF(1, 1);
+    assert(w.throughGlass(h, pointer(PointerAction.move), admitted));
+    assert(actionOf(admitted) == PointerAction.leave, "a move off the glass leaves");
+    assert(!w.throughGlass(h, pointer(PointerAction.press, PointerButton.left), admitted),
+        "a press off the glass is swallowed");
+
+    // On the glass a press is delivered, in cells...
+    h.at = PointF(400, 240);
+    assert(w.throughGlass(h, pointer(PointerAction.press, PointerButton.left), admitted));
+    assert(actionOf(admitted) == PointerAction.press);
+    // ...and with the button down, the bezel is the glass's edge.
+    h.at = PointF(1, 1);
+    assert(w.throughGlass(h, pointer(PointerAction.drag, PointerButton.left), admitted));
+    assert(actionOf(admitted) == PointerAction.drag, "a captured drag is clamped, not left");
+    assert(w.throughGlass(h, pointer(PointerAction.release, PointerButton.left), admitted));
+    assert(actionOf(admitted) == PointerAction.release, "the release comes up");
+    // Released, the corner is off the glass again.
+    assert(!w.throughGlass(h, pointer(PointerAction.press, PointerButton.left), admitted));
+
+    // The capture's pointer stands in for the window's until a real one
+    // moves, and went through the intake as a move.
+    WorkspaceTui s;
+    auto tmp2 = fixtureWorkspace(s, "hue-workspace-seeded-pointer");
+    s.capture.pointer = PointF(123, 45);
+    s.capture.pointerSet = true;
+    GlassHost g;
+    g.size = Size(80, 24);
+    cast(void) s.view(g);
+    assert(s.pointerSeeded && s.pointerOf(g) == PointF(123, 45), "seeded");
+    s.handle(g, Event(PointerEvent(action: PointerAction.move, pos: Point(3, 3))));
+    assert(!s.pointerSeeded && s.pointerOf(g) == g.at, "a real move ends it");
 }
 
 @("workspace.touchActionBarKeyboardPinchAndBack")
