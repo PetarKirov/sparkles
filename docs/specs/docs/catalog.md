@@ -157,9 +157,9 @@ implementations.
 
 ## 5. Traceability
 
-| Requirement     | Target module / check                                 | Status  |
-| --------------- | ----------------------------------------------------- | ------- |
-| `CAT1`–`CAT4`   | `sparkles.docs.catalog` (`libs/docs`)                 | Planned |
-| `CAT5`–`CAT8`   | `sparkles.docs.catalog` (`libs/docs`)                 | Planned |
-| `CAT9`–`CAT12`  | `ci check catalog` (`apps/ci`)                        | Planned |
-| `CAT13`–`CAT14` | VitePress theme components (`docs/.vitepress/theme/`) | Planned |
+| Requirement     | Target module / check                                 | Status    |
+| --------------- | ----------------------------------------------------- | --------- |
+| `CAT1`–`CAT4`   | `sparkles.docs.catalog` (`libs/docs`)                 | Delivered |
+| `CAT5`–`CAT8`   | `sparkles.docs.catalog` (`libs/docs`)                 | Delivered |
+| `CAT9`–`CAT12`  | `ci check catalog` (`apps/ci`)                        | Delivered |
+| `CAT13`–`CAT14` | VitePress theme components (`docs/.vitepress/theme/`) | Planned   |

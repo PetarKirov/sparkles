@@ -31,6 +31,7 @@ let
     # Each entry reads id → term → summary → definition; sorted, the term
     # would land between `owner` and `seeAlso`.
     "docs/.vitepress/glossary.json"
+    "docs/.vitepress/catalog.json"
     # Not key-ordered, but the same docs-data-file class: prettier owns its
     # shape, and the sorter's multiline-array style fights prettier's inline
     # one — the two can never both pass on a short array.
