@@ -1302,7 +1302,7 @@ struct PreviewTui
                     continue;
                 foreach (x; r.x - hx .. r.x - hx + r.width)
                     if (x >= 0 && x < contentWidth)
-                        g.tintBg(originX + padX + x, cast(int) gy, selFill);
+                        g.tintBg(originX + padX + x, cast(int) gy, selFill, Slot.selection);
             }
         }
         if (sel.regime == Regime.text)

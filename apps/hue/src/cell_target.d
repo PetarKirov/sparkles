@@ -27,7 +27,9 @@ module cell_target;
 import sparkles.base.term_color : RgbColor;
 import sparkles.ui.canvas : DrawOp, RuleEdge;
 import sparkles.ui.geometry : Point, Rect;
+import sparkles.ui.frame_list : FrameList;
 import sparkles.ui.layout : DelegateMeasure;
+import sparkles.ui.style : Slot;
 import sparkles.ui_tui : CellStyle, Color, Grid, paintGrid;
 
 /// True when `T` carries every operation hue's cell painting uses.
@@ -68,8 +70,9 @@ struct GridTarget
         Rect clip = Rect.init) @system
         => paintGrid(*grid, pageBg, list, originX, originY, clip);
 
-    /// The background of the cell at `(x, y)`.
-    void tintBg(int x, int y, Color bg) @safe pure nothrow @nogc
+    /// The background of the cell at `(x, y)`. A grid keeps no frame list,
+    /// so the slot naming what the tint means is for a window's target.
+    void tintBg(int x, int y, Color bg, Slot = Slot.inherit) @safe pure nothrow @nogc
     {
         (*grid)[cast(ushort) x, cast(ushort) y].style.bg = bg;
     }
@@ -275,6 +278,7 @@ the rule's glyph over it, and `blit` paints the pane's cells as operations
 struct CanvasTarget(C)
     if (is(C == P*, P))
 {
+    import sparkles.ui.canvas : fillRectOp, popClipOp, pushClipOp, ruleOp, textRunOp;
     import sparkles.ui.cmd_buffer : CmdBuffer;
     import sparkles.ui.geometry : Point;
     import sparkles.ui.interp.immediate : paint;
@@ -291,6 +295,15 @@ struct CanvasTarget(C)
     /// widget that wraps prose wraps it where the window's face runs out,
     /// not where its cells would; unset, a run is as wide as its cells.
     DelegateMeasure measure;
+    /**
+    Where the frame's operations are recorded as they are painted, when set
+    (`EFX23`): what the CRT's reactions are harvested from. The cells paint
+    exactly as they do without it; the record is what each write was, in
+    absolute cells, under the slot that says what it is — the selection,
+    the divider, the thumb — with the panes as groups ($(LREF beginGroup)).
+    Call $(LREF flush) before reading it.
+    */
+    FrameList* frame;
 
     ushort cols() const @safe pure nothrow @nogc => cols_; ///
     ushort rows() const @safe pure nothrow @nogc => rows_; ///
@@ -300,7 +313,11 @@ struct CanvasTarget(C)
 
     /// A rectangle of cells filled with `st`'s background.
     void fillRect(ushort x, ushort y, ushort w, ushort h, in CellStyle st)
-        => canvas.fillRect(Rect(x, y, w, h), Visual(bg: bgOf(st), hasBg: true));
+    {
+        const v = Visual(bg: bgOf(st), hasBg: true);
+        canvas.fillRect(Rect(x, y, w, h), v);
+        record(fillRectOp(Rect(x, y, w, h), Slot.inherit, v));
+    }
 
     /// Text from `(x, y)` in `st`; answers the column after it.
     ushort putText(ushort x, ushort y, scope const(char)[] text, in CellStyle st)
@@ -312,13 +329,17 @@ struct CanvasTarget(C)
                 & (TextAttr.bold.bits | TextAttr.italic.bits
                     | TextAttr.strikethrough.bits))));
         static if (__traits(compiles, canvas.measure(text).width))
-            return cast(ushort)(x + canvas.measure(text).width);
+            const end = cast(ushort)(x + canvas.measure(text).width);
         else
         {
             import std.utf : count;
 
-            return cast(ushort)(x + text.count);
+            const end = cast(ushort)(x + text.count);
         }
+        // Where text was drawn is what the record keeps, not the text: the
+        // cells it came from are the next frame's.
+        record(textRunOp(Rect(x, y, end - x, 1), null));
+        return end;
     }
 
     /// A display list painted at `(originX, originY)`, clipped to `clip` in
@@ -326,23 +347,45 @@ struct CanvasTarget(C)
     void ops(in RgbColor, in DrawOp[] list, int originX = 0, int originY = 0,
         Rect clip = Rect.init)
     {
+        const clipAt = Rect(clip.x + originX, clip.y + originY, clip.width, clip.height);
         if (!clip.empty)
-            canvas.pushClip(Rect(clip.x + originX, clip.y + originY,
-                clip.width, clip.height));
+        {
+            canvas.pushClip(clipAt);
+            record(pushClipOp(clipAt));
+        }
         foreach (ref const src; list)
         {
             DrawOp op = src;
             op.translate(originX, originY);
             paint(*canvas, (() @trusted => (&op)[0 .. 1])());
+            record(op);
         }
         if (!clip.empty)
+        {
             canvas.popClip();
+            record(popClipOp());
+        }
     }
 
-    /// A translucent band of `bg` over the cell at `(x, y)`.
-    void tintBg(int x, int y, Color bg)
-        => canvas.fillRect(Rect(x, y, 1, 1), Visual(bg: rgbOf(bg, pageBg),
+    /// A translucent band of `bg` over the cell at `(x, y)`; `slot` says
+    /// what it marks (`Slot.selection`), for the frame's record.
+    void tintBg(int x, int y, Color bg, Slot slot = Slot.inherit)
+    {
+        canvas.fillRect(Rect(x, y, 1, 1), Visual(bg: rgbOf(bg, pageBg),
             bgAlpha: tintAlpha, hasBg: true));
+        if (frame is null)
+            return;
+        // A band is painted a cell at a time; the record keeps it as the
+        // runs it makes along each row. It hides nothing under it.
+        if (tint.width > 0 && tintSlot == slot && tint.y == y && tint.x + tint.width == x)
+            tint = Rect(tint.x, tint.y, tint.width + 1, 1);
+        else
+        {
+            flush();
+            tint = Rect(x, y, 1, 1);
+            tintSlot = slot;
+        }
+    }
 
     /// The rule's glyph over the cell at `(x, y)`.
     void ruleCell(int x, int y, in CellStyle st)
@@ -366,6 +409,7 @@ struct CanvasTarget(C)
         else
             foreach (row; y .. y + h)
                 canvas.textRun(Point(x, row), "│", Visual(fg: fgOf(st)));
+        record(ruleOp(Rect(x, y, 1, h), RuleEdge.centerX, Slot.border));
     }
 
     /// `src`'s cells painted at `(dx, dy)`, keeping to `bounds` (surface cells).
@@ -377,11 +421,67 @@ struct CanvasTarget(C)
             Rect(bounds.x - dx, bounds.y - dy, bounds.width, bounds.height));
     }
 
+    /// Opens a region of the frame's record — a pane, a modal — `focused`
+    /// when it holds the input focus; $(LREF endGroup) closes it.
+    void beginGroup(bool focused)
+    {
+        if (frame is null)
+            return;
+        flush();
+        frame.beginGroup(focused);
+    }
+
+    /// ditto
+    void endGroup()
+    {
+        if (frame is null)
+            return;
+        flush();
+        frame.endGroup();
+    }
+
+    /// Records the band being gathered: the record is whole after this.
+    void flush()
+    {
+        if (frame is null || tint.width == 0)
+            return;
+        const band = tint;
+        tint = Rect.init;
+        record(fillRectOp(band, tintSlot));
+    }
+
+    private Rect tint;
+    private Slot tintSlot;
+
+    private void record(in DrawOp op)
+    {
+        if (frame is null)
+            return;
+        flush(); // a band gathered so far was painted before this
+        NoCanvas none;
+        frame.emit(none, op);
+    }
+
     private RgbColor fgOf(in CellStyle st) const => rgbOf(st.fg, pageFg);
     private RgbColor bgOf(in CellStyle st) const => rgbOf(st.bg, pageBg);
 
     private static RgbColor rgbOf(in Color c, RgbColor fallback) @safe pure nothrow @nogc
         => c.kind == Color.Kind.rgb ? c.rgb : fallback;
+}
+
+// The canvas a frame's record paints through: it draws nothing, so the
+// record follows the cells without painting them twice.
+private struct NoCanvas
+{
+    import sparkles.ui.canvas : LineStyle;
+    import sparkles.ui.geometry : Size;
+    import sparkles.ui.style : Visual;
+
+    void fillRect(in Rect, in Visual) {}
+    void textRun(in Point, scope const(char)[], in Visual) {}
+    void glyph(in Point, dchar, in Visual) {}
+    void line(in Point, in Point, in Visual, LineStyle) {}
+    Size measure(scope const(char)[]) => Size.init;
 }
 
 @("cell_target.CanvasTarget.originClipAndBlit")
@@ -425,4 +525,47 @@ struct CanvasTarget(C)
             sawText = true;
         }
     assert(sawText);
+}
+
+@("cell_target.CanvasTarget.recordsTheFrameForTheCrt")
+@system unittest
+{
+    import sparkles.ui.canvas : OpKind, RecordingCanvas;
+    import sparkles.ui.frame_list : firstOfSlot, focusedExtent, textAt;
+    import sparkles.ui.geometry : Point;
+
+    // `EFX23`: the target paints as before and records each write in
+    // absolute cells, a selection tinted cell by cell kept as one band.
+    RecordingCanvas rec;
+    FrameList frame;
+    auto t = CanvasTarget!(RecordingCanvas*)(&rec, 20, 6,
+        RgbColor(200, 200, 200), RgbColor(10, 10, 10));
+    t.frame = &frame;
+
+    CellStyle st;
+    t.beginGroup(false);
+    t.putText(1, 1, "tree", st);
+    t.endGroup();
+    t.vrule(6, 0, 6, st);
+    t.beginGroup(true);
+    t.fillRect(7, 0, 13, 6, st);
+    t.putText(8, 2, "hello", st);
+    foreach (x; 9 .. 12)
+        t.tintBg(x, 2, Color.fromRgb(RgbColor(0, 0, 200)), Slot.selection);
+    t.endGroup();
+    t.flush();
+
+    Rect r;
+    assert(focusedExtent(frame, r) && r == Rect(7, 0, 13, 6), "the focused pane");
+    assert(firstOfSlot(frame.ops, Slot.selection, r) && r == Rect(9, 2, 3, 1),
+        "the cell-by-cell tint is one band");
+    assert(firstOfSlot(frame.ops, Slot.border, r) && r == Rect(6, 0, 1, 6), "the divider");
+    assert(textAt(frame.ops, Point(10, 2), r) && r == Rect(8, 2, 5, 1),
+        "the run under a cell, not hidden by the band over it");
+    assert(!textAt(frame.ops, Point(2, 4), r));
+    // Without a record, nothing is kept.
+    auto plain = CanvasTarget!(RecordingCanvas*)(&rec, 20, 6,
+        RgbColor(200, 200, 200), RgbColor(10, 10, 10));
+    plain.tintBg(1, 1, Color.fromRgb(RgbColor(0, 0, 200)), Slot.selection);
+    plain.flush();
 }
