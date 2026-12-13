@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:wired-wasm:unittest:parallel","series":"95d60b7d2e796ca04502c357df1b45dbf0e09f59198742c737a19e03254298ca","outcome":"passed","start":424623633500,"end":424653978700,"metrics":{"task.wall":30345200}}]}
