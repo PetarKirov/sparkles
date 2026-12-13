@@ -465,6 +465,16 @@ struct GridCanvas
         return true;
     }
 
+    /// On the grid, whatever the clips say. A wide glyph's two halves are
+    /// one character, so repairing the half a write left behind is not a
+    /// write the clip can refuse: a lead cell whose tail was blanked would
+    /// still emit two columns.
+    private bool onGrid(int x, int y) const scope pure nothrow @nogc
+    {
+        const gx = originX + x, gy = originY + y;
+        return grid !is null && gx >= 0 && gx < grid.cols && gy >= 0 && gy < grid.rows;
+    }
+
     /// The optional `sparkles:ui` clipping pair: cell writes outside the
     /// pushed rect are dropped (a scrolled viewport cannot bleed into chrome).
     void pushClip(in Rect r) scope
@@ -619,17 +629,27 @@ struct GridCanvas
                         if (opaque)
                         {
                             // A wide glyph half under it goes whole: the
-                            // other half is blanked in its own style.
-                            if (c.width == 0 && inBounds(x - 1, y))
+                            // other half is blanked in its own style, even
+                            // outside the clip ($(LREF onGrid)).
+                            // A lead to the left spans this cell, whether a
+                            // continuation was written here or a clip kept
+                            // it out; a continuation a later write orphaned
+                            // names no lead, so it is the lead that decides.
+                            // Its background stays — inverse video included,
+                            // which decides what shows as background — and
+                            // its decoration goes, or half an underline is
+                            // left past the clip.
+                            static void blankHalf(ref Cell half) @safe pure nothrow @nogc
                             {
-                                auto lead = &cell(x - 1, y);
-                                lead.setCodepoint(' ', 1, lead.style, 0);
+                                half.setCodepoint(' ', 1, half.style, 0);
+                                half.style.underline = UnderlineStyle.none;
+                                half.style.underlineColor = Color.init;
+                                half.style.attrs = half.style.attrs & TextAttr.inverse;
                             }
-                            else if (c.width == 2 && inBounds(x + 1, y))
-                            {
-                                auto tail = &cell(x + 1, y);
-                                tail.setCodepoint(' ', 1, tail.style, 0);
-                            }
+                            if (onGrid(x - 1, y) && cell(x - 1, y).width == 2)
+                                blankHalf(cell(x - 1, y));
+                            if (c.width == 2 && onGrid(x + 1, y) && cell(x + 1, y).width == 0)
+                                blankHalf(cell(x + 1, y));
                             // No link survives under it either (OSC 8 would
                             // still wrap the blanks).
                             c.setCodepoint(' ', 1, c.style, 0);
@@ -1286,6 +1306,67 @@ static assert(isCanvas!GridCanvas);
     assert(g[0, 0].style.fg.rgb.r < 0x80, "under the scrim the glyph recedes");
     assert(g[1, 0].style.fg == Color.fromRgb(0xf0, 0xf0, 0xf0), "under a tint it does not");
     assert(g[0, 0].style.bg == g[1, 0].style.bg, "the ground darkens the same either way");
+}
+
+/// An opaque surface over one half of a wide glyph takes the whole glyph,
+/// even when the clip admits only that half: the other half is the same
+/// character, and a lead cell left whole would still emit two columns.
+@("tui_canvas.opaqueFillTakesTheWholeWideGlyphPastTheClip")
+@safe unittest
+{
+    import sparkles.tui.cell : CellStyle;
+
+    foreach (clippedTo; [4, 5]) // the tail alone, then the lead alone
+    {
+        Grid g;
+        g.resize(8, 1);
+        CellStyle underlined;
+        underlined.underline = UnderlineStyle.single;
+        underlined.attrs = TextAttr.inverse | TextAttr.strikethrough;
+        g.putText(4, 0, "界", underlined);
+        assert(g[4, 0].width == 2 && g[5, 0].width == 0);
+        auto canvas = GridCanvas(&g, RgbColor(0, 0, 0));
+        canvas.pushClip(Rect(clippedTo, 0, 1, 1));
+        canvas.fillRect(Rect(0, 0, 8, 1),
+            Visual(bg: RgbColor(0, 0, 0), bgAlpha: 0xFF, hasBg: true, scrim: true));
+        canvas.popClip();
+        assert(g[4, 0].grapheme == " " && g[4, 0].width == 1);
+        assert(g[5, 0].grapheme == " " && g[5, 0].width == 1);
+        assert(g[4, 0].style.underline == UnderlineStyle.none
+            && g[5, 0].style.underline == UnderlineStyle.none, "no half an underline left");
+        // The half past the clip keeps what its background shows as.
+        const outside = clippedTo == 4 ? g[5, 0] : g[4, 0];
+        assert(outside.style.attrs == TextAttr.inverse, "inverse kept, strikethrough gone");
+    }
+
+    // A continuation a later write orphaned belongs to no lead: the glyph
+    // now at its left, outside the clip, stays.
+    Grid g;
+    g.resize(8, 1);
+    g.putText(4, 0, "界", CellStyle.init);
+    g[4, 0].setCodepoint('A', 1, CellStyle.init);
+    assert(g[5, 0].width == 0, "the old continuation is left behind");
+    auto canvas = GridCanvas(&g, RgbColor(0, 0, 0));
+    canvas.pushClip(Rect(5, 0, 1, 1));
+    canvas.fillRect(Rect(0, 0, 8, 1),
+        Visual(bg: RgbColor(0, 0, 0), bgAlpha: 0xFF, hasBg: true, scrim: true));
+    canvas.popClip();
+    assert(g[4, 0].grapheme == "A", "an unrelated glyph outside the clip is kept");
+
+    // A lead written through a clip that kept its continuation out still
+    // spans the next cell: a fill there takes it.
+    Grid h;
+    h.resize(8, 1);
+    auto writer = GridCanvas(&h, RgbColor(0, 0, 0));
+    writer.pushClip(Rect(4, 0, 1, 1));
+    writer.glyph(Point(4, 0), '界', Visual(fg: RgbColor(0xff, 0xff, 0xff)));
+    writer.popClip();
+    assert(h[4, 0].width == 2 && h[5, 0].width != 0, "precondition: a lead with no continuation");
+    writer.pushClip(Rect(5, 0, 1, 1));
+    writer.fillRect(Rect(0, 0, 8, 1),
+        Visual(bg: RgbColor(0, 0, 0), bgAlpha: 0xFF, hasBg: true, scrim: true));
+    writer.popClip();
+    assert(h[4, 0].grapheme == " " && h[4, 0].width == 1, "the lead goes with the cell it spans");
 }
 
 @("tui_canvas.offScreenRunsCostAlmostNothing")
