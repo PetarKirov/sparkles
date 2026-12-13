@@ -249,13 +249,20 @@ struct VulkanCanvas(B)
         uint used;
     }
 
+    // A slot's descriptor set for one combination of bound images. It
+    // outlives the frame: the next frame on the slot reuses it while no
+    // image view it names was retired since it was written.
     private static struct FrameSet
     {
         BoundImages images;
         VkDescriptorSet set;
+        ulong boundIn; // the serial of the last frame that bound it
     }
 
     private enum uint setsPerPool = 64;
+    // Past this many sets on one slot its pools start over, so a scene that
+    // keeps changing what it binds cannot grow them without bound.
+    private enum uint setsPerSlotCap = 4 * setsPerPool;
 
     private DeviceCommands* device_;
     private DeviceMemory!B* memory_;
@@ -276,7 +283,13 @@ struct VulkanCanvas(B)
     private UniqueBuffer!Retired retired_;
     private UniqueBuffer!TargetFramebuffer framebuffers_;
     private UniqueBuffer!SlotPool pools_;
-    private UniqueBuffer!FrameSet frameSets_;
+    // Per slot: the sets its frames wrote, so a lookup scans only its own.
+    private UniqueBuffer!(UniqueBuffer!FrameSet) slotSets_;
+    private UniqueBuffer!size_t slotBound_; // per slot: distinct sets its last frame bound
+    // Bumped whenever an image view is retired: a set written before names
+    // a view that may be gone, or whose handle a new view reuses.
+    private ulong viewEpoch_;
+    private UniqueBuffer!ulong slotEpoch_; // per slot: the epoch its sets were written in
     private UniqueBuffer!ulong inFlight_; // per slot: the serial in flight there, or 0
     private ulong serial_ = 1;
     private Painter!CanvasImages painter_;
@@ -391,6 +404,7 @@ struct VulkanCanvas(B)
     private RgbColor ground_;
     private ulong uploaded_;
     private ulong imageUploads_;
+    private ulong descriptorWrites_, descriptorResets_;
     private VkResult frameError_ = VkResult.VK_SUCCESS;
     private ulong generation_;
 
@@ -476,7 +490,9 @@ struct VulkanCanvas(B)
         if (facts_.dynamicRendering)
         {
             made = EffectChain!B.create(effects_, *device_, *memory_, facts_, modernShaders,
-                (ref GpuImage image) @system { retire(image); });
+                // The chain's scratch images are its own sets' business: no
+                // canvas set names one, so retiring one keeps them.
+                (ref GpuImage image) @system { retire(image, namedBySets: false); });
             if (made.hasError)
                 return made;
             effectsReady_ = true;
@@ -522,13 +538,6 @@ struct VulkanCanvas(B)
         atlas_.beginFrame();
         atlasStale_ = false;
         buffers_.reset(slot);
-        foreach (ref p; pools_[])
-            if (p.slot == slot)
-            {
-                device_.resetDescriptorPool(device_.device, p.pool, 0);
-                p.used = 0;
-            }
-        frameSets_.clear();
         if (effectsReady_)
             effects_.beginFrame(slot);
         retireFramebuffersNotFor(target);
@@ -605,6 +614,9 @@ struct VulkanCanvas(B)
             const r = stageGeometry();
             if (r < 0) return fail!FrameReport(r);
         }
+        // Every retire this frame causes happened above; the slot's fence
+        // has signalled, so its sets are free to rewrite or drop.
+        keepOrResetSlotSets();
         foreach (ref run; painter_.runs)
         {
             VkDescriptorSet set;
@@ -2086,6 +2098,9 @@ struct VulkanCanvas(B)
         foreach (ref p; pools_[])
             device_.destroyDescriptorPool(device_.device, p.pool, null);
         pools_.clear();
+        slotSets_.clear();
+        slotBound_.clear();
+        slotEpoch_.clear();
         uploads_.discard();
         buffers_.destroy();
         static if (canShape)
@@ -2164,6 +2179,13 @@ struct VulkanCanvas(B)
     /// How many image uploads the canvas has staged since it was created
     /// (`UVK23`).
     ulong imageUploads() const => imageUploads_;
+
+    /// How many descriptor sets the canvas has written, and how many times a
+    /// slot's pools started over, since it was created. A frame that binds
+    /// what the slot's last frame bound writes none.
+    ulong descriptorWrites() const => descriptorWrites_;
+    /// ditto
+    ulong descriptorResets() const => descriptorResets_;
 
     // -------------------------------------------------------------------
     // The canvas concept, through the batcher
@@ -2443,9 +2465,11 @@ struct VulkanCanvas(B)
     // The serial of the latest frame that may reference what is released now.
     private ulong lastSerial() const => inFrame_ ? serial_ : serial_ - 1;
 
-    private void retire(ref GpuImage image)
+    private void retire(ref GpuImage image, bool namedBySets = true)
     {
         if (image.handle is null) return;
+        if (namedBySets)
+            ++viewEpoch_;
         retired_.put(Retired(image: image, needed: lastSerial));
         image = GpuImage.init;
     }
@@ -2567,12 +2591,51 @@ struct VulkanCanvas(B)
         return r;
     }
 
-    // The descriptor set binding `images`, made once per frame and set.
+    // The current slot's sets stay for this frame unless an image view was
+    // retired since they were written, or there are more than the cap; then
+    // its pools reset and every set is written afresh.
+    private void keepOrResetSlotSets() @system
+    {
+        if (slotEpoch_.length < config_.frameSlots)
+        {
+            foreach (_; slotEpoch_.length .. config_.frameSlots)
+                slotEpoch_.put(ulong.max);
+        }
+        while (slotSets_.length < config_.frameSlots)
+            slotSets_.put(UniqueBuffer!FrameSet.init);
+        while (slotBound_.length < config_.frameSlots)
+            slotBound_.put(0);
+        const mine = slotSets_[slot_].length;
+        const bound = slotBound_[][slot_];
+        slotBound_[][slot_] = 0;
+        // Past the cap the slot starts over only once it holds twice what its
+        // last frame bound: a scene that keeps changing what it binds stays
+        // bounded, and a steady one, however large, keeps its sets.
+        if (slotEpoch_[][slot_] == viewEpoch_ && (mine < setsPerSlotCap || mine < 2 * bound))
+            return;
+        foreach (ref p; pools_[])
+            if (p.slot == slot_)
+            {
+                device_.resetDescriptorPool(device_.device, p.pool, 0);
+                p.used = 0;
+            }
+        slotSets_[slot_].clear();
+        slotEpoch_[][slot_] = viewEpoch_;
+        ++descriptorResets_;
+    }
+
+    // The descriptor set binding `images` on the current slot: the one an
+    // earlier frame wrote, or a new one.
     private VkResult setFor(in BoundImages images, out VkDescriptorSet set) @system
     {
-        foreach (ref s; frameSets_[])
+        foreach (ref s; slotSets_[slot_][])
             if (s.images == images)
             {
+                if (s.boundIn != serial_)
+                {
+                    s.boundIn = serial_;
+                    ++slotBound_[][slot_];
+                }
                 set = s.set;
                 return VkResult.VK_SUCCESS;
             }
@@ -2629,7 +2692,9 @@ struct VulkanCanvas(B)
                     : VkDescriptorType.VK_DESCRIPTOR_TYPE_SAMPLER,
                 pImageInfo: &infos[i]));
         device_.updateDescriptorSets(device_.device, writes.length, writes.ptr, 0, null);
-        frameSets_.put(FrameSet(images, set));
+        slotSets_[slot_].put(FrameSet(images, set, serial_));
+        ++slotBound_[][slot_];
+        ++descriptorWrites_;
         return VkResult.VK_SUCCESS;
     }
 
