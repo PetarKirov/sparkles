@@ -598,6 +598,7 @@ struct WorkspaceTui
             foreach (ref d; dock.dividers)
                 g.vrule(d.rect.x, d.rect.y, d.rect.height, div);
         }
+        syncSetPosition();
         static if (groups) g.beginGroup(viewer.focused);
         viewer.paint(g);
         static if (groups) g.endGroup();
@@ -1227,6 +1228,37 @@ struct WorkspaceTui
     }
 
     // The tree's visible files in row order — the [ / ] navigation space.
+    // The open file's place among the files the tree lists — the set the
+    // brackets and thumb buttons walk — for the document's header (`GNV2`).
+    // Rebuilt only when the place moves.
+    private void syncSetPosition() @system
+    {
+        import std.conv : text;
+
+        size_t at, n;
+        bool found;
+        foreach (ref const r; tree.rows)
+        {
+            const v = &tree.data.nodes[r.node].value;
+            if (v.isDir)
+                continue;
+            if (v.path == currentDocPath)
+            {
+                at = n;
+                found = true;
+            }
+            ++n;
+        }
+        const want = found && n > 1 ? at + 1 : 0;
+        if (want == setPosAt && n == setPosOf)
+            return;
+        setPosAt = want;
+        setPosOf = n;
+        viewer.setPosition = want ? text(want, "/", n, " files") : null;
+    }
+
+    private size_t setPosAt, setPosOf;
+
     private string[] visibleFiles() @system
     {
         string[] files;
@@ -1883,6 +1915,22 @@ struct WorkspaceTui
         // Its drags are the popup's too, until the release, which the dock
         // still sees (it holds no capture to end) and which completes the
         // dismissal below.
+        // The mouse's thumb buttons walk what the brackets walk (`GNV1`): a
+        // diff session's files, else the tree's.
+        int thumb;
+        e.match!((in PointerEvent p) {
+            if (p.action == PointerAction.press)
+                thumb = p.button == PointerButton.back ? -1
+                    : p.button == PointerButton.forward ? 1 : 0;
+        }, (_) {});
+        if (thumb != 0)
+        {
+            if (viewerHasDiffSession)
+                viewer.moveDiffFile(thumb);
+            else
+                openAdjacent(thumb);
+            return true;
+        }
         bool popupSpent;
         e.match!((in PointerEvent p) {
             if (p.button != PointerButton.left)
@@ -4436,12 +4484,32 @@ unittest
     assert(w.tree.current.canFind("beta.d"));
     w.paint(g);
     assert(row(0)[w.viewer.originX .. $].canFind("beta.d"), row(0));
+    // GNV2: the header says where the file stands among the tree's files.
+    assert(row(0)[w.viewer.originX .. $].canFind("2/2 files"), row(0));
+
+    // GNV1: the mouse's thumb buttons walk the same files, wrapping.
+    assert(w.handle(Event(PointerEvent(action: PointerAction.press,
+        button: PointerButton.forward, pos: Point(40, 4)))));
+    assert(w.tree.current.canFind("alpha.d"), "forward wraps to the first");
+    assert(w.handle(Event(PointerEvent(action: PointerAction.press,
+        button: PointerButton.back, pos: Point(40, 4)))));
+    assert(w.tree.current.canFind("beta.d"), "back steps to the previous");
+
+    // GNV3: a move starts at the top, and the view the reader chose with
+    // `v` (here plain) stays chosen.
+    w.viewer.vm.top = 1;
+    assert(w.handle(Event(KeyEvent(key: Key.char_, ch: 'v'))));
+    assert(w.viewer.vm.plainSyntax, "v: highlighted to plain");
+    assert(w.handle(Event(KeyEvent(key: Key.char_, ch: '['))));
+    assert(w.tree.current.canFind("alpha.d"));
+    assert(w.viewer.vm.top == 0, "scroll resets");
+    assert(w.viewer.vm.plainSyntax, "the chosen view persists");
 
     // 'e' hides the tree: the viewer takes the full width.
     assert(w.handle(Event(KeyEvent(key: Key.char_, ch: 'e'))));
     assert(!w.treeVisible && w.viewer.originX == 0);
     w.paint(g);
-    assert(row(1).canFind("int beta;"), row(1));
+    assert(row(1).canFind("int alpha;"), row(1));
 }
 
 @("workspace.splitDivider.dragResizesTheTree")
