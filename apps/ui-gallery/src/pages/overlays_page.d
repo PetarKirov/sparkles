@@ -61,12 +61,44 @@ void claimHits(ref GalleryState s) pure nothrow @nogc
     s.hits.block(buttonKey);
 }
 
+/// What the demo holds of a left press in flight, dropped: the press ended
+/// somewhere it never saw, or the window lost the pointer or its focus.
+void forgetPress(ref GalleryState s) pure nothrow @nogc
+{
+    s.overlayPressItem = size_t.max;
+    s.overlayButtonArmed = false;
+    s.overlayPressSpent = false;
+    s.overlayPressInDemo = false;
+    s.overlayOutside = typeof(s.overlayOutside).init;
+}
+
+/// The press cancelled — the window lost the pointer or its focus — with
+/// the demo's dock told too: a pane or a divider may hold the capture of a
+/// press whose release will never come, and it lets go only on a release.
+void cancelPress(ref GalleryState s)
+{
+    if (s.overlayPressInDemo)
+        cast(void) s.overlayDock.handle(cast(const) Event(PointerEvent(
+            action: PointerAction.release, button: PointerButton.left, pos: Point(-1, -1))));
+    forgetPress(s);
+}
+
 /// A frame was painted: a menu opened before it is on screen now, and a
 /// press can be told inside it from outside (`DSM9`). The shell calls it
 /// from its paint, never from a pointer event's rebuild of the view.
 void painted(ref GalleryState s) pure nothrow @nogc
 {
     s.overlayMenuFresh = false;
+}
+
+/// Ditto, with what the frame showed: whether the menu was in it, which a
+/// menu on another page, or one whose anchor scrolled away, is not.
+void painted(ref GalleryState s, in WidgetTree tree, in Frame[] frames)
+{
+    painted(s);
+    const inFrame = cast(bool) overlayArena(tree, frames).idOf(menuNodeKey);
+    s.overlayMenuShown = s.overlayMenuOpen && inFrame;
+    s.overlayMenuHidden = s.overlayMenuOpen && !inFrame;
 }
 
 /**
@@ -251,6 +283,22 @@ private uint divider(ref Builder b)
     return b.add(Widget(kind: WidgetKind.column, children: cells));
 }
 
+/// The menu item under `pos` on the given frame, `size_t.max` for none. A
+/// menu opened since the last paint has no items yet: the tree is rebuilt
+/// for each event, but the reader still sees what was under it.
+private size_t menuItemAt(in GalleryState s, in WidgetTree tree, in Frame[] frames, Point pos)
+{
+    // An item the reader cannot see is not pressed: the menu opened since
+    // the last paint, or that paint hid it.
+    if (!s.overlayMenuOpen || s.overlayMenuFresh || s.overlayMenuHidden)
+        return size_t.max;
+    const hit = hitAt(hoverTargets(tree, frames), pos.x + 0.5f, pos.y + 0.5f);
+    foreach (i, _; menuItems)
+        if (hit != 0 && hit == s.hitOf(menuKey, i))
+            return i;
+    return size_t.max;
+}
+
 /**
 A pointer event over the demo: the page reports the menu the last frame
 painted to the dock as a top layer (`LYR5`), lets the dock route the event,
@@ -279,8 +327,46 @@ bool handlePointer(ref GalleryState s, in PointerEvent p, in WidgetTree tree,
     if (const id = arena.idOf(menuNodeKey))
         if (arena[id].refused)
             closeMenu(s, placementCause(arena[id].refused));
-    if (area.width <= 0 || !area.contains(p.pos))
+
+    // The item a left press began on, wherever it began: a press on the
+    // prose dragged onto an item and released there chooses nothing.
+    size_t pressItem = size_t.max;
+    if (p.button == PointerButton.left && p.action == PointerAction.press)
+        s.overlayPressItem = menuItemAt(s, tree, frames, p.pos);
+    else if (p.button == PointerButton.left && p.action == PointerAction.release)
+    {
+        pressItem = s.overlayPressItem;
+        s.overlayPressItem = size_t.max;
+    }
+    // A pointer that left the window cancels its press, here as in the
+    // shell, wherever the leave says it was: the release that comes back
+    // chooses nothing and toggles nothing.
+    if (p.action == PointerAction.leave)
+        cancelPress(s);
+    // Outside the demo is the page's, except the menu once painted, which
+    // may hang past it (flipped above a trigger near the window's foot),
+    // and the release of a press that began here, wherever it lands.
+    // A menu the last paint did not show — opened since, or hidden by it —
+    // is not yet on screen: the reader sees what is under it.
+    const unseen = s.overlayMenuFresh || s.overlayMenuHidden;
+    const menuAt = arena.idOf(menuNodeKey);
+    const inDemo = area.width > 0 && area.contains(p.pos);
+    // Only once painted: before that the reader sees what is under it.
+    const onMenuRect = menuAt && !unseen && arena[menuAt].rect.contains(p.pos);
+    const isRelease = p.button == PointerButton.left && p.action == PointerAction.release;
+    if (p.button == PointerButton.left && p.action == PointerAction.press)
+        s.overlayPressInDemo = inDemo || onMenuRect;
+    const ours = isRelease && s.overlayPressInDemo;
+    if (isRelease)
+        s.overlayPressInDemo = false;
+    if (!inDemo && !onMenuRect && !ours)
+    {
+        // A press out here is the page's: what the demo kept of an earlier
+        // one goes, or a release would act on a press that ended long ago.
+        if (p.button == PointerButton.left && p.action == PointerAction.press)
+            forgetPress(s);
         return false;
+    }
 
     // The button toggles it; a click that begins and ends outside both
     // closes it, and a menu spends that click (`DSM4`, `DSM5`).
@@ -294,7 +380,10 @@ bool handlePointer(ref GalleryState s, in PointerEvent p, in WidgetTree tree,
         if (p.action == PointerAction.press)
         {
             s.overlayButtonArmed = onButton;
-            s.overlayOutside = s.overlayOutside.pressed(onMenu || onButton);
+            // A press before the menu is painted is on what the reader sees
+            // instead, never outside the menu (`DSM9`), even if the paint
+            // comes before its release.
+            s.overlayOutside = s.overlayOutside.pressed(onMenu || onButton || unseen);
             // A press on the button is the button's: its release elsewhere,
             // on an item included, activates nothing.
             s.overlayPressSpent = onButton;
@@ -303,7 +392,7 @@ bool handlePointer(ref GalleryState s, in PointerEvent p, in WidgetTree tree,
             // The press that will dismiss the menu is the menu's from its
             // down edge (`DSM5`): the dock never sees it, so it never grabs
             // a divider whose release the close then swallows.
-            if (s.overlayMenuOpen && !onMenu && !s.overlayMenuFresh
+            if (s.overlayMenuOpen && !onMenu && !unseen
                 && !menuDismissal.passOutsidePress)
                 return s.overlayPressSpent = true;
         }
@@ -341,7 +430,8 @@ bool handlePointer(ref GalleryState s, in PointerEvent p, in WidgetTree tree,
     }
     TopLayer[1] layers;
     size_t n;
-    const menu = arena.idOf(menuNodeKey);
+    // Not before it is painted: until then the reader sees what is under it.
+    const menu = unseen ? typeof(arena.idOf(menuNodeKey)).init : arena.idOf(menuNodeKey);
     if (menu)
     {
         const r = arena[menu].rect;
@@ -354,18 +444,22 @@ bool handlePointer(ref GalleryState s, in PointerEvent p, in WidgetTree tree,
     const r = s.overlayDock.handle(cast(const) Event(q));
     if (r.kind != RouteKind.pane)
         return r.kind != RouteKind.none;
-    if (p.action == PointerAction.release && p.button == PointerButton.left)
+    // A click is a press and its release both on the demo: one that ends
+    // past it only completes the pane's gesture, and one that began past
+    // it is no click of the demo's.
+    if (p.action == PointerAction.release && p.button == PointerButton.left
+        && ours && (inDemo || onMenuRect))
     {
         s.overlayClickPane = r.pane;
         s.overlayClickItem = size_t.max;
         if (r.pane == filesPane)
         {
-            const hit = hitAt(hoverTargets(tree, frames), p.pos.x + 0.5f, p.pos.y + 0.5f);
-            foreach (i, item; menuItems)
-                if (hit != 0 && hit == s.hitOf(menuKey, i))
-                    s.overlayClickItem = i;
-            if (s.overlayClickItem != size_t.max)
+            const i = menuItemAt(s, tree, frames, p.pos);
+            if (i != size_t.max && i == pressItem)
+            {
+                s.overlayClickItem = i;
                 closeMenu(s, DismissReason.application);
+            }
         }
     }
     return true;
@@ -414,6 +508,82 @@ bool handlePointer(ref GalleryState s, in PointerEvent p, in WidgetTree tree,
     handlePointer(s, press, tree, frames);
     handlePointer(s, release, tree, frames);
     assert(s.overlayClickPane == previewPane && s.overlayClickItem == size_t.max);
+
+    // A menu hanging past the demo (flipped above a trigger near the
+    // window's foot) still takes its clicks: the demo ends above the item.
+    auto cut = layout(tree, Constraints(maxW: s.contentWidth));
+    foreach (i, ref node; tree.nodes)
+        if (node.hitId == s.hitOf(areaKey))
+            cut[i].rect.size.height = item.y - area.y;
+    assert(!rectOf(tree, cut, s.hitOf(areaKey)).contains(at));
+    s.overlayMenuOpen = true; // the click below closed it; the tree still has it
+    // Not yet painted, the reader sees the page there: the demo takes nothing.
+    s.overlayMenuFresh = true;
+    s.overlayClickPane = previewPane;
+    press.pos = at;
+    release.pos = at;
+    handlePointer(s, press, tree, cut);
+    handlePointer(s, release, tree, cut);
+    assert(s.overlayClickPane == previewPane, "a menu not yet on screen took the click");
+    forgetPress(s);
+    s.overlayMenuFresh = false;
+    s.overlayClickItem = size_t.max;
+    assert(handlePointer(s, press, tree, cut));
+    assert(handlePointer(s, release, tree, cut));
+    assert(s.overlayClickItem == 1, "an item past the demo");
+    // The prose above pressed, released on that part of the menu: the demo
+    // never had the press, so its readout keeps the last click (marked
+    // here, so a release that chose the item again would show) and the
+    // menu stays open.
+    s.overlayMenuOpen = true;
+    s.overlayClickPane = previewPane;
+    s.overlayClickItem = size_t.max;
+    handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: Point(area.x, area.y - 1)), tree, cut);
+    handlePointer(s, release, tree, cut);
+    assert(s.overlayClickPane == previewPane && s.overlayClickItem == size_t.max,
+        "a press it never had");
+    assert(s.overlayMenuOpen, "nor does it close the menu");
+
+    // A press on the preview cancelled (the window lost focus) leaves the
+    // dock no capture: once the menu opens, a click on it over the preview
+    // is the menu's.
+    s.overlayMenuOpen = false;
+    s.overlayMenuFresh = false;
+    handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: below), tree, frames);
+    cancelPress(s);
+    const trigger = rectOf(tree, frames, s.hitOf(buttonKey));
+    foreach (a; [PointerAction.press, PointerAction.release])
+        handlePointer(s, PointerEvent(action: a, button: PointerButton.left,
+            pos: Point(trigger.x, trigger.y)), tree, frames);
+    assert(s.overlayMenuOpen);
+    painted(s);
+    s.overlayClickPane = previewPane;
+    s.overlayClickItem = size_t.max;
+    handlePointer(s, press, tree, frames);
+    handlePointer(s, release, tree, frames);
+    assert(s.overlayClickPane == filesPane && s.overlayClickItem == 1, "no stale capture");
+
+    // A paint shows the menu only if the frame has it: its anchor scrolled
+    // out of view, layout hides it, and window deactivation leaves it be.
+    s.overlayMenuOpen = true;
+    auto scrolled = layout(tree, Constraints(maxW: s.contentWidth));
+    foreach (i, ref node; tree.nodes)
+        if (node.key == menuNodeKey)
+            scrolled[i].overlayHidden = true;
+    painted(s, tree, scrolled);
+    assert(!s.overlayMenuShown, "its anchor scrolled away");
+    // Scrolled back by an event before the next paint: the item the press
+    // lands on was not on screen, so the click chooses nothing.
+    s.overlayClickItem = size_t.max;
+    s.overlayClickPane = filesPane;
+    handlePointer(s, press, tree, frames);
+    handlePointer(s, release, tree, frames);
+    assert(s.overlayClickItem == size_t.max, "an item the last paint hid");
+    assert(s.overlayClickPane == previewPane, "the preview under it, which the reader saw");
+    painted(s, tree, frames);
+    assert(s.overlayMenuShown && !s.overlayMenuHidden);
 }
 
 /// Every close the page can produce, each with the reason the evaluator
@@ -481,15 +651,141 @@ bool handlePointer(ref GalleryState s, in PointerEvent p, in WidgetTree tree,
         pos: preview), tree, frames);
     assert(s.overlayMenuOpen, "began inside");
 
+    // A press on the prose outside the demo, dragged onto an item and
+    // released there, chooses nothing: the item never had the press.
+    frame();
+    handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: Point(area.x, area.y + area.height + 1)), tree, frames);
+    handlePointer(s, PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: Point(item.x, item.y)), tree, frames);
+    assert(s.overlayMenuOpen && s.overlayClickItem != 2, "a release alone chooses no item");
+
+    // A press on one item released on another chooses neither.
+    const firstItem = rectOf(tree, frames, s.hitOf(menuKey, 0));
+    s.overlayClickItem = size_t.max;
+    handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: Point(firstItem.x, firstItem.y)), tree, frames);
+    handlePointer(s, PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: Point(item.x, item.y)), tree, frames);
+    assert(s.overlayMenuOpen && s.overlayClickItem == size_t.max, "a different item's press");
+
+    // A press on the item, the pointer out of the window and back, and a
+    // release on the same item: the leave cancelled the press.
+    handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: Point(item.x, item.y)), tree, frames);
+    handlePointer(s, PointerEvent(action: PointerAction.leave, pos: Point(-1, -1)), tree, frames);
+    handlePointer(s, PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: Point(item.x, item.y)), tree, frames);
+    assert(s.overlayMenuOpen && s.overlayClickItem == size_t.max, "a press the leave cancelled");
+
+    // With the menu shut: the trigger pressed and released over the prose
+    // below, then the prose pressed and released over the trigger. Neither
+    // is a click on the trigger, so it stays shut.
+    s.overlayMenuOpen = false;
+    frame();
+    const prose = Point(area.x, area.y + area.height + 1);
+    handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: Point(button.x, button.y)), tree, frames);
+    handlePointer(s, PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: prose), tree, frames);
+    handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: prose), tree, frames);
+    handlePointer(s, PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: Point(button.x, button.y)), tree, frames);
+    assert(!s.overlayMenuOpen, "a release over the trigger opened it from a finished press");
+    // A leave, at the trigger as Wayland reports it, cancels its press.
+    frame();
+    handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: Point(button.x, button.y)), tree, frames);
+    handlePointer(s, PointerEvent(action: PointerAction.leave, pos: Point(button.x, button.y)),
+        tree, frames);
+    handlePointer(s, PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: Point(button.x, button.y)), tree, frames);
+    assert(!s.overlayMenuOpen, "a leave cancelled the trigger's press");
+
+    // With the menu open: the preview pressed and released over the prose
+    // is a click outside the menu, and closes it, wherever it lands; the
+    // prose's own click afterwards, released on the preview, is nothing.
+    click(Point(button.x, button.y));
+    painted(s);
+    frame();
+    handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: preview), tree, frames);
+    handlePointer(s, PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: prose), tree, frames);
+    assert(!s.overlayMenuOpen && s.overlayMenuClosed == DismissReason.outsidePress,
+        "a click outside the menu that ends past the demo");
+    click(Point(button.x, button.y));
+    painted(s);
+    frame();
+    handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: prose), tree, frames);
+    handlePointer(s, PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: preview), tree, frames);
+    assert(s.overlayMenuOpen, "a press past the demo released inside it closes nothing");
+
+    // With it shut, the preview pressed and released over the prose: the
+    // pane's gesture ends, but no click is recorded.
+    s.overlayMenuOpen = false;
+    frame();
+    s.overlayClickPane = 0;
+    handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: preview), tree, frames);
+    handlePointer(s, PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: prose), tree, frames);
+    assert(s.overlayClickPane == 0, "a release past the demo is no click");
+    s.overlayMenuOpen = true;
+
+    // A press the demo spent, then one on the prose: that click is the
+    // page's, release and all.
+    s.overlayPressSpent = true;
+    assert(!handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: prose), tree, frames));
+    assert(!handlePointer(s, PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: prose), tree, frames), "the prose's release is the prose's");
+    s.overlayMenuOpen = false;
+    click(Point(button.x, button.y)); // open again, for what follows
+    painted(s);
+    frame();
+
     // Choosing an item closes it.
     click(Point(item.x, item.y));
     assert(!s.overlayMenuOpen && s.overlayMenuClosed == DismissReason.application);
     assert(s.overlayClickItem == 2);
 
+    // Reopened but not yet painted: a click where an item will be is on
+    // what the reader still sees, so it chooses nothing.
+    click(Point(button.x, button.y));
+    assert(s.overlayMenuOpen && s.overlayMenuFresh);
+    s.overlayClickItem = size_t.max;
+    click(Point(item.x, item.y));
+    assert(s.overlayMenuOpen && s.overlayClickItem == size_t.max, "an unpainted item");
+    // Where it will hang over the preview, the preview the reader sees.
+    click(Point(area.x + filesCols + 3, item.y));
+    assert(s.overlayMenuOpen && s.overlayClickPane == previewPane, "the preview under it");
+    painted(s);
+    click(Point(item.x, item.y));
+    assert(!s.overlayMenuOpen && s.overlayClickItem == 2, "painted, it is chosen");
+
+    // Reopened, a press on the preview before the paint and its release
+    // after it: the press was on what the reader saw, never outside.
+    click(Point(button.x, button.y));
+    assert(s.overlayMenuOpen && s.overlayMenuFresh);
+    frame();
+    handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: preview), tree, frames);
+    painted(s);
+    frame();
+    handlePointer(s, PointerEvent(action: PointerAction.release, button: PointerButton.left,
+        pos: preview), tree, frames);
+    assert(s.overlayMenuOpen, "a press from before the paint closes nothing");
+
     // A frame older than the open lacks the menu: that is no anchor gone,
     // and the next frame shows it.
+    s.overlayMenuOpen = false;
     frame(); // built shut
     s.overlayMenuOpen = true;
+    assert(!overlayArena(tree, frames).idOf(menuNodeKey), "precondition: the frame has no menu");
     handlePointer(s, PointerEvent(action: PointerAction.move, pos: preview), tree, frames);
     assert(s.overlayMenuOpen, "a stale frame closes nothing");
 
