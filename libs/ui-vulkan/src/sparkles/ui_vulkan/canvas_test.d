@@ -713,6 +713,173 @@ private ubyte[] solidImage(uint width, uint height, RgbColor c, ubyte alpha = 25
     assert(rig.canvas.imageUploads == 3 && rig.canvas.cachedImages == 1);
 }
 
+@("ui_vulkan.canvas.steadyFramesWriteNoDescriptorSets")
+@system unittest
+{
+    // A frame that binds what its slot's last frame bound reuses that
+    // frame's descriptor sets; a replaced image retires its view, so the
+    // sets that named it are written afresh, and the new pixels show.
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    auto rig = new Rig;
+    rig.open("ui-vulkan-descriptor-reuse", 64, 64);
+    scope (success)
+        rig.close();
+
+    const h = rig.images.register(solidImage(4, 4, RgbColor(255, 0, 0)), Size(4, 4));
+    const m = FrameMetrics(cellW: 10, cellH: 20);
+    ubyte[] frame;
+    void drawIt()
+    {
+        frame = rig.draw((ref Canvas c) { c.image(Rect(0, 0, 2, 1), h, ImageFit.fill, null,
+            Visual.init); }, m, black);
+    }
+    drawIt();
+    const first = rig.canvas.descriptorWrites;
+    assert(first > 0);
+    drawIt();
+    assert(rig.canvas.descriptorWrites == 2 * first, "each slot writes sets of its own");
+    foreach (_; 0 .. 2) // every slot has drawn the scene
+        drawIt();
+    const writes = rig.canvas.descriptorWrites, resets = rig.canvas.descriptorResets;
+    assert(writes > 0);
+    foreach (_; 0 .. 6)
+        drawIt();
+    assert(rig.canvas.descriptorWrites == writes,
+        format("steady frames wrote %s sets", rig.canvas.descriptorWrites - writes));
+    assert(rig.canvas.descriptorResets == resets);
+
+    rig.images.replace(h, ImageData(rgba: solidImage(4, 4, RgbColor(0, 255, 0)), size: Size(4, 4)));
+    foreach (_; 0 .. 4)
+    {
+        drawIt();
+        assert(pixel(frame, 64, 5, 5)[0 .. 3] == [0, 255, 0], "every slot binds the new image");
+    }
+    assert(rig.canvas.descriptorResets > resets && rig.canvas.descriptorWrites > writes);
+}
+
+@("ui_vulkan.canvas.aSteadySceneAboveTheCapKeepsItsSets")
+@system unittest
+{
+    // A scene binding more distinct images than a slot keeps sets for
+    // before it starts over still binds the same ones each frame: its sets
+    // stay, and steady frames write none.
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    auto rig = new Rig;
+    rig.open("ui-vulkan-descriptor-cap", 64, 64);
+    scope (success)
+        rig.close();
+    enum count = 300; // past the 256 sets a slot keeps before it starts over
+    ImageHandle[count] images;
+    foreach (i, ref h; images)
+        h = rig.images.register(solidImage(1, 1, RgbColor(cast(ubyte) i, 0, 0)), Size(1, 1));
+    const m = FrameMetrics(cellW: 10, cellH: 20);
+    void drawAll()
+    {
+        cast(void) rig.draw((ref Canvas c) {
+            foreach (i; 0 .. count)
+                c.image(Rect(cast(int)(i % 6), cast(int)(i % 3), 1, 1),
+                    images[i], ImageFit.fill, null, Visual.init);
+        }, m, black);
+    }
+    foreach (_; 0 .. 4)
+        drawAll();
+    const writes = rig.canvas.descriptorWrites, resets = rig.canvas.descriptorResets;
+    foreach (_; 0 .. 4)
+        drawAll();
+    assert(rig.canvas.descriptorWrites == writes,
+        format("steady frames wrote %s sets", rig.canvas.descriptorWrites - writes));
+    assert(rig.canvas.descriptorResets == resets);
+}
+
+@("ui_vulkan.canvas.aChangingSceneAboveTheCapStartsOver")
+@system unittest
+{
+    // A scene that binds other images every frame, with none retired,
+    // writes a set for each, and a slot past the cap holding twice what its
+    // last frame bound starts over: its sets stay bounded.
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    auto rig = new Rig;
+    rig.open("ui-vulkan-descriptor-churn", 64, 64);
+    scope (success)
+        rig.close();
+    enum window = 100, windows = 6;
+    ImageHandle[window * windows] images;
+    foreach (i, ref h; images)
+        h = rig.images.register(solidImage(1, 1, RgbColor(cast(ubyte) i, cast(ubyte)(i >> 8), 0)),
+            Size(1, 1));
+    const m = FrameMetrics(cellW: 10, cellH: 20);
+    void drawWindow(size_t w)
+    {
+        cast(void) rig.draw((ref Canvas c) {
+            foreach (i; 0 .. window)
+                c.image(Rect(cast(int)(i % 6), cast(int)(i % 3), 1, 1),
+                    images[w * window + i], ImageFit.fill, null, Visual.init);
+        }, m, black);
+    }
+    // Every image once, so what follows resolves and retires none.
+    foreach (w; 0 .. windows)
+        drawWindow(w);
+    const resets = rig.canvas.descriptorResets;
+    foreach (frame; 0 .. 4 * windows)
+        drawWindow(frame % windows);
+    assert(rig.canvas.descriptorResets > resets,
+        "a slot past the cap never started over");
+}
+
+@("ui_vulkan.canvas.anAtlasPageReplacedMidFrameRewritesTheSets")
+@system unittest
+{
+    // A hinting change starts the atlas over, and the frame that follows
+    // replaces its page while it records (`stageAtlas`), after the frame
+    // began. The sets every slot kept name the old page, so each slot must
+    // write them again: what it shows is what a fresh canvas shows.
+    if (!readbackEnabled) return skipTest(readbackSkipReason);
+    import std.file : read;
+    import std.path : buildPath;
+    import std.process : environment;
+    import sparkles.ui_vulkan.painter : TextMetrics;
+    import sparkles.ui_vulkan.text_rendering : Hinting, TextRendering;
+    const directory = environment.get("SPARKLES_FONTS_PATH");
+    assert(directory.length, "SPARKLES_FONTS_PATH is required");
+    const bytes = cast(const(ubyte)[]) read(buildPath(directory, "DejaVuSansMono.ttf"));
+    void delegate(ref Canvas) paint = (ref Canvas canvas) {
+        canvas.glyph(Point(0, 0), 'A', Visual(fg: white, fgAlpha: 255));
+    };
+    const metrics = FrameMetrics(cellW: 16, cellH: 32);
+    ubyte[] fresh(Hinting hinting)
+    {
+        auto rig = new Rig;
+        rig.open("ui-vulkan-atlas-fresh", 80, 40);
+        scope (success) rig.close();
+        assert(rig.canvas.cellFont(bytes, 24, TextMetrics(ascent: 20)));
+        auto settings = rig.canvas.textRendering;
+        settings.hinting = hinting;
+        rig.canvas.textRendering(settings);
+        return rig.draw(paint, metrics, black).dup;
+    }
+    const light = fresh(Hinting.light), none = fresh(Hinting.none);
+    assert(light != none, "precondition: the two hintings differ in pixels");
+
+    auto rig = new Rig;
+    rig.open("ui-vulkan-atlas-midframe", 80, 40);
+    scope (success) rig.close();
+    assert(rig.canvas.cellFont(bytes, 24, TextMetrics(ascent: 20)));
+    auto settings = rig.canvas.textRendering;
+    settings.hinting = Hinting.light;
+    rig.canvas.textRendering(settings);
+    foreach (_; 0 .. 4) // every slot has drawn it and kept its sets
+        cast(void) rig.draw(paint, metrics, black);
+    const resets = rig.canvas.descriptorResets;
+    settings.hinting = Hinting.none;
+    rig.canvas.textRendering(settings);
+    foreach (i; 0 .. 4)
+        assert(rig.draw(paint, metrics, black) == none, format("frame %s shows the old page", i));
+    assert(rig.canvas.descriptorResets > resets);
+}
+
 @("ui_vulkan.canvas.aRemovedImageLeavesTheDevice")
 @system unittest
 {
