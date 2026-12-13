@@ -205,7 +205,11 @@ baseline. An application whose chrome sits beside a user-sized monospace grid
 (`RunConfig.uiFollowsCellFont`): the body step at the size whose x-height is
 the cell font's, and at most `uiBodyOfCell` (85 %) of the cell font's size so a
 line keeps leading inside its cell, the others in proportion, so a font zoom
-grows the chrome text with its cells. Violation: an
+grows the chrome text with its cells. Wrapped prose breaks where its measured
+width runs out, and a line laid out at the width it measures stays one line: a
+single space that collapsing whitespace leaves as it was is the source's own
+byte, so the line measures as one run rather than word by word, each word
+rounded up (`ui.layout.styledMeasure.proseFitsTheWidthItMeasures`). Violation: an
 interface run whose painted extent leaves its layout rect, or two runs on one
 line drawn at different baselines.
 
