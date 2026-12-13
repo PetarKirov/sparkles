@@ -23,16 +23,43 @@ and closes on the leave event, and `collapsed` says that is what happened.
 
 ## Focus (`sparkles.ui.focus`)
 
-| Symbol                                       | Meaning                                                                                              |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `Widget.focusable`                           | Focus can rest here; its `hitId` joins the order                                                     |
-| `focusTargets(tree, frames)`                 | The focus order: tree order, each `enter` overlay the frame has open spliced right after its trigger |
-| `OverlayFocus`                               | `none` (a tooltip), `enter` (a menu: Tab enters and leaves), `contain` (a dialog: the whole order)   |
-| `restoredFocus(current, inside, trigger)`    | Back to the trigger on close, only if focus was still inside the overlay                             |
-| `takesInitialFocus(policy, byPointer, caps)` | Never for a touch-opened overlay, so no soft keyboard takes its room                                 |
+| Symbol                                               | Meaning                                                                                                                                       |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Widget.focusable`                                   | Focus can rest here; its `hitId` joins the order                                                                                              |
+| `focusTargets(tree, frames)`                         | The focus order: tree order, each `enter` overlay the frame has open spliced right after its trigger                                          |
+| `revealSteps(tree, frames, hitId, subCell, surface)` | How far each viewport above a focused element must scroll to show it, innermost first; `surface` is the window, which hides what lies past it |
+| `OverlayFocus`                                       | `none` (a tooltip), `enter` (a menu: Tab enters and leaves), `contain` (a dialog: the whole order)                                            |
+| `restoredFocus(current, inside, trigger)`            | Back to the trigger on close, only if focus was still inside the overlay                                                                      |
+| `takesInitialFocus(policy, byPointer, caps)`         | Never for a touch-opened overlay, so no soft keyboard takes its room                                                                          |
 
 Use `move` (it reports the edge) for an `enter` overlay's order and
 `FocusState.next` (it wraps) inside a `contain` one.
+
+The order keeps an element scrolled out of its viewport, so the keyboard
+reaches all of it. When focus moves, add each `RevealStep`'s `dx`/`dy` to the
+`childOffset` of the viewport at its `node` (or its `key`, where keys are
+unique), to bring focus into sight wherever scrolling can. A viewport steps toward what
+every clipping container outside it shows, and no further than its content
+reaches past its box; what it cannot scroll falls to the viewport outside it. A viewport's
+reach is the content the tree holds: clamp each step to the scroll range you
+know, and expect no step past the rows a long list built (build the focused
+row's neighbours too, or scroll it yourself). The search is a best
+effort: where nested viewports need an outer one to step away so an inner
+one can bring the element in, the steps may show only part of it, or none;
+and an element no scrolling can show (a viewport whose padding leaves no
+room, or an element laid out with no area) gets none. Two reaches are
+approximate: plain text whose frame lies outside what the other axis
+shows reaches nothing, even where a wrapped line paints past the frame
+into view; and what a viewport scrolling the other axis holds counts while
+any of its box shows, whether or not its scroll range can bring it in, so
+an outer viewport that could show the element may get no step. Every node but a line reaches at least its whole box, painted or
+not (a container, or a label taller than its text); a line reaches the
+cells a cell grid paints for it, and never its box, whatever the box carries
+(wrap the line in a box to make that content). Plain text reaches
+across no further than its box, since fitting it needs the target's
+metrics. Pass `subCell` as the target's
+`subCellScroll`: a cell target ignores sub-cell scroll, and so must the
+steps.
 
 ## Modality, keys and surfaces
 
