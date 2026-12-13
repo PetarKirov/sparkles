@@ -11,12 +11,15 @@
 module sparkles.base.buffer;
 
 import core.internal.lifetime : emplaceInitializer;
+import core.internal.traits : hasElaborateMove;
+import core.lifetime : move, moveEmplace;
 import std.algorithm.comparison : max;
 import std.array : overlap;
 import std.range.primitives : ElementType, hasLength, hasSlicing, isInputRange;
 import std.experimental.allocator : makeArray, expandArray, dispose;
 import std.traits : hasElaborateAssign, hasElaborateCopyConstructor,
-    hasElaborateDestructor, hasIndirections;
+    hasElaborateDestructor, hasIndirections, isSafe, Parameters, ParameterStorageClass,
+    ParameterStorageClassTuple, Unqual;
 import std.experimental.allocator.building_blocks.affix_allocator : AffixAllocator;
 import std.experimental.allocator.common : platformAlignment;
 
@@ -183,6 +186,118 @@ Only plain-old-data takes that path. An element type with a postblit, a copy
 constructor or a destructor keeps per-element assignment, so those run exactly
 as they did when the compiler emitted the copy.
 */
+/*
+Moves `src` into `dst`, for storage that hands its elements over: growth,
+and a move from another buffer. A type with a move constructor moves
+through it (`BUF19`), copyable or not, and each source slot is left
+`T.init`. Otherwise a copyable `T` copies, as it always has, and the
+source is destroyed by whoever gives it up; a move-only one cannot copy,
+so it is relocated bitwise, as a D value may always be, and each source
+slot is left `T.init`. Either way what destroys a source slot afterwards
+destroys nothing that still lives.
+*/
+private void relocateElements(T)(scope T[] dst, scope T[] src) @trusted
+in (dst.length == src.length, "relocateElements: length mismatch")
+{
+    static if (__traits(hasMoveConstructor, T))
+    {
+        foreach (i; 0 .. src.length)
+            moveOut(dst[i], src[i]);
+    }
+    else static if (elementsCopy!T)
+        copyElements(dst, src);
+    else if (src.length)
+    {
+        import core.stdc.string : memmove;
+
+        memmove(cast(void*) dst.ptr, cast(const void*) src.ptr, src.length * T.sizeof);
+        foreach (ref slot; src)
+            emplaceInitializer(slot);
+    }
+}
+
+/*
+Moves `src` into `dst`, which holds no live value. A type with a move
+constructor is moved through it (`core.lifetime.moveEmplace` would blit it
+and call none), and `src` is left the moved-from value its destructor still
+runs on; any other is moved bitwise and `src` left `T.init`.
+*/
+private void moveConstruct(T)(ref T dst, ref T src) @system
+{
+    // A static array has no constructor of its own: its elements move.
+    static if (__traits(isStaticArray, T) && __traits(hasMoveConstructor, T))
+    {
+        foreach (i; 0 .. T.length)
+            moveConstruct(dst[i], src[i]);
+    }
+    else static if (__traits(hasMoveConstructor, T))
+    {
+        emplaceInitializer(dst);
+        // The call ends `src`'s lifetime: the move constructor's by-value
+        // parameter is `src` itself, destroyed when it returns. What is left
+        // is reset, so whatever destroys `src` later destroys `T.init`.
+        dst.__ctor(__rvalue(src));
+        emplaceInitializer(src);
+    }
+    else
+        moveEmplace(src, dst);
+}
+
+/*
+Whether a `T` can be copied. A static array copies as its element does:
+LDC 1.41 and 1.42 call an array of move-only elements copyable (1.43 does
+not), and then fail to compile the copy.
+*/
+private template elementsCopy(T)
+{
+    static if (__traits(isStaticArray, T))
+        enum bool elementsCopy = elementsCopy!(typeof(T.init[0]));
+    else
+        enum bool elementsCopy = __traits(isCopyable, T);
+}
+
+/*
+Whether `T`'s move constructor, and every one a field (or a static array's
+element) moves through, is `@safe`. A buffer's `@safe` `put` and growth move
+elements through them, so they must be. The fields are checked even when
+`T` declares its own: a generated move constructor reports `@safe` even when
+a field's is not.
+*/
+private template moveConstructorIsSafe(T)
+{
+    static if (__traits(isStaticArray, T))
+        enum bool moveConstructorIsSafe = moveConstructorIsSafe!(typeof(T.init[0]));
+    else static if (!__traits(hasMoveConstructor, T))
+        enum bool moveConstructorIsSafe = true;
+    else
+        enum bool moveConstructorIsSafe = ()
+        {
+            bool safe = true, found;
+            static foreach (ctor; __traits(getOverloads, T, "__ctor"))
+                static if (isMoveConstructorOf!(ctor, T))
+                {
+                    found = true;
+                    safe = safe && isSafe!ctor;
+                }
+            static foreach (F; typeof(T.tupleof))
+                safe = safe && moveConstructorIsSafe!F;
+            return found && safe;
+        }();
+}
+
+// A constructor taking one `T` by value: a move constructor.
+private enum bool isMoveConstructorOf(alias ctor, T) = Parameters!ctor.length == 1
+    && is(Unqual!(Parameters!ctor[0]) == T)
+    && !(ParameterStorageClassTuple!ctor[0] & ParameterStorageClass.ref_);
+
+// `moveConstruct`, and the moved-from source destroyed and left `T.init`:
+// storage giving its elements up destroys nothing that still lives.
+private void moveOut(T)(ref T dst, ref T src) @system
+{
+    moveConstruct(dst, src);
+    emplaceInitializer(src);
+}
+
 private void copyElements(Dst, Src)(scope Dst[] dst, scope Src[] src)
 if (is(typeof(dst[0] = src[0])) && Dst.sizeof == Src.sizeof)
 in (dst.length == src.length, "copyElements: length mismatch")
@@ -291,6 +406,8 @@ enum Storage : ubyte
  * entirely. Hand a finished one to the shareable copy-on-write world with
  * $(LREF Buffer.toShared), which consumes it and returns the corresponding
  * copy-on-write instantiation (heap storage transfers without a reallocation).
+ * A unique buffer also holds elements that cannot be copied (`BUF19`), such
+ * as other unique buffers: `put` moves them in and growth relocates them.
  *
  * Any policy carrying `Storage.heap` is an output range. `Storage.inline` alone
  * is deliberately not one — `put` promises to accept what it is given, and a
@@ -336,6 +453,33 @@ pure nothrow @nogc
     hand out mutable aliases of `const` data.
     */
     private enum bool constCopyable = is(typeof((ref T dst, ref const T src) { dst = src; }));
+
+    /// Can an element be copied at all? A move-only one (`BUF19`) is moved
+    /// in by `put` and relocated by growth; only a `unique` buffer holds it.
+    private enum bool copyable = elementsCopy!T;
+
+    /// Is an element moved through a move constructor (`this(T)`), when
+    /// storage relocates it? Otherwise it moves bitwise.
+    private enum bool movesByConstructor = __traits(hasMoveConstructor, T);
+
+    // A struct that only wraps one gets a move constructor the compiler
+    // generates `@disable`d: say so here, not deep in a relocation.
+    static if (movesByConstructor && !__traits(isStaticArray, T))
+        static assert(__traits(compiles, (ref T a) { T b = __rvalue(a); }), T.stringof
+            ~ " cannot be moved: its move constructor is disabled (one a field needs is not"
+            ~ " generated for it); give it one, `this(" ~ T.stringof ~ ")`");
+
+    static if (movesByConstructor)
+        static assert(moveConstructorIsSafe!T, T.stringof
+            ~ " moves through a move constructor that is not `@safe`, which the buffer's"
+            ~ " `@safe` appends and growth would call");
+
+    // A move-only element moves through its move constructor or bitwise;
+    // the legacy blit hook (DIP1014) is not run.
+    static if (!copyable)
+        static assert(!hasElaborateMove!T, T.stringof
+            ~ " fixes itself up in `opPostMove`, a legacy hook: give it a move constructor `this("
+            ~ T.stringof ~ ")`");
 
     static if (!unique)
         static assert(constCopyable, "a copy-on-write buffer needs elements that copy from `const`: "
@@ -488,6 +632,30 @@ pure nothrow @nogc
         @disable this(ref inout Buffer);
         @disable this(ref const Buffer);
         @disable ref Buffer opAssign(ref const Buffer);
+
+        // An element that moves through its own constructor (`BUF19`) moves
+        // through it when the buffer holding it inline moves too. The
+        // compiler generates no move constructor for a struct whose fields
+        // overlap, as `_inline` and `_block` do, so the buffer declares one.
+        static if (movesByConstructor)
+            this(return scope Buffer rhs) @trusted
+            {
+                static if (hasHeap)
+                {
+                    if (rhs.onHeap)
+                    {
+                        _lenBits = rhs._lenBits;
+                        _block = rhs._block;
+                        rhs._block = null;
+                        rhs._lenBits = 0;
+                        rhs.resetInline();
+                        return;
+                    }
+                }
+                _lenBits = rhs._length;
+                relocateElements(_inline[0 .. rhs._length], rhs._inline[0 .. rhs._length]);
+                rhs._lenBits = 0;
+            }
     }
     else
     {
@@ -592,7 +760,7 @@ pure nothrow @nogc
             }
         }
         _lenBits = rhs._length;
-        copyElements(_inline[0 .. rhs._length], rhs._inline[0 .. rhs._length]);
+        relocateElements(_inline[0 .. rhs._length], rhs._inline[0 .. rhs._length]);
         rhs._lenBits = 0;
         return this;
     }
@@ -703,6 +871,9 @@ pure nothrow @nogc
     {
         void put(T element) scope @safe
         {
+            // A move-only element is moved from this parameter itself,
+            // by reference: a copy of it would leave the parameter owning
+            // what the buffer took, for its destruction here to free.
             putOne(element);
         }
 
@@ -716,7 +887,21 @@ pure nothrow @nogc
         Such a caller must own what it hands over, which is what taking `T` by value
         says.
         */
-        private void putOne(T element) scope @safe
+        /*
+        Stores a move-only element into a slot, which holds a live value:
+        `T.init`, or one a shrink left there (`BUF13`). That value is
+        destroyed and the element moved in, as assignment would, but this
+        also stores a `T` with `immutable` fields, which cannot be assigned.
+        */
+        static if (!copyable)
+            private static void moveInto(ref T slot, ref T element) @trusted
+            {
+                static if (hasElaborateDestructor!T)
+                    destroy!false(slot);
+                moveConstruct(slot, element);
+            }
+
+        private void putOne()(auto ref T element) scope @safe
         {
             // Fast path: an inline buffer is always uniquely owned —
             // copy-on-write applies only to shared heap blocks — so append
@@ -728,7 +913,10 @@ pure nothrow @nogc
             const l = _length;
             if (!onHeap && l < N)
             {
-                (() @trusted { _inline[l] = element; })();
+                static if (copyable)
+                    (() @trusted { _inline[l] = element; })();
+                else
+                    (() @trusted => moveInto(_inline[l], element))();
                 _length = l + 1;
                 return;
             }
@@ -737,7 +925,7 @@ pure nothrow @nogc
             // an element whose copies are observable (a postblit, a copy
             // constructor or an `opAssign`): the path below copies it as
             // growth does, and a block with room must store the same value.
-            static if (unique && !hasElaborateCopyConstructor!T && !hasElaborateAssign!T)
+            static if (unique && copyable && !hasElaborateCopyConstructor!T && !hasElaborateAssign!T)
             {
                 if (onHeap && l < (() @trusted => _block.length)())
                 {
@@ -746,12 +934,24 @@ pure nothrow @nogc
                     return;
                 }
             }
-            T tmp = element;
-            T[] tail = ensureUniqueStorage(extraLen: 1);
-            tail[0] = tmp;
+            // A copy first: the element may be one of this buffer's own,
+            // which growth would move. A move-only one cannot be.
+            static if (copyable)
+            {
+                T tmp = element;
+                T[] tail = ensureUniqueStorage(extraLen: 1);
+                tail[0] = tmp;
+            }
+            else
+            {
+                T[] tail = ensureUniqueStorage(extraLen: 1);
+                moveInto(tail[0], element);
+            }
             _length = _length + 1;
         }
 
+        // A slice is copied from, so a move-only element has no such `put`.
+        static if (copyable)
         /// Output range interface: appends elements from a slice.
         void put(scope Elements elements) scope @trusted
         {
@@ -851,7 +1051,10 @@ pure nothrow @nogc
         /// Appends a single element using `~=` operator.
         void opOpAssign(string op : "~")(T element) scope @safe
         {
-            put(element);
+            static if (copyable)
+                put(element);
+            else
+                putOne(element); // by reference, as `put` does
         }
 
         /// Appends elements from a slice using `~=` operator.
@@ -933,7 +1136,15 @@ pure nothrow @nogc
             if (newLength > _length)
             {
                 T[] tail = ensureUniqueStorage(extraLen: newLength - _length);
-                tail[] = T.init;
+                static if (is(typeof(tail[] = T.init)))
+                    tail[] = T.init;
+                else // an `immutable` field: destroyed and emplaced instead
+                    foreach (ref slot; tail)
+                    {
+                        static if (hasElaborateDestructor!T)
+                            destroy!false(slot);
+                        emplaceInitializer(slot);
+                    }
                 _length = newLength;
                 return;
             }
@@ -1123,7 +1334,8 @@ pure nothrow @nogc
             static if (hasElaborateDestructor!T)
                 foreach (ref dropped; (() @trusted => _block[_length .. $])())
                     destroy!false(dropped);
-            static if (hasIndirections!T)
+            // A move constructor must see the move, as `realloc` would not let it.
+            static if (hasIndirections!T || movesByConstructor)
             {
                 // `realloc` would move the elements out of the GC root before
                 // the new block is one (see `reallocateBlock`), so the new
@@ -1136,8 +1348,12 @@ pure nothrow @nogc
                 () @trusted {
                     import core.stdc.string : memcpy;
 
-                    memcpy(cast(void*) nb.ptr, cast(const void*) _block.ptr,
-                        _length * T.sizeof);
+                    static if (movesByConstructor)
+                        foreach (i; 0 .. _length)
+                            moveOut(nb[i], _block[i]);
+                    else
+                        memcpy(cast(void*) nb.ptr, cast(const void*) _block.ptr,
+                            _length * T.sizeof);
                     removeBlockRange(_block.ptr);
                     Allocator.instance.deallocate(cast(void[]) _block);
                     _block = nb;
@@ -1362,7 +1578,9 @@ pure nothrow @nogc
         // replaced instead.
         private void reallocateBlock(size_t capacity) scope @safe
         {
-            static if (!hasIndirections!T)
+            // `realloc` moves the elements bitwise, which a move
+            // constructor must see instead.
+            static if (!hasIndirections!T && !movesByConstructor)
                 const replace = _length == 0;
             else
                 enum replace = true;
@@ -1370,7 +1588,7 @@ pure nothrow @nogc
             {
                 T[] nb = allocateBlock(capacity);
                 () @trusted {
-                    copyElements(nb[0 .. _length], _block[0 .. _length]);
+                    relocateElements(nb[0 .. _length], _block[0 .. _length]);
                     removeBlockRange(_block.ptr);
                     dispose(Allocator.instance, _block);
                     _block = nb;
@@ -1608,7 +1826,13 @@ pure nothrow @nogc
                 {
                     import core.stdc.string : memcpy;
 
-                    memcpy(cast(void*) nb.ptr, cast(const void*) _inline.ptr, n * T.sizeof);
+                    // A move constructor moves each, before the block
+                    // overwrites the slots they came from.
+                    static if (__traits(hasMoveConstructor, T))
+                        foreach (i; 0 .. n)
+                            moveOut(nb[i], _inline[i]);
+                    else
+                        memcpy(cast(void*) nb.ptr, cast(const void*) _inline.ptr, n * T.sizeof);
                 }
                 static if (hasElaborateDestructor!T)
                     foreach (ref slot; _inline[n .. N])
@@ -4924,4 +5148,281 @@ unittest
         exercise!(HeapBuffer!T, T)();
         exercise!(HeapBuffer!(T, Storage.unique), T)();
     }
+}
+
+// A move-only element (`BUF19`): a unique buffer moves it in, relocates it
+// when it grows, and destroys it exactly once — so a buffer of buffers owns
+// its children. Copying such a buffer does not compile.
+@("Buffer.moveOnlyElements")
+@safe nothrow @nogc
+unittest
+{
+    import core.lifetime : move;
+
+    static int live;
+    static struct Owned
+    {
+        int x;
+        this(int x) @safe nothrow @nogc { this.x = x; debug ++live; }
+        @disable this(this);
+        ~this() @safe nothrow @nogc { debug if (x) --live; }
+    }
+    static assert(!__traits(isCopyable, Owned));
+
+    static void check(B)()
+    {
+        {
+            B b;
+            foreach (i; 1 .. 40) // past the inline slots and through growth
+                b.put(Owned(i));
+            assert(b.length == 39 && b[0].x == 1 && b[38].x == 39);
+            debug assert(live == 39);
+            b.popBack(); // the slot keeps it until reused or freed (`BUF13`)
+            b.put(Owned(39)); // which destroys it
+            debug assert(live == 39, "a reused slot destroys what it held");
+            b.popBack();
+            B c = move(b);
+            assert(c.length == 38 && c[37].x == 38);
+            B d;
+            d = move(c);
+            assert(d.length == 38);
+            d.clear();
+            // A heap-only `clear` keeps its block (`BUF15`), elements and all,
+            // for the slots' next use or the destructor to destroy.
+            static if (B.inlineCapacity > 0)
+                debug assert(live == 0, "clear destroys each once");
+            d.put(Owned(7));
+            static assert(!__traits(compiles, { B e = d; }));
+            static assert(!__traits(compiles, { Owned o; d.put(o); }));
+        }
+        debug assert(live == 0, "the destructor destroys each once");
+    }
+    check!(UniqueBuffer!(Owned, 1))();
+    check!(UniqueBuffer!(Owned, 4))();
+    check!(HeapBuffer!(Owned, Storage.unique))();
+
+    // The case that asked for it: a buffer of buffers.
+    UniqueBuffer!(UniqueBuffer!int) outer;
+    foreach (i; 0 .. 5)
+    {
+        outer.put(UniqueBuffer!int.init);
+        foreach (j; 0 .. 20)
+            outer[i].put(j * i);
+    }
+    assert(outer.length == 5 && outer[4].length == 20 && outer[4][19] == 76);
+    outer[2].clear();
+    assert(outer[2].empty && outer[3][1] == 3);
+
+    // An `immutable` field cannot be assigned, so the element is emplaced.
+    static struct Fixed
+    {
+        immutable int id;
+        @disable this(this);
+    }
+    UniqueBuffer!(Fixed, 2) fixed;
+    foreach (i; 0 .. 9)
+        fixed.put(Fixed(i));
+    assert(fixed.length == 9 && fixed[8].id == 8);
+
+    // An element that keeps its own address is moved through its move
+    // constructor: to the heap, and through growth.
+    static struct Anchored
+    {
+        int x;
+        Anchored* self;
+        this(int x) @safe pure nothrow @nogc { this.x = x; }
+        @disable this(ref Anchored);
+        this(Anchored rhs) @trusted pure nothrow @nogc
+        {
+            x = rhs.x;
+            self = &this;
+            rhs.x = -1; // moved from
+        }
+    }
+    static assert(__traits(hasMoveConstructor, Anchored));
+    UniqueBuffer!(Anchored, 2) anchored;
+    foreach (i; 0 .. 40)
+    {
+        anchored.put(Anchored(i));
+        () @trusted { anchored[i].self = &anchored[i]; }();
+    }
+    foreach (i; 0 .. 40)
+        assert((() @trusted => anchored[i].self is &anchored[i])() && anchored[i].x == i);
+
+    // Every relocation moves through it: growth by `reserve`, and
+    // `shrinkToFit` onto a smaller block.
+    bool anchoredHome(size_t n) @trusted
+    {
+        foreach (i; 0 .. n)
+            if (anchored[i].self !is &anchored[i] || anchored[i].x != i)
+                return false;
+        return true;
+    }
+    anchored.reserve(500);
+    assert(anchoredHome(40), "reserve moves through the move constructor");
+    anchored.length = 10;
+    anchored.shrinkToFit();
+    assert(anchoredHome(10), "shrinkToFit moves through the move constructor");
+
+    // Pointer-free, the same: `realloc` would move it without asking.
+    static struct At
+    {
+        int x;
+        size_t at;
+        this(int x) @safe pure nothrow @nogc { this.x = x; }
+        @disable this(ref At);
+        this(At rhs) @trusted pure nothrow @nogc { x = rhs.x; at = cast(size_t) &this; }
+    }
+    HeapBuffer!(At, Storage.unique) ats;
+    foreach (i; 0 .. 20)
+    {
+        ats.put(At(i));
+        () @trusted { ats[i].at = cast(size_t) &ats[i]; }();
+    }
+    ats.reserve(5000);
+    foreach (i; 0 .. 20)
+        assert((() @trusted => ats[i].at == cast(size_t) &ats[i])(), "realloc skipped the move");
+    ats.length = 5;
+    ats.shrinkToFit();
+    foreach (i; 0 .. 5)
+        assert((() @trusted => ats[i].at == cast(size_t) &ats[i])(), "shrinkToFit skipped the move");
+
+    // A static array of them has no constructor, but its elements move.
+    UniqueBuffer!(Anchored[1], 2) arrays;
+    foreach (i; 0 .. 6)
+    {
+        arrays.put([Anchored(i)]);
+        () @trusted { arrays[i][0].self = &arrays[i][0]; }();
+    }
+    foreach (i; 0 .. 6)
+        assert((() @trusted => arrays[i][0].self is &arrays[i][0])());
+
+    // A buffer holding them inline moves them through it when it moves, and
+    // so does a buffer of such buffers as it grows.
+    static assert(__traits(hasMoveConstructor, UniqueBuffer!(Anchored, 4)));
+    UniqueBuffer!(Anchored, 4) held;
+    held.put(Anchored(7));
+    () @trusted { held[0].self = &held[0]; }();
+    UniqueBuffer!(UniqueBuffer!(Anchored, 4), 1) nest;
+    () @trusted
+    {
+        auto movedHeld = __rvalue(held);
+        assert(movedHeld[0].self is &movedHeld[0] && movedHeld[0].x == 7,
+            "an inline buffer's move skipped the element's");
+        assert(held.length == 0);
+        nest.put(__rvalue(movedHeld));
+    }();
+    foreach (i; 0 .. 20)
+        nest.put(UniqueBuffer!(Anchored, 4).init);
+    assert((() @trusted => nest[0][0].self is &nest[0][0])() && nest[0][0].x == 7,
+        "growing a buffer of buffers skipped the element's move");
+
+    // Copyable too, it still moves through it when storage relocates it.
+    static struct Both
+    {
+        int x;
+        size_t at;
+        this(int x) @safe pure nothrow @nogc { this.x = x; }
+        this(ref return scope const Both rhs) @safe pure nothrow @nogc { x = rhs.x; }
+        this(Both rhs) @trusted pure nothrow @nogc { x = rhs.x; at = cast(size_t) &this; }
+    }
+    UniqueBuffer!(Both, 2) boths;
+    foreach (i; 0 .. 20)
+    {
+        boths.put(Both(i));
+        () @trusted { boths[i].at = cast(size_t) &boths[i]; }();
+    }
+    boths.reserve(500);
+    foreach (i; 0 .. 20)
+        assert((() @trusted => boths[i].at == cast(size_t) &boths[i])() && boths[i].x == i,
+            "a copyable element was copied, not moved");
+
+    // With a destructor too: every append and relocation leaves exactly one
+    // owner, and each moved-from value is destroyed exactly once.
+    static int owners, moves, movedFromDestroyed;
+    static struct Res
+    {
+        int id;
+        bool movedFrom;
+        this(int id) @safe pure nothrow @nogc { this.id = id; debug ++owners; }
+        @disable this(ref Res);
+        this(Res rhs) @safe pure nothrow @nogc
+        {
+            id = rhs.id;
+            rhs.id = 0;
+            rhs.movedFrom = true;
+            debug ++moves;
+        }
+        ~this() @safe pure nothrow @nogc
+        {
+            debug
+            {
+                if (id)
+                    --owners;
+                if (movedFrom)
+                    ++movedFromDestroyed;
+            }
+        }
+    }
+    {
+        UniqueBuffer!(Res, 2) res;
+        foreach (i; 1 .. 21)
+            res.put(Res(i));
+        res ~= Res(21);
+        debug assert(owners == 21, "an append left a second owner, or none");
+        res.reserve(300);
+        res.length = 5;
+        res.shrinkToFit();
+        foreach (i; 0 .. 5)
+            assert(res[i].id == i + 1);
+        debug assert(owners == 5);
+        debug assert(moves > 0 && movedFromDestroyed == moves,
+            "a moved-from value was destroyed more or less than once");
+    }
+    debug assert(owners == 0);
+
+    // A move constructor that is not `@safe` would be called from `@safe`
+    // appends, so the buffer refuses it; so for one a field moves through.
+    static struct Unchecked
+    {
+        int x;
+        @disable this(ref Unchecked);
+        this(Unchecked rhs) @system pure nothrow @nogc { x = rhs.x; }
+    }
+    static struct HoldsUnchecked { Unchecked u; }
+    // A wrapper moves through the move constructor the compiler generates
+    // for it; where it generates one `@disable`d, the buffer refuses the
+    // type up front.
+    static struct Wraps
+    {
+        Res r;
+    }
+    static assert(__traits(compiles, UniqueBuffer!(Wraps, 2)));
+    static struct Bare
+    {
+        int id;
+        @disable this(ref Bare);
+        this(Bare rhs) @safe { id = rhs.id; }
+        ~this() @safe {}
+    }
+    static struct WrapsBare
+    {
+        Bare b;
+    }
+    static assert(!__traits(compiles, (ref WrapsBare a) { WrapsBare c = __rvalue(a); }));
+    static assert(!__traits(compiles, UniqueBuffer!(WrapsBare, 2)));
+    static assert(!__traits(compiles, UniqueBuffer!(Unchecked, 2)));
+    static assert(!__traits(compiles, UniqueBuffer!(HoldsUnchecked, 2)));
+
+    // The legacy blit hook is refused, with what to write instead.
+    static struct Legacy
+    {
+        int x;
+        @disable this(this);
+        void opPostMove(const ref Legacy) @safe pure nothrow @nogc {}
+    }
+    static assert(!__traits(compiles, UniqueBuffer!(Legacy, 2)));
+
+    // Copy-on-write cannot hold what it cannot copy.
+    static assert(!__traits(compiles, SharedBuffer!(Owned, 4)));
 }
