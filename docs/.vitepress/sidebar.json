@@ -2333,6 +2333,10 @@
             "link": "/specs/ui/layout"
           },
           {
+            "text": "Shaped text in widgets (draft)",
+            "link": "/specs/ui/shaped-text"
+          },
+          {
             "text": "Theme (planned)",
             "link": "/specs/ui/theme"
           },
