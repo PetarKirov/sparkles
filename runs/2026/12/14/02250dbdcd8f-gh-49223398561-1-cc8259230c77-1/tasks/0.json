@@ -1,0 +1,1 @@
+{"tasks":[{"id":"test:profiling-counters:sanitize:parallel","series":"06c9db9555ccbecbfaaa2d905429b1b12a4335d0c72c466e091ed451009b9493","outcome":"passed","start":1160678565800,"end":1160692767500,"metrics":{"task.wall":14201700}}]}
