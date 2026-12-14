@@ -20,7 +20,7 @@ import sparkles.doc_view.diff_view : TypeOverlay;
 import sparkles.source_view.markdown : FenceScroll, TableScroll;
 import sparkles.doc_view.table_select : serializeTable, TableCopyFormat, TableRegion,
     tableSelection;
-import selection_drag : Regime, SelectionDrag, SelectionHit;
+import selection_drag : ownTextDomain, Regime, SelectionDrag, SelectionHit;
 import sparkles.ui.components.table : GridHit;
 import sparkles.doc_view.scroll_latch : LatchTarget, ScrollLatch;
 import sparkles.doc_view.dsv_view : DsvCopy, serializeGridCopy;
@@ -411,6 +411,17 @@ struct PreviewTui
     // A left press the popup took: its drags and its release are the
     // popup's too, never a selection in the text beneath.
     private bool popupGesture;
+    // The popup as last painted, for a selection in it: its tree re-keyed
+    // onto the text it shows (`ownTextDomain`), its frames, where it sat
+    // (pane cells), and which node it answered.
+    private WidgetTree popTree;
+    private Frame[] popFrames;
+    private string popText;
+    private Point popAt;
+    private long popNode = -1;
+    // A selection in the popup, and whether a drag is extending it.
+    private SelectionDrag popSel;
+    private bool popDragging;
     // The popup was drawn by the last paint: an anchor scrolled out of the
     // text draws none, and what is not on screen takes no Back, Escape or
     // press (`LYR`, `DSM3`).
@@ -891,6 +902,18 @@ struct PreviewTui
             sel = SelectionDrag.init;
             return;
         }
+        // A selection in the type popup copies what the popup shows.
+        if (popSel.active)
+        {
+            const a = cast(size_t) popSel.selMin, b = cast(size_t) popSel.selMax;
+            popSel = SelectionDrag.init;
+            if (b <= popText.length)
+            {
+                writeClipboard(popText[a .. b]);
+                showToast("Copied to clipboard", success: true);
+            }
+            return;
+        }
         if (!sel.active)
             return;
         const(char)[] txt;
@@ -1115,6 +1138,8 @@ struct PreviewTui
         paintMarkdown(g);
         paintFormatRuler(g);
         paintHoverPopup(g);
+        if (!popupOnScreen)
+            popSel = SelectionDrag.init; // nothing shown to copy from
         if (!externalScroll)
             paintScrollbar(g);
         if (!bareChrome)
@@ -1443,6 +1468,9 @@ struct PreviewTui
 
             CellMeasure tm;
         }
+        // Its own text domain, so a drag selects in it character by
+        // character and a copy takes what it shows.
+        popText = ownTextDomain(tree);
         auto frames = layout(tree, Constraints.init, tm);
         auto ops = buildDisplayList(tree, frames, pal, pageFg, pageBg, tm);
 
@@ -1463,6 +1491,25 @@ struct PreviewTui
         popupOnScreen = true;
         g.ops(pageBg, ops, originX + ox, oy,
             Rect(-ox, -oy, width, height));
+
+        const node = cast(long) hoverNodes[hoverSel];
+        if (node != popNode)
+            popSel = SelectionDrag.init; // another popup's text
+        popNode = node;
+        popTree = tree;
+        popFrames = frames;
+        popAt = Point(ox, oy);
+        // The popup's selection, tinted as the document's is (`SEL4`).
+        if (popSel.active)
+        {
+            const fill = Color.fromRgb(selBg);
+            foreach (ref const r; selectionRects(tree, frames,
+                    cast(size_t) popSel.selMin, cast(size_t) popSel.selMax))
+                foreach (y; r.y .. r.y + r.height)
+                    foreach (x; r.x .. r.x + r.width)
+                        if (ox + x >= 0 && ox + x < width && oy + y >= 0 && oy + y < height)
+                            g.tintBg(originX + ox + x, oy + y, fill, Slot.selection);
+        }
     }
 
     // Paint a one-row chrome bar (the shared WGT17 headerBar view) at grid row
@@ -2561,8 +2608,11 @@ struct PreviewTui
         }
         if (popupGesture && e.button == PointerButton.left)
         {
+            if (popDragging && (e.action == PointerAction.drag
+                    || e.action == PointerAction.release))
+                popSel.extend(popupHitAt(Point(e.pos.x, e.pos.y)), false, false);
             if (e.action == PointerAction.release)
-                popupGesture = false;
+                popupGesture = popDragging = false;
             if (e.action == PointerAction.drag || e.action == PointerAction.release)
                 return true;
         }
@@ -2674,6 +2724,14 @@ struct PreviewTui
                 if (spent || (hoverSel >= 0 && hoverPopupRect.contains(p)))
                 {
                     popupGesture = true;
+                    // On the popup it starts a selection in the popup's
+                    // own text, and ends the document's.
+                    popDragging = false;
+                    if (popupOnScreen && hoverPopupRect.contains(p))
+                    {
+                        sel = SelectionDrag.init;
+                        popDragging = popSel.begin(popupHitAt(p));
+                    }
                     return true;
                 }
             }
@@ -2732,6 +2790,7 @@ struct PreviewTui
             {
                 vm.clearInspectExtent();
                 cast(void) sel.begin(hit);
+                popSel = SelectionDrag.init;
             }
             else
                 sel.extend(hit, e.mods.shift, e.mods.alt);
@@ -2742,6 +2801,29 @@ struct PreviewTui
     // What a selection finds at document cell `p` (`SEL1`, `TBL4`): a
     // table cell, with the character in it; else the source byte there;
     // else, over a decoration, its row's whole source span.
+    // What lies under pane cell `p` in the popup's own text: a drag there
+    // past the popup's edge holds at its nearest character, as a drag
+    // past a document's text does.
+    private SelectionHit popupHitAt(Point p) @system
+    {
+        SelectionHit h;
+        if (!popTree.nodes.length)
+            return h;
+        const box = popFrames[popTree.root].rect;
+        const local = Point(
+            p.x - popAt.x < box.x ? box.x : p.x - popAt.x >= box.x + box.width
+                ? box.x + box.width - 1 : p.x - popAt.x,
+            p.y - popAt.y < box.y ? box.y : p.y - popAt.y >= box.y + box.height
+                ? box.y + box.height - 1 : p.y - popAt.y);
+        const off = sourceOffsetAt(popTree, popFrames, local);
+        if (off >= 0)
+        {
+            h.ok = true;
+            h.lo = h.hi = off;
+        }
+        return h;
+    }
+
     private SelectionHit selectionHitAt(Point p) @system
     {
         SelectionHit h;
@@ -3639,6 +3721,106 @@ unittest
     assert(popupShown && t.hoverTrigger.cause == OpenCause.hover);
     t.handle(at(PointerButton.none, PointerAction.move, away));
     assert(!popupShown && t.hoverTrigger.lastReason == DismissReason.hoverExit);
+}
+
+@("tui.twoslash.popupSelectsCharacters")
+@system
+unittest
+{
+    import sparkles.syntax : GrammarRegistry, LabelSet;
+    import sparkles.twoslash.protocol : Node;
+    import sparkles.test_runner.skip : skipTest;
+    import std.process : environment;
+    import std.string : indexOf;
+
+    if (!environment.get("SPARKLES_TS_GRAMMAR_PATH", "").length)
+        skipTest("SPARKLES_TS_GRAMMAR_PATH not set (enter `nix develop`)");
+
+    // A drag on the type popup selects the popup's own text, character by
+    // character — its signature and its docs as one text — and a copy
+    // takes what it shows, never the document beneath.
+    const code = "int twice(int x) => 2 * x;\n";
+    TwoslashReturn tw = {code: code, nodes: [
+        Node(type: NodeType.hover, start: 4, length: 5, line: 0, character: 4,
+            text: "int twice(int x)", docs: "Doubles a number."),
+    ]};
+    static immutable(Theme)[1] themes = [builtinDark];
+    static immutable string[1] names = ["dark"];
+    const labels = LabelSet.standard();
+    auto registry = GrammarRegistry.fromEnvironment();
+    auto cache = TsConfigCache.create(&registry, labels);
+    PreviewTui t;
+    t.labels = labels;
+    t.names = names[];
+    t.themes = themes[];
+    t.cache = &cache;
+    t.resize(60, 14);
+    t.setDocument("x.twoslash.json", code,
+        [HighlightEvent.sourceSpan(0, code.length)], PreviewModel.init,
+        startPreview: true, tw);
+
+    Grid g;
+    g.resize(60, 14);
+    string row(ushort y)
+    {
+        import std.conv : to;
+
+        dchar[] s;
+        foreach (x; 0 .. g.cols)
+            s ~= g[cast(ushort) x, y].grapheme.to!(dchar[]);
+        return s.to!string;
+    }
+    // A column in cells, as the pointer counts them.
+    int cellOf(string r, string needle)
+    {
+        import std.utf : count;
+
+        const at = r.indexOf(needle);
+        return at < 0 ? -1 : cast(int) r[0 .. at].count;
+    }
+
+    t.handle(Event(KeyEvent(key: Key.char_, ch: 'p')));
+    t.paint(g);
+    int docsY = -1, sigY = -1;
+    foreach (ushort y; 2 .. g.rows)
+    {
+        if (sigY < 0 && cellOf(row(y), "int twice") >= 0)
+            sigY = y;
+        if (docsY < 0 && cellOf(row(y), "Doubles") >= 0)
+            docsY = y;
+    }
+    assert(sigY > 0 && docsY > sigY, "the popup shows both");
+    const dx = cellOf(row(cast(ushort) docsY), "Doubles");
+
+    Event at(PointerAction a, int x, int y)
+        => Event(PointerEvent(button: PointerButton.left, action: a, pos: Point(x, y)));
+
+    // Within the docs: "Doubles", and the document keeps no selection.
+    assert(t.handle(at(PointerAction.press, dx, docsY)));
+    t.handle(at(PointerAction.drag, dx + 7, docsY));
+    t.handle(at(PointerAction.release, dx + 7, docsY));
+    assert(!t.sel.active && t.popSel.active);
+    t.paint(g);
+    assert(g[cast(ushort)(dx + 1), cast(ushort) docsY].style.bg != g[cast(ushort)(dx + 9),
+        cast(ushort) docsY].style.bg, "the selection is tinted");
+    t.copySelection();
+    assert(t.takeClipboard() == "Doubles", t.takeClipboard());
+
+    // From the signature into the docs: one text, a line between them.
+    const sx = cellOf(row(cast(ushort) sigY), "twice");
+    t.paint(g);
+    t.handle(at(PointerAction.press, sx, sigY));
+    t.handle(at(PointerAction.drag, dx + 3, docsY));
+    t.handle(at(PointerAction.release, dx + 3, docsY));
+    t.copySelection();
+    assert(t.takeClipboard() == "twice(int x)\nDou");
+
+    // A click on the popup selects nothing, and a press in the document
+    // ends a popup selection.
+    t.paint(g);
+    t.handle(at(PointerAction.press, dx, docsY));
+    t.handle(at(PointerAction.release, dx, docsY));
+    assert(!t.popSel.active, "a click is no selection");
 }
 
 @("tui.twoslash.popupTimingRepeatsAndHiddenAnchor")
