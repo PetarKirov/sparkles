@@ -49,7 +49,7 @@ The slices, in delivery order:
 | --------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | Stage 0: contract review and bounded feasibility          | contract review complete; feasibility pending                           | Repaired-trace review recorded in testing.md; experiments require actual base/font capabilities |
 | TL-M3: real shaped-flow paragraphs                        | in progress: [the slice](#the-delivered-slice) delivered, the rest open | Actual font M2/M4/M7; contextual measurement feasibility                                        |
-| Steps 1–3 of [the order](#delivery-order-after-the-slice) | not started                                                             | The delivered slice; step 2 belongs to the UI-Q9 work, step 3 to design-system M9               |
+| Steps 1–3 of [the order](#delivery-order-after-the-slice) | step 1 delivered; step 2's library half delivered; step 3 designed      | The delivered slice; step 2 belongs to the UI-Q9 work, step 3 to design-system M9               |
 | TL-M4: source/visual interaction and consumer cutover     | not started; step 4                                                     | TL-M2/TL-M3 for each enabled mode; step 2's glyph-run contract                                  |
 | TL-M6: alternatives, fragmentation and page/export seam   | not started; step 4, after TL-M4                                        | Actual base exact alternatives; TL-M5 only for typography a request enables                     |
 
@@ -165,8 +165,17 @@ shaping passes. The contract belongs to the UI-Q9 work that defines what a rende
 reads from layout; text-layout consumes it.
 
 **Step 3.** GLY7's proportional documentation prose is a shaped-flow paragraph in
-a widget's rect (SPEC §6). The design-system plan gates GLY7 on TL-M3; in this order
-it follows steps 1 and 2 on the delivered slice, not TL-M3's open obligations.
+a widget's rect (SPEC §6). In this order it follows steps 1 and 2 on the delivered
+slice, not TL-M3's open obligations. Its design is `sparkles:ui`'s
+[shaped text in widgets](../ui/shaped-text.md); its slices are tracked in the
+[design-system plan](../design-system/PLAN.md) under M9. That design's STX-M2
+delivers step 2's renderer half: the native canvas draws the captured glyphs.
+
+**State of steps 1 and 2.** Step 1's harness runs in CI: a quick tier in every
+test run and a `@slow` deep tier (`text_layout.property.realFonts`). Step 2's
+library half is delivered: preparation hands a painter the glyphs it measured
+with (`TextEngine.glyphCapture`, `FlowFace.glyphs`). Its renderer half is open:
+`sparkles:ui-vulkan` still shapes each run again (TL-059's row above).
 
 **Step 5.** SPEC §2 assigns hyphenation dictionaries to the document host, and
 base owns UAX #14 and its tailorings; the [browser comparison](../../research/text-layout/browser-oracle.md#what-would-match-the-vote)
@@ -390,7 +399,8 @@ public paragraph operation or actual consumer at the changed path.
 
 Do not add compatibility shims for proposed APIs. When a slice disproves a contract
 assumption, update the owning contract and acceptance scenario before proceeding.
-The next executable work for this tree is step 1 of
-[the delivery order](#delivery-order-after-the-slice): the property and
-differential harness in CI. Shaped work builds on `libs/font`, which exists (see
+The next executable work for this tree is step 3 of
+[the delivery order](#delivery-order-after-the-slice), which starts with the owner's
+answers to [shaped text in widgets](../ui/shaped-text.md#_12-open-questions)
+(STX-M0) and closes step 2's renderer half at STX-M2. Shaped work builds on `libs/font`, which exists (see
 the gates above), and is never started by inventing a font library of its own.

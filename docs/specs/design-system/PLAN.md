@@ -38,7 +38,7 @@ and [base/text M5](../base/text/PLAN.md#_6-m5-concrete-clean-cutovers).
 | **M6**    | Web: `writeCssName`-driven emitter in `sparkles:docs`, callouts tokenised, VitePress mapping block + committed generated stylesheet with `O6`; `html_semantic` on slot-path classes; `ch`-based breakpoints                                                 | `WEB1`–`WEB6`, `SPK4`                          | `yarn docs:build` on the generated file; `O6` green; the site renders Sparkles                                          | interactive web beyond tier-0 CSS                          | done — the properties (`WEB1`, D60), the stylesheet from a theme pair with tokenised callouts (`WEB2`), the docs site mapped from two seed theme files with a drift test (`WEB3`, D61), `html_semantic`'s slot-path classes (`WEB4`), column breakpoints on the generated pages (`WEB5`, D62) and font faces and roles (`WEB6`, D63)                                                           |
 | **M7**    | Terminal capability probing, one slice per row: `hyperlinks`, `clipboard`, `syncOutput`, `hoverMotion`, `keyRelease`, `focusEvents`, `bracketedPaste`, `extendedUnderline`, `pointerShape`, `notifications`, `colorSchemeNotify`, `cellPixelSize`, `images` | `CAP3`, `CAP7`                                 | per row: an `O5` transcript test for ≥ 2 emulators + tmux; the consumer component degrades visibly when the flag is off | `textSizing` (gated on the text-sizing proposal's M0, OQ5) | done, `textSizing` excluded (PRs #512–#561)                                                                                                                                                                                                                                                                                                                                                    |
 | **M8**    | Keyboard vocabulary: the overlay table, reserved-key check, `--list-keys`; adopted by `ui-gallery`, `hue`, `diagram`                                                                                                                                        | `KBD1`–`KBD7`                                  | `bindingsAt` over the universal rows identical across the three apps                                                    |                                                            | done for `KBD1`, `KBD3`, `KBD6`, `KBD7`; `KBD2`, `KBD4` partial; `KBD5` not started                                                                                                                                                                                                                                                                                                            |
-| **M9**    | GUI enhancements: smooth (`subCellScroll`) scrolling, proportional docs paragraphs (`GLY7`), font roles (`GLY11`), radius/shadow/alpha honoured, Sparkles checked unchanged on the window                                                                   | `TOK7` (honour side), `GLY7`, `GLY10`, `GLY11` | `hue --gui` screenshot A/B against the TUI goldens for the same pages; `GLY7` also gated on text-layout TL-M3           | mobile                                                     | in progress: `GLY10` and `TOK7` delivered; `GLY7` gated on text-layout TL-M3; `GLY11` on font M7; `subCellScroll` delivered on the raylib window (ui `LAY17`, `SCV12`, `SCV13`) and adopted by the terminal, the `hue --gui` A/B gate not run for it                                                                                                                                           |
+| **M9**    | GUI enhancements: smooth (`subCellScroll`) scrolling, proportional docs paragraphs (`GLY7`), font roles (`GLY11`), radius/shadow/alpha honoured, Sparkles checked unchanged on the window                                                                   | `TOK7` (honour side), `GLY7`, `GLY10`, `GLY11` | `hue --gui` screenshot A/B against the TUI goldens for the same pages; `GLY7` also gated on text-layout TL-M3           | mobile                                                     | in progress: `GLY10` and `TOK7` delivered; `GLY7` designed ([`STX`](../ui/shaped-text.md)), its slices in the M9 notes; `GLY11` on font M7; `subCellScroll` delivered on the raylib window (ui `LAY17`, `SCV12`, `SCV13`) and adopted by the terminal, the `hue --gui` A/B gate not run for it                                                                                                 |
 | **M10**   | Mobile: touch targets and safe areas as tokens; Android `hue` on Sparkles                                                                                                                                                                                   | `TOK11` (more IDs when specified)              | —                                                                                                                       |                                                            | not started                                                                                                                                                                                                                                                                                                                                                                                    |
 
 **M7 notes.** The query battery, parser and output mapping live in
@@ -64,6 +64,21 @@ builds on the delivered shaped-flow slice once steps 1 and 2 (the property
 harness and the shared glyph-run contract) land; it does not wait for TL-M3's
 open obligations. There is no interim implementation. `GLY11`'s fallback chains
 and code-point routes come from font M7.
+
+`GLY7`'s design is [shaped text in widgets](../ui/shaped-text.md) (`STX`): the
+host's paragraph store, the measure seam, glyph-run painting and font roles.
+Its slices STX-M0 to STX-M5 are M9's road to `GLY7` and are tracked here:
+
+| Slice  | Delivers                                                                  | State                                    |
+| ------ | ------------------------------------------------------------------------- | ---------------------------------------- |
+| STX-M0 | the owner's answers to the design's open questions; the budget measured   | not started; the design awaits the owner |
+| STX-M1 | the paragraph store and the measure seam in `sparkles:ui`                 | not started                              |
+| STX-M2 | painting what was measured on the native window; `GLY7` on a gallery page | not started                              |
+| STX-M3 | hue's doc popups                                                          | not started                              |
+| STX-M4 | doc-view's Markdown                                                       | not started                              |
+| STX-M5 | the ui-gallery catalog page and the cutover (text-layout TL-036)          | not started                              |
+
+`GLY7` is delivered at STX-M2; STX-M3 to STX-M5 extend it to its consumers.
 
 ## Standing gates
 
@@ -93,7 +108,7 @@ _One section describing the state, updated at each interruption._
   scrollbar's `trackLit` is a paint choice, not a state; the inspector
   header's spans choose their slot per span; the twoslash, source-view and hue
   views' slot declarations (`TOK6`).
-- **Gated elsewhere:** `GLY7` on text-layout's delivery-order steps 1–2; `GLY11` on
+- **Gated elsewhere:** `GLY7` on the owner's answers to [shaped text](../ui/shaped-text.md#_12-open-questions) (STX-M0); `GLY11` on
   font M7; `GLY12` and the `terminalUnclustered` form of `GLY6` on base/text
   M5's TUI-grid cutover; `GLY5` on the text-sizing proposal's M0 and base/text's
   scaled footprints (OQ5, D54); `LAY10`/`LAY14` evidence on base/text M5 (D51).
@@ -102,6 +117,6 @@ _One section describing the state, updated at each interruption._
   component (draft specification; milestones E0–E2 after acceptance). Beside them: Windows Terminal and the Linux console into the
   `O5` corpus, with a person at the machine (iTerm2, Apple Terminal, macOS
   Ghostty and WezTerm are in); M4 once the owner's design session has
-  happened; `GLY7` once text-layout's delivery-order steps 1–2 land.
+  happened; `GLY7` through [shaped text](../ui/shaped-text.md)'s slices, starting with STX-M0.
 
 → [Overview](./index.md) · [Testing](./testing.md)
