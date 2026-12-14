@@ -16,6 +16,7 @@ under the pointer to a $(LREF SelectionHit) and hands it over.
 module selection_drag;
 
 import sparkles.ui.components.table : GridHit;
+import sparkles.ui.widget : WidgetTree;
 
 /// Which selection regime a drag runs (`SEL`/`TBL`).
 enum Regime
@@ -184,4 +185,93 @@ unittest
     assert(SelectionDrag.ofSource(7, 7).regime == Regime.text);
     assert(!SelectionDrag.ofSource(7, 7).active);
     assert(SelectionDrag.ofSource(7, 9).active);
+}
+
+/**
+Gives a tree that has no one source a text domain of its own, and answers
+that text.
+
+A type popup's signature, docs and tags each point into a string of their
+own, so their offsets cannot be compared. This re-keys every span that has a
+source onto the text it shows, appended in paint order, so the identity
+channel (`sourceOffsetAt`, `selectionRects`) selects in the popup character
+by character, in whatever face it is drawn, and a selection copies a slice
+of the result. A widget starts a new line unless it continues a row of
+widgets. A span with no source (a bullet, a collapsed run's marker) stays
+out of it, as decorations stay out of a document's selection (`SEL2`).
+*/
+string ownTextDomain(ref WidgetTree tree) @safe pure nothrow
+{
+    import sparkles.ui.widget : WidgetKind;
+    import sparkles.base.text.wrap : ProvenanceKind;
+
+    char[] text;
+    long lastParent = -1;
+    void walk(uint idx, long parent, bool inRow)
+    {
+        auto node = &tree.nodes[idx];
+        if (node.kind == WidgetKind.rich)
+        {
+            bool sourced;
+            foreach (ref const s; node.spans)
+                sourced = sourced || s.srcStart != size_t.max;
+            if (sourced)
+            {
+                if (text.length && !(inRow && parent == lastParent))
+                    text ~= '\n';
+                auto spans = node.spans.dup;
+                foreach (ref s; spans)
+                    if (s.srcStart != size_t.max)
+                    {
+                        s.srcStart = text.length;
+                        text ~= s.text;
+                        s.srcEnd = text.length;
+                        s.sourceRelation = ProvenanceKind.original;
+                    }
+                node.spans = spans;
+                lastParent = parent;
+            }
+        }
+        foreach (ci; node.children)
+            walk(ci, idx, node.kind == WidgetKind.row);
+    }
+    if (tree.nodes.length)
+        walk(tree.root, -1, false);
+    return text.idup;
+}
+
+@("selection_drag.ownTextDomain.rekeysWhatIsShown")
+@safe unittest
+{
+    import sparkles.ui.geometry : Point;
+    import sparkles.ui.layout : layout;
+    import sparkles.ui.state : selectionRects, sourceOffsetAt;
+    import sparkles.ui.widget : Builder, Widget, WidgetKind;
+    import sparkles.ui.wrap : TextSpan;
+
+    // A signature keyed into one string and docs into another, a bullet
+    // with no source, and a row continued by a second run.
+    auto b = Builder();
+    const sig = b.add(Widget(kind: WidgetKind.rich, spans: [
+        TextSpan("int ", srcStart: 0, srcEnd: 4),
+        TextSpan("twice", srcStart: 4, srcEnd: 9)]));
+    const bullet = b.add(Widget(kind: WidgetKind.rich, spans: [TextSpan("• ")]));
+    const a = b.add(Widget(kind: WidgetKind.rich, spans: [
+        TextSpan("Doubles", srcStart: 120, srcEnd: 127)]));
+    const c = b.add(Widget(kind: WidgetKind.rich, spans: [
+        TextSpan(" it", srcStart: 300, srcEnd: 303)]));
+    const docs = b.container(WidgetKind.row, [bullet, a, c]);
+    auto tree = b.finish(b.container(WidgetKind.column, [sig, docs]));
+
+    const text = ownTextDomain(tree);
+    assert(text == "int twice\nDoubles it", text);
+
+    auto frames = layout(tree);
+    // Row 0 is the signature, row 1 the bullet and the docs run after it.
+    assert(sourceOffsetAt(tree, frames, Point(4, 0)) == 4, "'t' of twice");
+    assert(sourceOffsetAt(tree, frames, Point(2, 1)) == 10, "'D', past the bullet");
+    assert(sourceOffsetAt(tree, frames, Point(0, 1)) == -1, "the bullet has none");
+    const rs = selectionRects(tree, frames, 4, 13);
+    assert(rs.length == 2 && rs[0].y == 0 && rs[1].y == 1);
+    assert(text[4 .. 13] == "twice\nDou");
 }
