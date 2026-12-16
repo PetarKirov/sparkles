@@ -171,7 +171,10 @@ sends the Private Use Area to a Nerd Font face. The font library never learns
 the word "role": it receives the request, the chain and the routes (D54). The
 theme file maps the roles to DTCG `fontFamily`, `fontWeight` and `typography`
 tokens (`FMT1`), the Sparkles theme fixes their values (`SPK4`), and the web
-target declares them as CSS custom properties (`WEB6`).
+target declares them as CSS custom properties (`WEB6`). Each role also
+carries its own line height and may carry a default type step (D66), which a
+proportional paragraph's line pitch reads (ui
+[`STX12`](../ui/shaped-text.md#_3-measuring-for-layout)).
 
 **GLY7 notes.** The paragraph is text-layout's `shapedFlow` mode
 ([`TL-003`](../text-layout/SPEC.md#_2-ownership-and-scope)): it consumes
