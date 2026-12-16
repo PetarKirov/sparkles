@@ -400,7 +400,8 @@ public paragraph operation or actual consumer at the changed path.
 Do not add compatibility shims for proposed APIs. When a slice disproves a contract
 assumption, update the owning contract and acceptance scenario before proceeding.
 The next executable work for this tree is step 3 of
-[the delivery order](#delivery-order-after-the-slice), which starts with the owner's
-answers to [shaped text in widgets](../ui/shaped-text.md#_12-open-questions)
-(STX-M0) and closes step 2's renderer half at STX-M2. Shaped work builds on `libs/font`, which exists (see
+[the delivery order](#delivery-order-after-the-slice), which starts with
+[shaped text in widgets](../ui/shaped-text.md)'s budget measurement (STX-M0;
+its open questions are decided, SD8–SD15) and closes step 2's renderer half
+at STX-M2. Shaped work builds on `libs/font`, which exists (see
 the gates above), and is never started by inventing a font library of its own.
