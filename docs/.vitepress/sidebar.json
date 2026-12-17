@@ -7424,6 +7424,10 @@
         ]
       },
       {
+        "text": "Sparkles for WorkOS",
+        "link": "/research/workos/"
+      },
+      {
         "text": "Window System Integration",
         "link": "/research/window-system-integration/",
         "collapsed": true,

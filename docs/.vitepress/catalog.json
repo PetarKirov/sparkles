@@ -1997,6 +1997,16 @@
     "title": "Window System Integration"
   },
   {
+    "category": "systems",
+    "id": "research/workos",
+    "kind": "research",
+    "links": {
+      "research": "/research/workos/"
+    },
+    "summary": "Process supervision, durable peer execution and the boundary between Sparkles and WorkOS.",
+    "title": "Sparkles for WorkOS"
+  },
+  {
     "category": "graphics",
     "id": "apps/font-explorer",
     "internal": true,
