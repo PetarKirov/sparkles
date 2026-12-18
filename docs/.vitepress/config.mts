@@ -75,6 +75,7 @@ export default withMermaid(
     title: 'Sparkles',
     description: 'D library for building CLI applications',
     base: '/',
+    cleanUrls: true,
 
     vite: {
       optimizeDeps: {
