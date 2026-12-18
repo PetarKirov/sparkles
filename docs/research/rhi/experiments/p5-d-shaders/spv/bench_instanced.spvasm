@@ -1,0 +1,112 @@
+; SPIR-V
+; Version: 1.6
+; Generator: LLVM LLVM SPIR-V Backend; 24
+; Bound: 60
+; Schema: 0
+OpCapability Shader
+OpCapability PhysicalStorageBufferAddresses
+OpExtension "SPV_KHR_physical_storage_buffer"
+OpMemoryModel PhysicalStorageBuffer64 GLSL450
+OpEntryPoint Vertex %vertexMain "vertexMain" %color %vertexIndex %position %root %instanceIndex
+OpEntryPoint Fragment %fragmentMain "fragmentMain" %finalColor %color_0
+OpExecutionMode %fragmentMain OriginUpperLeft
+OpSource Unknown 0
+OpName %vertexMain "vertexMain"
+OpName %vertexIndex "vertexIndex"
+OpName %instanceIndex "instanceIndex"
+OpName %position "position"
+OpName %color "color"
+OpName %root "root"
+OpName %BenchInstancedRoot "BenchInstancedRoot"
+OpMemberName %BenchInstancedRoot 0 "vertices"
+OpMemberName %BenchInstancedRoot 1 "instances"
+OpMemberName %BenchInstancedRoot 2 "scale"
+OpMemberName %BenchInstancedRoot 3 "padding"
+OpName %spirv_VulkanBuffer "spirv.VulkanBuffer"
+OpName %bench_instanced_BenchInstance "bench_instanced.BenchInstance"
+OpName %fragmentMain "fragmentMain"
+OpName %color_0 "color"
+OpName %finalColor "finalColor"
+OpDecorate %vertexIndex BuiltIn VertexIndex
+OpDecorate %instanceIndex BuiltIn InstanceIndex
+OpDecorate %position BuiltIn Position
+OpDecorate %color Location 0
+OpDecorate %root DescriptorSet 0
+OpDecorate %root Binding 0
+OpDecorate %_arr_int_int_2 ArrayStride 4
+OpMemberDecorate %BenchInstancedRoot 0 Offset 0
+OpMemberDecorate %BenchInstancedRoot 1 Offset 8
+OpMemberDecorate %BenchInstancedRoot 2 Offset 16
+OpMemberDecorate %BenchInstancedRoot 3 Offset 24
+OpDecorate %BenchInstancedRoot Block
+OpMemberDecorate %bench_instanced_BenchInstance 0 Offset 0
+OpMemberDecorate %bench_instanced_BenchInstance 1 Offset 16
+OpMemberDecorate %bench_instanced_BenchInstance 2 Offset 24
+OpDecorate %_ptr_PhysicalStorageBuffer_bench_instanced_BenchInstance ArrayStride 32
+OpDecorate %_ptr_PhysicalStorageBuffer_v4float ArrayStride 16
+OpDecorate %_ptr_PhysicalStorageBuffer_v2float ArrayStride 8
+OpDecorate %color_0 Location 0
+OpDecorate %finalColor Location 0
+%void = OpTypeVoid
+%2 = OpTypeFunction %void
+%float = OpTypeFloat 32
+%v4float = OpTypeVector %float 4
+%v2float = OpTypeVector %float 2
+%_ptr_PhysicalStorageBuffer_v2float = OpTypePointer PhysicalStorageBuffer %v2float
+%_ptr_PhysicalStorageBuffer_v4float = OpTypePointer PhysicalStorageBuffer %v4float
+%bench_instanced_BenchInstance = OpTypeStruct %v4float %v2float %v2float
+%_ptr_PhysicalStorageBuffer_bench_instanced_BenchInstance = OpTypePointer PhysicalStorageBuffer %bench_instanced_BenchInstance
+%_ptr_Uniform_v2float = OpTypePointer Uniform %v2float
+%_ptr_Uniform__ptr_PhysicalStorageBuffer_bench_instanced_BenchInstance = OpTypePointer Uniform %_ptr_PhysicalStorageBuffer_bench_instanced_BenchInstance
+%_ptr_Uniform__ptr_PhysicalStorageBuffer_v2float = OpTypePointer Uniform %_ptr_PhysicalStorageBuffer_v2float
+%int = OpTypeInt 32 1
+%int_2 = OpConstant %int 2
+%_arr_int_int_2 = OpTypeArray %int %int_2
+%BenchInstancedRoot = OpTypeStruct %_ptr_PhysicalStorageBuffer_v2float %_ptr_PhysicalStorageBuffer_bench_instanced_BenchInstance %v2float %_arr_int_int_2
+%spirv_VulkanBuffer = OpTypePointer Uniform %BenchInstancedRoot
+%_ptr_Output_v4float = OpTypePointer Output %v4float
+%_ptr_Input_int = OpTypePointer Input %int
+%float_1 = OpConstant %float 1
+%float_0 = OpConstant %float 0
+%int_1 = OpConstant %int 1
+%int_0 = OpConstant %int 0
+%vertexIndex = OpVariable %_ptr_Input_int Input
+%instanceIndex = OpVariable %_ptr_Input_int Input
+%27 = OpUndef %float
+%position = OpVariable %_ptr_Output_v4float Output
+%color = OpVariable %_ptr_Output_v4float Output
+%root = OpVariable %spirv_VulkanBuffer Uniform
+%31 = OpConstantComposite %v4float %27 %27 %float_0 %float_1
+%_ptr_Input_v4float = OpTypePointer Input %v4float
+%color_0 = OpVariable %_ptr_Input_v4float Input
+%finalColor = OpVariable %_ptr_Output_v4float Output
+%vertexMain = OpFunction %void None %2
+%58 = OpLabel
+%36 = OpLoad %int %vertexIndex
+%37 = OpLoad %int %instanceIndex
+%39 = OpAccessChain %_ptr_Uniform__ptr_PhysicalStorageBuffer_v2float %root %int_0
+%40 = OpLoad %_ptr_PhysicalStorageBuffer_v2float %39
+%41 = OpAccessChain %_ptr_Uniform__ptr_PhysicalStorageBuffer_bench_instanced_BenchInstance %root %int_1
+%42 = OpLoad %_ptr_PhysicalStorageBuffer_bench_instanced_BenchInstance %41
+%43 = OpAccessChain %_ptr_Uniform_v2float %root %int_2
+%44 = OpLoad %v2float %43
+%45 = OpPtrAccessChain %_ptr_PhysicalStorageBuffer_bench_instanced_BenchInstance %42 %37
+%46 = OpAccessChain %_ptr_PhysicalStorageBuffer_v4float %45 %int_0
+%47 = OpLoad %v4float %46 Aligned 16
+%48 = OpInBoundsAccessChain %_ptr_PhysicalStorageBuffer_v2float %45 %int_1
+%49 = OpLoad %v2float %48 Aligned 16
+%50 = OpPtrAccessChain %_ptr_PhysicalStorageBuffer_v2float %40 %36
+%51 = OpLoad %v2float %50 Aligned 4
+%52 = OpFMul %v2float %44 %51
+%53 = OpFAdd %v2float %49 %52
+%55 = OpVectorShuffle %v4float %53 %31 0 1 4 5
+OpStore %position %55
+OpStore %color %47
+OpReturn
+OpFunctionEnd
+%fragmentMain = OpFunction %void None %2
+%59 = OpLabel
+%57 = OpLoad %v4float %color_0
+OpStore %finalColor %57
+OpReturn
+OpFunctionEnd
