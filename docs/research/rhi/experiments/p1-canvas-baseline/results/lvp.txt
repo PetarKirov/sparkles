@@ -1,0 +1,5 @@
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+quads       record ns/q    record ms   submit+wait ms
+1000               46.5        0.046            0.674
+10000              33.5        0.335            4.144
+100000             35.0        3.503           47.955

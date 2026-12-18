@@ -1,0 +1,5 @@
+device: AMD Radeon RX 9070 XT (RADV GFX1201)
+quads       record ns/q    record ms   submit+wait ms
+1000               36.1        0.036            0.149
+10000              27.3        0.273            0.178
+100000             27.8        2.782            0.361
