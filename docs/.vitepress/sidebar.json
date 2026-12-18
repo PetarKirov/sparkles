@@ -4246,6 +4246,10 @@
         ]
       },
       {
+        "text": "Sparkles for WorkOS",
+        "link": "/research/workos/"
+      },
+      {
         "text": "Async I/O & Event Loops",
         "link": "/research/async-io/",
         "collapsed": true,
