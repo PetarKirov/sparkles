@@ -1,0 +1,29 @@
+# device AMD Radeon RX 9070 XT (RADV GFX1201), address-command mode, queues 1 general + 1 compute, elements 1048576, work 2000, texture 2048², fragment work 200
+## placement: 16 workgroups per pass; A and C 47801 trips, B 191204 trips
+variant            GPU ms  vs serial
+serial              5.598       100%
+afterBoth           4.765        85%
+splitEvent          4.564        82%
+computeQueue        3.048        54%
+noBarrier           2.629        47%
+# device AMD Radeon RX 9070 XT (RADV GFX1201), address-command mode, queues 1 general + 1 compute, elements 1048576, work 2000, texture 2048², fragment work 200
+## overhead: 200 one-workgroup dispatches, a dependency between each pair
+variant          GPU ms    µs per sync
+none              0.004           0.00
+barrier           0.220           1.08
+event             0.297           1.47
+submission        6.900          34.65
+# device AMD Radeon RX 9070 XT (RADV GFX1201), address-command mode, queues 1 general + 1 compute, elements 1048576, work 2000, texture 2048², fragment work 200
+## layouts: 4096² rgba8, render (clear + full-screen triangle) then sample every texel; unified layouts enabled
+layouts    content      render ms    sample ms
+GENERAL    constant         0.210        0.173
+GENERAL    noise            0.209        0.233
+optimal    constant         0.209        0.169
+optimal    noise            0.210        0.230
+# device AMD Radeon RX 9070 XT (RADV GFX1201), address-command mode, queues 1 general + 1 compute, elements 1048576, work 2000, texture 2048², fragment work 200
+## layouts: 4096² rgba8, render (clear + full-screen triangle) then sample every texel; unified layouts NOT enabled
+layouts    content      render ms    sample ms
+GENERAL    constant         0.210        0.173
+GENERAL    noise            0.209        0.233
+optimal    constant         0.208        0.169
+optimal    noise            0.208        0.230

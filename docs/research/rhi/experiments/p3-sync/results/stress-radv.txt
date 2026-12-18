@@ -1,0 +1,48 @@
+host-run: p3 waits for 6.0GiB in sparkles-agents.slice: 5.7GiB free (8.0GiB reserved by commands just started), waited 0s
+host-run: p3 starts after 23s
+WARNING: radv is not a conformant Vulkan implementation, testing use only.
+# device AMD Radeon RX 9070 XT (RADV GFX1201), address-command mode, queues 1 general + 1 compute, elements 1048576, work 2000, texture 2048², fragment work 200
+scenario           variant         iters  wrong   sync  other    rhi        ms
+compute-raw        correct           200      0      0      0      0    2468.0
+compute-raw        none              200    178      0      0    200    5868.2
+compute-war        correct           200      0      0      0      0    2388.0
+compute-war        none              200    200      0      0    200    2246.4
+compute-waw        correct           200      0      0      0      0    2251.6
+compute-waw        none              200    200      0      0    200    2321.9
+indirect-dispatch  correct           200      0      0      0      0      90.9
+indirect-dispatch  none              200    200      0      0    200     131.4
+indirect-dispatch  weak              200      0      0      0    200     152.2
+indirect-draw      correct           200      0      0      0      0      80.8
+indirect-draw      none              200    200      0      0    200      82.0
+indirect-draw      weak              200      0      0      0    200      81.9
+index              correct           200      0      0      0      0    3071.0
+index              none              200    200      0      0    200    3120.1
+index              weak              200      0      0      0    200    3314.8
+vertex-pull        correct           200      0      0      0      0    2272.6
+vertex-pull        none              200    200      0      0    200    5351.9
+vertex-pull        weak              200      0      0      0    200    2307.4
+render-sample      correct           200      0      0      0      0   11914.0
+render-sample      none              200    200      0      0    200    8219.2
+render-sample      weak              200      0      0      0    200    9243.2
+render-copy        correct           200      0      0      0      0   12321.3
+render-copy        none              200    200      0      0    200    8370.1
+render-render      correct           200      0      0      0      0    9325.5
+render-render      none              200      0      0      0    400    9933.1
+copy-sample        correct           200      0      0      0      0    8276.3
+copy-sample        none              200    200      0      0    200    8199.9
+copy-copy          correct           200      0      0      0      0    2053.5
+copy-copy          none              200      0      0      0    200    2089.7
+host-write         correct           200      0      0      0      0    2474.2
+host-write         none              200    200      0      0    200    2384.1
+readback           correct           200      0      0      0      0    6327.0
+readback           nowait            200    200      0      0    200    5599.6
+readback           nohostbarrier     200      0      0      0    200    6168.8
+descriptor-reuse   correct           200      0      0      0      0   24871.4
+descriptor-reuse   none              200    200      0      0    200   24698.9
+alias              correct           200      0      0      0      0    8232.8
+alias              nobarrier         200      0      0      0    600    8277.2
+alias              noinit            200      0      0      0    200    8295.4
+timeline           correct           200      0      0      0      0    2430.0
+timeline           none              200      0      0      0    200    2429.0
+cross-queue        correct           200      0      0      0      0    2411.4
+cross-queue        none              200    200      0      0    200    6169.9
