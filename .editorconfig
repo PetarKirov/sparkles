@@ -111,6 +111,14 @@ end_of_line = unset
 insert_final_newline = unset
 trim_trailing_whitespace = unset
 
+# Compiled Metal libraries (metallibs), checked in beside the SPIR-V the same
+# Slang sources compile to (docs/research/rhi/experiments/*/shaders/metallib/).
+[*.metallib]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+
 # Disable indent checking for markdown - code blocks may have intentional
 # spacing for visual output examples
 [*.md]
@@ -198,6 +206,11 @@ indent_size = unset
 # (compiler, test-runner and benchmark output): verbatim logs, whose
 # indentation is the tool's.
 [docs/research/{ui-authoring,ui-layout,ui-virtualization}/experiments/**/{out,results,probes}/*.{txt,log}]
+indent_size = unset
+
+# The RHI prototypes' validation-layer logs: verbatim, tabs and all.
+[docs/research/rhi/experiments/**/results/*.txt]
+indent_style = unset
 indent_size = unset
 
 # The immediate-mode large-view probes' C and C++ sources, as measured: their
