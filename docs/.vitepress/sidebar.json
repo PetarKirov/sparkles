@@ -1727,6 +1727,64 @@
         ]
       },
       {
+        "text": "RHI (draft)",
+        "collapsed": true,
+        "items": [
+          {
+            "text": "Specification",
+            "link": "/specs/rhi/SPEC"
+          },
+          {
+            "text": "Memory",
+            "link": "/specs/rhi/memory"
+          },
+          {
+            "text": "Descriptor Heaps",
+            "link": "/specs/rhi/descriptors"
+          },
+          {
+            "text": "Pipelines & Shaders",
+            "link": "/specs/rhi/pipelines"
+          },
+          {
+            "text": "Commands & Synchronization",
+            "link": "/specs/rhi/commands"
+          },
+          {
+            "text": "Submission & Device Loss",
+            "link": "/specs/rhi/submission"
+          },
+          {
+            "text": "Presentation",
+            "link": "/specs/rhi/presentation"
+          },
+          {
+            "text": "Backends",
+            "link": "/specs/rhi/backends"
+          },
+          {
+            "text": "Debug Mode",
+            "link": "/specs/rhi/debug"
+          },
+          {
+            "text": "Range Allocators",
+            "link": "/specs/rhi/range-alloc"
+          },
+          {
+            "text": "Delivery Plan",
+            "link": "/specs/rhi/PLAN"
+          },
+          {
+            "text": "Testing & Evidence",
+            "link": "/specs/rhi/testing"
+          },
+          {
+            "text": "Decisions",
+            "link": "/specs/rhi/decisions"
+          }
+        ]
+      },
+      {
         "text": "Vulkan Canvas (proposal)",
         "collapsed": true,
         "items": [
