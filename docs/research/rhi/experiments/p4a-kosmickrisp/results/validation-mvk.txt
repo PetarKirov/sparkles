@@ -1,0 +1,930 @@
+## P1 tests (-c unittest-di)
+ ✓ nga.api nga.api.getTextureFormatInfo.blocks
+ ✓ nga.api nga.api.flags.orKeepsEnumType
+ ✓ nga.api nga.api.gpuRange.fromHeap
+ ✓ tests_api nga.api.defaultEntryPointIsMain
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x7cd6d8e700
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+NoGraphicsAPI validation [VUID-vkCreateDescriptorSetLayout-support-09582]: vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+ ✓ tests_command_addresses nga.commandAddresses.indexedIndirectOffsetsAndStrides
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x7cd6d38460
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+NoGraphicsAPI validation [VUID-vkCreateDescriptorSetLayout-support-09582]: vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+ ✓ tests_render_continuation nga.renderContinuation.parallelSegmentsTimestampsPoolReuse
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x7cd6d8e620
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+NoGraphicsAPI validation [VUID-vkCreateDescriptorSetLayout-support-09582]: vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+NoGraphicsAPI validation [mvk-error]: VK_ERROR_INITIALIZATION_FAILED: Shader library compile failed (Error code 3):
+program_source:203:18: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    ulong _103 = reinterpret_cast<ulong>(_102->seed);
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:214:22: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+        ulong _110 = reinterpret_cast<ulong>(root->values.data[i]);
+                     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:221:56: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    bool _116 = inst_buffer_device_address_align(535u, reinterpret_cast<ulong>(root->output_index), 0u, 4u, _128);
+                                                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:226:18: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    ulong _123 = reinterpret_cast<ulong>(root->_output[_91]);
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.
+NoGraphicsAPI validation [mvk-error]: VK_ERROR_INITIALIZATION_FAILED: Compute shader function could not be compiled into pipeline. See previous logged error.
+NoGraphicsAPI validation [mvk-error]: VK_ERROR_INITIALIZATION_FAILED: Shader library compile failed (Error code 3):
+program_source:222:56: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    bool _181 = inst_buffer_device_address_align(539u, reinterpret_cast<ulong>(_158->first_index), 0u, 4u, _229);
+                                                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:223:18: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    ulong _182 = reinterpret_cast<ulong>(_158->destination[gl_GlobalInvocationID.x].output_index);
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:228:56: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    bool _191 = inst_buffer_device_address_align(604u, reinterpret_cast<ulong>(_158->seed), 0u, 4u, _229);
+                                                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:229:18: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    ulong _192 = reinterpret_cast<ulong>(_158->destination[gl_GlobalInvocationID.x].seed);
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:243:60: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+        bool _202 = inst_buffer_device_address_align(727u, reinterpret_cast<ulong>(root->seed), 0u, 4u, _229);
+                                                           ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:244:22: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+        ulong _203 = reinterpret_cast<ulong>(root->destination[gl_GlobalInvocationID.x].values.data[i]);
+                     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:257:22: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+        ulong _211 = reinterpret_cast<ulong>(_136->dispatch_arguments[0]);
+                     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:262:22: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+        ulong _218 = reinterpret_cast<ulong>(_136->dispatch_arguments[1]);
+                     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:267:22: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+        ulong _225 = reinterpret_cast<ulong>(_136->dispatch_arguments[2]);
+                     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.
+NoGraphicsAPI validation [mvk-error]: VK_ERROR_INITIALIZATION_FAILED: Compute shader function could not be compiled into pipeline. See previous logged error.
+ ✓ tests_root_data nga.rootData.gpuWrittenRootsAndIndirectArguments
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x7cd6d38400
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+NoGraphicsAPI validation [VUID-vkCreateDescriptorSetLayout-support-09582]: vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+NoGraphicsAPI validation [mvk-error]: VK_ERROR_INITIALIZATION_FAILED: Shader library compile failed (Error code 3):
+program_source:203:18: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    ulong _103 = reinterpret_cast<ulong>(_102->seed);
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:214:22: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+        ulong _110 = reinterpret_cast<ulong>(root->values.data[i]);
+                     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:221:56: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    bool _116 = inst_buffer_device_address_align(535u, reinterpret_cast<ulong>(root->output_index), 0u, 4u, _128);
+                                                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:226:18: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    ulong _123 = reinterpret_cast<ulong>(root->_output[_91]);
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.
+NoGraphicsAPI validation [mvk-error]: VK_ERROR_INITIALIZATION_FAILED: Compute shader function could not be compiled into pipeline. See previous logged error.
+NoGraphicsAPI validation [mvk-error]: VK_ERROR_INITIALIZATION_FAILED: Shader library compile failed (Error code 3):
+program_source:222:56: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    bool _181 = inst_buffer_device_address_align(539u, reinterpret_cast<ulong>(_158->first_index), 0u, 4u, _229);
+                                                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:223:18: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    ulong _182 = reinterpret_cast<ulong>(_158->destination[gl_GlobalInvocationID.x].output_index);
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:228:56: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    bool _191 = inst_buffer_device_address_align(604u, reinterpret_cast<ulong>(_158->seed), 0u, 4u, _229);
+                                                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:229:18: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    ulong _192 = reinterpret_cast<ulong>(_158->destination[gl_GlobalInvocationID.x].seed);
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:243:60: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+        bool _202 = inst_buffer_device_address_align(727u, reinterpret_cast<ulong>(root->seed), 0u, 4u, _229);
+                                                           ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:244:22: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+        ulong _203 = reinterpret_cast<ulong>(root->destination[gl_GlobalInvocationID.x].values.data[i]);
+                     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:257:22: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+        ulong _211 = reinterpret_cast<ulong>(_136->dispatch_arguments[0]);
+                     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:262:22: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+        ulong _218 = reinterpret_cast<ulong>(_136->dispatch_arguments[1]);
+                     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:267:22: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+        ulong _225 = reinterpret_cast<ulong>(_136->dispatch_arguments[2]);
+                     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.
+NoGraphicsAPI validation [mvk-error]: VK_ERROR_INITIALIZATION_FAILED: Compute shader function could not be compiled into pipeline. See previous logged error.
+ ✓ tests_root_data nga.rootData.aligned
+ ⊘ tests_root_data nga.rootData.dShader (P5's D shaders target the descriptor heap; no emulation variant)
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x7cd6d8e600
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+NoGraphicsAPI validation [VUID-vkCreateDescriptorSetLayout-support-09582]: vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+NoGraphicsAPI validation [mvk-error]: VK_ERROR_INITIALIZATION_FAILED: Shader library compile failed (Error code 3):
+program_source:366:75: error: no member named 'm_645' in 'spvDescriptorSetBuffer7'; did you mean 'm_648'?
+    device auto& _645 = *(device _643* )((device char* )spvDescriptorSet7.m_645 + spvDynamicOffsets[1]);
+                                                                          ^~~~~
+                                                                          m_648
+program_source:229:18: note: 'm_648' declared here
+    device _646* m_648 [[id(10)]];
+                 ^
+program_source:371:18: error: reinterpret_cast from 'float' to 'ulong' (aka 'unsigned long') is not allowed
+    ulong _265 = reinterpret_cast<ulong>(_229->scalar);
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:374:18: error: reinterpret_cast from 'float' to 'ulong' (aka 'unsigned long') is not allowed
+    ulong _271 = reinterpret_cast<ulong>(_229->_output[gl_LocalInvocationIndex].scalar);
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:379:56: error: reinterpret_cast from vector 'float4' (vector of 4 'float' values) to scalar 'ulong' (aka 'unsigned long') of different size
+    bool _282 = inst_buffer_device_address_align(826u, reinterpret_cast<ulong>(_229->vector), 0u, 4u, _349);
+                                                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:380:18: error: reinterpret_cast from vector 'float3' (vector of 3 'float' values) to scalar 'ulong' (aka 'unsigned long') of different size
+    ulong _283 = reinterpret_cast<ulong>(float3(_229->_output[gl_LocalInvocationIndex].vector));
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:385:56: error: reinterpret_cast from vector 'float4' (vector of 4 'float' values) to scalar 'ulong' (aka 'unsigned long') of different size
+    bool _293 = inst_buffer_device_address_align(875u, reinterpret_cast<ulong>(_229->color), 0u, 4u, _349);
+                                                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:386:18: error: reinterpret_cast from vector 'float4' (vector of 4 'float' values) to scalar 'ulong' (aka 'unsigned long') of different size
+    ulong _294 = reinterpret_cast<ulong>(_229->_output[gl_LocalInvocationIndex].color);
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:391:56: error: reinterpret_cast from vector 'float4' (vector of 4 'float' values) to scalar 'ulong' (aka 'unsigned long') of different size
+    bool _303 = inst_buffer_device_address_align(926u, reinterpret_cast<ulong>(_229->matrix.data[0u]), 0u, 4u, _349);
+                                                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:392:56: error: reinterpret_cast from vector 'float4' (vector of 4 'float' values) to scalar 'ulong' (aka 'unsigned long') of different size
+    bool _306 = inst_buffer_device_address_align(937u, reinterpret_cast<ulong>(_229->matrix.data[1u]), 0u, 4u, _349);
+                                                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:393:56: error: reinterpret_cast from vector 'float4' (vector of 4 'float' values) to scalar 'ulong' (aka 'unsigned long') of different size
+    bool _309 = inst_buffer_device_address_align(948u, reinterpret_cast<ulong>(_229->matrix.data[2u]), 0u, 4u, _349);
+                                                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:395:18: error: reinterpret_cast from 'device _MatrixStorage_float3x3c' to 'ulong' (aka 'unsigned long') is not allowed
+    ulong _310 = reinterpret_cast<ulong>(_229->_output[gl_LocalInvocationIndex].matrix);
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:400:57: error: reinterpret_cast from vector 'float4' (vector of 4 'float' values) to scalar 'ulong' (aka 'unsigned long') of different size
+    bool _321 = inst_buffer_device_address_align(1072u, reinterpret_cast<ulong>(_229->matrix.data[0u]), 0u, 4u, _349);
+                                                        ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:401:57: error: reinterpret_cast from vector 'float4' (vector of 4 'float' values) to scalar 'ulong' (aka 'unsigned long') of different size
+    bool _324 = inst_buffer_device_address_align(1083u, reinterpret_cast<ulong>(_229->matrix.data[1u]), 0u, 4u, _349);
+                                                        ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:402:57: error: reinterpret_cast from vector 'float4' (vector of 4 'float' values) to scalar 'ulong' (aka 'unsigned long') of different size
+    bool _327 = inst_buffer_device_address_align(1094u, reinterpret_cast<ulong>(_229->matrix.data[2u]), 0u, 4u, _349);
+                                                        ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:403:18: error: reinterpret_cast from vector 'float3' (vector of 3 'float' values) to scalar 'ulong' (aka 'unsigned long') of different size
+    ulong _328 = reinterpret_cast<ulong>(float3(_229->_output[gl_LocalInvocationIndex].transformed));
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:407:57: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    bool _334 = inst_buffer_device_address_align(1121u, reinterpret_cast<ulong>(_229->texture_base), 0u, 4u, _349);
+                                                        ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:410:57: error: reinterpret_cast from 'uint' (aka 'unsigned int') to 'ulong' (aka 'unsigned long') is not allowed
+    bool _340 = inst_buffer_device_address_align(1180u, reinterpret_cast<ulong>(_229->sampler_base), 0u, 4u, _349);
+                                                        ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+program_source:414:102: error: use of undeclared identifier '_618'
+    inst_post_process_descriptor_index(0u, 2u, _179, 8192u, 183u, 1227u, (*spvDescriptorSet7.m_614), _618);
+                                                                                                     ^
+program_source:415:18: error: reinterpret_cast from vector 'float4' (vector of 4 'float' values) to scalar 'ulong' (aka 'unsigned long') of different size
+    ulong _341 = reinterpret_cast<ulong>(_229->sampled[gl_LocalInvocationIndex]);
+                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.
+NoGraphicsAPI validation [mvk-error]: VK_ERROR_INITIALIZATION_FAILED: Compute shader function could not be compiled into pipeline. See previous logged error.
+ ✓ tests_shader_abi nga.shaderAbi.rootLayoutPointersDescriptorSlots
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x7cd6d38320
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+NoGraphicsAPI validation [VUID-vkCreateDescriptorSetLayout-support-09582]: vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+ ✓ tests_texture_copy nga.textureCopy.pitchRoundTrips
+
+Summary: 10 passed, 0 failed, 1 skipped in 399ms
+## P1 benchmark, N = 1000
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x75870f1ca0
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+# NoGraphicsAPI D port, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000        1904.7      1904.7     1811.6     297.7       262.5  15
+# raw record_ns: 1922500 1946800 1925900 1904700 1893500 1928800 1915400 1940400 1859100 2196100 1849500 1894900 1893100 1859100 1811600
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000          20.5        20.5       16.7      58.7       106.5  15
+## P2 painter: gallery-decoration
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x79551508c0
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+# gallery-decoration on Apple M4 Max, 4 frames
+## P2 painter: gallery-overlays
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x76ab086a60
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+# gallery-overlays on Apple M4 Max, 4 frames
+## P2 painter: gallery-primitives
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x775908e2a0
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+# gallery-primitives on Apple M4 Max, 4 frames
+## P2 painter: gallery-table
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x798d144980
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+# gallery-table on Apple M4 Max, 4 frames
+## P2 painter: source-view-2
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x756940e260
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+# source-view-2 on Apple M4 Max, 4 frames
+## P2 painter: source-view
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x7617120460
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+# source-view on Apple M4 Max, 4 frames
+## P2 painter: synthetic
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x77d8c26a20
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+# synthetic on Apple M4 Max, 4 frames
+## P2 painter: terminal
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x748cc4a9c0
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+# terminal on Apple M4 Max, 130 frames
+## P2 painter: text-demos-bubbles
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x77df158c40
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+# text-demos-bubbles on Apple M4 Max, 4 frames
+text-demos-bubbles/f000: 52 runs (0 erase), 2200 quads [solid:4 rounded:45 glyph:2144 colourGlyph:2 image:1 shadow:4], 3 uploads: 99.9999% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 602,382)
+text-demos-bubbles/f001: 52 runs (0 erase), 2200 quads [solid:4 rounded:45 glyph:2144 colourGlyph:2 image:1 shadow:4], 0 uploads: 99.9999% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 602,382)
+text-demos-bubbles/f002: 52 runs (0 erase), 2200 quads [solid:4 rounded:45 glyph:2144 colourGlyph:2 image:1 shadow:4], 0 uploads: 99.9999% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 602,382)
+text-demos-bubbles/f003: 52 runs (0 erase), 2200 quads [solid:4 rounded:45 glyph:2144 colourGlyph:2 image:1 shadow:4], 0 uploads: 99.9999% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 602,382)
+## P2 painter: text-demos-editorial
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x7c0ec3eaa0
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+# text-demos-editorial on Apple M4 Max, 4 frames
+text-demos-editorial/f000: 23 runs (0 erase), 1487 quads [solid:5 rounded:2 glyph:1464 image:6 shadow:10], 7 uploads: 99.9996% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 1005,354)
+text-demos-editorial/f001: 23 runs (0 erase), 1487 quads [solid:5 rounded:2 glyph:1464 image:6 shadow:10], 0 uploads: 99.9995% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 548,158)
+text-demos-editorial/f002: 23 runs (0 erase), 1487 quads [solid:5 rounded:2 glyph:1464 image:6 shadow:10], 0 uploads: 99.9997% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 960,558)
+text-demos-editorial/f003: 23 runs (0 erase), 1487 quads [solid:5 rounded:2 glyph:1464 image:6 shadow:10], 0 uploads: 99.9997% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 960,558)
+## P2 painter: text-demos-richtext
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x7c3c805080
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+# text-demos-richtext on Apple M4 Max, 4 frames
+## P2 painter: text-lab-noloupe
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x7c52dc0520
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+# text-lab-noloupe on Apple M4 Max, 4 frames
+## P2 painter: text-lab
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x76a2c48ea0
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+	Mesh Shading validation option was enabled, but the meshShader feature is not supported. [Disabling gpuav_mesh_shading]
+
+
+Validation Error: [ VUID-vkCreateDescriptorSetLayout-support-09582 ] | MessageID = 0xdf058cf0
+vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+
+# text-lab on Apple M4 Max, 4 frames
+text-lab/f000: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 2 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92562 px Δ>8 (first at 8,312)
+text-lab/f001: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92562 px Δ>8 (first at 8,312)
+text-lab/f002: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92562 px Δ>8 (first at 8,312)
+text-lab/f003: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92562 px Δ>8 (first at 8,312)

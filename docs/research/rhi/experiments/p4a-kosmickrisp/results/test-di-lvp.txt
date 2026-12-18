@@ -1,0 +1,442 @@
+# P1 -c unittest-di (heap emulation) on Mesa 26.2.5 lvp, Linux, 2026-12-17, under VK_LAYER_KHRONOS_validation (sync validation, GPU-AV):
+# VK_DRIVER_FILES=$(rhi_icd lvp) VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation ... dub test -c unittest-di -- -t 1 -e probe   (p1-nga-port)
+ ✓ nga.api nga.api.getTextureFormatInfo.blocks
+ ✓ nga.api nga.api.flags.orKeepsEnumType
+ ✓ nga.api nga.api.gpuRange.fromHeap
+ ✓ nga.vulkan.state nga.vulkan.growArray
+ ✓ tests_api nga.api.defaultEntryPointIsMain
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x72d8a80841e0
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+ ✓ tests_command_addresses nga.commandAddresses.indexedIndirectOffsetsAndStrides
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x72d8a80d5db0
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+ ✓ tests_device_selection nga.textureHeap.placementOffsetsChecked
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x72d8a8182fa0
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+ ✓ tests_device_selection nga.gpuHeap.cpuPointerByType
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x72d8a800b600
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+ ✓ tests_render_continuation nga.renderContinuation.parallelSegmentsTimestampsPoolReuse
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x72d8a803e680
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+ ✓ tests_root_data nga.rootData.gpuWrittenRootsAndIndirectArguments
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x72d8a8184930
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+ ✓ tests_root_data nga.rootData.aligned
+ ⊘ tests_root_data nga.rootData.dShader (P5's D shaders target the descriptor heap; no emulation variant)
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x72d8a8187ca0
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+ ✓ tests_shader_abi nga.shaderAbi.rootLayoutPointersDescriptorSlots
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x72d8a8199e10
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+ ✓ tests_shader_abi nga.shaderAbi.concurrentDisjointSlots
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x72d8a80edfd0
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+ ✓ tests_texture_copy nga.textureCopy.pitchRoundTrips
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x7172b80841e0
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x7172b812f9b0
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x7172b8010d20
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+
+NoGraphicsAPI validation [WARNING-Setting-Limit-Adjusted]: vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+ ✓ tests_device_selection nga.deviceSelection.namesWhatIsMissing
+
+Summary: 15 passed, 0 failed, 1 skipped in 747ms

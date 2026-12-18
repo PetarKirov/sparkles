@@ -1,0 +1,114 @@
+## -c unittest-di (heap emulation, descriptor-indexing SPIR-V)
+ ✓ nga.api nga.api.getTextureFormatInfo.blocks
+ ✓ nga.api nga.api.flags.orKeepsEnumType
+ ✓ nga.api nga.api.gpuRange.fromHeap
+ ✓ tests_api nga.api.defaultEntryPointIsMain
+ ✓ tests_command_addresses nga.commandAddresses.indexedIndirectOffsetsAndStrides
+ ✓ tests_render_continuation nga.renderContinuation.parallelSegmentsTimestampsPoolReuse
+ ✓ tests_root_data nga.rootData.gpuWrittenRootsAndIndirectArguments
+ ✓ tests_root_data nga.rootData.aligned
+ ⊘ tests_root_data nga.rootData.dShader (P5's D shaders target the descriptor heap; no emulation variant)
+ ✗ tests_shader_abi nga.shaderAbi.rootLayoutPointersDescriptorSlots
+    core.exception.AssertError thrown from src/nga/vulkan/emulation.d:468: `assert(source && destination && (source.state == destination.state))` failed
+    466 │ {
+    467 │     auto source = cast(SamplerDescriptorHeapState*) sourceConst;
+  > 468 │     assert(source && destination && source.state == destination.state);
+    469 │     assert(sourceIndex <= source.capacity && count <= source.capacity - sourceIndex);
+    470 │     assert(destinationIndex <= destination.capacity && count <= destination.capacity - destinationIndex);
+    --- stack trace ---
+    2   p1-nga-port-test-unittest-di        0x000000010473a8e7 _d_createTrace + 67
+    3   p1-nga-port-test-unittest-di        0x000000010473b31f _d_throw_exception + 187
+    5   p1-nga-port-test-unittest-di        0x00000001046280cf nothrow @nogc void nga.vulkan.emulation.copyEmulatedSamplerDescriptors(const(nga.vulkan.state.SamplerDescriptorHeapState)*, uint, nga.vulkan.state.SamplerDescriptorHeapState*, uint, uint) + 1135
+    6   p1-nga-port-test-unittest-di        0x0000000104618d4f nothrow @nogc void nga.vulkan.backend.copySamplerDescriptors(const(nga.api.SamplerDescriptorHeap)*, uint, nga.api.SamplerDescriptorHeap*, uint, uint) + 99
+    7   p1-nga-port-test-unittest-di        0x00000001046174f3 bool tests_shader_abi.testShaderAbi(nga.api.Device*) + 1867
+    8   p1-nga-port-test-unittest-di        0x0000000104619717 void tests_shader_abi.__unittest_L155_C9().__lambda_L157_C16() + 115
+    9   p1-nga-port-test-unittest-di        0x000000010461d973 nothrow void tests_common.onBigStack(scope void delegate()).__lambda_L37_C30() + 27
+    11  libsystem_pthread.dylib             0x000000019c7dcce3 _pthread_start + 135
+    12  libsystem_pthread.dylib             0x000000019c7d7ccf thread_start + 7
+ ✓ tests_texture_copy nga.textureCopy.pitchRoundTrips
+
+Summary: 9 passed, 1 failed, 1 skipped in 81ms
+
+Failed tests (1):
+ ✗ tests_shader_abi nga.shaderAbi.rootLayoutPointersDescriptorSlots
+    core.exception.AssertError thrown from src/nga/vulkan/emulation.d:468: `assert(source && destination && (source.state == destination.state))` failed
+    466 │ {
+    467 │     auto source = cast(SamplerDescriptorHeapState*) sourceConst;
+  > 468 │     assert(source && destination && source.state == destination.state);
+    469 │     assert(sourceIndex <= source.capacity && count <= source.capacity - sourceIndex);
+    470 │     assert(destinationIndex <= destination.capacity && count <= destination.capacity - destinationIndex);
+    --- stack trace ---
+    2   p1-nga-port-test-unittest-di        0x000000010473a8e7 _d_createTrace + 67
+    3   p1-nga-port-test-unittest-di        0x000000010473b31f _d_throw_exception + 187
+    5   p1-nga-port-test-unittest-di        0x00000001046280cf nothrow @nogc void nga.vulkan.emulation.copyEmulatedSamplerDescriptors(const(nga.vulkan.state.SamplerDescriptorHeapState)*, uint, nga.vulkan.state.SamplerDescriptorHeapState*, uint, uint) + 1135
+    6   p1-nga-port-test-unittest-di        0x0000000104618d4f nothrow @nogc void nga.vulkan.backend.copySamplerDescriptors(const(nga.api.SamplerDescriptorHeap)*, uint, nga.api.SamplerDescriptorHeap*, uint, uint) + 99
+    7   p1-nga-port-test-unittest-di        0x00000001046174f3 bool tests_shader_abi.testShaderAbi(nga.api.Device*) + 1867
+    8   p1-nga-port-test-unittest-di        0x0000000104619717 void tests_shader_abi.__unittest_L155_C9().__lambda_L157_C16() + 115
+    9   p1-nga-port-test-unittest-di        0x000000010461d973 nothrow void tests_common.onBigStack(scope void delegate()).__lambda_L37_C30() + 27
+    11  libsystem_pthread.dylib             0x000000019c7dcce3 _pthread_start + 135
+    12  libsystem_pthread.dylib             0x000000019c7d7ccf thread_start + 7
+
+To rerun:
+  dub test :p1-nga-port -- -i "nga.shaderAbi.rootLayoutPointersDescriptorSlots"
+Error Program exited with code 1
+## -c unittest (descriptor-heap SPIR-V: every GPU test must skip)
+ ✓ nga.api nga.api.getTextureFormatInfo.blocks
+ ✓ nga.api nga.api.flags.orKeepsEnumType
+ ✓ nga.api nga.api.gpuRange.fromHeap
+ ✓ tests_api nga.api.defaultEntryPointIsMain
+ ⊘ tests_command_addresses nga.commandAddresses.indexedIndirectOffsetsAndStrides (Required Vulkan device, memory, or display capabilities are unavailable.)
+ ⊘ tests_render_continuation nga.renderContinuation.parallelSegmentsTimestampsPoolReuse (Required Vulkan device, memory, or display capabilities are unavailable.)
+ ⊘ tests_root_data nga.rootData.gpuWrittenRootsAndIndirectArguments (Required Vulkan device, memory, or display capabilities are unavailable.)
+ ⊘ tests_root_data nga.rootData.aligned (Required Vulkan device, memory, or display capabilities are unavailable.)
+ ⊘ tests_root_data nga.rootData.dShader (Required Vulkan device, memory, or display capabilities are unavailable.)
+ ⊘ tests_shader_abi nga.shaderAbi.rootLayoutPointersDescriptorSlots (Required Vulkan device, memory, or display capabilities are unavailable.)
+ ⊘ tests_texture_copy nga.textureCopy.pitchRoundTrips (Required Vulkan device, memory, or display capabilities are unavailable.)
+
+Summary: 4 passed, 0 failed, 7 skipped in 20ms
+## NGA_EMULATION_IGNORE_LAYOUT_SUPPORT=1
+## -c unittest-di (heap emulation, descriptor-indexing SPIR-V)
+ ✓ nga.api nga.api.getTextureFormatInfo.blocks
+ ✓ nga.api nga.api.flags.orKeepsEnumType
+ ✓ nga.api nga.api.gpuRange.fromHeap
+ ✓ tests_api nga.api.defaultEntryPointIsMain
+NoGraphicsAPI validation [VUID-vkCreateDescriptorSetLayout-support-09582]: vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+ ✓ tests_command_addresses nga.commandAddresses.indexedIndirectOffsetsAndStrides
+NoGraphicsAPI validation [VUID-vkCreateDescriptorSetLayout-support-09582]: vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+ ✓ tests_render_continuation nga.renderContinuation.parallelSegmentsTimestampsPoolReuse
+NoGraphicsAPI validation [VUID-vkCreateDescriptorSetLayout-support-09582]: vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+ ✓ tests_root_data nga.rootData.gpuWrittenRootsAndIndirectArguments
+NoGraphicsAPI validation [VUID-vkCreateDescriptorSetLayout-support-09582]: vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+ ✓ tests_root_data nga.rootData.aligned
+ ⊘ tests_root_data nga.rootData.dShader (P5's D shaders target the descriptor heap; no emulation variant)
+NoGraphicsAPI validation [VUID-vkCreateDescriptorSetLayout-support-09582]: vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+ ✓ tests_shader_abi nga.shaderAbi.rootLayoutPointersDescriptorSlots
+NoGraphicsAPI validation [VUID-vkCreateDescriptorSetLayout-support-09582]: vkCreateDescriptorSetLayout(): pCreateInfo was passed to vkGetDescriptorSetLayoutSupport which reported this layout is not supported.
+The layout has 139264 total descriptors which is more than maxPerSetDescriptors (1212).
+The Vulkan spec states: If the descriptor layout exceeds the limits reported through the physical device limits, then vkGetDescriptorSetLayoutSupport must have returned VkDescriptorSetLayoutSupport with support equal to VK_TRUE for pCreateInfo (https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html#VUID-vkCreateDescriptorSetLayout-support-09582)
+ ✓ tests_texture_copy nga.textureCopy.pitchRoundTrips
+
+Summary: 10 passed, 0 failed, 1 skipped in 89ms
+## -c unittest (descriptor-heap SPIR-V: every GPU test must skip)
+ ✓ nga.api nga.api.getTextureFormatInfo.blocks
+ ✓ nga.api nga.api.flags.orKeepsEnumType
+ ✓ nga.api nga.api.gpuRange.fromHeap
+ ✓ tests_api nga.api.defaultEntryPointIsMain
+ ⊘ tests_command_addresses nga.commandAddresses.indexedIndirectOffsetsAndStrides (Required Vulkan device, memory, or display capabilities are unavailable.)
+ ⊘ tests_render_continuation nga.renderContinuation.parallelSegmentsTimestampsPoolReuse (Required Vulkan device, memory, or display capabilities are unavailable.)
+ ⊘ tests_root_data nga.rootData.gpuWrittenRootsAndIndirectArguments (Required Vulkan device, memory, or display capabilities are unavailable.)
+ ⊘ tests_root_data nga.rootData.aligned (Required Vulkan device, memory, or display capabilities are unavailable.)
+ ⊘ tests_root_data nga.rootData.dShader (Required Vulkan device, memory, or display capabilities are unavailable.)
+ ⊘ tests_shader_abi nga.shaderAbi.rootLayoutPointersDescriptorSlots (Required Vulkan device, memory, or display capabilities are unavailable.)
+ ⊘ tests_texture_copy nga.textureCopy.pitchRoundTrips (Required Vulkan device, memory, or display capabilities are unavailable.)
+
+Summary: 4 passed, 0 failed, 7 skipped in 20ms

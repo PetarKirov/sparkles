@@ -1,0 +1,18 @@
+# probe.cost.descriptorWritesAndCopies (-b bench), ns per slot, medians of 9 passes over
+# 4096 texture slots and 256 sampler slots; three processes each.
+## KosmicKrisp (Mesa 26.2.5), Apple M4 Max, heap emulation (-c unittest-di)
+PROBE cost on Apple M4 Max (heap emulation): ns per sampled-texture write 558, storage-texture write 718, texture copy 192, sampler write 12
+PROBE cost on Apple M4 Max (heap emulation): ns per sampled-texture write 561, storage-texture write 724, texture copy 200, sampler write 12
+PROBE cost on Apple M4 Max (heap emulation): ns per sampled-texture write 568, storage-texture write 732, texture copy 199, sampler write 12
+## MoltenVK 1.4.2, Apple M4 Max, heap emulation, NGA_EMULATION_IGNORE_LAYOUT_SUPPORT=1
+PROBE cost on Apple M4 Max (heap emulation): ns per sampled-texture write 65, storage-texture write 89, texture copy 48, sampler write 20
+PROBE cost on Apple M4 Max (heap emulation): ns per sampled-texture write 62, storage-texture write 89, texture copy 49, sampler write 20
+PROBE cost on Apple M4 Max (heap emulation): ns per sampled-texture write 64, storage-texture write 87, texture copy 47, sampler write 20
+## RADV (Mesa 26.2.5), Ryzen 9 7940HX + RX 9070 XT, descriptor heap (-c unittest), for reference
+PROBE cost on AMD Radeon RX 9070 XT (RADV GFX1201) (descriptor heap): ns per sampled-texture write 126, storage-texture write 126, texture copy 1, sampler write 57
+PROBE cost on AMD Radeon RX 9070 XT (RADV GFX1201) (descriptor heap): ns per sampled-texture write 216, storage-texture write 245, texture copy 2, sampler write 86
+PROBE cost on AMD Radeon RX 9070 XT (RADV GFX1201) (descriptor heap): ns per sampled-texture write 126, storage-texture write 125, texture copy 1, sampler write 56
+## lavapipe (Mesa 26.2.5), Ryzen 9 7940HX, descriptor heap (-c unittest), for reference
+PROBE cost on llvmpipe (LLVM 21.1.8, 256 bits) (descriptor heap): ns per sampled-texture write 162, storage-texture write 165, texture copy 2, sampler write 57
+PROBE cost on llvmpipe (LLVM 21.1.8, 256 bits) (descriptor heap): ns per sampled-texture write 163, storage-texture write 165, texture copy 2, sampler write 58
+PROBE cost on llvmpipe (LLVM 21.1.8, 256 bits) (descriptor heap): ns per sampled-texture write 162, storage-texture write 164, texture copy 2, sampler write 58

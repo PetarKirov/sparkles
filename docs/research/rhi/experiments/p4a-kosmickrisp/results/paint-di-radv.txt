@@ -1,0 +1,31 @@
+# P2 painter-di (heap emulation) on Mesa 26.2.5 radv, Linux, 2026-12-17: ./build/p2-painter-di OUT/NAME.p2l --reference OUT/NAME per recording
+# gallery-decoration on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+(gallery-decoration: every other frame exact)
+# gallery-overlays on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+(gallery-overlays: every other frame exact)
+# gallery-primitives on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+(gallery-primitives: every other frame exact)
+# gallery-table on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+(gallery-table: every other frame exact)
+# source-view-2 on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+(source-view-2: every other frame exact)
+# source-view on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+(source-view: every other frame exact)
+# synthetic on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+(synthetic: every other frame exact)
+# terminal on AMD Radeon RX 9070 XT (RADV GFX1201), 130 frames
+(terminal: every other frame exact)
+# text-demos-bubbles on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+(text-demos-bubbles: every other frame exact)
+# text-demos-editorial on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+(text-demos-editorial: every other frame exact)
+# text-demos-richtext on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+(text-demos-richtext: every other frame exact)
+# text-lab-noloupe on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+(text-lab-noloupe: every other frame exact)
+# text-lab on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+text-lab/f000: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 2 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92562 px Δ>8 (first at 8,312)
+text-lab/f001: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92562 px Δ>8 (first at 8,312)
+text-lab/f002: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92562 px Δ>8 (first at 8,312)
+text-lab/f003: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92562 px Δ>8 (first at 8,312)
+(text-lab: every other frame exact)

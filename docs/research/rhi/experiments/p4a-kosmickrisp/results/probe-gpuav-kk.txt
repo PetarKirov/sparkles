@@ -1,0 +1,106 @@
+PROBE gpuav mode 0: texture slots 0..3
+PROBE gpuav mode 0: 0 validation messages
+ ✓ tests_heap_emulation_probe probe.gpuav.writtenSlots
+PROBE gpuav mode 1: texture slots 4..7
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-08114]: vkCmdDispatch(): (set = 0, binding = 2) Descriptor index 4 is uninitialized.
+Stage = Compute.  Global invocation ID (x, y, z) = (0, 0, 0)
+Command buffer (0x74b8900000)
+	Compute Dispatch Index 0
+Shader Module was passed in via VkPipelineShaderStageCreateInfo::pNext (internal ID 1)
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: Descriptors in each bound descriptor set, specified via vkCmdBindDescriptorSets, must be valid if they are accessed as described by descriptor validity by the VkPipeline bound to the pipeline bind point used by this command and the bound VkPipeline was not created with VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-08114)
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-08114]: vkCmdDispatch(): (set = 0, binding = 2) Descriptor index 5 is uninitialized.
+Stage = Compute.  Global invocation ID (x, y, z) = (1, 0, 0)
+Command buffer (0x74b8900000)
+	Compute Dispatch Index 0
+Shader Module was passed in via VkPipelineShaderStageCreateInfo::pNext (internal ID 1)
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: Descriptors in each bound descriptor set, specified via vkCmdBindDescriptorSets, must be valid if they are accessed as described by descriptor validity by the VkPipeline bound to the pipeline bind point used by this command and the bound VkPipeline was not created with VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-08114)
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-08114]: vkCmdDispatch(): (set = 0, binding = 2) Descriptor index 6 is uninitialized.
+Stage = Compute.  Global invocation ID (x, y, z) = (2, 0, 0)
+Command buffer (0x74b8900000)
+	Compute Dispatch Index 0
+Shader Module was passed in via VkPipelineShaderStageCreateInfo::pNext (internal ID 1)
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: Descriptors in each bound descriptor set, specified via vkCmdBindDescriptorSets, must be valid if they are accessed as described by descriptor validity by the VkPipeline bound to the pipeline bind point used by this command and the bound VkPipeline was not created with VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-08114)
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-08114]: vkCmdDispatch(): (set = 0, binding = 2) Descriptor index 7 is uninitialized.
+Stage = Compute.  Global invocation ID (x, y, z) = (3, 0, 0)
+Command buffer (0x74b8900000)
+	Compute Dispatch Index 0
+Shader Module was passed in via VkPipelineShaderStageCreateInfo::pNext (internal ID 1)
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: Descriptors in each bound descriptor set, specified via vkCmdBindDescriptorSets, must be valid if they are accessed as described by descriptor validity by the VkPipeline bound to the pipeline bind point used by this command and the bound VkPipeline was not created with VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-08114)
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-08114]: vkCmdDispatch(): the descriptor [VkDescriptorSet 0x2340000000234, Set 0, Binding 2, Index 4, variable "__slang_resource_heap"] is being used in dispatch but has never been updated via vkUpdateDescriptorSets() or a similar call.
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: Descriptors in each bound descriptor set, specified via vkCmdBindDescriptorSets, must be valid if they are accessed as described by descriptor validity by the VkPipeline bound to the pipeline bind point used by this command and the bound VkPipeline was not created with VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-08114)
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-08114]: vkCmdDispatch(): the descriptor [VkDescriptorSet 0x2340000000234, Set 0, Binding 2, Index 5, variable "__slang_resource_heap"] is being used in dispatch but has never been updated via vkUpdateDescriptorSets() or a similar call.
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: Descriptors in each bound descriptor set, specified via vkCmdBindDescriptorSets, must be valid if they are accessed as described by descriptor validity by the VkPipeline bound to the pipeline bind point used by this command and the bound VkPipeline was not created with VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-08114)
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-08114]: vkCmdDispatch(): the descriptor [VkDescriptorSet 0x2340000000234, Set 0, Binding 2, Index 6, variable "__slang_resource_heap"] is being used in dispatch but has never been updated via vkUpdateDescriptorSets() or a similar call.
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: Descriptors in each bound descriptor set, specified via vkCmdBindDescriptorSets, must be valid if they are accessed as described by descriptor validity by the VkPipeline bound to the pipeline bind point used by this command and the bound VkPipeline was not created with VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-08114)
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-08114]: vkCmdDispatch(): the descriptor [VkDescriptorSet 0x2340000000234, Set 0, Binding 2, Index 7, variable "__slang_resource_heap"] is being used in dispatch but has never been updated via vkUpdateDescriptorSets() or a similar call.
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: Descriptors in each bound descriptor set, specified via vkCmdBindDescriptorSets, must be valid if they are accessed as described by descriptor validity by the VkPipeline bound to the pipeline bind point used by this command and the bound VkPipeline was not created with VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-08114)
+PROBE gpuav mode 1: 8 validation messages
+ ✓ tests_heap_emulation_probe probe.gpuav.unwrittenSlots
+PROBE gpuav mode 2: texture slots 65552..65555
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-10068]: vkCmdDispatch(): (set = 0, binding = 2) Index of 65552 used to index descriptor array of length 65536.
+Stage = Compute.  Global invocation ID (x, y, z) = (0, 0, 0)
+Command buffer (0x74b51d4000)
+	Compute Dispatch Index 0
+Shader Module was passed in via VkPipelineShaderStageCreateInfo::pNext (internal ID 1)
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: For each array of resources that is used by a bound shader, the indices used to access members of the array must be less than the descriptor count for the identified binding in the descriptor sets used by this command (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-10068)
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-10068]: vkCmdDispatch(): (set = 0, binding = 2) Index of 65553 used to index descriptor array of length 65536.
+Stage = Compute.  Global invocation ID (x, y, z) = (1, 0, 0)
+Command buffer (0x74b51d4000)
+	Compute Dispatch Index 0
+Shader Module was passed in via VkPipelineShaderStageCreateInfo::pNext (internal ID 1)
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: For each array of resources that is used by a bound shader, the indices used to access members of the array must be less than the descriptor count for the identified binding in the descriptor sets used by this command (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-10068)
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-10068]: vkCmdDispatch(): (set = 0, binding = 2) Index of 65554 used to index descriptor array of length 65536.
+Stage = Compute.  Global invocation ID (x, y, z) = (2, 0, 0)
+Command buffer (0x74b51d4000)
+	Compute Dispatch Index 0
+Shader Module was passed in via VkPipelineShaderStageCreateInfo::pNext (internal ID 1)
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: For each array of resources that is used by a bound shader, the indices used to access members of the array must be less than the descriptor count for the identified binding in the descriptor sets used by this command (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-10068)
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-10068]: vkCmdDispatch(): (set = 0, binding = 2) Index of 65555 used to index descriptor array of length 65536.
+Stage = Compute.  Global invocation ID (x, y, z) = (3, 0, 0)
+Command buffer (0x74b51d4000)
+	Compute Dispatch Index 0
+Shader Module was passed in via VkPipelineShaderStageCreateInfo::pNext (internal ID 1)
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: For each array of resources that is used by a bound shader, the indices used to access members of the array must be less than the descriptor count for the identified binding in the descriptor sets used by this command (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-10068)
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-08114]: vkCmdDispatch(): the descriptor [VkDescriptorSet 0x45c000000045c, Set 0, Binding 2, Index 16, variable "__slang_resource_heap"] is being used in dispatch but has never been updated via vkUpdateDescriptorSets() or a similar call.
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: Descriptors in each bound descriptor set, specified via vkCmdBindDescriptorSets, must be valid if they are accessed as described by descriptor validity by the VkPipeline bound to the pipeline bind point used by this command and the bound VkPipeline was not created with VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-08114)
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-08114]: vkCmdDispatch(): the descriptor [VkDescriptorSet 0x45c000000045c, Set 0, Binding 2, Index 17, variable "__slang_resource_heap"] is being used in dispatch but has never been updated via vkUpdateDescriptorSets() or a similar call.
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: Descriptors in each bound descriptor set, specified via vkCmdBindDescriptorSets, must be valid if they are accessed as described by descriptor validity by the VkPipeline bound to the pipeline bind point used by this command and the bound VkPipeline was not created with VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-08114)
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-08114]: vkCmdDispatch(): the descriptor [VkDescriptorSet 0x45c000000045c, Set 0, Binding 2, Index 18, variable "__slang_resource_heap"] is being used in dispatch but has never been updated via vkUpdateDescriptorSets() or a similar call.
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: Descriptors in each bound descriptor set, specified via vkCmdBindDescriptorSets, must be valid if they are accessed as described by descriptor validity by the VkPipeline bound to the pipeline bind point used by this command and the bound VkPipeline was not created with VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-08114)
+NoGraphicsAPI validation [VUID-vkCmdDispatch-None-08114]: vkCmdDispatch(): the descriptor [VkDescriptorSet 0x45c000000045c, Set 0, Binding 2, Index 19, variable "__slang_resource_heap"] is being used in dispatch but has never been updated via vkUpdateDescriptorSets() or a similar call.
+SPIR-V Instruction: %212 = OpImageSampleExplicitLod %53 %211 %214 2 167
+(Unable to find shader source, build shader with debug info to get source information)
+The Vulkan spec states: Descriptors in each bound descriptor set, specified via vkCmdBindDescriptorSets, must be valid if they are accessed as described by descriptor validity by the VkPipeline bound to the pipeline bind point used by this command and the bound VkPipeline was not created with VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT (https://docs.vulkan.org/spec/latest/chapters/dispatch.html#VUID-vkCmdDispatch-None-08114)
+PROBE gpuav mode 2: 8 validation messages
+ ✓ tests_heap_emulation_probe probe.gpuav.pastTheSet
+Summary: 3 passed, 0 failed in 201ms
