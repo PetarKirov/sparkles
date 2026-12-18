@@ -200,6 +200,16 @@ enum Profile vulkan13 = Profile("vulkan13", "vulkan1.3", Output.spirv, 13,
         Cap.sampledImages, Cap.intVertexInputs, Cap.derivativeControl, Cap.demote),
     Origin.upperLeft);
 
+/// Vulkan 1.4 with descriptor heaps, as the RHI's No Graphics API model uses
+/// it: what `vulkan13` grants, and buffer device addresses, which a root
+/// block (`ldc.dcompute.RootBlock`) holds and shaders step through. The
+/// RHI's device enables `bufferDeviceAddress` and `scalarBlockLayout`.
+enum Profile vulkan14 = Profile("vulkan14", "vulkan1.4", Output.spirv, 14,
+    capsOf(Cap.vertexStage, Cap.fragmentStage, Cap.uniformBlocks, Cap.pushConstants,
+        Cap.sampledImages, Cap.intVertexInputs, Cap.derivativeControl, Cap.demote,
+        Cap.bufferDeviceAddress),
+    Origin.upperLeft);
+
 /// Vulkan 1.1: SPIR-V 1.3, which every Vulkan 1.1 device consumes, and so the
 /// floor of Android's `VP_ANDROID_baseline_2022`. What `vulkan13` grants, but
 /// demotion, which SPIR-V 1.3 has only as an extension.
@@ -215,7 +225,7 @@ enum Profile cpu = Profile("cpu", "cpu", Output.host, 0,
 
 /// Every profile, in the table's order: the order the build step compiles
 /// them in.
-enum Profile[] allProfiles = [gl330, gles100, vulkan13, vulkan11, cpu];
+enum Profile[] allProfiles = [gl330, gles100, vulkan14, vulkan13, vulkan11, cpu];
 
 /// The profile named `name`; a name not in the table fails the compilation,
 /// naming it.
