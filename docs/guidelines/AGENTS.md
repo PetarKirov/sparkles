@@ -189,7 +189,9 @@ MemoryHigh = "17G"; MemorySwapMax = "0"; };`.
 
 Every windowed application (`hue`, `terminal`, `ui-gallery`, `diagram`, `text-lab`) builds
 the native arm by default — `sparkles:wsi` windows drawn by `sparkles:ui-vulkan`,
-on Wayland, X11, AppKit (through MoltenVK) and Win32 — and links no raylib.
+on Wayland, X11, AppKit (through MoltenVK) and Android — and links no raylib.
+`sparkles:wsi` has a Win32 window too, but the native arm refuses Windows so far
+(`sparkles.ui_app.native_loop`).
 The raylib window, until it is retired, is the `raylib` configuration
 (`dub build :hue -c raylib`; the terminal's tests: `-c unittest-raylib`), and the
 Nix packages follow: `.#hue` is the native arm, `.#hue-raylib` the raylib one.
