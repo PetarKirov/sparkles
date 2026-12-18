@@ -1,0 +1,4 @@
+/build/
+/.dub/
+/bench_cpp/build/
+*.o

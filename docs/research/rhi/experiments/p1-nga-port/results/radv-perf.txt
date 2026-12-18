@@ -1,0 +1,72 @@
+# perf record -F 20000 over a whole benchmark run (N = 1k, 10k, 100k; 18 runs each), RADV, 2026-12-13T23:26:26+02:00
+# D: build/p1-bench (-b bench-exe-unchecked, the last one run.sh built); C++: bench_cpp/build/bench
+=== build/p1-bench
+12.01%  libvulkan_radeon.so              [.] radv_emit_all_graphics_states
+11.89%  libvulkan_radeon.so              [.] radv_CmdDraw
+10.58%  libvulkan_radeon.so              [.] radv_flush_constants
+8.59%  libvulkan_radeon.so              [.] radv_emit_inline_push_consts.constprop.0
+7.97%  libvulkan_radeon.so              [.] radv_emit_push_constants_per_stage
+4.16%  libvulkan_radeon.so              [.] radv_emit_draw_registers
+4.12%  p1-bench                         [.] _D5bench3runFNbNiiPxPaZi
+3.87%  libc.so.6                        [.] __memmove_avx512_unaligned_erms
+2.35%  libvulkan_radeon.so              [.] radv_cmd_buffer_after_draw
+2.24%  libvulkan_radeon.so              [.] radv_cs_emit_draw_packet
+2.18%  libvulkan_radeon.so              [.] radv_get_shader
+2.05%  ld-linux-x86-64.so.2             [.] _dl_lookup_symbol_x
+1.39%  libvulkan_radeon.so              [.] radv_get_user_sgpr_loc
+1.21%  libvulkan_radeon.so              [.] radv_CmdPushDataEXT
+1.07%  ld-linux-x86-64.so.2             [.] do_lookup_x
+0.58%  libvulkan.so.1.4.363             [.] vkCmdDraw
+0.32%  libvulkan_radeon.so              [.] memcpy@plt
+0.30%  ld-linux-x86-64.so.2             [.] _dl_relocate_object_no_relro
+0.12%  libexpat.so.1.13.0               [.] storeAtts
+0.12%  libc.so.6                        [.] _int_free_create_chunk
+0.12%  libexpat.so.1.13.0               [.] normal_getAtts
+0.12%  libdrm_amdgpu.so.1.134.0         [.] amdgpu_vamgr_find_va
+0.12%  libc.so.6                        [.] __libc_calloc
+0.12%  libexpat.so.1.13.0               [.] normal_contentTok
+0.11%  libc.so.6                        [.] _dl_addr
+--- by DSO
+65.27%  libvulkan_radeon.so
+20.52%  [unknown]
+4.66%  libc.so.6
+4.12%  p1-bench
+3.61%  ld-linux-x86-64.so.2
+0.82%  libvulkan.so.1.4.363
+0.55%  libexpat.so.1.13.0
+0.17%  libdruntime-ldc-shared.so.113.0
+=== bench_cpp/build/bench
+15.96%  libvulkan_radeon.so          [.] radv_CmdDraw
+13.48%  libvulkan_radeon.so          [.] radv_emit_all_graphics_states
+9.88%  libvulkan_radeon.so          [.] radv_flush_constants
+9.33%  libvulkan_radeon.so          [.] radv_emit_inline_push_consts.constprop.0
+7.41%  libvulkan_radeon.so          [.] radv_emit_push_constants_per_stage
+4.48%  bench                        [.] gpu::draw(gpu::CommandBuffer*, void const*, unsigned int, unsigned int, unsigned int, unsigned int)
+2.97%  bench                        [.] main
+2.88%  libvulkan_radeon.so          [.] radv_emit_draw_registers
+2.83%  libc.so.6                    [.] __memmove_avx512_unaligned_erms
+2.11%  libvulkan_radeon.so          [.] radv_cmd_buffer_after_draw
+1.90%  libvulkan_radeon.so          [.] radv_get_shader
+1.67%  libvulkan_radeon.so          [.] radv_cs_emit_draw_packet
+1.27%  libvulkan_radeon.so          [.] radv_get_user_sgpr_loc
+1.12%  ld-linux-x86-64.so.2         [.] _dl_lookup_symbol_x
+0.95%  libvulkan_radeon.so          [.] radv_CmdPushDataEXT
+0.90%  ld-linux-x86-64.so.2         [.] _dl_relocate_object_no_relro
+0.45%  ld-linux-x86-64.so.2         [.] do_lookup_x
+0.36%  libvulkan.so.1.4.363         [.] vkCmdDraw
+0.24%  libvulkan_radeon.so          [.] memcpy@plt
+0.12%  libexpat.so.1.13.0           [.] normal_contentTok
+0.12%  libexpat.so.1.13.0           [.] normal_updatePosition
+0.12%  libc.so.6                    [.] __libc_calloc2
+0.11%  libexpat.so.1.13.0           [.] normal_getAtts
+0.11%  libc.so.6                    [.] _int_malloc
+0.07%  libvulkan_radeon.so          [.] radv_cs_emit_cache_flush
+--- by DSO
+67.45%  libvulkan_radeon.so
+17.23%  [unknown]
+7.46%  bench
+3.81%  libc.so.6
+2.58%  ld-linux-x86-64.so.2
+0.53%  libvulkan.so.1.4.363
+0.41%  libexpat.so.1.13.0
+0.17%  libLLVM.so.21.1

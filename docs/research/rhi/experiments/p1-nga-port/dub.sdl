@@ -1,0 +1,143 @@
+name "p1-nga-port"
+description "RHI P1: a faithful D port of NoGraphicsAPI (Vulkan backend, headless)"
+targetType "library"
+targetPath "build"
+
+sourcePaths "src"
+importPaths "src"
+// The heap SPIR-V (`shaders/build.sh`) is named per configuration, so that
+// `unittest-di` can import P4a's descriptor-indexing variants under the same
+// names instead.
+// P4: the same shaders as metallibs, for the Metal backend (macOS).
+stringImportPaths "shaders/metallib"
+// P5: the same shaders compiled from D (`import("spv/…")` there).
+stringImportPaths "../p5-d-shaders"
+
+dflags "-preview=in" "-preview=dip1000"
+dflags "-enable-cross-module-inlining" platform="ldc"
+
+dependency "sparkles:vulkan" path="../../../../.."
+
+// P4: on macOS the Metal configurations (`library`, `unittest`, `bench`) build
+// the Metal 4 backend (`src/nga/metal/`, `version (NgaMetal)`) and leave out the
+// Vulkan backend and the syncval probe, which calls Vulkan directly. P4a's
+// `-di` configurations build the Vulkan backend there instead (KosmicKrisp,
+// MoltenVK) and leave out Metal's.
+lflags "-framework" "Metal" "-framework" "Foundation" platform="osx"
+dependency "sparkles:base" path="../../../../.."
+
+configuration "library" {
+    versions "NgaMetal" platform="osx"
+    excludedSourceFiles "src/nga/vulkan/*" "src/tests_syncval_probe.d" platform="osx"
+    // `sourceLibrary`: dub runs pkg-config (the ImportC include path for
+    // `<vulkan/vulkan.h>`) only for those and executables.
+    targetType "sourceLibrary"
+    stringImportPaths "shaders/spv"
+    excludedSourceFiles "src/bench.d" "src/tests_*.d"
+}
+// P4a: the library on the heap emulation, for P2's `painter-di`.
+configuration "library-di" {
+    excludedSourceFiles "src/nga/metal/*" platform="osx"
+    targetType "sourceLibrary"
+    stringImportPaths "shaders/spv-di"
+    versions "NgaHeapEmulation"
+    excludedSourceFiles "src/bench.d" "src/tests_*.d"
+}
+configuration "unittest" {
+    versions "NgaMetal" platform="osx"
+    excludedSourceFiles "src/nga/vulkan/*" "src/tests_syncval_probe.d" platform="osx"
+    excludedSourceFiles "src/bench.d"
+    stringImportPaths "shaders/spv"
+    dependency "sparkles:test-runner" path="../../../../.."
+    dflags "-checkaction=context" "-allinst"
+}
+// P4a: the same tests on the heap emulation (`NGA_HEAP_EMULATION=1`, which
+// `tests_common.d` sets), with the descriptor-indexing SPIR-V of
+// `shaders/build-di.sh`. Runs on drivers without `VK_EXT_descriptor_heap`.
+configuration "unittest-di" {
+    excludedSourceFiles "src/nga/metal/*" platform="osx"
+    excludedSourceFiles "src/bench.d"
+    stringImportPaths "shaders/spv-di"
+    versions "NgaHeapEmulation"
+    dependency "sparkles:test-runner" path="../../../../.."
+    dflags "-checkaction=context" "-allinst"
+}
+// The per-draw CPU benchmark. Build with `-b bench-exe --compiler=ldc2`
+// (assertions live, like the managed `bench`, but no unittest blocks) or
+// `-b bench-exe-unchecked` (no assertions: the C++ Release/NDEBUG build).
+configuration "bench" {
+    versions "NgaMetal" platform="osx"
+    excludedSourceFiles "src/nga/vulkan/*" "src/tests_syncval_probe.d" platform="osx"
+    targetType "executable"
+    targetName "p1-bench"
+    stringImportPaths "shaders/spv"
+    excludedSourceFiles "src/tests_*.d"
+}
+
+buildType "bench-exe" {
+    buildOptions "optimize" "inline"
+    dflags "-mcpu=native" "-O3" platform="ldc"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+}
+buildType "bench-exe-unchecked" {
+    buildOptions "releaseMode" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" platform="ldc"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+}
+
+// BEGIN managed build types — apps/ci/tools/standardize-build-settings.d
+dflags "--linker=lld" platform="linux-ldc"
+dflags "-L-fuse-ld=lld" platform="linux-dmd"
+
+buildType "unittest" {
+    buildOptions "unittests" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-debug" {
+    buildOptions "unittests" "debugMode" "debugInfo"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-cov" {
+    buildOptions "unittests" "coverage" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-cov-ctfe" {
+    buildOptions "unittests" "coverageCTFE" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "checked" {
+    buildOptions "optimize" "inline" "debugInfo"
+}
+buildType "bench" {
+    buildOptions "unittests" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "bench-unchecked" {
+    buildOptions "unittests" "releaseMode" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "bench-static" {
+    buildOptions "unittests" "releaseMode" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "--link-defaultlib-shared=false" platform="linux-ldc"
+    dflags "-defaultlib=libphobos2.a" platform="linux-dmd"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+// END managed build types

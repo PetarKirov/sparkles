@@ -1,0 +1,13 @@
+# NoGraphicsAPI D port, device: llvmpipe (LLVM 21.1.8, 256 bits)
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000          58.2        58.2       50.6       4.6     17719.2  15
+# raw record_ns: 58183 84675 61650 70087 68984 54346 57722 58183 54866 50569 54546 51871 88312 58944 54235
+10000         42.9       428.6      222.0       5.8    103145.0  15
+# raw record_ns: 222021 311275 409345 360160 428583 443783 401260 432581 407402 406911 549528 457059 540491 516884 461527
+100000        56.6      5657.4     5264.1       5.7    372894.2  15
+# raw record_ns: 6108996 5808611 5649191 6127842 5332315 6398559 5527145 5422651 5487508 5657358 5264113 5775677 6041124 5573474 5741020
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000           2.0         2.0        1.2       2.7       577.6  15
+10000          2.9        29.1        6.4       4.3      2598.2  15
+100000         1.0       103.9       76.0       4.3     18961.9  15
