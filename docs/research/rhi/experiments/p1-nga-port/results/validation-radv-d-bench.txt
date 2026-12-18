@@ -1,0 +1,66 @@
+Using saved setting for 'extra-substituters = https://sparkles.cachix.org https://dlang-community.cachix.org https://cache.sparkles.petar-kirov.dev' from ~/.local/share/nix/trusted-settings.json.
+Using saved setting for 'extra-trusted-public-keys = sparkles.cachix.org-1:CPQ+GG8UKQCNUyvCrgZj8p7P+7cYqpjmGAmUPlLwbZc= dlang-community.cachix.org-1:eAX1RqX4PjTDPCAp/TvcZP+DYBco2nJBackkAJ2BsDQ= cache.sparkles.petar-kirov.dev-1:pyBtPO/Mcyi5aJExiz7yfqnj9GLd65djkPwENpLFY00=' from ~/.local/share/nix/trusted-settings.json.
+## D, -b bench-exe
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+WARNING: radv is not a conformant Vulkan implementation, testing use only.
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x555555649fb0
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing shaderInt64 to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+
+# NoGraphicsAPI D port, device: AMD Radeon RX 9070 XT (RADV GFX1201)
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000        2083.8      2083.8     2072.9     201.8        34.7  15
+# raw record_ns: 2087118 2076407 2072900 2166431 2085384 2085193 2073982 2077749 2082929 2082960 2090274 2083841 2092659 2087158 2080084
+## D, -b bench-exe-unchecked
+Validation Warning: [ VALIDATION-SETTINGS ] | MessageID = 0x7f1922d7
+vkCreateInstance(): Information with the layer settings provided:
+- Both GPU Assisted Validation and Normal Core Check Validation are enabled, this is not recommended as it will be very slow. Once all errors in Core Check are solved, please disable it (validate_core), then only use GPU-AV for best performance.
+
+
+WARNING: radv is not a conformant Vulkan implementation, testing use only.
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkGetPhysicalDeviceProperties2(): Warning that validation is adjusting settings:
+	Setting VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools to 4194304
+
+Objects: 1
+    [0] VkPhysicalDevice 0x5555555742f0
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Forcing shaderInt64 to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModel to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess to VK_TRUE
+	Forcing VkPhysicalDeviceVulkan12Features::shaderInt8 to VK_TRUE
+
+
+Validation Warning: [ WARNING-Setting-Limit-Adjusted ] | MessageID = 0x86fe6721
+vkCreateDevice(): Warning that validation is adjusting settings:
+	Ray Tracing validation option was enabled, but neither the rayTracingPipeline nor the rayQuery feature are supported. [Disabling gpuav_validate_trace_ray]
+
+
+# NoGraphicsAPI D port, device: AMD Radeon RX 9070 XT (RADV GFX1201)
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000        2159.6      2159.6     2129.8     231.1        35.0  15
+# raw record_ns: 2129770 2225206 2264492 2143397 2133558 2130592 2318507 2870891 3408316 2298749 2291555 2154990 2147435 2159608 2146854

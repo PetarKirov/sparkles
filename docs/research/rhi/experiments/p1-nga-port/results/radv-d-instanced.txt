@@ -1,0 +1,13 @@
+# NoGraphicsAPI D port, device: AMD Radeon RX 9070 XT (RADV GFX1201)
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000          53.1        53.1       52.6      11.6        29.4  15
+# raw record_ns: 58243 53734 53584 52603 52773 52922 53744 53063 52782 52903 52783 52623 53104 53234 53314
+10000         51.9       519.1      492.8      11.9       254.6  15
+# raw record_ns: 524009 524700 513849 522255 522716 535811 526473 524009 519079 505212 498579 492798 499270 509500 503549
+100000        58.1      5809.9     5617.7      23.7      2507.2  15
+# raw record_ns: 5911651 5809884 5884590 5809904 5853379 5774305 5743605 5904388 5814673 5818991 5931090 5751421 5805545 5641838 5617660
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000           3.3         3.3        3.2      11.8         8.2  15
+10000          1.3        13.4       13.3      14.0        21.6  15
+100000         1.1       114.3      113.8      12.2       155.3  15
