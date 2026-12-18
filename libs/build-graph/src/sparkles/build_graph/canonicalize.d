@@ -28,7 +28,7 @@ ArgvSchema ldc2Schema() @safe pure
     // LDC accepts both single-dash and double-dash spellings for long flags.
     foreach (flag; [
         "-lib", "-c", "-oq", "-singleobj", "-allinst", "-linkonce-templates",
-        "-enable-cross-module-inlining", "-unittest", "-cov", "-cov=ctfe", "-release",
+        "-unittest", "-cov", "-cov=ctfe", "-release",
         "-betterC", "-d-debug", "-cleanup-obj", "-vcolumns",
         "-fdmd-trace-functions", "-v", "-o-", "-lowmem", "-shared",
     ])
@@ -65,6 +65,9 @@ ArgvSchema ldc2Schema() @safe pure
         acceptsEqualsOnBool: true, algebra: FlagAlgebra.lastWins, overrideGroup: "linkDefaultlibShared"));
     s.addFlag(FlagSpec(canonicalName: "-enable-inlining", aliases: ["--enable-inlining"],
         acceptsEqualsOnBool: true, algebra: FlagAlgebra.lastWins, overrideGroup: "enableInlining"));
+    // `-enable-cross-module-inlining=false` turns off what a dependency's bare flag turned on.
+    s.addFlag(FlagSpec(canonicalName: "-enable-cross-module-inlining", aliases: ["--enable-cross-module-inlining"],
+        acceptsEqualsOnBool: true, algebra: FlagAlgebra.lastWins, overrideGroup: "enableCrossModuleInlining"));
     s.addFlag(FlagSpec(canonicalName: "-enable-color", aliases: ["--enable-color"],
         acceptsEqualsOnBool: true, algebra: FlagAlgebra.lastWins, overrideGroup: "enableColor"));
 
@@ -242,6 +245,20 @@ string[] canonicalizeDFlags(string vendor, const string[] dflags) @safe
         cache[CacheKey(vendor, ownedKey)] = res.dup;
     }
     return res;
+}
+
+@("build_graph.canonicalize.ldc2.crossModuleInliningLastWins")
+@safe unittest
+{
+    // A dependency's bare flag, then a build type's `=false`: the last one wins,
+    // and the canonical form is idempotent.
+    const canon = canonicalizeToolArgv(["ldc2", "-enable-cross-module-inlining", "-lib",
+        "-enable-cross-module-inlining=false", "a.d"]);
+    assert(canon == ["ldc2", "-lib", "-enable-cross-module-inlining=false", "a.d"]);
+    assert(canonicalizeToolArgv(canon) == canon);
+    const bare = canonicalizeToolArgv(["ldc2", "-enable-cross-module-inlining", "-lib",
+        "-enable-cross-module-inlining", "a.d"]);
+    assert(bare == ["ldc2", "-lib", "-enable-cross-module-inlining", "a.d"]);
 }
 
 @("build_graph.canonicalize: collapses repeated diamond dflags and preserves order-sensitive args")
