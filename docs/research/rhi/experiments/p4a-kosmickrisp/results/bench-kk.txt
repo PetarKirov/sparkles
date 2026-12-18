@@ -1,0 +1,140 @@
+## D, -b bench-exe, round 1
+# NoGraphicsAPI D port, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000         156.3       156.3      152.3       4.2       302.1  15
+# raw record_ns: 157500 159000 156900 155600 156400 164100 152300 155500 154900 156100 154200 156300 165500 160200 156100
+10000        296.1      2960.6     2875.9     456.8      1031.2  15
+# raw record_ns: 3080600 2900600 2996100 2909800 2956700 2875900 2991800 2952900 2952300 2949400 2960600 3149900 3142700 3101000 3148600
+100000       325.1     32506.6    31157.0    7323.6      7356.4  15
+# raw record_ns: 32745700 33540500 32701700 33627800 32879600 33521700 32486600 32270200 32053800 31732800 32126000 32083500 31157000 33448700 32506600
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000          21.3        21.3       20.7       4.3        76.6  15
+10000          2.6        26.5       22.7       3.6        97.5  15
+100000         0.7        71.1       67.7       3.6       310.3  15
+## D, -b bench-exe-unchecked, round 1
+# NoGraphicsAPI D port, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000         158.3       158.3      153.2       4.7       304.5  15
+# raw record_ns: 162400 161500 156700 155400 156200 154500 153200 159100 164800 157000 156200 164500 158300 159800 159500
+10000        295.8      2957.7     2779.9     442.0      1025.7  15
+# raw record_ns: 2948000 2945300 2957700 2983000 2977500 2779900 2897800 2947200 2835200 2929800 2967300 3210300 2957700 3125000 3099500
+100000       321.5     32153.5    31145.6    7514.5      9198.6  15
+# raw record_ns: 32252200 32305700 32315300 32613900 31975000 31433400 31985700 32153500 31145600 32797200 32042800 32756900 31686300 32663200 31973100
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000          20.9        20.9       20.4       4.9        67.1  15
+10000          2.7        26.6       25.3       3.8        85.8  15
+100000         0.7        70.8       70.3       3.1       230.8  15
+## D, -b bench-exe, round 2
+# NoGraphicsAPI D port, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000         155.0       155.0      152.6       4.3       305.7  15
+# raw record_ns: 155100 158000 154500 155000 154900 158600 169400 153000 154100 155000 153500 152600 162500 157700 155500
+10000        288.8      2888.4     2816.2     436.3       673.5  15
+# raw record_ns: 2888400 2928700 2816400 2904100 2914100 2841600 2865100 2928100 2838000 2816200 2902100 2905000 2889500 2874100 2881000
+100000       328.5     32851.3    31225.8    7533.2      9156.0  15
+# raw record_ns: 31973600 32768100 31225800 33431800 32851300 32929400 31635300 33627200 31959600 33197600 33036000 33252400 31285400 33238700 31885100
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000          20.6        20.6       20.4       4.9        66.2  15
+10000          2.6        25.7       22.2       3.5        79.2  15
+100000         0.7        70.7       68.8       3.1       229.7  15
+## D, -b bench-exe-unchecked, round 2
+# NoGraphicsAPI D port, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000         158.4       158.4      155.8       4.3       305.4  15
+# raw record_ns: 161600 157100 156300 158100 156700 158700 161200 163500 156700 159400 155800 156000 158500 158700 158400
+10000        288.7      2887.2     2839.6     449.5       679.5  15
+# raw record_ns: 2995700 2907200 2857000 2884100 2876600 2909100 2889300 2846700 2839600 2887200 2936300 2906600 2873700 2878700 2922900
+100000       325.7     32570.7    31927.0    7570.3      9140.5  15
+# raw record_ns: 31985900 33647600 31978900 33242700 32404900 33579700 32547000 32894600 31927000 32535200 32570700 33755100 32855400 34031400 32488300
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000          22.4        22.4       19.4       4.9        70.8  15
+10000          2.6        26.0       23.3       3.1        86.3  15
+100000         0.7        70.5       70.2       3.1       229.2  15
+## D, -b bench-exe, round 3
+# NoGraphicsAPI D port, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000         156.5       156.5      154.5       4.6       304.5  15
+# raw record_ns: 155100 156100 154500 156300 155400 159300 159600 155400 157500 160800 156500 155000 158100 157100 158400
+10000        269.3      2692.7     2552.4     446.8       653.0  15
+# raw record_ns: 2595100 2624100 2614200 2662700 2595200 2692700 2925700 2929300 2674300 2917500 2733500 2700600 2915200 2885400 2552400
+100000       331.6     33157.1    31519.6    7728.6      9175.8  15
+# raw record_ns: 32780800 33157100 33236200 32522500 33300800 33557500 32910700 33458500 32575900 31519600 32506100 34148300 32229900 35045600 34022600
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000          22.5        22.5       21.5       5.0        65.4  15
+10000          2.8        28.2       24.7       4.5        79.5  15
+100000         0.8        81.2       69.4       4.6       224.8  15
+## D, -b bench-exe-unchecked, round 3
+# NoGraphicsAPI D port, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000         182.9       182.9      172.7       6.9       295.5  15
+# raw record_ns: 226600 186500 193900 197200 182900 180000 176100 175400 179700 178400 172700 182300 200600 194000 195100
+10000        330.0      3300.1     2867.0     668.2       659.2  15
+# raw record_ns: 3252800 3306300 3298200 3348300 3440300 3248900 3068200 3367600 3174300 2867000 3404500 3359300 3125000 3300100 3373800
+100000       366.7     36666.2    34600.3   10264.4      9924.1  15
+# raw record_ns: 34600300 36663600 39282200 38037600 35569400 38340800 36577300 36666200 39631300 40867000 40984700 36658800 34933000 38628200 35662800
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000          23.3        23.3       19.5       5.4       118.0  15
+10000          3.0        30.1       24.9       4.8        78.1  15
+100000         0.7        72.4       69.8       4.0       222.5  15
+## D, -b bench-exe, round 4
+# NoGraphicsAPI D port, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000         168.2       168.2      164.6       4.6       294.2  15
+# raw record_ns: 172200 170000 167300 168200 177600 177000 180000 169500 167300 166100 192000 166900 167000 167200 164600
+10000        309.2      3092.4     2821.5     517.3       640.6  15
+# raw record_ns: 3080600 2992100 2821500 3072000 2925200 2985000 3132600 3092400 3058300 3136600 3181000 3162200 3200100 3220300 3213500
+100000       331.6     33163.4    31318.9    7889.8      8182.1  15
+# raw record_ns: 32752500 34271300 34468400 33865100 33668500 33970100 31318900 31767900 33163400 33127500 32336700 33242300 32378000 33288800 32501200
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000          22.2        22.2       20.5       4.9        69.2  15
+10000          2.6        26.1       24.7       3.5        86.3  15
+100000         0.7        70.6       70.1       3.1       231.0  15
+## D, -b bench-exe-unchecked, round 4
+# NoGraphicsAPI D port, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000         155.9       155.9      153.0       4.6       305.9  15
+# raw record_ns: 156100 159300 153000 154500 154900 157500 154600 155900 154800 155800 155300 161900 158000 159700 158300
+10000        281.7      2817.1     2752.1     445.3       652.8  15
+# raw record_ns: 2870600 2913700 2817100 2871500 2795800 2814600 2780200 2841200 2766500 2838200 2758700 2876100 2752100 2828100 2809000
+100000       326.8     32683.8    31681.6    7523.4      7103.9  15
+# raw record_ns: 32805800 33286200 31681600 33362200 32609000 32218000 32679400 33408500 32329000 33087100 32002300 33260700 32087100 33572000 32683800
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000          20.6        20.6       20.0       4.8        74.1  15
+10000          2.6        25.8       22.5       3.9        83.2  15
+100000         0.7        70.2       69.9       2.9       229.1  15
+## D, -b bench-exe, round 5
+# NoGraphicsAPI D port, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000         157.1       157.1      151.8       4.8       304.8  15
+# raw record_ns: 157400 155400 161000 157100 155000 153800 154700 153000 151800 163600 160300 158400 157100 157200 157100
+10000        288.1      2880.6     2827.0     448.7       651.6  15
+# raw record_ns: 2995900 2880600 2916300 2926400 2873200 2865900 2856100 2910900 2935600 2850500 2879600 2864700 2904000 2888300 2827000
+100000       326.6     32655.7    31665.6    7468.4      8542.6  15
+# raw record_ns: 32801600 33229300 32513300 32886800 32551100 33258100 32146700 32655700 31966600 32859600 31931300 33267100 31665600 32926600 32057900
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000          21.0        21.0       20.4       4.9        71.4  15
+10000          2.9        29.1       25.3       4.2        87.2  15
+100000         0.7        70.2       69.8       3.1       230.3  15
+## D, -b bench-exe-unchecked, round 5
+# NoGraphicsAPI D port, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000         156.7       156.7      153.9       4.5       304.6  15
+# raw record_ns: 156600 156700 157700 157400 156000 153900 155200 156000 154300 163700 155400 159000 158000 159800 157700
+10000        289.9      2898.6     2831.2     448.8       677.8  15
+# raw record_ns: 2962900 2931800 2938500 2890400 2915800 2960100 2921300 2863200 2885600 2898600 2850600 2831200 2918000 2882000 2894000
+100000       329.3     32926.6    31448.2    7530.1      7313.9  15
+# raw record_ns: 32814900 33849200 31620400 33331600 32491900 33449300 32604700 34016800 31448200 33703400 32926600 33516200 32576100 33315300 32489000
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000          20.9        20.9       20.3       4.7        65.5  15
+10000          2.6        26.5       22.9       4.0        84.5  15
+100000         0.7        70.7       69.8       2.9       229.3  15

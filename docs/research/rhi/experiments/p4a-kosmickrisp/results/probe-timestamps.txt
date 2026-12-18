@@ -1,0 +1,8 @@
+# KosmicKrisp (Mesa 26.2.5), Apple M4 Max
+PROBE timestamps: 200 runs; zero: 199 before the draw, 199 after it (both inside the pass), 0 after the pass; 0 unordered
+PROBE timestamps: 200 runs; zero: 199 before the draw, 199 after it (both inside the pass), 0 after the pass; 0 unordered
+PROBE timestamps: 200 runs; zero: 199 before the draw, 199 after it (both inside the pass), 0 after the pass; 0 unordered
+# render continuation test, 40 runs
+failed 10 of 40
+# MoltenVK 1.4.2
+PROBE timestamps: 200 runs; zero: 0 before the draw, 0 after it (both inside the pass), 0 after the pass; 0 unordered

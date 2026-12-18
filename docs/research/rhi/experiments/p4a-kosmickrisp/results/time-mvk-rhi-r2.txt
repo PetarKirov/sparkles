@@ -1,0 +1,204 @@
+# gallery-decoration on Apple M4 Max, 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+gallery-decoration/f000     30    780  1048576          2.3      205.0        0.8
+gallery-decoration/f001     30    780        0          2.1      209.3        0.7
+gallery-decoration/f002     30    780        0          2.1      129.9        0.8
+gallery-decoration/f003     30    780        0          2.5      108.1        0.9
+# gallery-overlays on Apple M4 Max, 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+gallery-overlays/f000       20    762  1048576          2.4      227.1        0.9
+gallery-overlays/f001       20    762        0          2.0      229.3        0.9
+gallery-overlays/f002       20    762        0          1.8      108.7        0.7
+gallery-overlays/f003       20    762        0          2.2       80.0        0.9
+# gallery-primitives on Apple M4 Max, 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+gallery-primitives/f000     34    635  1056768          2.7      189.8        0.7
+gallery-primitives/f001     34    635        0          2.3      209.8        0.7
+gallery-primitives/f002     34    635        0          2.6      186.5        0.7
+gallery-primitives/f003     34    635        0          2.4       77.0        0.7
+# gallery-table on Apple M4 Max, 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+gallery-table/f000          17   1096  1048576          2.3      230.5        1.1
+gallery-table/f001          17   1096        0          2.2      160.6        1.2
+gallery-table/f002          17   1096        0          2.1      202.6        1.1
+gallery-table/f003          17   1096        0          2.2      141.8        1.2
+# source-view-2 on Apple M4 Max, 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+source-view-2/f000           6    143  1048576          1.4      227.5        0.3
+source-view-2/f001           6    143        0          1.1      251.8        0.3
+source-view-2/f002           6    143        0          1.1      252.7        0.3
+source-view-2/f003           6    143        0          1.1       97.8        0.3
+# source-view on Apple M4 Max, 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+source-view/f000             6    123  1048576          1.5      232.3        0.3
+source-view/f001             6    123        0          1.2      231.5        0.3
+source-view/f002             6    123        0          1.1       68.1        0.3
+source-view/f003             6    123        0          1.1       67.6        0.3
+# synthetic on Apple M4 Max, 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+synthetic/f000               7     37  5245184          1.1      125.2        0.1
+synthetic/f001               7     37        0          1.0      123.8        0.1
+synthetic/f002               7     37        0          1.0       74.7        0.1
+synthetic/f003               7     37        0          0.9       75.4        0.1
+# terminal on Apple M4 Max, 130 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+terminal/f000                0      0        0          0.7        8.5        0.0
+terminal/f001                0      0        0          0.4       31.5        0.0
+terminal/f002                0      0        0          0.4       31.9        0.0
+terminal/f003                0      0        0          0.4       43.1        0.0
+terminal/f004                0      0        0          0.3       25.6        0.0
+terminal/f005                0      0        0          0.4       25.5        0.0
+terminal/f006                0      0        0          0.3       43.6        0.0
+terminal/f007                0      0        0          0.3       34.8        0.0
+terminal/f008                0      0        0          0.3       21.1        0.0
+terminal/f009                0      0        0          0.3       20.8        0.0
+terminal/f010                0      0        0          0.3       21.2        0.0
+terminal/f011                0      0        0          0.3       33.5        0.0
+terminal/f012                0      0        0          0.3       22.1        0.0
+terminal/f013                0      0        0          0.3       22.1        0.0
+terminal/f014                0      0        0          0.3       34.7        0.0
+terminal/f015                0      0        0          0.3       23.1        0.0
+terminal/f016                0      0        0          0.3       24.6        0.0
+terminal/f017                0      0        0          0.3       24.7        0.0
+terminal/f018                0      0        0          0.3       33.8        0.0
+terminal/f019                0      0        0          0.3       21.4        0.0
+terminal/f020                0      0        0          0.3       22.0        0.0
+terminal/f021                0      0        0          0.3       25.0        0.0
+terminal/f022                0      0        0          0.3       21.9        0.0
+terminal/f023                0      0        0          0.3       24.5        0.0
+terminal/f024                0      0        0          0.3       22.5        0.0
+terminal/f025                0      0        0          0.3       21.4        0.0
+terminal/f026                0      0        0          0.3       33.1        0.0
+terminal/f027                0      0        0          0.3       34.0        0.0
+terminal/f028                0      0        0          0.3       28.9        0.0
+terminal/f029                0      0        0          0.3       22.0        0.0
+terminal/f030                0      0        0          0.3       25.9        0.0
+terminal/f031                0      0        0          0.3       23.0        0.0
+terminal/f032                0      0        0          0.3       23.1        0.0
+terminal/f033                0      0        0          0.3       22.9        0.0
+terminal/f034                0      0        0          0.3       43.4        0.0
+terminal/f035                0      0        0          0.3       43.9        0.0
+terminal/f036                0      0        0          0.3       23.5        0.0
+terminal/f037                0      0        0          0.3       24.3        0.0
+terminal/f038                0      0        0          0.3       25.0        0.0
+terminal/f039                0      0        0          0.3       23.6        0.0
+terminal/f040                0      0        0          0.3       26.5        0.0
+terminal/f041                0      0        0          0.3       26.8        0.0
+terminal/f042                0      0        0          0.3       26.5        0.0
+terminal/f043                0      0        0          0.3       49.0        0.0
+terminal/f044                0      0        0          0.3       26.6        0.0
+terminal/f045                0      0        0          0.3       32.5        0.0
+terminal/f046                0      0        0          0.3       26.8        0.0
+terminal/f047                0      0        0          0.3       32.6        0.0
+terminal/f048                0      0        0          0.3       34.3        0.0
+terminal/f049                0      0        0          0.3       33.0        0.0
+terminal/f050                0      0        0          0.3       34.7        0.0
+terminal/f051                0      0        0          0.3       31.1        0.0
+terminal/f052                0      0        0          0.3       32.3        0.0
+terminal/f053                0      0        0          0.3       33.6        0.0
+terminal/f054                0      0        0          0.3       34.1        0.0
+terminal/f055                0      0        0          0.3       33.9        0.0
+terminal/f056                0      0        0          0.3       33.0        0.0
+terminal/f057                0      0        0          0.3       34.3        0.0
+terminal/f058                0      0        0          0.3       34.0        0.0
+terminal/f059                0      0        0          0.3       33.7        0.0
+terminal/f060                0      0        0          0.3       35.1        0.0
+terminal/f061                0      0        0          0.3       34.5        0.0
+terminal/f062                0      0        0          0.3       52.5        0.0
+terminal/f063                0      0        0          0.3       52.9        0.0
+terminal/f064                0      0        0          0.3       35.0        0.0
+terminal/f065                0      0        0          0.3       34.0        0.0
+terminal/f066                0      0        0          0.3       33.1        0.0
+terminal/f067                0      0        0          0.3       53.2        0.0
+terminal/f068                0      0        0          0.3       33.5        0.0
+terminal/f069                0      0        0          0.3       33.3        0.0
+terminal/f070                0      0        0          0.3       34.7        0.0
+terminal/f071                0      0        0          0.3       34.4        0.0
+terminal/f072                0      0        0          0.3       34.0        0.0
+terminal/f073                0      0        0          0.3       33.8        0.0
+terminal/f074                0      0        0          0.3       33.5        0.0
+terminal/f075                0      0        0          0.3       54.8        0.0
+terminal/f076                0      0        0          0.3       34.6        0.0
+terminal/f077                0      0        0          0.3       33.1        0.0
+terminal/f078                0      0        0          0.3       32.8        0.0
+terminal/f079                0      0        0          0.3       32.0        0.0
+terminal/f080                0      0        0          0.3       34.0        0.0
+terminal/f081                0      0        0          0.3       32.5        0.0
+terminal/f082                0      0        0          0.3       33.8        0.0
+terminal/f083                0      0        0          0.3       32.7        0.0
+terminal/f084                0      0        0          0.3       32.3        0.0
+terminal/f085                0      0        0          0.3       33.5        0.0
+terminal/f086                0      0        0          0.3       32.3        0.0
+terminal/f087                0      0        0          0.3       34.3        0.0
+terminal/f088                0      0        0          0.3       34.2        0.0
+terminal/f089                0      0        0          0.3       35.0        0.0
+terminal/f090                0      0        0          0.3       52.9        0.0
+terminal/f091                0      0        0          0.3       33.5        0.0
+terminal/f092                0      0        0          0.3       33.4        0.0
+terminal/f093                0      0        0          0.3       35.6        0.0
+terminal/f094                0      0        0          0.3       34.0        0.0
+terminal/f095                0      0        0          0.3       53.3        0.0
+terminal/f096                0      0        0          0.3       35.1        0.0
+terminal/f097                0      0        0          0.3       33.8        0.0
+terminal/f098                0      0        0          0.3       34.1        0.0
+terminal/f099                0      0        0          0.3       33.0        0.0
+terminal/f100                0      0        0          0.3       33.4        0.0
+terminal/f101                0      0        0          0.3       32.2        0.0
+terminal/f102                0      0        0          0.3       33.1        0.0
+terminal/f103                0      0        0          0.3       32.4        0.0
+terminal/f104                0      0        0          0.3       34.8        0.0
+terminal/f105                0      0        0          0.3       34.6        0.0
+terminal/f106                0      0        0          0.3       32.8        0.0
+terminal/f107                0      0        0          0.3       55.0        0.0
+terminal/f108                0      0        0          0.3       34.3        0.0
+terminal/f109                0      0        0          0.3       33.1        0.0
+terminal/f110                0      0        0          0.3       52.0        0.0
+terminal/f111                0      0        0          0.3       53.0        0.0
+terminal/f112                0      0        0          0.3       33.3        0.0
+terminal/f113                0      0        0          0.3       32.5        0.0
+terminal/f114                0      0        0          0.3       34.1        0.0
+terminal/f115                0      0        0          0.3       34.9        0.0
+terminal/f116               43    919  5242880          2.9      200.4        1.0
+terminal/f117               43    919        0          2.9      174.9        1.0
+terminal/f118               43    919        0          2.8      194.6        1.0
+terminal/f119               43    919        0          2.8      173.5        1.0
+terminal/f120               43    919        0          2.7      173.5        1.0
+terminal/f121               43    919        0          2.6      173.0        0.9
+terminal/f122               43    919        0          2.6      177.2        0.9
+terminal/f123               43    919        0          2.6      173.7        0.9
+terminal/f124               43    919        0          2.5      174.3        0.9
+terminal/f125               43    919        0          2.5      193.6        0.8
+terminal/f126               43    919        0          2.5      177.5        0.9
+terminal/f127               43    919        0          2.5      175.9        0.9
+terminal/f128               43    919        0          2.5      195.1        0.9
+terminal/f129               43    919        0          2.6      194.6        0.9
+# text-demos-bubbles on Apple M4 Max, 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-demos-bubbles/f000     52   2200  5259264          8.9      846.0        2.6
+text-demos-bubbles/f001     52   2200        0          4.2      225.0        2.0
+text-demos-bubbles/f002     52   2200        0          5.3      206.3        2.7
+text-demos-bubbles/f003     52   2200        0          4.7      205.0        2.6
+# text-demos-editorial on Apple M4 Max, 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-demos-editorial/f000    23   1487  1485600         11.2      987.6        5.0
+text-demos-editorial/f001    23   1487        0          3.0      260.3        1.6
+text-demos-editorial/f002    23   1487        0          2.9      251.3        1.5
+text-demos-editorial/f003    23   1487        0          2.7      234.8        1.6
+# text-demos-richtext on Apple M4 Max, 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-demos-richtext/f000    36    800  5267200          6.9      464.6        1.2
+text-demos-richtext/f001    36    800        0          2.6      141.8        0.9
+text-demos-richtext/f002    36    800        0          2.7      123.8        0.9
+text-demos-richtext/f003    36    800        0          2.7      121.2        0.9
+# text-lab-noloupe on Apple M4 Max, 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-lab-noloupe/f000       30   1158  5242880          3.5      198.2        1.4
+text-lab-noloupe/f001       30   1158        0          2.7      194.8        1.2
+text-lab-noloupe/f002       30   1158        0          3.0      196.9        1.2
+text-lab-noloupe/f003       30   1158        0          2.8      193.7        1.2
+# text-lab on Apple M4 Max, 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-lab/f000               30   1157  5242880          3.1      191.2        1.2
+text-lab/f001               30   1157        0          2.8      191.2        1.3
+text-lab/f002               30   1157        0          2.7       77.6        1.3
+text-lab/f003               30   1157        0          2.7       83.4        1.3

@@ -1,0 +1,23 @@
+vkCreateInstance(): Information with the layer settings provided:
+PROBE mode 0: copy without barrier
+NoGraphicsAPI validation [SYNC-HAZARD-READ-AFTER-WRITE]: vkCmdCopyImageToBuffer2(): pCopyImageToBufferInfo READ_AFTER_WRITE hazard detected. vkCmdCopyImageToBuffer2 reads VkImage 0x130000000013, which was previously written at the end of the render pass instance (vkCmdEndRendering) by the attachment storeOp.
+No sufficient synchronization is present to ensure that a read (VK_ACCESS_2_TRANSFER_READ_BIT) at VK_PIPELINE_STAGE_2_COPY_BIT does not conflict with a prior write (VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT) at VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT.
+Image copy region 0: {
+  offset = {x = 0, y = 0, z = 0},
+  extent = {width = 8, height = 8, depth = 1},
+  subresource = {aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, mipLevel = 0, baseArrayLayer = 0, layerCount = 1}
+}
+PROBE mode 0: done
+ ✓ tests_syncval_probe probe.syncval.addressCopy
+vkCreateInstance(): Information with the layer settings provided:
+PROBE mode 1: copy without barrier
+NoGraphicsAPI validation [SYNC-HAZARD-READ-AFTER-WRITE]: vkCmdCopyImageToBuffer2(): pCopyImageToBufferInfo READ_AFTER_WRITE hazard detected. vkCmdCopyImageToBuffer2 reads VkImage 0x2360000000236, which was previously written at the end of the render pass instance (vkCmdEndRendering) by the attachment storeOp.
+No sufficient synchronization is present to ensure that a read (VK_ACCESS_2_TRANSFER_READ_BIT) at VK_PIPELINE_STAGE_2_COPY_BIT does not conflict with a prior write (VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT) at VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT.
+Image copy region 0: {
+  offset = {x = 0, y = 0, z = 0},
+  extent = {width = 8, height = 8, depth = 1},
+  subresource = {aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, mipLevel = 0, baseArrayLayer = 0, layerCount = 1}
+}
+PROBE mode 1: done
+ ✓ tests_syncval_probe probe.syncval.classicCopy
+Summary: 2 passed, 0 failed in 176ms

@@ -1,0 +1,64 @@
+== gallery-decoration
+device: Apple M4 Max
+# gallery-decoration on Apple M4 Max, 4 frames
+(gallery-decoration: every other frame exact)
+== gallery-overlays
+device: Apple M4 Max
+# gallery-overlays on Apple M4 Max, 4 frames
+(gallery-overlays: every other frame exact)
+== gallery-primitives
+device: Apple M4 Max
+# gallery-primitives on Apple M4 Max, 4 frames
+(gallery-primitives: every other frame exact)
+== gallery-table
+device: Apple M4 Max
+# gallery-table on Apple M4 Max, 4 frames
+(gallery-table: every other frame exact)
+== source-view-2
+device: Apple M4 Max
+# source-view-2 on Apple M4 Max, 4 frames
+(source-view-2: every other frame exact)
+== source-view
+device: Apple M4 Max
+# source-view on Apple M4 Max, 4 frames
+(source-view: every other frame exact)
+== synthetic
+device: Apple M4 Max
+# synthetic on Apple M4 Max, 4 frames
+(synthetic: every other frame exact)
+== terminal
+device: Apple M4 Max
+# terminal on Apple M4 Max, 130 frames
+(terminal: every other frame exact)
+== text-demos-bubbles
+device: Apple M4 Max
+# text-demos-bubbles on Apple M4 Max, 4 frames
+text-demos-bubbles/f000: 52 runs (0 erase), 2200 quads [solid:4 rounded:45 glyph:2144 colourGlyph:2 image:1 shadow:4], 3 uploads: 99.9999% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 602,382)
+text-demos-bubbles/f001: 52 runs (0 erase), 2200 quads [solid:4 rounded:45 glyph:2144 colourGlyph:2 image:1 shadow:4], 0 uploads: 99.9999% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 602,382)
+text-demos-bubbles/f002: 52 runs (0 erase), 2200 quads [solid:4 rounded:45 glyph:2144 colourGlyph:2 image:1 shadow:4], 0 uploads: 99.9999% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 602,382)
+text-demos-bubbles/f003: 52 runs (0 erase), 2200 quads [solid:4 rounded:45 glyph:2144 colourGlyph:2 image:1 shadow:4], 0 uploads: 99.9999% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 602,382)
+(text-demos-bubbles: every other frame exact)
+== text-demos-editorial
+device: Apple M4 Max
+# text-demos-editorial on Apple M4 Max, 4 frames
+text-demos-editorial/f000: 23 runs (0 erase), 1487 quads [solid:5 rounded:2 glyph:1464 image:6 shadow:10], 7 uploads: 99.9996% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 1005,354)
+text-demos-editorial/f001: 23 runs (0 erase), 1487 quads [solid:5 rounded:2 glyph:1464 image:6 shadow:10], 0 uploads: 99.9995% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 548,158)
+text-demos-editorial/f002: 23 runs (0 erase), 1487 quads [solid:5 rounded:2 glyph:1464 image:6 shadow:10], 0 uploads: 99.9997% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 960,558)
+text-demos-editorial/f003: 23 runs (0 erase), 1487 quads [solid:5 rounded:2 glyph:1464 image:6 shadow:10], 0 uploads: 99.9997% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 960,558)
+(text-demos-editorial: every other frame exact)
+== text-demos-richtext
+device: Apple M4 Max
+# text-demos-richtext on Apple M4 Max, 4 frames
+(text-demos-richtext: every other frame exact)
+== text-lab-noloupe
+device: Apple M4 Max
+# text-lab-noloupe on Apple M4 Max, 4 frames
+(text-lab-noloupe: every other frame exact)
+== text-lab
+device: Apple M4 Max
+# text-lab on Apple M4 Max, 4 frames
+text-lab/f000: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 2 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92562 px Δ>8 (first at 8,312)
+text-lab/f001: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92562 px Δ>8 (first at 8,312)
+text-lab/f002: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92562 px Δ>8 (first at 8,312)
+text-lab/f003: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92562 px Δ>8 (first at 8,312)
+(text-lab: every other frame exact)

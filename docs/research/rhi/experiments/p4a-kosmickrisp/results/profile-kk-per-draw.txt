@@ -1,0 +1,45 @@
+    +         ! 414 kk_cmd_tramp_CmdDraw + 76
+    +         ! : 411 kk_CmdDraw + 240
+    +         ! : | 242 kk_draw + 3164
+    +         ! : | + 136 kk_upload_descriptor_root + 104
+    +         ! : | + ! 136 _platform_memmove + 180,168,...  [0x1a17a5e14,0x1a17a5e08,...]
+    +         ! : | + 103 kk_upload_descriptor_root + 60
+    +         ! : | + ! 102 kk_pool_alloc + 208
+    +         ! : | + ! : 102 kk_cmd_pool_alloc_bo + 176
+    +         ! : | + ! :   96 kk_alloc_bo + 124
+    +         ! : | + ! :   3 kk_alloc_bo + 144
+    +         ! : | + ! :   2 kk_alloc_bo + 220
+    +         ! : | + ! :   | 2 kk_device_add_heap_to_residency_set + 64
+    +         ! : | + ! 1 kk_pool_alloc + 192
+    +         ! : | + 2 kk_upload_descriptor_root + 104
+    +         ! : | + 1 kk_pool_alloc + 644
+    +         ! : | 133 kk_draw + 7324
+    +         ! : | + ! 111 -[AGXG16XFamilyRenderContext_mtlnext drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:] + 312
+    +         ! : | + ! : | +   2 _platform_memmove + 0,220  [0x1a17a5d60,0x1a17a5e3c]
+    +         ! : | + ! : | + 4 _platform_memmove + 180,204  [0x1a17a5e14,0x1a17a5e2c]
+    +         ! : | + ! 6 -[AGXG16XFamilyRenderContext_mtlnext drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:] + 236,228,...  [0x26b378a70,0x26b378a68,...]
+    +         ! : | + ! 3 -[AGXG16XFamilyRenderContext_mtlnext drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:] + 276
+    +         ! : | + 3 -[AGXG16XFamilyRenderContext_mtlnext drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:] + 544,540  [0x26b378ba4,0x26b378ba0]
+    +         ! : | 17 kk_draw + 2512
+    +         ! : | + 15 kk_cmd_bind_root_to_argument_table + 32
+    +         ! : | + ! : 5 -[AGXG16XFamilyArgumentTable_mtlnext setAddress:atIndex:] + 80,0,...  [0x26b24de38,0x26b24dde8,...]
+    +         ! : | 13 kk_draw + 3172,2576,...  [0x1068ab4bc,0x1068ab268,...]
+    +         ! : | 1 kk_cmd_bind_root_to_argument_table + 48
+    +         ! : | 1 kk_draw + 1120
+    +         ! : 2 kk_CmdDraw + 124,192  [0x1068aa78c,0x1068aa7d0]
+    +         ! : 1 kk_draw + 7464
+    +         ! 2 kk_cmd_tramp_CmdDraw + 72,76  [0x10689b174,0x10689b178]
+    +         !   118 kk_timeline_wait + 112
+    +         !         77 kk_queue_submit + 136
+    +         !           77 kk_device_make_resources_resident + 56
+    +         ! 9 kk_cmd_tramp_CmdPushConstants + 80
+    +         ! : | 4 kk_CmdPushConstants2KHR + 64
+    +         ! : | + 2 _platform_memmove + 0,428  [0x1a17a5d60,0x1a17a5f0c]
+    +         ! : | 2 kk_CmdPushConstants2KHR + 108
+    +         ! : | + 2 _platform_memmove + 12,460  [0x1a17a5d6c,0x1a17a5f2c]
+    +         ! : | 1 kk_CmdPushConstants2KHR + 24
+    +         ! 1 vkCmdPushConstants + 40
+    +               8 kk_reset_cmd_buffer + 28
+    +                 8 kk_reset_cmd_buffer_internal + 212
+    +                   8 kk_cmd_release_resources + 208
+    +                     8 kk_cmd_pool_free_bo_list + 60
