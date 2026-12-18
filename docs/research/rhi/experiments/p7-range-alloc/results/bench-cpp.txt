@@ -1,0 +1,9 @@
+# P7 round 3 after the eighth review's fixes, 2026-12-17: ./run.sh bench 7 (AMD Ryzen 9 7940HX, clang 21.1.8 -O3 -DNDEBUG -march=native), pinned to CPU 7
+# load average before: 0.91 0.54 0.67; pinned to CPU 7
+textures  C++ RangeAllocator     10.0 ns/op    122.5 instr/op (harness 1.2 ns, 5.6 instr)
+roots     C++ RangeAllocator     10.3 ns/op    118.0 instr/op (harness 1.4 ns, 5.6 instr)
+slots     C++ RangeAllocator      9.0 ns/op    112.7 instr/op (harness 0.8 ns, 5.7 instr)
+mixed     C++ RangeAllocator     21.8 ns/op    158.4 instr/op (harness 1.8 ns, 5.6 instr)
+# load average after: 2.54 1.14 0.87
+# Medians of 7 runs per operation. The harness is the same replay loop over no allocator, doing the D loop's work (raw pointers, an indexed offset store, a failure count). The figures, the run count and whether every run's instruction count was read are written to traces/NAME.cpp.{time,harness} at full precision (%.17g); here every run's was.
+# The empty loop costs 5.6-5.7 instructions here against 6.1-6.2 in the first round-3 run: the same stores, one register reload fewer (register allocation moved with the edits around the loop). Every allocator loop runs the same instructions as in round 3.

@@ -1,0 +1,105 @@
+name "p7-range-alloc"
+description "RHI P7: composable range allocators for space they never touch (GPU heaps, texture heaps, descriptor slots)"
+targetType "library"
+targetPath "build"
+
+sourcePaths "src"
+importPaths "src"
+
+dflags "-preview=in" "-preview=dip1000" "-preview=systemVariables"
+
+// The allocators: no dependency at all (Phobos's allocators for bookkeeping).
+configuration "library" {
+    targetType "sourceLibrary"
+    excludedSourceFiles "src/bench*.d" "src/tests_*.d" "src/matrix.d"
+}
+configuration "unittest" {
+    excludedSourceFiles "src/bench*.d"
+    dependency "sparkles:test-runner" path="../../../../.."
+    dflags "-checkaction=context" "-allinst"
+}
+// The benchmark: `-b bench-exe --compiler=ldc2`. It also replays the same
+// traces through `sparkles:vulkan`'s `DeviceMemory` over a fake backend.
+configuration "bench" {
+    targetType "executable"
+    targetName "p7-bench"
+    excludedSourceFiles "src/tests_*.d"
+    dependency "sparkles:vulkan" path="../../../../.."
+    versions "DeviceMemoryBench"
+}
+
+// Like P1's: optimized, assertions live, no unittest blocks run before main.
+buildType "bench-exe" {
+    buildOptions "optimize" "inline"
+    dflags "-mcpu=native" "-O3" platform="ldc"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+}
+// Diagnostic only: `bench-exe` without array bounds checks, to attribute the
+// instructions the checks cost (README, round 2).
+buildType "bench-exe-nobounds" {
+    buildOptions "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-boundscheck=off" platform="ldc"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+}
+buildType "bench-exe-unchecked" {
+    buildOptions "releaseMode" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" platform="ldc"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+}
+
+// BEGIN managed build types — apps/ci/tools/standardize-build-settings.d
+dflags "--linker=lld" platform="linux-ldc"
+dflags "-L-fuse-ld=lld" platform="linux-dmd"
+
+buildType "unittest" {
+    buildOptions "unittests" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-debug" {
+    buildOptions "unittests" "debugMode" "debugInfo"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-cov" {
+    buildOptions "unittests" "coverage" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-cov-ctfe" {
+    buildOptions "unittests" "coverageCTFE" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "checked" {
+    buildOptions "optimize" "inline" "debugInfo"
+}
+buildType "bench" {
+    buildOptions "unittests" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "bench-unchecked" {
+    buildOptions "unittests" "releaseMode" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "bench-static" {
+    buildOptions "unittests" "releaseMode" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "--link-defaultlib-shared=false" platform="linux-ldc"
+    dflags "-defaultlib=libphobos2.a" platform="linux-dmd"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+// END managed build types

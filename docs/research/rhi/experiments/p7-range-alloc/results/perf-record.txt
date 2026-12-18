@@ -1,0 +1,82 @@
+# Where each allocator's user cycles go (perf record -e cycles:u, pinned to CPU 7, 2026-12-14), as shares of the
+# allocator's own symbols and the replay loop. In D, OffsetHeap's lookup and its allocate/deallocate are inlined into
+# the replay loop; TlsfHeap's helpers are inlined into allocate and deallocate. C++ 'main' is its replay loop.
+## textures
+C++ RangeAllocator:
+   47.4%  RA::free
+   29.9%  RA::allocate
+   22.7%  main
+OffsetHeap:
+   46.2%  (the replay loop)
+   13.0%  place
+   11.3%  forget
+   10.9%  removeFreeNode
+    9.7%  free
+    8.9%  insertFreeNode
+TlsfHeap:
+   47.2%  deallocate
+   34.3%  allocate
+   18.5%  (the replay loop)
+## roots
+C++ RangeAllocator:
+   48.3%  RA::free
+   29.2%  RA::allocate
+   21.9%  main
+    0.6%  RA::reset
+OffsetHeap:
+   57.2%  (the replay loop)
+   11.1%  place
+   10.8%  free
+    9.1%  removeFreeNode
+    7.5%  forget
+    3.2%  insertFreeNode
+    0.6%  reset
+    0.5%  __ctor
+TlsfHeap:
+   42.5%  deallocate
+   32.6%  allocate
+   24.0%  (the replay loop)
+    0.6%  reset
+    0.3%  __ctor
+## slots
+C++ RangeAllocator:
+   62.3%  RA::free
+   21.3%  main
+   14.2%  RA::allocate
+    1.4%  RA::reset
+    0.7%  RA::RangeAllocator
+OffsetHeap:
+   66.4%  (the replay loop)
+   15.9%  place
+    7.6%  removeFreeNode
+    4.2%  free
+    3.3%  forget
+    1.8%  insertFreeNode
+    0.5%  reset
+    0.4%  __ctor
+TlsfHeap:
+   38.8%  deallocate
+   38.6%  (the replay loop)
+   21.8%  allocate
+    0.8%  __ctor
+## mixed
+C++ RangeAllocator:
+   41.8%  RA::allocate
+   35.4%  RA::free
+   21.7%  main
+    1.1%  RA::reset
+OffsetHeap:
+   42.8%  (the replay loop)
+   16.4%  place
+   14.2%  removeFreeNode
+   12.3%  free
+   10.6%  insertFreeNode
+    3.2%  forget
+    0.3%  __ctor
+    0.2%  reset
+TlsfHeap:
+   43.9%  deallocate
+   40.1%  allocate
+   15.6%  (the replay loop)
+    0.2%  reset
+    0.2%  __ctor
