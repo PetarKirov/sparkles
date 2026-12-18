@@ -1,0 +1,54 @@
+# p2-painter --repeat 10 on every recording, lavapipe (Mesa 26.2.5), 2026-12-14, textures in TlsfHeap (P7 round 2)
+# Passes 3-9 omitted; every pass of every recording matched pass 1 (same px). Identical to round 1's OffsetHeap run: the same placements.
+pass                      textures       live MiB    heap free MiB   slots  pending     made MiB    same px
+gallery-decoration/pass1         2            2.0            510.0       3        2          2.0        4/4
+gallery-decoration/pass2         2            2.0            510.0       3        2          3.0        4/4
+gallery-decoration/pass10         2            2.0            510.0       3        2         11.0        4/4
+pass                      textures       live MiB    heap free MiB   slots  pending     made MiB    same px
+gallery-overlays/pass1           2            2.0            510.0       3        2          2.0        4/4
+gallery-overlays/pass2           2            2.0            510.0       3        2          3.0        4/4
+gallery-overlays/pass10          2            2.0            510.0       3        2         11.0        4/4
+pass                      textures       live MiB    heap free MiB   slots  pending     made MiB    same px
+gallery-primitives/pass1         3            2.0            510.0       5        4          2.0        4/4
+gallery-primitives/pass2         3            2.0            510.0       5        4          3.0        4/4
+gallery-primitives/pass10         3            2.0            510.0       5        4         11.1        4/4
+pass                      textures       live MiB    heap free MiB   slots  pending     made MiB    same px
+gallery-table/pass1              2            2.0            510.0       3        2          2.0        4/4
+gallery-table/pass2              2            2.0            510.0       3        2          3.0        4/4
+gallery-table/pass10             2            2.0            510.0       3        2         11.0        4/4
+pass                      textures       live MiB    heap free MiB   slots  pending     made MiB    same px
+source-view-2/pass1              2            2.0            510.0       3        2          2.0        4/4
+source-view-2/pass2              2            2.0            510.0       3        2          3.0        4/4
+source-view-2/pass10             2            2.0            510.0       3        2         11.0        4/4
+pass                      textures       live MiB    heap free MiB   slots  pending     made MiB    same px
+source-view/pass1                2            2.0            510.0       3        2          2.0        4/4
+source-view/pass2                2            2.0            510.0       3        2          3.0        4/4
+source-view/pass10               2            2.0            510.0       3        2         11.0        4/4
+pass                      textures       live MiB    heap free MiB   slots  pending     made MiB    same px
+synthetic/pass1                  4           10.0            502.0       7        6         10.0        4/4
+synthetic/pass2                  4           10.0            502.0       7        6         15.0        4/4
+synthetic/pass10                 4           10.0            502.0       7        6         55.0        4/4
+pass                      textures       live MiB    heap free MiB   slots  pending     made MiB    same px
+terminal/pass1                   3           10.0            502.0       5        4         10.0    130/130
+terminal/pass2                   3           10.0            502.0       5        4         15.0    130/130
+terminal/pass10                  3           10.0            502.0       5        4         55.0    130/130
+pass                      textures       live MiB    heap free MiB   slots  pending     made MiB    same px
+text-demos-bubbles/pass1         4           10.0            502.0       7        6         10.0        4/4
+text-demos-bubbles/pass2         4           10.0            502.0       7        6         15.0        4/4
+text-demos-bubbles/pass10         4           10.0            502.0       7        6         55.2        4/4
+pass                      textures       live MiB    heap free MiB   slots  pending     made MiB    same px
+text-demos-editorial/pass1         8            3.5            508.5      15       14          3.5        4/4
+text-demos-editorial/pass2         8            3.5            508.5      15       14          5.2        4/4
+text-demos-editorial/pass10         8            3.5            508.5      15       14         19.1        4/4
+pass                      textures       live MiB    heap free MiB   slots  pending     made MiB    same px
+text-demos-richtext/pass1         6           10.1            501.9      11       10         10.1        4/4
+text-demos-richtext/pass2         6           10.1            501.9      11       10         15.1        4/4
+text-demos-richtext/pass10         6           10.1            501.9      11       10         55.5        4/4
+pass                      textures       live MiB    heap free MiB   slots  pending     made MiB    same px
+text-lab-noloupe/pass1           3           10.0            502.0       5        4         10.0        4/4
+text-lab-noloupe/pass2           3           10.0            502.0       5        4         15.0        4/4
+text-lab-noloupe/pass10          3           10.0            502.0       5        4         55.0        4/4
+pass                      textures       live MiB    heap free MiB   slots  pending     made MiB    same px
+text-lab/pass1                   3           10.0            502.0       5        4         10.0        4/4
+text-lab/pass2                   3           10.0            502.0       5        4         15.0        4/4
+text-lab/pass10                  3           10.0            502.0       5        4         55.0        4/4

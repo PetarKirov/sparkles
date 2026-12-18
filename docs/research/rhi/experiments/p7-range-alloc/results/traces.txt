@@ -1,0 +1,16 @@
+textures  granule 65536, 8192 granules; 100381 allocations, 9 distinct sizes, 88.7% of at most 4 granules
+          size (granules) p0 1 p10 1 p50 1 p90 8 p99 256 p100 256
+          lifetime (ops)  p10 134 p50 836 p90 2766 p99 5519; 762 never freed
+          peak live 966 allocations, 449576960 units (83.7% of the space); alignment: none asked
+roots     granule 16, 4194304 granules; 506609 allocations, 7 distinct sizes, 90.0% of at most 4 granules
+          size (granules) p0 3 p10 3 p50 4 p90 4 p99 1024 p100 1024
+          lifetime (ops)  p10 2580 p50 16913 p90 55876 p99 111493; 13218 never freed
+          peak live 13595 allocations, 8448400 units (12.6% of the space); alignment: none asked
+slots     granule 1, 65536 granules; 515000 allocations, 1 distinct sizes, 100.0% of at most 4 granules
+          size (granules) p0 1 p10 1 p50 1 p90 1 p99 1 p100 1
+          lifetime (ops)  p10 6133 p50 40093 p90 131015 p99 259955; 30000 never freed
+          peak live 30006 allocations, 30006 units (45.8% of the space); alignment: none asked
+mixed     granule 256, 1048576 granules; 150123 allocations, 21105 distinct sizes, 13.4% of at most 4 granules
+          size (granules) p0 1 p10 3 p50 195 p90 12249 p99 30407 p100 32766
+          lifetime (ops)  p10 60 p50 386 p90 1276 p99 2550; 246 never freed
+          peak live 407 allocations, 251086336 units (93.5% of the space); alignment: none asked

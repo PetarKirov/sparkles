@@ -1,0 +1,16 @@
+## textures: 512 MiB heap, 64 KiB granule, 16-2048 px RGBA8 textures, ~70 % live, 200000 ops
+OffsetHeap                         18.8         9          65.3%
+    OffsetHeap vs C++: 0 of 100381 placements differ
+OffsetHeap by token                12.9         9          65.3%
+## roots: 64 MiB heap, 16 B granule, 48-64 B roots and 1-16 KiB instance arrays, 1000000 ops
+OffsetHeap                         24.9         0           0.9%
+    OffsetHeap vs C++: 0 of 506609 placements differ
+OffsetHeap by token                19.4         0           0.9%
+## slots: 65 536 descriptor slots, one each, ~30 000 live, 1000000 ops
+OffsetHeap                         31.1         0           0.0%
+    OffsetHeap vs C++: 0 of 515000 placements differ
+OffsetHeap by token                12.7         0           0.0%
+## mixed: 256 MiB heap, 256 B granule, 256 B-8 MiB log-uniform, ~85 % live, 300000 ops
+OffsetHeap                         31.3      2058          86.3%
+    OffsetHeap vs C++: 0 of 150123 placements differ
+OffsetHeap by token                25.3      2058          86.3%
