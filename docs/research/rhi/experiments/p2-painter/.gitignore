@@ -1,0 +1,5 @@
+build/
+shots/
+out/
+out-*/
+*.p2l

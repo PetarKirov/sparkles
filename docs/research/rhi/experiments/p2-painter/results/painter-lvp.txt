@@ -1,0 +1,31 @@
+# gallery-decoration on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+(gallery-decoration: every other frame exact)
+# gallery-overlays on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+(gallery-overlays: every other frame exact)
+# gallery-primitives on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+(gallery-primitives: every other frame exact)
+# gallery-table on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+(gallery-table: every other frame exact)
+# source-view-2 on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+(source-view-2: every other frame exact)
+# source-view on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+(source-view: every other frame exact)
+# synthetic on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+synthetic/f002: 7 runs (1 erase), 37 quads [solid:5 rounded:2 arrow:1 glyph:23 colourGlyph:2 image:2 shadow:1 outside:1 (mapped images:1)], 0 uploads: 99.9984% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 202,146)
+(synthetic: every other frame exact)
+# terminal on llvmpipe (LLVM 21.1.8, 256 bits), 130 frames
+(terminal: every other frame exact)
+# text-demos-bubbles on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+(text-demos-bubbles: every other frame exact)
+# text-demos-editorial on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+(text-demos-editorial: every other frame exact)
+# text-demos-richtext on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+(text-demos-richtext: every other frame exact)
+# text-lab-noloupe on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+(text-lab-noloupe: every other frame exact)
+# text-lab on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+text-lab/f000: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 2 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92561 px Δ>8 (first at 8,312)
+text-lab/f001: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92561 px Δ>8 (first at 8,312)
+text-lab/f002: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92561 px Δ>8 (first at 8,312)
+text-lab/f003: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 78.7590% exact, max Δ 247, 94208 px Δ>1, 92561 px Δ>8 (first at 8,312)
+(text-lab: every other frame exact)

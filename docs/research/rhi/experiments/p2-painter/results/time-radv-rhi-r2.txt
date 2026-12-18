@@ -1,0 +1,204 @@
+# gallery-decoration on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+gallery-decoration/f000     30    780  1048576          6.9       42.2        1.7
+gallery-decoration/f001     30    780        0          7.0       41.9        1.7
+gallery-decoration/f002     30    780        0          7.1       42.0        1.8
+gallery-decoration/f003     30    780        0          6.9       42.0        1.7
+# gallery-overlays on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+gallery-overlays/f000       20    762  1048576          5.7       27.8        1.8
+gallery-overlays/f001       20    762        0          5.9       37.0        1.8
+gallery-overlays/f002       20    762        0          5.5       36.6        1.7
+gallery-overlays/f003       20    762        0          5.7       37.1        1.9
+# gallery-primitives on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+gallery-primitives/f000     34    635  1056768          7.0       40.6        1.4
+gallery-primitives/f001     34    635        0          6.7       40.7        1.3
+gallery-primitives/f002     34    635        0          7.4       40.6        1.4
+gallery-primitives/f003     34    635        0          6.6       40.6        1.3
+# gallery-table on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+gallery-table/f000          17   1096  1048576          6.4       25.5        2.6
+gallery-table/f001          17   1096        0          6.3       34.1        2.8
+gallery-table/f002          17   1096        0          6.3       33.9        2.7
+gallery-table/f003          17   1096        0          6.3       33.8        2.8
+# source-view-2 on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+source-view-2/f000           6    143  1048576          4.6       29.6        0.1
+source-view-2/f001           6    143        0          3.2       39.6        0.1
+source-view-2/f002           6    143        0          3.3       39.6        0.1
+source-view-2/f003           6    143        0          3.5       39.6        0.1
+# source-view on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+source-view/f000             6    123  1048576          4.0       39.6        0.3
+source-view/f001             6    123        0          2.8       39.6        0.1
+source-view/f002             6    123        0          2.8       39.6        0.1
+source-view/f003             6    123        0          2.8       39.6        0.1
+# synthetic on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+synthetic/f000               7     37  5245184          7.1       10.0        0.1
+synthetic/f001               7     37        0          8.7       10.0        0.1
+synthetic/f002               7     37        0          7.6       10.4        0.0
+synthetic/f003               7     37        0          5.5       10.5        0.0
+# terminal on AMD Radeon RX 9070 XT (RADV GFX1201), 130 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+terminal/f000                0      0        0          2.0        4.2        0.0
+terminal/f001                0      0        0          1.7        4.2        0.0
+terminal/f002                0      0        0          1.7        4.2        0.0
+terminal/f003                0      0        0          1.6        4.2        0.0
+terminal/f004                0      0        0          1.6        4.2        0.0
+terminal/f005                0      0        0          1.7        5.6        0.0
+terminal/f006                0      0        0          1.6        5.5        0.0
+terminal/f007                0      0        0          1.7        5.6        0.0
+terminal/f008                0      0        0          1.7        5.6        0.0
+terminal/f009                0      0        0          1.7        5.6        0.0
+terminal/f010                0      0        0          1.7        5.6        0.0
+terminal/f011                0      0        0          1.7        5.6        0.0
+terminal/f012                0      0        0          1.7        5.6        0.0
+terminal/f013                0      0        0          1.7        5.6        0.0
+terminal/f014                0      0        0          2.0        5.6        0.0
+terminal/f015                0      0        0          2.7        5.6        0.0
+terminal/f016                0      0        0          2.0        5.6        0.0
+terminal/f017                0      0        0          2.0        5.6        0.0
+terminal/f018                0      0        0          1.7        5.6        0.0
+terminal/f019                0      0        0          1.6        5.6        0.0
+terminal/f020                0      0        0          1.6        5.6        0.0
+terminal/f021                0      0        0          2.0        5.6        0.0
+terminal/f022                0      0        0          2.1        5.6        0.0
+terminal/f023                0      0        0          1.8        4.2        0.0
+terminal/f024                0      0        0          1.7        5.6        0.0
+terminal/f025                0      0        0          1.7        5.6        0.0
+terminal/f026                0      0        0          2.9        5.6        0.0
+terminal/f027                0      0        0          2.0        5.6        0.0
+terminal/f028                0      0        0          1.7        5.6        0.0
+terminal/f029                0      0        0          1.7        5.6        0.0
+terminal/f030                0      0        0          1.7        5.6        0.0
+terminal/f031                0      0        0          1.6        5.6        0.0
+terminal/f032                0      0        0          1.8        5.6        0.0
+terminal/f033                0      0        0          1.7        5.6        0.0
+terminal/f034                0      0        0          1.6        4.2        0.0
+terminal/f035                0      0        0          1.8        5.6        0.0
+terminal/f036                0      0        0          1.7        5.6        0.0
+terminal/f037                0      0        0          2.1        5.6        0.0
+terminal/f038                0      0        0          2.1        5.6        0.0
+terminal/f039                0      0        0          1.6        5.6        0.0
+terminal/f040                0      0        0          1.6        5.6        0.0
+terminal/f041                0      0        0          1.6        5.6        0.0
+terminal/f042                0      0        0          2.1        4.2        0.0
+terminal/f043                0      0        0          1.6        4.2        0.0
+terminal/f044                0      0        0          1.6        5.6        0.0
+terminal/f045                0      0        0          1.6        5.6        0.0
+terminal/f046                0      0        0          1.6        5.6        0.0
+terminal/f047                0      0        0          1.6        5.6        0.0
+terminal/f048                0      0        0          1.7        5.6        0.0
+terminal/f049                0      0        0          1.7        5.6        0.0
+terminal/f050                0      0        0          1.8        5.6        0.0
+terminal/f051                0      0        0          1.7        5.6        0.0
+terminal/f052                0      0        0          1.6        5.6        0.0
+terminal/f053                0      0        0          1.7        5.6        0.0
+terminal/f054                0      0        0          1.7        5.6        0.0
+terminal/f055                0      0        0          1.7        5.6        0.0
+terminal/f056                0      0        0          1.6        5.6        0.0
+terminal/f057                0      0        0          2.9        5.6        0.0
+terminal/f058                0      0        0          1.7        5.6        0.0
+terminal/f059                0      0        0          2.7        5.6        0.0
+terminal/f060                0      0        0          1.7        5.6        0.0
+terminal/f061                0      0        0          1.7        5.6        0.0
+terminal/f062                0      0        0          1.7        5.6        0.0
+terminal/f063                0      0        0          8.1        4.2        0.0
+terminal/f064                0      0        0          7.7        5.5        0.0
+terminal/f065                0      0        0          7.6        5.6        0.0
+terminal/f066                0      0        0          7.7        5.6        0.0
+terminal/f067                0      0        0          4.1        5.5        0.0
+terminal/f068                0      0        0          3.4        5.6        0.0
+terminal/f069                0      0        0          2.8        5.6        0.0
+terminal/f070                0      0        0          3.4        5.6        0.0
+terminal/f071                0      0        0          3.3        5.6        0.0
+terminal/f072                0      0        0          3.0        5.6        0.0
+terminal/f073                0      0        0          3.5        5.6        0.0
+terminal/f074                0      0        0          7.6        5.6        0.0
+terminal/f075                0      0        0          4.7        5.6        0.0
+terminal/f076                0      0        0          3.7        5.6        0.0
+terminal/f077                0      0        0          5.0        5.6        0.0
+terminal/f078                0      0        0          3.7        5.6        0.0
+terminal/f079                0      0        0          4.3        5.6        0.0
+terminal/f080                0      0        0          3.3        5.6        0.0
+terminal/f081                0      0        0          7.7        5.6        0.0
+terminal/f082                0      0        0          5.5        5.6        0.0
+terminal/f083                0      0        0          4.0        4.2        0.0
+terminal/f084                0      0        0          3.5        5.6        0.0
+terminal/f085                0      0        0          2.9        5.6        0.0
+terminal/f086                0      0        0          5.3        5.6        0.0
+terminal/f087                0      0        0          5.2        5.6        0.0
+terminal/f088                0      0        0          3.3        5.6        0.0
+terminal/f089                0      0        0          3.5        5.6        0.0
+terminal/f090                0      0        0          3.5        5.6        0.0
+terminal/f091                0      0        0          3.9        5.6        0.0
+terminal/f092                0      0        0          3.2        5.6        0.0
+terminal/f093                0      0        0          2.8        5.6        0.0
+terminal/f094                0      0        0          3.2        5.6        0.0
+terminal/f095                0      0        0          2.7        5.6        0.0
+terminal/f096                0      0        0          3.8        5.6        0.0
+terminal/f097                0      0        0          4.1        5.5        0.0
+terminal/f098                0      0        0          3.4        5.6        0.0
+terminal/f099                0      0        0          7.5        5.6        0.0
+terminal/f100                0      0        0          3.4        5.6        0.0
+terminal/f101                0      0        0          5.1        5.6        0.0
+terminal/f102                0      0        0          2.3        5.6        0.0
+terminal/f103                0      0        0          3.2        4.2        0.0
+terminal/f104                0      0        0          3.7        5.6        0.0
+terminal/f105                0      0        0          3.5        5.6        0.0
+terminal/f106                0      0        0          3.3        5.6        0.0
+terminal/f107                0      0        0          4.1        5.6        0.0
+terminal/f108                0      0        0          7.6        5.6        0.0
+terminal/f109                0      0        0          3.8        5.6        0.0
+terminal/f110                0      0        0          2.8        5.6        0.0
+terminal/f111                0      0        0          5.2        5.6        0.0
+terminal/f112                0      0        0          5.2        5.6        0.0
+terminal/f113                0      0        0          7.7        5.6        0.0
+terminal/f114                0      0        0          7.6        5.6        0.0
+terminal/f115                0      0        0          3.5        5.6        0.0
+terminal/f116               43    919  5242880         16.5       41.8        2.4
+terminal/f117               43    919        0         12.4       41.8        2.6
+terminal/f118               43    919        0         16.4       41.7        2.4
+terminal/f119               43    919        0         14.2       32.2        2.7
+terminal/f120               43    919        0          9.4       41.8        2.5
+terminal/f121               43    919        0         14.5       42.0        2.4
+terminal/f122               43    919        0         15.9       41.8        2.5
+terminal/f123               43    919        0         10.1       41.9        2.5
+terminal/f124               43    919        0         15.9       41.6        2.5
+terminal/f125               43    919        0         13.1       41.8        2.5
+terminal/f126               43    919        0         13.1       41.8        2.6
+terminal/f127               43    919        0         16.2       41.9        2.4
+terminal/f128               43    919        0         15.2       41.8        2.4
+terminal/f129               43    919        0         10.4       41.8        2.4
+# text-demos-bubbles on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-demos-bubbles/f000     52   2200  5259264         24.0      142.2       16.3
+text-demos-bubbles/f001     52   2200        0         14.6      138.4        8.5
+text-demos-bubbles/f002     52   2200        0         19.0      138.5       12.9
+text-demos-bubbles/f003     52   2200        0         18.9      138.5       12.8
+# text-demos-editorial on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-demos-editorial/f000    23   1487  1485600          9.3      158.8        4.4
+text-demos-editorial/f001    23   1487        0          8.8      159.0        4.5
+text-demos-editorial/f002    23   1487        0          8.8      159.1        4.4
+text-demos-editorial/f003    23   1487        0         10.5      120.3        6.4
+# text-demos-richtext on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-demos-richtext/f000    36    800  5267200          7.5       65.2        1.8
+text-demos-richtext/f001    36    800        0          7.7       86.6        1.8
+text-demos-richtext/f002    36    800        0          7.6       86.5        1.9
+text-demos-richtext/f003    36    800        0          7.6       86.3        1.8
+# text-lab-noloupe on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-lab-noloupe/f000       30   1158  5242880         11.3       27.8        5.1
+text-lab-noloupe/f001       30   1158        0         13.0       27.6        7.7
+text-lab-noloupe/f002       30   1158        0          8.2       36.8        3.0
+text-lab-noloupe/f003       30   1158        0          8.1       38.9        3.0
+# text-lab on AMD Radeon RX 9070 XT (RADV GFX1201), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-lab/f000               30   1157  5242880         12.6       27.6        6.4
+text-lab/f001               30   1157        0         18.3       36.8        5.8
+text-lab/f002               30   1157        0         14.2       36.8        7.6
+text-lab/f003               30   1157        0          7.9       36.6        2.9

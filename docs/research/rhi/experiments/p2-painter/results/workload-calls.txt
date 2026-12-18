@@ -1,0 +1,24 @@
+## gallery-decoration: 54325 bytes, 4 frames, blob bytes 158339192
+interfaceFont:1 pushClip:44 fillRect:52 releaseTargets:1 cellFont:1 textRunIn:248 popClip:44 interfaceFaces:8 scrollbar:4
+## gallery-overlays: 62661 bytes, 4 frames, blob bytes 158339192
+interfaceFont:1 pushClip:32 fillRect:40 releaseTargets:1 glyph:32 cellFont:1 textRunIn:296 popClip:32 interfaceFaces:8 scrollbar:4
+## gallery-primitives: 70380 bytes, 4 frames, blob bytes 158347384
+fillSpan:4 interfaceFont:1 line:8 pushClip:20 fillRect:52 releaseTargets:1 image:4 glyph:4 cellFont:1 textRunIn:300 popClip:20 interfaceFaces:8 scrollbar:8
+## gallery-table: 75745 bytes, 4 frames, blob bytes 158339192
+interfaceFont:1 pushClip:20 fillRect:36 releaseTargets:1 cellFont:1 textRunIn:416 popClip:20 interfaceFaces:8 scrollbar:4
+## source-view-2: 41334 bytes, 4 frames, blob bytes 158339192
+interfaceFont:1 pushClip:8 fillRect:24 releaseTargets:1 cellFont:1 textRunIn:176 popClip:8 rule:4 interfaceFaces:4
+## source-view: 38106 bytes, 4 frames, blob bytes 158339192
+interfaceFont:1 pushClip:8 fillRect:24 releaseTargets:1 cellFont:1 textRunIn:148 popClip:8 rule:4 interfaceFaces:4
+## terminal: 1038896 bytes, 130 frames, blob bytes 158339192
+interfaceFont:1 pushClip:14 fillRect:42 releaseTargets:1 unclipPx:14 cellFont:1 pushOffsetPx:28 textRunIn:42 clipPx:14 interfaceWidthPx:260 fillPx:2422 popClip:14 popOffsetPx:28 interfaceFaces:260 clusterPx:13608
+## text-demos-bubbles: 175731 bytes, 4 frames, blob bytes 158355576
+flowFace:9 flowSizeStep:1940 interfaceFont:1 fillRect:4 releaseTargets:1 shadowPx:16 cellFont:1 flowTextAtBaselinePx:1940 roundedPx:180 clipPx:4 fillPx:12 unclipPx:4 imageSourcePx:4 interfaceFaces:8
+## text-demos-editorial: 538260 bytes, 4 frames, blob bytes 160701488
+flowFace:5 flowSizeStep:1140 interfaceFont:1 fillRect:4 releaseTargets:1 shadowPx:40 cellFont:1 flowTextAtBaselinePx:1140 roundedPx:8 clipPx:4 fillPx:16 unclipPx:4 imageSourcePx:24 interfaceFaces:8
+## text-demos-richtext: 98354 bytes, 4 frames, blob bytes 158363512
+flowFace:12 flowSizeStep:612 interfaceFont:1 fillRect:4 releaseTargets:1 shadowPx:8 cellFont:1 flowTextAtBaselinePx:612 roundedPx:100 clipPx:4 fillPx:208 unclipPx:4 imageSourcePx:12 interfaceFaces:8
+## text-lab-noloupe: 137874 bytes, 4 frames, blob bytes 154452660
+interfaceFont:1 fillRect:24 releaseTargets:1 cellFont:1 textRun:1100 interfaceFaces:8 specimenTextRendering:1 loupe:4
+## text-lab: 137874 bytes, 4 frames, blob bytes 154452660
+interfaceFont:1 fillRect:24 releaseTargets:1 cellFont:1 textRun:1100 interfaceFaces:8 specimenTextRendering:1 loupe:4

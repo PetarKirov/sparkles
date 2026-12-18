@@ -1,0 +1,12 @@
+gallery-decoration/f003: 30 runs (0 erase), 780 quads [solid:331 rounded:1 glyph:448], 0 uploads
+gallery-overlays/f003: 20 runs (0 erase), 762 quads [solid:19 rounded:2 arrow:1 glyph:740], 0 uploads
+gallery-primitives/f003: 34 runs (0 erase), 635 quads [solid:66 glyph:568 image:1], 0 uploads
+gallery-table/f003: 17 runs (0 erase), 1096 quads [solid:16 glyph:1080], 0 uploads
+source-view-2/f003: 6 runs (0 erase), 143 quads [solid:7 glyph:136], 0 uploads
+source-view/f003: 6 runs (0 erase), 123 quads [solid:7 glyph:116], 0 uploads
+terminal/f129: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 0 uploads
+text-demos-bubbles/f003: 52 runs (0 erase), 2200 quads [solid:4 rounded:45 glyph:2144 colourGlyph:2 image:1 shadow:4], 0 uploads
+text-demos-editorial/f003: 23 runs (0 erase), 1487 quads [solid:5 rounded:2 glyph:1464 image:6 shadow:10], 0 uploads
+text-demos-richtext/f003: 36 runs (0 erase), 800 quads [solid:53 rounded:25 glyph:715 colourGlyph:2 image:3 shadow:2], 0 uploads
+text-lab-noloupe/f003: 30 runs (0 erase), 1158 quads [solid:18 glyph:1112 colourGlyph:28], 0 uploads
+text-lab/f003: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads

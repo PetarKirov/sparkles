@@ -1,0 +1,38 @@
+== gallery-decoration
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+out/gallery-decoration/f003.png vs shots/gallery-decoration.png: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+== gallery-overlays
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+out/gallery-overlays/f003.png vs shots/gallery-overlays.png: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+== gallery-primitives
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+out/gallery-primitives/f003.png vs shots/gallery-primitives.png: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+== gallery-table
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+out/gallery-table/f003.png vs shots/gallery-table.png: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+== source-view-2
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+out/source-view-2/f003.png vs shots/source-view-2.png: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+== source-view
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+out/source-view/f003.png vs shots/source-view.png: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+== synthetic
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+== terminal
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+out/terminal/f129.png vs shots/terminal.png: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+== text-demos-bubbles
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+out/text-demos-bubbles/f003.png vs shots/text-demos-bubbles.png: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+== text-demos-editorial
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+out/text-demos-editorial/f003.png vs shots/text-demos-editorial.png: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+== text-demos-richtext
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+out/text-demos-richtext/f003.png vs shots/text-demos-richtext.png: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+== text-lab-noloupe
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+out/text-lab-noloupe/f003.png vs shots/text-lab-noloupe.png: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+== text-lab
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+out/text-lab/f003.png vs shots/text-lab.png: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
