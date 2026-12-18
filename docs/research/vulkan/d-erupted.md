@@ -2,15 +2,15 @@
 
 Auto-generated, dependency-free D bindings for Vulkan with three-tier function loading and a per-device dispatch struct — the de-facto (but stale) D binding, surveyed here together with every other route a D program has into Vulkan: `d-vulkan`, `derelict-vulkan`, `bindbc-vulkan`, `nuvk`, and ImportC on the C headers.
 
-| Field          | Value                                                                                           |
-| -------------- | ----------------------------------------------------------------------------------------------- |
-| Language       | D (generator: Python 3 + `lxml.etree`)                                                          |
-| License        | MIT (generated files carry the Khronos copyright + MIT notice, see [`types.d`][types])          |
-| Repository     | [ParticlePeter/ErupteD][repo] · generator: [ParticlePeter/V-Erupt][verupt]                      |
-| Documentation  | [README][readme] · [`erupted` on code.dlang.org][dub]                                           |
-| Category       | Thin / generated binding                                                                        |
-| First release  | 2016 (as a fork of [ColonelThirtyTwo/dvulkan][dvulkan])                                         |
-| Latest release | `2.1.98+v1.3.248` — April 20, 2023 (build metadata = Vulkan-Docs version it was generated from) |
+| Field          | Value                                                                                                                                          |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Language       | D (generator: Python 3 + `lxml.etree`)                                                                                                         |
+| License        | MIT (generated files carry the Khronos copyright + MIT notice, see [`types.d`][types])                                                         |
+| Repository     | [ParticlePeter/ErupteD][repo] · generator: [ParticlePeter/V-Erupt][verupt]                                                                     |
+| Documentation  | [README][readme] · [`erupted` on code.dlang.org][dub]                                                                                          |
+| Category       | Thin / generated binding                                                                                                                       |
+| First release  | 2016 (as a fork of [ColonelThirtyTwo/dvulkan][dvulkan])                                                                                        |
+| Latest release | `3.0.1+v1.4.366` — October 26, 2026 (build metadata = Vulkan-Docs version it was generated from); `2.1.98+v1.3.248` when this page was written |
 
 > [!WARNING]
 > **Maintenance status (checked June 11, 2026):** the last commit to ErupteD `master` and the last
@@ -19,6 +19,13 @@ Auto-generated, dependency-free D bindings for Vulkan with three-tier function l
 > behind and predates Vulkan 1.4 entirely. Everything below describes a high-quality but
 > **effectively unmaintained** project; the [D landscape](#the-broader-d-landscape) section
 > assesses the alternatives.
+
+> [!IMPORTANT]
+> **Update (December 13, 2026): ErupteD has been revived.** It released `3.0.0+v1.3.265` and
+> `3.0.1+v1.4.366` on October 26, 2026 ([tag `v3.0.1+v1.4.366`][erupted-301]), tracking Vulkan
+> 1.4.366, and the dub license moved from BSD-2 to MIT. The maintenance warning above, the
+> "Stale" row and the "Unmaintained" weakness below describe the project as of June 2026. The
+> [RHI catalog's D landscape][rhi-d-landscape] has the current status.
 
 ---
 
@@ -370,7 +377,7 @@ Two observations matter for sparkles:
 [dispatch]: https://github.com/ParticlePeter/ErupteD/blob/1b3c80c49ebbeafc48252b61652644ff0c6dab91/source/erupted/dispatch_device.d
 [verupt]: https://github.com/ParticlePeter/V-Erupt
 [gen]: https://github.com/ParticlePeter/V-Erupt/blob/ba03fbea909746d00555d6286689eebfebbb6ed4/erupt_dlang.py
-[dvulkan]: https://github.com/ColonelThirtyTwo/dvulkan
+[dvulkan]: https://web.archive.org/web/20201003131201/https://github.com/ColonelThirtyTwo/dvulkan
 [dvulkan-dub]: https://code.dlang.org/packages/d-vulkan
 [bindbc]: https://code.dlang.org/packages/bindbc-vulkan
 [bindbc-repo]: https://github.com/BindBC
@@ -394,3 +401,5 @@ Two observations matter for sparkles:
 [sync-validation]: ./sync-validation.md
 [comparison]: ./comparison.md
 [index]: ./index.md
+[erupted-301]: https://github.com/ParticlePeter/ErupteD/tree/85d020fb950aa43497cf4d7ec70b8fcd94ffd86f
+[rhi-d-landscape]: ../rhi/d-landscape.md
