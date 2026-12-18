@@ -1,0 +1,15 @@
+### round 1 2026-12-14T01:38:54+02:00 load 3.07
+## C++ original
+2026-12-14 01:38:54.371 bench-metal[9268:9368015] Metal API Validation Enabled
+2026-12-14 01:38:54.371 bench-metal[9268:9368015] Metal GPU Validation Enabled
+# NoGraphicsAPI C++ original, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000        2214.6      2214.6     2129.2      25.2       230.2  15
+# raw record_ns: 2280208 2269166 2228500 2214625 2197000 2189917 2238375 2325917 2129167 2313375 2203500 2198625 2306625 2199542 2203958
+## C++ original, -flto
+2026-12-14 01:38:54.457 bench-metal-lto[9270:9368029] Metal API Validation Enabled
+2026-12-14 01:38:54.457 bench-metal-lto[9270:9368029] Metal GPU Validation Enabled
+# NoGraphicsAPI C++ original, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000        2315.0      2315.0     2188.8      23.8       229.3  15
+# raw record_ns: 2325875 2346833 2319542 2306417 2307625 2318125 2327417 2299583 2318583 2315042 2188791 2232167 2320083 2206708 2272083

@@ -1,0 +1,27 @@
+Using saved setting for 'extra-substituters = https://sparkles.cachix.org https://dlang-community.cachix.org https://cache.sparkles.petar-kirov.dev' from ~/.local/share/nix/trusted-settings.json.
+Using saved setting for 'extra-trusted-public-keys = sparkles.cachix.org-1:CPQ+GG8UKQCNUyvCrgZj8p7P+7cYqpjmGAmUPlLwbZc= dlang-community.cachix.org-1:eAX1RqX4PjTDPCAp/TvcZP+DYBco2nJBackkAJ2BsDQ= cache.sparkles.petar-kirov.dev-1:pyBtPO/Mcyi5aJExiz7yfqnj9GLd65djkPwENpLFY00=' from ~/.local/share/nix/trusted-settings.json.
+clang: warning: argument unused during compilation: '-fstack-clash-protection' [-Wunused-command-line-argument]
+clang: warning: argument unused during compilation: '-fstack-clash-protection' [-Wunused-command-line-argument]
+2026-12-14 01:38:54.028 p1-bench-bench-exe[9255:9367969] Metal API Validation Enabled
+2026-12-14 01:38:54.028 p1-bench-bench-exe[9255:9367969] Metal GPU Validation Enabled
+2026-12-14 01:38:54.247 p1-bench-bench-exe-unchecked[9257:9367982] Metal API Validation Enabled
+2026-12-14 01:38:54.247 p1-bench-bench-exe-unchecked[9257:9367982] Metal GPU Validation Enabled
+### round 1 2026-12-14T01:38:53+02:00 load 3.07
+## D, -b bench-exe
+# NoGraphicsAPI D port, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000        2210.5      2210.5     2153.6      22.9       231.2  15
+# raw record_ns: 2158458 2264459 2210459 2206625 2221667 2234833 2211542 2234125 2192708 2172792 2229000 2153583 2206042 2241417 2200375
+## D, -b bench-exe, instanced
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000         114.0       114.0       99.8      21.8       109.0  15
+## D, -b bench-exe-unchecked
+# NoGraphicsAPI D port, device: Apple M4 Max
+# draws  record_ns_per_draw(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000        2382.4      2382.4     2331.0      24.4       230.2  15
+# raw record_ns: 2384333 2429625 2410750 2374416 2379375 2394542 2398000 2388125 2382375 2349333 2364708 2331000 2352042 2353125 2391208
+## D, -b bench-exe-unchecked, instanced
+# instanced: one draw of N instances
+# quads  record_ns_per_quad(median)  record_us(median,min)  submit_us(median)  gpu_us(median)  runs
+1000         116.5       116.5       98.3      20.5        79.5  15

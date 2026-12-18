@@ -1,0 +1,111 @@
+warning: Git tree '/Volumes/Dev/repos/mine/sparkles-rhi-p4' has uncommitted changes
+Test project /Users/petar/code/tmp/rhi-p4/NoGraphicsAPI/build
+      Start  1: test_shader_types
+ 1/39 Test  #1: test_shader_types ..............................   Passed    0.00 sec
+      Start  2: test_math
+ 2/39 Test  #2: test_math ......................................   Passed    0.00 sec
+      Start  3: test_allocators
+ 3/39 Test  #3: test_allocators ................................   Passed    0.00 sec
+      Start  4: test_buffer_address_map
+ 4/39 Test  #4: test_buffer_address_map ........................   Passed    0.05 sec
+      Start  5: test_upload_queue
+ 5/39 Test  #5: test_upload_queue ..............................   Passed    0.09 sec
+      Start  6: test_upload_queue_families
+ 6/39 Test  #6: test_upload_queue_families .....................   Passed    0.09 sec
+      Start  7: test_texture_upload_tiles
+ 7/39 Test  #7: test_texture_upload_tiles ......................   Passed    0.00 sec
+      Start  8: test_api
+ 8/39 Test  #8: test_api .......................................   Passed    0.00 sec
+      Start  9: test_command_context
+ 9/39 Test  #9: test_command_context ...........................   Passed    0.34 sec
+      Start 10: test_timeline_retirement
+10/39 Test #10: test_timeline_retirement .......................   Passed    0.16 sec
+      Start 11: test_placed_texture
+11/39 Test #11: test_placed_texture ............................   Passed    0.02 sec
+      Start 12: test_multithreading
+12/39 Test #12: test_multithreading ............................   Passed    0.03 sec
+      Start 13: test_multiple_queues
+13/39 Test #13: test_multiple_queues ...........................   Passed    0.03 sec
+      Start 14: test_queue_family_threads
+14/39 Test #14: test_queue_family_threads ......................   Passed    0.03 sec
+      Start 15: test_queue_families
+15/39 Test #15: test_queue_families ............................   Passed    0.04 sec
+      Start 16: test_compute_queue
+16/39 Test #16: test_compute_queue .............................   Passed    0.04 sec
+      Start 17: test_copy_queue
+17/39 Test #17: test_copy_queue ................................   Passed    0.03 sec
+      Start 18: test_render_continuation
+18/39 Test #18: test_render_continuation .......................***Failed    0.03 sec
+Render continuation iteration 0: 0 pixel errors, 1 unwritten or unordered timestamps (1 zero values).
+  timestamp[0] = 18920750859010
+  timestamp[1] = 18920750859414
+  timestamp[2] = 18920750859414
+  timestamp[3] = 18920750859414
+  timestamp[4] = 18920750859414
+  timestamp[5] = 0
+Render continuation iteration 2: 0 pixel errors, 1 unwritten or unordered timestamps (1 zero values).
+  timestamp[0] = 18920750889328
+  timestamp[1] = 18920750889553
+  timestamp[2] = 18920750889553
+  timestamp[3] = 18920750889553
+  timestamp[4] = 18920750889553
+  timestamp[5] = 0
+Render continuation iteration 4: 0 pixel errors, 1 unwritten or unordered timestamps (1 zero values).
+  timestamp[0] = 18920750916773
+  timestamp[1] = 18920750917015
+  timestamp[2] = 18920750917015
+  timestamp[3] = 18920750917015
+  timestamp[4] = 18920750917015
+  timestamp[5] = 0
+Parallel render continuation, timestamp readback and pool reuse: failed
+
+      Start 19: test_command_addresses
+19/39 Test #19: test_command_addresses .........................   Passed    0.03 sec
+      Start 20: test_texture_copy
+20/39 Test #20: test_texture_copy ..............................   Passed    0.03 sec
+      Start 21: test_texture_alias
+21/39 Test #21: test_texture_alias .............................   Passed    0.03 sec
+      Start 22: test_metal_address_registry
+22/39 Test #22: test_metal_address_registry ....................   Passed    0.13 sec
+      Start 23: test_metal_timestamp_concurrency
+23/39 Test #23: test_metal_timestamp_concurrency ...............   Passed    6.30 sec
+      Start 24: test_metal_descriptor_concurrency
+24/39 Test #24: test_metal_descriptor_concurrency ..............   Passed    0.03 sec
+      Start 25: test_metal_barriers
+25/39 Test #25: test_metal_barriers ............................   Passed    0.03 sec
+      Start 26: test_metal_barriers_timestamps
+26/39 Test #26: test_metal_barriers_timestamps .................   Passed    0.03 sec
+      Start 27: test_metal_autorelease
+27/39 Test #27: test_metal_autorelease .........................   Passed    0.28 sec
+      Start 28: test_metal_presentation
+28/39 Test #28: test_metal_presentation ........................   Passed    0.08 sec
+      Start 29: test_metal_backend
+29/39 Test #29: test_metal_backend .............................   Passed    0.04 sec
+      Start 30: test_metal_mesh
+30/39 Test #30: test_metal_mesh ................................   Passed    0.03 sec
+      Start 31: test_metal_mesh_validation
+31/39 Test #31: test_metal_mesh_validation .....................   Passed    0.03 sec
+      Start 32: test_task_shader
+32/39 Test #32: test_task_shader ...............................   Passed    0.04 sec
+      Start 33: test_task_shader_gpu_validation
+33/39 Test #33: test_task_shader_gpu_validation ................   Passed    0.04 sec
+      Start 34: test_root_data
+34/39 Test #34: test_root_data .................................   Passed    0.03 sec
+      Start 35: test_root_data_aligned
+35/39 Test #35: test_root_data_aligned .........................   Passed    0.03 sec
+      Start 36: test_shader_abi
+36/39 Test #36: test_shader_abi ................................   Passed    0.03 sec
+      Start 37: test_metal_presentation_triple
+37/39 Test #37: test_metal_presentation_triple .................   Passed    0.08 sec
+      Start 38: test_metal_presentation_steam_overlay
+38/39 Test #38: test_metal_presentation_steam_overlay ..........   Passed    0.08 sec
+      Start 39: test_metal_presentation_steam_overlay_triple
+39/39 Test #39: test_metal_presentation_steam_overlay_triple ...   Passed    0.08 sec
+
+97% tests passed, 1 tests failed out of 39
+
+Total Test time (real) =   8.50 sec
+
+The following tests FAILED:
+	 18 - test_render_continuation (Failed)
+Errors while running CTest

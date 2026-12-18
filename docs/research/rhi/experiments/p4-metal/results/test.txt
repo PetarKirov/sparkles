@@ -1,0 +1,50 @@
+Using saved setting for 'extra-substituters = https://sparkles.cachix.org https://dlang-community.cachix.org https://cache.sparkles.petar-kirov.dev' from ~/.local/share/nix/trusted-settings.json.
+Using saved setting for 'extra-trusted-public-keys = sparkles.cachix.org-1:CPQ+GG8UKQCNUyvCrgZj8p7P+7cYqpjmGAmUPlLwbZc= dlang-community.cachix.org-1:eAX1RqX4PjTDPCAp/TvcZP+DYBco2nJBackkAJ2BsDQ= cache.sparkles.petar-kirov.dev-1:pyBtPO/Mcyi5aJExiz7yfqnj9GLd65djkPwENpLFY00=' from ~/.local/share/nix/trusted-settings.json.
+clang: warning: argument unused during compilation: '-fstack-clash-protection' [-Wunused-command-line-argument]
+ ✓ nga.api nga.api.getTextureFormatInfo.blocks
+ ✓ nga.api nga.api.flags.orKeepsEnumType
+ ✓ nga.api nga.api.gpuRange.fromHeap
+ ✓ tests_api nga.api.defaultEntryPointIsMain
+ ✓ tests_command_addresses nga.commandAddresses.indexedIndirectOffsetsAndStrides
+Render continuation iteration 0: 0 pixel errors, 1 unwritten or unordered timestamps (1 zero values).
+Render continuation iteration 2: 0 pixel errors, 1 unwritten or unordered timestamps (1 zero values).
+Render continuation iteration 4: 0 pixel errors, 1 unwritten or unordered timestamps (1 zero values).
+ ✗ tests_render_continuation nga.renderContinuation.parallelSegmentsTimestampsPoolReuse
+    core.exception.AssertError thrown from src/tests_render_continuation.d:226: Parallel render continuation, timestamp readback and pool reuse: failed
+    224 │         destroyPso(fixture.pso);
+    225 │         destroyDevice(fixture.device);
+  > 226 │         assert(valid, "Parallel render continuation, timestamp readback and pool reuse: failed");
+    227 │     });
+    228 │ }
+    --- stack trace ---
+    2   p1-nga-port-test-unittest           0x000000010294d873 _d_createTrace + 67
+    3   p1-nga-port-test-unittest           0x000000010294e2ab _d_throw_exception + 187
+    5   p1-nga-port-test-unittest           0x0000000102839cb7 void tests_render_continuation.__unittest_L206_C9().__lambda_L208_C16() + 623
+    6   p1-nga-port-test-unittest           0x0000000102839dc7 nothrow void tests_common.onBigStack(scope void delegate()).__lambda_L48_C30() + 27
+    8   libsystem_pthread.dylib             0x000000019c7dcce3 _pthread_start + 135
+    9   libsystem_pthread.dylib             0x000000019c7d7ccf thread_start + 7
+ ✓ tests_root_data nga.rootData.gpuWrittenRootsAndIndirectArguments
+ ✓ tests_root_data nga.rootData.aligned
+ ✓ tests_shader_abi nga.shaderAbi.rootLayoutPointersDescriptorSlots
+ ✓ tests_texture_copy nga.textureCopy.pitchRoundTrips
+
+Summary: 9 passed, 1 failed in 63ms
+
+Failed tests (1):
+ ✗ tests_render_continuation nga.renderContinuation.parallelSegmentsTimestampsPoolReuse
+    core.exception.AssertError thrown from src/tests_render_continuation.d:226: Parallel render continuation, timestamp readback and pool reuse: failed
+    224 │         destroyPso(fixture.pso);
+    225 │         destroyDevice(fixture.device);
+  > 226 │         assert(valid, "Parallel render continuation, timestamp readback and pool reuse: failed");
+    227 │     });
+    228 │ }
+    --- stack trace ---
+    2   p1-nga-port-test-unittest           0x000000010294d873 _d_createTrace + 67
+    3   p1-nga-port-test-unittest           0x000000010294e2ab _d_throw_exception + 187
+    5   p1-nga-port-test-unittest           0x0000000102839cb7 void tests_render_continuation.__unittest_L206_C9().__lambda_L208_C16() + 623
+    6   p1-nga-port-test-unittest           0x0000000102839dc7 nothrow void tests_common.onBigStack(scope void delegate()).__lambda_L48_C30() + 27
+    8   libsystem_pthread.dylib             0x000000019c7dcce3 _pthread_start + 135
+    9   libsystem_pthread.dylib             0x000000019c7d7ccf thread_start + 7
+
+To rerun:
+  dub test :p1-nga-port -- -i "nga.renderContinuation.parallelSegmentsTimestampsPoolReuse"
