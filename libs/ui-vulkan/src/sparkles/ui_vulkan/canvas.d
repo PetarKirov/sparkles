@@ -42,6 +42,7 @@ import sparkles.ui_vulkan.raster_batch : RasterTile;
 import sparkles.ui_vulkan.coverage_geometry : CoverageMode, CoverageWork;
 import sparkles.ui_vulkan.painter;
 import sparkles.ui_vulkan.prepared_runs : PreparedRuns;
+import sparkles.ui_vulkan.recorder;
 import sparkles.ui_vulkan.pipelines;
 import sparkles.ui_vulkan.resources : GpuImage;
 import sparkles.ui.pixel_geometry : ScissorBox;
@@ -407,6 +408,10 @@ struct VulkanCanvas(B)
     private ulong descriptorWrites_, descriptorResets_;
     private VkResult frameError_ = VkResult.VK_SUCCESS;
     private ulong generation_;
+    // The opt-in recorder (`SPARKLES_UI_VULKAN_RECORD`) and frame tap
+    // (`frameTap`): null, and so free, unless asked for (RHI P2).
+    private CanvasRecorder* recorder_;
+    private FrameTap tap_;
 
     @disable this(this);
 
@@ -435,6 +440,7 @@ struct VulkanCanvas(B)
             || facts.apiVersion < apiVersion11)
             return err!void(VkResult.VK_ERROR_FEATURE_NOT_PRESENT);
         c.generation_ = atomicOp!"+="(canvasGenerations_, 1);
+        c.recorder_ = CanvasRecorder.fromEnvironment(c.generation_, config);
         c.device_ = &device;
         c.memory_ = &memory;
         c.facts_ = facts;
@@ -513,6 +519,19 @@ struct VulkanCanvas(B)
     in (!inFrame_, "a frame is already open")
     in (slot < config_.frameSlots, "no such frame slot")
     {
+        // What each image the canvas holds a texture for resolves to now,
+        // which `evictGone` acts on: recorded before the frame, so a replay
+        // evicts what this frame does.
+        if (recorder_ !is null)
+            foreach (ref e; images_[])
+                if (e.handle.valid && e.registry !is null)
+                    recorder_.image(e.registry, e.handle.index, e.handle.generation,
+                        e.registry.lookup(e.handle));
+        if (recorder_ !is null)
+            recorder_.beginFrame(FrameRecord(format: target.format, extent: target.extent,
+                usage: target.usage, initialLayout: target.initialLayout,
+                finalLayout: target.finalLayout, turn: target.turn, transparent: target.transparent,
+                drawn: target.drawn, slot: slot, metrics: metrics, ground: ground), ambient());
         inFrame_ = true;
         frameError_ = VkResult.VK_SUCCESS;
         uploaded_ = 0;
@@ -571,6 +590,8 @@ struct VulkanCanvas(B)
     in (inFrame_, "no frame is open")
     {
         inFrame_ = false;
+        if (recorder_ !is null)
+            recorder_.endFrame();
         if (lost_)
             return err!FrameReport(VkResult.VK_ERROR_DEVICE_LOST);
         if (frameError_ != VkResult.VK_SUCCESS)
@@ -624,6 +645,17 @@ struct VulkanCanvas(B)
             if (r < 0)
                 return fail!FrameReport(r);
             sets.put(set);
+        }
+
+        if (tap_ !is null)
+        {
+            const display = displayExtent(target_);
+            tap_.frame(LoweredFrame(format: target_.format, extent: target_.extent,
+                drawn: drawnExtent(target_), turn: target_.turn, transparent: target_.transparent,
+                ground: ground_, view: CanvasView(extent: v2(display.width, display.height),
+                    srgb: isSrgb(target_.format) ? 1 : 0, turn: target_.turn % 4),
+                instances: instances, runs: painter_.runs, brackets: painter_.brackets,
+                report: painter_.report, directCoverageFlag: directCoverageFlag));
         }
 
         // The uploads and their barriers, then the target into the
@@ -800,6 +832,7 @@ struct VulkanCanvas(B)
     */
     void releaseCaches() @system
     {
+        mixin(recordOwn!("releaseCaches", 0));
         static if (canShape)
         {
             preparedRuns_.clear();
@@ -845,6 +878,7 @@ struct VulkanCanvas(B)
         in FallbackFace[] fallbacks = null, uint faceIndex = 0,
         scope const(UserCoordinate)[] coordinates = null, scope const(uint)[] styleIndices = null) @system
     {
+        mixin(recordOwn!("cellFont", 0));
         textMetrics_ = TextMetrics.init;
         // Prune before returning, while replaced bytes still live. Shapers
         // whose exact borrowed storage remains bound retain their workspace.
@@ -901,6 +935,7 @@ struct VulkanCanvas(B)
     /// ditto, the regular face alone at a whole number of pixels per em
     bool cellFont(const(ubyte)[] regular, uint ppem, in TextMetrics metrics) @system
     {
+        mixin(recordOwn!("cellFont", 1));
         const(ubyte)[][FaceStyle.max + 1] faces;
         faces[FaceStyle.regular] = regular;
         const em = Ppem.fromInteger(ppem);
@@ -927,6 +962,7 @@ struct VulkanCanvas(B)
     bool interfaceFont(const(ubyte)[] regular, const(ubyte)[] bold,
         in int[TypeStep.max + 1] stepPx) @system
     {
+        mixin(recordOwn!("interfaceFont", 0));
         import sparkles.font : hhea, openFace;
 
         // Prune before returning, while replaced bytes still live.
@@ -1035,6 +1071,7 @@ struct VulkanCanvas(B)
     */
     int interfaceSizeStep(int size64) @system
     {
+        mixin(recordOwn!("interfaceSizeStep", 0));
         static if (!canShape)
             return -1;
         else
@@ -1087,6 +1124,7 @@ struct VulkanCanvas(B)
     */
     int[3] interfaceSizeMetrics(int size64) @system
     {
+        mixin(recordOwn!("interfaceSizeMetrics", 0));
         import sparkles.font : hhea;
 
         auto base = &interfaceFaces_[0][0];
@@ -1106,12 +1144,16 @@ struct VulkanCanvas(B)
     /// (`Painter.interfaceTextPx`). Only between `beginFrame` and `endFrame`.
     double interfaceTextPx(scope const(char)[] text, int step, bool bold, int x, int top, vec4 colour) @system
     in (inFrame_, "drawing outside a frame")
-        => painter_.interfaceTextPx(text, step, bold, x, top, colour);
+    {
+        mixin(recordOwn!("interfaceTextPx", 0));
+        return painter_.interfaceTextPx(text, step, bold, x, top, colour);
+    }
 
     /// Whether the interface face at `step` — its bold face, for a bold run,
     /// where there is one — has a glyph for `cp`.
     bool interfaceMaps(int step, bool bold, dchar cp) @system
     {
+        mixin(recordOwn!("interfaceMaps", 0));
         auto face = interfaceFace(step, bold);
         return face !is null && face.map.glyph(cp) != 0;
     }
@@ -1123,13 +1165,17 @@ struct VulkanCanvas(B)
     Measures without drawing, so it may be called outside a frame.
     */
     double interfaceWidthPx(scope const(char)[] text, int step, bool bold) @system
-        => painter_.interfaceWidthPx(text, step, bold);
+    {
+        mixin(recordOwn!("interfaceWidthPx", 0));
+        return painter_.interfaceWidthPx(text, step, bold);
+    }
 
     /// Whether interface runs draw in the interface face (on by default):
     /// off, as for a target narrowed to no `proportionalText`, they draw in
     /// the cell font.
     void interfaceFaces(bool on) @safe pure nothrow @nogc
     {
+        mixin(recordSetter!("interfaceFaces", "on"));
         painter_.interfaceFaces = on;
     }
 
@@ -1173,6 +1219,7 @@ struct VulkanCanvas(B)
     int flowFace(const(ubyte)[] bytes, uint index, scope const(UserCoordinate)[] coordinates,
         ulong contentHash = 0) @system
     {
+        mixin(recordOwn!("flowFace", 0));
         static if (!canShape)
             return -1;
         else
@@ -1269,6 +1316,7 @@ struct VulkanCanvas(B)
     */
     int flowSizeStep(int face, int size64) @system
     {
+        mixin(recordOwn!("flowSizeStep", 0));
         static if (!canShape)
             return -1;
         else
@@ -1321,6 +1369,7 @@ struct VulkanCanvas(B)
     */
     int[3] flowSizeMetrics(int step) @system
     {
+        mixin(recordOwn!("flowSizeMetrics", 0));
         import sparkles.font : hhea;
 
         if (!isFlowStep(step))
@@ -1355,7 +1404,10 @@ struct VulkanCanvas(B)
     */
     double flowWidthPx(int step, scope const(char)[] text,
         ClusterDirection direction = ClusterDirection.automatic, double spacing = 0) @system
-        => isFlowStep(step) ? painter_.flowWidthPx(step, text, direction, spacing) : -1;
+    {
+        mixin(recordOwn!("flowWidthPx", 0));
+        return isFlowStep(step) ? painter_.flowWidthPx(step, text, direction, spacing) : -1;
+    }
 
     /**
     `text` at flow step `step`, its glyph box's top-left at (`x`, `top`)
@@ -1372,19 +1424,28 @@ struct VulkanCanvas(B)
     double flowTextPx(int step, scope const(char)[] text, int x, int top, vec4 colour,
         ClusterDirection direction = ClusterDirection.automatic, double spacing = 0) @system
     in (inFrame_, "drawing outside a frame")
-        => isFlowStep(step) ? painter_.flowTextPx(step, text, x, top, colour, direction, spacing) : -1;
+    {
+        mixin(recordOwn!("flowTextPx", 0));
+        return isFlowStep(step) ? painter_.flowTextPx(step, text, x, top, colour, direction, spacing) : -1;
+    }
 
     /// ditto, its baseline at `baseline` device pixels from the frame origin.
     double flowTextAtBaselinePx(int step, scope const(char)[] text, int x, int baseline, vec4 colour,
         ClusterDirection direction = ClusterDirection.automatic, double spacing = 0) @system
     in (inFrame_, "drawing outside a frame")
-        => isFlowStep(step) ? flowTextPx(step, text, x, baseline - interfaceStep(step).ascent, colour,
+    {
+        mixin(recordOwn!("flowTextAtBaselinePx", 0));
+        return isFlowStep(step) ? flowTextPx(step, text, x, baseline - interfaceStep(step).ascent, colour,
             direction, spacing) : -1;
+    }
 
     /// Whether flow face `face` has a glyph for `cp`: false for an unbound
     /// handle. For an application picking the face a cluster draws in.
     bool flowMaps(int face, dchar cp) @system
-        => face >= 0 && face < flowFaceCount_ && flowFaces_[][face].face.map.glyph(cp) != 0;
+    {
+        mixin(recordOwn!("flowMaps", 0));
+        return face >= 0 && face < flowFaceCount_ && flowFaces_[][face].face.map.glyph(cp) != 0;
+    }
 
     /// Whether `step` is a live flow step (`flowSizeStep`).
     bool isFlowStep(int step) const @safe pure nothrow @nogc
@@ -1406,6 +1467,7 @@ struct VulkanCanvas(B)
         scope const(uint)[] styleIndices = null, scope const(ulong)[] styleHashes = null,
         scope const(FallbackFace)[] extras = null) @system
     {
+        mixin(recordOwn!("specimenFont", 0));
         assert(!specimenActive_);
         scope (exit) pruneShapers();
         auto bound = CellFace.open(bytes, size, index, coordinates, &specimenFaces_[0], contentHash);
@@ -1472,6 +1534,7 @@ struct VulkanCanvas(B)
     /// Selects the specimen for draws in this scope, preserving previous draws.
     bool beginSpecimen(int cellW, int cellH) @system
     {
+        mixin(recordOwn!("beginSpecimen", 0));
         if (specimenActive_ || !specimenMetrics_.present)
             return false;
         import std.algorithm.mutation : swap;
@@ -1492,6 +1555,7 @@ struct VulkanCanvas(B)
     /// Restores the interface font and grid; harmless after a failed begin.
     void endSpecimen() @system
     {
+        mixin(recordOwn!("endSpecimen", 0));
         if (!specimenActive_)
             return;
         import std.algorithm.mutation : swap;
@@ -1513,6 +1577,7 @@ struct VulkanCanvas(B)
     /// hinted pixels; changing this does not invalidate interface glyphs.
     void specimenTextRendering(in TextRendering settings) @safe pure nothrow @nogc
     {
+        mixin(recordSetter!("specimenTextRendering", "settings"));
         if (specimenActive_)
         {
             textRendering_ = settings;
@@ -1646,6 +1711,7 @@ struct VulkanCanvas(B)
     void beginGlyphPreparation(uint workers = 2, CoverageMode coverageMode = CoverageMode.cpu,
         bool profile = false) @safe nothrow
     {
+        mixin(recordSetter!("beginGlyphPreparation", "workers", "coverageMode", "profile"));
         static if (canShape)
         {
             atlas_.beginPreparation();
@@ -1659,6 +1725,7 @@ struct VulkanCanvas(B)
     /// Completes CPU tiles; atlas placement and subsequent uploads stay here.
     CoverageWork finishGlyphPreparation() @system
     {
+        mixin(recordOwn!("finishGlyphPreparation", 0));
         CoverageWork work;
         static if (canShape)
         {
@@ -1940,6 +2007,9 @@ struct VulkanCanvas(B)
                 }
                 data = rows;
             }
+            if (tap_ !is null)
+                tap_.upload(d.colour ? TapTexture.colourPage : TapTexture.coveragePage, d.page, side, side,
+                    d.x, d.y, d.width, d.height, texel, Texels.asGiven, data);
             auto staged = uploads_.stage(slot_, atlasImages_[d.colour][][d.page].handle,
                 d.whole ? VkImageLayout.VK_IMAGE_LAYOUT_UNDEFINED
                     : VkImageLayout.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -1957,6 +2027,7 @@ struct VulkanCanvas(B)
     /// glyphs are cached apart, so a frame may hold both.
     void textRendering(in TextRendering settings) @system
     {
+        mixin(recordOwn!("textRendering", 0));
         if (settings.hinting != textRendering_.hinting)
         {
             if (inFrame_)
@@ -1974,6 +2045,7 @@ struct VulkanCanvas(B)
     /// target that allows transfers both ways; on another it is not drawn.
     void loupe(in Loupe l) @safe pure nothrow @nogc
     {
+        mixin(recordSetter!("loupe", "l"));
         loupe_ = l;
     }
 
@@ -2056,6 +2128,7 @@ struct VulkanCanvas(B)
     */
     void releaseTargets() @system
     {
+        mixin(recordOwn!("releaseTargets", 0));
         foreach (ref f; framebuffers_[])
             retired_.put(Retired(framebuffer: f.framebuffer, needed: lastSerial));
         framebuffers_.clear();
@@ -2068,6 +2141,8 @@ struct VulkanCanvas(B)
     */
     void destroy() @system
     {
+        CanvasRecorder.close(recorder_);
+        recorder_ = null;
         atlas_.stopPreparation();
         if (device_ is null)
             return;
@@ -2147,6 +2222,22 @@ struct VulkanCanvas(B)
         effectTime_ = seconds;
     }
 
+    /**
+    Hands `tap` what each frame lowers to from the next `endFrame` on — its
+    quad records and draw runs — and every texel uploaded to the textures
+    they read, or stops with null (RHI P2). For a tool that draws the same
+    frames another way; it changes nothing the canvas draws.
+    */
+    void frameTap(FrameTap tap) @safe pure nothrow @nogc
+    {
+        tap_ = tap;
+    }
+
+    // The state the recorder writes whenever it changes.
+    private Ambient ambient() const @safe pure nothrow @nogc
+        => Ambient(effectTime: effectTime_, effectsBound: effectRegistry_ !is null,
+            images: registry_);
+
     /// How many effect-pass pipelines the canvas has made.
     size_t effectPrograms() const @safe pure nothrow @nogc => effects_.programCount;
 
@@ -2199,11 +2290,20 @@ struct VulkanCanvas(B)
         mixin("/// Through `Painter." ~ name ~ "`; only between `beginFrame` and `endFrame`.\n"
             ~ "void " ~ name ~ "(Args...)(auto ref Args args) @system\n"
             ~ "in (inFrame_, \"drawing outside a frame\")\n"
-            ~ "{ painter_." ~ name ~ "(args); }");
+            ~ "{ if (recorder_ !is null) recorder_.enter(ambient());"
+            ~ "scope (exit) if (recorder_ !is null) { auto all = fullParameters!(Painter!CanvasImages." ~ name ~ ")(args);"
+            ~ "recorder_.leave!(forwardedOp!\"" ~ name ~ "\")(all.expand); }"
+            ~ "painter_." ~ name ~ "(args); }");
 
     /// Shaped specimen text in pixels, returning its actual advance.
     int naturalTextPx(Args...)(auto ref Args args) @system
     {
+        if (recorder_ !is null) recorder_.enter(ambient());
+        scope (exit) if (recorder_ !is null)
+        {
+            auto all = fullParameters!(Painter!CanvasImages.naturalTextPx)(args);
+            recorder_.leave!(forwardedOp!"naturalTextPx")(all.expand);
+        }
         const before = painter_.report[Degradation.unshapedCluster];
         const advance = painter_.naturalTextPx(args);
         if (specimenActive_)
@@ -2213,7 +2313,15 @@ struct VulkanCanvas(B)
 
     /// Its advance without rasterization or drawing.
     int naturalTextWidthPx(Args...)(auto ref Args args) @system
-        => painter_.naturalTextWidthPx(args);
+    {
+        if (recorder_ !is null) recorder_.enter(ambient());
+        scope (exit) if (recorder_ !is null)
+        {
+            auto all = fullParameters!(Painter!CanvasImages.naturalTextWidthPx)(args);
+            recorder_.leave!(forwardedOp!"naturalTextWidthPx")(all.expand);
+        }
+        return painter_.naturalTextWidthPx(args);
+    }
 
     /**
     Inspect the glyph at a run-local pixel x using the same selected face and
@@ -2226,6 +2334,9 @@ struct VulkanCanvas(B)
     {
         import sparkles.base.text.grapheme : byGraphemeCluster, emojiPresentation, visibleWidth;
         import sparkles.base.text.utf : convertPrefix, UtfMode;
+
+        // It may load fallback faces and shape, as drawing does.
+        mixin(recordOwn!("inspectTextPx", 0));
         GlyphInspection result;
         if (!textMetrics_.present || x < 0) return result;
         dchar[maxClusterQuads] cps;
@@ -2389,6 +2500,8 @@ struct VulkanCanvas(B)
     package ImageOutcome resolveImage(ImageHandle handle, out uint slot, out Size size) @system
     {
         const data = registry_ is null ? null : registry_.lookup(handle);
+        if (recorder_ !is null)
+            recorder_.image(registry_, handle.index, handle.generation, data);
         if (lost_ || data is null || data.rgba.length == 0 || data.size.width <= 0
             || data.size.height <= 0)
             return ImageOutcome.missing;
@@ -2442,6 +2555,10 @@ struct VulkanCanvas(B)
         }
         uploaded_ += bytes;
         ++imageUploads_;
+        // Every return from here on is the image drawn from `slot`.
+        scope (exit) if (tap_ !is null)
+            tap_.upload(TapTexture.image, slot, data.size.width, data.size.height, 0, 0,
+                data.size.width, data.size.height, 4, texels, data.rgba);
 
         // A replaced generation keeps its entry; the old image is retired.
         foreach (i, ref e; images_[])
@@ -2742,6 +2859,9 @@ struct VulkanCanvas(B)
         const pixels = (cast(const(ubyte)*)geometryEdges_[].ptr)[0 .. bytes];
         // Each slot is fenced before reuse. Geometry is frame-local, so the
         // previous contents may be discarded without an upload shadow copy.
+        if (tap_ !is null)
+            tap_.upload(TapTexture.geometry, slot_, 512, cast(uint) rows, 0, 0, 512, cast(uint) rows, 16,
+                Texels.asGiven, pixels);
         const staged = uploads_.stage(slot_, geometryImages_[][slot_].handle,
             VkImageLayout.VK_IMAGE_LAYOUT_UNDEFINED, pixels, 16, VkOffset2D(0, 0),
             VkExtent2D(512, cast(uint)rows));

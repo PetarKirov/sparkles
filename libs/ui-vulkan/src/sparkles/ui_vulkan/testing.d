@@ -62,6 +62,9 @@ struct Rig
     bool transparent;
     /// The part of the target drawn (`CanvasTarget.drawn`); empty for all.
     VkExtent2D drawn;
+    /// The canvas's frame slots (`CanvasConfig.frameSlots`), which its frames
+    /// take in turn.
+    uint frameSlots = 2;
 
     @disable this(this);
 
@@ -83,6 +86,7 @@ struct Rig
         if (options.adjust !is null)
             options.adjust(facts);
         const made = Canvas.create(canvas, spied, memory, facts, options.config, &images);
+        frameSlots = options.config.frameSlots;
         const format = options.format;
         assert(!made.hasError, text("the canvas was not created: %s", made.error));
         this.format = format;
@@ -148,7 +152,9 @@ struct Rig
             extent: extent, usage: VkImageUsageFlagBits.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
                 | VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_SRC_BIT
                 | VkImageUsageFlagBits.VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-            finalLayout: VkImageLayout.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, turn: turn, transparent: transparent, drawn: drawn), cmd, slot,
+            finalLayout: VkImageLayout.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, turn: turn, transparent: transparent, drawn: drawn), cmd,
+            // Each frame is waited for, so any of the canvas's slots is free.
+            (frame - 1) % frameSlots,
             metrics,
             ground);
         paint(canvas);
