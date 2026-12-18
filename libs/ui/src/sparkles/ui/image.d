@@ -151,6 +151,47 @@ struct ImageRegistry
     }
 
     /**
+    Makes `h` resolve to `data`, as the registry a recording was made from
+    resolved it: slot `h.index` holds `data` live under `h.generation`, and
+    `data` keeps its own `generation`. For a replay, which must reproduce
+    handles another registry issued rather than issue its own.
+
+    The registry stays consistent: a slot beyond the end grows the registry,
+    the slots in between free for the next `register`; a free slot made live
+    leaves the free list and counts in `length`; a live one is overwritten,
+    its count unchanged. A null `h` changes nothing. To make `h` resolve to
+    nothing again, $(LREF remove) it.
+    */
+    void restore(ImageHandle h, ImageData data) pure nothrow
+    {
+        if (!h.valid)
+            return;
+        const i = h.index;
+        while (_entries.length <= i)
+        {
+            _free ~= cast(uint) _entries.length;
+            _entries ~= ImageData.init;
+            _generations ~= 1;
+            _live ~= false;
+        }
+        if (!_live[i])
+        {
+            foreach (k, f; _free)
+                if (f == i)
+                {
+                    foreach (j; k + 1 .. _free.length)
+                        _free[j - 1] = _free[j];
+                    _free.length -= 1;
+                    break;
+                }
+            _live[i] = true;
+            ++_liveCount;
+        }
+        _entries[i] = data;
+        _generations[i] = h.generation;
+    }
+
+    /**
     Forgets `h`'s image and frees its slot for the next `register`, under a
     new generation: `h` and every copy of it resolve to nothing from here on.
     A stale or null `h` changes nothing.
@@ -312,6 +353,44 @@ Rect fitRect(in Rect dest, in Size pixels, ImageFit fit)
 
     // A handle from beyond the end is not a crash.
     assert(reg.lookup(ImageHandle(9999, 1)) is null);
+}
+
+@("ui.image.registry.restoreKeepsTheRegistryConsistent")
+@safe pure nothrow unittest
+{
+    // A replay reproduces another registry's handles; the counts, free list
+    // and generations stay as `register`, `replace` and `remove` keep them.
+    ImageRegistry reg;
+    const a = ImageHandle(2, 1);
+    reg.restore(a, ImageData(size: Size(4, 4), generation: 5));
+    assert(reg.length == 1 && reg.slotCount == 3);
+    assert(reg.sizeOf(a) == Size(4, 4) && reg.lookup(a).generation == 5);
+
+    // Restored again: replaced, the count unchanged.
+    reg.restore(a, ImageData(size: Size(8, 8), generation: 6));
+    assert(reg.length == 1 && reg.sizeOf(a) == Size(8, 8) && reg.lookup(a).generation == 6);
+
+    // The slots below it are free: a registration takes one, not `a`'s.
+    const b = reg.register(null, Size(1, 1));
+    assert(b.index != a.index && reg.length == 2 && reg.slotCount == 3);
+
+    // Removed: the count drops, and never below zero.
+    reg.remove(a);
+    assert(reg.lookup(a) is null && reg.length == 1);
+    reg.remove(a);
+    assert(reg.length == 1);
+
+    // Its slot reused under a newer generation, as the recorded registry
+    // reused it: the old handle stays dead, the slot leaves the free list.
+    const c = ImageHandle(a.index, a.generation + 1);
+    reg.restore(c, ImageData(size: Size(2, 2)));
+    assert(reg.lookup(a) is null && reg.sizeOf(c) == Size(2, 2) && reg.length == 2);
+    const d = reg.register(null, Size(3, 3));
+    assert(d.index != c.index && d.index != b.index && reg.length == 3 && reg.slotCount == 3);
+
+    // A null handle restores nothing.
+    reg.restore(ImageHandle.init, ImageData(size: Size(1, 1)));
+    assert(reg.length == 3);
 }
 
 @("ui.image.registry.churnKeepsTheSlotCountBounded")
