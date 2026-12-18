@@ -1,0 +1,5 @@
+  ✓ tests_root_data nga.rootData.gpuWrittenRootsAndIndirectArguments
+  ✓ tests_root_data nga.rootData.aligned
+  ✓ tests_root_data nga.rootData.dShader
+
+Summary: 3 passed, 0 failed in 233ms
