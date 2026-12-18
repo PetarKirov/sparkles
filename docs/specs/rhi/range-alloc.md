@@ -1,0 +1,264 @@
+---
+status: draft
+owner: sparkles:rhi
+reviewed: 2026-12-17
+---
+
+# `sparkles:rhi` — Range allocators
+
+## Introduction
+
+The RHI hands a program three kinds of space that only the GPU reads: GPU
+heaps, divided into addresses; texture heaps, divided into offsets for
+textures; and descriptor heaps, divided into slots. Something must decide
+where each allocation goes, and free it again once the GPU is done with it.
+D's `std.experimental.allocator` already offers composable building blocks
+for that job — regions, bitmaps, free lists, segregators, lists of
+allocators — but each of them stores its bookkeeping inside the memory it
+manages, and hands out `void[]` that the caller may dereference. GPU memory
+is either not mapped at all or too slow to read.
+
+A [range allocator](../../glossary.md#range-allocator) keeps Phobos's protocol
+and changes its currency. It hands out an
+[extent](../../glossary.md#extent): an offset and a length in a space of bytes
+or of slots, holding no pointer. Its bookkeeping lives in host memory from an
+ordinary Phobos allocator, and its algorithms are pure. Optional primitives,
+combinators and capability checks follow the [allocator
+guide](../../guidelines/allocators/index.md) and Design by Introspection, so
+range allocators compose as Phobos's do. Two combinators are new: one defers
+frees until a timeline point is reached, and one binds an extent to the RHI
+object it backs.
+
+The algorithms know nothing of the RHI, and `sparkles:vulkan`'s device-memory
+allocator needs the same ones, so they form a package of their own,
+`sparkles:range-alloc`, which depends on Phobos alone
+([RHI-D8](./decisions.md#rhi-d8-the-range-allocators-are-the-package-sparkles-range-alloc)).
+They must be at least as fast as the C++ original's allocator on its own
+workloads, without a tag in the extent
+([RHI-D7](./decisions.md#rhi-d7-range-allocators-as-fast-as-the-c-one-and-extents-without-a-tag)).
+
+## 1. The protocol
+
+**RAL1: The extent.** An extent **must** be an offset and a length, both
+64-bit, in a unit that is part of its type (bytes or slots), and **must**
+hold no pointer. The empty extent **must** have length zero. Passing an
+extent of one unit to an allocator of another **must not** compile.
+
+**RAL2: The concept.** A type **must** count as a range allocator when it
+has an `alignment` and an `allocate(n)` returning its extent type, and
+**must not** if it defines `reallocate`. The optional primitives are those of
+the table below, with Phobos's meaning unless the table says otherwise.
+
+| Primitive         | Meaning                                                          |
+| ----------------- | ---------------------------------------------------------------- |
+| `alignedAllocate` | an extent whose offset is a multiple of the given alignment      |
+| `goodAllocSize`   | the units a request of `n` occupies                              |
+| `deallocate`      | returns an extent; the empty extent succeeds and changes nothing |
+| `deallocateAll`   | returns every extent                                             |
+| `owns`            | whether an extent lies in the space this allocator hands out     |
+| `expand`          | grows an extent in place                                         |
+| `empty`           | whether nothing is allocated                                     |
+| `allocateAll`     | the whole space, if nothing is allocated                         |
+| `available`       | the free units in all free ranges together                       |
+
+_Rationale:_ Moving GPU data is a GPU copy the caller records, so no
+allocator may pretend to reallocate.
+
+**RAL3: Capability by presence.** A range allocator **must** define an
+optional primitive only if it can perform it, and a combinator **must**
+define a primitive exactly when its parents' primitives let it. A capability
+check **must** count a primitive only when the type has a non-template
+member function overload of the primitive's name whose signature, read by
+introspection, is exactly the protocol's: its parameter types (a value
+parameter may be `const` or `in`; none `ref`, `out` or `lazy`, except
+`expand`'s extent, by mutable `ref`), its result type (not by `ref`), not
+`@disable`d, not variadic, not an `immutable` or `shared` method; and when
+a call of it on a mutable allocator with arguments of the protocol's types
+compiles to exactly that result. Templates **must not** count: a forwarding
+combinator declares exact forwarders. So an `owns` returning `bool`, a count
+narrower than 64 bits, a `double` or `ref` request, or an `expand` taking
+its extent by value or by `const` reference does not pass. Every type the
+concept (RAL2) accepts **must** have a usable extent type. A combinator
+**must** detect its parents' primitives only through these checks (for a
+parent whose currency is not an extent, the same check in that currency),
+never by whether a call compiles or a member of the name exists, so that no
+composition advertises a primitive its parent lacks. The checks cover
+member functions only: an allocator whose primitive is an alias to a free
+function, or reached through `alias this`, is not recognized.
+
+**RAL4: Never touching the space.** A range allocator **must** keep its
+bookkeeping in host memory obtained from a host allocator parameter, and
+**must not** read or write the space it manages. No `@safe` code **may**
+obtain a slice, a typed pointer or a reference into that bookkeeping, by
+the public interface or through `.tupleof`, nor write a field whose value
+`@trusted` code relies on, nor replace or swap an allocator's bookkeeping
+or its stateful host allocator, nor return bookkeeping to an allocator it
+did not come from; the prototype meets this with `@system` fields, which
+needs `-preview=systemVariables` (without it, such access is only
+deprecated), and `@system` disposal. A constructor called again on an
+allocator that holds bookkeeping **must** halt, so that no bookkeeping is
+paired with another host. Bookkeeping elements, a binding's handles that a
+retiring allocator queues, and a stateful host allocator **must** be plain
+values — no destructor, postblit, copy constructor or assignment operator —
+and anything else **must not** compile, so that no user-supplied code runs
+where the allocators copy, overwrite or free them as bytes; more generally
+no element, handle, host, space, clock or factory code **may** run inside
+`@trusted` code. A queue that holds pointers **must** keep what they point
+to alive. The building blocks
+(RAL7–RAL9, RAL15) and the combinators that only compute (RAL12–RAL14, and RAL10
+without its clock) **must** be `@safe pure nothrow @nogc` given a host
+allocator that is. The binding allocator's space hooks and the retiring
+allocator's and frame ring's clocks call the RHI and are exempt; a combinator
+over them infers its attributes from them.
+
+**RAL5: Failure acquires nothing.** `allocate(0)` **must** return the empty
+extent. A request that cannot be met **must** return the empty extent,
+acquire no units, place no object, and leave every live extent as it was.
+A request whose placement throws is a failed request too. It **may** still
+return what a retiring allocator had due (RAL10), destroy
+a space an earlier `deallocate` emptied (RAL12), and update statistics
+(RAL14) and diagnostics.
+
+**RAL6: Placement properties.** Every extent an allocator hands out **must**
+lie within its space, **must** satisfy its alignment, and **must not**
+overlap another live extent, for every request size, alignment and
+expansion, those near 2^64 included. After any sequence of operations,
+`available` **must** equal the space minus the live extents' occupied units
+and minus the units the allocator's own contract keeps in use without an
+extent: for a bump range, everything below its top (RAL7), which counts the
+padding it retains.
+
+## 2. Building blocks
+
+**RAL7: Bump range.** A bump range **must** hand out extents in increasing
+offset order and free only the newest extent, or everything at once.
+Returning the extent allocated last **must** restore the top from before
+that allocation, its alignment padding included, so that an allocation undone
+at once (RAL5, RAL11) leaves the range as it was. Returning an older newest
+extent **must** move the top back to that extent's offset: padding an
+earlier aligned allocation placed before it stays in use, and the extents
+before such padding **may** return only all at once.
+
+**RAL8: Bitmap blocks.** A bitmap allocator **must** divide its space into
+blocks of a fixed size, keep one bit per block in host memory, and place each
+request at the lowest-offset run of free blocks that fits it and its
+alignment. It **must** fail only when no such run exists.
+
+**RAL9: Offset heap.** An offset heap **must** place each request in a free
+range from size-segregated bins, as the C++ No Graphics API utility's
+allocator does, and **must** produce the same placements as that allocator
+for the same sequence of requests and frees. `deallocate` **must** report a
+double free as failure. Its `alignedAllocate` **must** fail only when no free
+range holds `n` units at a multiple of the alignment, or the configured
+number of live extents is reached.
+
+**RAL15: Tagless heap.** A tagless heap **must** free an extent given the
+extent alone, with no tag and no search that grows with the number of live
+extents, and **must** coalesce a freed range with free neighbours at once.
+With the C++ allocator's size classes, it **must** produce that allocator's
+placements for the same sequence of requests and frees. Its `allocate` and
+`alignedAllocate` **must** fail only when no free range holds the request,
+the configured number of live extents is reached, or, with a paged table,
+the host allocator refuses a leaf the extent's boundaries need; a failure
+changes nothing (RAL5). With a paged table, its `deallocate` **must**
+refuse an extent whose first or last granule lies in a leaf it never made
+(no extent it handed out does), and no path **may** write through a leaf
+it has not made. With `m` the configured
+number of live extents, `g` the number of granules, `p(x)` the least power
+of two at least `x`, and a pointer of `w` bytes, its bookkeeping **must not**
+exceed `16 × p(m + 1) + 4 × p(g)` bytes when its boundary table is dense,
+and `16 × p(m + 1) + w × p(⌈g / 2^k⌉) + 4 × 2^k × l` bytes when it is paged
+in leaves of `2^k` granules, `l` of them in use. The node pool holds `m + 1`
+nodes because there are never more free ranges than live extents plus one,
+so a power-of-two `m` doubles it.
+
+_Rationale:_ The extent already carries its length, so a used range needs no
+record; the free ranges' boundaries are all a free has to find.
+
+## 3. Combinators
+
+**RAL10: Retirement.** A retiring allocator over a parent and a clock
+**must** defer each free until the clock reports that the given timeline
+point is reached, and then free it in the parent. A free the parent refuses
+— at a collection, or at once because its point was already reached —
+**must** stay deferred, in order, and be offered again by the next
+collection; a collection **must** report how many it could not return, and
+**must** take an entry out of the queue before its parent sees it, so that
+a parent that throws cannot have it returned twice.
+Its `allocate`, `alignedAllocate`, `allocateAll` and `expand` **must** first
+return what is due. Points passed to one retiring allocator **must** be
+nondecreasing. Without a
+clock it **must** behave exactly as its parent, in the parent's currency and
+with each of the parent's primitives, a binding allocator's included.
+
+**RAL11: Binding.** A binding allocator over a parent and a space **must**
+turn each extent into the object the space places there — a GPU address, a
+texture, a slot — named by a handle that is a plain value (RAL4), and release
+the object, through the space's explicit release hook, when the parent takes the extent
+back, before any later allocation can hand that extent out again. When the
+parent refuses the extent it **must not** release the object, so a retried
+free releases each object once. A parent beneath it **must not** destroy
+what backs the extent within the `deallocate` that took it back, so that the
+object is released before its memory goes. It **must not** ask the space to
+place anything when the parent returned no extent, and it **must** undo the
+allocation of an extent it could not place (RAL5): a parent made of plain
+values **must** be restored exactly, from a copy taken before the
+allocation; any other parent **must** take the extent back through
+`deallocate`, which restores its free units and live extents (not
+necessarily the order of its free lists), and a refusal **must** halt. A
+binding over a parent that can do neither **must not** compile.
+It **must not** define `deallocateAll` unless it can release every object it
+placed.
+
+**RAL12: Lists of spaces.** An allocator list **must** create spaces on
+demand through a factory, up to a configured cap, give space `i` the offsets
+from `i` times a fixed stride, route a free to its space in constant time,
+and never hand out or grow an extent so that it crosses two spaces. A
+configuration whose spaces' offsets do not all fit in 64 bits **must not**
+compile. A space whose reported size is below the request it was made for,
+or above the stride, **must not** be used. It **must**
+keep one empty space when another one empties, and destroy the rest through
+the factory, never within the `deallocate` that emptied them (RAL11): at
+the start of its next `allocate` or `alignedAllocate`, its next successful
+`deallocate` of a nonempty extent, `deallocateAll`, an explicit trim, or
+its destructor. `deallocate` of the empty extent, a refused `deallocate`,
+`expand` and its queries **must not** destroy a space.
+
+**RAL13: Frame rings.** A frame ring **must** hold one arena per frame in
+flight, hand out extents from the current frame's arena, and reset an arena
+for reuse only once the timeline point of the frame that last used it is
+reached.
+
+**RAL14: Routing and statistics.** A segregator **must** route each request
+by size to one of two parents and each free by the same rule; a fallback
+allocator **must** try its second parent when the first fails and route frees
+by `owns`; a statistics collector **must** count calls and units without
+changing results.
+
+## 4. Performance
+
+**RAL16: Faster than the C++ allocator.** On each of the four recorded
+traces of the range-allocator prototype (textures, roots, slots and mixed),
+replayed in one run pinned to one CPU, the default tagless heap (RAL15,
+dense table) **must** take at most 0.95 times the C++ `RangeAllocator`'s net
+user-space instructions per operation, and at most 1.0 times its net time
+per operation, both medians of 7 replays, both built optimized and the D
+build with assertions live. A net figure is the replay's median less the
+median of the same language's replay loop run over no allocator. The two
+loops **must** do the same work per operation (the same trace, unchecked
+indexed stores of each handle and offset, a failure count), and their
+empty costs and the gross figures **must** be reported beside the net
+figures. On every trace the heap **must not** fail more requests than the
+C++ allocator. The benchmark **must** check these bounds and the placements
+of RAL15 itself, and exit unsuccessfully when one fails. It **must** report
+RAL16 as holding only when it measured all four traces, 7 replays in each
+language, with the instruction counter started, stopped and read in every
+replay of both languages and every net baseline positive; a run filtered or
+shortened **must** end with a verdict and an exit status of its own. Both
+replays **must** refuse a trace whose ids would index past their unchecked
+arrays: an id allocated twice, or freed before its allocation or twice.
+
+_Rationale:_ Instructions per operation do not change with the machine's
+load, so they hold the bound where a loaded machine blurs the time.
+Subtracting each language's own loop compares the allocators, not the
+loops.

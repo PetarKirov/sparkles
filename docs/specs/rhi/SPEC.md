@@ -1,0 +1,221 @@
+---
+status: draft
+owner: sparkles:rhi
+reviewed: 2026-12-14
+---
+
+# `sparkles:rhi` — Specification
+
+## Abstract
+
+`sparkles:rhi` is the layer through which Sparkles programs use a GPU. It gives
+a program GPU memory addressed by plain pointers, one table of texture and
+sampler descriptors indexed by integers, pipelines that read everything through
+a single root pointer per draw, global barriers, and timelines. It targets
+Vulkan 1.4 with descriptor heaps and device-address commands (emulating the
+heaps where a driver lacks them) and Metal 4, and leaves out the object graphs,
+resource states and binding models of earlier APIs. Device loss is an ordinary
+error value, and a debug mode checks the program's synchronization against what
+each shader reads and writes, which the standard validation layers cannot see.
+
+## Introduction
+
+A program that draws with a GPU talks to it through a render hardware
+interface (RHI): a layer that hides the differences between Vulkan, Metal and
+Direct3D behind one API. Sparkles draws its interface, its terminal, its text
+laboratory and its images on the GPU, on Linux, macOS and Android. Each of
+those [painters](../../glossary.md#painter) — the code that turns a frame's
+drawing calls into GPU work — needs the same few things: memory the CPU fills
+and the GPU reads, textures it can address, pipelines, ordering between
+passes, and a way to know when the GPU is done with something.
+
+Most RHIs were designed for GPUs that bound resources through slots and
+tracked the state of each image, so their APIs carry resource objects,
+descriptor sets, per-resource barriers and layout transitions. GPUs that
+support buffer device addresses, descriptor heaps and a general image layout
+need none of them: every resource is memory with an address, every texture
+is an index into one table, and barriers order stages rather than resources.
+Sebastian Aaltonen's [No Graphics API](../../research/rhi/no-graphics-api/index.md)
+proposes an API in that shape, and its C++ prototype runs on Vulkan and on
+Metal 4. The [RHI research catalog](../../research/rhi/index.md) surveys the
+alternatives and recommends that shape for Sparkles.
+
+This library is a D implementation of that model, refined by prototypes that
+ran it on Sparkles' own workloads. Memory comes from GPU heaps and is
+addressed by GPU pointers. Every draw or dispatch receives one 8-byte
+[root](../../glossary.md#root-pointer): a pointer to a struct the program
+lays out, through which the shader reaches everything else. Textures and
+samplers are slots in [descriptor heaps](../../glossary.md#descriptor-heap).
+Synchronization is a global barrier that names which pipeline stages, and
+which kinds of memory access in them, must finish before which others begin,
+plus [timeline points](../../glossary.md#timeline-point) between submissions
+and the CPU. Images keep one layout for every use, so no barrier changes a
+layout. Heap space is subdivided by [range allocators](./range-alloc.md),
+and a retiring layer returns space to them only once the GPU has finished
+with it. Everything the model omits — resource tracking, implicit
+synchronization, automatic lifetime — is the program's or a utility's, and
+the [debug mode](./debug.md) checks it.
+
+The library's scope is the GPU-facing half of the Sparkles [UI backend
+seam](../../glossary.md#ui-backend-seam): the device, memory, descriptors,
+pipelines, commands, synchronization, submission, presentation to a window
+and device loss. Drawing — what a quad record is, how text becomes glyphs,
+which clips exist — belongs to the painters above it and to the seam; the RHI
+knows nothing about widgets. Windows belong to `sparkles:wsi`, and the Vulkan
+swapchain mechanics to `sparkles:vulkan-wsi`, which the presenter uses.
+Shaders are compiled outside the library, by Slang or by `sparkles:shaders`;
+the RHI specifies only the binary interface they meet.
+
+Two [backends](./backends.md) implement the API along three paths: Vulkan with
+descriptor heaps; the same Vulkan backend emulating the heaps through descriptor
+indexing where a Vulkan 1.4 driver lacks them (KosmicKrisp on macOS); and native
+Metal 4. The API is the same on all three, but the shader binary is not: each
+path has its own binary interface, so a program ships one set of shader binaries
+per path and picks them by the path the device reports. Presentation is
+specified for Vulkan; presenting through Metal 4 is an open question
+([Q8](./decisions.md#q8-presenting-on-metal-4)). Older devices and layers —
+Vulkan 1.1 phones, MoltenVK — are out of scope until the owner decides otherwise
+([Q3](./decisions.md#q3-an-older-device-tier)). Direct3D 12 and WebGPU are out
+of scope.
+
+Section 1 lists the terms and section 2 the contract at a glance. Section 3
+draws the library boundaries. The requirements live on topic pages:
+[memory](./memory.md), [descriptors](./descriptors.md),
+[pipelines and shaders](./pipelines.md), [commands and
+synchronization](./commands.md), [submission, timelines and device
+loss](./submission.md), [presentation](./presentation.md),
+[backends](./backends.md), the [debug mode](./debug.md) and the [range
+allocators](./range-alloc.md) that manage heap space. Section 4 holds the
+requirements that span them. [`testing.md`](./testing.md) names each oracle
+and holds the evidence ledger, [`PLAN.md`](./PLAN.md) orders delivery, and
+[`decisions.md`](./decisions.md) records the choices and the open questions.
+
+## 1. Terminology
+
+The terms this specification coins, or narrows, are defined once in the
+[glossary](../../glossary.md):
+
+<GlossaryList owner="sparkles:rhi" />
+
+Vulkan and Metal terms keep their meaning in the [Vulkan
+specification](https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html)
+and Apple's [Metal documentation](https://developer.apple.com/documentation/metal).
+A _backend_ is one implementation of the API over one native API, and a
+_path_ is one binding model of a backend: the Vulkan backend has a heap path
+and an emulated path, the Metal backend one path. A _programmer error_ is a
+use the contract forbids; the library need not detect it outside the debug
+mode, and its effect is undefined.
+
+## 2. The contract at a glance
+
+1. **Memory is addresses.** A GPU heap is a range of GPU virtual addresses,
+   and a `cpuVisible` heap is also a CPU pointer to the same bytes. Buffers
+   do not exist as objects; a range is a pointer and a length.
+2. **One root per draw.** A draw or dispatch passes one pointer to root data.
+   The shader reaches every other buffer through pointers in the root, and
+   every texture and sampler through indices into the bound descriptor heaps.
+3. **Barriers name stages and accesses, never resources.** A barrier orders
+   all prior work in its source scope against all later work in its
+   destination scope. Images never change layout.
+4. **Timelines are the only cross-submission and CPU synchronization.** A
+   submission waits for timeline points and signals its
+   [completion point](../../glossary.md#completion-point). The CPU learns
+   that GPU work is done only by waiting for or querying a timeline point.
+5. **Destruction is immediate; deferral is the caller's.** Destroying an
+   object that recorded or executing work still uses is a programmer error.
+   Retirement at timeline points is a utility above the core.
+6. **Errors are values.** Every operation that can fail returns an error
+   value, a null handle or an empty aggregate. Device loss is one such value,
+   it is sticky, and it never throws.
+7. **One host API on every path; one shader binary per path.** The host
+   calls, their arguments and their results are the same on every backend
+   and path. A rule a path cannot provide natively is emulated or becomes a
+   limit every path reports. Shader binaries differ per path
+   ([RHP1](./pipelines.md#_1-shader-binaries)); a program that supplies the
+   binaries for the reported path and is correct by the reported capabilities
+   is correct on every path.
+8. **Correct synchronization is checkable.** The debug mode checks every
+   submission against barriers, timeline waits and the accesses each
+   pipeline declares.
+
+## 3. Library boundaries
+
+```text
+     painters (sparkles:ui-vulkan's successor, sparkles:image, text-lab …)
+                         │ uses
+                         ▼
+     sparkles:rhi  ── presenter ──►  sparkles:vulkan-wsi ──► sparkles:wsi
+          │ uses                                  (swapchain, surfaces) (windows)
+          ▼
+     sparkles:range-alloc (heap space, texture placement, descriptor slots)
+```
+
+Arrows point from a package to the package it depends on. The range
+allocators depend on Phobos alone and know nothing of the RHI; the RHI
+supplies the few adapters that turn an extent into a texture or a slot
+([range allocators](./range-alloc.md)). The allocators form a package of
+their own, `sparkles:range-alloc`
+([RHI-D8](./decisions.md#rhi-d8-the-range-allocators-are-the-package-sparkles-range-alloc)).
+
+The presenter is part of this library but depends on the window system, and
+the core does not depend on the presenter, so a headless program links no
+window code.
+
+Painters own their records, their batching, their glyph atlases and their
+image caches. `sparkles:image` is a co-designed consumer: its GPU path needs
+chaining on the GPU without host waits, a [join](../../glossary.md#join) on
+cancellation that never forgets a submission, device loss as a value, and
+memory imported without a copy. The first three are requirements here
+([submission](./submission.md)); the last is
+[open question Q6](./decisions.md#q6-importing-caller-memory).
+
+## 4. Requirements that span the topics
+
+**RHG1: Errors are values.** Every operation that can fail **must** report
+the failure as a `GpuError` value, a null handle or an empty aggregate, and
+**must not** throw or abort. Recording and submission **must** be
+`nothrow @nogc`. Detail beyond the value **may** go to the diagnostic
+callback.
+
+**RHG2: Diagnostics.** The diagnostic callback **must** be called
+synchronously on the thread whose call failed, with a message valid only for
+the duration of the callback, and the callback **must not** call back into
+the library.
+
+**RHG3: External synchronization.** Each queue and each command pool,
+including the recording of its command buffers, **must** be used by one
+thread at a time; different queues and pools **may** be used concurrently.
+Creating and destroying distinct objects, immutable queries and timeline
+waits **may** run concurrently on one device. Waiting for the device to idle
+and destroying it **must** have exclusive access. The library **must not**
+take a lock on the recording path.
+
+_Rationale:_ Painters record in parallel from per-thread pools. A hidden lock
+there would serialize them; the only lock the prototypes needed is the
+emulated path's descriptor lock ([RHB9](./backends.md#_2-vulkan-with-emulated-heaps)).
+
+**RHG4: Immediate destruction.** Destroying a heap, texture, view, pipeline,
+descriptor heap, timeline or command pool **must** release it at once.
+Destroying an object that recorded or executing work still uses is a
+programmer error, except on a lost device, where destruction is always
+permitted and the native release waits for the drain
+([RHQ8](./submission.md#_2-device-loss)). Command pools **must** be destroyed
+before their device. The device **must** be destroyed only after all its
+submissions have completed, or, once it is lost, after `waitIdle` has
+returned.
+
+**RHG5: Capabilities are queried, not assumed.** A device **must** report
+its path, its queues, its texture-heap alignment, its copy granularity, its
+timestamp precision, its optional formats and features and its limits in one
+capability record. A capability that a backend cannot measure **must** be
+reported as absent rather than with a placeholder value. A program **must
+not** size root data by any capability: the root is always one pointer.
+
+_Rationale:_ A push-data size of 256 bytes means nothing on Metal, which has
+no push data, and Metal's queues are software queues. A placeholder that
+looks like a measurement is worse than none.
+
+**RHG6: Device selection fails with a reason.** Device creation **must**
+fail with `unsupported` when no physical device meets the selected backend's
+requirements ([backends](./backends.md)), and **must** name each missing
+extension or feature of the best candidate to the diagnostic callback.

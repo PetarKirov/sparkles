@@ -1849,5 +1849,241 @@
     ],
     "owner": "sparkles:test-runner",
     "seeAlso": ["test-runner-executable", "test-worker"]
+  },
+  {
+    "id": "root-pointer",
+    "term": "root pointer",
+    "aliases": ["root"],
+    "summary": "The single 8-byte GPU pointer a draw or dispatch passes to its shaders, through which they reach every buffer and descriptor index they use.",
+    "definition": "The one argument a draw or dispatch passes to its shaders: a GPU pointer to a struct the program lays out, holding further pointers and descriptor indices. It replaces bindings and descriptor sets. See [pipelines](/specs/rhi/pipelines).",
+    "authority": [
+      {
+        "text": "Sparkles: `sparkles:rhi` pipelines and the shader interface",
+        "link": "/specs/rhi/pipelines"
+      },
+      {
+        "text": "Research: No Graphics API",
+        "link": "/research/rhi/no-graphics-api/"
+      }
+    ],
+    "owner": "sparkles:rhi",
+    "seeAlso": ["descriptor-heap", "gpu-heap"]
+  },
+  {
+    "id": "descriptor-heap",
+    "term": "descriptor heap",
+    "summary": "An array of texture or sampler descriptors that the CPU writes and shaders index with a 32-bit integer.",
+    "definition": "An array of opaque texture or sampler descriptors, written by the CPU outside command buffers and indexed by shaders; one texture heap and one sampler heap are bound per command buffer. Vulkan's `VK_EXT_descriptor_heap` and Metal's texture view pools implement it. See [descriptor heaps](/specs/rhi/descriptors).",
+    "authority": [
+      {
+        "text": "Sparkles: `sparkles:rhi` descriptor heaps",
+        "link": "/specs/rhi/descriptors"
+      },
+      {
+        "text": "Research: No Graphics API",
+        "link": "/research/rhi/no-graphics-api/"
+      }
+    ],
+    "owner": "sparkles:rhi",
+    "seeAlso": ["root-pointer", "texture-heap"]
+  },
+  {
+    "id": "gpu-heap",
+    "term": "GPU heap",
+    "summary": "A range of GPU virtual addresses allocated in one call, which a program divides itself and, for CPU-visible memory, also writes through a CPU pointer.",
+    "definition": "A contiguous range of GPU virtual addresses, allocated in one call and divided by the program; there are no buffer objects. CPU-visible and readback heaps are also mapped at a CPU address. See [memory](/specs/rhi/memory).",
+    "authority": [
+      {
+        "text": "Sparkles: `sparkles:rhi` memory, pointers and textures",
+        "link": "/specs/rhi/memory"
+      },
+      {
+        "text": "Research: No Graphics API",
+        "link": "/research/rhi/no-graphics-api/"
+      }
+    ],
+    "owner": "sparkles:rhi",
+    "seeAlso": ["texture-heap", "range-allocator"]
+  },
+  {
+    "id": "texture-heap",
+    "term": "texture heap",
+    "summary": "Device memory that textures are placed in at program-chosen offsets, which the CPU cannot address.",
+    "definition": "Device memory reserved for textures, which the program places at offsets aligned as the device requires; the CPU never maps it because GPUs tile and compress textures. See [memory](/specs/rhi/memory#_2-texture-heaps-and-placement).",
+    "authority": [
+      {
+        "text": "Sparkles: `sparkles:rhi` memory, pointers and textures",
+        "link": "/specs/rhi/memory"
+      }
+    ],
+    "owner": "sparkles:rhi",
+    "seeAlso": ["gpu-heap", "descriptor-heap"]
+  },
+  {
+    "id": "timeline-point",
+    "term": "timeline point",
+    "summary": "A timeline semaphore and a value: a GPU counter that only grows, and the target a submission signals or a waiter waits for.",
+    "definition": "A pair of a timeline semaphore and a value. A submission signals one when its work completes; other submissions and the CPU wait for it. It is the only way work is ordered across submissions and observed by the CPU. See [submission](/specs/rhi/submission).",
+    "authority": [
+      {
+        "text": "Sparkles: `sparkles:rhi` submission, timelines and device loss",
+        "link": "/specs/rhi/submission"
+      },
+      {
+        "text": "Khronos: timeline semaphores",
+        "link": "https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#synchronization-semaphores"
+      }
+    ],
+    "owner": "sparkles:rhi",
+    "seeAlso": ["presenter"]
+  },
+  {
+    "id": "presenter",
+    "term": "presenter",
+    "summary": "The object that attaches one window to a GPU device and presents frames to it, kept separate from the device so it survives device loss.",
+    "definition": "An object that attaches one `sparkles:wsi` window to a device able to present, owns the swapchain, hands its images out as ordinary textures and joins its semaphores to the program's submission. See [presentation](/specs/rhi/presentation).",
+    "authority": [
+      {
+        "text": "Sparkles: `sparkles:rhi` presentation",
+        "link": "/specs/rhi/presentation"
+      }
+    ],
+    "owner": "sparkles:rhi",
+    "seeAlso": ["timeline-point"]
+  },
+  {
+    "id": "range-allocator",
+    "term": "range allocator",
+    "summary": "An allocator in the shape of D's std.experimental.allocator that subdivides space it never reads or writes, handing out offsets and lengths instead of memory.",
+    "definition": "An allocator with `std.experimental.allocator`'s primitives and composition rules whose currency is an [extent](/glossary#extent) rather than `void[]`, with its bookkeeping in host memory. It manages GPU heaps, texture heaps and descriptor slots. See [range allocators](/specs/rhi/range-alloc).",
+    "authority": [
+      {
+        "text": "Sparkles: `sparkles:rhi` range allocators",
+        "link": "/specs/rhi/range-alloc"
+      },
+      {
+        "text": "Sparkles: Composable Memory Allocators",
+        "link": "/guidelines/allocators/"
+      }
+    ],
+    "owner": "sparkles:rhi",
+    "seeAlso": ["extent", "gpu-heap"]
+  },
+  {
+    "id": "extent",
+    "term": "extent",
+    "summary": "An offset and a length in a space of bytes or slots, holding no pointer: what a range allocator hands out.",
+    "definition": "The currency of a [range allocator](/glossary#range-allocator): a 64-bit offset and length whose unit, bytes or slots, is part of its type. It cannot be dereferenced. See [range allocators](/specs/rhi/range-alloc#_1-the-protocol).",
+    "authority": [
+      {
+        "text": "Sparkles: `sparkles:rhi` range allocators",
+        "link": "/specs/rhi/range-alloc"
+      }
+    ],
+    "owner": "sparkles:rhi",
+    "seeAlso": ["range-allocator"]
+  },
+  {
+    "id": "painter",
+    "term": "painter",
+    "aliases": ["painters"],
+    "summary": "The code that turns one frame's drawing calls, such as quads, glyphs and images, into GPU work through the RHI.",
+    "definition": "The client of `sparkles:rhi` that turns a frame's drawing calls into records, textures, draws and submissions. A painter owns its batching, glyph atlases and image caches; the RHI knows nothing of what it draws. See [the specification](/specs/rhi/SPEC).",
+    "authority": [
+      {
+        "text": "Sparkles: `sparkles:rhi` specification",
+        "link": "/specs/rhi/SPEC"
+      },
+      {
+        "text": "Research: the RHI painter prototype",
+        "link": "/research/rhi/"
+      }
+    ],
+    "owner": "sparkles:rhi",
+    "seeAlso": ["reference-canvas", "ui-backend-seam"]
+  },
+  {
+    "id": "reference-canvas",
+    "term": "reference canvas",
+    "summary": "The existing Vulkan canvas of sparkles:ui-vulkan, used as an independent renderer whose frames a painter on the RHI must reproduce.",
+    "definition": "`sparkles:ui-vulkan`'s canvas, with its own binding model, replaying frames recorded from Sparkles applications. Its output on the same GPU is the pixel oracle for painters on `sparkles:rhi`. See [testing](/specs/rhi/testing).",
+    "authority": [
+      {
+        "text": "Sparkles: `sparkles:rhi` testing and evidence",
+        "link": "/specs/rhi/testing"
+      },
+      {
+        "text": "Sparkles: `sparkles:ui-vulkan` specification",
+        "link": "/specs/ui-vulkan/SPEC"
+      }
+    ],
+    "owner": "sparkles:rhi",
+    "seeAlso": ["painter"]
+  },
+  {
+    "id": "hazard-corpus",
+    "term": "hazard corpus",
+    "summary": "A set of GPU producer-consumer scenarios, each written correctly and in deliberately broken variants, used to test synchronization and the tools that check it.",
+    "definition": "Eighteen producer–consumer scenarios — compute, indirect arguments, rendering, copies, the CPU, descriptor slots, aliasing and timelines — each with a correct variant and, in total, 25 broken ones. Correct variants test a backend; broken ones test a checker. See [commands and synchronization](/specs/rhi/commands).",
+    "authority": [
+      {
+        "text": "Sparkles: `sparkles:rhi` commands and synchronization",
+        "link": "/specs/rhi/commands"
+      },
+      {
+        "text": "Sparkles: `sparkles:rhi` testing and evidence",
+        "link": "/specs/rhi/testing"
+      }
+    ],
+    "owner": "sparkles:rhi",
+    "seeAlso": ["timeline-point"]
+  },
+  {
+    "id": "completion-point",
+    "term": "completion point",
+    "summary": "The timeline point a submission signals once all of its work has finished.",
+    "definition": "The [timeline point](/glossary#timeline-point) every submission must name and signals after all its commands complete. Waiting for it is how the CPU and other submissions know the submission's memory is free to reuse. See [submission](/specs/rhi/submission).",
+    "authority": [
+      {
+        "text": "Sparkles: `sparkles:rhi` submission, timelines and device loss",
+        "link": "/specs/rhi/submission"
+      }
+    ],
+    "owner": "sparkles:rhi",
+    "seeAlso": ["timeline-point", "join"]
+  },
+  {
+    "id": "join",
+    "term": "join",
+    "aliases": ["joining"],
+    "summary": "Waiting for a timeline point and then running every release that was waiting for it, so cancelled GPU work is never forgotten while it still uses memory.",
+    "definition": "The retire queue's operation: wait for a [completion point](/glossary#completion-point), then run the releases due at it. A cancelled job is joined, so memory a submission reads is freed only after the submission is done; on a lost device the join drains the device first. See [submission](/specs/rhi/submission#_3-retiring-and-joining).",
+    "authority": [
+      {
+        "text": "Sparkles: `sparkles:rhi` submission, timelines and device loss",
+        "link": "/specs/rhi/submission"
+      }
+    ],
+    "owner": "sparkles:rhi",
+    "seeAlso": ["completion-point"]
+  },
+  {
+    "id": "ui-backend-seam",
+    "term": "UI backend seam",
+    "aliases": ["backend seam"],
+    "summary": "The boundary between Sparkles' UI toolkit, which issues drawing calls, and the backends that draw them on a terminal, raylib or the GPU.",
+    "definition": "The interface between `sparkles:ui` and its drawing backends: the toolkit above emits drawing calls, and each backend — terminal cells, raylib, or a GPU [painter](/glossary#painter) — draws them. `sparkles:rhi` owns only the GPU-facing half below it. See [the seam survey](/research/ui-backend-seam/).",
+    "authority": [
+      {
+        "text": "Research: UI backend seam",
+        "link": "/research/ui-backend-seam/"
+      },
+      {
+        "text": "Sparkles: `sparkles:rhi` specification",
+        "link": "/specs/rhi/SPEC"
+      }
+    ],
+    "owner": "global",
+    "seeAlso": ["painter"]
   }
 ]
