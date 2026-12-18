@@ -19,6 +19,12 @@ NVIDIA's production rendering hardware interface — one API over D3D11, D3D12, 
 > sample framework and the RTX SDK sample suite (RTXDI, RTXGI, RTX Path Tracing), so its
 > auto-sync design has shipped in many production-grade ray-tracing codebases.
 
+> [!IMPORTANT]
+> **Update (December 13, 2026):** NVRHI removed its Direct3D 11 backend on November 12, 2026
+> ([`9b1d021`][d3d11-removal]), along with immediate command lists. It now covers D3D12 and
+> Vulkan 1.3 only. This page predates that change: read its D3D11 mentions as history. The
+> [RHI catalog's NVRHI page][rhi-nvrhi] describes the current state.
+
 ---
 
 ## Overview
@@ -385,3 +391,5 @@ crash-dump integration is built in (`aftermathEnabled` in [`DeviceDesc`][vulkan-
 [concepts]: ./concepts.md
 [comparison]: ./comparison.md
 [index]: ./index.md
+[d3d11-removal]: https://github.com/NVIDIA-RTX/NVRHI/commit/9b1d02198ec8a5da764c08e8ea877d8f8669c170
+[rhi-nvrhi]: ../rhi/nvrhi.md
