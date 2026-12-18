@@ -1,0 +1,20 @@
+| variant | N | record ns/draw (median of rounds) | spread of round medians | submit µs | GPU µs | rounds |
+| --- | --: | --: | --: | --: | --: | --: |
+| C++ original | 1000 | 146.2 | 144.6–154.5 | 2.9 | 134.4 | 5 |
+| C++ original | 10000 | 134.3 | 132.8–136.2 | 3.4 | 540.6 | 5 |
+| C++ original | 100000 | 133.8 | 131.4–134.3 | 8.0 | 5643.4 | 5 |
+| C++ original, -flto | 1000 | 143.6 | 142.8–144.2 | 3.2 | 133.7 | 5 |
+| C++ original, -flto | 10000 | 132.8 | 131.0–134.0 | 2.0 | 540.5 | 5 |
+| C++ original, -flto | 100000 | 130.7 | 129.7–133.5 | 5.2 | 5610.8 | 5 |
+| D, -b bench-exe | 1000 | 146.7 | 144.5–148.2 | 4.2 | 134.4 | 5 |
+| D, -b bench-exe | 10000 | 134.0 | 133.8–134.5 | 3.5 | 539.3 | 5 |
+| D, -b bench-exe | 100000 | 133.5 | 133.2–133.5 | 8.2 | 5641.7 | 5 |
+| D, -b bench-exe, instanced | 1000 | 11.0 | 7.7–12.7 | 2.5 | 4.5 | 5 |
+| D, -b bench-exe, instanced | 10000 | 1.6 | 1.3–1.7 | 2.4 | 22.4 | 5 |
+| D, -b bench-exe, instanced | 100000 | 0.7 | 0.7–0.7 | 2.4 | 165.3 | 5 |
+| D, -b bench-exe-unchecked | 1000 | 148.0 | 147.1–150.5 | 3.4 | 133.6 | 5 |
+| D, -b bench-exe-unchecked | 10000 | 134.3 | 133.7–135.0 | 3.9 | 542.0 | 5 |
+| D, -b bench-exe-unchecked | 100000 | 133.9 | 133.6–134.7 | 8.1 | 5640.0 | 5 |
+| D, -b bench-exe-unchecked, instanced | 1000 | 10.6 | 10.5–11.8 | 2.7 | 7.7 | 5 |
+| D, -b bench-exe-unchecked, instanced | 10000 | 1.6 | 1.4–1.6 | 2.4 | 21.7 | 5 |
+| D, -b bench-exe-unchecked, instanced | 100000 | 0.7 | 0.7–0.7 | 2.2 | 165.3 | 5 |

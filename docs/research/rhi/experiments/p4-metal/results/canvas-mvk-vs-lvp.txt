@@ -1,0 +1,178 @@
+gallery-decoration/f000: 93.0944% exact, max Δ 2, 79 px Δ>1, 0 px Δ>8 (first at 0,0; 72194 of 1045440 px differ)
+gallery-decoration/f001: 93.0944% exact, max Δ 2, 79 px Δ>1, 0 px Δ>8 (first at 0,0; 72194 of 1045440 px differ)
+gallery-decoration/f002: 93.0944% exact, max Δ 2, 79 px Δ>1, 0 px Δ>8 (first at 0,0; 72194 of 1045440 px differ)
+gallery-decoration/f003: 93.0944% exact, max Δ 2, 79 px Δ>1, 0 px Δ>8 (first at 0,0; 72194 of 1045440 px differ)
+gallery-overlays/f000: 92.1502% exact, max Δ 2, 102 px Δ>1, 0 px Δ>8 (first at 0,0; 82065 of 1045440 px differ)
+gallery-overlays/f001: 92.1502% exact, max Δ 2, 102 px Δ>1, 0 px Δ>8 (first at 0,0; 82065 of 1045440 px differ)
+gallery-overlays/f002: 92.1502% exact, max Δ 2, 102 px Δ>1, 0 px Δ>8 (first at 0,0; 82065 of 1045440 px differ)
+gallery-overlays/f003: 92.1502% exact, max Δ 2, 102 px Δ>1, 0 px Δ>8 (first at 0,0; 82065 of 1045440 px differ)
+gallery-primitives/f000: 92.5914% exact, max Δ 2, 81 px Δ>1, 0 px Δ>8 (first at 0,0; 77452 of 1045440 px differ)
+gallery-primitives/f001: 92.5914% exact, max Δ 2, 81 px Δ>1, 0 px Δ>8 (first at 0,0; 77452 of 1045440 px differ)
+gallery-primitives/f002: 92.5914% exact, max Δ 2, 81 px Δ>1, 0 px Δ>8 (first at 0,0; 77452 of 1045440 px differ)
+gallery-primitives/f003: 92.5914% exact, max Δ 2, 81 px Δ>1, 0 px Δ>8 (first at 0,0; 77452 of 1045440 px differ)
+gallery-table/f000: 91.9360% exact, max Δ 2, 177 px Δ>1, 0 px Δ>8 (first at 0,0; 84304 of 1045440 px differ)
+gallery-table/f001: 91.9360% exact, max Δ 2, 177 px Δ>1, 0 px Δ>8 (first at 0,0; 84304 of 1045440 px differ)
+gallery-table/f002: 91.9360% exact, max Δ 2, 177 px Δ>1, 0 px Δ>8 (first at 0,0; 84304 of 1045440 px differ)
+gallery-table/f003: 91.9360% exact, max Δ 2, 177 px Δ>1, 0 px Δ>8 (first at 0,0; 84304 of 1045440 px differ)
+source-view/f000: 97.4687% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0; 26463 of 1045440 px differ)
+source-view/f001: 97.4687% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0; 26463 of 1045440 px differ)
+source-view/f002: 97.4687% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0; 26463 of 1045440 px differ)
+source-view/f003: 97.4687% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0; 26463 of 1045440 px differ)
+source-view-2/f000: 97.4215% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0; 26957 of 1045440 px differ)
+source-view-2/f001: 97.4215% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0; 26957 of 1045440 px differ)
+source-view-2/f002: 97.4215% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0; 26957 of 1045440 px differ)
+source-view-2/f003: 97.4215% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0; 26957 of 1045440 px differ)
+synthetic/f000: 80.8125% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 17,4; 12280 of 64000 px differ)
+synthetic/f001: 80.9437% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 10,8; 12196 of 64000 px differ)
+synthetic/f002: 32.2328% exact, max Δ 2, 190 px Δ>1, 0 px Δ>8 (first at 0,0; 43371 of 64000 px differ)
+synthetic/f003: 32.2844% exact, max Δ 2, 208 px Δ>1, 0 px Δ>8 (first at 0,0; 43338 of 64000 px differ)
+terminal/f000: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f001: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f002: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f003: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f004: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f005: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f006: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f007: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f008: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f009: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f010: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f011: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f012: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f013: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f014: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f015: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f016: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f017: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f018: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f019: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f020: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f021: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f022: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f023: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f024: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f025: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f026: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f027: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f028: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f029: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f030: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f031: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f032: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f033: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f034: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f035: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f036: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f037: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f038: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f039: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f040: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f041: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f042: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f043: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f044: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f045: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f046: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f047: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f048: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f049: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f050: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f051: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f052: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f053: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f054: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f055: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f056: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f057: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f058: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f059: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f060: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f061: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f062: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f063: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f064: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f065: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f066: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f067: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f068: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f069: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f070: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f071: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f072: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f073: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f074: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f075: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f076: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f077: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f078: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f079: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f080: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f081: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f082: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f083: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f084: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f085: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f086: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f087: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f088: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f089: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f090: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f091: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f092: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f093: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f094: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f095: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f096: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f097: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f098: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f099: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f100: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f101: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f102: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f103: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f104: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f105: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f106: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f107: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f108: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f109: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f110: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f111: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f112: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f113: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f114: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f115: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f116: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6; 14855 of 215424 px differ)
+terminal/f117: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6; 14855 of 215424 px differ)
+terminal/f118: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6; 14855 of 215424 px differ)
+terminal/f119: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6; 14855 of 215424 px differ)
+terminal/f120: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6; 14855 of 215424 px differ)
+terminal/f121: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6; 14855 of 215424 px differ)
+terminal/f122: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6; 14855 of 215424 px differ)
+terminal/f123: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6; 14855 of 215424 px differ)
+terminal/f124: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6; 14855 of 215424 px differ)
+terminal/f125: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6; 14855 of 215424 px differ)
+terminal/f126: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6; 14855 of 215424 px differ)
+terminal/f127: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6; 14855 of 215424 px differ)
+terminal/f128: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6; 14855 of 215424 px differ)
+terminal/f129: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6; 14855 of 215424 px differ)
+text-demos-bubbles/f000: 89.4745% exact, max Δ 3, 10046 px Δ>1, 0 px Δ>8 (first at 113,7; 110038 of 1045440 px differ)
+text-demos-bubbles/f001: 89.4745% exact, max Δ 3, 10046 px Δ>1, 0 px Δ>8 (first at 113,7; 110038 of 1045440 px differ)
+text-demos-bubbles/f002: 89.4745% exact, max Δ 3, 10046 px Δ>1, 0 px Δ>8 (first at 113,7; 110038 of 1045440 px differ)
+text-demos-bubbles/f003: 89.4745% exact, max Δ 3, 10046 px Δ>1, 0 px Δ>8 (first at 113,7; 110038 of 1045440 px differ)
+text-demos-editorial/f000: 56.2556% exact, max Δ 4, 48141 px Δ>1, 0 px Δ>8 (first at 557,7; 457321 of 1045440 px differ)
+text-demos-editorial/f001: 56.2841% exact, max Δ 4, 48227 px Δ>1, 0 px Δ>8 (first at 557,7; 457024 of 1045440 px differ)
+text-demos-editorial/f002: 56.2984% exact, max Δ 4, 48293 px Δ>1, 0 px Δ>8 (first at 557,7; 456874 of 1045440 px differ)
+text-demos-editorial/f003: 56.2937% exact, max Δ 4, 48232 px Δ>1, 0 px Δ>8 (first at 557,7; 456923 of 1045440 px differ)
+text-demos-richtext/f000: 92.1628% exact, max Δ 3, 4189 px Δ>1, 0 px Δ>8 (first at 807,7; 81933 of 1045440 px differ)
+text-demos-richtext/f001: 92.1628% exact, max Δ 3, 4189 px Δ>1, 0 px Δ>8 (first at 807,7; 81933 of 1045440 px differ)
+text-demos-richtext/f002: 92.1628% exact, max Δ 3, 4189 px Δ>1, 0 px Δ>8 (first at 807,7; 81933 of 1045440 px differ)
+text-demos-richtext/f003: 92.1628% exact, max Δ 3, 4189 px Δ>1, 0 px Δ>8 (first at 807,7; 81933 of 1045440 px differ)
+text-lab/f000: 96.9456% exact, max Δ 2, 16 px Δ>1, 0 px Δ>8 (first at 9,3; 13547 of 443520 px differ)
+text-lab/f001: 96.9456% exact, max Δ 2, 16 px Δ>1, 0 px Δ>8 (first at 9,3; 13547 of 443520 px differ)
+text-lab/f002: 96.9456% exact, max Δ 2, 16 px Δ>1, 0 px Δ>8 (first at 9,3; 13547 of 443520 px differ)
+text-lab/f003: 96.9456% exact, max Δ 2, 16 px Δ>1, 0 px Δ>8 (first at 9,3; 13547 of 443520 px differ)
+text-lab-noloupe/f000: 94.8503% exact, max Δ 2, 17 px Δ>1, 0 px Δ>8 (first at 9,3; 22840 of 443520 px differ)
+text-lab-noloupe/f001: 94.8503% exact, max Δ 2, 17 px Δ>1, 0 px Δ>8 (first at 9,3; 22840 of 443520 px differ)
+text-lab-noloupe/f002: 94.8503% exact, max Δ 2, 17 px Δ>1, 0 px Δ>8 (first at 9,3; 22840 of 443520 px differ)
+text-lab-noloupe/f003: 94.8503% exact, max Δ 2, 17 px Δ>1, 0 px Δ>8 (first at 9,3; 22840 of 443520 px differ)

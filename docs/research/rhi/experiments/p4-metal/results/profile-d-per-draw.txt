@@ -1,0 +1,83 @@
+# Time Profiler (xcrun xctrace record --template "Time Profiler") over one run of
+# build/p1-bench-bench-exe-unchecked shaders/metallib (Apple M4 Max, macOS 27.2.1),
+# exported with xctrace export and folded by leaf frame (self) and by any frame
+# (inclusive), over every sample of the main thread (setup included). 1 kHz sampling.
+samples 280
+-- self by binary
+ 81.8% AGXMetalG16X
+  5.7% libsystem_kernel.dylib
+  3.2% libsystem_platform.dylib
+  2.9% IOKit
+  2.5% libobjc.A.dylib
+  1.8% ?
+  0.7% libobjcMsgSend.dylib
+  0.7% p1-bench-bench-exe-unchecked
+  0.4% libsystem_trace.dylib
+  0.4% IOGPU
+-- self top
+ 37.1% AGX::DirtyArguments AGX::getDirtyArguments<AGX::HAL200::FragmentProgramVariantESLState>(AGX::HAL200::FragmentProgramVari
+ 13.2% AGX::RenderContext<AGX::HAL200::Encoders, AGX::HAL200::Classes, AGX::HAL200::ObjClasses, AGX::HAL200::CommandEncodingNex
+  8.6% AGX::RenderUSCStateLoader<AGX::HAL200::Encoders, AGX::HAL200::Classes>::extractProgramVariantArgumentDirtyBits(AGX::HAL2
+  7.9% void AGX::RenderUSCStateLoader<AGX::HAL200::Encoders, AGX::HAL200::Classes>::emitFragmentProgramVariantAndArguments<AGX:
+  3.9% mach_msg2_trap
+  3.6% -[AGXG16XFamilyRenderContext_mtlnext drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:]
+  3.2% _platform_memmove
+  2.5% void AGX::ESLStateLoadEncoderGen2<AGX::HAL200::Classes, AGX::HAL200::Encoders>::emitUscStateLoad<LdShdrTransformFootprin
+  2.5% iokit_user_client_trap
+  1.8% LdShdrTransformFootprint<AGX::HAL200::Encoders, AGX::HAL200::Classes>::operator()(unsigned char*)
+  1.4% 0x26c27cfdd
+  1.4% void AGX::ESLStateLoadEncoderGen2<AGX::HAL200::Classes, AGX::HAL200::Encoders>::emitUscStateLoad<LdShdrTransformFragment
+  1.4% AutoreleasePoolPage::releaseUntil(objc_object**)
+  1.4% AGX::RenderContext<AGX::HAL200::Encoders, AGX::HAL200::Classes, AGX::HAL200::ObjClasses, AGX::HAL200::CommandEncodingNex
+  1.1% AGX::OccupancyManager<AGX::HAL200::Classes, AGX::HAL200::Encoders>::calculateOMUCost(AGX::PackedOMUInfo const&, std::__1
+  1.1% AGX::RenderContext<AGX::HAL200::Encoders, AGX::HAL200::Classes, AGX::HAL200::ObjClasses, AGX::HAL200::CommandEncodingNex
+  1.1% mach_absolute_time
+  0.7% objc_msgSend
+  0.7% AGX::RenderContext<AGX::HAL200::Encoders, AGX::HAL200::Classes, AGX::HAL200::ObjClasses, AGX::HAL200::CommandEncodingNex
+  0.7% std::__1::__function::__func<void AGX::SegmentedArgumentGatherer<(AGX::SegmentedArgumentGathererAlgorthim)1, unsigned lo
+  0.4% _simple_getenv
+  0.4% getMethodFromRelativeList(relative_list_list_t<method_list_t>*, objc_selector*)
+  0.4% 0x1a42bc601
+  0.4% ___os_log_preferences_cache_find_record_by_name_block_invoke
+  0.4% __write_nocancel
+-- inclusive
+100.0% start
+ 99.3% _d_run_main2
+ 99.3% _D2rt6dmain212_d_run_main2UAAamPUQgZiZ6runAllMFZv
+ 99.3% _d_run_main
+ 97.5% _D5bench3runFNbNiiPxPaZi
+ 88.2% -[AGXG16XFamilyRenderContext_mtlnext drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:]
+ 81.8% AGX::RenderContext<AGX::HAL200::Encoders, AGX::HAL200::Classes, AGX::HAL200::ObjClasses, AGX::HAL200::CommandEncodingNex
+ 37.1% AGX::DirtyArguments AGX::getDirtyArguments<AGX::HAL200::FragmentProgramVariantESLState>(AGX::HAL200::FragmentProgramVari
+ 13.6% void AGX::RenderUSCStateLoader<AGX::HAL200::Encoders, AGX::HAL200::Classes>::emitFragmentProgramVariantAndArguments<AGX:
+  8.6% AGX::RenderUSCStateLoader<AGX::HAL200::Encoders, AGX::HAL200::Classes>::extractProgramVariantArgumentDirtyBits(AGX::HAL2
+  3.9% mach_msg2_trap
+  3.9% AGX::DataBufferAllocator<45ul>::grow(unsigned int, bool)
+  3.6% io_connect_method
+  3.6% IOGPUResourceCreate
+  3.6% IOConnectCallMethod
+  3.6% IOGPUMetalResourcePoolCreatePooledResource
+  3.6% -[IOGPUMetalResource initWithDevice:remoteStorageResource:options:args:argsSize:]
+  3.6% IOGPUMetalCommandBufferStorageAllocResourceAtIndex
+  3.6% void AGX::ESLStateLoadEncoderGen2<AGX::HAL200::Classes, AGX::HAL200::Encoders>::emitUscStateLoad<LdShdrTransformFragment
+  3.2% _platform_memmove
+  2.5% void AGX::ESLStateLoadEncoderGen2<AGX::HAL200::Classes, AGX::HAL200::Encoders>::emitUscStateLoad<LdShdrTransformFootprin
+  2.5% iokit_user_client_trap
+  2.1% _dispatch_client_callout
+  2.1% _CFRelease
+  2.1% -[IOGPUMetalResourcePool purgeWithLock]
+  2.1% -[IOGPUMetal4CommandAllocator dealloc]
+  2.1% -[IOGPUMetalResourcePool dealloc]
+  2.1% _D3nga5metal7backend18destroyCommandPoolFNbNiPSQBt3api11CommandPoolZv
+  2.1% -[IOGPUMetalResource dealloc]
+  2.1% -[AGXG16XFamilyCommandAllocator_mtlnext dealloc]
+  2.1% _D3nga5metal7backend14destroyContextFNbNiPSQBpQBo5state11DeviceStatePSQCqQCpQBb18CommandBufferStateZv
+  2.1% ioGPUResourceFinalize
+  1.8% _dispatch_once_callout
+  1.8% LdShdrTransformFootprint<AGX::HAL200::Encoders, AGX::HAL200::Classes>::operator()(unsigned char*)
+  1.4% _D3nga5metal7backend12createDeviceFNbNiIKSQBo3api10DeviceDescZSQCjQv10DeviceInit
+  1.4% MTLCreateSystemDefaultDevice
+  1.4% 0x26c27cfdd
+  1.4% AutoreleasePoolPage::releaseUntil(objc_object**)
+  1.4% AGX::RenderContext<AGX::HAL200::Encoders, AGX::HAL200::Classes, AGX::HAL200::ObjClasses, AGX::HAL200::CommandEncodingNex
+  1.1% MTLDeviceArrayInitialize()

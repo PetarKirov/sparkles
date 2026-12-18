@@ -1,0 +1,191 @@
+# gallery-decoration on Apple M4 Max, 4 frames
+gallery-decoration/f000: 30 runs (0 erase), 780 quads [solid:331 rounded:1 glyph:448], 1 uploads: 93.0944% exact, max Δ 2, 79 px Δ>1, 0 px Δ>8 (first at 0,0)
+gallery-decoration/f001: 30 runs (0 erase), 780 quads [solid:331 rounded:1 glyph:448], 0 uploads: 93.0944% exact, max Δ 2, 79 px Δ>1, 0 px Δ>8 (first at 0,0)
+gallery-decoration/f002: 30 runs (0 erase), 780 quads [solid:331 rounded:1 glyph:448], 0 uploads: 93.0944% exact, max Δ 2, 79 px Δ>1, 0 px Δ>8 (first at 0,0)
+gallery-decoration/f003: 30 runs (0 erase), 780 quads [solid:331 rounded:1 glyph:448], 0 uploads: 93.0944% exact, max Δ 2, 79 px Δ>1, 0 px Δ>8 (first at 0,0)
+# gallery-overlays on Apple M4 Max, 4 frames
+gallery-overlays/f000: 20 runs (0 erase), 762 quads [solid:19 rounded:2 arrow:1 glyph:740], 1 uploads: 92.1502% exact, max Δ 2, 102 px Δ>1, 0 px Δ>8 (first at 0,0)
+gallery-overlays/f001: 20 runs (0 erase), 762 quads [solid:19 rounded:2 arrow:1 glyph:740], 0 uploads: 92.1502% exact, max Δ 2, 102 px Δ>1, 0 px Δ>8 (first at 0,0)
+gallery-overlays/f002: 20 runs (0 erase), 762 quads [solid:19 rounded:2 arrow:1 glyph:740], 0 uploads: 92.1502% exact, max Δ 2, 102 px Δ>1, 0 px Δ>8 (first at 0,0)
+gallery-overlays/f003: 20 runs (0 erase), 762 quads [solid:19 rounded:2 arrow:1 glyph:740], 0 uploads: 92.1502% exact, max Δ 2, 102 px Δ>1, 0 px Δ>8 (first at 0,0)
+# gallery-primitives on Apple M4 Max, 4 frames
+gallery-primitives/f000: 34 runs (0 erase), 635 quads [solid:66 glyph:568 image:1], 2 uploads: 92.5914% exact, max Δ 2, 81 px Δ>1, 0 px Δ>8 (first at 0,0)
+gallery-primitives/f001: 34 runs (0 erase), 635 quads [solid:66 glyph:568 image:1], 0 uploads: 92.5914% exact, max Δ 2, 81 px Δ>1, 0 px Δ>8 (first at 0,0)
+gallery-primitives/f002: 34 runs (0 erase), 635 quads [solid:66 glyph:568 image:1], 0 uploads: 92.5914% exact, max Δ 2, 81 px Δ>1, 0 px Δ>8 (first at 0,0)
+gallery-primitives/f003: 34 runs (0 erase), 635 quads [solid:66 glyph:568 image:1], 0 uploads: 92.5914% exact, max Δ 2, 81 px Δ>1, 0 px Δ>8 (first at 0,0)
+# gallery-table on Apple M4 Max, 4 frames
+gallery-table/f000: 17 runs (0 erase), 1096 quads [solid:16 glyph:1080], 1 uploads: 91.9360% exact, max Δ 2, 177 px Δ>1, 0 px Δ>8 (first at 0,0)
+gallery-table/f001: 17 runs (0 erase), 1096 quads [solid:16 glyph:1080], 0 uploads: 91.9360% exact, max Δ 2, 177 px Δ>1, 0 px Δ>8 (first at 0,0)
+gallery-table/f002: 17 runs (0 erase), 1096 quads [solid:16 glyph:1080], 0 uploads: 91.9360% exact, max Δ 2, 177 px Δ>1, 0 px Δ>8 (first at 0,0)
+gallery-table/f003: 17 runs (0 erase), 1096 quads [solid:16 glyph:1080], 0 uploads: 91.9360% exact, max Δ 2, 177 px Δ>1, 0 px Δ>8 (first at 0,0)
+# source-view-2 on Apple M4 Max, 4 frames
+source-view-2/f000: 6 runs (0 erase), 143 quads [solid:7 glyph:136], 1 uploads: 97.4215% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0)
+source-view-2/f001: 6 runs (0 erase), 143 quads [solid:7 glyph:136], 0 uploads: 97.4215% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0)
+source-view-2/f002: 6 runs (0 erase), 143 quads [solid:7 glyph:136], 0 uploads: 97.4215% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0)
+source-view-2/f003: 6 runs (0 erase), 143 quads [solid:7 glyph:136], 0 uploads: 97.4215% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0)
+# source-view on Apple M4 Max, 4 frames
+source-view/f000: 6 runs (0 erase), 123 quads [solid:7 glyph:116], 1 uploads: 97.4687% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0)
+source-view/f001: 6 runs (0 erase), 123 quads [solid:7 glyph:116], 0 uploads: 97.4687% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0)
+source-view/f002: 6 runs (0 erase), 123 quads [solid:7 glyph:116], 0 uploads: 97.4687% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0)
+source-view/f003: 6 runs (0 erase), 123 quads [solid:7 glyph:116], 0 uploads: 97.4687% exact, max Δ 2, 22 px Δ>1, 0 px Δ>8 (first at 363,0)
+# synthetic on Apple M4 Max, 4 frames
+synthetic/f000: 7 runs (1 erase), 37 quads [solid:5 rounded:2 arrow:1 glyph:23 colourGlyph:2 image:2 shadow:1 outside:1 (mapped images:1)], 3 uploads: 80.8125% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 17,4)
+synthetic/f001: 7 runs (1 erase), 37 quads [solid:5 rounded:2 arrow:1 glyph:23 colourGlyph:2 image:2 shadow:1 outside:1 (mapped images:1)], 0 uploads: 80.9437% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 10,8)
+synthetic/f002: 7 runs (1 erase), 37 quads [solid:5 rounded:2 arrow:1 glyph:23 colourGlyph:2 image:2 shadow:1 outside:1 (mapped images:1)], 0 uploads: 32.2328% exact, max Δ 2, 190 px Δ>1, 0 px Δ>8 (first at 0,0)
+synthetic/f003: 7 runs (1 erase), 37 quads [solid:5 rounded:2 arrow:1 glyph:23 colourGlyph:2 image:2 shadow:1 outside:1 (mapped images:1)], 0 uploads: 32.2844% exact, max Δ 2, 208 px Δ>1, 0 px Δ>8 (first at 0,0)
+# terminal on Apple M4 Max, 130 frames
+terminal/f000: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f001: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f002: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f003: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f004: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f005: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f006: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f007: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f008: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f009: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f010: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f011: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f012: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f013: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f014: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f015: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f016: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f017: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f018: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f019: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f020: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f021: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f022: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f023: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f024: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f025: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f026: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f027: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f028: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f029: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f030: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f031: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f032: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f033: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f034: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f035: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f036: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f037: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f038: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f039: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f040: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f041: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f042: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f043: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f044: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f045: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f046: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f047: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f048: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f049: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f050: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f051: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f052: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f053: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f054: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f055: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f056: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f057: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f058: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f059: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f060: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f061: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f062: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f063: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f064: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f065: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f066: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f067: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f068: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f069: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f070: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f071: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f072: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f073: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f074: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f075: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f076: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f077: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f078: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f079: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f080: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f081: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f082: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f083: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f084: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f085: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f086: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f087: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f088: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f089: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f090: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f091: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f092: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f093: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f094: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f095: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f096: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f097: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f098: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f099: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f100: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f101: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f102: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f103: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f104: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f105: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f106: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f107: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f108: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f109: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f110: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f111: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f112: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f113: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f114: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f115: 0 runs (0 erase), 0 quads [], 0 uploads: 100.0000% exact, max Δ 0, 0 px Δ>1, 0 px Δ>8
+terminal/f116: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 2 uploads: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6)
+terminal/f117: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 0 uploads: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6)
+terminal/f118: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 0 uploads: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6)
+terminal/f119: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 0 uploads: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6)
+terminal/f120: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 0 uploads: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6)
+terminal/f121: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 0 uploads: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6)
+terminal/f122: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 0 uploads: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6)
+terminal/f123: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 0 uploads: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6)
+terminal/f124: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 0 uploads: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6)
+terminal/f125: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 0 uploads: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6)
+terminal/f126: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 0 uploads: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6)
+terminal/f127: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 0 uploads: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6)
+terminal/f128: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 0 uploads: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6)
+terminal/f129: 43 runs (0 erase), 919 quads [solid:177 glyph:738 colourGlyph:4], 0 uploads: 93.1043% exact, max Δ 1, 0 px Δ>1, 0 px Δ>8 (first at 8,6)
+# text-demos-bubbles on Apple M4 Max, 4 frames
+text-demos-bubbles/f000: 52 runs (0 erase), 2200 quads [solid:4 rounded:45 glyph:2144 colourGlyph:2 image:1 shadow:4], 3 uploads: 89.4745% exact, max Δ 3, 10047 px Δ>1, 0 px Δ>8 (first at 113,7)
+text-demos-bubbles/f001: 52 runs (0 erase), 2200 quads [solid:4 rounded:45 glyph:2144 colourGlyph:2 image:1 shadow:4], 0 uploads: 89.4745% exact, max Δ 3, 10047 px Δ>1, 0 px Δ>8 (first at 113,7)
+text-demos-bubbles/f002: 52 runs (0 erase), 2200 quads [solid:4 rounded:45 glyph:2144 colourGlyph:2 image:1 shadow:4], 0 uploads: 89.4745% exact, max Δ 3, 10047 px Δ>1, 0 px Δ>8 (first at 113,7)
+text-demos-bubbles/f003: 52 runs (0 erase), 2200 quads [solid:4 rounded:45 glyph:2144 colourGlyph:2 image:1 shadow:4], 0 uploads: 89.4745% exact, max Δ 3, 10047 px Δ>1, 0 px Δ>8 (first at 113,7)
+# text-demos-editorial on Apple M4 Max, 4 frames
+text-demos-editorial/f000: 23 runs (0 erase), 1487 quads [solid:5 rounded:2 glyph:1464 image:6 shadow:10], 7 uploads: 56.2556% exact, max Δ 4, 48142 px Δ>1, 0 px Δ>8 (first at 557,7)
+text-demos-editorial/f001: 23 runs (0 erase), 1487 quads [solid:5 rounded:2 glyph:1464 image:6 shadow:10], 0 uploads: 56.2841% exact, max Δ 4, 48227 px Δ>1, 0 px Δ>8 (first at 557,7)
+text-demos-editorial/f002: 23 runs (0 erase), 1487 quads [solid:5 rounded:2 glyph:1464 image:6 shadow:10], 0 uploads: 56.2984% exact, max Δ 4, 48293 px Δ>1, 0 px Δ>8 (first at 557,7)
+text-demos-editorial/f003: 23 runs (0 erase), 1487 quads [solid:5 rounded:2 glyph:1464 image:6 shadow:10], 0 uploads: 56.2937% exact, max Δ 4, 48232 px Δ>1, 0 px Δ>8 (first at 557,7)
+# text-demos-richtext on Apple M4 Max, 4 frames
+text-demos-richtext/f000: 36 runs (0 erase), 800 quads [solid:53 rounded:25 glyph:715 colourGlyph:2 image:3 shadow:2], 5 uploads: 92.1628% exact, max Δ 3, 4189 px Δ>1, 0 px Δ>8 (first at 807,7)
+text-demos-richtext/f001: 36 runs (0 erase), 800 quads [solid:53 rounded:25 glyph:715 colourGlyph:2 image:3 shadow:2], 0 uploads: 92.1628% exact, max Δ 3, 4189 px Δ>1, 0 px Δ>8 (first at 807,7)
+text-demos-richtext/f002: 36 runs (0 erase), 800 quads [solid:53 rounded:25 glyph:715 colourGlyph:2 image:3 shadow:2], 0 uploads: 92.1628% exact, max Δ 3, 4189 px Δ>1, 0 px Δ>8 (first at 807,7)
+text-demos-richtext/f003: 36 runs (0 erase), 800 quads [solid:53 rounded:25 glyph:715 colourGlyph:2 image:3 shadow:2], 0 uploads: 92.1628% exact, max Δ 3, 4189 px Δ>1, 0 px Δ>8 (first at 807,7)
+# text-lab-noloupe on Apple M4 Max, 4 frames
+text-lab-noloupe/f000: 30 runs (0 erase), 1158 quads [solid:18 glyph:1112 colourGlyph:28], 2 uploads: 94.8503% exact, max Δ 2, 17 px Δ>1, 0 px Δ>8 (first at 9,3)
+text-lab-noloupe/f001: 30 runs (0 erase), 1158 quads [solid:18 glyph:1112 colourGlyph:28], 0 uploads: 94.8503% exact, max Δ 2, 17 px Δ>1, 0 px Δ>8 (first at 9,3)
+text-lab-noloupe/f002: 30 runs (0 erase), 1158 quads [solid:18 glyph:1112 colourGlyph:28], 0 uploads: 94.8503% exact, max Δ 2, 17 px Δ>1, 0 px Δ>8 (first at 9,3)
+text-lab-noloupe/f003: 30 runs (0 erase), 1158 quads [solid:18 glyph:1112 colourGlyph:28], 0 uploads: 94.8503% exact, max Δ 2, 17 px Δ>1, 0 px Δ>8 (first at 9,3)
+# text-lab on Apple M4 Max, 4 frames
+text-lab/f000: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 2 uploads: 75.7046% exact, max Δ 247, 94224 px Δ>1, 92562 px Δ>8 (first at 9,3)
+text-lab/f001: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 75.7046% exact, max Δ 247, 94224 px Δ>1, 92562 px Δ>8 (first at 9,3)
+text-lab/f002: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 75.7046% exact, max Δ 247, 94224 px Δ>1, 92562 px Δ>8 (first at 9,3)
+text-lab/f003: 30 runs (0 erase), 1157 quads [solid:18 glyph:1111 colourGlyph:28], 0 uploads: 75.7046% exact, max Δ 247, 94224 px Δ>1, 92562 px Δ>8 (first at 9,3)
