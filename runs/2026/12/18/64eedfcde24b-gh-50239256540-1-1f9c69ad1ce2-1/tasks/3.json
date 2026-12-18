@@ -1,0 +1,1 @@
+{"tasks":[{"id":"nix-build:android/text-lab-apk","series":"71e1f2f4da85883a7d8b9c12e1ebc38b1d91205631f8080ee1e83407727fb32e","outcome":"passed","start":585204209600,"end":621599566700,"metrics":{"task.wall":36395357100}}]}
