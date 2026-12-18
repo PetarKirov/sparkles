@@ -1,0 +1,204 @@
+# gallery-decoration on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+gallery-decoration/f000     30    780  1048576         10.3     1604.6        5.5
+gallery-decoration/f001     30    780        0         11.0     1609.3        6.0
+gallery-decoration/f002     30    780        0         10.9     1607.6        5.7
+gallery-decoration/f003     30    780        0          4.6     1668.0        1.5
+# gallery-overlays on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+gallery-overlays/f000       20    762  1048576          3.8     1593.0        1.4
+gallery-overlays/f001       20    762        0          4.0     1583.1        1.3
+gallery-overlays/f002       20    762        0          4.3     1607.5        1.5
+gallery-overlays/f003       20    762        0          4.1     1579.3        1.3
+# gallery-primitives on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+gallery-primitives/f000     34    635  1056768         10.1     1605.6        4.4
+gallery-primitives/f001     34    635        0          6.6     1551.8        2.7
+gallery-primitives/f002     34    635        0          4.4     1504.3        1.1
+gallery-primitives/f003     34    635        0          4.5     1512.1        1.2
+# gallery-table on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+gallery-table/f000          17   1096  1048576         10.2     1662.9        6.8
+gallery-table/f001          17   1096        0         10.0     1660.0        6.6
+gallery-table/f002          17   1096        0         11.6     1656.7        7.9
+gallery-table/f003          17   1096        0         11.2     1661.5        7.5
+# source-view-2 on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+source-view-2/f000           6    143  1048576          3.0     1737.1        0.5
+source-view-2/f001           6    143        0          4.3     1753.8        1.4
+source-view-2/f002           6    143        0          2.5     1766.0        0.5
+source-view-2/f003           6    143        0          3.6     1738.2        1.2
+# source-view on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+source-view/f000             6    123  1048576          2.5     1754.2        0.4
+source-view/f001             6    123        0          3.4     1762.4        1.0
+source-view/f002             6    123        0          3.7     1796.0        1.1
+source-view/f003             6    123        0          2.8     1837.4        0.4
+# synthetic on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+synthetic/f000               7     37  5245184          1.7      659.4        0.1
+synthetic/f001               7     37        0          1.8      659.3        0.1
+synthetic/f002               7     37        0          1.8      773.9        0.1
+synthetic/f003               7     37        0          2.0      803.0        0.2
+# terminal on llvmpipe (LLVM 21.1.8, 256 bits), 130 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+terminal/f000                0      0        0          1.2      277.1        0.0
+terminal/f001                0      0        0          0.7      275.6        0.0
+terminal/f002                0      0        0          0.8      301.5        0.0
+terminal/f003                0      0        0          1.2      386.0        0.0
+terminal/f004                0      0        0          1.4      424.8        0.0
+terminal/f005                0      0        0          1.3      408.2        0.0
+terminal/f006                0      0        0          1.3      405.6        0.0
+terminal/f007                0      0        0          1.3      425.5        0.0
+terminal/f008                0      0        0          1.4      414.2        0.0
+terminal/f009                0      0        0          1.4      413.7        0.0
+terminal/f010                0      0        0          1.3      398.2        0.0
+terminal/f011                0      0        0          1.3      420.3        0.0
+terminal/f012                0      0        0          0.9      385.6        0.0
+terminal/f013                0      0        0          0.8      377.1        0.0
+terminal/f014                0      0        0          0.7      394.1        0.0
+terminal/f015                0      0        0          0.6      389.3        0.0
+terminal/f016                0      0        0          0.7      372.0        0.0
+terminal/f017                0      0        0          0.7      386.0        0.0
+terminal/f018                0      0        0          0.8      392.1        0.0
+terminal/f019                0      0        0          0.8      390.7        0.0
+terminal/f020                0      0        0          0.7      396.1        0.0
+terminal/f021                0      0        0          0.8      388.5        0.0
+terminal/f022                0      0        0          0.8      395.8        0.0
+terminal/f023                0      0        0          1.2      401.7        0.0
+terminal/f024                0      0        0          0.9      398.0        0.0
+terminal/f025                0      0        0          0.7      393.3        0.0
+terminal/f026                0      0        0          0.9      386.5        0.0
+terminal/f027                0      0        0          0.8      391.3        0.0
+terminal/f028                0      0        0          0.7      389.1        0.0
+terminal/f029                0      0        0          0.7      395.3        0.0
+terminal/f030                0      0        0          0.8      391.5        0.0
+terminal/f031                0      0        0          0.7      390.1        0.0
+terminal/f032                0      0        0          0.8      377.0        0.0
+terminal/f033                0      0        0          0.7      378.7        0.0
+terminal/f034                0      0        0          0.8      395.1        0.0
+terminal/f035                0      0        0          0.8      369.0        0.0
+terminal/f036                0      0        0          0.7      386.7        0.0
+terminal/f037                0      0        0          0.7      371.0        0.0
+terminal/f038                0      0        0          0.6      378.3        0.0
+terminal/f039                0      0        0          0.7      397.7        0.0
+terminal/f040                0      0        0          0.6      378.6        0.0
+terminal/f041                0      0        0          0.7      381.9        0.0
+terminal/f042                0      0        0          0.8      389.5        0.0
+terminal/f043                0      0        0          0.7      388.2        0.0
+terminal/f044                0      0        0          0.7      386.4        0.0
+terminal/f045                0      0        0          0.7      397.3        0.0
+terminal/f046                0      0        0          0.7      385.8        0.0
+terminal/f047                0      0        0          0.6      380.3        0.0
+terminal/f048                0      0        0          0.7      392.0        0.0
+terminal/f049                0      0        0          0.7      386.0        0.0
+terminal/f050                0      0        0          0.7      391.1        0.0
+terminal/f051                0      0        0          0.7      372.3        0.0
+terminal/f052                0      0        0          0.9      385.8        0.0
+terminal/f053                0      0        0          0.7      388.4        0.0
+terminal/f054                0      0        0          0.7      400.4        0.0
+terminal/f055                0      0        0          0.7      378.4        0.0
+terminal/f056                0      0        0          0.7      385.1        0.0
+terminal/f057                0      0        0          0.7      394.0        0.0
+terminal/f058                0      0        0          0.7      382.8        0.0
+terminal/f059                0      0        0          0.7      385.9        0.0
+terminal/f060                0      0        0          0.7      383.4        0.0
+terminal/f061                0      0        0          0.7      393.0        0.0
+terminal/f062                0      0        0          0.7      377.0        0.0
+terminal/f063                0      0        0          0.7      394.4        0.0
+terminal/f064                0      0        0          0.7      386.6        0.0
+terminal/f065                0      0        0          0.6      390.5        0.0
+terminal/f066                0      0        0          0.7      381.5        0.0
+terminal/f067                0      0        0          0.8      389.6        0.0
+terminal/f068                0      0        0          0.7      375.8        0.0
+terminal/f069                0      0        0          0.6      390.8        0.0
+terminal/f070                0      0        0          0.7      398.0        0.0
+terminal/f071                0      0        0          0.7      395.0        0.0
+terminal/f072                0      0        0          0.7      392.0        0.0
+terminal/f073                0      0        0          0.7      373.9        0.0
+terminal/f074                0      0        0          0.7      383.5        0.0
+terminal/f075                0      0        0          0.7      369.4        0.0
+terminal/f076                0      0        0          0.6      370.1        0.0
+terminal/f077                0      0        0          0.7      378.9        0.0
+terminal/f078                0      0        0          0.7      391.3        0.0
+terminal/f079                0      0        0          0.6      387.3        0.0
+terminal/f080                0      0        0          0.7      377.0        0.0
+terminal/f081                0      0        0          0.6      383.1        0.0
+terminal/f082                0      0        0          0.7      377.8        0.0
+terminal/f083                0      0        0          0.7      380.5        0.0
+terminal/f084                0      0        0          0.8      372.0        0.0
+terminal/f085                0      0        0          0.6      374.6        0.0
+terminal/f086                0      0        0          0.9      374.4        0.0
+terminal/f087                0      0        0          1.2      374.2        0.0
+terminal/f088                0      0        0          0.9      385.5        0.0
+terminal/f089                0      0        0          0.7      372.8        0.0
+terminal/f090                0      0        0          0.7      387.1        0.0
+terminal/f091                0      0        0          1.0      424.5        0.0
+terminal/f092                0      0        0          1.1      408.6        0.0
+terminal/f093                0      0        0          0.8      416.9        0.0
+terminal/f094                0      0        0          1.0      417.6        0.0
+terminal/f095                0      0        0          0.8      416.9        0.0
+terminal/f096                0      0        0          0.7      407.0        0.0
+terminal/f097                0      0        0          0.6      413.5        0.0
+terminal/f098                0      0        0          0.7      397.4        0.0
+terminal/f099                0      0        0          0.6      415.0        0.0
+terminal/f100                0      0        0          0.7      397.6        0.0
+terminal/f101                0      0        0          0.7      406.0        0.0
+terminal/f102                0      0        0          1.0      410.6        0.0
+terminal/f103                0      0        0          0.7      367.7        0.0
+terminal/f104                0      0        0          0.6      371.6        0.0
+terminal/f105                0      0        0          0.7      385.6        0.0
+terminal/f106                0      0        0          0.6      394.7        0.0
+terminal/f107                0      0        0          0.8      367.0        0.0
+terminal/f108                0      0        0          0.7      381.0        0.0
+terminal/f109                0      0        0          0.6      378.8        0.0
+terminal/f110                0      0        0          0.7      369.2        0.0
+terminal/f111                0      0        0          1.3      421.6        0.0
+terminal/f112                0      0        0          1.3      419.7        0.0
+terminal/f113                0      0        0          1.4      418.1        0.0
+terminal/f114                0      0        0          1.5      413.8        0.0
+terminal/f115                0      0        0          1.3      404.6        0.0
+terminal/f116               43    919  5242880         13.5     1313.6        6.9
+terminal/f117               43    919        0         13.2     1301.8        6.9
+terminal/f118               43    919        0         13.1     1297.1        7.0
+terminal/f119               43    919        0         13.4     1308.9        7.2
+terminal/f120               43    919        0         12.9     1292.6        6.8
+terminal/f121               43    919        0         13.3     1304.7        7.1
+terminal/f122               43    919        0         13.6     1257.3        7.1
+terminal/f123               43    919        0         13.5     1286.8        7.2
+terminal/f124               43    919        0         12.9     1267.3        6.8
+terminal/f125               43    919        0         13.3     1278.2        7.0
+terminal/f126               43    919        0         13.2     1295.3        6.9
+terminal/f127               43    919        0         12.9     1294.9        6.7
+terminal/f128               43    919        0         13.2     1317.8        6.8
+terminal/f129               43    919        0         13.0     1314.4        6.6
+# text-demos-bubbles on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-demos-bubbles/f000     52   2200  5259264         20.2     5169.5       12.7
+text-demos-bubbles/f001     52   2200        0         24.4     5138.9       17.0
+text-demos-bubbles/f002     52   2200        0         24.2     5096.7       16.2
+text-demos-bubbles/f003     52   2200        0         23.8     5084.2       16.1
+# text-demos-editorial on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-demos-editorial/f000    23   1487  1485600         14.6     5237.5       10.4
+text-demos-editorial/f001    23   1487        0         14.9     5312.5       11.0
+text-demos-editorial/f002    23   1487        0          5.7     5320.9        2.7
+text-demos-editorial/f003    23   1487        0          5.7     5287.6        2.7
+# text-demos-richtext on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-demos-richtext/f000    36    800  5267200          4.5     2946.8        1.4
+text-demos-richtext/f001    36    800        0          5.0     3028.9        1.5
+text-demos-richtext/f002    36    800        0          5.1     3083.6        1.5
+text-demos-richtext/f003    36    800        0         12.3     3078.6        5.8
+# text-lab-noloupe on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-lab-noloupe/f000       30   1158  5242880          5.5     1619.9        2.1
+text-lab-noloupe/f001       30   1158        0          5.0     1623.3        2.0
+text-lab-noloupe/f002       30   1158        0          5.1     1617.5        2.0
+text-lab-noloupe/f003       30   1158        0          5.2     1654.7        2.0
+# text-lab on llvmpipe (LLVM 21.1.8, 256 bits), 4 frames
+frame                     runs  quads  uploads    record µs     GPU µs    copy µs
+text-lab/f000               30   1157  5242880         13.9     1588.2        8.2
+text-lab/f001               30   1157        0         14.3     1602.9        8.5
+text-lab/f002               30   1157        0         14.1     1615.1        8.5
+text-lab/f003               30   1157        0         13.6     1627.6        8.6

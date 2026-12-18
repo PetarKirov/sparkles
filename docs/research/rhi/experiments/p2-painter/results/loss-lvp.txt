@@ -1,0 +1,13 @@
+# p2-painter loss injection on lavapipe (Mesa 26.2.5), 2026-12-17; stderr only, the stack trace cut
+$ ./build/p2-painter out/gallery-primitives.p2l --reference out/gallery-primitives --repeat 1 --lose-at 5
+release: the device was lost; after the drain, 0 retired textures and slots still queued went back
+object.Exception@src/painter.d(185): submit failed (deviceLost)
+exit 1
+$ ./build/p2-painter out/gallery-primitives.p2l --reference out/gallery-primitives --repeat 1 --lose-after 5
+release: the device was lost; after the drain, 4 retired textures and slots still queued went back
+object.Exception@src/painter.d(185): waitTimeline failed (deviceLost)
+exit 1
+$ ./build/p2-painter out/gallery-primitives.p2l --reference out/gallery-primitives --repeat 1 --lose-after 5 --fail-drains 2
+release: waitIdle failed without draining the device; nothing is destroyed
+object.Exception@src/painter.d(185): waitTimeline failed (deviceLost)
+exit 1

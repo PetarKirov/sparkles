@@ -1,0 +1,6 @@
+# Raw program and validation-layer output, kept verbatim: the layer indents
+# with tabs and aligns its tables with spaces.
+[*]
+indent_style = unset
+indent_size = unset
+trim_trailing_whitespace = unset

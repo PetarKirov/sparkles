@@ -1,0 +1,124 @@
+name "p2-painter"
+description "RHI P2: a GPU painter on the P1 RHI replaying frames recorded from sparkles' workloads"
+targetType "executable"
+targetPath "build"
+
+sourcePaths "src"
+importPaths "src"
+// P4: the painter's shaders as metallibs, for the Metal backend on macOS.
+// The SPIR-V is named per configuration (P4a's `painter-di` imports its own).
+stringImportPaths "shaders/metallib"
+
+dflags "-preview=in" "-preview=dip1000"
+
+dependency "sparkles:base" path="../../../../.."
+dependency "sparkles:image" path="../../../../.."
+dependency "sparkles:ui" path="../../../../.."
+dependency "sparkles:ui-vulkan" path="../../../../.."
+dependency "sparkles:vulkan" path="../../../../.."
+dependency "sparkles:vulkan-wsi" path="../../../../.."
+subConfiguration "sparkles:ui" "gpu-effects"
+
+// `replay`: a recording drawn again through today's `VulkanCanvas`, read
+// back to PNGs (the reference), and lowered to the frames the RHI painter
+// draws. `painter`: those frames drawn on the P1 RHI and compared.
+configuration "replay" {
+    targetName "p2-replay"
+    stringImportPaths "shaders/spv"
+    excludedSourceFiles "src/painter.d" "src/synthetic.d"
+}
+configuration "painter" {
+    subConfiguration "p1-nga-port" "library"
+    targetName "p2-painter"
+    stringImportPaths "shaders/spv"
+    excludedSourceFiles "src/replay.d" "src/synthetic.d"
+    dependency "p1-nga-port" path="../p1-nga-port"
+    // P7: textures, descriptor slots and per-frame data from the range allocators.
+    dependency "p7-range-alloc" path="../p7-range-alloc"
+    subConfiguration "p7-range-alloc" "library"
+}
+// P4a: the painter on the heap emulation (`NGA_HEAP_EMULATION=1`), for
+// drivers without `VK_EXT_descriptor_heap` (KosmicKrisp, MoltenVK), with the
+// descriptor-indexing SPIR-V of `shaders/build-di.sh`.
+configuration "painter-di" {
+    subConfiguration "p1-nga-port" "library-di"
+    targetName "p2-painter-di"
+    excludedSourceFiles "src/replay.d" "src/synthetic.d"
+    stringImportPaths "shaders/spv-di"
+    versions "NgaHeapEmulation"
+    dependency "p1-nga-port" path="../p1-nga-port"
+    dependency "p7-range-alloc" path="../p7-range-alloc"
+    subConfiguration "p7-range-alloc" "library"
+}
+
+// `synthetic`: the canvas features no application reached, drawn headless
+// with the recorder on.
+configuration "synthetic" {
+    targetName "p2-synthetic"
+    stringImportPaths "shaders/spv"
+    excludedSourceFiles "src/replay.d" "src/painter.d" "src/lowered.d" "src/pixels.d"
+}
+
+// Like P1's: optimized, assertions live, no unittest blocks run before main.
+buildType "bench-exe" {
+    buildOptions "optimize" "inline"
+    dflags "-mcpu=native" "-O3" platform="ldc"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+}
+
+// BEGIN managed build types — apps/ci/tools/standardize-build-settings.d
+dflags "--linker=lld" platform="linux-ldc"
+dflags "-L-fuse-ld=lld" platform="linux-dmd"
+
+buildType "unittest" {
+    buildOptions "unittests" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-debug" {
+    buildOptions "unittests" "debugMode" "debugInfo"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-cov" {
+    buildOptions "unittests" "coverage" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-cov-ctfe" {
+    buildOptions "unittests" "coverageCTFE" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "checked" {
+    buildOptions "optimize" "inline" "debugInfo"
+}
+buildType "bench" {
+    buildOptions "unittests" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "bench-unchecked" {
+    buildOptions "unittests" "releaseMode" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "bench-static" {
+    buildOptions "unittests" "releaseMode" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "--link-defaultlib-shared=false" platform="linux-ldc"
+    dflags "-defaultlib=libphobos2.a" platform="linux-dmd"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+// END managed build types
