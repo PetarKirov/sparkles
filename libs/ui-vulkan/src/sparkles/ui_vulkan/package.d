@@ -16,7 +16,9 @@ $(LI $(MREF sparkles,ui_vulkan,resources) — buffers and images bound to
 $(LI $(MREF sparkles,ui_vulkan,frame_buffers) — per-frame buffer space over
     a frame arena's ranges.)
 $(LI $(MREF sparkles,ui_vulkan,upload) — image uploads staged in a frame's
-    buffer space and recorded before its rendering.))
+    buffer space and recorded before its rendering.)
+$(LI $(MREF sparkles,ui_vulkan,recorder) — the opt-in recorder of a canvas's
+    calls, its file format and replay, and the frame tap.))
 
 The contract is `docs/specs/ui-vulkan/SPEC.md`.
 */
@@ -26,6 +28,7 @@ public import sparkles.ui_vulkan.canvas;
 public import sparkles.ui_vulkan.frame_buffers;
 public import sparkles.ui_vulkan.painter;
 public import sparkles.ui_vulkan.pipelines;
+public import sparkles.ui_vulkan.recorder;
 public import sparkles.ui_vulkan.resources;
 public import sparkles.ui_vulkan.shading;
 public import sparkles.ui_vulkan.text_rendering;
