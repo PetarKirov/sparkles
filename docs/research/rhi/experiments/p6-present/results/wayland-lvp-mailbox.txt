@@ -1,0 +1,10 @@
+backend: WaylandWsi
+device: llvmpipe (LLVM 21.1.8, 256 bits) (generation 1), present wait: false
+HOLDING
+frames 240 (+179 held): presented 419, verified 419, mismatched 0, paused 0, losses 0, recovered 0
+swapchains: built 1, destroyed 0; acquire out-of-date 0, suboptimal 0; present out-of-date 0, suboptimal 0; context waits 416
+format bgra8Unorm, last extent 640x400, device create 29.9 ms, acquire timeouts 0
+frame callbacks from the compositor: 186
+surface currentExtent at the last rebuild: 0xFFFFFFFF (no size of its own: the window decides)
+frame interval ms: n 239, median 0.582, p5 0.472, p95 0.859, max 1.833
+compare: the 640x400 frame is on the 1024x768 screen at (103, 246); 0 of 256000 pixels differ by more than 1

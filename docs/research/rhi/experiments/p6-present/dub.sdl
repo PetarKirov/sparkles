@@ -1,0 +1,88 @@
+name "p6-present"
+description "RHI P6: presentation, device loss and join-on-cancel on the P1 RHI"
+targetType "executable"
+targetName "p6"
+targetPath "build"
+
+sourcePaths "src"
+importPaths "src"
+// P1's instanced-quad shaders, and P6's own.
+stringImportPaths "../p1-nga-port/shaders/spv" "shaders/spv"
+
+dflags "-preview=in" "-preview=dip1000"
+
+dependency "p1-nga-port" path="../p1-nga-port"
+dependency "sparkles:base" path="../../../../.."
+dependency "sparkles:event-horizon" path="../../../../.."
+dependency "sparkles:image" path="../../../../.."
+dependency "sparkles:vulkan" path="../../../../.."
+dependency "sparkles:vulkan-wsi" path="../../../../.."
+dependency "sparkles:wsi" path="../../../../.."
+
+// Optimized, assertions live, no unittest blocks, no `debug` blocks (P1's
+// backend turns the validation layer on in those). P1's
+// `-enable-cross-module-inlining` reaches this build (a source library's
+// flags do) and makes the optimizer inline `sparkles:wsi`'s event drain here,
+// referencing a `std.sumtype.match` instance the wsi library never emitted:
+// a link error. So it is turned off again.
+buildType "run" {
+    buildOptions "optimize" "inline" "debugInfo"
+    dflags "-enable-cross-module-inlining=false" platform="ldc"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+}
+// BEGIN managed build types — apps/ci/tools/standardize-build-settings.d
+dflags "--linker=lld" platform="linux-ldc"
+dflags "-L-fuse-ld=lld" platform="linux-dmd"
+
+buildType "unittest" {
+    buildOptions "unittests" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-debug" {
+    buildOptions "unittests" "debugMode" "debugInfo"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-cov" {
+    buildOptions "unittests" "coverage" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "unittest-cov-ctfe" {
+    buildOptions "unittests" "coverageCTFE" "debugMode" "debugInfo"
+    dflags "--gline-tables-only" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "checked" {
+    buildOptions "optimize" "inline" "debugInfo"
+}
+buildType "bench" {
+    buildOptions "unittests" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "bench-unchecked" {
+    buildOptions "unittests" "releaseMode" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "-defaultlib=libphobos2.so" platform="linux-dmd"
+    dflags "--link-defaultlib-shared" platform="linux-ldc"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+buildType "bench-static" {
+    buildOptions "unittests" "releaseMode" "optimize" "inline"
+    dflags "-mcpu=native" "-O3" "-allinst" platform="ldc"
+    dflags "--link-defaultlib-shared=false" platform="linux-ldc"
+    dflags "-defaultlib=libphobos2.a" platform="linux-dmd"
+    lflags "--export-dynamic" platform="linux-ldc"
+}
+// END managed build types

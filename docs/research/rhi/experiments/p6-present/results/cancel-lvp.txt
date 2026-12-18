@@ -1,0 +1,9 @@
+device: llvmpipe (LLVM 21.1.8, 256 bits)
+job: 46260 iterations, 49.13 ms (wall, median of 9); with a cancel check every 1024 rounds 49.39 ms (+0.5 %)
+chunk: 944 iterations, 1.552 ms; 49 chunks
+join, point already reached (ms): n 2000, median 0.000, p5 0.000, p95 0.000, max 0.001
+uncancelled job wall ms, one submission: n 30, median 49.329, p5 47.709, p95 52.132, max 56.038
+uncancelled job wall ms, 49 chunks: n 30, median 77.157, p5 75.550, p95 91.743, max 111.592
+join after cancel ms, one submission: n 30, median 25.339, p5 6.425, p95 45.680, max 46.319
+join after cancel ms, 1 ms chunks, 2 in flight: n 30, median 2.273, p5 1.648, p95 3.132, max 3.163
+join after cancel ms, cancel word read every 1024 rounds: n 30, median 0.061, p5 0.048, p95 0.096, max 0.105

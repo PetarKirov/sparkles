@@ -1,0 +1,21 @@
+ok: the first submit works
+ok: join runs the release
+ok: the injected submit reports deviceLost
+ok: the device stays lost
+ok: a wait reports it, at once
+ok: a query reports it
+ok: waitIdle reports it
+ok: a later submit reports it without the driver
+ok: join on a lost device holds the release
+ok: collect holds it too
+ok: the held release runs once the lost device is drained
+ok: a new device
+ok: the generation moves on
+ok: the new device is not lost
+ok: a submission behind a running job is lost
+ok: waitIdle on the lost device reports the loss
+ok: ... after draining the job still running
+device: first create 42.2 ms; destroy (lost) 2.2 ms; create again 17.4 ms
+rebuild P2's painter state: heaps and descriptor heaps 0.12 ms, 4 PSOs 1.78 ms
+injected loss with a 194.4 ms job still running: waitIdle waited 198.5 ms for it
+loss: 17 checks passed

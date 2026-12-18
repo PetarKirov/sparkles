@@ -1,0 +1,8 @@
+backend: X11Wsi
+device: llvmpipe (LLVM 21.1.8, 256 bits) (generation 1), present wait: false
+device lost at frame 120: rebuilt device, presenter and scene in 26.5 ms (generation 2)
+frames 200: presented 189, verified 192, mismatched 0, paused 5, losses 1, recovered 1
+swapchains: built 7, destroyed 5; acquire out-of-date 0, suboptimal 0; present out-of-date 5, suboptimal 0; context waits 189
+format bgra8Srgb, last extent 640x400, device create 19.2 ms, acquire timeouts 0
+frame interval ms: n 191, median 1.141, p5 0.839, p95 2.286, max 4.961
+loss to next presented frame ms: n 1, median 33.676, p5 33.676, p95 33.676, max 33.676

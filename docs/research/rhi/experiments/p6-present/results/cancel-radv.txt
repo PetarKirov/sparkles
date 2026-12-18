@@ -1,0 +1,9 @@
+device: AMD Radeon RX 9070 XT (RADV GFX1201)
+job: 792357 iterations, 49.75 ms (wall, median of 9); with a cancel check every 1024 rounds 48.13 ms (-3.3 %)
+chunk: 15847 iterations, 1.220 ms; 50 chunks
+join, point already reached (ms): n 2000, median 0.002, p5 0.002, p95 0.003, max 0.044
+uncancelled job wall ms, one submission: n 30, median 49.709, p5 49.614, p95 49.751, max 50.820
+uncancelled job wall ms, 50 chunks: n 30, median 52.343, p5 51.519, p95 52.860, max 53.071
+join after cancel ms, one submission: n 30, median 24.696, p5 6.507, p95 46.016, max 46.635
+join after cancel ms, 1 ms chunks, 2 in flight: n 30, median 2.084, p5 1.998, p95 2.147, max 2.149
+join after cancel ms, cancel word read every 1024 rounds: n 30, median 22.985, p5 4.783, p95 44.414, max 45.181
