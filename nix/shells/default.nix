@@ -253,6 +253,12 @@
         # without them installed.
         pkgs.vulkan-validation-layers
 
+        # The RHI prototypes' shader compiler (docs/research/rhi/experiments/):
+        # Slang has 64-bit pointers and compiles one source to SPIR-V and to
+        # Metal, which the D shader path cannot do yet. It moves to
+        # `ciPackages` when a CI job runs the prototypes.
+        pkgs.shader-slang
+
         # Profiling
         pkgs.tracy
         pkgs.capstone
