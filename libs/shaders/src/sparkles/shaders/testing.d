@@ -258,6 +258,20 @@ import sparkles.shaders.types;
     assert(vulkan13.fragCoordOrigin == Origin.upperLeft && cpu.fragCoordOrigin == Origin.none);
 }
 
+@("shaders.capabilities.vulkan14GrantsBufferDeviceAddresses")
+@safe pure nothrow @nogc unittest
+{
+    import sparkles.shaders.capabilities : Cap, Origin, Output, profileNamed, vulkan13, vulkan14;
+
+    // `vulkan1.4`, the RHI's: what `vulkan1.3` grants, and buffer device
+    // addresses (a root block's pointers), which no other profile grants.
+    assert(vulkan14.caps.bits == (vulkan13.caps.bits | (1UL << Cap.bufferDeviceAddress)));
+    assert(!vulkan13.has(Cap.bufferDeviceAddress) && !vulkan14.has(Cap.int64));
+    assert(vulkan14.output == Output.spirv && vulkan14.version_ == 14);
+    assert(vulkan14.fragCoordOrigin == Origin.upperLeft);
+    static assert(profileNamed!"vulkan1.4" == vulkan14);
+}
+
 @("shaders.fragment.theHostIsNotGrantedTheFragmentStage")
 @system unittest
 {
