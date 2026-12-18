@@ -1,0 +1,12 @@
+backend: X11Wsi
+device: llvmpipe (LLVM 21.1.8, 256 bits) (generation 1), present wait: false
+device lost at frame 200: rebuilt device, presenter and scene in 16.9 ms (generation 2)
+HOLDING
+frames 300 (+0 held): presented 294, verified 292, mismatched 0, paused 5, losses 1, recovered 1
+swapchains: built 2, destroyed 0; acquire out-of-date 0, suboptimal 0; present out-of-date 0, suboptimal 0; context waits 289
+format bgra8Unorm, last extent 640x400, device create 13.8 ms, acquire timeouts 0
+frame callbacks from the compositor: 1
+surface currentExtent at the last rebuild: 640x400
+frame interval ms: n 291, median 0.685, p5 0.514, p95 0.981, max 1.454
+loss to next presented frame ms: n 1, median 22.462, p5 22.462, p95 22.462, max 22.462
+compare: the 640x400 frame is on the 1024x768 screen at (0, 0); 0 of 256000 pixels differ by more than 1

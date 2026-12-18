@@ -1,0 +1,10 @@
+backend: X11Wsi
+device: llvmpipe (LLVM 21.1.8, 256 bits) (generation 1), present wait: false
+HOLDING
+frames 300 (+0 held): presented 300, verified 300, mismatched 0, paused 0, losses 0, recovered 0
+swapchains: built 10, destroyed 9; acquire out-of-date 0, suboptimal 0; present out-of-date 0, suboptimal 0; context waits 297
+format bgra8Unorm, last extent 800x520, device create 48.3 ms, acquire timeouts 0
+frame callbacks from the compositor: 10
+surface currentExtent at the last rebuild: 800x520
+frame interval ms: n 299, median 0.826, p5 0.531, p95 1.604, max 2.734
+compare: the 800x520 frame is on the 1024x768 screen at (0, 0); 0 of 416000 pixels differ by more than 1

@@ -1,0 +1,39 @@
+ok: retire queue: a driverError on the second timeline returns after running the first's release, which leaves the queue
+ok: retire queue: collecting again does not run that release twice
+ok: retire queue: once the query works, the second release runs, once
+ok: retire queue: deviceLost on the second timeline keeps only its release
+ok: retire queue: the drain runs the held release, once
+ok: retire queue: one timeline's releases run in the order of their points, up to the one reached
+ok: retire queue: releases of two timelines due in one collection run in the order retired
+ok: retire queue: interleaved timelines, X asked once while it moves: only B runs
+ok: retire queue: interleaved timelines: then A before C, in the order of X's points
+ok: retired images: a full array whose collection fails reports failed, still full
+ok: retired images: a lost device while waiting for the presents reports deviceLost, without collecting
+ok: retired images: a collection that finds the device lost reports deviceLost
+ok: retired images: a clean collection that frees nothing reports failed
+ok: retired images: a collection that frees room reports ok
+ok: the first submit works
+ok: join runs the release
+ok: a query returns the value reached
+ok: a bounded wait for a point nothing will signal returns timeout
+ok: the injected submit reports deviceLost
+ok: the device stays lost
+ok: a wait reports it, at once
+ok: a query reports it
+ok: waitIdle reports it
+ok: a later submit reports it without the driver
+ok: join on a lost device holds the release
+ok: collect holds it too
+ok: a waitIdle whose wait fails on the lost device reports outOfMemory, not deviceLost
+ok: the next waitIdle drains it and reports deviceLost
+ok: the held release runs once the lost device is drained
+ok: a new device
+ok: the generation moves on
+ok: the new device is not lost
+ok: a submission behind a running job is lost
+ok: waitIdle on the lost device reports the loss
+ok: ... after draining the job still running
+device: first create 38.2 ms; destroy (lost) 1.2 ms; create again 11.7 ms
+rebuild P2's painter state: heaps and descriptor heaps 0.04 ms, 4 PSOs 1.16 ms
+injected loss with a 194.1 ms job still running: waitIdle waited 183.6 ms for it
+loss: 35 checks passed

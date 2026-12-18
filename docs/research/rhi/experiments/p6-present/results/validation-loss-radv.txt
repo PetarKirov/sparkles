@@ -1,0 +1,23 @@
+WARNING: radv is not a conformant Vulkan implementation, testing use only.
+ok: the first submit works
+ok: join runs the release
+ok: the injected submit reports deviceLost
+ok: the device stays lost
+ok: a wait reports it, at once
+ok: a query reports it
+ok: waitIdle reports it
+ok: a later submit reports it without the driver
+ok: join on a lost device holds the release
+ok: collect holds it too
+ok: the held release runs once the lost device is drained
+WARNING: radv is not a conformant Vulkan implementation, testing use only.
+ok: a new device
+ok: the generation moves on
+ok: the new device is not lost
+ok: a submission behind a running job is lost
+ok: waitIdle on the lost device reports the loss
+ok: ... after draining the job still running
+device: first create 28.4 ms; destroy (lost) 3.5 ms; create again 14.5 ms
+rebuild P2's painter state: heaps and descriptor heaps 0.20 ms, 4 PSOs 0.64 ms
+injected loss with a 191.2 ms job still running: waitIdle waited 190.9 ms for it
+loss: 17 checks passed

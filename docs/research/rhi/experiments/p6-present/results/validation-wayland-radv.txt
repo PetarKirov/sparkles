@@ -1,0 +1,11 @@
+backend: WaylandWsi
+WARNING: radv is not a conformant Vulkan implementation, testing use only.
+device: AMD Radeon RX 9070 XT (RADV GFX1201) (generation 1), present wait: true
+WARNING: radv is not a conformant Vulkan implementation, testing use only.
+device lost at frame 120: rebuilt device, presenter and scene in 24.7 ms (generation 2)
+frames 200: presented 194, verified 192, mismatched 0, paused 5, losses 1, recovered 1
+swapchains: built 6, destroyed 3; acquire out-of-date 0, suboptimal 0; present out-of-date 0, suboptimal 0; context waits 189
+format bgra8Unorm, last extent 640x400, device create 16.5 ms, acquire timeouts 0
+frame interval ms: n 191, median 34.403, p5 25.079, p95 85.022, max 99.394
+waitPresented(id-1) ms: n 193, median 0.010, p5 0.008, p95 0.028, max 17.025
+loss to next presented frame ms: n 1, median 28.126, p5 28.126, p95 28.126, max 28.126
