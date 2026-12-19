@@ -66,7 +66,7 @@ semaphores. The public API **must** have no binary semaphores.
 outcome of the submission ([RHQ14](./submission.md#_1-queues-and-submissions))
 and, apart from it, the outcome of the presentation: presented, suboptimal,
 out of date, surface lost, device lost, not attempted (the display could not
-be borrowed, or the submission was not accepted), or failed to enqueue (the
+be borrowed, or the submission was rejected), or failed to enqueue (the
 native present failed for memory and queued nothing). An accepted
 submission's completion point **must** be returned whatever the
 presentation's outcome. Each acquisition's signal cycle — the acquire's
@@ -74,18 +74,19 @@ semaphore or fence, the frame's render-finished semaphore and the present
 fence — **must** have one owner until it is discharged, and every exit
 **must** discharge it as the table says:
 
-| Exit                                         | The work and the lease                                                               | The native obligation                                                                                                       |
-| -------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| Submission rejected                          | no point committed; the lease stays held and **may** be presented again              | the acquisition's semaphore stays pending, owned by the lease, and the retry waits for it                                   |
-| Lease discarded before a submission accepted | the lease ends; a command buffer recorded with its handles **must not** be submitted | the presenter consumes the acquisition and returns the image, without a native present, once that is safe                   |
-| Accepted, display not borrowed               | the point is returned; presentation not attempted                                    | the presenter owns the render-finished semaphore and the image, consumes and returns them, and arms no present fence        |
-| Accepted, native present failed to enqueue   | the point is returned; failed to enqueue                                             | as above: nothing was queued, so no present fence is waited for                                                             |
-| Accepted, present enqueued but rejected      | the point is returned with the window system's outcome (out of date, surface lost)   | the queued present waits for the semaphore; the image returns by its present fence, and the swapchain is rebuilt            |
-| Submission uncertain, or loss observed later | the lease is invalid; the submission's outcome is reported as known                  | the presenter's native state is released after the drain (RHW7), or kept under quarantine; no wait for an unreachable point |
+| Exit                                         | The work and the lease                                                                                     | The native obligation                                                                                                                                                                                  |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Submission rejected                          | no point committed; the lease stays held and **may** be presented again                                    | the acquisition's semaphore stays pending, owned by the lease, and the retry waits for it                                                                                                              |
+| Lease discarded before a submission accepted | the lease ends; a command buffer recorded with its handles **must not** be submitted                       | the presenter consumes the acquisition by a submission of its own that waits for it and signals the presenter's timeline, and returns the image, without a native present, once that point is observed |
+| Accepted, display not borrowed               | the point is returned; presentation not attempted                                                          | the presenter consumes the render-finished semaphore by a submission of its own that signals the presenter's timeline, arms no present fence, and returns the image once that point is observed        |
+| Accepted, native present failed to enqueue   | the point is returned; failed to enqueue                                                                   | as above: nothing was queued, so no present fence is waited for                                                                                                                                        |
+| Accepted, present enqueued but rejected      | the point is returned with the window system's outcome (out of date, surface lost)                         | the queued present waits for the semaphore; the image returns by its present fence, and the swapchain is rebuilt                                                                                       |
+| Submission uncertain, or loss observed later | the lease is invalid; the submission's outcome is reported as known, and the presentation's is device lost | the presenter's native state is released after the drain (RHW7), or kept under quarantine; no wait for an unreachable point                                                                            |
 
 The presenter **must** return an image only once its present fence has
-signalled, or, where none was armed, once the frame's completion point is
-observed; it **must not** wait for a fence it did not arm, wait for a
+signalled, or, where none was armed, once the point of the presenter's own
+consuming submission is observed; those submissions are admitted operations
+like any other ([RHB17](./backends.md#_4-choosing-a-backend-and-checking-parity)); it **must not** wait for a fence it did not arm, wait for a
 semaphore twice, or wait for a point that a lost device will never reach.
 A failure of the presenter's own cleanup **must** be retried at the next
 call and reported to the diagnostic callback; one it cannot discharge
@@ -127,9 +128,9 @@ established, reattaching **must** rebuild that state for the same window, with t
 loop and the program's reference to the presenter untouched. Leases of the
 lost device **must** be invalid after the loss. The presenter **must** release
 its old swapchain and surface once the drain is established and before the
-lost device is destroyed; destroying a lost device while a presenter is
-still attached to it is a programmer error the debug mode reports. Under
-quarantine ([RHQ15](./submission.md#_2-device-loss)) the presenter cannot be
+lost device is destroyed; destroying a lost device whose drain is established while a
+presenter is still attached to it is a programmer error the debug mode
+reports. Under quarantine ([RHQ15](./submission.md#_2-device-loss)) the presenter cannot be
 reattached: the old window **must** stay alive with the quarantined device,
 and the program presents to a new window.
 

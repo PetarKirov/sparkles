@@ -85,8 +85,8 @@ thread certifies nothing to another until the host orders the two threads,
 as with any shared data.
 
 An observation also ends the history of what it certifies. Every
-submission accepted after the observation, on any queue, **must** be
-ordered after the certified work, its accesses included, as if it waited
+submission whose `submit` call the observation happens before on the host,
+on any queue, **must** be ordered after the certified work, its accesses included, as if it waited
 for the observed point, and the backend **must** make that hold without the
 program naming the point. Memory whose every use an observation certified
 **may** be reused by any later submission, even after the timeline that
@@ -183,12 +183,14 @@ descriptor heaps, PSOs, depth-stencil states and command pools. Presenters
 **must** survive, and be reattached to the new device once the old one's
 drain is established ([RHW7](./presentation.md#requirements)).
 
-**RHQ16: Host state outlives its calls.** A destroy, on a live or a lost
-device, **must not** release an object's host-side state while a call on
+**RHQ16: Host state outlives its calls.** On a live device, destroying
+an object while another thread calls it is a programmer error (RHG3, RHG7).
+On a lost device, a destroy **must not** release an object's host-side state while a call on
 that object is in progress or a native callback may still reach it. A call
 in progress is one admitted before the destroy: on a lost device it returns
 promptly (RHQ5), and the destroy **must** wait for it to leave the object,
-not for the GPU. A native callback, such as Metal's commit feedback,
+not for the GPU. On a live or a lost device, a native callback, such as
+Metal's commit feedback,
 **must** hold its own reference to the state it reports to, released only
 after the callback has run or the native object has been released; under
 quarantine (RHQ15) that state lives for the rest of the process. A `submit`

@@ -61,7 +61,7 @@ the table below, with Phobos's meaning unless the table says otherwise.
 | `allocateAll`     | the whole space, if nothing is allocated                         |
 | `available`       | the free units in all free ranges together                       |
 | `space`           | the extent of the whole space this allocator hands out within    |
-| `isLive`          | whether every unit of an extent is handed out and none is free   |
+| `isLive`          | whether no unit of an extent, as handed out, is free             |
 
 _Rationale:_ Moving GPU data is a GPU copy the caller records, so no
 allocator may pretend to reallocate.
@@ -127,7 +127,8 @@ ownership (a segregator, a fallback allocator) **must** require that its
 parents report their `space`, and **must** refuse to be built, with an
 assertion that holds in every build mode, when the two spaces overlap. A
 free **must** go to the parent whose space contains the extent, and one
-that neither contains **must** be refused. A free of an extent that is not
+that neither contains **must** be refused. A free or a retirement **must** name an extent exactly as it was handed
+out; any other extent is a programmer error. A free of an extent that is not
 live **must** be refused and change nothing as long as no unit of it has
 been handed out again since it was freed: a double free is detected,
 exactly and in every build mode, wherever the extent lies, inside a range
@@ -136,7 +137,10 @@ allocator (RAL10) **must** make the same check when an extent is retired,
 not only when its point is reached, so that a second retirement is refused
 whether the first is still queued or has already reached the parent. A free
 of an extent whose units were handed out again since (a stale copy) is a
-programmer error the allocators need not detect.
+programmer error the allocators need not detect. Every allocator that frees any live
+extent in any order (the bitmap blocks, the offset heap and the tagless
+heap) **must** define `isLive`, and a combinator **must** define it whenever
+its parents do.
 
 _Rationale:_ Two bump ranges over the same coordinates, joined by a
 fallback, handed out the same extent twice, and freeing the second copy
@@ -205,10 +209,11 @@ record; the free ranges' boundaries are all a free has to find.
 
 **RAL10: Retirement.** A retiring allocator over a parent and a clock
 **must** defer each free until the clock reports that the given timeline
-point is reached, and then free it in the parent. Retiring an extent that is
-not live in the parent (`isLive`), or that overlaps one already queued,
-**must** be refused and leave the queue as it was (RAL17), so a free counts
-as made when it is retired; the parent **must** therefore define `isLive`.
+point is reached, and then free it in the parent. With a clock, retiring an
+extent that is not live in the parent (`isLive`), or that overlaps one
+already queued, **must** be refused and leave the queue as it was (RAL17),
+so a free counts as made when it is retired; a retiring allocator with a
+clock over a parent without `isLive` **must not** compile.
 A free the parent still refuses — at a collection, or at once because its
 point was already reached — is a double free the admission check missed: it
 **must** be counted, reported and dropped, never offered again, so that it

@@ -97,8 +97,9 @@ an index that steps a pointer below 2^31, and the pointer plus the index
 times the stride, plus the access's width, within the heap; the compiled
 address arithmetic **must** compute that sum without wrapping or sign
 extension. Indices from 2^31 up **may** be used only where the capability
-`largeIndices` is reported, by a module compiled for it, which **may** need
-`Int64`.
+`largeIndices` is reported, by a module compiled for it, which **may** use
+`Int64` beyond RHP2's list; a device reports `largeIndices` only where
+`shaderInt64` is enabled.
 
 _Rationale:_ Vulkan requires a pushed address read as a uniform or storage
 block to meet the device's minimum alignment for that kind of block, so a
@@ -115,9 +116,9 @@ rules out widening every index.
 only on naturally aligned 32-bit integers in GPU heap memory — add,
 exchange, compare-exchange, minimum, maximum, and, or and xor, each
 returning the previous value — with relaxed ordering at device scope, and
-only where the capability record reports them. Overlapping accesses of
-invocations of one command, one of them a write, **must** all be such
-atomics ([section 2 of commands](./commands.md#_2-synchronization)). An atomic **must not** be relied on to publish
+only where the capability record reports them. Overlapping accesses by
+different invocations of one command, one of them a write, **must** all be
+such atomics ([section 2 of commands](./commands.md#_2-synchronization)). An atomic **must not** be relied on to publish
 other data, and no invocation **may** wait for another workgroup's
 progress. Data one dispatch publishes for another **must** cross a barrier
 within a submission (RHS1), or a wait or an observation between

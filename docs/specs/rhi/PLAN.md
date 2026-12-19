@@ -39,7 +39,8 @@ The specification is a draft. Its gate requires:
 - [x] A second independent review, of that revision (2026-12-19): accept
       with mandatory amendments. The owner's decisions RHI-D18 to RHI-D23
       answer its questions, and the revision addresses its twelve findings.
-- [ ] A review of the amended revision by a reviewer other than the author.
+- [x] A review of the amended revision by a reviewer other than the author:
+      two rounds, cleared on 2026-12-19.
 - [ ] Two readers classify each trace of oracle 23 independently and agree
       on its legality, release owners, outcomes, native cleanup and
       expected coverage.
@@ -72,8 +73,12 @@ path. **Prerequisites:** R1.
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus
 variant and the trace models S1–S5, L2, L3 and the submission half of F1
-(oracle 23) pass on RADV and lavapipe, the corpus and P1's upload tests
-migrated first (oracle 4), and the wire-schema goldens, allocation
+(oracle 23) pass on RADV and lavapipe, their broken twins classified by the
+CPU model, since the debug mode comes in R3; the corpus and P1's upload
+tests are migrated first (oracle 4), its debug-mode half running in R3; the
+mechanism that orders work after an observation (RHQ4) is recorded with
+its justification from the Vulkan memory model, and a cross-queue read
+after an observation without a wait reads the written values; and the wire-schema goldens, allocation
 instrumentation and profile conformance (oracles 26, 29 and 30) pass; the layers report
 nothing (RHV6); a minimal painter replays the recorded frames within
 RHB15's tolerance on both drivers, against the reference canvas.
@@ -106,13 +111,14 @@ allocation from several threads.
 
 ### R5: Presentation on Vulkan
 
-**Obligations:** RHW1–RHW9 on the Vulkan paths. **Prerequisites:** R2.
+**Obligations:** RHW1–RHW9 on the Vulkan paths. **Prerequisites:** R2, and R3 for
+the lease check.
 **Acceptance:** the presentation runs on Xvfb, Weston and a real compositor
 session read back every frame exact and match the compositor's screen; two
 windows on one device, a resize, a zero-area window, a lost surface and an
 injected device loss each run, as do trace P1 and the present half of F1
-of oracle 23, every exit of RHW9 under fault injection (oracle 10), and,
-with R3, the debug mode's lease check.
+of oracle 23, every exit of RHW9 under fault injection (oracle 10), and
+the debug mode's lease check.
 **Excludes:** the Metal presenter (R7), devices without swapchain present
 fences (Q3).
 
@@ -131,7 +137,8 @@ MoltenVK and pre-1.4 drivers until Q3.
 **Obligations:** RHB10–RHB14, RHP10, RHB15, RHB17 and RHS7 for Metal, and the
 Metal presenter once Q8 settles its contract. **Prerequisites:** R2, R3, Q8.
 **Acceptance:** the functional tests, the hazard corpus and the painter replay
-pass on an Apple GPU under Metal API and shader validation; the Metal
+pass on an Apple GPU under Metal API and shader validation, and the
+Metal drain model of oracle 8 holds (RHB17); the Metal
 presenter meets the contract Q8 settles. **Excludes:** Metal before
 Metal 4, and making Metal the macOS default before its presenter exists.
 
