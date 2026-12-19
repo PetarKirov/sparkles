@@ -50,6 +50,19 @@ a write not so ordered is a programmer error from the start of that call.
 What the GPU writes through a root follows the ordinary dependency rules of
 section 2 and is not frozen.
 
+Lifetimes follow the same split. Every object a command names when it is
+recorded — its PSO, its attachments, the heaps of its GPU ranges, the range
+holding its root — **must** stay alive from the recording until every
+accepted submission of the command buffer has been observed complete, or
+until its pool is reset or destroyed if none was accepted. An object reached
+only at execution — through a descriptor slot, or through an address read
+from root data or from memory the GPU wrote — **must** be alive from the
+acceptance of the first submission that may reach it until that submission's
+completion point is observed, and is not pinned before: a slot rewritten
+before the submission names its new object, and the old one **may** be
+destroyed. Liveness is decided from the slots and bytes as they stand at the
+`submit` call, never from bytes no one has written.
+
 _Rationale:_ A program streams roots and slots into memory a recorded but
 not yet submitted command buffer will read; the freeze starts at
 submission, so that stays legal. A dispatch writing a fresh output through
@@ -78,12 +91,15 @@ with no PSO ever bound crashed lavapipe outright.
 **RHC5: Suspended render passes.** The segments of one suspended and resumed
 render pass **must** be submitted together, in one submission, in recording
 order, with nothing between them but other segments of the same pass. Each
-segment **must** name the same attachments with the same formats; the first does not resume
-and the last does not suspend.
+segment **must** be begun with the same description — attachments,
+formats, render area, layer count, load and store operations and clear
+values — apart from suspending and resuming; the first does not resume and
+the last does not suspend.
 
 _Rationale:_ Vulkan forbids any command between a suspending and a resuming
 segment, a copy included, so a rule that only orders the segments admits a
-program the driver rejects.
+program the driver rejects, and it requires the segments' rendering
+information to match but for those flags.
 
 **RHC10: Where each command may be recorded.** The commands **must** be
 legal only where this table allows, and any other place is a programmer
@@ -110,7 +126,9 @@ argument type. Indirect arguments **must** use the layouts of Vulkan's
 `VkDispatchIndirectCommand` on every path. An indirect command's stride
 **must** be a multiple of 4 and at least its record's size, its range
 **must** hold `count` records at that stride, and a count of zero **must**
-record nothing.
+record nothing. A count above one needs the `multiDrawIndirect` feature,
+which every path's predicates require (RHB3, RHB16), so no backend splits
+a call and changes the draw index the shader sees.
 
 **RHC7: Copies.** The command set **must** include copies from memory to
 memory, from memory to a texture region and from a texture region to memory,
@@ -174,8 +192,14 @@ a GPU heap, a texture's subresources or a descriptor slot, in one pipeline
 stage and of one access kind. Two accesses _conflict_ when they touch an
 overlapping byte or subresource and at least one writes. Accesses to
 different textures conflict when their placements overlap in a texture heap
-(RHM9). Accesses of the same command conflict with nothing; the invocations
-inside one dispatch or draw are unordered ([RHP12](./pipelines.md#_1-shader-binaries)).
+(RHM9). The invocations inside one dispatch or draw are
+unordered, and no barrier orders them. Two accesses of one command that
+overlap, one of them a write, **must** both be atomics of
+[RHP12](./pipelines.md#_1-shader-binaries) at device scope; any other such
+pair is a programmer error with an undefined result, which no conformance
+test executes. Attachment operations are the exception, ordered by
+rasterization order (RHS2). Apart from these, accesses of one command
+conflict with nothing.
 
 **RHS1: Global barriers.** `barrier(before, beforeAccess, after,
 afterAccess)` **must** order the execution of every command earlier in the
@@ -228,11 +252,13 @@ API has no flush or invalidate.
 
 **RHS5: Between submissions.** Two conflicting accesses in different
 submissions — read then write, write then read, or two writes — **must** be
-ordered by waits. A submission that waits for point (T, v) is ordered after
+ordered by waits, or by an observation of the earlier one's point before the
+later one is submitted ([RHQ4](./submission.md#_1-queues-and-submissions)). A submission that waits for point (T, v) is ordered after
 every submission that signalled T at a value up to v (RHQ3), and after
 every submission those are ordered after, transitively. This holds whether
 the two run on one queue or on two; neither submission order alone nor a
-barrier orders accesses across a submission boundary. A wait that a third
+barrier orders accesses across a submission boundary. Initialization
+([RHM8](./memory.md#_2-texture-heaps-and-placement)) is a write like any other. A wait that a third
 submission makes orders nothing for the two unless the later one is
 ordered after that third.
 

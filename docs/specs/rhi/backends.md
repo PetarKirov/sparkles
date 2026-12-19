@@ -30,7 +30,8 @@ program correct by the capability record is correct everywhere.
 with `VK_EXT_descriptor_heap`, `VK_KHR_device_address_commands` and
 `VK_KHR_shader_untyped_pointers`, and the features `bufferDeviceAddress`,
 `scalarBlockLayout`, `timelineSemaphore`, `synchronization2`,
-`dynamicRendering`, `maintenance4` and `maintenance5`. It **must** use
+`dynamicRendering`, `maintenance4`, `maintenance5`, `multiDrawIndirect` and
+`drawIndirectFirstInstance`. It **must** use
 `VK_KHR_unified_image_layouts` where offered, and the general layout
 otherwise.
 
@@ -42,8 +43,8 @@ commands **must** be device-address commands.
 ## 2. Vulkan with emulated heaps
 
 **RHB3: Selection.** Device creation **must** select the heap path when
-every predicate of RHB1 holds, the emulated path when every predicate of
-RHB16 holds, and otherwise fail with `unsupported`, naming to the
+every predicate of RHB1 holds, whether or not those of RHB16 hold too, the
+emulated path when only every predicate of RHB16 holds, and otherwise fail with `unsupported`, naming to the
 diagnostic callback every predicate of both paths the best candidate
 misses (RHG6). A test configuration **may** force the emulated path on a
 device that meets both. The host API **must not** change with the path; the
@@ -54,20 +55,24 @@ binaries that meet the emulated-path interface
 **RHB16: The emulated path's requirements.** The emulated path **must**
 require Vulkan 1.4 with the features `bufferDeviceAddress`,
 `scalarBlockLayout`, `timelineSemaphore`, `synchronization2`,
-`dynamicRendering`, `maintenance4`, `maintenance5`,
-`shaderInt64`, `runtimeDescriptorArray`, `descriptorBindingPartiallyBound`, the
-update-after-bind features for sampled images, storage images and
-samplers, and the non-uniform indexing features for sampled and storage
+`dynamicRendering`, `maintenance4`, `maintenance5`, `multiDrawIndirect`,
+`drawIndirectFirstInstance`, `shaderInt64`, `runtimeDescriptorArray`,
+`descriptorBindingPartiallyBound`,
+`descriptorBindingUpdateUnusedWhilePending`, the update-after-bind features
+for sampled images, storage images and samplers, and the non-uniform indexing features for sampled and storage
 image arrays, and a device whose update-after-bind limits for sampled
 images, storage images and samplers each hold the capability record's slot
 capacity.
 
 _Rationale:_ A device with neither heap extension but without non-uniform
 indexing of storage images would otherwise select a path whose shaders it
-cannot run.
+cannot run. The set is bound in every pending command buffer, so
+writing a slot that pending work does not read needs update-unused-while-pending
+as well as update-after-bind, which covers only writes before submission.
 
 **RHB4: Mapping.** All texture heaps **must** be ranges of one
-update-after-bind descriptor-indexing set, and all sampler heaps ranges of
+descriptor-indexing set whose bindings are update-after-bind, partially
+bound and update-unused-while-pending, and all sampler heaps ranges of
 another binding in it, bound once per command buffer. Selecting a heap
 **must** push its base slot; the root pointer **must** be pushed as a push
 constant at offset 0, as RHP9 lays out. Copies,
@@ -126,14 +131,21 @@ clip space and pixel results match the Vulkan backends'.
 returning `VK_SUCCESS` or `VK_ERROR_DEVICE_LOST` on the lost device
 **must** be what establishes the drain
 ([RHQ6](./submission.md#_2-device-loss)). On Metal, the drain **must** be
-established only once every commit has reported its completion or its
-error; until then it is not.
+established only once the last operation admitted to each queue is proved
+finished: a commit by its feedback, and an event wait or signal outside any
+commit, such as an empty join's, by the queue's completion event reaching a
+value signalled after it. A device where some queue's proof cannot be
+obtained **must** be quarantined (RHQ15).
 
-_Rationale:_ Vulkan promises only that the wait returns in finite time
-after a loss, not that the device has stopped; treating its return as the
-drain is an assumption, tracked by
+_Rationale:_ Vulkan's rules for a lost device make the wait return and
+report every object's pending and in-use state as finished, which is what
+releasing objects needs; whether memory imported from the host is safe
+from a device a hang left half reset is not settled by it, and is
 [open question Q6](./decisions.md#q6-importing-caller-memory). Metal has no
-device-wide wait, but reports the end of each commit.
+device-wide wait, and reports the end of each commit but not of event waits
+and signals encoded outside one: a join with no command buffers commits
+nothing, so counting commits alone can declare the drain while a wait is
+still blocked.
 
 **RHB14: Build-time selection.** A build for macOS **must** select the Metal
 backend by default if that backend provides a presenter

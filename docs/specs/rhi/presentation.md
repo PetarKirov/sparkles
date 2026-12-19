@@ -46,12 +46,13 @@ format, the swapchain generation and an acquisition serial; or `paused`
 when the window has no area, having made no native call. The lease's
 handles **must** be usable like any other texture, including as a copy
 source where the surface allows it, only by the submission that presents
-that lease, and by nothing recorded for a later one. Holding a handle past
-its lease is a programmer error the debug mode **must** report, even when a
-later acquire returns the same image. The presenter **must** make every
+that lease, and by nothing recorded for a later one. Recording or submitting a handle
+of an ended lease is a programmer error the debug mode **must** report when
+it sees that use, even when a later acquire returns the same image; a copy
+of a handle the program merely keeps is no use. The presenter **must** make every
 layout transition the native swapchain needs itself, out of sight of the
-program (RHS6). A lease **may** be discarded unpresented, and the
-presenter **must** then return the image without a native present.
+program (RHS6). A lease **may** be discarded unpresented, as RHW9
+says.
 
 **RHW3: The window decides the extent.** When the surface reports no extent
 of its own, the swapchain extent **must** be the window's size in pixels,
@@ -61,32 +62,51 @@ passed to each acquire.
 lease and `SubmitDesc` and submit it together with the swapchain's
 semaphores. The public API **must** have no binary semaphores.
 
-**RHW9: Two outcomes.** Presenting **must** return the outcome of the
-submission ([RHQ14](./submission.md#_1-queues-and-submissions)) and, apart
-from it, the outcome of the presentation: presented, suboptimal, out of
-date, surface lost, device lost, or not attempted. A loss reported by the
-present after the submission was accepted is the outcome `none` for the
-submission and device lost for the presentation. A rejected submission **must** leave
-the lease held, so that the program **may** present it again or discard it.
-An accepted submission whose presentation failed **must** keep its
-completion point valid; the presenter **must** return the image only after
-that point is observed, and rebuild the swapchain when the outcome calls
-for it. Every exit, failed ones included, **must** leave each binary
-semaphore of the presenter either waited for exactly once or never
-signalled, and **must not** leave a fence the presenter will wait for
-unsignalled and never to be signalled.
+**RHW9: Two outcomes, and every exit owned.** Presenting **must** return the
+outcome of the submission ([RHQ14](./submission.md#_1-queues-and-submissions))
+and, apart from it, the outcome of the presentation: presented, suboptimal,
+out of date, surface lost, device lost, not attempted (the display could not
+be borrowed, or the submission was not accepted), or failed to enqueue (the
+native present failed for memory and queued nothing). An accepted
+submission's completion point **must** be returned whatever the
+presentation's outcome. Each acquisition's signal cycle — the acquire's
+semaphore or fence, the frame's render-finished semaphore and the present
+fence — **must** have one owner until it is discharged, and every exit
+**must** discharge it as the table says:
+
+| Exit                                         | The work and the lease                                                               | The native obligation                                                                                                       |
+| -------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| Submission rejected                          | no point committed; the lease stays held and **may** be presented again              | the acquisition's semaphore stays pending, owned by the lease, and the retry waits for it                                   |
+| Lease discarded before a submission accepted | the lease ends; a command buffer recorded with its handles **must not** be submitted | the presenter consumes the acquisition and returns the image, without a native present, once that is safe                   |
+| Accepted, display not borrowed               | the point is returned; presentation not attempted                                    | the presenter owns the render-finished semaphore and the image, consumes and returns them, and arms no present fence        |
+| Accepted, native present failed to enqueue   | the point is returned; failed to enqueue                                             | as above: nothing was queued, so no present fence is waited for                                                             |
+| Accepted, present enqueued but rejected      | the point is returned with the window system's outcome (out of date, surface lost)   | the queued present waits for the semaphore; the image returns by its present fence, and the swapchain is rebuilt            |
+| Submission uncertain, or loss observed later | the lease is invalid; the submission's outcome is reported as known                  | the presenter's native state is released after the drain (RHW7), or kept under quarantine; no wait for an unreachable point |
+
+The presenter **must** return an image only once its present fence has
+signalled, or, where none was armed, once the frame's completion point is
+observed; it **must not** wait for a fence it did not arm, wait for a
+semaphore twice, or wait for a point that a lost device will never reach.
+A failure of the presenter's own cleanup **must** be retried at the next
+call and reported to the diagnostic callback; one it cannot discharge
+without a drain **must** quarantine the presenter's native state with the
+device. Leases are counted by serial, so a later acquire of the same image
+starts a new cycle.
 
 _Rationale:_ In the presentation prototype a present that failed for
 memory left its fence reset with no present queued to signal it, and the
 next wait for that fence would never have returned; and a failure to borrow
 the display after the submission was reported like a failed submission,
-though the frame's work was already running.
+though the frame's work was already running. Vulkan distinguishes a present
+that failed for memory and queued nothing from one that was queued and
+reported out of date or a lost surface, and releasing an acquired image
+requires the device to have stopped using it.
 
 **RHW5: Retirement without waiting.** The presenter **must** reuse its
 per-frame presentation state, and destroy an old swapchain, only once the
 present fences that prove it unused have signalled, and every submission
 that used one of its images has been observed complete, without waiting for
-the device to idle. A retired generation **must not** grant new leases. A
+the device to idle; on a lost device, once the drain is established (RHW7). A retired generation **must not** grant new leases. A
 device that lacks swapchain present fences is outside this contract
 ([decisions Q3](./decisions.md#q3-an-older-device-tier)).
 

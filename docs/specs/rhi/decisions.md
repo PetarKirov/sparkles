@@ -230,6 +230,69 @@ reused is the caller's error. A retiring allocator only accepts parents that
 free in any order (RAL10, RAL17). Debug generations, which would catch a
 stale copy, are not part of R1.
 
+### RHI-D18: An observation starts a new lifetime
+
+**State:** accepted (owner, 2026-12-19) · **Revisit when** a backend cannot
+order work after an observation without a per-submission barrier it cannot
+afford.
+
+An observation that certifies every use of some bytes ends their conflict
+history: work accepted after it is ordered after the certified work, on any
+queue, and the bytes may be reused after the timeline that ordered them is
+gone (RHQ4, RHS5, RHG7). The alternative, carrying wait edges through every
+reuse, keeps timelines alive for as long as an arena recycles memory.
+
+### RHI-D19: Recorded handles are pinned at recording, reached targets at submission
+
+**State:** accepted (owner, 2026-12-19) · **Revisit when** a streaming
+consumer needs a slot's target captured before submission.
+
+Objects a command names are in use from recording; objects reached through
+a descriptor slot or root data are in use from the acceptance of the
+submission that reaches them, as the slots stand at the `submit` call
+(RHC2, RHD4, RHG7). A slot rewritten before submission frees its old view.
+
+### RHI-D20: Initialization is an ordinary write
+
+**State:** accepted (owner, 2026-12-19) · **Revisit:** never without a
+measured cost.
+
+`initializeTexture` is a `transferWrite` of every subresource and needs the
+same barriers and waits as any transfer write; it publishes nothing
+implicitly (RHM8). After an alias handoff the old objects are dead and are
+created again, never reactivated; a slot that named an old view may be
+rewritten but not read until it is (RHM9).
+
+### RHI-D21: Presentation reports every exit and owns its cleanup
+
+**State:** accepted (owner, 2026-12-19) · **Revisit:** Q8.
+
+The presentation outcome adds "not attempted" and "failed to enqueue", and
+an accepted submission's point is always returned. The presenter owns each
+acquisition's signal cycle through every exit, as RHW9's table says, and
+quarantines its native state with the device when a loss leaves a cycle it
+cannot discharge.
+
+### RHI-D22: Portable indices stay below 2^31
+
+**State:** accepted (owner, 2026-12-19) · **Revisit when** the D shader
+compiler lowers unsigned 32-bit indexing without `Int64`.
+
+A portable shader keeps an index that steps a pointer below 2^31 and the
+addressed range within its heap; the full unsigned range sits behind the
+`largeIndices` capability (RHP11). Verified unsigned lowering would mean
+changing the shader compiler before R2, and widening every index would
+need `Int64`, which a buffer-only heap-path module may not (RHP2).
+
+### RHI-D23: Double-free detection is never switched off
+
+**State:** accepted (owner, 2026-12-19) · **Revisit:** after R1 measures.
+
+Exact detection of a double free before reuse (RAL17) stays on in every
+build mode, benchmarks included. If it costs the margin RAL16 sets, R1
+records the measured figures and the owner lowers RAL16's bounds to them;
+the check is never disabled to meet a bound.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8); the numbering of the others is kept.
@@ -298,7 +361,7 @@ checks. Until then the figures speak for that workload on that GPU only.
 
 ### Q8: Presenting on Metal 4
 
-**Affects:** RHW1–RHW9, RHB14. **Resolver:** the owner, after a Metal
+**Affects:** RHW1–RHW9, RHB14, RHI-D21. **Resolver:** the owner, after a Metal
 presenter prototype. **Blocks:** making the Metal backend the macOS default
 (R7).
 

@@ -61,6 +61,7 @@ the table below, with Phobos's meaning unless the table says otherwise.
 | `allocateAll`     | the whole space, if nothing is allocated                         |
 | `available`       | the free units in all free ranges together                       |
 | `space`           | the extent of the whole space this allocator hands out within    |
+| `isLive`          | whether every unit of an extent is handed out and none is free   |
 
 _Rationale:_ Moving GPU data is a GPU copy the caller records, so no
 allocator may pretend to reallocate.
@@ -128,7 +129,12 @@ assertion that holds in every build mode, when the two spaces overlap. A
 free **must** go to the parent whose space contains the extent, and one
 that neither contains **must** be refused. A free of an extent that is not
 live **must** be refused and change nothing as long as no unit of it has
-been handed out again since it was freed: a double free is detected. A free
+been handed out again since it was freed: a double free is detected,
+exactly and in every build mode, wherever the extent lies, inside a range
+that has since merged with its free neighbours included. A retiring
+allocator (RAL10) **must** make the same check when an extent is retired,
+not only when its point is reached, so that a second retirement is refused
+whether the first is still queued or has already reached the parent. A free
 of an extent whose units were handed out again since (a stale copy) is a
 programmer error the allocators need not detect.
 
@@ -179,7 +185,8 @@ placements for the same sequence of requests and frees. Its `allocate` and
 `alignedAllocate` **must** fail only when no free range holds the request,
 the configured number of live extents is reached, or, with a paged table,
 the host allocator refuses a leaf the extent's boundaries need; a failure
-changes nothing (RAL5). With a paged table, its `deallocate` **must**
+changes nothing (RAL5). Its `deallocate` **must** refuse every extent
+that is not live (RAL17), and define `isLive`. With a paged table, it **must**
 refuse an extent whose first or last granule lies in a leaf it never made
 (no extent it handed out does), and no path **may** write through a leaf
 it has not made. With `m` the configured
@@ -198,17 +205,18 @@ record; the free ranges' boundaries are all a free has to find.
 
 **RAL10: Retirement.** A retiring allocator over a parent and a clock
 **must** defer each free until the clock reports that the given timeline
-point is reached, and then free it in the parent. A free the parent refuses
-— at a collection, or at once because its point was already reached — is a
-double free (RAL17), since the parent frees any live extent: it **must** be
-counted, reported and dropped, never offered again, so that it cannot free
-an extent handed out since; a collection **must** report how many it
-dropped, and
-**must** take an entry out of the queue before its parent sees it, so that
-a parent that throws cannot have it returned twice. Retiring an extent that is already queued **must** be refused, so a
-free counts as made when it is retired.
-Its parent **must** declare that it frees any live extent in any order
-(`freesInAnyOrder`); a retiring allocator over a parent that frees only its
+point is reached, and then free it in the parent. Retiring an extent that is
+not live in the parent (`isLive`), or that overlaps one already queued,
+**must** be refused and leave the queue as it was (RAL17), so a free counts
+as made when it is retired; the parent **must** therefore define `isLive`.
+A free the parent still refuses — at a collection, or at once because its
+point was already reached — is a double free the admission check missed: it
+**must** be counted, reported and dropped, never offered again, so that it
+cannot free an extent handed out since; a collection **must** report how
+many it dropped, and **must** take an entry out of the queue before its
+parent sees it, so that a parent that throws cannot have it returned twice.
+With a clock, its parent **must** declare that it frees any live extent in
+any order (`freesInAnyOrder`); a retiring allocator over a parent that frees only its
 newest extent, a bump range among them, **must not** compile, and such a
 parent is reused through a frame ring (RAL13) instead. A deferred free the
 queue cannot hold, because its host allocator refuses, **must** fail and
@@ -271,7 +279,8 @@ replayed in one run pinned to one CPU, the default tagless heap (RAL15,
 dense table) **must** take at most 0.95 times the C++ `RangeAllocator`'s net
 user-space instructions per operation, and at most 1.0 times its net time
 per operation, both medians of 7 replays, both built optimized and the D
-build with assertions live. A net figure is the replay's median less the
+build with assertions live and the double-free detection of RAL17 on, as
+in every build. A net figure is the replay's median less the
 median of the same language's replay loop run over no allocator. The two
 loops **must** do the same work per operation (the same trace, unchecked
 indexed stores of each handle and offset, a failure count), and their

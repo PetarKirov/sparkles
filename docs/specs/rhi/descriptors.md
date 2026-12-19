@@ -47,7 +47,10 @@ be written, copied over or freed from the moment that submission is
 accepted until its completion point is observed
 ([RHQ4](./submission.md#_1-queues-and-submissions)). A slot that only a
 recorded, not yet submitted, command buffer may read **may** be written; the
-write **must** happen before the `submit` call on the host (RHC2).
+write **must** happen before the `submit` call on the host (RHC2). The
+view a slot holds at the `submit` call, and its texture, **must** stay alive
+until the submission is observed complete; a view the slot held only
+before that **may** be destroyed (RHC2).
 
 **RHD5: Concurrent updates.** Writes and copies **may** run concurrently on
 different threads only if their destination slots are disjoint and no

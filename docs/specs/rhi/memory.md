@@ -87,15 +87,21 @@ occupies, and the capability `textureHeapAlignment` **must** be a multiple
 of every alignment it returns. `createTexture(device, desc, heap, offset)`
 **must** succeed for any offset that is a multiple of the returned alignment
 and leaves the texture inside the heap, given memory for the descriptor
-itself, and **must** return null for any other offset.
+itself, and **must** return null for any other offset. A texture heap **must** be
+made of memory that every texture description the device accepts can be
+bound to; a description whose native memory requirements exclude it
+**must** be refused as unsupported by `getTextureSizeAlign` and
+`createTexture`, never placed.
 
 **RHM8: First use of a texture.** A texture's contents are undefined after
 creation. Before any command reads it, writes it partially or renders into it
 with `LoadOp.load`, the program **must** record `initializeTexture` for it.
 A texture fully overwritten by a copy or a clear first still needs it.
-`initializeTexture` **must** discard the whole texture: it counts as a write
+`initializeTexture` **must** discard the whole texture: it counts as a `transferWrite`
 of every subresource in the `transfer` stage, so it is ordered against
-earlier and later accesses like any write (RHS1, RHS5), and it leaves every
+earlier and later accesses like any write (RHS1, RHS5) and publishes
+nothing by itself: a later access needs the barrier or wait any transfer
+write would, and it leaves every
 subresource's content undefined. It **may** be recorded again, discarding
 again. A read of a subresource nothing wrote since the last initialization
 returns undefined values; it is not a programmer error.
@@ -105,9 +111,11 @@ texture used. The new texture's `initializeTexture` **must** be ordered
 after every access to the old texture whose placement overlaps it, reads
 included, by a barrier within a submission or by timeline waits across
 submissions ([RHS1, RHS5](./commands.md#_2-synchronization)). After that
-initialization the old texture, its views and every descriptor slot that
-names them **must not** be used again; the old texture **may** only be
-destroyed. Two textures in different texture heaps never overlap.
+initialization the old texture and its views **must not** be used again,
+and the old texture **may** only be destroyed; a texture to be used again
+over those bytes is created again, since nothing reactivates one. A
+descriptor slot that named an old view **must not** be read until it is
+rewritten, and **may** be rewritten ([RHD8](./descriptors.md#requirements)). Two textures in different texture heaps never overlap.
 
 _Rationale:_ No validation layer and no tested driver noticed either mistake
 ([P3](../../research/rhi/experiments/p3-sync/README.md#the-hazard-table)),
