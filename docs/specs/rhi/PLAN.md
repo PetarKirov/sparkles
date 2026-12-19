@@ -36,8 +36,13 @@ The specification is a draft. Its gate requires:
 - [x] An independent architecture review of the draft (2026-12-19). The
       owner's decisions RHI-D9 to RHI-D17 answer its questions, and the
       revision addresses its findings.
-- [x] A review of the revision against those findings, by a reviewer other
-      than the author: two rounds, cleared on 2026-12-19.
+- [x] A second independent review, of that revision (2026-12-19): accept
+      with mandatory amendments. The owner's decisions RHI-D18 to RHI-D23
+      answer its questions, and the revision addresses its twelve findings.
+- [ ] A review of the amended revision by a reviewer other than the author.
+- [ ] Two readers classify each trace of oracle 23 independently and agree
+      on its legality, release owners, outcomes, native cleanup and
+      expected coverage.
 
 No slice starts before the gate.
 
@@ -52,21 +57,24 @@ interval-set models as the test suite and the trace benchmark as a
 benchmark matrix that also replays the C++ allocator. **Acceptance:** every
 model test passes through the test runner, with seeds retained; placements
 equal the C++ allocator's on the recorded traces; RAL16's bound holds;
-the ownership models (oracle 28) pass.
+the ownership models (oracle 28) pass, the review's two witnesses
+included, in debug and optimized builds; RAL15 and RAL16 are measured again
+with double-free detection on (RHI-D23).
 **Excludes:** thread safety, multiple clocks per retiring allocator.
 
 ### R2: The Vulkan heap path
 
 **Obligations:** RHG1–RHG8, RHM1–RHM9, RHD1–RHD8, RHP1–RHP7, RHP11–RHP12,
-the heap-path buffer half of RHP8, RHC1–RHC11, RHS1–RHS7, RHQ1–RHQ15 except
+the heap-path buffer half of RHP8, RHC1–RHC11, RHS1–RHS7, RHQ1–RHQ16 except
 the presenter clauses of RHQ5 and RHQ8 (R5), RHB1–RHB2, and RHB15 and RHB17 for the heap
 path. **Prerequisites:** R1.
 **Deliverable:** `sparkles:rhi` with the Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus
-variant and the trace models S1–S5, L1–L2 and F1 (oracle 23) pass on
-RADV and lavapipe, and the wire-schema goldens and allocation
-instrumentation (oracles 26 and 29) pass; the layers report
+variant and the trace models S1–S5, L2, L3 and the submission half of F1
+(oracle 23) pass on RADV and lavapipe, the corpus and P1's upload tests
+migrated first (oracle 4), and the wire-schema goldens, allocation
+instrumentation and profile conformance (oracles 26, 29 and 30) pass; the layers report
 nothing (RHV6); a minimal painter replays the recorded frames within
 RHB15's tolerance on both drivers, against the reference canvas.
 **Excludes:** presentation, the debug mode, other paths, D shaders that read the descriptor heaps.
@@ -79,9 +87,11 @@ pipeline access declarations and the programmer-error corpus.
 **Acceptance:** on lavapipe in CI, every broken corpus variant and every
 programmer error is reported (at least one hazard per broken variant; each
 programmer error in one diagnostic) and no correct program is; the tracker
-probes (oracle 25), the timeline-order checks (oracle 27) and trace F2 of
-oracle 23 pass; the overhead benchmark meets RHV1.
-**Excludes:** declarations derived from typed roots.
+probes (oracle 25), the timeline-order checks (oracle 27: natively on
+RADV's two queues, through the model on lavapipe) and trace F2 of oracle 23
+pass; the overhead benchmark meets RHV1.
+**Excludes:** declarations derived from typed roots, and the lease check of
+RHV4, which comes with the presenter (R5).
 
 ### R4: Retiring texture and slot allocators
 
@@ -90,7 +100,8 @@ retiring texture allocator over texture heaps and a retiring slot allocator
 over descriptor heaps, both on the range allocators, with the adapters that
 bind an extent to a texture or a slot. **Acceptance:** a
 painter that redraws a recording ten times keeps its heaps and slots
-constant from the first pass on, with every frame unchanged. **Excludes:**
+constant from the first pass on, with every frame unchanged, and trace L1
+of oracle 23 passes. **Excludes:**
 allocation from several threads.
 
 ### R5: Presentation on Vulkan
@@ -99,7 +110,9 @@ allocation from several threads.
 **Acceptance:** the presentation runs on Xvfb, Weston and a real compositor
 session read back every frame exact and match the compositor's screen; two
 windows on one device, a resize, a zero-area window, a lost surface and an
-injected device loss each run, as does trace P1 of oracle 23.
+injected device loss each run, as do trace P1 and the present half of F1
+of oracle 23, every exit of RHW9 under fault injection (oracle 10), and,
+with R3, the debug mode's lease check.
 **Excludes:** the Metal presenter (R7), devices without swapchain present
 fences (Q3).
 

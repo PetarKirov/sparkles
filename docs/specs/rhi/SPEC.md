@@ -208,23 +208,29 @@ release it at once. Destroying an object while a pending submission or a
 recorded command buffer not yet discarded still uses it, or before the
 objects made from it (views before their texture, textures before their
 texture heap), is a programmer error, except on a lost device, where
-destruction is always permitted and the native release waits for the drain
-([RHQ8](./submission.md#_2-device-loss)). Command pools **must** be
+the GPU's uses no longer forbid it and the native release waits for the
+drain ([RHQ8](./submission.md#_2-device-loss)); the host-side state still
+outlives every call in progress on the object
+([RHQ16](./submission.md#_2-device-loss)). Command pools **must** be
 destroyed before their device. The device **must** be destroyed only after
 all its submissions have been observed complete, or, once it is lost, after
 the drain is established or under quarantine
 ([RHQ6, RHQ15](./submission.md#_2-device-loss)).
 
 **RHG7: Last use.** An object, a range of a heap or a descriptor slot is in
-use by every command buffer that names it, directly or through root data
-and descriptors, from recording until the command buffer is discarded
+use by every command buffer that names it in a recorded command, from
+recording until the command buffer is discarded
 ([RHC1](./commands.md#_1-recording)) or its accepted submission is observed
-complete. A timeline is also in use while an accepted submission waits for
+complete; what a command reaches only through root data or a descriptor
+slot is in use from the acceptance of the submission that reaches it until
+that submission is observed complete ([RHC2](./commands.md#_1-recording)). A timeline is also in use while an accepted submission waits for
 or signals it, a retire queue holds a release at one of its points, a
 thread waits for it, or a presenter keeps it. Freeing or reusing anything
 **must** wait until it is in use by nothing: at a point every use happens
 before, which across queues is the point of a join submission
-([RHQ2](./submission.md#_1-queues-and-submissions)).
+([RHQ2](./submission.md#_1-queues-and-submissions)). Once such a point is
+observed, the bytes start a new lifetime and carry no wait to their earlier
+uses ([RHQ4](./submission.md#_1-queues-and-submissions)).
 
 **RHG8: What may allocate.** Recording and submission **must** be `nothrow @nogc`,
 and **must not** allocate beyond what pools and queues reserved at
@@ -243,7 +249,7 @@ meet now; a bound on every allocation is measured before it is promised.
 its path, its queues, its texture-heap alignment, its copy granularity, its
 timestamp precision and valid bits, its root alignment, its largest timeline
 step, whether readback memory is cached, its optional formats and features
-(mesh shading and 32-bit atomics among them) and its limits in one
+(mesh shading, 32-bit atomics and `largeIndices` among them) and its limits in one
 capability record, and after a loss whether the drain is established. A
 capability that a backend cannot measure **must** be reported as absent
 rather than with a placeholder value. A program **must

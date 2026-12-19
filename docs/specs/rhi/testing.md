@@ -96,7 +96,16 @@ between 2026-12-12 and 2026-12-17.
    broken variants measure the checkers: the validation layer, the hardware
    and the debug mode. Each run records, per driver and scenario, whether
    the scenario ran, was skipped or cannot run there: lavapipe has no
-   compute-only queue, so its cross-queue scenarios are skipped. Covers RHS,
+   compute-only queue, so its cross-queue scenarios are skipped. The correct
+   variants and their setup follow the rules as revised: an initialization is
+   followed by the barrier any transfer write needs, conflicting submissions
+   are ordered by a wait or by an observation of the earlier one (RHQ4), and
+   an alias scenario creates its textures again in every iteration (RHM8,
+   RHM9). P3's scenarios and harness, and P1's texture-upload tests, are
+   migrated to those rules before the corpus gates a slice; setup and two
+   consecutive alias iterations then run under the debug mode without
+   clearing its history, the corrected variants are clean (RHV5), and
+   deleting each edge in turn reports the pair it ordered. Covers RHS,
    RHV3, RHV5.
 5. **Interval-set models.** Seeded random operation sequences on each range
    allocator are checked after every step against a set of intervals, for
@@ -117,7 +126,11 @@ between 2026-12-12 and 2026-12-17.
    that must report it. Covers RHQ5–RHQ9, RHQ12 and RHQ15: a `waitIdle` made to fail repeatedly
    must release nothing, and one that never succeeds must leave the device
    quarantined. Destroying between the loss and the drain must release no
-   native object until the drain, then each once, children first (RHQ8). It cannot show what
+   native object until the drain, then each once, children first (RHQ8). Host quiescence (RHQ16): a waiter
+   paused after the driver returns, and a native callback paused before it
+   publishes its status, are each raced against a destroy, a failed drain
+   and quarantine; no released host state may be touched, and each admitted
+   wait must return exactly once. It cannot show what
    a real GPU hang does, nor that a driver's drain is complete.
 9. **The programmer-error corpus** (planned). One program per error RHV4
    lists, each with a correct twin differing only in that error. The debug
@@ -128,8 +141,10 @@ between 2026-12-12 and 2026-12-17.
     past the live-heap limit, a depth-stencil state at its creation. The
     caller must see the failure value and unchanged state. Failures inside a
     recording poison it (RHC11), and failures at each step of a submission
-    give the outcome RHQ14 names. Covers RHG1, RHD3, RHM5, RHP7, RHC11 and
-    RHQ14.
+    give the outcome RHQ14 names. Each exit of RHW9's table is injected,
+    a repeated cleanup failure included, with the signal cycles, waits,
+    releases and fence arms counted: progress resumes or the presenter is
+    quarantined. Covers RHG1, RHD3, RHM5, RHP7, RHC11, RHQ14 and RHW9.
 11. **Binary mismatch** (planned). PSO creation from a binary of each other
     path, from a truncated binary, and with a stated workgroup size that
     differs from the module's: a binary of another container, a truncated one,
@@ -204,7 +219,10 @@ between 2026-12-12 and 2026-12-17.
 23. **Trace models** (planned). Small programs, each with a correct twin,
     run first through a CPU model of events and permitted outcomes that
     enumerates their schedules, failure edges included, and then on every
-    path, with readback after an observation:
+    path, with readback after an observation. Before any slice relies on a
+    trace, two readers classify it independently and must agree on its
+    legality, the owner of each release, the outcomes, the native cleanup
+    and the expected coverage:
     - **S1:** write X, barrier compute to compute, read X; remove each access
       scope in turn; repeat as read then write with empty access kinds, and
       as two writes. Write–read and write–write need visibility, read–write
@@ -220,29 +238,43 @@ between 2026-12-12 and 2026-12-17.
     - **S4:** record the reader first on another thread, then submit writer,
       barrier and reader; narrow the barrier's destination to the vertex
       stage while a fragment shader reads (RHQ2, RHS1).
-    - **S5:** lanes take distinct output elements by a 32-bit atomic
-      increment, against plain increments and against a relaxed flag that
-      publishes a payload (RHP12).
+    - **S5:** two workgroups of 64 lanes take output elements by a 32-bit
+      atomic fetch-add, and the results must be a permutation of 0–127.
+      Plain and mixed increments of one word, and a relaxed flag publishing
+      a payload, are classified illegal by the model and never executed
+      (RHP12, commands section 2).
     - **L1:** one of two readers delayed, a third recording discarded, a
       texture and its copied slot retired together, then the offset and the
       slot reused: the latest use wins, and no old incarnation samples new
-      data (RHG7, RHQ10, RHM10).
+      data (RHG7, RHQ10, RHM10). L1 needs the retiring slot allocator and
+      runs from R4.
     - **L2:** a late read of an old texture on another queue, then a new
       texture initialized over part of its placement; vary the offset, the
       heap and the wait (RHM8, RHM9).
+    - **L3:** a submission writes X and signals (T, 1); the CPU observes it,
+      returns X's range to an arena, destroys T, allocates Y over the same
+      bytes, and another queue writes Y: legal, and with the observation
+      removed, a hazard (RHQ4, RHI-D18). A draw reads slot S naming A; S is
+      rewritten to B before the submission and A destroyed: legal, and
+      destroying B instead is an error (RHC2, RHI-D19). An unchanged live
+      range written by two submissions without a wait is a hazard, and a
+      pointer the GPU wrote and a later draw follows is incomplete coverage.
     - **F1:** inject each failure of a submission — before reservation, in
       the driver's submit, after acceptance, in later feedback — and of a
       present — acquire, submit, fence reset, display borrow, present —
       each also raced with a cancellation; the outcome, the pending uses,
       the fence states and the native destructions must match the model
-      (RHQ14, RHQ11, RHW9).
+      (RHQ14, RHQ11, RHW9). The submission half runs from R2, the present
+      half from R5.
     - **F2:** a release that calls its retire queue under the debug mode; a
       collection whose second timeline's query fails, then a loss (RHQ10,
       RHQ12).
     - **P1:** two windows on one device, an independent resize and pause, a
       repeated image index, a lost surface, a failed borrow and a rebuild:
       no stale lease, no unwaited semaphore, the other window survives, and
-      a paused acquire makes no native call (RHW2, RHW7, RHW9).
+      a paused acquire makes no native call; the same image index
+      reacquired gets a new serial, and a recorded use of the old lease is
+      reported (RHW2, RHW7, RHW9).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
@@ -260,19 +292,41 @@ between 2026-12-12 and 2026-12-17.
     Slang and Metal, with arrays, matrices and triples: generated offsets
     and the shaders' reflection match golden bytes, and readback of a
     GPU-generated root matches the CPU's packing. Roots at a heap's base
-    plus 4, null after a valid root, and indices past `0x80000000` are each
-    checked against a CPU oracle before any GPU run (RHP3, RHP11).
+    plus 4 and null after a valid root are checked against a CPU oracle
+    before any GPU run. The compiled address arithmetic of each module, read
+    from its disassembly, is checked against a CPU model at the indices
+    `0x7fffffff`, `0x80000000` and `0xffffffff`, without dereferencing an
+    invalid address: a portable module must compute the first exactly, and
+    only a `largeIndices` module may use the others. A native run past 2^31
+    runs only where the heap is that large, and requires the pointer plus
+    the offset plus the access width to fit (RHP3, RHP11).
 27. **Timeline order** (planned). A queue gated by a controllable event
     signals value 1 while another queue tries to signal 2 on the same
     timeline: the debug mode reports it at the second submission. Values that
     do not increase, pending values farther apart than `maxTimelineStep`,
-    and waits for points no accepted submission signals
-    are each reported (RHQ3).
+    and waits for points no accepted submission signals and not yet reached
+    are each reported, and a wait for the initial value is not (RHQ3). The
+    two-queue cases run natively on a device with two queues (RADV) and
+    through the model where a driver has one (lavapipe).
 28. **Ownership models** (planned). The interval-set models of oracle 5 run
     over compositions whose parents overlap, which must refuse to be built,
     and over double frees before and after the units are reused: the first
-    refused, the second outside the contract (RAL17).
-29. **Allocation instrumentation** (planned). Allocation hooks on every
+    refused, the second outside the contract (RAL17). It includes the two
+    witnesses an independent review ran against P7 on 2026-12-19, in debug
+    and optimized builds: a retirement repeated after the first reached the
+    parent and before reuse must be refused with the queue unchanged, and
+    the slot must stay unavailable to other owners; and a free repeated
+    inside a range merged with free neighbours on both sides must be
+    refused, with `available` and the interval set unchanged, on dense and
+    paged tables (RAL10, RAL15, RAL17).
+29. **Profile conformance** (planned). One field of a resumed pass changed
+    at a time (render area, load operation, clear value); an indirect draw
+    of count two whose records the shader tells apart by draw index; a
+    texture description whose memory requirements exclude the texture
+    heap's memory; and each feature of RHB1 and RHB16 hidden in turn: each
+    is refused or reported as the requirement says, never run (RHC5, RHC6,
+    RHM7, RHB3, RHB16).
+30. **Allocation instrumentation** (planned). Allocation hooks on every
     domain — the host allocator, `malloc`, the backend's pools — count what
     recording, submission and presentation allocate, cold, warm and one
     past each reservation; the last must fail before committing (RHG8,
@@ -297,9 +351,9 @@ The runs are the T-numbers of [section 2](#_2-runs).
 | RHM3            | partial    | T1–T3       | `destroyGpuHeap`, `nga.api.gpuRange.fromHeap`: copies alias by construction; nothing detects a violation without the debug mode (a second destroy)                                                                                                                                                                                                                                                                                                                                                                    |
 | RHM4–RHM5       | unverified | —           | P4's friction list, rows 3–4; [P4a's bends](../../research/rhi/experiments/p4a-kosmickrisp/README.md#where-the-api-is-not-honoured), item 5; oracles 9 and 10                                                                                                                                                                                                                                                                                                                                                         |
 | RHM6            | verified   | T1–T3       | `createTextureHeap`: a heap of the size asked, with no CPU address in its type; `nga.textureCopy.pitchRoundTrips`                                                                                                                                                                                                                                                                                                                                                                                                     |
-| RHM7            | partial    | T1, T12     | `getTextureSizeAlign`, `createTexture`; Vulkan, both paths, RADV and lavapipe: `nga.textureHeap.placementOffsetsChecked` (aligned offsets succeed; misaligned, past-the-end and wrapping offsets return null; `textureHeapAlignment` a multiple). The Metal backend passes the offset to `newTextureWithDescriptor` unchecked                                                                                                                                                                                         |
-| RHM8            | partial    | T1–T3       | `initializeTexture`, recorded before first use in every test and painter; nothing detects a violation without the debug mode                                                                                                                                                                                                                                                                                                                                                                                          |
-| RHM9            | partial    | T6          | The aliasing scenarios of [`scenarios.d`](../../research/rhi/experiments/p3-sync/src/scenarios.d) pass on RADV and lavapipe; their broken variants never corrupted RDNA 4, so hardware cannot confirm the rule                                                                                                                                                                                                                                                                                                        |
+| RHM7            | partial    | T1, T12     | `getTextureSizeAlign`, `createTexture`; Vulkan, both paths, RADV and lavapipe: `nga.textureHeap.placementOffsetsChecked` (aligned offsets succeed; misaligned, past-the-end and wrapping offsets return null; `textureHeapAlignment` a multiple). The Metal backend passes the offset to `newTextureWithDescriptor` unchecked; no test places a texture whose memory requirements exclude the heap's memory (oracle 30)                                                                                               |
+| RHM8            | partial    | T1–T3       | `initializeTexture`, recorded before first use in every test and painter; nothing detects a violation without the debug mode. P3's harness and alias scenarios, and P1's texture uploads, follow no barrier after the initialization and reuse an aliased texture in the next iteration, so they must be migrated before they gate a slice (oracle 4)                                                                                                                                                                 |
+| RHM9            | partial    | T6          | The aliasing scenarios of [`scenarios.d`](../../research/rhi/experiments/p3-sync/src/scenarios.d) pass on RADV and lavapipe, but reuse a texture after another was initialized over it, which RHM9 now forbids (oracle 4); their broken variants never corrupted RDNA 4, so hardware cannot confirm the rule                                                                                                                                                                                                          |
 | RHM10           | partial    | T4, T10     | `TexturePlacement`, `TimelineClock`, `Retiring`; the repeat runs on lavapipe and RADV; retiring a texture and its slot in one call that queues both or neither is not exercised (oracle 14)                                                                                                                                                                                                                                                                                                                           |
 | RHD1–RHD2       | verified   | T1–T3, T12  | `createTextureDescriptorHeap`, `createSamplerDescriptorHeap`, `writeTextureDescriptor`, `copyTextureDescriptors`; `nga.shaderAbi.rootLayoutPointersDescriptorSlots` on RADV, lavapipe (both paths, T12), Metal and KK, and on MVK only with `NGA_EMULATION_IGNORE_LAYOUT_SUPPORT=1`: its 4,000-slot sampler heap is past MVK's reported 1,212-descriptor set                                                                                                                                                          |
 | RHD3            | unverified | —           | P4a's bends, item 3: a failed write reaches only the callback; oracle 10                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -316,11 +370,11 @@ The runs are the T-numbers of [section 2](#_2-runs).
 | RHP8            | partial    | T11         | `nga.rootData.dShader`: D shaders bind as Slang's for buffers on the heap path; no D textures, and no emulated-path or Metal D modules; oracle 17                                                                                                                                                                                                                                                                                                                                                                     |
 | RHP9            | partial    | T3, T5, T12 | The emulated-path headers and SPIR-V of [P4a's shader ABI](../../research/rhi/experiments/p4a-kosmickrisp/README.md#the-shader-abi); oracle 17. With every index non-uniform, the tests and P2's frames pass on RADV and lavapipe (T12); KK and MVK ran the shaders before that marking and must run them again                                                                                                                                                                                                       |
 | RHP10           | verified   | T2, T5      | [The Metal backend](../../research/rhi/experiments/p1-nga-port/src/nga/metal/backend.d); P1's tests and P2's frames on Metal; oracle 17                                                                                                                                                                                                                                                                                                                                                                               |
-| RHP11–RHP12     | unverified | —           | The Vulkan backend asserts a 16-byte root alignment and skips a null push, leaving the previous root in place; no atomics test; oracle 26                                                                                                                                                                                                                                                                                                                                                                             |
+| RHP11–RHP12     | unverified | —           | The Vulkan backend asserts a 16-byte root alignment and skips a null push, leaving the previous root in place; no atomics test. P5's `root_data.comp.spv` adds a 32-bit index straight into a signed pointer access chain, so an index from `0x80000000` addresses memory before the pointer; oracles 23 (S5) and 26                                                                                                                                                                                                  |
 | RHC1–RHC2       | partial    | T1–T3       | `createCommandPool`, `resetCommandPool`; the tests record one thread per pool, submit once, keep roots until the point and reset after it; nothing detects a violation without the debug mode                                                                                                                                                                                                                                                                                                                         |
 | RHC3            | verified   | T1–T3       | `beginRenderPass` asserts one to eight colour attachments and sets the viewport, scissor and depth-stencil defaults, which the render-continuation and painter draws rely on; a `set` call outside a pass is overwritten by the next `beginRenderPass`                                                                                                                                                                                                                                                                |
 | RHC4            | partial    | T2          | The Metal backend requires the rebind; the Vulkan backend accepts a dispatch without it; no PSO-less check (oracle 9)                                                                                                                                                                                                                                                                                                                                                                                                 |
-| RHC5            | partial    | T1–T3       | `nga.renderContinuation.parallelSegmentsTimestampsPoolReuse` submits its segments together, in order; nothing detects a violation without the debug mode                                                                                                                                                                                                                                                                                                                                                              |
+| RHC5            | partial    | T1–T3       | `nga.renderContinuation.parallelSegmentsTimestampsPoolReuse` submits its segments together, in order, with one description; nothing detects a violation, or a segment begun with another description, without the debug mode (oracle 30)                                                                                                                                                                                                                                                                              |
 | RHC6            | partial    | T1–T3       | `drawIndexed`, `drawIndirect`, `drawIndexedIndirect`, `dispatchIndirect` take GPU ranges: `nga.commandAddresses.indexedIndirectOffsetsAndStrides`; a range across heaps (RHM4) or off its argument's alignment is not checked                                                                                                                                                                                                                                                                                         |
 | RHC7            | partial    | T1          | `copyMemory`, `copyMemoryToTexture`, `copyTextureToMemory`; no texture-to-texture copy or blit (P2's findings, item 5)                                                                                                                                                                                                                                                                                                                                                                                                |
 | RHC8–RHC9       | partial    | T2, T3      | `writeTimestamp`, `readTimestamps`; `probe.timestamps.insideRenderPass` reproduces KK's zeros; unwritten entries read back as times, and no precision class is reported                                                                                                                                                                                                                                                                                                                                               |
@@ -341,17 +395,18 @@ The runs are the T-numbers of [section 2](#_2-runs).
 | RHQ12           | partial    | T8          | `RetireQueue`'s join returns `deviceLost` and holds releases; the caller's `waitIdle`, then `releaseAfterDrain`, runs them; injected loss only                                                                                                                                                                                                                                                                                                                                                                        |
 | RHQ14           | unverified | T8          | `submit` returns one error for every failure, including a failure after the native call accepted the work; oracle 10                                                                                                                                                                                                                                                                                                                                                                                                  |
 | RHQ15           | unverified | T8          | `injectWaitIdleFailures` makes `waitIdle` fail and be retried; no quarantine; oracle 8                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| RHQ16           | unverified | T8          | No prototype keeps a timeline's host state alive for a waiter woken by the loss, nor pins a commit-feedback handler's context; oracle 8                                                                                                                                                                                                                                                                                                                                                                               |
 | RHW1            | partial    | T7          | `Presenter`: one window per run on X11 and Wayland; several windows, a lost surface, and AppKit, Android and Win32 surfaces never ran                                                                                                                                                                                                                                                                                                                                                                                 |
 | RHW2–RHW7       | partial    | T7, T8      | `Presenter`, `AcquireResult`, `waitPresented`, `submitExtended`; Vulkan only, on Xvfb, Weston and headless Weston; no Metal presenter (Q8). No lease or acquisition serial; after a loss the presenter is recreated, not reattached (RHW7)                                                                                                                                                                                                                                                                            |
 | RHW8            | partial    | T7          | `PresenterDesc` takes the mode at creation; a mode the surface lacks falls back instead of failing; oracle 22                                                                                                                                                                                                                                                                                                                                                                                                         |
 | RHW9            | unverified | T7          | `Presenter` reports a failure to borrow the display after the submission was accepted as a failed present, and marks a present pending whatever it returned but loss, so a failed present can leave its fence unsignalled; oracle 23 (P1)                                                                                                                                                                                                                                                                             |
 | RHB1–RHB2       | verified   | T1          | [The Vulkan backend](../../research/rhi/experiments/p1-nga-port/src/nga/vulkan/backend.d); oracle 18                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | RHB3–RHB9       | partial    | T3, T5, T12 | `usesHeapEmulation`, `heapEmulationCounts`; the emulated path also passes on RADV and lavapipe (T12); the path is chosen by build configuration and environment, not by device creation against RHB16's predicates; oracle 18                                                                                                                                                                                                                                                                                         |
-| RHB10–RHB13     | verified   | T2, T5      | The Metal backend; P1's tests on Metal, except the timestamp entry the driver leaves unwritten; oracle 18                                                                                                                                                                                                                                                                                                                                                                                                             |
+| RHB10–RHB13     | partial    | T2, T5      | The Metal backend; P1's tests on Metal, except the timestamp entry the driver leaves unwritten. RHB12 now covers every pair of stages, and the hazard corpus never ran on Metal; oracle 18                                                                                                                                                                                                                                                                                                                            |
 | RHB14           | partial    | T2, T3      | The Metal and `-di` configurations of [P1's recipe](../../research/rhi/experiments/p1-nga-port/dub.sdl); Metal is the default without a presenter; oracle 18                                                                                                                                                                                                                                                                                                                                                          |
 | RHB15           | partial    | T4, T5      | Within tolerance on RADV, lavapipe, Metal and KK but for text-lab's loupe (no blit); the corpus part is RHS7's gap                                                                                                                                                                                                                                                                                                                                                                                                    |
 | RHB17           | unverified | T8          | The prototypes treat `vkDeviceWaitIdle`'s return after an injected loss as the drain; no Metal drain; oracle 8                                                                                                                                                                                                                                                                                                                                                                                                        |
-| RHB16           | unverified | —           | `inspectCandidate` checks the heap path's extensions and features; the emulated path's predicates are not checked at creation; oracle 16                                                                                                                                                                                                                                                                                                                                                                              |
+| RHB16           | partial    | T12         | `inspectEmulationCandidate` checks most of the emulated path's predicates, `descriptorBindingUpdateUnusedWhilePending` included, on the path the build selects; device creation does not select between the paths, nor check `multiDrawIndirect`; oracles 16 and 30                                                                                                                                                                                                                                                   |
 | RHV1, RHV4      | unverified | —           | [P3's recommendation](../../research/rhi/experiments/p3-sync/README.md#the-validation-question); oracles 9 and 15                                                                                                                                                                                                                                                                                                                                                                                                     |
 | RHV2–RHV3       | partial    | T6          | `Tracker` in [`tracker.d`](../../research/rhi/experiments/p3-sync/src/tracker.d); accesses declared by the harness, not by pipelines; oracle 19. Its replay is not RHV3's: a wait by an unrelated queue clears a hazard for every queue, a first read of an uninitialized texture goes unreported, and two heaps' textures at one offset collide (oracle 25)                                                                                                                                                          |
 | RHV5            | partial    | T6          | `Tracker`: 25 of 25 broken variants, none of the correct ones; no programmer-error corpus                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -363,13 +418,13 @@ The runs are the T-numbers of [section 2](#_2-runs).
 | RAL4–RAL5       | verified   | T9          | `HostArray`, `MaskedArray`; `safety.tupleofYieldsNothingToReadThrough`, `safety.reviewSequencesDoNotCompile`, `safety.trustedMembersRestOnSystemFields`, `safety.booksStayWithTheirHost`, `safety.constructorCalledAgain`, `safety.onlyPlainValues`, `safety.hooksThatThrow`, `bound.failedPlacementKeepsEarlierUndo`, `compose.everyPairTwoDeep`                                                                                                                                                                     |
 | RAL6            | verified   | T9          | `tryRoundUp`, `granulesOf`; the model tests; `extent.checkedArithmetic`, `bump.expandNearUlongMax`, `bitmap.hugeRequestsNeverWrap`, `offsetHeap.hugeRequestsAndWideAlignments`, `tlsfHeap.hugeRequestsNeverWrap`, `tlsfHeap.alignedPaddingPast32Bits`, `combinators.segregator.expandNearUlongMax`                                                                                                                                                                                                                    |
 | RAL7–RAL9       | verified   | T9          | `BumpRange`, `BitmapBlocks`, `OffsetHeap`; `model.bumpRange`, `bump.alignedPaddingPinsEarlierExtents`, `model.bitmapBlocks.heap`, `model.offsetHeap.bytes`, `offsetHeap.alignedAllocateIsComplete`, `offsetHeap.capFailsAlignedRequests`; `equivalence.bitmapBlocksVsPhobosBitmappedBlock`; [placements](../../research/rhi/experiments/p7-range-alloc/results/bench-d.txt)                                                                                                                                           |
-| RAL10           | partial    | T9          | `Retiring`; `model.retiring`, `retiring.parentRefusesOutOfOrderFree`, `retiring.refusedWhenAlreadyDue`, `retiring.overBoundReleasesOnce`, `retiring.failedRequestStillCollects`, `retiring.voidClockOverBound`, `retiring.allocateAllAndExpandCollectFirst`, `equivalence.retiringAtReachedPointsIsTheParent`; the prototype keeps a refused free and offers it again, which RAL10 now forbids: a refused free is dropped (oracle 28)                                                                                 |
+| RAL10           | partial    | T9          | `Retiring`; `model.retiring`, `retiring.parentRefusesOutOfOrderFree`, `retiring.refusedWhenAlreadyDue`, `retiring.overBoundReleasesOnce`, `retiring.failedRequestStillCollects`, `retiring.voidClockOverBound`, `retiring.allocateAllAndExpandCollectFirst`, `equivalence.retiringAtReachedPointsIsTheParent`; the prototype keeps a refused free and offers it again, which RAL10 now forbids: a refused free is dropped, and a retirement of an extent not live in the parent is refused at admission (oracle 28)   |
 | RAL11           | verified   | T9          | `Bound`; `bound.texturesByRequirements`, `bound.exhaustedParentPlacesNothing`, `bound.failedPlacementAcquiresNothing`, `bound.failedPlacementKeepsEarlierUndo`, `bound.failedPlacementOverFrameRing`, `retiring.overBoundReleasesOnce`, `allocatorList.objectsGoBeforeTheirHeap`, `compose.everyPairTwoDeep`                                                                                                                                                                                                          |
 | RAL12–RAL13     | verified   | T9          | `AllocatorList`, `FrameRing`; `model.allocatorList`, `allocatorList.strideAndAlignment`, `allocatorList.spacesStayInTheirStride`, `allocatorList.objectsGoBeforeTheirHeap`, `allocatorList.whatDropsAPendingSpace`, `frameRing.threeFramesInFlight`                                                                                                                                                                                                                                                                   |
 | RAL14           | partial    | T9          | `Segregator`, `StatsCollector`, `FallbackAllocator`; `combinators.statsCollector.counts`. A fallback over two parents with the same coordinates hands out one extent twice (RAL17); oracle 28                                                                                                                                                                                                                                                                                                                         |
-| RAL15           | verified   | T9          | `TlsfHeap`, `MaskedView`; `model.tlsfHeap.bytes`, `model.tlsfHeap.paged`, `tlsfHeap.alignedAllocateIsComplete`, `tlsfHeap.maxAllocationsAndBookkeeping` (both formulas, a power-of-two cap), `tlsfHeap.paged.leafExhaustion`, `tlsfHeap.paged.foreignExtentInAnUnmadeLeaf`, `equivalence.tlsfHeapPlacesAsOffsetHeap`; [placements](../../research/rhi/experiments/p7-range-alloc/results/bench-d.txt)                                                                                                                 |
-| RAL16           | verified   | T9          | [`bench-d.txt`](../../research/rhi/experiments/p7-range-alloc/results/bench-d.txt) against [`bench-cpp.txt`](../../research/rhi/experiments/p7-range-alloc/results/bench-cpp.txt), checked by `checkRal16`: net 100.5–136.4 against 107.1–152.9 instructions (6.2–10.8 % fewer), 6.2–18.3 against 8.1–19.9 ns, the same failures and placements; the empty loops: 5.6–5.7 (C++), 6.6–6.8 (D) instructions; one machine, one run                                                                                       |
-| RAL17           | partial    | T9          | `OffsetHeap` reports a double free (RAL9); `TlsfHeap` refuses a free whose first or last granule already bounds a free range, which catches most double frees but not all; `FallbackAllocator` does not require disjoint spaces; oracle 28                                                                                                                                                                                                                                                                            |
+| RAL15           | partial    | T9          | `TlsfHeap`, `MaskedView`; `model.tlsfHeap.bytes`, `model.tlsfHeap.paged`, `tlsfHeap.alignedAllocateIsComplete`, `tlsfHeap.maxAllocationsAndBookkeeping` (both formulas, a power-of-two cap), `tlsfHeap.paged.leafExhaustion`, `tlsfHeap.paged.foreignExtentInAnUnmadeLeaf`, `equivalence.tlsfHeapPlacesAsOffsetHeap`. The heap has no `isLive` and accepts a free repeated inside a merged free range, in debug and optimized builds (oracle 28)                                                                      |
+| RAL16           | partial    | T9          | [`bench-d.txt`](../../research/rhi/experiments/p7-range-alloc/results/bench-d.txt) against [`bench-cpp.txt`](../../research/rhi/experiments/p7-range-alloc/results/bench-cpp.txt), checked by `checkRal16`: net 100.5–136.4 against 107.1–152.9 instructions (6.2–10.8 % fewer), 6.2–18.3 against 8.1–19.9 ns, the same failures and placements; measured without the exact double-free detection RAL17 now requires, so R1 measures again (RHI-D23)                                                                  |
+| RAL17           | partial    | T9          | `OffsetHeap` reports a double free (RAL9); `TlsfHeap` refuses a free whose first or last granule already bounds a free range, which misses a free repeated inside a merged range; `Retiring` refuses only a duplicate still queued, so a retirement repeated after the first reached the parent frees a later owner's slot; `FallbackAllocator` does not require disjoint spaces; oracle 28                                                                                                                           |
 
 ## 5. Limits of the evidence
 

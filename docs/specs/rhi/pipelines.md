@@ -83,29 +83,45 @@ and the generated D code **must** assert every field's offset, every array's
 stride and the struct's size.
 
 **RHP11: Addresses, indices and null.** A root address **must** be a
-multiple of the capability `rootAlignment`, at least 16, and lie in a live
-GPU heap of the same device. A PSO **must** state at creation
+multiple of the capability `rootAlignment`, which is at least 16, at least
+the root schema's alignment (RHP3) and at least every native minimum for
+the way the backend binds a root, and **must** lie in a live GPU heap of
+the same device. A PSO **must** state at creation
 whether its shaders read a root; a draw or dispatch whose PSO reads none
 **may** pass null, and the backend **must** then pass the shader a null
 address, never a previous draw's; any other null root is a programmer
 error. An access through a pointer **must** stay within the GPU heap the
 pointer points into (RHM4). Indices that step a pointer, and descriptor
-indices, **must** be unsigned 32-bit values, zero-extended before scaling,
-and the scaled offset **must not** overflow 64 bits.
+indices, **must** be unsigned 32-bit values. A portable shader **must** keep
+an index that steps a pointer below 2^31, and the pointer plus the index
+times the stride, plus the access's width, within the heap; the compiled
+address arithmetic **must** compute that sum without wrapping or sign
+extension. Indices from 2^31 up **may** be used only where the capability
+`largeIndices` is reported, by a module compiled for it, which **may** need
+`Int64`.
 
 _Rationale:_ Vulkan requires a pushed address read as a uniform or storage
 block to meet the device's minimum alignment for that kind of block, so a
 root placed at a heap's base plus 4 is invalid even though its layout is
 right. A sign-extended index past `0x80000000` addresses memory before the
-pointer.
+pointer: the D shader compiler adds a 32-bit index straight into
+`OpPtrAccessChain`, whose element operand is signed, so at stride 4 the
+index `0x80000000` addresses 8 GiB before the pointer instead of after it.
+A buffer-only module may not need `Int64` on the heap path (RHP2), which
+rules out widening every index.
 
 **RHP12: Atomics and invocations.** The invocations of one draw or dispatch
 **must** be treated as unordered. A shader **may** use atomic operations
-only on naturally aligned 32-bit integers in GPU heap memory, with relaxed
-ordering, and only where the capability record reports them. An atomic
-increment **must not** be relied on to publish other data, and no
-invocation **may** wait for another workgroup's progress. Data one dispatch
-publishes for another **must** cross a barrier (RHS1).
+only on naturally aligned 32-bit integers in GPU heap memory — add,
+exchange, compare-exchange, minimum, maximum, and, or and xor, each
+returning the previous value — with relaxed ordering at device scope, and
+only where the capability record reports them. Overlapping accesses of
+invocations of one command, one of them a write, **must** all be such
+atomics ([section 2 of commands](./commands.md#_2-synchronization)). An atomic **must not** be relied on to publish
+other data, and no invocation **may** wait for another workgroup's
+progress. Data one dispatch publishes for another **must** cross a barrier
+within a submission (RHS1), or a wait or an observation between
+submissions (RHS5).
 
 **RHP4: Workgroup size.** A compute PSO's workgroup size **must** equal the
 size the shader was compiled with. Where the binary records it, the backend

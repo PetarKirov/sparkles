@@ -47,7 +47,9 @@ or writes through it, and over how many bytes or slots; and to mark a
 declaration _conservative_, a superset of what the shader may touch. A
 pipeline with no declaration, or one whose root is written by the GPU,
 **must** contribute _incomplete coverage_ (RHV8), reported once per
-pipeline, never an empty access set.
+pipeline, never an empty access set. A declaration is trusted as given: a
+field of a declared root that the declaration leaves out is not tracked,
+and an access through it is outside the debug mode's view.
 
 _Rationale:_ The tracker can only be as sound as the declarations. Typed
 GPU pointers in D roots can derive them; where no typed root exists, the
@@ -65,8 +67,9 @@ report every conflicting pair that no barrier chain or wait chain orders,
 grouped into one diagnostic per pair of commands. It **must** also check
 the aliasing rule of [RHM9](./memory.md#_2-texture-heaps-and-placement).
 
-**RHV8: Three kinds of report.** Every report **must** be one of: a
-_hazard_, a conflict between accesses that are exact; a _possible hazard_,
+**RHV8: Kinds of report.** Every report **must** be either an _API
+error_, a programmer error of RHV4 that is not a conflict, or one of three
+synchronization reports: a _hazard_, a conflict between accesses that are exact; a _possible hazard_,
 a conflict that involves a conservative declaration; or _incomplete
 coverage_, naming the pipeline, the host accesses left unannounced without host
 tracking (RHV9) or the exhausted debug capacity that left part of a submission unseen. A
@@ -78,8 +81,8 @@ with the debug mode. With it selected, the program promises to announce
 each CPU read or write of mapped memory, by range, and the debug mode
 **must** check every announced access against accepted submissions
 ([RHS4](./commands.md#_2-synchronization)); an unannounced access is a
-programmer error outside its view. Without it, each submission that reads
-memory the CPU can map **must** get one incomplete-coverage report. The
+programmer error outside its view. Without it, each submission that reads or
+writes memory the CPU can map **must** get one incomplete-coverage report. The
 debug mode **must** treat an observation of a point (RHQ4) as known to
 every host thread; handing it from one thread to another is the program's.
 The corpora (RHV5) run with host tracking selected.
@@ -100,18 +103,21 @@ never written, or naming a slot a destroyed texture invalidated (RHD7,
 RHD8); a slot or memory written by the CPU while an accepted submission
 reads it (RHD4, RHS4); a texture read before `initializeTexture` (RHM8); an
 object destroyed while a pending submission, or a recorded command buffer
-not yet discarded, uses it (RHG4, RHG7); a misaligned or null root (RHP11);
+not yet discarded, uses it (RHG4, RHG7); a misaligned root, or a null root for a PSO that reads one (RHP11);
 a signal of another queue's timeline, a value that does not increase, or a
-wait for a point no accepted submission signals (RHQ3); a presented image
-used past its lease (RHW2); and a release that calls its own retire queue
+wait for a point that no accepted submission signals and that is not
+already reached (RHQ3); a handle of an ended lease recorded or submitted
+(RHW2); and a release that calls its own retire queue
 (RHQ10).
 
 **RHV5: Corpus acceptance.** On the [hazard
 corpus](../../glossary.md#hazard-corpus), the debug mode **must** report
-at least one hazard for every broken variant, and nothing on any correct
-one. On a programmer-error corpus — one program per error RHV4 lists, each
+at least one hazard for every broken variant, and be _clean_ on every
+correct one: no API error, hazard or possible hazard, and exactly the
+incomplete-coverage reports the scenario's recorded expected coverage
+lists. On a programmer-error corpus — one program per error RHV4 lists, each
 with a correct twin that differs only in that error — it **must** report
-each error in one diagnostic, at the offending command, and nothing on the
+each error in one diagnostic, at the offending command, and be clean on the
 twins. Each run **must** record, per driver and scenario, whether the
 scenario ran, was skipped, or could not run there.
 

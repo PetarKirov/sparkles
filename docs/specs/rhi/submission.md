@@ -84,6 +84,22 @@ retire queue rely on. An observation on one
 thread certifies nothing to another until the host orders the two threads,
 as with any shared data.
 
+An observation also ends the history of what it certifies. Every
+submission accepted after the observation, on any queue, **must** be
+ordered after the certified work, its accesses included, as if it waited
+for the observed point, and the backend **must** make that hold without the
+program naming the point. Memory whose every use an observation certified
+**may** be reused by any later submission, even after the timeline that
+ordered its uses is destroyed: a new lifetime of those bytes starts, and no
+conflict with an access before the observation remains.
+
+_Rationale:_ Without the boundary, recycled memory would carry wait edges
+to every timeline that ever touched it, and a program could neither destroy
+a timeline nor reuse an arena without keeping them. A Vulkan backend meets
+it with what the semaphore's signal makes available, or, if that does not
+suffice for a later submission's reads, a memory barrier at the start of
+each submission; slice R2 settles which.
+
 **RHQ14: Submission outcomes.** `submit` **must** return one of three
 outcomes:
 
@@ -160,15 +176,38 @@ the memory behind it, to the drain; once it is established, a destroy
 releases both at once. Deferred native releases **must** run children before
 parents: views before their textures, textures before their texture heap,
 everything before the device. Destroying the device before its drain is established
-**must** quarantine it (RHQ15). To continue,
+**must** quarantine it (RHQ15). The loss lifts the restrictions on GPU use
+only; the host-side state a destroy releases is governed by RHQ16. To continue,
 the program **must** create a new device and remake its heaps, textures,
 descriptor heaps, PSOs, depth-stencil states and command pools. Presenters
 **must** survive, and be reattached to the new device once the old one's
 drain is established ([RHW7](./presentation.md#requirements)).
 
+**RHQ16: Host state outlives its calls.** A destroy, on a live or a lost
+device, **must not** release an object's host-side state while a call on
+that object is in progress or a native callback may still reach it. A call
+in progress is one admitted before the destroy: on a lost device it returns
+promptly (RHQ5), and the destroy **must** wait for it to leave the object,
+not for the GPU. A native callback, such as Metal's commit feedback,
+**must** hold its own reference to the state it reports to, released only
+after the callback has run or the native object has been released; under
+quarantine (RHQ15) that state lives for the rest of the process. A `submit`
+in progress when the loss is observed **must** publish its outcome (RHQ14),
+accepted or uncertain, before a destroy of its queue or of a timeline it
+signals proceeds, and each admitted wait **must** return exactly once.
+
+_Rationale:_ A thread woken from an infinite wait by the loss still runs
+through the timeline's wrapper on its way out, and a feedback handler can
+arrive after quarantine. Deferring the native handle keeps the GPU's view
+alive, not the host's; exclusive destruction of the device orders nothing
+between a child's destroy and a call on that child.
+
 **RHQ9: Injected loss.** Test builds **must** be able to mark a device lost
 on demand, with the same observable effects as a real loss, and to make
-`waitIdle` fail a chosen number of times.
+`waitIdle` fail a chosen number of times. They **must** also be able to
+pause a waiter after the driver returns and a native callback before it
+publishes its status, so that a destroy, a failed drain and quarantine can
+be raced against each (RHQ16).
 
 _Rationale:_ No software driver loses a device, and a real GPU hang on a
 workstation resets the display too. Without injection the loss path is
@@ -202,7 +241,9 @@ and then run every release whose point is reached. A cancelled job is joined,
 never forgotten: memory a submission reads **must** be released only after its
 point is reached. Cancellation **must** stop new submissions of the job
 before the join, and join every point an accepted submission of the job
-signals (RHQ14).
+signals (RHQ14), including a submission that was in progress when
+admission closed and is accepted afterwards. No release **may** run because
+of the cancellation alone.
 
 **RHQ12: Join on a lost device.** A join or collection that observes the
 loss **must** return `deviceLost` and hold every release it had not found due
