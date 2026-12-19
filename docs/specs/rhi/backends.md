@@ -126,14 +126,14 @@ clip space and pixel results match the Vulkan backends'.
 returning `VK_SUCCESS` or `VK_ERROR_DEVICE_LOST` on the lost device
 **must** be what establishes the drain
 ([RHQ6](./submission.md#_2-device-loss)). On Metal, the drain **must** be
-established only once every committed command buffer has reported its
-completion or its error; until then it is not.
+established only once every commit has reported its completion or its
+error; until then it is not.
 
 _Rationale:_ Vulkan promises only that the wait returns in finite time
 after a loss, not that the device has stopped; treating its return as the
 drain is an assumption, tracked by
 [open question Q6](./decisions.md#q6-importing-caller-memory). Metal has no
-device-wide wait, but reports the end of each command buffer.
+device-wide wait, but reports the end of each commit.
 
 **RHB14: Build-time selection.** A build for macOS **must** select the Metal
 backend by default if that backend provides a presenter

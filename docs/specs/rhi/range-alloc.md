@@ -205,7 +205,8 @@ counted, reported and dropped, never offered again, so that it cannot free
 an extent handed out since; a collection **must** report how many it
 dropped, and
 **must** take an entry out of the queue before its parent sees it, so that
-a parent that throws cannot have it returned twice.
+a parent that throws cannot have it returned twice. Retiring an extent that is already queued **must** be refused, so a
+free counts as made when it is retired.
 Its parent **must** declare that it frees any live extent in any order
 (`freesInAnyOrder`); a retiring allocator over a parent that frees only its
 newest extent, a bump range among them, **must not** compile, and such a

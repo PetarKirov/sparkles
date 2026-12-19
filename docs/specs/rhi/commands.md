@@ -98,7 +98,7 @@ pass boundaries until the command buffer ends. Nothing set in one command
 buffer **must** carry into another. Two draws of one render pass **must not** make conflicting accesses
 (RHS1) other than through the pass's attachment operations, which
 rasterization order keeps (RHS2), and no draw **may** sample, read or write
-as storage a texture bound as an attachment of its pass. A program that
+as storage a texture bound as an attachment its pass writes. A program that
 needs either ends the pass, records a barrier and begins a pass that loads
 the attachments.
 
@@ -212,9 +212,9 @@ ordered across its draws by the rasterization order of the native API.
 
 **RHS3: Results for the CPU.** For the CPU to read data a submission wrote,
 the submission **must** end the writes with `barrier(…, Stage.host,
-Access.hostRead)`, and the CPU **must** observe the submission's completion
-point ([RHQ4](./submission.md#_1-queues-and-submissions)), by a wait or a
-query, before reading. An observation **must** be the only way the CPU
+Access.hostRead)`, and the CPU **must** observe a point that certifies the submission
+([RHQ4](./submission.md#_1-queues-and-submissions)), by a wait or a query,
+before reading. An observation **must** be the only way the CPU
 learns of GPU completion.
 
 **RHS4: The CPU against work in flight.** The CPU **must not** make an

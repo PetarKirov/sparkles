@@ -198,7 +198,8 @@ zero-allocation budget is measured before it is promised.
 **State:** accepted (owner, 2026-12-19) · **Revisit:** Q6.
 
 Only a `waitIdle` that returns `deviceLost` after the driver reports the
-device idle establishes the drain (RHQ6). A drain that cannot be
+device idle establishes the drain (RHQ6), as each backend defines it
+(RHB17). A drain that cannot be
 established quarantines the device's memory for the rest of the process
 (RHQ15); no timeout authorizes reuse. Restarting the process is the
 program's alternative when it cannot afford the retained memory.
@@ -268,7 +269,7 @@ visibility rule.
 
 ### Q6: Importing caller memory
 
-**Affects:** RHM1, RHQ6, RHQ12. **Resolver:** the owner, with `sparkles:image`.
+**Affects:** RHM1, RHQ6, RHQ12, RHB17. **Resolver:** the owner, with `sparkles:image`.
 **Blocks:** the image library's zero-copy path.
 
 RHQ6 makes `waitIdle` on a lost device return only once the driver reports

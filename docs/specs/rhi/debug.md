@@ -68,8 +68,8 @@ the aliasing rule of [RHM9](./memory.md#_2-texture-heaps-and-placement).
 **RHV8: Three kinds of report.** Every report **must** be one of: a
 _hazard_, a conflict between accesses that are exact; a _possible hazard_,
 a conflict that involves a conservative declaration; or _incomplete
-coverage_, naming the pipeline, the unannounced host access or the
-exhausted debug capacity that left part of a submission unseen. A
+coverage_, naming the pipeline, the host accesses left unannounced without host
+tracking (RHV9) or the exhausted debug capacity that left part of a submission unseen. A
 submission with incomplete coverage **must never** be reported as free of
 hazards.
 
@@ -80,7 +80,9 @@ each CPU read or write of mapped memory, by range, and the debug mode
 ([RHS4](./commands.md#_2-synchronization)); an unannounced access is a
 programmer error outside its view. Without it, each submission that reads
 memory the CPU can map **must** get one incomplete-coverage report. The
-corpora (RHV5) run with host tracking selected.
+debug mode **must** treat an observation of a point (RHQ4) as known to
+every host thread; handing it from one thread to another is the program's.
+The corpora (RHV5) run with host tracking selected.
 
 _Rationale:_ A word written and restored between two library calls while a
 reader is pending leaves every snapshot the library could take unchanged.
