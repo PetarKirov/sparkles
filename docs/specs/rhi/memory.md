@@ -109,8 +109,10 @@ returns undefined values; it is not a programmer error.
 **RHM9: Aliasing.** A texture **may** be placed over bytes that another
 texture used. The new texture's `initializeTexture` **must** be ordered
 after every access to the old texture whose placement overlaps it, reads
-included, by a barrier within a submission or by timeline waits across
-submissions ([RHS1, RHS5](./commands.md#_2-synchronization)). After that
+included, by a barrier within a submission, by timeline waits across
+submissions, or by an observation of their points before the
+initialization is submitted ([RHS1, RHS5](./commands.md#_2-synchronization),
+[RHQ4](./submission.md#_1-queues-and-submissions)). After that
 initialization the old texture and its views **must not** be used again,
 and the old texture **may** only be destroyed; a texture to be used again
 over those bytes is created again, since nothing reactivates one. A

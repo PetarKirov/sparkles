@@ -114,7 +114,9 @@ each, whose GPU address is the heap's, in one residency set that every queue
 uses. The root **must** be argument-table slot 0, the texture heap's base
 resource identifier slot 1 and the sampler heap slot 2. Texture descriptor
 heaps **must** be texture view pools whose resource identifiers are
-contiguous. Timelines **must** be shared events.
+contiguous. Timelines **must** be shared events, and each queue **must** have a
+completion event of its own, which it signals after every operation
+admitted to it, commits and event waits and signals alike.
 
 **RHB12: Barriers.** A barrier **must** give the ordering and visibility of
 [RHS1](./commands.md#_2-synchronization) for every pair of stages it names,
@@ -133,7 +135,7 @@ returning `VK_SUCCESS` or `VK_ERROR_DEVICE_LOST` on the lost device
 ([RHQ6](./submission.md#_2-device-loss)). On Metal, the drain **must** be
 established only once the last operation admitted to each queue is proved
 finished: a commit by its feedback, and an event wait or signal outside any
-commit, such as an empty join's, by the queue's completion event reaching a
+commit, such as an empty join's, by the queue's completion event (RHB11) reaching a
 value signalled after it. A device where some queue's proof cannot be
 obtained **must** be quarantined (RHQ15).
 
