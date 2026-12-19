@@ -1923,7 +1923,7 @@
     "id": "timeline-point",
     "term": "timeline point",
     "summary": "A timeline semaphore and a value: a GPU counter that only grows, and the target a submission signals or a waiter waits for.",
-    "definition": "A pair of a timeline semaphore and a value. A submission signals one when its work completes; other submissions and the CPU wait for it. It is the only way work is ordered across submissions and observed by the CPU. See [submission](/specs/rhi/submission).",
+    "definition": "A pair of a timeline semaphore and a value. A submission signals one when its work completes; other submissions and the CPU wait for it. Each timeline belongs to one queue, so a reached value proves the work of every lower value complete. It is the only way work is ordered across submissions and observed by the CPU. See [submission](/specs/rhi/submission).",
     "authority": [
       {
         "text": "Sparkles: `sparkles:rhi` submission, timelines and device loss",
@@ -2042,7 +2042,7 @@
     "id": "completion-point",
     "term": "completion point",
     "summary": "The timeline point a submission signals once all of its work has finished.",
-    "definition": "The [timeline point](/glossary#timeline-point) every submission must name and signals after all its commands complete. Waiting for it is how the CPU and other submissions know the submission's memory is free to reuse. See [submission](/specs/rhi/submission).",
+    "definition": "The [timeline point](/glossary#timeline-point) every submission must name and signals after all its commands complete. Other submissions wait for it to order their work after; the CPU's observation of it, by a wait or a query, is how it knows the submission's memory is free to reuse. See [submission](/specs/rhi/submission).",
     "authority": [
       {
         "text": "Sparkles: `sparkles:rhi` submission, timelines and device loss",
@@ -2057,7 +2057,7 @@
     "term": "join",
     "aliases": ["joining"],
     "summary": "Waiting for a timeline point and then running every release that was waiting for it, so cancelled GPU work is never forgotten while it still uses memory.",
-    "definition": "The retire queue's operation: wait for a [completion point](/glossary#completion-point), then run the releases due at it. A cancelled job is joined, so memory a submission reads is freed only after the submission is done; on a lost device the join drains the device first. See [submission](/specs/rhi/submission#_3-retiring-and-joining).",
+    "definition": "The retire queue's operation: wait for a [completion point](/glossary#completion-point), then run the releases due at it. A cancelled job is joined, so memory a submission reads is freed only after the submission is done; on a lost device the join returns the loss and holds its releases until the program has drained the device and calls releaseAfterDrain. See [submission](/specs/rhi/submission#_3-retiring-and-joining).",
     "authority": [
       {
         "text": "Sparkles: `sparkles:rhi` submission, timelines and device loss",

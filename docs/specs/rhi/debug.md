@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: sparkles:rhi
-reviewed: 2026-12-14
+reviewed: 2026-12-19
 ---
 
 # `sparkles:rhi` — Debug mode
@@ -25,51 +25,93 @@ the contract then becomes a replay of each submission over address ranges.
 Whether a Vulkan validation layer of the project's own would add anything is
 [open question Q4](./decisions.md#q4-a-validation-layer-of-our-own).
 
+What the debug mode cannot know, it must not pretend to. A shader that picks
+a pointer from data the GPU wrote, or a CPU store into mapped memory that no
+call announced, leaves no trace in what the library sees; two programs, one
+racing and one not, can present it the same events. Its promise is
+therefore exact over the events it is given, and it says where its view is
+incomplete instead of reporting a program safe.
+
 ## 1. The tracker
 
 **RHV1: Enabling.** The debug mode **must** be selectable per device at
 creation and **must not** change any result a correct program observes when
-selected. When it is not selected, recording a draw **must** cost no more
-than 2 % over a build without the debug mode, measured as the median CPU
-time per draw of the per-draw benchmark (100 000 draws, median of 5 rounds
-of 15 runs) on the same machine.
+selected, timing excepted. When it is not selected, recording a draw
+**must** cost no more than 2 % over a build without the debug mode,
+measured as the median CPU time per draw of the per-draw benchmark
+(100 000 draws, median of 5 rounds of 15 runs) on the same machine.
 
 **RHV2: Declared accesses.** A pipeline **must** be able to declare, for each
 pointer and each descriptor-slot index in its root, whether the shader reads
-or writes through it, and over how many bytes or slots. The debug mode
-**must** treat an undeclared pipeline as reading and writing nothing, and
-**must** say so once per pipeline.
+or writes through it, and over how many bytes or slots; and to mark a
+declaration _conservative_, a superset of what the shader may touch. A
+pipeline with no declaration, or one whose root is written by the GPU,
+**must** contribute _incomplete coverage_ (RHV8), reported once per
+pipeline, never an empty access set.
 
 _Rationale:_ The tracker can only be as sound as the declarations. Typed
 GPU pointers in D roots can derive them; where no typed root exists, the
 declarations are the program's.
 
 **RHV3: Replay at submission.** At each submission, the debug mode **must**
-replay its command buffers over the address ranges they and their declared
-shader accesses touch, apply each barrier's scopes, and report every pair of
-conflicting accesses that no barrier or timeline wait orders. It **must**
-also check CPU accesses against the timeline points the CPU has waited for,
-and the aliasing rule of [RHM9](./memory.md#_2-texture-heaps-and-placement).
+replay its command buffers over the accesses they make — the ranges of
+their commands, the declared shader accesses, and the host accesses
+announced (RHV9) — keyed by device, heap and placement, with texture
+subresources tracked apart. It **must** apply the dependency rules of
+[RHS1 and RHS5](./commands.md#_2-synchronization) as stated, carrying each
+submission's predecessors only along the waits it made, a wait for (T, v)
+bringing every submission that signalled T up to v and their predecessors, and
+report every conflicting pair that no barrier chain or wait chain orders,
+grouped into one diagnostic per pair of commands. It **must** also check
+the aliasing rule of [RHM9](./memory.md#_2-texture-heaps-and-placement).
+
+**RHV8: Three kinds of report.** Every report **must** be one of: a
+_hazard_, a conflict between accesses that are exact; a _possible hazard_,
+a conflict that involves a conservative declaration; or _incomplete
+coverage_, naming the pipeline, the unannounced host access or the
+exhausted debug capacity that left part of a submission unseen. A
+submission with incomplete coverage **must never** be reported as free of
+hazards.
+
+**RHV9: Host accesses.** Host tracking **must** be selectable per device
+with the debug mode. With it selected, the program promises to announce
+each CPU read or write of mapped memory, by range, and the debug mode
+**must** check every announced access against accepted submissions
+([RHS4](./commands.md#_2-synchronization)); an unannounced access is a
+programmer error outside its view. Without it, each submission that reads
+memory the CPU can map **must** get one incomplete-coverage report. The
+corpora (RHV5) run with host tracking selected.
+
+_Rationale:_ A word written and restored between two library calls while a
+reader is pending leaves every snapshot the library could take unchanged.
 
 ## 2. What the debug mode checks
 
 **RHV4: Programmer errors.** Besides hazards, the debug mode **must**
-report: a barrier inside a render pass (RHS2); a draw or dispatch with no
-PSO ever bound in its command buffer, a dispatch after a render pass with
-no `bindPso` since, and a draw in a render pass that relies on a PSO bound
-before that pass began (RHC4); a GPU range that spans two heaps (RHM4);
-a declared descriptor index at or past its heap's capacity, or naming a slot
-never written (RHD7); a slot or memory written by the CPU while a pending
-submission reads it (RHD4, RHS4); a texture read before
-`initializeTexture` (RHM8); and an object destroyed while a pending
-submission uses it (RHG4).
+report: a barrier inside a render pass (RHS2), or a command recorded where
+RHC10 forbids it; a draw or dispatch with no PSO ever bound in its command
+buffer, a dispatch after a render pass with no `bindPso` since, and a draw
+in a render pass that relies on a PSO bound before that pass began (RHC4);
+a GPU range that spans two heaps (RHM4), and overlapping copy ranges (RHC7);
+a declared descriptor index at or past its heap's capacity, naming a slot
+never written, or naming a slot a destroyed texture invalidated (RHD7,
+RHD8); a slot or memory written by the CPU while an accepted submission
+reads it (RHD4, RHS4); a texture read before `initializeTexture` (RHM8); an
+object destroyed while a pending submission, or a recorded command buffer
+not yet discarded, uses it (RHG4, RHG7); a misaligned or null root (RHP11);
+a signal of another queue's timeline, a value that does not increase, or a
+wait for a point no accepted submission signals (RHQ3); a presented image
+used past its lease (RHW2); and a release that calls its own retire queue
+(RHQ10).
 
 **RHV5: Corpus acceptance.** On the [hazard
 corpus](../../glossary.md#hazard-corpus), the debug mode **must** report
-every broken variant and nothing on any correct one. On a programmer-error
-corpus — one program per error RHV4 lists, each with a correct twin that
-differs only in that error — it **must** report each error exactly once, at
-the offending command, and nothing on the twins.
+at least one hazard for every broken variant, and nothing on any correct
+one. On a programmer-error corpus — one program per error RHV4 lists, each
+with a correct twin that differs only in that error — it **must** report
+each error in one diagnostic, at the offending command, and nothing on the
+twins. Each run **must** record, per driver and scenario, whether the
+scenario ran, was skipped, or could not run there.
 
 ## 3. The validation layers
 

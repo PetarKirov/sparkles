@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: sparkles:rhi
-reviewed: 2026-12-14
+reviewed: 2026-12-19
 ---
 
 # `sparkles:rhi` — Specification
@@ -119,11 +119,15 @@ mode, and its effect is undefined.
    destination scope. Images never change layout.
 4. **Timelines are the only cross-submission and CPU synchronization.** A
    submission waits for timeline points and signals its
-   [completion point](../../glossary.md#completion-point). The CPU learns
-   that GPU work is done only by waiting for or querying a timeline point.
+   [completion point](../../glossary.md#completion-point). Each timeline
+   belongs to one queue, so a reached value proves every earlier signal on it
+   complete. The CPU learns that GPU work is done only by waiting for or
+   querying a timeline point.
 5. **Destruction is immediate; deferral is the caller's.** Destroying an
    object that recorded or executing work still uses is a programmer error.
-   Retirement at timeline points is a utility above the core.
+   Retirement at timeline points is a utility above the core. Nothing the GPU
+   may still touch is freed without proof: an observed point, or a drain
+   established after a loss.
 6. **Errors are values.** Every operation that can fail returns an error
    value, a null handle or an empty aggregate. Device loss is one such value,
    it is sticky, and it never throws.
@@ -135,8 +139,9 @@ mode, and its effect is undefined.
    binaries for the reported path and is correct by the reported capabilities
    is correct on every path.
 8. **Correct synchronization is checkable.** The debug mode checks every
-   submission against barriers, timeline waits and the accesses each
-   pipeline declares.
+   submission against barriers, timeline waits, the accesses each pipeline
+   declares and the host accesses the program announces, and says where
+   those events leave its view incomplete.
 
 ## 3. Library boundaries
 
@@ -190,25 +195,58 @@ waits **may** run concurrently on one device. Waiting for the device to idle
 and destroying it **must** have exclusive access. The library **must not**
 take a lock on the recording path.
 
+A presenter, a retire queue and the diagnostic callback's configuration
+**must** each be used by one thread at a time.
+
 _Rationale:_ Painters record in parallel from per-thread pools. A hidden lock
 there would serialize them; the only lock the prototypes needed is the
 emulated path's descriptor lock ([RHB9](./backends.md#_2-vulkan-with-emulated-heaps)).
 
 **RHG4: Immediate destruction.** Destroying a heap, texture, view, pipeline,
-descriptor heap, timeline or command pool **must** release it at once.
-Destroying an object that recorded or executing work still uses is a
-programmer error, except on a lost device, where destruction is always
-permitted and the native release waits for the drain
-([RHQ8](./submission.md#_2-device-loss)). Command pools **must** be destroyed
-before their device. The device **must** be destroyed only after all its
-submissions have completed, or, once it is lost, after `waitIdle` has
-returned.
+depth-stencil state, descriptor heap, timeline or command pool **must**
+release it at once. Destroying an object while a pending submission or a
+recorded command buffer not yet discarded still uses it, or before the
+objects made from it (views before their texture, textures before their
+texture heap), is a programmer error, except on a lost device, where
+destruction is always permitted and the native release waits for the drain
+([RHQ8](./submission.md#_2-device-loss)). Command pools **must** be
+destroyed before their device. The device **must** be destroyed only after
+all its submissions have been observed complete, or, once it is lost, after
+the drain is established or under quarantine
+([RHQ6, RHQ15](./submission.md#_2-device-loss)).
+
+**RHG7: Last use.** An object, a range of a heap or a descriptor slot is in
+use by every command buffer that names it, directly or through root data
+and descriptors, from recording until the command buffer is discarded
+([RHC1](./commands.md#_1-recording)) or its accepted submission is observed
+complete. A timeline is also in use while an accepted submission waits for
+or signals it, a retire queue holds a release at one of its points, a
+thread waits for it, or a presenter keeps it. Freeing or reusing anything
+**must** wait until it is in use by nothing: at a point every use happens
+before, which across queues is the point of a join submission
+([RHQ2](./submission.md#_1-queues-and-submissions)).
+
+**RHG8: What may allocate.** Recording and submission **must** be `nothrow @nogc`,
+and **must not** allocate beyond what pools and queues reserved at
+creation or by explicit reservation; a request past the reservation
+**must** fail before it commits anything
+([RHC11](./commands.md#_1-recording),
+[RHQ14](./submission.md#_1-queues-and-submissions)). Object creation and
+presenter rebuilds **may** allocate. The debug mode and the native
+drivers' own allocations are outside this promise.
+
+_Rationale:_ The D attributes forbid the garbage collector and exceptions,
+not `malloc` or a driver's pools. The promise is what the prototypes can
+meet now; a bound on every allocation is measured before it is promised.
 
 **RHG5: Capabilities are queried, not assumed.** A device **must** report
 its path, its queues, its texture-heap alignment, its copy granularity, its
-timestamp precision, its optional formats and features and its limits in one
-capability record. A capability that a backend cannot measure **must** be
-reported as absent rather than with a placeholder value. A program **must
+timestamp precision and valid bits, its root alignment, its largest timeline
+step, whether readback memory is cached, its optional formats and features
+(mesh shading and 32-bit atomics among them) and its limits in one
+capability record, and after a loss whether the drain is established. A
+capability that a backend cannot measure **must** be reported as absent
+rather than with a placeholder value. A program **must
 not** size root data by any capability: the root is always one pointer.
 
 _Rationale:_ A push-data size of 256 bytes means nothing on Metal, which has

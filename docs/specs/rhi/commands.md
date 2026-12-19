@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: sparkles:rhi
-reviewed: 2026-12-14
+reviewed: 2026-12-19
 ---
 
 # `sparkles:rhi` — Commands and synchronization
@@ -15,27 +15,46 @@ already bound, a root pointer and a count. The rules that matter are those
 about state that does not survive a boundary — a render pass, a native
 encoder — because the backends disagree there unless the contract decides.
 
-Synchronization has two tools. Within a queue, a barrier orders every prior
-command in its source scope against every later command in its destination
-scope; it names no resource. Between submissions and with the CPU, timeline
-points order work ([submission](./submission.md)). Images stay in one
-general layout, so neither tool ever changes a layout. The second half of
-this page states the rules, and the [hazard
-corpus](../../glossary.md#hazard-corpus)
-is their acceptance suite.
+Synchronization has two tools. Within a submission, a barrier orders every
+earlier command in its source scope against every later command in its
+destination scope; it names no resource. Between submissions and with the
+CPU, timeline points order work ([submission](./submission.md)). Images stay
+in one general layout, so neither tool ever changes a layout. The second half
+of this page states which pairs of accesses need which tool, and the [hazard
+corpus](../../glossary.md#hazard-corpus) is their acceptance suite.
 
 ## 1. Recording
 
-**RHC1: Pools and command buffers.** A command buffer **must** be recorded
-from a command pool by one thread at a time ([RHG3](./SPEC.md#_4-requirements-that-span-the-topics)).
-A command buffer **must** be submitted at most once. The memory a pool uses
-for recorded commands **must** be reused only after every submission of its
-command buffers has completed.
+**RHC1: Pools and command buffers.** A command pool **must** be created for
+one queue, and its command buffers **must** be submitted only to that queue.
+A command buffer **must** be recorded from its pool by one thread at a time
+([RHG3](./SPEC.md#_4-requirements-that-span-the-topics)). A command buffer
+**must** be accepted at most once (RHQ14); a rejected one **may** be
+submitted again or discarded. Resetting a pool **must** discard every
+command buffer recorded from it, submitted or not, and **must** happen only
+after every accepted submission of its command buffers has been observed
+complete ([RHQ4](./submission.md#_1-queues-and-submissions)). A command
+buffer that is recorded but never accepted uses what it names until its
+pool is reset or destroyed.
 
-**RHC2: Root lifetime.** The root data a draw or dispatch points at, and
-everything reachable from it, **must** stay unchanged from recording until
-the submission's completion point is reached, unless the program
-synchronizes the change with a barrier on the GPU.
+**RHC2: What a command captures, and what the GPU reads later.** A command
+**must** capture its arguments when it is recorded: the root address, the
+GPU ranges, the counts and the PSO. Root data, everything reachable from it,
+and the descriptor slots a shader indexes are read by the GPU when the
+command runs. The CPU **must not** write any of those bytes or slots from
+the moment the first submission that may read them is accepted until that
+submission's completion point is observed
+([RHS4](#_2-synchronization), [RHD4](./descriptors.md#requirements)); writes
+before the submission **must** happen before the `submit` call on the host;
+a write not so ordered is a programmer error from the start of that call.
+What the GPU writes through a root follows the ordinary dependency rules of
+section 2 and is not frozen.
+
+_Rationale:_ A program streams roots and slots into memory a recorded but
+not yet submitted command buffer will read; the freeze starts at
+submission, so that stays legal. A dispatch writing a fresh output through
+its root needs no barrier before it, which a rule freezing every reachable
+byte would forbid.
 
 **RHC3: Render passes.** `beginRenderPass` **must** take at least one
 attachment and at most eight colour attachments, and **must** set the
@@ -58,29 +77,77 @@ with no PSO ever bound crashed lavapipe outright.
 
 **RHC5: Suspended render passes.** The segments of one suspended and resumed
 render pass **must** be submitted together, in one submission, in recording
-order.
+order, with nothing between them but other segments of the same pass. Each
+segment **must** name the same attachments with the same formats; the first does not resume
+and the last does not suspend.
+
+_Rationale:_ Vulkan forbids any command between a suspending and a resuming
+segment, a copy included, so a rule that only orders the segments admits a
+program the driver rejects.
+
+**RHC10: Where each command may be recorded.** The commands **must** be
+legal only where this table allows, and any other place is a programmer
+error the debug mode **must** report:
+
+| Inside a render pass                                                                                                              | Outside a render pass                                                                   | Either                                                                    |
+| --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| draws (direct, indexed, indirect), `bindPso` of a raster PSO, `setViewport`, `setScissor`, `setDepthStencil`, `setBlendConstants` | dispatches, `bindPso` of a compute PSO, copies and blits, `initializeTexture`, barriers | timestamps (RHC8), `setTextureDescriptorHeap`, `setSamplerDescriptorHeap` |
+
+Descriptor heaps set in a command buffer **must** stay set across render
+pass boundaries until the command buffer ends. Nothing set in one command
+buffer **must** carry into another. Two draws of one render pass **must not** make conflicting accesses
+(RHS1) other than through the pass's attachment operations, which
+rasterization order keeps (RHS2), and no draw **may** sample, read or write
+as storage a texture bound as an attachment of its pass. A program that
+needs either ends the pass, records a barrier and begins a pass that loads
+the attachments.
 
 **RHC6: Addresses in commands.** Indexed draws **must** take their indices,
 and indirect draws and dispatches their arguments, as GPU ranges. A range
 **must** satisfy [RHM4](./memory.md#_1-gpu-heaps) and the alignment of its
-argument type.
+argument type. Indirect arguments **must** use the layouts of Vulkan's
+`VkDrawIndirectCommand`, `VkDrawIndexedIndirectCommand` and
+`VkDispatchIndirectCommand` on every path. An indirect command's stride
+**must** be a multiple of 4 and at least its record's size, its range
+**must** hold `count` records at that stride, and a count of zero **must**
+record nothing.
 
 **RHC7: Copies.** The command set **must** include copies from memory to
 memory, from memory to a texture region and from a texture region to memory,
 each with byte offsets and pitches, and a copy and a scaled blit from one
 texture region to another, with nearest or linear filtering. A texture
 region's offset and extent **must** be multiples of the copy granularity,
-except at a mip level's edge.
+except at a mip level's edge. The source and destination of one copy
+**must not** overlap. A row pitch **must** hold a row of the region's
+blocks, and a blit **must** filter linearly only formats the capability
+record reports filterable.
 
 _Rationale:_ Effects read scratch targets as textures, and text-lab's loupe
 scales a region of the frame; without a texture copy each costs a round trip
 through memory.
 
+**RHC11: Failures while recording.** Recording **must not** allocate beyond
+what the pool reserved when it was created, or by `reservePool`. A command
+that would need more, or that fails in any other way, **must** poison its
+command buffer: the command and every later one are dropped, `end` returns
+the error, and `submit` rejects the buffer with that error
+([RHQ14](./submission.md#_1-queues-and-submissions)). A poisoned buffer
+**may** only be discarded by resetting its pool.
+
+_Rationale:_ A draw skipped after a failure leaves the frame wrong with no
+value to say so, and a later draw cannot tell which state the failed command
+left. Poisoning gives the failure one place to surface, before anything
+runs.
+
 **RHC8: Timestamps.** `writeTimestamp` **must** write a GPU time, in ticks of
 the capability's timestamp period, no earlier than the completion of the
 selected stage of all prior commands. Inside a render pass only the vertex
-and fragment stages **may** be selected. A timestamp the driver did not
-write, or wrote as zero, **must** read back as absent, never as a time.
+and fragment stages **may** be selected. A timestamp slot **must** read back
+as absent, never as a time, when the driver did not write it in the
+submission being read, wrote it as zero, or wrote it in an earlier use of
+the slot. The capability record **must** report the number of valid bits; a
+difference of two times **must** be taken modulo that width. Times **may**
+be compared only within one queue and one precision class (RHC9).
 
 **RHC9: Timestamp precision.** The capability record **must** report, per
 path, one of two precision classes for timestamps outside and inside render
@@ -97,39 +164,83 @@ times there only bound the work. Two drivers left render-pass entries
 unwritten or zero: Metal, and KosmicKrisp, which wrote zero for both
 in-pass timestamps in 199 of 200 runs of a probe and failed P1's
 render-continuation test in 10 of 40 runs. An unwritten entry reported as
-a time makes a profile lie.
+a time makes a profile lie, and so does a stale one from the slot's last
+use.
 
 ## 2. Synchronization
 
+The rules below speak of _accesses_: a command reading or writing bytes of
+a GPU heap, a texture's subresources or a descriptor slot, in one pipeline
+stage and of one access kind. Two accesses _conflict_ when they touch an
+overlapping byte or subresource and at least one writes. Accesses to
+different textures conflict when their placements overlap in a texture heap
+(RHM9). Accesses of the same command conflict with nothing; the invocations
+inside one dispatch or draw are unordered ([RHP12](./pipelines.md#_1-shader-binaries)).
+
 **RHS1: Global barriers.** `barrier(before, beforeAccess, after,
-afterAccess)` **must** make every write in the `before` stages of commands
-recorded earlier on the queue, of the kinds in `beforeAccess`, visible to
-accesses of the kinds in `afterAccess` in the `after` stages of later
-commands, and **must** order their execution. The `before` scope includes
-logically earlier stages and the `after` scope logically later ones.
+afterAccess)` **must** order the execution of every command earlier in the
+submission (RHQ2), in the `before` stages and every logically earlier one,
+before every later command of the submission in the `after` stages and every
+logically later one. It **must** make the writes of the kinds in
+`beforeAccess`, made in the `before` stages, visible to accesses of the
+kinds in `afterAccess` in the `after` stages exactly as named: visibility
+does not extend to logically later stages. Conflicting accesses within a
+submission **must** be ordered so:
+
+| Earlier access | Later access | Needs                                                                                   |
+| -------------- | ------------ | --------------------------------------------------------------------------------------- |
+| write          | read         | a chain of barriers ordering execution, with the write made visible to the read's stage |
+| write          | write        | the same, with the first write made visible to the second's stage                       |
+| read           | write        | a chain of barriers ordering execution; the access kinds **may** be empty               |
+
+A chain is a sequence of barriers each of whose `after` stages cover the
+next one's `before` stages. A write is made visible to a later access when
+some barrier of the chain names the write's stage and kind in `before` and
+`beforeAccess`, and that barrier or a later one of the chain names the
+access's stage and kind in `after` and `afterAccess`. Each access kind **must** be valid only in the
+stages of the table in [the stage and access table](#_3-stages-and-access-kinds),
+and a barrier naming another pair is a programmer error.
+
+_Rationale:_ A compute write made visible to the vertex stage is not visible
+to a fragment read in Vulkan, though the barrier's execution scope covers
+fragment; the earlier wording let a program assume it was.
 
 **RHS2: No barrier inside a render pass.** A barrier recorded inside a
 render pass is a programmer error on every backend, and the debug mode
-**must** report it.
+**must** report it. The colour and depth attachments of one pass are
+ordered across its draws by the rasterization order of the native API.
 
 **RHS3: Results for the CPU.** For the CPU to read data a submission wrote,
 the submission **must** end the writes with `barrier(…, Stage.host,
-Access.hostRead)`, and the CPU **must** wait for the submission's completion
-point before reading. Waiting for a timeline point **must** be the only way
-the CPU observes GPU completion.
+Access.hostRead)`, and the CPU **must** observe the submission's completion
+point ([RHQ4](./submission.md#_1-queues-and-submissions)), by a wait or a
+query, before reading. An observation **must** be the only way the CPU
+learns of GPU completion.
 
-**RHS4: The CPU against work in flight.** The CPU **must not** write memory
-or descriptor slots that a submitted command buffer reads, or read memory it
-writes, until the submission's completion point is reached.
+**RHS4: The CPU against work in flight.** The CPU **must not** make an
+access that conflicts with an access of an accepted submission — a write
+to memory or a descriptor slot it reads, a read or a write of memory it
+writes — until the submission's completion point is observed. CPU writes
+reach a submission's commands only if they happen before the `submit` call
+on the host; the thread that writes and the thread that submits **may**
+differ if the host orders them. Mapped memory is coherent (RHM2), so the
+API has no flush or invalidate.
 
-**RHS5: Between submissions.** A submission that reads what an earlier
-submission wrote **must** wait for the earlier submission's completion
-point, whether the two run on one queue or on two. Submission order alone
-**must not** be relied on for memory visibility.
+**RHS5: Between submissions.** Two conflicting accesses in different
+submissions — read then write, write then read, or two writes — **must** be
+ordered by waits. A submission that waits for point (T, v) is ordered after
+every submission that signalled T at a value up to v (RHQ3), and after
+every submission those are ordered after, transitively. This holds whether
+the two run on one queue or on two; neither submission order alone nor a
+barrier orders accesses across a submission boundary. A wait that a third
+submission makes orders nothing for the two unless the later one is
+ordered after that third.
 
 _Rationale:_ RADV ends each submission with a wait for idle, so the race
 never showed on one queue there. Across queues it corrupted every
-iteration.
+iteration. Requiring waits on one queue too costs a semaphore wait where
+a barrier would do, and lets the debug mode check each submission against
+the points it waited for.
 
 **RHS6: One layout.** Every texture **must** be usable by every command and
 every shader access its usage flags allow, at any time after
@@ -142,3 +253,29 @@ optimal layouts, and compressed content stayed compressed.
 **RHS7: The hazard corpus.** Every backend **must** pass the hazard corpus:
 each scenario's correct variant, recorded with the barrier or timeline wait
 this page names, **must** produce the expected result in every iteration.
+
+## 3. Stages and access kinds
+
+The stages of `Stage` **must** be logically ordered as follows. For draws:
+`indirect`, `indexInput`, then `vertex` (or `task` and `mesh`, where
+offered), `depthStencilTests`, `fragment` and `colorOutput`;
+`depthStencilTests` holds both the early tests, before `fragment`, and the
+late ones, after it, and **must** be treated as both. For dispatches:
+`indirect`, then `compute`. `transfer` and `host` stand apart: neither is
+logically before or after another stage. `allCommands` names every stage
+but `host`.
+
+| Access kind                             | Valid in the stages                             |
+| --------------------------------------- | ----------------------------------------------- |
+| `indirectRead`                          | `indirect`                                      |
+| `indexRead`                             | `indexInput`                                    |
+| `shaderRead`, `shaderWrite`             | `vertex`, `task`, `mesh`, `fragment`, `compute` |
+| `descriptorRead`                        | `vertex`, `task`, `mesh`, `fragment`, `compute` |
+| `colorRead`, `colorWrite`               | `colorOutput`                                   |
+| `depthStencilRead`, `depthStencilWrite` | `depthStencilTests`                             |
+| `transferRead`, `transferWrite`         | `transfer`                                      |
+| `hostRead`                              | `host`, as a barrier's destination only         |
+
+`shaderRead` **must** cover every read a shader makes through a root, a
+pointer or a descriptor, uniform reads included. `allCommands` is valid with
+every access kind but `hostRead`.

@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: sparkles:rhi
-reviewed: 2026-12-14
+reviewed: 2026-12-19
 ---
 
 # `sparkles:rhi` — Submission, timelines and device loss
@@ -18,10 +18,20 @@ observed by the CPU, which makes them also the basis of everything that must
 wait for the GPU to stop using memory: freeing it, reusing it, cancelling
 work.
 
+That role fixes what a reached value must mean. A program that sees value
+`n` reached frees what every submission up to `n` used, so `n` must prove
+that all of them have finished, not only the one that signalled `n`. Each
+timeline therefore belongs to one queue, whose submissions complete their
+signals in order; work from several queues meets at an explicit join
+submission. A submission's call can also fail, and the caller then needs to
+know whether its work may still run: section 1 gives every result one
+meaning.
+
 A GPU can also be lost — reset after a hang, a driver update or a removed
 eGPU. This page makes the loss an ordinary error value that every call able
-to observe it returns, and states what a program must rebuild. Presentation,
-which joins submissions to a window, is on [its own page](./presentation.md).
+to observe it returns, and states what a program must rebuild, and what it
+may free only once the device is proven idle. Presentation, which joins
+submissions to a window, is on [its own page](./presentation.md).
 
 ## 1. Queues and submissions
 
@@ -31,31 +41,91 @@ general queue.
 
 **RHQ2: Submission.** `submit(device, desc, queue)` **must** wait on the GPU
 for every timeline point in `desc.waits` before any command of the
-submission starts, run the command buffers in order, and signal
-`desc.completion` after all of them have completed. A submission without a
-completion point is a programmer error.
+submission starts, run the commands of its command buffers as one sequence,
+in the order of `desc.commandBuffers` and then of recording, and signal
+`desc.completion` after all of them have completed. A barrier in a later
+command buffer of the submission orders against commands of an earlier one
+([RHS1](./commands.md#_2-synchronization)). A submission without a
+completion point is a programmer error. A submission with no command buffers
+**must** be accepted: it waits and signals, and is how a program joins
+points of several queues into one.
 
-**RHQ3: Monotonic points.** Each submission **must** signal a value greater
-than every value already signalled or pending on its semaphore.
+**RHQ3: One queue per timeline.** A timeline **must** be created for one
+queue, and only submissions to that queue **may** signal it. Each
+submission **must** signal a value greater than every value earlier
+submissions to it signalled, and greater than the timeline's initial value.
+The backend **must** signal a queue's timelines in submission order, so that
+a reached value `n` certifies that every submission that signalled a value
+up to `n` has completed. A pending value **must not** differ from the
+timeline's current value, or from any value an accepted submission still
+waits for or signals, by more than the capability `maxTimelineStep`, and a timeline whose next value
+would pass `2^63 − 1` **must** be replaced. A submission **may** wait only
+for points that an accepted submission (RHQ14) signals, or that are already
+reached.
 
-**RHQ4: Waiting.** `waitTimeline(point, timeout)` **must** return `none`
-once the point is reached, `timeout` if the timeout elapses first, and
-`deviceLost` if the device is lost. `queryTimeline` **must** return the
-semaphore's current value without waiting.
+_Rationale:_ With two queues signalling one timeline, a short job at 2 can
+complete before a long reader at 1, and a program waiting for 1 then frees
+the reader's memory. Vulkan orders the signal operations of one queue in
+submission order and Metal 4 those of one command queue, so a timeline per
+queue gets the prefix guarantee from the driver. A wait for a point nothing
+has been submitted to signal can deadlock against the work that would signal
+it, and Vulkan bounds the difference between pending values.
+
+**RHQ4: Waiting and observing.** `waitTimeline(point, timeout)` **must**
+return `none` once the point is reached, `timeout` if the timeout elapses
+first, and `deviceLost` if the device is lost. A timeout of zero **must**
+poll; the largest value **must** wait without limit. `queryTimeline`
+**must** return the timeline's current value without waiting. A `none` from
+the wait, or a queried value at least the point's, is an _observation_ of
+the point: it certifies the completion of every submission RHQ3 covers and
+of every submission those were ordered after by waits, transitively
+([RHS5](./commands.md#_2-synchronization)), and is what RHD4, RHS3 and the
+retire queue rely on. An observation on one
+thread certifies nothing to another until the host orders the two threads,
+as with any shared data.
+
+**RHQ14: Submission outcomes.** `submit` **must** return one of three
+outcomes:
+
+| Result                                                                                              | Outcome     | The command buffers                                                                | The completion point                                                                                             |
+| --------------------------------------------------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `none`                                                                                              | _accepted_  | pending; they and everything they use stay in use until the point is reached       | committed: waitable by any thread the submitting one hands it to                                                 |
+| `outOfMemory`, `invalidArgument` or a poisoned buffer's error ([RHC11](./commands.md#_1-recording)) | _rejected_  | unchanged and executable (poisoned ones stay poisoned); none of their commands ran | not committed; the value is not consumed and **may** be submitted again while no greater value has been accepted |
+| `deviceLost`                                                                                        | _uncertain_ | treated as pending until the drain (RHQ6)                                          | treated as committed and never reached                                                                           |
+
+Before the native submission, the backend **must** reserve everything the
+submission needs that can fail, so that a failure after the native call
+accepted the work is reported as `deviceLost`, never as a rejection. An
+error the driver reports later for accepted work (Metal's commit feedback)
+**must** mark the device lost.
+
+_Rationale:_ A caller freeing what a rejected submission named is safe only
+if none of it can run, and a caller joining an accepted point is safe only
+if something will signal it. Vulkan's `vkQueueSubmit2` leaves the state of
+everything it names unaffected when it fails for memory, so a rejection is
+native there; a failure in the backend's own scratch growth after the
+native call is the case this rules out.
 
 ## 2. Device loss
 
 **RHQ5: Loss is a value.** `submit`, `waitTimeline`, `queryTimeline`,
 `waitIdle`, and the presenter's acquire and present **must** return
 `deviceLost` once the device is lost, and **must** be `nothrow @nogc`.
+Admission **must** close at the first observation: a call that starts after
+any call has observed the loss **must** return `deviceLost`. A wait in
+progress when the loss is observed on another thread **must** return
+`deviceLost` without waiting for its point or its timeout.
 
-**RHQ6: Loss is sticky.** After any call has observed the loss, every later
-call on that device **must** return `deviceLost` without calling the driver,
-except `waitIdle` and the destroy calls. `waitIdle` **must** return only
-once the driver reports that the device runs no more work for the program,
-and then return `deviceLost`. If the driver's wait fails for another reason,
-`waitIdle` **must** return that error instead: the drain is then not
-established, and nothing the device may still read may be freed.
+**RHQ6: Loss is sticky, and the drain is proven.** After any call has
+observed the loss, every later call on that device **must** return
+`deviceLost` without calling the driver, except `waitIdle`, the destroy
+calls and the calls RHQ8 permits. `waitIdle` **must** return `deviceLost`
+only once the driver reports that the device runs no more work for the
+program: that return _establishes the drain_. If the driver's wait fails
+for another reason, `waitIdle` **must** return that error instead; the
+drain is then not established, the program **may** call `waitIdle` again,
+and nothing the device may still read or write **may** be freed. No timeout
+and no other return establishes the drain.
 
 _Rationale:_ This is the only point at which the program may assume the GPU
 no longer touches its memory. The drain has been observed only under
@@ -64,22 +134,40 @@ unverified, and the stronger guarantee that imported host memory is safe is
 [open question Q6](./decisions.md#q6-importing-caller-memory), which this
 requirement does not settle.
 
+**RHQ15: Quarantine.** A device whose drain cannot be established **must**
+stay quarantined: its native objects and the memory behind them **must
+not** be released for the rest of the process, while the destroy calls and
+`destroyDevice` release only host-side state. The capability record of the
+lost device **must** say whether its drain is established.
+
+_Rationale:_ Retaining memory is safe and observable; reclaiming it on a
+guess is neither. A program that cannot afford the retained memory restarts
+the process.
+
 **RHQ7: Generations.** `deviceGeneration` **must** return a number that no
 other device created in the process shares, so that a cache keyed by it can
 tell in O(1) that its handles belong to a lost device.
 
-**RHQ8: Rebuilding.** After a loss, the program **may** only destroy the
-device's objects and call `waitIdle`. Every destroy call on a lost device
-**must** succeed and **must not** wait for the GPU. Before `waitIdle` has
-returned, a destroy **must** release only the object's host-side state and defer
-the native release, and the memory behind it, to the drain; after, it releases
-both at once. The device itself **must** be destroyed only after `waitIdle` has
-returned. To continue, it **must** create a new device and remake its heaps,
-textures, descriptor heaps, PSOs and command pools. Presenters **must** survive
-and be reattached ([presentation](./presentation.md)).
+**RHQ8: Rebuilding.** After a loss, every call on the device **may** still be
+made and returns as RHQ5, RHQ6 and RHQ12 say; the calls that do work are the
+destroy calls, `waitIdle`, the device's generation and capability record,
+and the retire queue's `releaseAfterDrain` (RHQ12).
+Every destroy call on a lost device **must** succeed and **must not** wait
+for the GPU. Until the drain is established (RHQ6), a destroy **must**
+release only the object's host-side state and defer the native release, and
+the memory behind it, to the drain; once it is established, a destroy
+releases both at once. Deferred native releases **must** run children before
+parents: views before their textures, textures before their texture heap,
+everything before the device. Destroying the device before its drain is established
+**must** quarantine it (RHQ15). To continue,
+the program **must** create a new device and remake its heaps, textures,
+descriptor heaps, PSOs, depth-stencil states and command pools. Presenters
+**must** survive, and be reattached to the new device once the old one's
+drain is established ([RHW7](./presentation.md#requirements)).
 
 **RHQ9: Injected loss.** Test builds **must** be able to mark a device lost
-on demand, with the same observable effects as a real loss.
+on demand, with the same observable effects as a real loss, and to make
+`waitIdle` fail a chosen number of times.
 
 _Rationale:_ No software driver loses a device, and a real GPU hang on a
 workstation resets the display too. Without injection the loss path is
@@ -89,27 +177,41 @@ untested code.
 
 **RHQ10: Retire queue.** The library **must** provide a retire queue that
 holds releases keyed by timeline point and runs each release, once, after
-its point is reached. A collection **must** run the releases it finds due in
-the order they were retired. Releases on one timeline, retired at points
-that do not decrease, therefore run in the order their points are reached.
-Across timelines the queue promises no order of reaching.
+an observation of its point (RHQ4). A retired point **must** be one every
+use of what the release frees happens before (RHG7); a program whose uses
+span queues retires at a join submission's point (RHQ2). Retiring **must**
+either queue every release of one call or none, and a call the queue cannot
+hold **must** fail and leave the releases the caller's. A collection
+**must** query each timeline at most once, take the releases it finds due
+out of the queue before running any, run them in the order they were
+retired, outside any lock of the queue, and keep every other release queued
+when a query fails. Releases on one timeline, retired at points that do not
+decrease, therefore run in the order their points are reached. Across
+timelines the queue promises no order of reaching. A release **must not**
+call its own retire queue; the debug mode **must** report one that does.
 
 _Rationale:_ Two semaphores that both pass their points between two
 collections cannot reveal which passed first, so only the order of
-retirement and the order of points on one timeline are observable.
+retirement and the order of points on one timeline are observable. A
+texture and the slot naming it retired by two calls can see the second
+refused after the first was accepted, leaving one of them unowned.
 
 **RHQ11: Join.** [Joining](../../glossary.md#join) a point **must** wait for it
 and then run every release whose point is reached. A cancelled job is joined,
 never forgotten: memory a submission reads **must** be released only after its
-point is reached.
+point is reached. Cancellation **must** stop new submissions of the job
+before the join, and join every point an accepted submission of the job
+signals (RHQ14).
 
 **RHQ12: Join on a lost device.** A join or collection that observes the
 loss **must** return `deviceLost` and hold every release it had not found due
 before; every later one on that device **must** return `deviceLost` and run
 none. The program drains the device with `waitIdle` and then calls
-`releaseAfterDrain`, which **must** run every held release once. The join
-does not drain the device itself. The guarantee is exactly RHQ6's: no
-stronger than the driver's drain.
+`releaseAfterDrain`, which **must** run every held release once if the drain
+is established, and otherwise run none and keep them for a later call
+(RHQ15). The join does not drain the
+device itself. The guarantee is exactly RHQ6's: no stronger than the
+driver's drain.
 
 _Rationale:_ A lost device may still be running work when the loss is
 reported, so memory returned to the system before the drain may be read or
@@ -118,12 +220,16 @@ retire queue does the same for the program's.
 
 **RHQ13: Cancel granularity.** The finest cancellation the API offers is a
 submission. A program that needs a cancellation latency `L` **must** split
-its work into submissions shorter than `L`.
+its work into submissions shorter than `L`. The latency of a join after a
+cancel is best effort: it includes every accepted submission ahead of the
+cancelled work on its queue and the time its releases take, and the library
+promises no bound.
 
 _Rationale:_ With the work split into submissions of about 1.2 ms, two in
 flight, the join after a cancel took a median of 2.08 ms and at most 2.15 ms
 over 30 trials on RADV, for 5 % more total time. On lavapipe, with
 submissions of about 1.6 ms, it took a median of 2.27 ms and at most
-3.16 ms, for 56 % more. Cancelling inside a shader needs
-memory the GPU reads uncached, which no memory type provides ([decisions
-Q5](./decisions.md#q5-cooperative-cancellation)).
+3.16 ms, for 56 % more. Two submissions already queued ahead of the
+cancelled one would double the first figure. Cancelling inside a shader
+needs memory the GPU reads uncached, which no memory type provides
+([decisions Q5](./decisions.md#q5-cooperative-cancellation)).
