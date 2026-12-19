@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: sparkles:rhi
-reviewed: 2026-12-14
+reviewed: 2026-12-19
 ---
 
 # `sparkles:rhi` — Decisions and open questions
@@ -117,6 +117,118 @@ the RHI; `sparkles:base` holds what most packages need, and these serve
 three consumers at most. The RHI supplies the adapters that bind an extent
 to a texture or a slot. Until slice R1, the code stays in the prototype.
 
+### RHI-D9: One producer queue per timeline
+
+**State:** accepted (owner, 2026-12-19) · **Revisit when** a workload needs
+one counter advanced by several queues and a join submission costs too
+much.
+
+An independent architecture review of the draft found that with several
+queues signalling one timeline, a reached value proved nothing about the
+lower ones, so a program could free memory a slower queue still read. The
+owner chose the simplest proof: a timeline belongs to one queue, whose
+signals complete in submission order, and work from several queues meets at
+an empty join submission (RHQ2, RHQ3). The alternative, a library that holds
+back each value until all lower ones complete, needs bookkeeping per value
+and can stall unrelated work.
+
+### RHI-D10: Only timeline waits order work across submissions
+
+**State:** accepted (owner, 2026-12-19) · **Revisit when** a measured
+workload loses overlap to the extra waits on one queue.
+
+Every conflicting pair of accesses in two submissions — not only a write
+then a read — needs a chain of timeline waits, on one queue as on two
+(RHS5); barriers act only within a submission (RHS1). A barrier carried
+across a submission boundary would let one queue overlap more work, but
+would force the debug mode to carry every queue's history across submits.
+A host observation by wait or by query (RHQ4) permits reuse and readback,
+the latter after a barrier to the host (RHS3).
+
+### RHI-D11: Slots and root data freeze from submission to completion
+
+**State:** accepted (owner, 2026-12-19) · **Revisit when** a program needs
+recordings that replay with the slot contents of their recording time.
+
+The GPU reads root data and descriptor slots when a command runs, so the
+CPU may change them until the first submission that reads them is
+accepted, and not again until it is observed complete (RHC2, RHD4).
+Capturing slots at recording time would make a recording reproducible but
+forbid streaming into a recorded, unsubmitted frame. What a shader writes
+through its root follows the ordinary dependency rules.
+
+### RHI-D12: The debug mode is exact over the events it is given
+
+**State:** accepted (owner, 2026-12-19) · **Revisit:** Q4, or when shader
+instrumentation is funded.
+
+The debug mode cannot see a pointer a shader picks from GPU data, nor a CPU
+store no call announced. Its promise is exact over recorded commands,
+declared pipeline accesses and announced host accesses, and it reports
+hazards, possible hazards from conservative declarations, and incomplete
+coverage apart (RHV2, RHV8, RHV9). Shader instrumentation stays out of R3.
+
+### RHI-D13: One wire schema on every path
+
+**State:** accepted (owner, 2026-12-19) · **Revisit when** a native layout
+measurably beats the schema on a hot path.
+
+Root data and every struct a shader reads through a pointer have the D
+struct's layout on every path: little-endian, scalar, no 3-component
+vectors, 64-bit pointers, unsigned 32-bit indices, roots at the device's
+root alignment, null roots only where declared, and only 32-bit relaxed
+atomics where offered (RHP3, RHP11, RHP12). Packing per path would allow
+each native layout, but records the GPU writes on one path could then not
+be read by a shader built for another, and every host packer would need a
+variant per path.
+
+### RHI-D14: Recording and submission allocate only what was reserved
+
+**State:** accepted (owner, 2026-12-19) · **Revisit when** R8 has measured
+the painters' allocation profiles.
+
+The promise is the D attributes `nothrow @nogc`, plus no allocation past
+what pools and queues reserved, with failure before commit (RHG8, RHC11,
+RHQ14). Depth-stencil states are objects made before recording (RHP7). The
+debug mode and the drivers' own allocations are outside it, and a strict
+zero-allocation budget is measured before it is promised.
+
+### RHI-D15: No reclamation without a proven drain
+
+**State:** accepted (owner, 2026-12-19) · **Revisit:** Q6.
+
+Only a `waitIdle` that returns `deviceLost` after the driver reports the
+device idle establishes the drain (RHQ6). A drain that cannot be
+established quarantines the device's memory for the rest of the process
+(RHQ15); no timeout authorizes reuse. Restarting the process is the
+program's alternative when it cannot afford the retained memory.
+
+### RHI-D16: A presenter survives loss, and an acquired image is a lease
+
+**State:** accepted (owner, 2026-12-19) · **Revisit:** Q8.
+
+The presenter object and its window survive a device loss, and only the
+native swapchain state is rebuilt when it is reattached, which waits for
+the lost device's drain, since the window's surface stays with that device
+until then (RHQ8, RHW7). An
+acquired image is a lease for one acquisition serial within one generation,
+and presenting returns the submission's outcome apart from the
+presentation's (RHW2, RHW9). A Metal presenter shares the lease and the two
+outcomes; its pacing contract is Q8's.
+
+### RHI-D17: Tagless allocators need disjoint spaces
+
+**State:** accepted (owner, 2026-12-19) · **Revisit when** a consumer must
+compose allocators over shared coordinates.
+
+Without a tag, an extent's owner is computable only from its coordinates,
+so combinators that route frees require their parents' spaces to be
+disjoint and refuse to be built otherwise. A double free is detected while
+the extent's units stay free; a stale copy freed after its units were
+reused is the caller's error. A retiring allocator only accepts parents that
+free in any order (RAL10, RAL17). Debug generations, which would catch a
+stale copy, are not part of R1.
+
 ## Open questions
 
 Q1 and Q2 are decided (RHI-D7, RHI-D8); the numbering of the others is kept.
@@ -134,7 +246,7 @@ fences on some targets, and each would need its own fallback.
 
 ### Q4: A validation layer of our own
 
-**Affects:** RHV1–RHV7. **Resolver:** the owner. **Blocks:** nothing before
+**Affects:** RHV1–RHV9. **Resolver:** the owner. **Blocks:** nothing before
 R3.
 
 The prototypes found that the Khronos synchronization validation sees 2 of
@@ -174,24 +286,27 @@ nothing; the API is complete without them.
 
 A global barrier serializes independent work. With a short pass A feeding a
 pass C, and an unrelated long pass B between them, the best placement of a
-global barrier took 4.77 ms on RADV against 2.63 ms with no barrier at all.
+global barrier took 4.77 ms on RADV; with no barrier at all it took
+2.63 ms, which is a bound, not a competitor, since that run is incorrect.
 A split barrier, signalled after A and waited before C (a `VkEvent` pair),
 took 4.56 ms; moving B to a second queue joined by a timeline took 3.05 ms.
 The model already has queues and timelines, so the question is whether a
 split barrier earns a place in the API on any GPU, which needs a measurement
-on hardware other than RDNA 4 and on Metal.
+on hardware other than RDNA 4 and on Metal, with matched work and output
+checks. Until then the figures speak for that workload on that GPU only.
 
 ### Q8: Presenting on Metal 4
 
-**Affects:** RHW1–RHW8, RHB14. **Resolver:** the owner, after a Metal
+**Affects:** RHW1–RHW9, RHB14. **Resolver:** the owner, after a Metal
 presenter prototype. **Blocks:** making the Metal backend the macOS default
 (R7).
 
 No Metal 4 presenter has been specified or built. It would present a
 `CAMetalLayer` drawable, which has no swapchain generation, no binary
 semaphores and no present fences, and whose drawable count and display
-synchronization are layer properties. Whether RHW1–RHW8 hold unchanged, and
-what replaces swapchain retirement (RHW5), is open.
+synchronization are layer properties. It keeps the lease and the two
+outcomes (RHI-D16); whether the rest of RHW1–RHW9 holds unchanged, and what
+replaces swapchain retirement (RHW5), is open.
 
 ### Q9: Present mode and pacing
 

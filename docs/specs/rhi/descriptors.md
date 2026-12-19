@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: sparkles:rhi
-reviewed: 2026-12-14
+reviewed: 2026-12-19
 ---
 
 # `sparkles:rhi` — Descriptor heaps
@@ -42,13 +42,31 @@ fail for lack of memory or past the driver's sampler limit. A write that
 reports failure only to the diagnostic callback leaves the program drawing a
 stale texture without knowing it.
 
-**RHD4: Slots in flight.** A slot that submitted work may read **must not**
-be written, copied over or freed until the program has waited for, or
-queried as reached, the completion point of every such submission.
+**RHD4: Slots in flight.** A slot that accepted work may read **must not**
+be written, copied over or freed from the moment that submission is
+accepted until its completion point is observed
+([RHQ4](./submission.md#_1-queues-and-submissions)). A slot that only a
+recorded, not yet submitted, command buffer may read **may** be written; the
+write **must** happen before the `submit` call on the host (RHC2).
 
 **RHD5: Concurrent updates.** Writes and copies **may** run concurrently on
 different threads only if their destination slots are disjoint and no
-thread writes a slot that another is copying from.
+thread writes a slot that another is copying from. Several threads **may**
+copy from the same source slots at once. Whatever a backend keeps per slot
+— the emulated path's native views and their reference counts — **must**
+stay correct under every such schedule.
+
+_Rationale:_ The emulated path keeps one native view per written slot and
+counts the slots that share it. Counting a copy outside its lock lets two
+copies of one source lose an increment, and the view is then destroyed
+while a slot still names it.
+
+**RHD8: Slot kinds and invalidation.** A slot a shader samples **must**
+hold a view of a texture with sampled usage, and a slot it reads or writes
+as storage a view with storage usage. Destroying a texture, or initializing
+a texture over its placement (RHM9), **must** be treated as invalidating
+every slot that holds one of its views: each such slot **must** be written
+again before any later submission reads it.
 
 **RHD6: Binding.** `setTextureDescriptorHeap` and `setSamplerDescriptorHeap`
 **must** make a heap the one that later draws and dispatches of the command

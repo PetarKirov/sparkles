@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: sparkles:rhi
-reviewed: 2026-12-14
+reviewed: 2026-12-19
 ---
 
 # `sparkles:rhi` — Pipelines and the shader interface
@@ -32,8 +32,11 @@ device's path: Vulkan heap, Vulkan emulated or Metal. A shader stage **must**
 be given as a binary built for that path: SPIR-V words meeting RHP2 for the
 Vulkan heap path, SPIR-V words meeting RHP9 for the emulated path, a metallib
 archive for Metal. Creating a PSO from a binary whose container format is not
-the backend's **must** fail and return null; a SPIR-V module built for the
-other Vulkan path is a programmer error the backend **may** detect.
+the backend's, or that is truncated or malformed as a container, **must**
+fail and return null. A SPIR-V module that declares a capability the other
+Vulkan path's interface requires and this path's forbids (RHP2, RHP9)
+**must** be rejected the same way; any other mismatch with the path's
+interface is a programmer error.
 
 _Rationale:_ Nothing in a stage description says which interface it was
 built for, and the two Vulkan paths share a container format. Keying the
@@ -64,10 +67,45 @@ argument-table index 0, the texture heap's base resource identifier at index
 1 and the sampler heap at index 2; a shader forms a texture handle as the
 base identifier plus its index.
 
-**RHP3: Root layout and pointers.** On every path the root's layout **must**
-be the C layout of the host struct, byte for byte (Vulkan's scalar block
-layout). A root member that is a GPU pointer **must** be a 64-bit pointer,
-stepped by 32-bit indices.
+**RHP3: One wire schema.** Root data, and every struct a shader reads
+through a pointer, **must** have one byte layout on every path: the layout
+of the D struct it is generated from, which the shader's declaration
+**must** match field for field. The layout **must** be little-endian, with
+each scalar of 1, 2, 4 or 8 bytes at a multiple of its size, no padding but
+what the D struct declares, arrays at a stride of their element's D `.sizeof`, tail padding included,
+which the shader's declaration **must** match,
+and matrices as arrays of column vectors. Vectors **must** have 2 or 4
+components, aligned to their size; a triple **must** be an array of three
+scalars, never a 3-component vector, because Metal's `float3` takes 16
+bytes and Vulkan's scalar layout 12. A GPU pointer **must** be 64 bits,
+aligned to 8. A schema's size and its alignment **must** be reported apart,
+and the generated D code **must** assert every field's offset, every array's
+stride and the struct's size.
+
+**RHP11: Addresses, indices and null.** A root address **must** be a
+multiple of the capability `rootAlignment`, at least 16, and lie in a live
+GPU heap of the same device. A PSO **must** state at creation
+whether its shaders read a root; a draw or dispatch whose PSO reads none
+**may** pass null, and the backend **must** then pass the shader a null
+address, never a previous draw's; any other null root is a programmer
+error. An access through a pointer **must** stay within the GPU heap the
+pointer points into (RHM4). Indices that step a pointer, and descriptor
+indices, **must** be unsigned 32-bit values, zero-extended before scaling,
+and the scaled offset **must not** overflow 64 bits.
+
+_Rationale:_ Vulkan requires a pushed address read as a uniform or storage
+block to meet the device's minimum alignment for that kind of block, so a
+root placed at a heap's base plus 4 is invalid even though its layout is
+right. A sign-extended index past `0x80000000` addresses memory before the
+pointer.
+
+**RHP12: Atomics and invocations.** The invocations of one draw or dispatch
+**must** be treated as unordered. A shader **may** use atomic operations
+only on naturally aligned 32-bit integers in GPU heap memory, with relaxed
+ordering, and only where the capability record reports them. An atomic
+increment **must not** be relied on to publish other data, and no
+invocation **may** wait for another workgroup's progress. Data one dispatch
+publishes for another **must** cross a barrier (RHS1).
 
 **RHP4: Workgroup size.** A compute PSO's workgroup size **must** equal the
 size the shader was compiled with. Where the binary records it, the backend
@@ -80,7 +118,9 @@ size, so a wrong value is harmless on one and silently wrong on the other.
 
 ## 2. Pipeline state
 
-**RHP5: Raster state.** A raster PSO **must** take one vertex or mesh stage,
+**RHP5: Raster state.** A raster PSO **must** take one vertex stage, or a
+mesh stage where the capability record reports mesh shading (creation with
+one elsewhere **must** fail with `unsupported`),
 one fragment stage, at most eight colour target formats with a blend state
 each, an optional depth-stencil format, rasterization state and a
 primitive topology. The topologies **must** include triangle lists and
@@ -96,11 +136,16 @@ factors' constant colour from dynamic state set while recording.
 _Rationale:_ Without it, each blend mode a painter needs costs one PSO per
 target format.
 
-**RHP7: Depth and stencil state are dynamic.** `setDepthStencil` **must**
-apply to later draws in the render pass. A backend whose native depth and
-stencil state is immutable **may** cache one native object per combination
-and create one while recording; a failure to create it **must** reach the
-diagnostic callback and the draw **must** be skipped.
+**RHP7: Depth and stencil states are made before recording.**
+`createDepthStencilState(device, desc)` **must** return a state object, or
+null on failure, and `setDepthStencil` **must** take one and apply it to
+later draws in the render pass. Recording **must not** create native depth
+or stencil objects.
+
+_Rationale:_ Metal's depth and stencil state is immutable, and creating it
+lazily while recording made recording fallible in the middle of a pass,
+with no good answer for the draws after a failure. Created ahead, a failure
+is an ordinary null at setup.
 
 ## 3. Shader sources
 

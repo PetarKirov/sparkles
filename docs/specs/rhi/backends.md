@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: sparkles:rhi
-reviewed: 2026-12-14
+reviewed: 2026-12-19
 ---
 
 # `sparkles:rhi` — Backends
@@ -41,11 +41,30 @@ commands **must** be device-address commands.
 
 ## 2. Vulkan with emulated heaps
 
-**RHB3: Selection.** On a Vulkan 1.4 device without `VK_EXT_descriptor_heap`
-or `VK_KHR_device_address_commands`, device creation **must** select the
-emulated path, with no change to the host API. The capability record **must**
-name the path, and PSOs **must** be created from binaries that meet the
-emulated-path interface ([RHP9](./pipelines.md#_1-shader-binaries)).
+**RHB3: Selection.** Device creation **must** select the heap path when
+every predicate of RHB1 holds, the emulated path when every predicate of
+RHB16 holds, and otherwise fail with `unsupported`, naming to the
+diagnostic callback every predicate of both paths the best candidate
+misses (RHG6). A test configuration **may** force the emulated path on a
+device that meets both. The host API **must not** change with the path; the
+capability record **must** name it, and PSOs **must** be created from
+binaries that meet the emulated-path interface
+([RHP9](./pipelines.md#_1-shader-binaries)).
+
+**RHB16: The emulated path's requirements.** The emulated path **must**
+require Vulkan 1.4 with the features `bufferDeviceAddress`,
+`scalarBlockLayout`, `timelineSemaphore`, `synchronization2`,
+`dynamicRendering`, `maintenance4`, `maintenance5`,
+`shaderInt64`, `runtimeDescriptorArray`, `descriptorBindingPartiallyBound`, the
+update-after-bind features for sampled images, storage images and
+samplers, and the non-uniform indexing features for sampled and storage
+image arrays, and a device whose update-after-bind limits for sampled
+images, storage images and samplers each hold the capability record's slot
+capacity.
+
+_Rationale:_ A device with neither heap extension but without non-uniform
+indexing of storage images would otherwise select a path whose shaders it
+cannot run.
 
 **RHB4: Mapping.** All texture heaps **must** be ranges of one
 update-after-bind descriptor-indexing set, and all sampler heaps ranges of
@@ -53,7 +72,9 @@ another binding in it, bound once per command buffer. Selecting a heap
 **must** push its base slot; the root pointer **must** be pushed as a push
 constant at offset 0, as RHP9 lays out. Copies,
 index binds and indirect commands **must** resolve their GPU ranges to a
-native buffer and offset.
+native buffer and offset. On both Vulkan paths, every GPU heap and texture
+**must** be usable from every queue the device exposes without an
+ownership transfer, by concurrent sharing across their queue families.
 
 **RHB5: A device-wide slot budget.** Creating a descriptor heap that does not
 fit in the set's remaining slots **must** fail and return null. The capability
@@ -67,12 +88,16 @@ another heap's slots; that is the programmer error of
 under [RHM5](./memory.md#_1-gpu-heaps).
 
 **RHB8: Meaningless masks.** `Access.descriptorRead`, `Stage.task` and
-`Stage.mesh` **may** be dropped from barriers, and mesh shading **must** be
-reported absent.
+`Stage.mesh` **may** be dropped from barriers. Mesh shading **must** be
+reported absent, and a raster PSO with a mesh stage **must** fail with
+`unsupported` ([RHP5](./pipelines.md#_2-pipeline-state)).
 
-**RHB9: One descriptor lock.** Descriptor writes **may** serialize on one
-device-wide lock, because the set they update is shared. No other operation
-**may** take it.
+**RHB9: One descriptor lock.** Descriptor writes and copies **may**
+serialize on one device-wide lock, because the set they update is shared.
+Everything the backend keeps per slot, the native views' reference counts
+included, **must** change only under that lock or atomically
+([RHD5](./descriptors.md#requirements)). No operation but descriptor writes,
+copies and the destruction of what they keep **may** take it.
 
 ## 3. Metal 4
 
@@ -86,14 +111,29 @@ resource identifier slot 1 and the sampler heap slot 2. Texture descriptor
 heaps **must** be texture view pools whose resource identifiers are
 contiguous. Timelines **must** be shared events.
 
-**RHB12: Barriers.** A barrier **must** be a producer-side stage barrier on
-the compute encoder; its destination access mask **may** be ignored, since
-Metal has no consumer-side invalidation.
+**RHB12: Barriers.** A barrier **must** give the ordering and visibility of
+[RHS1](./commands.md#_2-synchronization) for every pair of stages it names,
+across encoder boundaries and for copy and host destinations too; how the
+Metal backend gets them (producer-side stage barriers, encoder ends) is its
+own.
 
 **RHB13: Clip space.** The backend **must** mirror every viewport so that
 clip space and pixel results match the Vulkan backends'.
 
 ## 4. Choosing a backend and checking parity
+
+**RHB17: The drain on each backend.** On Vulkan, `vkDeviceWaitIdle`
+returning `VK_SUCCESS` or `VK_ERROR_DEVICE_LOST` on the lost device
+**must** be what establishes the drain
+([RHQ6](./submission.md#_2-device-loss)). On Metal, the drain **must** be
+established only once every committed command buffer has reported its
+completion or its error; until then it is not.
+
+_Rationale:_ Vulkan promises only that the wait returns in finite time
+after a loss, not that the device has stopped; treating its return as the
+drain is an assumption, tracked by
+[open question Q6](./decisions.md#q6-importing-caller-memory). Metal has no
+device-wide wait, but reports the end of each command buffer.
 
 **RHB14: Build-time selection.** A build for macOS **must** select the Metal
 backend by default if that backend provides a presenter
@@ -109,7 +149,10 @@ GPU. A replayed frame **must** be identical to the reference, except that a
 channel **may** differ by 1 in 255 in at most 8 pixels of a frame when the
 painter and the reference run different native APIs over the same GPU, or
 shaders from different compilers (Slang and `sparkles:shaders`) whose
-rounding differs.
+rounding differs. The functional tests' integer and byte results **must** be
+exact. The recorded frames, the reference images, their format and colour
+space **must** be fixed by hash before a replay is compared, and a frame the
+replay omits fails.
 
 _Rationale:_ On Metal against MoltenVK, 8 of 178 frames differed by 1 in at
 most 5 pixels. On lavapipe, one pixel of one frame differed by 1 between the

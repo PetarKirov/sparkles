@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: sparkles:rhi
-reviewed: 2026-12-14
+reviewed: 2026-12-19
 ---
 
 # `sparkles:rhi` — Presentation
@@ -25,7 +25,8 @@ Headless programs link none of it.
 
 The requirements below are the Vulkan presenter's, on both Vulkan paths.
 A Metal 4 presenter, over a `CAMetalLayer`, is needed before the Metal
-backend can be the default on macOS; whether it keeps this contract
+backend can be the default on macOS. It **must** keep the lease of RHW2 and
+the two outcomes of RHW9; whether it keeps the rest of this contract
 unchanged is [open question Q8](./decisions.md#q8-presenting-on-metal-4).
 
 ## Requirements
@@ -33,38 +34,80 @@ unchanged is [open question Q8](./decisions.md#q8-presenting-on-metal-4).
 **RHW1: A presenter per window.** A device created with presentation
 enabled **must** accept presenters, one per window, created from the
 window's native handles. A presenter **must** fail with `unsupported` when
-queue zero cannot present to the window's surface. A device **must** never
+queue zero cannot present to the window's surface, or when the device lacks
+`VK_KHR_swapchain_maintenance1`, whose present fences and image release
+RHW2 and RHW5 need, and **must** name the missing predicate to the
+diagnostic callback. A device **must** never
 own a window.
 
-**RHW2: Acquire.** Acquiring **must** return a render view and a texture for
-the next swapchain image, its extent and format, and the swapchain
-generation they belong to; or `paused` when the window has no area, having
-touched nothing. The handles **must** be valid until that generation is
-retired and usable like any other texture, including as a copy source where
-the surface allows it.
+**RHW2: Acquire, and the lease.** Acquiring **must** return a lease: a
+render view and a texture for the next swapchain image, its extent and
+format, the swapchain generation and an acquisition serial; or `paused`
+when the window has no area, having made no native call. The lease's
+handles **must** be usable like any other texture, including as a copy
+source where the surface allows it, only by the submission that presents
+that lease, and by nothing recorded for a later one. Holding a handle past
+its lease is a programmer error the debug mode **must** report, even when a
+later acquire returns the same image. The presenter **must** make every
+layout transition the native swapchain needs itself, out of sight of the
+program (RHS6). A lease **may** be discarded unpresented, and the
+presenter **must** then return the image without a native present.
 
 **RHW3: The window decides the extent.** When the surface reports no extent
 of its own, the swapchain extent **must** be the window's size in pixels,
 passed to each acquire.
 
 **RHW4: Timeline-only public API.** Presenting **must** take the frame's
-`SubmitDesc` and submit it together with the swapchain's semaphores. The
-public API **must** have no binary semaphores.
+lease and `SubmitDesc` and submit it together with the swapchain's
+semaphores. The public API **must** have no binary semaphores.
+
+**RHW9: Two outcomes.** Presenting **must** return the outcome of the
+submission ([RHQ14](./submission.md#_1-queues-and-submissions)) and, apart
+from it, the outcome of the presentation: presented, suboptimal, out of
+date, surface lost, device lost, or not attempted. A loss reported by the
+present after the submission was accepted is the outcome `none` for the
+submission and device lost for the presentation. A rejected submission **must** leave
+the lease held, so that the program **may** present it again or discard it.
+An accepted submission whose presentation failed **must** keep its
+completion point valid; the presenter **must** return the image only after
+that point is observed, and rebuild the swapchain when the outcome calls
+for it. Every exit, failed ones included, **must** leave each binary
+semaphore of the presenter either waited for exactly once or never
+signalled, and **must not** leave a fence the presenter will wait for
+unsignalled and never to be signalled.
+
+_Rationale:_ In the presentation prototype a present that failed for
+memory left its fence reset with no present queued to signal it, and the
+next wait for that fence would never have returned; and a failure to borrow
+the display after the submission was reported like a failed submission,
+though the frame's work was already running.
 
 **RHW5: Retirement without waiting.** The presenter **must** reuse its
 per-frame presentation state, and destroy an old swapchain, only once the
-present fences that prove it unused have signalled, without waiting for the
-device to idle. A device that lacks swapchain present fences is outside this
-contract ([decisions Q3](./decisions.md#q3-an-older-device-tier)).
+present fences that prove it unused have signalled, and every submission
+that used one of its images has been observed complete, without waiting for
+the device to idle. A retired generation **must not** grant new leases. A
+device that lacks swapchain present fences is outside this contract
+([decisions Q3](./decisions.md#q3-an-older-device-tier)).
 
 **RHW6: Display borrowing.** Every presenter call that may touch the window
 system's connection — creation, acquire, present, present wait and
 destruction — **must** take the borrow of that connection as a parameter
-when the window system requires one, as `sparkles:vulkan-wsi` does.
+when the window system requires one, as `sparkles:vulkan-wsi` does. A
+presenter **must** be used by one thread at a time, and its presents are
+submissions to queue zero under [RHG3](./SPEC.md#_4-requirements-that-span-the-topics).
 
-**RHW7: Surviving loss.** After a device loss, a presenter **must** be
-destroyable and recreatable for the same window on the new device, with the
-window and its event loop untouched.
+**RHW7: Surviving loss.** After a device loss, a presenter **must**
+survive: its native swapchain state is released by the loss path
+([RHQ8](./submission.md#_2-device-loss)), and reattaching it to a new device
+**must** fail with `deviceLost` until the lost device's drain is
+established ([RHQ6](./submission.md#_2-device-loss)), because the window's
+surface and swapchain stay with the lost device until then; once it is
+established, reattaching **must** rebuild that state for the same window, with the window, its event
+loop and the program's reference to the presenter untouched. Leases of the
+lost device **must** be invalid after the loss. Under quarantine
+([RHQ15](./submission.md#_2-device-loss)) the presenter cannot be
+reattached, and the program recreates the window.
 
 **RHW8: Present mode.** The present mode — FIFO, mailbox or immediate —
 **must** be a parameter of presenter creation, changeable only by

@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: sparkles:rhi
-reviewed: 2026-12-17
+reviewed: 2026-12-19
 ---
 
 # `sparkles:rhi` — Range allocators
@@ -60,6 +60,7 @@ the table below, with Phobos's meaning unless the table says otherwise.
 | `empty`           | whether nothing is allocated                                     |
 | `allocateAll`     | the whole space, if nothing is allocated                         |
 | `available`       | the free units in all free ranges together                       |
+| `space`           | the extent of the whole space this allocator hands out within    |
 
 _Rationale:_ Moving GPU data is a GPU copy the caller records, so no
 allocator may pretend to reallocate.
@@ -118,6 +119,24 @@ A request whose placement throws is a failed request too. It **may** still
 return what a retiring allocator had due (RAL10), destroy
 a space an earlier `deallocate` emptied (RAL12), and update statistics
 (RAL14) and diagnostics.
+
+**RAL17: Ownership.** Every live extent **must** have exactly one owner
+among the allocators of a composition. A combinator that routes frees by
+ownership (a segregator, a fallback allocator) **must** require that its
+parents report their `space`, and **must** refuse to be built, with an
+assertion that holds in every build mode, when the two spaces overlap. A
+free **must** go to the parent whose space contains the extent, and one
+that neither contains **must** be refused. A free of an extent that is not
+live **must** be refused and change nothing as long as no unit of it has
+been handed out again since it was freed: a double free is detected. A free
+of an extent whose units were handed out again since (a stale copy) is a
+programmer error the allocators need not detect.
+
+_Rationale:_ Two bump ranges over the same coordinates, joined by a
+fallback, handed out the same extent twice, and freeing the second copy
+freed the first. With no tag in the extent (RHI-D7), only disjoint spaces
+keep the owner computable, and only a free before reuse is distinguishable
+from a valid one.
 
 **RAL6: Placement properties.** Every extent an allocator hands out **must**
 lie within its space, **must** satisfy its alignment, and **must not**
@@ -180,11 +199,19 @@ record; the free ranges' boundaries are all a free has to find.
 **RAL10: Retirement.** A retiring allocator over a parent and a clock
 **must** defer each free until the clock reports that the given timeline
 point is reached, and then free it in the parent. A free the parent refuses
-— at a collection, or at once because its point was already reached —
-**must** stay deferred, in order, and be offered again by the next
-collection; a collection **must** report how many it could not return, and
+— at a collection, or at once because its point was already reached — is a
+double free (RAL17), since the parent frees any live extent: it **must** be
+counted, reported and dropped, never offered again, so that it cannot free
+an extent handed out since; a collection **must** report how many it
+dropped, and
 **must** take an entry out of the queue before its parent sees it, so that
 a parent that throws cannot have it returned twice.
+Its parent **must** declare that it frees any live extent in any order
+(`freesInAnyOrder`); a retiring allocator over a parent that frees only its
+newest extent, a bump range among them, **must not** compile, and such a
+parent is reused through a frame ring (RAL13) instead. A deferred free the
+queue cannot hold, because its host allocator refuses, **must** fail and
+leave the extent live and the caller's.
 Its `allocate`, `alignedAllocate`, `allocateAll` and `expand` **must** first
 return what is due. Points passed to one retiring allocator **must** be
 nondecreasing. Without a
@@ -232,7 +259,7 @@ reached.
 **RAL14: Routing and statistics.** A segregator **must** route each request
 by size to one of two parents and each free by the same rule; a fallback
 allocator **must** try its second parent when the first fails and route frees
-by `owns`; a statistics collector **must** count calls and units without
+by RAL17; a statistics collector **must** count calls and units without
 changing results.
 
 ## 4. Performance

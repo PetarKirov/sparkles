@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: sparkles:rhi
-reviewed: 2026-12-14
+reviewed: 2026-12-19
 ---
 
 # `sparkles:rhi` — Memory, pointers and textures
@@ -40,8 +40,12 @@ without further binding.
 | `gpuOnly`    | none                  | data only the GPU reads and writes                                      |
 | `readback`   | read, cached          | data the GPU writes and the CPU reads                                   |
 
-`readback` memory **must** be cached on the CPU, so that reading it back
-costs no more than reading ordinary memory.
+`cpuVisible` and `readback` memory **must** be coherent with the CPU, so
+that the API needs no flush or invalidate and a write is visible at byte
+granularity under the rules of [RHS3 and
+RHS4](./commands.md#_2-synchronization). `readback` memory **must** be
+cached on the CPU wherever the device offers coherent cached memory the GPU
+can write, and the capability record **must** say whether it is.
 
 _Rationale:_ A discrete GPU's driver may offer no memory that is both
 device-local and CPU-cached. Readback then lands in write-combined video
@@ -89,11 +93,21 @@ itself, and **must** return null for any other offset.
 creation. Before any command reads it, writes it partially or renders into it
 with `LoadOp.load`, the program **must** record `initializeTexture` for it.
 A texture fully overwritten by a copy or a clear first still needs it.
+`initializeTexture` **must** discard the whole texture: it counts as a write
+of every subresource in the `transfer` stage, so it is ordered against
+earlier and later accesses like any write (RHS1, RHS5), and it leaves every
+subresource's content undefined. It **may** be recorded again, discarding
+again. A read of a subresource nothing wrote since the last initialization
+returns undefined values; it is not a programmer error.
 
 **RHM9: Aliasing.** A texture **may** be placed over bytes that another
-texture used. Before the new texture's `initializeTexture`, the program
-**must** order every write to the old texture before it with a barrier, and
-**must** have stopped using the old texture.
+texture used. The new texture's `initializeTexture` **must** be ordered
+after every access to the old texture whose placement overlaps it, reads
+included, by a barrier within a submission or by timeline waits across
+submissions ([RHS1, RHS5](./commands.md#_2-synchronization)). After that
+initialization the old texture, its views and every descriptor slot that
+names them **must not** be used again; the old texture **may** only be
+destroyed. Two textures in different texture heaps never overlap.
 
 _Rationale:_ No validation layer and no tested driver noticed either mistake
 ([P3](../../research/rhi/experiments/p3-sync/README.md#the-hazard-table)),
@@ -106,9 +120,13 @@ it.
 **RHM10: Placement retires with its users.** The library **must** provide,
 over the [range allocators](./range-alloc.md), a texture allocator that
 places textures in texture heaps and a slot allocator for descriptor heaps,
-whose frees take effect only when a given timeline point has been reached. A
-texture and the slot that names it **must** be freeable together at one
-point.
+whose frees take effect only when a given timeline point has been observed.
+A texture and the slot that names it **must** be freeable together at one
+point, by one call that defers both frees or neither
+([RHQ10](./submission.md#_3-retiring-and-joining)). Their clock
+**must** report a point of a lost device as not reached; their deferred
+frees are dropped with the lost device's heaps, never run before its
+drain.
 
 _Rationale:_ A painter that remakes an atlas page or evicts a cached image
 must not reuse its bytes or its slot while a submitted frame may still read
