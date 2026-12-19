@@ -119,9 +119,10 @@ progress when the loss is observed on another thread **must** return
 **RHQ6: Loss is sticky, and the drain is proven.** After any call has
 observed the loss, every later call on that device **must** return
 `deviceLost` without calling the driver, except `waitIdle`, the destroy
-calls and the calls RHQ8 permits. `waitIdle` **must** return `deviceLost`
+calls, the generation and capability queries, and `releaseAfterDrain`. `waitIdle` **must** return `deviceLost`
 only once the driver reports that the device runs no more work for the
-program: that return _establishes the drain_. If the driver's wait fails
+program: that return _establishes the drain_, as each backend defines it
+([RHB17](./backends.md#_4-choosing-a-backend-and-checking-parity)). If the driver's wait fails
 for another reason, `waitIdle` **must** return that error instead; the
 drain is then not established, the program **may** call `waitIdle` again,
 and nothing the device may still read or write **may** be freed. No timeout

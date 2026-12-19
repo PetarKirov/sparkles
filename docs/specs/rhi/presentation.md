@@ -105,9 +105,13 @@ established ([RHQ6](./submission.md#_2-device-loss)), because the window's
 surface and swapchain stay with the lost device until then; once it is
 established, reattaching **must** rebuild that state for the same window, with the window, its event
 loop and the program's reference to the presenter untouched. Leases of the
-lost device **must** be invalid after the loss. Under quarantine
-([RHQ15](./submission.md#_2-device-loss)) the presenter cannot be
-reattached, and the program recreates the window.
+lost device **must** be invalid after the loss. The presenter **must** release
+its old swapchain and surface once the drain is established and before the
+lost device is destroyed; destroying a lost device while a presenter is
+still attached to it is a programmer error the debug mode reports. Under
+quarantine ([RHQ15](./submission.md#_2-device-loss)) the presenter cannot be
+reattached: the old window **must** stay alive with the quarantined device,
+and the program presents to a new window.
 
 **RHW8: Present mode.** The present mode — FIFO, mailbox or immediate —
 **must** be a parameter of presenter creation, changeable only by

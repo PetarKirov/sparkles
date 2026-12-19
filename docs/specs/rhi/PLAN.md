@@ -36,8 +36,8 @@ The specification is a draft. Its gate requires:
 - [x] An independent architecture review of the draft (2026-12-19). The
       owner's decisions RHI-D9 to RHI-D17 answer its questions, and the
       revision addresses its findings.
-- [ ] A review of the revision against those findings, by a reviewer other
-      than the author.
+- [x] A review of the revision against those findings, by a reviewer other
+      than the author: two rounds, cleared on 2026-12-19.
 
 No slice starts before the gate.
 
@@ -105,8 +105,8 @@ fences (Q3).
 
 ### R6: The emulated Vulkan path
 
-**Obligations:** RHB3–RHB9, RHB16, RHP9, and RHB15 and RHS7 for the
-emulated path.
+**Obligations:** RHB3–RHB9, RHB16, RHP9, and RHB15, RHB17 and RHS7
+for the emulated path.
 **Prerequisites:** R2; Q3 decides whether it also serves older devices.
 **Acceptance:** the functional tests, the corpus and the painter replay pass
 on KosmicKrisp and on lavapipe forced onto the emulated path, and
