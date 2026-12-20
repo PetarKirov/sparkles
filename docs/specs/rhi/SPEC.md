@@ -207,12 +207,14 @@ depth-stencil state, descriptor heap, timeline or command pool **must**
 release it at once. Destroying an object while a pending submission or a
 recorded command buffer not yet discarded still uses it, or before the
 objects made from it (views before their texture, textures before their
-texture heap), is a programmer error, except on a lost device, where
-neither pending or recorded uses nor the order of destruction forbid
-it and the native release waits for the drain ([RHQ8](./submission.md#_2-device-loss)); the host-side state still
+texture heap), is a programmer error. On a lost device pending and
+recorded uses no longer forbid it, and the native release waits for the
+drain ([RHQ8](./submission.md#_2-device-loss)), but the order of
+destruction still holds; the host-side state still
 outlives every call in progress on the object
-([RHQ16](./submission.md#_2-device-loss)). Command pools **must** be
-destroyed before their device. The device **must** be destroyed only after
+([RHQ16](./submission.md#_2-device-loss)). Every object made from a device,
+command pools included, **must** be destroyed before the device, on a
+lost device too. The device **must** be destroyed only after
 all its submissions have been observed complete, or, once it is lost, after
 the drain is established or under quarantine
 ([RHQ6, RHQ15](./submission.md#_2-device-loss)).

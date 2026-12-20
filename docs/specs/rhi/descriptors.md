@@ -64,12 +64,24 @@ counts the slots that share it. Counting a copy outside its lock lets two
 copies of one source lose an increment, and the view is then destroyed
 while a slot still names it.
 
-**RHD8: Slot kinds and invalidation.** A slot a shader samples **must**
-hold a view of a texture with sampled usage, and a slot it reads or writes
-as storage a view with storage usage. Destroying a texture, or initializing
+**RHD8: Slot kinds and invalidation.** A slot **must** take its kind —
+sampled or storage — its view type and its format from its last successful
+write, and a copy **must** carry them with the descriptor. A shader
+**must** use a slot only as that kind: sampling a slot last written as
+storage, or reading or writing as storage one last written as sampled, is a
+programmer error even when the texture has both usages, and a backend need
+keep only the view of the slot's kind. A sampled write **must** name a view
+of a texture with sampled usage, and a storage write one with storage
+usage. A failed write leaves the kind with the previous contents (RHD3). Destroying a texture, or initializing
 a texture over its placement (RHM9), **must** be treated as invalidating
 every slot that holds one of its views: each such slot **must** be written
 again before any later submission reads it.
+
+_Rationale:_ The emulated path keeps a sampled and a storage binding per
+slot and updates only the one a write selects, so a slot rewritten from
+sampled to storage still holds its old sampled view, possibly of a
+destroyed texture. Typing the slot by its last write keeps one view per
+slot on every path.
 
 **RHD6: Binding.** `setTextureDescriptorHeap` and `setSamplerDescriptorHeap`
 **must** make a heap the one that later draws and dispatches of the command

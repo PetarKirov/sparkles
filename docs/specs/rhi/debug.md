@@ -61,9 +61,15 @@ their commands, the declared shader accesses, and the host accesses
 announced (RHV9) — keyed by device, heap and placement, with texture
 subresources tracked apart. It **must** apply the dependency rules of
 [RHS1 and RHS5](./commands.md#_2-synchronization) as stated, carrying each
-submission's predecessors only along the waits it made, a wait for (T, v)
-bringing every submission that signalled T up to v and their predecessors, and
-report every conflicting pair that no barrier chain or wait chain orders,
+submission's predecessors only along the waits it made and the observations
+made before its `submit` call began ([RHQ4](./submission.md#_1-queues-and-submissions)),
+a wait for (T, v), or an observation of it,
+bringing every submission that signalled T up to v and their predecessors. The set
+of observed points is fixed when the call begins, and the replay's effects
+are recorded only once the submission is accepted; that the host ordered
+the observing thread before the submitting one is the program's
+obligation, which the debug mode assumes (RHV9). It **must**
+report every conflicting pair that no chain of barriers, waits and observations orders,
 grouped into one diagnostic per pair of commands. It **must** also check
 the aliasing rule of [RHM9](./memory.md#_2-texture-heaps-and-placement).
 
@@ -100,11 +106,17 @@ in a render pass that relies on a PSO bound before that pass began (RHC4);
 a GPU range that spans two heaps (RHM4), and overlapping copy ranges (RHC7);
 a declared descriptor index at or past its heap's capacity, naming a slot
 never written, or naming a slot a destroyed texture invalidated (RHD7,
-RHD8); a slot or memory written by the CPU while an accepted submission
+RHD8); a declared use of a slot that does not match the kind of
+its last write (RHD8); a slot or memory written by the CPU while an accepted submission
 reads it (RHD4, RHS4); a texture read before `initializeTexture` (RHM8); an
 object destroyed while a pending submission, or a recorded command buffer
-not yet discarded, uses it (RHG4, RHG7); a misaligned root, or a null root for a PSO that reads one (RHP11);
-a signal of another queue's timeline, a value that does not increase, or a
+not yet discarded, uses it (RHG4, RHG7), or before an object made from it,
+on a live or a lost device (RHG4); a misaligned root, or a null root for a PSO that reads one (RHP11);
+a shader write declared over the index data or indirect arguments of its
+own command (commands section 2);
+a signal of another queue's timeline, a value that does not increase, a
+value farther than `maxTimelineStep` from the timeline's current value or
+from a value still pending on it, or a
 wait for a point that no accepted submission signals and that is not
 already reached (RHQ3); a handle of an ended lease recorded or submitted
 (RHW2); and a release that calls its own retire queue

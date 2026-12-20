@@ -41,9 +41,13 @@ The specification is a draft. Its gate requires:
       answer its questions, and the revision addresses its twelve findings.
 - [x] A review of the amended revision by a reviewer other than the author:
       two rounds, cleared on 2026-12-19.
+- [x] A third independent review, of the amended revision (2026-12-19):
+      accept with mandatory amendments. The owner's decisions RHI-D24 to
+      RHI-D29 answer its questions, and the revision addresses its findings.
+- [ ] A review of that amendment by a reviewer other than the author.
 - [ ] Two readers classify each trace of oracle 23 independently and agree
       on its legality, release owners, outcomes, native cleanup and
-      expected coverage.
+      expected coverage. The third review's appendix is one such reading.
 
 No slice starts before the gate.
 
@@ -51,14 +55,14 @@ No slice starts before the gate.
 
 ### R1: Range allocators
 
-**Obligations:** RAL1–RAL17. **Prerequisites:** none beyond the gate (RHI-D7
+**Obligations:** RAL1–RAL18. **Prerequisites:** none beyond the gate (RHI-D7
 and RHI-D8 settle the extent and the package). **Deliverable:** the
 allocators, moved from the prototype into `sparkles:range-alloc`, with the
 interval-set models as the test suite and the trace benchmark as a
 benchmark matrix that also replays the C++ allocator. **Acceptance:** every
 model test passes through the test runner, with seeds retained; placements
 equal the C++ allocator's on the recorded traces; RAL16's bound holds;
-the ownership models (oracle 28) pass, the review's two witnesses
+the ownership models (oracle 28) pass, the reviews' witnesses
 included, in debug and optimized builds; RAL15 and RAL16 are measured again
 with double-free detection on (RHI-D23).
 **Excludes:** thread safety, multiple clocks per retiring allocator.
@@ -73,7 +77,9 @@ path. **Prerequisites:** R1.
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus
 variant and the trace models S1–S5, L2, L3 and the submission half of F1
-(oracle 23) pass on RADV and lavapipe, their broken twins classified by the
+(oracle 23) pass on each driver their eligibility records name — a
+multi-queue trace natively on RADV and through the model on lavapipe —
+their broken twins classified by the
 CPU model, since the debug mode comes in R3; the corpus and P1's upload
 tests are migrated first (oracle 4), its debug-mode half running in R3; the
 mechanism that orders work after an observation (RHQ4) is recorded with
@@ -91,7 +97,8 @@ RHC4, RHS2 and RHG4. **Prerequisites:** R2. **Deliverable:** the tracker,
 pipeline access declarations and the programmer-error corpus.
 **Acceptance:** on lavapipe in CI, every broken corpus variant and every
 programmer error is reported (at least one hazard per broken variant; each
-programmer error in one diagnostic) and no correct program is; the tracker
+programmer error in one diagnostic) and every correct program is clean
+(RHV5); the model half of oracle 31 passes; the tracker
 probes (oracle 25), the timeline-order checks (oracle 27: natively on
 RADV's two queues, through the model on lavapipe) and trace F2 of oracle 23
 pass; the overhead benchmark meets RHV1.
@@ -129,7 +136,8 @@ for the emulated path.
 **Prerequisites:** R2; Q3 decides whether it also serves older devices.
 **Acceptance:** the functional tests, the corpus and the painter replay pass
 on KosmicKrisp and on lavapipe forced onto the emulated path, and
-so do the concurrent descriptor copies (oracle 24). **Excludes:**
+so do the concurrent descriptor copies (oracle 24) and oracle 31's
+rewrite of a slot from one kind to the other. **Excludes:**
 MoltenVK and pre-1.4 drivers until Q3.
 
 ### R7: Metal 4
