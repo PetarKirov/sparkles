@@ -267,11 +267,18 @@ its destructor. `deallocate` of the empty extent, a refused `deallocate`,
 
 **RAL18: Hooks do not reenter.** A hook a combinator calls — a space's
 placement and release hooks, a list's factory, a clock — **must not**
-change, directly or through code it calls, the allocator that called it,
-an allocator that allocator is part of, or one that shares its parent,
-and this holds while a failure unwinds too. Such a change is a programmer
-error. A combinator **must** detect a call into itself while one of its
-hooks runs, in every build mode, and halt before anything changes. A
+call, directly or through code it calls, queries included, the allocator that called it,
+an allocator that allocator is part of, any of its parents, or an allocator
+that shares a parent with it, and this holds while a failure unwinds too.
+Such a call is a programmer error. Every combinator **must** mark itself
+busy for the whole of each of its public calls, and halt, in every build
+mode and before anything changes, on any call into it while the mark is
+set; so a hook that calls into any allocator of the composition that
+called it is caught by the outermost one. A parent shared by reference
+between allocators **must** carry that mark itself, and every combinator
+over it **must** set and check the parent's mark for the whole of each of
+its own public calls, so that a call through a sibling is caught; a combinator over a shared parent without
+it **must not** compile. A
 binding whose release hook can throw **must not** compile: once the parent
 has taken an extent back, its object's release cannot fail.
 

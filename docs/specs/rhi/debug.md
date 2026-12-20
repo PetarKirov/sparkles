@@ -116,7 +116,7 @@ a shader write declared over the index data or indirect arguments of its
 own command (commands section 2);
 a signal of another queue's timeline, a value that does not increase, a
 value farther than `maxTimelineStep` from the timeline's current value or
-from a value still pending on it, or a
+from a value still pending on it or still waited for, or a
 wait for a point that no accepted submission signals and that is not
 already reached (RHQ3); a handle of an ended lease recorded or submitted
 (RHW2); and a release that calls its own retire queue

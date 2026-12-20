@@ -44,7 +44,8 @@ The specification is a draft. Its gate requires:
 - [x] A third independent review, of the amended revision (2026-12-19):
       accept with mandatory amendments. The owner's decisions RHI-D24 to
       RHI-D29 answer its questions, and the revision addresses its findings.
-- [ ] A review of that amendment by a reviewer other than the author.
+- [x] A review of that amendment by a reviewer other than the author:
+      three rounds, cleared on 2026-12-20.
 - [ ] Two readers classify each trace of oracle 23 independently and agree
       on its legality, release owners, outcomes, native cleanup and
       expected coverage. The third review's appendix is one such reading.
@@ -84,7 +85,7 @@ CPU model, since the debug mode comes in R3; the corpus and P1's upload
 tests are migrated first (oracle 4), its debug-mode half running in R3; the
 mechanism that orders work after an observation (RHQ4) is recorded with
 its justification from the Vulkan memory model, and a cross-queue read
-after an observation without a wait reads the written values; and the wire-schema goldens, allocation
+after an observation without a wait reads the written values; oracle 31's rewrite of a slot from one kind to the other reads the new texture; and the wire-schema goldens, allocation
 instrumentation and profile conformance (oracles 26, 29 and 30) pass; the layers report
 nothing (RHV6); a minimal painter replays the recorded frames within
 RHB15's tolerance on both drivers, against the reference canvas.

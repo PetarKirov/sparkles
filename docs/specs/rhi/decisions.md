@@ -272,8 +272,8 @@ rewritten but not read until it is (RHM9).
 The presentation outcome adds "not attempted" and "failed to enqueue", and
 an accepted submission's point is always returned. The presenter owns each
 acquisition's signal cycle through every exit, as RHW9's table says, and
-quarantines its native state with the device when a loss leaves a cycle it
-cannot discharge.
+quarantines its native state with the device when a cycle cannot be
+discharged (RHI-D26).
 
 ### RHI-D22: Portable indices stay below 2^31
 
@@ -300,9 +300,12 @@ the check is never disabled to meet a bound.
 **State:** accepted (owner, 2026-12-20) · **Revisit when** a workload needs
 a space whose placement allocates from its own binding.
 
-A hook may not change the allocator that called it, or anything sharing its
-parent, even while a failure unwinds; a combinator detects reentry in every
-build and halts, and a release hook cannot throw (RAL18). Supporting reentry
+A hook may not change the allocator that called it, its parents, or anything
+sharing a parent with it, even while a failure unwinds; every combinator is
+marked busy through each of its public calls and halts on reentry, in every
+build, a parent
+shared by reference carries the detection itself, and a release hook cannot
+throw (RAL18). Supporting reentry
 would need mutation isolated from the snapshot rollback and reuse deferred
 until a release completes.
 
@@ -313,7 +316,11 @@ tear down a lost device's objects in dependency order.
 
 A loss lifts the restrictions on GPU use only: children are still destroyed
 before their parents and everything before the device (RHG4, RHQ8), as
-Vulkan requires of `vkDestroyDevice` even after a loss. Arbitrary order
+Vulkan requires of `vkDestroyDevice` even after a loss. A program whose
+drain keeps failing calls `quarantineDevice`, and the retire queue
+then runs its held releases, whose library destroys free only host-side
+state (RHQ12,
+RHQ15). Arbitrary order
 would need dependency records kept past the drain, or a specified cascade
 that invalidates outstanding child handles.
 
@@ -323,8 +330,11 @@ that invalidates outstanding child handles.
 
 The present fence is prepared before acceptance, and a failure to prepare it
 rejects the submission. A failed cleanup is retried one step at a time by
-the presenter's next acquire that returns a lease, present or destruction;
-destruction hands what it cannot discharge to the device (RHW6, RHW9). An
+the presenter's next acquire that returns a lease, present, discard or
+destruction; destruction discharges every step. If one still fails on a
+live device, the presenter's native state, the window and the device are
+quarantined; on a lost device the steps wait for the drain, or are
+quarantined with the device (RHW6, RHW9, RHQ15). An
 explicit service call would add API surface for a case only failures
 reach.
 
@@ -335,9 +345,9 @@ order work after an observation at the call's entry.
 
 The observations that happen before a `submit` call begins are fixed at its
 entry, and only they order the submission (RHQ4, RHV3); one made during the
-call orders nothing for it. A failure before the native submission stays a
+call orders nothing for it. A failure while making the reservations stays a
 rejection even when another thread observes a loss meanwhile, since no point
-was consumed (RHQ16).
+was consumed; a call past them is accepted or uncertain (RHQ16).
 
 ### RHI-D28: A descriptor slot is typed by its last write
 
