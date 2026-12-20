@@ -214,9 +214,10 @@ destruction still holds; the host-side state still
 outlives every call in progress on the object
 ([RHQ16](./submission.md#_2-device-loss)). Every object made from a device,
 command pools included, **must** be destroyed before the device, on a
-lost device too. The device **must** be destroyed only after
-all its submissions have been observed complete, or, once it is lost, after
-the drain is established or under quarantine
+lost device too. A live device, quarantined or not, **must** be destroyed
+only after all its submissions have been observed complete; a lost one
+only after its drain is established, or under quarantine. A live device
+is quarantined when a presenter's cleanup cannot be discharged
 ([RHQ6, RHQ15](./submission.md#_2-device-loss)).
 
 **RHG7: Last use.** An object, a range of a heap or a descriptor slot is in

@@ -64,7 +64,7 @@ counts the slots that share it. Counting a copy outside its lock lets two
 copies of one source lose an increment, and the view is then destroyed
 while a slot still names it.
 
-**RHD8: Slot kinds and invalidation.** A slot **must** take its kind —
+**RHD8: Slot kinds and invalidation.** A texture slot **must** take its kind —
 sampled or storage — its view type and its format from its last successful
 write, and a copy **must** carry them with the descriptor. A shader
 **must** use a slot only as that kind: sampling a slot last written as

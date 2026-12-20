@@ -130,7 +130,8 @@ native call is the case this rules out.
 
 **RHQ5: Loss is a value.** `submit`, `waitTimeline`, `queryTimeline`,
 `waitIdle`, and the presenter's acquire and present **must** return
-`deviceLost` once the device is lost, and **must** be `nothrow @nogc`.
+`deviceLost` once the device is lost, except a `submit` admitted before the
+loss was observed, whose outcome RHQ16 decides, and **must** be `nothrow @nogc`.
 Admission **must** close at the first observation: a call that starts after
 any call has observed the loss **must** return `deviceLost`. A wait in
 progress when the loss is observed on another thread **must** return
@@ -139,14 +140,16 @@ progress when the loss is observed on another thread **must** return
 **RHQ6: Loss is sticky, and the drain is proven.** After any call has
 observed the loss, every later call on that device **must** return
 `deviceLost` without calling the driver, except `waitIdle`, the destroy
-calls, the generation and capability queries, and `releaseAfterDrain`. `waitIdle` **must** return `deviceLost`
+calls, the generation and capability queries, `quarantineDevice` and `releaseAfterDrain`. `waitIdle` **must** return `deviceLost`
 only once the driver reports that the device runs no more work for the
 program: that return _establishes the drain_, as each backend defines it
 ([RHB17](./backends.md#_4-choosing-a-backend-and-checking-parity)). If the driver's wait fails
 for another reason, `waitIdle` **must** return that error instead; the
 drain is then not established, the program **may** call `waitIdle` again,
 and nothing the device may still read or write **may** be freed. No timeout
-and no other return establishes the drain.
+and no other return establishes the drain. After `quarantineDevice`
+(RHQ15), `waitIdle` **must** return `deviceLost` without calling the driver
+and establish nothing.
 
 _Rationale:_ This is the only point at which the program may assume the GPU
 no longer touches its memory. The drain has been observed only under
@@ -158,8 +161,23 @@ requirement does not settle.
 **RHQ15: Quarantine.** A device whose drain cannot be established **must**
 stay quarantined: its native objects and the memory behind them **must
 not** be released for the rest of the process, while the destroy calls and
-`destroyDevice` release only host-side state. The capability record of the
-lost device **must** say whether its drain is established.
+`destroyDevice` release only host-side state. A program **may** also call
+`quarantineDevice` on a lost device whose drain is not established, giving
+up on the drain: from then on `waitIdle` **must** never establish it, its
+native objects are never released, and the retire queue's
+`releaseAfterDrain` **must** run every held release once, so that the
+device's children can be destroyed before it (RHG4). The library's destroy
+calls inside those releases release only host-side state; a release that
+frees other memory, such as memory the program imported, does so on the
+program's responsibility ([Q6](./decisions.md#q6-importing-caller-memory)).
+Calling `quarantineDevice` on a live device, or on one whose drain is
+established, is a programmer error and changes nothing. A live device is
+quarantined when a presenter's cleanup still fails at the presenter's
+destruction (RHW9); destroying it then releases only host-side state, as
+for a lost one, and if it is later lost it stays quarantined and no drain
+is established for it. The capability record **must** say whether the
+device's drain is established and whether it is quarantined, and never
+both.
 
 _Rationale:_ Retaining memory is safe and observable; reclaiming it on a
 guess is neither. A program that cannot afford the retained memory restarts
@@ -171,9 +189,10 @@ tell in O(1) that its handles belong to a lost device.
 
 **RHQ8: Rebuilding.** After a loss, every call on the device **may** still be
 made and returns as RHQ5, RHQ6 and RHQ12 say; the calls that do work are the
-destroy calls, `waitIdle`, the device's generation and capability record,
-and the retire queue's `releaseAfterDrain` (RHQ12).
-Every destroy call on a lost device **must** succeed and **must not** wait
+destroy calls, `waitIdle`, `quarantineDevice` (RHQ15), the device's
+generation and capability record, and the retire queue's
+`releaseAfterDrain` (RHQ12).
+Every destroy call on a lost device made in the order RHG4 requires **must** succeed and **must not** wait
 for the GPU. Until the drain is established (RHQ6), a destroy **must**
 release only the object's host-side state and defer the native release, and
 the memory behind it, to the drain; once it is established, a destroy
@@ -201,12 +220,15 @@ Metal's commit feedback,
 **must** hold its own reference to the state it reports to, released only
 after the callback has run or the native object has been released; under
 quarantine (RHQ15) that state lives for the rest of the process. A `submit`
-in progress when the loss is observed **must** publish its outcome (RHQ14)
+in progress when the loss is observed **must** publish one outcome (RHQ14)
 before a destroy of its queue or of a timeline it signals proceeds, and
-each admitted wait **must** return exactly once. That outcome is rejected
-if the call failed before it entered the native submission, since no point
-was consumed, and otherwise accepted or uncertain; once published it does
-not change.
+each admitted wait **must** return exactly once. A call that fails for one
+of the reasons RHQ14 lists as rejected — an invalid argument, a poisoned
+buffer, or a failure while making its reservations — returns that error and
+is rejected, since no point was consumed. A call past every reservation **must** either
+enter the native submission, and be accepted or uncertain as the driver
+reports, or return `deviceLost` without entering it, which is uncertain.
+Once published, an outcome does not change.
 
 _Rationale:_ A thread woken from an infinite wait by the loss still runs
 through the timeline's wrapper on its way out, and a feedback handler can
@@ -262,8 +284,9 @@ loss **must** return `deviceLost` and hold every release it had not found due
 before; every later one on that device **must** return `deviceLost` and run
 none. The program drains the device with `waitIdle` and then calls
 `releaseAfterDrain`, which **must** run every held release once if the drain
-is established, and otherwise run none and keep them for a later call
-(RHQ15). The join does not drain the
+is established, and otherwise run none and keep them for a later call,
+unless `quarantineDevice` has been called, when it runs them as
+RHQ15 says. The join does not drain the
 device itself. The guarantee is exactly RHQ6's: no stronger than the
 driver's drain.
 
