@@ -88,7 +88,11 @@ An observation also ends the history of what it certifies. Every
 submission whose `submit` call the observation happens before on the host,
 on any queue, **must** be ordered after the certified work, its accesses included, as if it waited
 for the observed point, and the backend **must** make that hold without the
-program naming the point. Memory whose every use an observation certified
+program naming the point. The call's entry is the boundary: the
+observations that happen before it are fixed when the call begins, and one
+made while the call is in progress, even before it is accepted, orders
+nothing for it. A timeout, or a queried value below the point, is no
+observation and orders nothing. Memory whose every use an observation certified
 **may** be reused by any later submission, even after the timeline that
 ordered its uses is destroyed: a new lifetime of those bytes starts, and no
 conflict with an access before the observation remains.
@@ -173,9 +177,12 @@ Every destroy call on a lost device **must** succeed and **must not** wait
 for the GPU. Until the drain is established (RHQ6), a destroy **must**
 release only the object's host-side state and defer the native release, and
 the memory behind it, to the drain; once it is established, a destroy
-releases both at once. Deferred native releases **must** run children before
-parents: views before their textures, textures before their texture heap,
-everything before the device. Destroying the device before its drain is established
+releases both at once. The program **must** still destroy children
+before parents — views before their textures, textures before their
+texture heap, everything before the device (RHG4) — so a parent is never
+destroyed while a child it backs is alive, whichever side of the drain each
+destroy falls on; deferred native releases **must** run in the order of
+their destroys. Destroying the device before its drain is established
 **must** quarantine it (RHQ15). The loss lifts the restrictions on GPU use
 only; the host-side state a destroy releases is governed by RHQ16. To continue,
 the program **must** create a new device and remake its heaps, textures,
@@ -194,9 +201,12 @@ Metal's commit feedback,
 **must** hold its own reference to the state it reports to, released only
 after the callback has run or the native object has been released; under
 quarantine (RHQ15) that state lives for the rest of the process. A `submit`
-in progress when the loss is observed **must** publish its outcome (RHQ14),
-accepted or uncertain, before a destroy of its queue or of a timeline it
-signals proceeds, and each admitted wait **must** return exactly once.
+in progress when the loss is observed **must** publish its outcome (RHQ14)
+before a destroy of its queue or of a timeline it signals proceeds, and
+each admitted wait **must** return exactly once. That outcome is rejected
+if the call failed before it entered the native submission, since no point
+was consumed, and otherwise accepted or uncertain; once published it does
+not change.
 
 _Rationale:_ A thread woken from an infinite wait by the loss still runs
 through the timeline's wrapper on its way out, and a feedback handler can

@@ -204,7 +204,11 @@ pair is a programmer error with an undefined result, which no conformance
 test executes. Attachment operations are the exception, ordered by
 rasterization order (RHS2). One invocation's own accesses are
 ordered in program order, so an in-place update such as `x[i] += v[i]` is
-legal. Apart from these, accesses of one command conflict with nothing.
+legal. A shader write of one command that overlaps the index data or the
+indirect arguments the same command reads (RHC6) is a programmer error with
+an undefined result, whether or not the fetch could have come first; a
+separate command that writes them, followed by a barrier, is the legal
+form. Apart from these, accesses of one command conflict with nothing.
 
 **RHS1: Global barriers.** `barrier(before, beforeAccess, after,
 afterAccess)` **must** order the execution of every command earlier in the

@@ -88,10 +88,23 @@ signalled, or, where none was armed, once the point of the presenter's own
 consuming submission is observed; those submissions are admitted operations
 like any other ([RHB17](./backends.md#_4-choosing-a-backend-and-checking-parity)); it **must not** wait for a fence it did not arm, wait for a
 semaphore twice, or wait for a point that a lost device will never reach.
-A failure of the presenter's own cleanup **must** be retried at the next
-call and reported to the diagnostic callback; one it cannot discharge
-without a drain **must** quarantine the presenter's native state with the
-device. Leases are counted by serial, so a later acquire of the same image
+The presenter **must** prepare the present fence — reset it, unarmed —
+before the submission is accepted: a failure to prepare it **must** reject
+the submission with that error, the lease held and nothing submitted, as in
+the table's first row, and a reset is never counted as arming the fence.
+A failure of the presenter's own cleanup **must** be reported to the
+diagnostic callback, and the presenter **must** retry only the step that
+failed, never one that succeeded: a consuming submission that was rejected
+is submitted again, an accepted one keeps its point, and an observed one
+leaves only the image's return outstanding. Only the calls that own queue
+zero (RHW6) retry: an acquire that returns a lease, a present, and the
+presenter's destruction; a paused acquire makes no native call and retries
+nothing. Destruction **must** make a last attempt; what it still cannot
+discharge passes to the device, which discharges it at its next `waitIdle`
+or its destruction on a live device, and at the drain, or under
+quarantine, on a lost one. A step the window system answers with out of
+date or surface lost is discharged by retiring the generation (RHW5).
+Leases are counted by serial, so a later acquire of the same image
 starts a new cycle.
 
 _Rationale:_ In the presentation prototype a present that failed for
@@ -101,7 +114,10 @@ the display after the submission was reported like a failed submission,
 though the frame's work was already running. Vulkan distinguishes a present
 that failed for memory and queued nothing from one that was queued and
 reported out of date or a lost surface, and releasing an acquired image
-requires the device to have stopped using it.
+requires the device to have stopped using it. The prototype also reset the
+fence after the work was accepted and ignored the result, though a reset
+can fail for memory; and a cleanup restarted from its first step would wait
+on the render-finished semaphore a second time.
 
 **RHW5: Retirement without waiting.** The presenter **must** reuse its
 per-frame presentation state, and destroy an old swapchain, only once the
@@ -115,8 +131,11 @@ device that lacks swapchain present fences is outside this contract
 system's connection — creation, acquire, present, present wait and
 destruction — **must** take the borrow of that connection as a parameter
 when the window system requires one, as `sparkles:vulkan-wsi` does. A
-presenter **must** be used by one thread at a time, and its presents are
-submissions to queue zero under [RHG3](./SPEC.md#_4-requirements-that-span-the-topics).
+presenter **must** be used by one thread at a time, and its acquires,
+presents and destruction use queue zero under
+[RHG3](./SPEC.md#_4-requirements-that-span-the-topics): the program
+**must not** use queue zero on another thread during them, and the
+presenter's own consuming submissions (RHW9) run only inside them.
 
 **RHW7: Surviving loss.** After a device loss, a presenter **must**
 survive: its native swapchain state is released by the loss path

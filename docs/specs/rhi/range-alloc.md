@@ -265,6 +265,23 @@ the start of its next `allocate` or `alignedAllocate`, its next successful
 its destructor. `deallocate` of the empty extent, a refused `deallocate`,
 `expand` and its queries **must not** destroy a space.
 
+**RAL18: Hooks do not reenter.** A hook a combinator calls — a space's
+placement and release hooks, a list's factory, a clock — **must not**
+change, directly or through code it calls, the allocator that called it,
+an allocator that allocator is part of, or one that shares its parent,
+and this holds while a failure unwinds too. Such a change is a programmer
+error. A combinator **must** detect a call into itself while one of its
+hooks runs, in every build mode, and halt before anything changes. A
+binding whose release hook can throw **must not** compile: once the parent
+has taken an extent back, its object's release cannot fail.
+
+_Rationale:_ An independent review ran two witnesses against P7 on
+2026-12-19. A placement hook that allocated through its own binding, then
+failed, had its allocation erased by the rollback, and the slot was handed
+out twice; a release hook that allocated was handed the extent whose object
+it was still releasing. Undoing by snapshot and releasing after the parent
+took the extent back are both sound only while no hook reenters.
+
 **RAL13: Frame rings.** A frame ring **must** hold one arena per frame in
 flight, hand out extents from the current frame's arena, and reset an arena
 for reuse only once the timeline point of the frame that last used it is

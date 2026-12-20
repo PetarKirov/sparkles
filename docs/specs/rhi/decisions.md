@@ -143,7 +143,8 @@ then a read — needs a chain of timeline waits, on one queue as on two
 across a submission boundary would let one queue overlap more work, but
 would force the debug mode to carry every queue's history across submits.
 A host observation by wait or by query (RHQ4) permits reuse and readback,
-the latter after a barrier to the host (RHS3).
+the latter after a barrier to the host (RHS3), and orders after the observed
+work every submission whose `submit` call begins after it (RHI-D18).
 
 ### RHI-D11: Slots and root data freeze from submission to completion
 
@@ -237,7 +238,8 @@ order work after an observation without a per-submission barrier it cannot
 afford.
 
 An observation that certifies every use of some bytes ends their conflict
-history: work accepted after it is ordered after the certified work, on any
+history: every submission whose `submit` call begins after it on the host
+is ordered after the certified work, on any
 queue, and the bytes may be reused after the timeline that ordered them is
 gone (RHQ4, RHS5, RHG7). The alternative, carrying wait edges through every
 reuse, keeps timelines alive for as long as an arena recycles memory.
@@ -292,6 +294,68 @@ Exact detection of a double free before reuse (RAL17) stays on in every
 build mode, benchmarks included. If it costs the margin RAL16 sets, R1
 records the measured figures and the owner lowers RAL16's bounds to them;
 the check is never disabled to meet a bound.
+
+### RHI-D24: Allocator hooks do not reenter
+
+**State:** accepted (owner, 2026-12-20) · **Revisit when** a workload needs
+a space whose placement allocates from its own binding.
+
+A hook may not change the allocator that called it, or anything sharing its
+parent, even while a failure unwinds; a combinator detects reentry in every
+build and halts, and a release hook cannot throw (RAL18). Supporting reentry
+would need mutation isolated from the snapshot rollback and reuse deferred
+until a release completes.
+
+### RHI-D25: A lost device keeps the order of destruction
+
+**State:** accepted (owner, 2026-12-20) · **Revisit when** a program cannot
+tear down a lost device's objects in dependency order.
+
+A loss lifts the restrictions on GPU use only: children are still destroyed
+before their parents and everything before the device (RHG4, RHQ8), as
+Vulkan requires of `vkDestroyDevice` even after a loss. Arbitrary order
+would need dependency records kept past the drain, or a specified cascade
+that invalidates outstanding child handles.
+
+### RHI-D26: Presentation cleanup is retried by the calls that own queue zero
+
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8.
+
+The present fence is prepared before acceptance, and a failure to prepare it
+rejects the submission. A failed cleanup is retried one step at a time by
+the presenter's next acquire that returns a lease, present or destruction;
+destruction hands what it cannot discharge to the device (RHW6, RHW9). An
+explicit service call would add API surface for a case only failures
+reach.
+
+### RHI-D27: The entry of `submit` decides what an observation orders
+
+**State:** accepted (owner, 2026-12-20) · **Revisit when** slice R2 cannot
+order work after an observation at the call's entry.
+
+The observations that happen before a `submit` call begins are fixed at its
+entry, and only they order the submission (RHQ4, RHV3); one made during the
+call orders nothing for it. A failure before the native submission stays a
+rejection even when another thread observes a loss meanwhile, since no point
+was consumed (RHQ16).
+
+### RHI-D28: A descriptor slot is typed by its last write
+
+**State:** accepted (owner, 2026-12-20) · **Revisit when** a workload must
+sample and store through one slot.
+
+A slot's kind, view type and format come from its last successful write,
+and a shader uses it only as that kind (RHD8). Dual access would make every
+backend keep a sampled and a storage view per slot.
+
+### RHI-D29: A command does not overwrite its own fixed inputs
+
+**State:** accepted (owner, 2026-12-20) · **Revisit when** every backend
+can prove it snapshots index data and indirect arguments.
+
+A shader write over the index data or indirect arguments of its own command
+is a programmer error (commands section 2), so backends that fetch those
+inputs while the command runs stay correct.
 
 ## Open questions
 
@@ -361,7 +425,7 @@ checks. Until then the figures speak for that workload on that GPU only.
 
 ### Q8: Presenting on Metal 4
 
-**Affects:** RHW1–RHW9, RHB14, RHI-D21. **Resolver:** the owner, after a Metal
+**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26. **Resolver:** the owner, after a Metal
 presenter prototype. **Blocks:** making the Metal backend the macOS default
 (R7).
 
