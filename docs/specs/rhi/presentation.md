@@ -40,10 +40,25 @@ RHW2 and RHW5 need, and **must** name the missing predicate to the
 diagnostic callback. A device **must** never
 own a window.
 
-**RHW2: Acquire, and the lease.** Acquiring **must** return a lease: a
-render view and a texture for the next swapchain image, its extent and
-format, the swapchain generation and an acquisition serial; or `paused`
-when the window has no area, having made no native call. The lease's
+**RHW2: Acquire, and the lease.** Acquiring **must** take a timeout and
+return a lease: a render view and a texture for the next swapchain image,
+its extent and format, the swapchain generation, an acquisition serial and
+whether the swapchain is suboptimal; or `paused` when the window has no
+area, having made no native call. Every other result acquires nothing and
+starts no signal cycle: `timeout`; out of date or surface lost, which
+retire the generation (RHW5) so that the next acquire rebuilds the
+swapchain; `outOfMemory`; or `deviceLost`, which an unmapped native result
+also gives, marking the device lost. An image is _held_ from its native
+acquisition until it is presented or released to the swapchain. Before it
+requests an image, an acquire that is not paused **must** run the
+presenter's outstanding cleanup (RHW9), waiting, with no lock held and for
+at most its timeout, for the consuming points of the images it is to
+release; what the cleanup discharged stays discharged whatever the acquire
+returns. If the presenter then still holds more images than the swapchain
+lets it acquire with a guarantee of progress — its image count less the
+surface's minimum — the acquire **must** return `timeout` without
+requesting one, at once when the program's own leases alone exceed that
+bound. The timeout is one budget for the whole call, the cleanup's wait and the native acquire together. The lease's
 handles **must** be usable like any other texture, including as a copy
 source where the surface allows it, only by the submission that presents
 that lease, and by nothing recorded for a later one. Recording or submitting a handle
@@ -67,7 +82,8 @@ outcome of the submission ([RHQ14](./submission.md#_1-queues-and-submissions))
 and, apart from it, the outcome of the presentation: presented, suboptimal,
 out of date, surface lost, device lost, not attempted (the display could not
 be borrowed, or the submission was rejected), or failed to enqueue (the
-native present failed for memory and queued nothing). An accepted
+native present failed for memory and queued nothing); an unmapped native
+result of the present is device lost and marks the device lost. An accepted
 submission's completion point **must** be returned whatever the
 presentation's outcome. Each acquisition's signal cycle — the acquire's
 semaphore or fence, the frame's render-finished semaphore and the present
@@ -97,18 +113,21 @@ diagnostic callback, and the presenter **must** retry only the step that
 failed, never one that succeeded: a consuming submission that was rejected
 **must** be submitted again, an accepted one **must** keep its point, and
 an observed one leaves only the image's return outstanding. Cleanup,
-retries included, **must** run only inside the calls that own queue zero
-(RHW6): an acquire that returns a lease, a present, a discard and the
-presenter's destruction; a paused acquire **must not** make a native call
-and retries nothing. A discard **must** submit its consuming submission
-itself. Destruction takes the display borrow and **must** discharge every
-outstanding step. If one still fails on a live device, the presenter's
-native state — its swapchain, surface, semaphores and fences — **must** be
-quarantined for the rest of the process, the window **must** stay alive for
-the rest of the process, and destroying the device then quarantines it too
-(RHQ15). On a lost device the outstanding steps wait for the drain, as the
-rest of the presenter's native state does (RHQ8, RHW7), and are
-quarantined with the device if it is quarantined instead. A step the window system answers with out of
+retries included, **must** run only inside the presenter's own calls: on
+entry to an acquire that is not paused (RHW2), and in a present, a discard
+and the presenter's destruction; a paused acquire **must not** make a
+native call and retries nothing. The consuming submissions belong to no
+job: cancelling a job does not stop them
+([RHQ11](./submission.md#_3-retiring-and-joining)). A discard **must**
+submit its consuming submission itself. Destruction takes the display
+borrow and **must** discharge every outstanding step. If one still fails on
+a live device, the presenter **must** mark the device lost and quarantined
+([RHQ15](./submission.md#_2-device-loss)): the presenter's native state —
+its swapchain, surface, semaphores and fences — and the device's are
+retained for the rest of the process, and the window **must** stay alive as
+long. On a lost device the presenter is destroyed only once the drain is
+established, when its destruction releases all its native state, or once
+the device is quarantined, when that state is retained (RHW7). A step the window system answers with out of
 date or surface lost is discharged by retiring the generation (RHW5).
 Leases are counted by serial, so a later acquire of the same image
 starts a new cycle.
@@ -134,18 +153,20 @@ device that lacks swapchain present fences is outside this contract
 ([decisions Q3](./decisions.md#q3-an-older-device-tier)).
 
 **RHW6: Display borrowing.** Every presenter call that may touch the window
-system's connection — creation, acquire, present, present wait and
-destruction, and a lost device's `waitIdle` or `destroyDevice` that
-releases presenter state (RHW7) — **must** take the borrow of that connection as a parameter
-when the window system requires one, as `sparkles:vulkan-wsi` does. A
-presenter **must** be used by one thread at a time, and its acquires,
-presents, discards and destruction use queue zero under
-[RHG3](./SPEC.md#_4-requirements-that-span-the-topics): the program
-**must not** use queue zero on another thread during them, and the
-presenter's own consuming submissions (RHW9) run only inside them.
+system's connection — creation, acquire, present, present wait,
+reattachment and destruction — **must** take the borrow of that connection
+as a parameter when the window system requires one, as
+`sparkles:vulkan-wsi` does. A presenter **must** be used by one thread at a
+time. Its acquires, presents, discards and destruction submit to queue
+zero, which several threads may use at once on a device with presentation
+enabled ([RHG3](./SPEC.md#_4-requirements-that-span-the-topics)): the
+library serializes the native calls, and an acquire waiting for an image
+holds no lock, so one window's acquire never delays another window's frame; a native present that blocks, as FIFO may, holds the lock and can, which P1 measures.
+The presenter's own consuming submissions (RHW9) run only inside its calls.
 
 **RHW7: Surviving loss.** After a device loss, a presenter **must**
-survive: its native swapchain state is released by the loss path
+survive: it releases its own native swapchain state once the lost
+device's drain is established
 ([RHQ8](./submission.md#_2-device-loss)), and reattaching it to a new device
 **must** fail with `deviceLost` until the lost device's drain is
 established ([RHQ6](./submission.md#_2-device-loss)), because the window's
@@ -158,11 +179,13 @@ lost device is destroyed; destroying a lost device whose drain is established wh
 presenter is still attached to it is a programmer error the debug mode
 reports. Under quarantine ([RHQ15](./submission.md#_2-device-loss)) the presenter cannot be
 reattached: the old window **must** stay alive with the quarantined device,
-and the program presents to a new window. A window whose presenter left
-native state on a lost device **must** stay alive until that state is
-released at the drain, and the call that releases it there — `waitIdle`
-or `destroyDevice` — **must** take the display borrow (RHW6) when the
-window system requires one.
+and the program presents to a new window. On a lost device, a presenter
+**must** be reattached or destroyed only once the drain is established,
+which releases its old native state under the display borrow (RHW6), or
+once the device is quarantined, which retains that state and keeps the
+window alive for the rest of the process; destroying it before either is a
+programmer error the debug mode reports. `waitIdle` and `destroyDevice`
+never touch the window system.
 
 **RHW8: Present mode.** The present mode — FIFO, mailbox or immediate —
 **must** be a parameter of presenter creation, changeable only by

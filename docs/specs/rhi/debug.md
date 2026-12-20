@@ -42,9 +42,11 @@ measured as the median CPU time per draw of the per-draw benchmark
 (100 000 draws, median of 5 rounds of 15 runs) on the same machine.
 
 **RHV2: Declared accesses.** A pipeline **must** be able to declare, for each
-pointer and each descriptor-slot index in its root, whether the shader reads
-or writes through it, and over how many bytes or slots; and to mark a
-declaration _conservative_, a superset of what the shader may touch. A
+pointer and each descriptor-slot index in its root, the shader stages that
+read or write through it and which of the two each does, over how many
+bytes or slots, and, for a slot, whether it is sampled or used as storage;
+and to mark a declaration _conservative_, a superset of what the shader may
+touch, its stages included. A
 pipeline with no declaration, or one whose root is written by the GPU,
 **must** contribute _incomplete coverage_ (RHV8), reported once per
 pipeline, never an empty access set. A declaration is trusted as given: a
@@ -53,7 +55,12 @@ and an access through it is outside the debug mode's view.
 
 _Rationale:_ The tracker can only be as sound as the declarations. Typed
 GPU pointers in D roots can derive them; where no typed root exists, the
-declarations are the program's.
+declarations are the program's. A barrier makes a write visible only to the
+stages it names (RHS1) while one root serves every stage of a PSO, so a
+declaration without stages either misses a fragment read after a barrier
+to the vertex stage or convicts the legal twin whose vertex shader reads;
+an independent review's model on 2026-12-20 did both. A read alone does not
+tell sampling from a read-only storage access, which RHD8 types apart.
 
 **RHV3: Replay at submission.** At each submission, the debug mode **must**
 replay its command buffers over the accesses they make — the ranges of
@@ -76,7 +83,8 @@ the aliasing rule of [RHM9](./memory.md#_2-texture-heaps-and-placement).
 **RHV8: Kinds of report.** Every report **must** be either an _API
 error_, a programmer error of RHV4 that is not a conflict, or one of three
 synchronization reports: a _hazard_, a conflict between accesses that are exact; a _possible hazard_,
-a conflict that involves a conservative declaration; or _incomplete
+a conflict, or a programmer error of RHV4 that only a conservative
+declaration implies; or _incomplete
 coverage_, naming the pipeline, the host accesses left unannounced without host
 tracking (RHV9) or the exhausted debug capacity that left part of a submission unseen. A
 submission with incomplete coverage **must never** be reported as free of
@@ -104,23 +112,26 @@ RHC10 forbids it; a draw or dispatch with no PSO ever bound in its command
 buffer, a dispatch after a render pass with no `bindPso` since, and a draw
 in a render pass that relies on a PSO bound before that pass began (RHC4);
 a GPU range that spans two heaps (RHM4), and overlapping copy ranges (RHC7);
-a declared descriptor index at or past its heap's capacity, naming a slot
-never written, or naming a slot a destroyed texture invalidated (RHD7,
-RHD8); a declared use of a slot that does not match the kind of
-its last write (RHD8); a slot or memory written by the CPU while an accepted submission
-reads it (RHD4, RHS4); a texture read before `initializeTexture` (RHM8); an
+through an exact declaration, a descriptor index at or past its heap's capacity, a slot
+never written, a slot a destroyed texture invalidated (RHD7, RHD8), or a
+use of a slot that does not match the
+kind of its last write (RHD8); a slot or memory written by the CPU while an accepted submission
+reads it (RHD4, RHS4); a texture a command or an exact declaration reads before `initializeTexture` (RHM8); an
 object destroyed while a pending submission, or a recorded command buffer
 not yet discarded, uses it (RHG4, RHG7), or before an object made from it,
 on a live or a lost device (RHG4); a misaligned root, or a null root for a PSO that reads one (RHP11);
-a shader write declared over the index data or indirect arguments of its
-own command (commands section 2);
+a shader write an exact declaration places over the index data or
+indirect arguments of its own command (commands section 2), the same with a
+conservative declaration being a possible hazard (RHV8); a barrier naming a
+stage and access pair RHS1 does not allow;
 a signal of another queue's timeline, a value that does not increase, a
 value farther than `maxTimelineStep` from the timeline's current value or
 from a value still pending on it or still waited for, or a
 wait for a point that no accepted submission signals and that is not
 already reached (RHQ3); a handle of an ended lease recorded or submitted
-(RHW2); and a release that calls its own retire queue
-(RHQ10).
+(RHW2); a presenter of a lost device destroyed before the drain is
+established or the device quarantined (RHW7); and a release that calls its
+own retire queue (RHQ10).
 
 **RHV5: Corpus acceptance.** On the [hazard
 corpus](../../glossary.md#hazard-corpus), the debug mode **must** report
