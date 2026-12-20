@@ -233,16 +233,17 @@ stale copy, are not part of R1.
 
 ### RHI-D18: An observation starts a new lifetime
 
-**State:** accepted (owner, 2026-12-19) · **Revisit when** a backend cannot
-order work after an observation without a per-submission barrier it cannot
-afford.
+**State:** accepted (owner, 2026-12-19) · **Revisit when** slice R2
+measures the per-queue waits of RHI-D33 above their budget.
 
 An observation that certifies every use of some bytes ends their conflict
 history: every submission whose `submit` call begins after it on the host
 is ordered after the certified work, on any
 queue, and the bytes may be reused after the timeline that ordered them is
-gone (RHQ4, RHS5, RHG7). The alternative, carrying wait edges through every
-reuse, keeps timelines alive for as long as an arena recycles memory.
+gone (RHQ4, RHS5, RHG7). The backend realizes the ordering with waits on
+its own per-queue timelines (RHI-D33). The alternative, carrying wait edges
+through every reuse, keeps timelines alive for as long as an arena recycles
+memory.
 
 ### RHI-D19: Recorded handles are pinned at recording, reached targets at submission
 
@@ -272,8 +273,8 @@ rewritten but not read until it is (RHM9).
 The presentation outcome adds "not attempted" and "failed to enqueue", and
 an accepted submission's point is always returned. The presenter owns each
 acquisition's signal cycle through every exit, as RHW9's table says, and
-quarantines its native state with the device when a cycle cannot be
-discharged (RHI-D26).
+marks the device lost and quarantined when a cycle cannot be discharged
+(RHI-D26, RHI-D31).
 
 ### RHI-D22: Portable indices stay below 2^31
 
@@ -318,23 +319,23 @@ A loss lifts the restrictions on GPU use only: children are still destroyed
 before their parents and everything before the device (RHG4, RHQ8), as
 Vulkan requires of `vkDestroyDevice` even after a loss. A program whose
 drain keeps failing calls `quarantineDevice`, and the retire queue
-then runs its held releases, whose library destroys free only host-side
-state (RHQ12,
-RHQ15). Arbitrary order
+then abandons its held releases, which free only host-side state (RHQ12,
+RHQ15, RHI-D30). Arbitrary order
 would need dependency records kept past the drain, or a specified cascade
 that invalidates outstanding child handles.
 
-### RHI-D26: Presentation cleanup is retried by the calls that own queue zero
+### RHI-D26: Presentation cleanup is retried by the presenter's own calls
 
 **State:** accepted (owner, 2026-12-20) · **Revisit:** Q8.
 
 The present fence is prepared before acceptance, and a failure to prepare it
 rejects the submission. A failed cleanup is retried one step at a time by
-the presenter's next acquire that returns a lease, present, discard or
-destruction; destruction discharges every step. If one still fails on a
-live device, the presenter's native state, the window and the device are
-quarantined; on a lost device the steps wait for the drain, or are
-quarantined with the device (RHW6, RHW9, RHQ15). An
+the presenter's next acquire that is not paused, on entry and before it
+requests an image, or by its next present, discard or destruction;
+destruction discharges every step. If one still fails on a live device, the
+device is marked lost and quarantined (RHI-D31); on a lost device the
+presenter is destroyed after the drain, which discharges the steps, or
+under quarantine, which retains them (RHW2, RHW7, RHW9, RHQ15). An
 explicit service call would add API surface for a case only failures
 reach.
 
@@ -347,7 +348,8 @@ The observations that happen before a `submit` call begins are fixed at its
 entry, and only they order the submission (RHQ4, RHV3); one made during the
 call orders nothing for it. A failure while making the reservations stays a
 rejection even when another thread observes a loss meanwhile, since no point
-was consumed; a call past them is accepted or uncertain (RHQ16).
+was consumed; a call past them takes the driver's outcome or is uncertain
+(RHQ16, RHI-D32).
 
 ### RHI-D28: A descriptor slot is typed by its last write
 
@@ -366,6 +368,93 @@ can prove it snapshots index data and indirect arguments.
 A shader write over the index data or indirect arguments of its own command
 is a programmer error (commands section 2), so backends that fetch those
 inputs while the command runs stay correct.
+
+### RHI-D30: Quarantine abandons held releases
+
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q6.
+
+`quarantineDevice` only marks the device. Each held release has a
+completion and an abandonment, and exactly one runs: `releaseAfterDrain`
+completes the held releases after the drain and abandons them under
+quarantine (RHQ10, RHQ12, RHQ15). An abandonment may destroy host-side
+state and never makes memory or a slot the GPU can reach reusable; the
+library's texture and slot releases drop their deferred frees (RHM10).
+Making every release abandonment-safe instead would put a hidden branch in
+every caller, untestable from outside.
+
+### RHI-D31: A presenter cleanup that cannot be discharged loses the device
+
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8.
+
+When a presenter's destruction cannot discharge its cleanup on a live
+device, the presenter marks the device lost and quarantined; admission
+closes and the program recreates the device, as after any loss (RHW9,
+RHQ15). There is no live quarantined device, so no private submission is
+left without an observer. A presenter of a lost device is reattached or
+destroyed only after the drain, which releases its native state under the
+display borrow, or under quarantine, which retains it; `waitIdle` and
+`destroyDevice` never touch the window system (RHW6, RHW7). Keeping the
+device open would preserve the other windows at the cost of a separate
+retention rule for the private work.
+
+### RHI-D32: A native rejection survives a concurrent loss
+
+**State:** accepted (owner, 2026-12-20) · **Revisit when** a backend's
+driver can report a memory failure after enqueuing work.
+
+A native memory failure stays a rejection even when another thread observes
+the loss during the call, since the driver left everything it names
+unaffected; any native result outside RHQ14's rejected list is uncertain
+and marks the device lost (RHQ14, RHQ16). Forcing uncertainty would retain
+objects no submission uses.
+
+### RHI-D33: Observations order later submissions through per-queue timelines
+
+**State:** accepted (owner, 2026-12-20) · **Revisit when** slice R2
+measures the waits adding more than 2 % to the median CPU time of `submit`, on UI or streaming
+workloads.
+
+Each queue has an internal timeline that every accepted submission
+signals. An observation raises per-queue watermarks, and each `submit`
+waits at the watermarks read at its entry; the waits are already
+satisfied, so they order memory without stalling (RHQ4). A barrier orders
+only its own queue, and a signal makes writes available only to a
+submission that waits for it, so neither realizes RHI-D18 across queues.
+Narrowing RHI-D18 to explicit waits would put the edges back into every
+program.
+
+### RHI-D34: A bump range frees only its last allocation
+
+**State:** accepted (owner, 2026-12-20) · **Revisit when** a workload needs
+stack-ordered frees from one arena.
+
+A bump range frees the extent its last allocation handed out, once and
+before any other allocation or free, or everything at once (RAL7). That is
+enough to undo a failed placement and keeps double-free detection exact in
+constant state; freeing older extents would need a record of every live
+extent to tell one from retained padding.
+
+### RHI-D35: Declared accesses carry stages and kinds
+
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q4.
+
+A declared access names the shader stages that make it and, for a slot,
+whether it samples or uses storage (RHV2). A conflict, or any programmer error of RHV4
+that only a conservative
+declaration implies, is a possible hazard, never an API error (RHV4, RHV8).
+Requiring exact declarations for these checks would exclude useful
+conservative workloads.
+
+### RHI-D36: Queue zero serializes its native calls when presenting
+
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8.
+
+On a device with presentation enabled, several threads may use queue zero
+at once: the library holds a lock from a call's reservations to its
+publication, never while an acquire waits for an image (RHG3, RHW6). One
+window's acquire then never delays another window's frame; a blocking native present still can, and P1 measures it. Driving every
+presenter of a device from one thread would need no lock, but would tie
+the windows' pacing together.
 
 ## Open questions
 
@@ -435,7 +524,7 @@ checks. Until then the figures speak for that workload on that GPU only.
 
 ### Q8: Presenting on Metal 4
 
-**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26. **Resolver:** the owner, after a Metal
+**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36. **Resolver:** the owner, after a Metal
 presenter prototype. **Blocks:** making the Metal backend the macOS default
 (R7).
 

@@ -196,11 +196,15 @@ and destroying it **must** have exclusive access. The library **must not**
 take a lock on the recording path.
 
 A presenter, a retire queue and the diagnostic callback's configuration
-**must** each be used by one thread at a time.
+**must** each be used by one thread at a time. On a device with presentation
+enabled, queue zero **may** be used by several threads at once: the library
+serializes its submissions and presents there with a lock held from a
+call's reservations to its publication, and never while a presenter waits
+for an image.
 
 _Rationale:_ Painters record in parallel from per-thread pools. A hidden lock
-there would serialize them; the only lock the prototypes needed is the
-emulated path's descriptor lock ([RHB9](./backends.md#_2-vulkan-with-emulated-heaps)).
+there would serialize them. The prototypes needed one lock, the
+emulated path's descriptor lock ([RHB9](./backends.md#_2-vulkan-with-emulated-heaps)); queue zero's lock for presenters (RHI-D36) is on the submission path, not the recording one.
 
 **RHG4: Immediate destruction.** Destroying a heap, texture, view, pipeline,
 depth-stencil state, descriptor heap, timeline or command pool **must**
@@ -214,11 +218,11 @@ destruction still holds; the host-side state still
 outlives every call in progress on the object
 ([RHQ16](./submission.md#_2-device-loss)). Every object made from a device,
 command pools included, **must** be destroyed before the device, on a
-lost device too. A live device, quarantined or not, **must** be destroyed
-only after all its submissions have been observed complete; a lost one
-only after its drain is established, or under quarantine. A live device
-is quarantined when a presenter's cleanup cannot be discharged
-([RHQ6, RHQ15](./submission.md#_2-device-loss)).
+lost device too. A live device **must** be destroyed only after all its
+submissions have been observed complete; a lost one only after its drain
+is established, or under quarantine. A presenter whose cleanup cannot be
+discharged marks its device lost and quarantined
+([RHQ15](./submission.md#_2-device-loss)).
 
 **RHG7: Last use.** An object, a range of a heap or a descriptor slot is in
 use by every command buffer that names it in a recorded command, from

@@ -160,13 +160,24 @@ padding it retains.
 ## 2. Building blocks
 
 **RAL7: Bump range.** A bump range **must** hand out extents in increasing
-offset order and free only the newest extent, or everything at once.
-Returning the extent allocated last **must** restore the top from before
-that allocation, its alignment padding included, so that an allocation undone
-at once (RAL5, RAL11) leaves the range as it was. Returning an older newest
-extent **must** move the top back to that extent's offset: padding an
-earlier aligned allocation placed before it stays in use, and the extents
-before such padding **may** return only all at once.
+offset order, and free only the extent its last allocation handed out, once
+and before any other allocation or free, or everything at once. Returning
+that extent **must** restore the top from before the allocation, its
+alignment padding included, so that an allocation undone at once (RAL5,
+RAL11) leaves the range as it was; any other individual free **must** be
+refused and change nothing (RAL17). The last allocation is the last
+`allocate`, `alignedAllocate` or `allocateAll` that succeeded: a failed
+request changes nothing (RAL5), an `expand` of that extent keeps it the
+last one, grown, and an `expand` of any other extent fails.
+
+_Rationale:_ A bump range that freed any newest extent could not tell a live
+extent from the padding it retains. With A at [0, 1) and B at [1, 8), B
+freed, C aligned to 8 at [8, 9) and D at [9, 10), then D and C returned, the
+top is 8 again and a second free of B looks like the newest extent: an
+independent review on 2026-12-20 saw P7's binding release B's object twice.
+Remembering the last allocation alone keeps the check exact in constant
+state; an allocator that must free in any order is a heap (RAL8, RAL9,
+RAL15), and a bump arena is reused whole through a frame ring (RAL13).
 
 **RAL8: Bitmap blocks.** A bitmap allocator **must** divide its space into
 blocks of a fixed size, keep one bit per block in host memory, and place each
@@ -221,14 +232,19 @@ cannot free an extent handed out since; a collection **must** report how
 many it dropped, and **must** take an entry out of the queue before its
 parent sees it, so that a parent that throws cannot have it returned twice.
 With a clock, its parent **must** declare that it frees any live extent in
-any order (`freesInAnyOrder`); a retiring allocator over a parent that frees only its
-newest extent, a bump range among them, **must not** compile, and such a
+any order (`freesInAnyOrder`); a retiring allocator over a parent that does not,
+a bump range among them, **must not** compile, and such a
 parent is reused through a frame ring (RAL13) instead. A deferred free the
 queue cannot hold, because its host allocator refuses, **must** fail and
 leave the extent live and the caller's.
 Its `allocate`, `alignedAllocate`, `allocateAll` and `expand` **must** first
 return what is due. Points passed to one retiring allocator **must** be
-nondecreasing. Without a
+nondecreasing. With a clock, it **must** also provide `collect`, which
+returns what is due and allocates nothing, and `abandonAll`, which takes
+every queued entry out and drops it, never offering it to the parent, so
+that its extents stay unavailable and no native object is released; over a
+binding it hands each dropped entry's handle to the space's abandon hook
+(RAL11), and it changes nothing else; a second call finds nothing. Without a
 clock it **must** behave exactly as its parent, in the parent's currency and
 with each of the parent's primitives, a binding allocator's included.
 
@@ -249,7 +265,9 @@ allocation; any other parent **must** take the extent back through
 necessarily the order of its free lists), and a refusal **must** halt. A
 binding over a parent that can do neither **must not** compile.
 It **must not** define `deallocateAll` unless it can release every object it
-placed.
+placed. A space **may** define an abandon hook, which destroys an object's
+host-side state and releases no native object; a binding over a space
+without one gives a retiring allocator over it no `abandonAll` (RAL10).
 
 **RAL12: Lists of spaces.** An allocator list **must** create spaces on
 demand through a factory, up to a configured cap, give space `i` the offsets
@@ -266,7 +284,7 @@ its destructor. `deallocate` of the empty extent, a refused `deallocate`,
 `expand` and its queries **must not** destroy a space.
 
 **RAL18: Hooks do not reenter.** A hook a combinator calls — a space's
-placement and release hooks, a list's factory, a clock — **must not**
+placement, release and abandon hooks, a list's factory, a clock — **must not**
 call, directly or through code it calls, queries included, the allocator that called it,
 an allocator that allocator is part of, any of its parents, or an allocator
 that shares a parent with it, and this holds while a failure unwinds too.
@@ -279,8 +297,9 @@ between allocators **must** carry that mark itself, and every combinator
 over it **must** set and check the parent's mark for the whole of each of
 its own public calls, so that a call through a sibling is caught; a combinator over a shared parent without
 it **must not** compile. A
-binding whose release hook can throw **must not** compile: once the parent
-has taken an extent back, its object's release cannot fail.
+binding whose release or abandon hook can throw **must not** compile: once
+the parent has taken an extent back, or the queue has dropped it, its
+object's release cannot fail.
 
 _Rationale:_ An independent review ran two witnesses against P7 on
 2026-12-19. A placement hook that allocated through its own binding, then

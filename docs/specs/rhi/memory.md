@@ -134,9 +134,15 @@ whose frees take effect only when a given timeline point has been observed.
 A texture and the slot that names it **must** be freeable together at one
 point, by one call that defers both frees or neither
 ([RHQ10](./submission.md#_3-retiring-and-joining)). Their clock
-**must** report a point of a lost device as not reached; their deferred
-frees are dropped with the lost device's heaps, never run before its
-drain.
+**must** report a point of a lost device as not reached until the device's
+drain is established, and every point as reached once it is, so that the
+deferred frees run at the drain: the allocators' completion calls
+`collect` ([RAL10](./range-alloc.md#_3-combinators)), which destroys the
+queued textures before their heaps (RHG4), and a free retired after the
+drain takes effect at once. Under quarantine the allocators' abandonment
+(RHQ10, RHQ15) calls `abandonAll`, so no extent returns to its parent, and
+the texture space's abandon hook destroys each queued texture's host-side
+state. Both the texture space and the slot space **must** define an abandon hook; the slot space's does nothing beyond letting the entry be dropped.
 
 _Rationale:_ A painter that remakes an atlas page or evicts a cached image
 must not reuse its bytes or its slot while a submitted frame may still read

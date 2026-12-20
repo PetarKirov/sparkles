@@ -97,12 +97,27 @@ observation and orders nothing. Memory whose every use an observation certified
 ordered its uses is destroyed: a new lifetime of those bytes starts, and no
 conflict with an access before the observation remains.
 
+The backend **must** meet this with waits. Each queue has an internal
+timeline that every accepted submission to it signals, after all of its
+commands, with every stage and access in the signal's scope. The backend
+records, for each accepted submission, the internal value it signals and
+the internal values its waits cover on other queues. An observation raises
+each queue's watermark to the greatest internal value the certified
+submissions cover on that queue. Each `submit` reads the watermarks at its
+entry and waits for every queue's internal timeline at its watermark, with
+every stage and access in the wait's scope; it **may** omit a wait its own
+queue has already made at that value or a greater one. A submission's record **may** be dropped once its point is observed and the watermarks it raises are raised.
+
 _Rationale:_ Without the boundary, recycled memory would carry wait edges
 to every timeline that ever touched it, and a program could neither destroy
-a timeline nor reuse an arena without keeping them. A Vulkan backend meets
-it with what the semaphore's signal makes available, or, if that does not
-suffice for a later submission's reads, a memory barrier at the start of
-each submission; slice R2 settles which.
+a timeline nor reuse an arena without keeping them. A barrier orders only
+work of its own queue, and a semaphore's signal makes the signalled work's
+writes available only to a submission that waits for it, so a backend
+relying on either passes on a coherent GPU such as RADV and breaks on one
+with non-coherent caches or compression metadata (RHM9). The waits are
+normally satisfied when they are made, so they cost one wait entry per queue
+and do not stall the GPU; slice R2 measures that cost. They survive the
+destruction of the program's timeline because they name the library's own.
 
 **RHQ14: Submission outcomes.** `submit` **must** return one of three
 outcomes:
@@ -117,7 +132,10 @@ Before the native submission, the backend **must** reserve everything the
 submission needs that can fail, so that a failure after the native call
 accepted the work is reported as `deviceLost`, never as a rejection. An
 error the driver reports later for accepted work (Metal's commit feedback)
-**must** mark the device lost.
+**must** mark the device lost. A native result that is neither success, a
+memory failure nor device loss — `VK_ERROR_UNKNOWN`,
+`VK_ERROR_VALIDATION_FAILED`, or any result the backend does not map —
+**must** be reported as `deviceLost`, uncertain, and mark the device lost.
 
 _Rationale:_ A caller freeing what a rejected submission named is safe only
 if none of it can run, and a caller joining an accepted point is safe only
@@ -147,7 +165,7 @@ program: that return _establishes the drain_, as each backend defines it
 for another reason, `waitIdle` **must** return that error instead; the
 drain is then not established, the program **may** call `waitIdle` again,
 and nothing the device may still read or write **may** be freed. No timeout
-and no other return establishes the drain. After `quarantineDevice`
+and no other return establishes the drain. Once the device is quarantined
 (RHQ15), `waitIdle` **must** return `deviceLost` without calling the driver
 and establish nothing.
 
@@ -161,27 +179,32 @@ requirement does not settle.
 **RHQ15: Quarantine.** A device whose drain cannot be established **must**
 stay quarantined: its native objects and the memory behind them **must
 not** be released for the rest of the process, while the destroy calls and
-`destroyDevice` release only host-side state. A program **may** also call
+`destroyDevice` release only host-side state. A program **may** call
 `quarantineDevice` on a lost device whose drain is not established, giving
-up on the drain: from then on `waitIdle` **must** never establish it, its
-native objects are never released, and the retire queue's
-`releaseAfterDrain` **must** run every held release once, so that the
-device's children can be destroyed before it (RHG4). The library's destroy
-calls inside those releases release only host-side state; a release that
-frees other memory, such as memory the program imported, does so on the
+up on the drain; the call only marks the device and runs nothing. A device
+is also marked lost and quarantined at once when a presenter's cleanup
+cannot be discharged at the presenter's destruction (RHW9), and admission
+closes as for any loss (RHQ5). From the mark on, whichever call made it,
+`waitIdle` **must** never establish the drain, no native object of the
+device is released, and the retire queue abandons the releases it holds
+instead of completing them (RHQ10, RHQ12), so that the device's children
+can be destroyed before it (RHG4). An abandonment that frees memory the
+library does not own, such as memory the program imported, does so on the
 program's responsibility ([Q6](./decisions.md#q6-importing-caller-memory)).
 Calling `quarantineDevice` on a live device, or on one whose drain is
-established, is a programmer error and changes nothing. A live device is
-quarantined when a presenter's cleanup still fails at the presenter's
-destruction (RHW9); destroying it then releases only host-side state, as
-for a lost one, and if it is later lost it stays quarantined and no drain
-is established for it. The capability record **must** say whether the
-device's drain is established and whether it is quarantined, and never
-both.
+established, is a programmer error and changes nothing. The capability
+record **must** say whether the device is lost, whether its drain is
+established and whether it is quarantined; a device is never both drained
+and quarantined.
 
 _Rationale:_ Retaining memory is safe and observable; reclaiming it on a
 guess is neither. A program that cannot afford the retained memory restarts
-the process.
+the process. Running a release as if its work had completed would hand
+storage back to a producer while a half-reset GPU may still write it, so a
+quarantined device's releases are abandoned, never completed. A live device
+kept open after a window's cleanup failed would need its own rule for the
+private work it can no longer observe; closing it costs every window on the
+device: under quarantine none is reattached (RHW7), so each is kept alive and replaced by a new window on a new device, a cost a program meets only when cleanup fails again at destruction.
 
 **RHQ7: Generations.** `deviceGeneration` **must** return a number that no
 other device created in the process shares, so that a cache keyed by it can
@@ -225,10 +248,12 @@ before a destroy of its queue or of a timeline it signals proceeds, and
 each admitted wait **must** return exactly once. A call that fails for one
 of the reasons RHQ14 lists as rejected — an invalid argument, a poisoned
 buffer, or a failure while making its reservations — returns that error and
-is rejected, since no point was consumed. A call past every reservation **must** either
-enter the native submission, and be accepted or uncertain as the driver
-reports, or return `deviceLost` without entering it, which is uncertain.
-Once published, an outcome does not change.
+is rejected, since no point was consumed. A call past every reservation
+**must** either enter the native submission and take the outcome RHQ14
+gives the driver's result — a native memory failure stays a rejection even
+when another thread has observed the loss meanwhile, since the driver left
+everything it names unaffected — or return `deviceLost` without entering
+it, which is uncertain. Once published, an outcome does not change.
 
 _Rationale:_ A thread woken from an infinite wait by the loss still runs
 through the timeline's wrapper on its way out, and a feedback handler can
@@ -250,8 +275,14 @@ untested code.
 ## 3. Retiring and joining
 
 **RHQ10: Retire queue.** The library **must** provide a retire queue that
-holds releases keyed by timeline point and runs each release, once, after
-an observation of its point (RHQ4). A retired point **must** be one every
+holds releases keyed by timeline point. Each release has two actions, and
+exactly one of them runs, once: its _completion_, after an observation of
+its point (RHQ4) or after the drain (RHQ12), and its _abandonment_, when the
+device is quarantined instead (RHQ15). An abandonment **may** destroy
+host-side state, in the order the releases were retired, and **must not**
+make memory or a slot the GPU can reach available for reuse; the library's
+own releases (RHM10) abandon by destroying host-side state and dropping
+their deferred frees. A retired point **must** be one every
 use of what the release frees happens before (RHG7); a program whose uses
 span queues retires at a join submission's point (RHQ2). Retiring **must**
 either queue every release of one call or none, and a call the queue cannot
@@ -277,16 +308,18 @@ point is reached. Cancellation **must** stop new submissions of the job
 before the join, and join every point an accepted submission of the job
 signals (RHQ14), including a submission that was in progress when
 admission closed and is accepted afterwards. No release **may** run because
-of the cancellation alone.
+of the cancellation alone. A presenter's own consuming submissions
+([RHW9](./presentation.md#requirements)) belong to no job, and cancelling a
+job does not stop them.
 
 **RHQ12: Join on a lost device.** A join or collection that observes the
 loss **must** return `deviceLost` and hold every release it had not found due
 before; every later one on that device **must** return `deviceLost` and run
 none. The program drains the device with `waitIdle` and then calls
-`releaseAfterDrain`, which **must** run every held release once if the drain
-is established, and otherwise run none and keep them for a later call,
-unless `quarantineDevice` has been called, when it runs them as
-RHQ15 says. The join does not drain the
+`releaseAfterDrain`, which **must** run each held release's completion once
+if the drain is established, run each one's abandonment once if the device
+is quarantined (RHQ15), and otherwise run nothing and keep them for a later
+call; a later call after either finds nothing to run. The join does not drain the
 device itself. The guarantee is exactly RHQ6's: no stronger than the
 driver's drain.
 

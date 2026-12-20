@@ -45,10 +45,20 @@ The specification is a draft. Its gate requires:
       accept with mandatory amendments. The owner's decisions RHI-D24 to
       RHI-D29 answer its questions, and the revision addresses its findings.
 - [x] A review of that amendment by a reviewer other than the author:
-      three rounds, cleared on 2026-12-20.
+      three rounds completed on 2026-12-20. Its last round raised no
+      blocking finding; the two reviews below then found more.
+- [x] A fourth review, and an independent one written from a hand-off
+      prompt, of that amendment (2026-12-20): both accept with mandatory
+      amendments. The owner's decisions RHI-D30 to RHI-D36 answer their
+      questions, and the revision addresses their findings.
+- [x] A review of the RHI-D30 to RHI-D36 amendment by a reviewer other than
+      the author: three rounds, the last clearing on 2026-12-20.
 - [ ] Two readers classify each trace of oracle 23 independently and agree
       on its legality, release owners, outcomes, native cleanup and
-      expected coverage. The third review's appendix is one such reading.
+      expected coverage. The third review's appendix is one reading of the
+      traces before the L3, F1 and P1 revisions; the independent review's
+      frozen table is one reading of them at `1c8656923`. A second reading
+      of the traces as they now stand is owed.
 
 No slice starts before the gate.
 
@@ -83,9 +93,14 @@ multi-queue trace natively on RADV and through the model on lavapipe —
 their broken twins classified by the
 CPU model, since the debug mode comes in R3; the corpus and P1's upload
 tests are migrated first (oracle 4), its debug-mode half running in R3; the
-mechanism that orders work after an observation (RHQ4) is recorded with
-its justification from the Vulkan memory model, and a cross-queue read
-after an observation without a wait reads the written values; oracle 31's rewrite of a slot from one kind to the other reads the new texture; and the wire-schema goldens, allocation
+per-queue watermark waits that order work after an observation (RHQ4,
+RHI-D33) are justified from the Vulkan memory model, a cross-queue read
+after an observation without a program wait reads the written values, and
+L3's two-queue overwrite is clean under synchronization validation, each
+recorded `submit` carries the waits, and the model reports them missing when removed; their CPU cost per `submit`,
+median and p99, with and without them, is measured on a UI frame loop, a
+chain of dependent dispatches on two queues and a streaming workload, and
+adds no more than 2 % to the median CPU time of `submit` in the same build without them, with no p99 stall attributable to them; oracle 31's rewrite of a slot from one kind to the other reads the new texture; and the wire-schema goldens, allocation
 instrumentation and profile conformance (oracles 26, 29 and 30) pass; the layers report
 nothing (RHV6); a minimal painter replays the recorded frames within
 RHB15's tolerance on both drivers, against the reference canvas.
