@@ -175,8 +175,8 @@ extent from the padding it retains. With A at [0, 1) and B at [1, 8), B
 freed, C aligned to 8 at [8, 9) and D at [9, 10), then D and C returned, the
 top is 8 again and a second free of B looks like the newest extent: an
 independent review on 2026-12-20 saw P7's binding release B's object twice.
-Remembering the last allocation alone keeps the check exact in constant
-state; an allocator that must free in any order is a heap (RAL8, RAL9,
+Remembering the last allocation alone keeps the check exact for live extents in constant
+state (a free of an extent handed out again since stays outside the contract, RAL17); an allocator that must free in any order is a heap (RAL8, RAL9,
 RAL15), and a bump arena is reused whole through a frame ring (RAL13).
 
 **RAL8: Bitmap blocks.** A bitmap allocator **must** divide its space into

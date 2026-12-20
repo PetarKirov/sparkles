@@ -52,13 +52,22 @@ The specification is a draft. Its gate requires:
       amendments. The owner's decisions RHI-D30 to RHI-D36 answer their
       questions, and the revision addresses their findings.
 - [x] A review of the RHI-D30 to RHI-D36 amendment by a reviewer other than
-      the author: three rounds, the last clearing on 2026-12-20.
+      the author: three rounds, the last finding nothing blocking on
+      2026-12-20. Its reports, and those of the earlier author-side reviews,
+      are in the reports repository's `rhi-review-author-side/`.
+- [x] The independent reviewer's second round, of that amendment
+      (2026-12-20): accept with mandatory amendments. The owner's decisions
+      RHI-D37 to RHI-D43 answer its questions.
+- [x] A review of the RHI-D37 to RHI-D43 amendment by a reviewer other than
+      the author: three rounds, the last finding nothing blocking on
+      2026-12-20 (`rhi-review-author-side/d37-d43-round-*.md`).
 - [ ] Two readers classify each trace of oracle 23 independently and agree
       on its legality, release owners, outcomes, native cleanup and
       expected coverage. The third review's appendix is one reading of the
       traces before the L3, F1 and P1 revisions; the independent review's
-      frozen table is one reading of them at `1c8656923`. A second reading
-      of the traces as they now stand is owed.
+      frozen table is one reading of them at `1c8656923`, and its second round
+      re-read the changed traces at `023d65d2f`, the same reader. A second
+      reader of the traces as they now stand is owed.
 
 No slice starts before the gate.
 
@@ -97,7 +106,7 @@ per-queue watermark waits that order work after an observation (RHQ4,
 RHI-D33) are justified from the Vulkan memory model, a cross-queue read
 after an observation without a program wait reads the written values, and
 L3's two-queue overwrite is clean under synchronization validation, each
-recorded `submit` carries the waits, and the model reports them missing when removed; their CPU cost per `submit`,
+recorded `submit` carries the waits, which an intercepting layer that records each `vkQueueSubmit2` checks at their exact values, and the intercepting layer and the model report them missing when removed (RHI-D38), production use further needing L3 on a non-coherent GPU, outside these slices; their CPU cost per `submit`,
 median and p99, with and without them, is measured on a UI frame loop, a
 chain of dependent dispatches on two queues and a streaming workload, and
 adds no more than 2 % to the median CPU time of `submit` in the same build without them, with no p99 stall attributable to them; oracle 31's rewrite of a slot from one kind to the other reads the new texture; and the wire-schema goldens, allocation

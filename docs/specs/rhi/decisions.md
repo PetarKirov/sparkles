@@ -390,10 +390,11 @@ When a presenter's destruction cannot discharge its cleanup on a live
 device, the presenter marks the device lost and quarantined; admission
 closes and the program recreates the device, as after any loss (RHW9,
 RHQ15). There is no live quarantined device, so no private submission is
-left without an observer. A presenter of a lost device is reattached or
-destroyed only after the drain, which releases its native state under the
-display borrow, or under quarantine, which retains it; `waitIdle` and
-`destroyDevice` never touch the window system (RHW6, RHW7). Keeping the
+left without an observer. A presenter destroyed on a lost device whose
+drain is not established parks
+its native state until `releaseParkedPresenters` after the drain, or for
+good under quarantine (RHI-D39); `waitIdle` and `destroyDevice` never touch
+the window system (RHW6, RHW7). Keeping the
 device open would preserve the other windows at the cost of a separate
 retention rule for the private work.
 
@@ -431,7 +432,7 @@ stack-ordered frees from one arena.
 A bump range frees the extent its last allocation handed out, once and
 before any other allocation or free, or everything at once (RAL7). That is
 enough to undo a failed placement and keeps double-free detection exact in
-constant state; freeing older extents would need a record of every live
+constant state, for live extents; freeing older extents would need a record of every live
 extent to tell one from retained padding.
 
 ### RHI-D35: Declared accesses carry stages and kinds
@@ -451,10 +452,88 @@ conservative workloads.
 
 On a device with presentation enabled, several threads may use queue zero
 at once: the library holds a lock from a call's reservations to its
-publication, never while an acquire waits for an image (RHG3, RHW6). One
-window's acquire then never delays another window's frame; a blocking native present still can, and P1 measures it. Driving every
-presenter of a device from one thread would need no lock, but would tie
-the windows' pacing together.
+publication, never while an acquire waits for an image (RHG3, RHW6). A
+waiting acquire then never delays another thread's submission; presents
+use a reserved queue where one exists (RHI-D43). Presenter calls
+themselves run on the window connection's owner thread (RHI-D37), so the
+lock serves the program's render threads, not several presenter threads.
+
+### RHI-D37: Presenter calls run on the connection's owner thread
+
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8, or a window
+system whose connection is free-threaded on every platform.
+
+The display borrow is the window system's: Wayland and AppKit confine it to
+an owner thread and refuse a second borrow. A presenter is used on that
+thread, holds the borrow only while it calls into the window system, and
+an acquire's native wait is bounded by the timeout the program passes
+(RHW6). The cost is that one connection's windows are paced one after
+another on its owner thread, and a FIFO present, which takes no timeout,
+can stall the others. Waiting without the borrow in short slices has no
+clean Vulkan mechanism.
+
+### RHI-D38: D33's waits are checked by an intercepting layer
+
+**State:** accepted (owner, 2026-12-20) · **Revisit when** a non-coherent
+device joins the test hosts.
+
+The validation layer forgets accesses at a host observation, and RADV and
+lavapipe are coherent, so no native run on the project's hardware can show
+a missing watermark wait. Slice R2 passes a test that records every
+`vkQueueSubmit2` and checks the exact waits, and fails with them removed;
+D33's native justification is Vulkan's text (RHQ4, oracle 23 L3). A run on
+a non-coherent GPU gates production use. Narrowing RHI-D18 to explicit
+program waits would need no hidden waits, at the cost RHI-D33 rejected.
+
+### RHI-D39: A presenter destroyed on a lost device parks its native state
+
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8.
+
+A presenter destroyed on a lost device whose drain is not established,
+whether its destruction began before or after the loss was observed,
+releases its host-side state and parks its native state with the device;
+its window stays alive. `releaseParkedPresenters`, called with the borrow
+on the connection's owner thread after the drain, releases it; under
+quarantine it is retained for good (RHW7, RHV4, oracle 23 F1). No verdict
+then depends on which side of the observation a destruction began.
+
+### RHI-D40: Presenter creation reserves its destruction's cleanup
+
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8.
+
+Creation reserves the library's memory that destruction's consuming
+submissions need, and a rebuild or reattachment that needs more reserves
+it first; a driver's own memory failure, which no reservation prevents, is
+retried up to a bound, and only past it reaches RHI-D31's loss of the
+device (RHW9). Without the reservation, memory pressure would turn into a
+lost device that retains its memory while the rebuild needs more.
+
+### RHI-D41: The acquire's image bound follows the present mode
+
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8.
+
+The bound past which an acquire returns `timeout` uses the minimum image
+count the surface reports for the swapchain's present mode, through
+`VK_KHR_surface_maintenance1` (or its EXT predecessor), which swapchain
+maintenance already requires and RHW1 checks; the refusal is the library's rule, stricter than Vulkan's (RHW2).
+
+### RHI-D42: A program's release may omit its abandonment
+
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q6.
+
+A program supplies a completion and may supply an abandonment; without one,
+abandonment drops the release and runs nothing (RHQ10). Requiring both
+would burden every caller for a path only quarantine reaches.
+
+### RHI-D43: Presents use a reserved queue where the device has one
+
+**State:** accepted (owner, 2026-12-20) · **Revisit:** Q8, or a measured
+cost of the extra queue.
+
+Where queue zero's family has a second queue, the device reserves it for
+presents and does not expose it, so a present that blocks, as FIFO may,
+delays no submission to queue zero; without one, queue zero's lock covers
+the present and P1 measures the delay (RHW6, RHQ1).
 
 ## Open questions
 
@@ -524,7 +603,7 @@ checks. Until then the figures speak for that workload on that GPU only.
 
 ### Q8: Presenting on Metal 4
 
-**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36. **Resolver:** the owner, after a Metal
+**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36, RHI-D37, RHI-D39 to RHI-D41, RHI-D43. **Resolver:** the owner, after a Metal
 presenter prototype. **Blocks:** making the Metal backend the macOS default
 (R7).
 

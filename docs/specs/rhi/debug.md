@@ -129,8 +129,9 @@ value farther than `maxTimelineStep` from the timeline's current value or
 from a value still pending on it or still waited for, or a
 wait for a point that no accepted submission signals and that is not
 already reached (RHQ3); a handle of an ended lease recorded or submitted
-(RHW2); a presenter of a lost device destroyed before the drain is
-established or the device quarantined (RHW7); and a release that calls its
+(RHW2); a presenter call from a thread other than its connection's owner thread
+(RHW6); a drained device destroyed while presenter state is still parked
+with it (RHW7); and a release that calls its
 own retire queue (RHQ10).
 
 **RHV5: Corpus acceptance.** On the [hazard

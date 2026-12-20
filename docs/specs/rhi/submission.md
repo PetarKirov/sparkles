@@ -37,7 +37,7 @@ submissions to a window, is on [its own page](./presentation.md).
 
 **RHQ1: Queues.** A device **must** expose its queues by flat index, general
 queues first, then compute-only, then copy-only. Queue zero **must** be a
-general queue.
+general queue. On a device with presentation enabled, a queue reserved for presents ([RHW6](./presentation.md#requirements)) is not exposed.
 
 **RHQ2: Submission.** `submit(device, desc, queue)` **must** wait on the GPU
 for every timeline point in `desc.waits` before any command of the
@@ -117,7 +117,7 @@ relying on either passes on a coherent GPU such as RADV and breaks on one
 with non-coherent caches or compression metadata (RHM9). The waits are
 normally satisfied when they are made, so they cost one wait entry per queue
 and do not stall the GPU; slice R2 measures that cost. They survive the
-destruction of the program's timeline because they name the library's own.
+destruction of the program's timeline because they name the library's own. Their native justification is Vulkan's text alone: RADV and lavapipe are coherent, and the synchronization validation layer forgets accesses at a host observation, so no native run on the project's hardware can show a missing wait; an intercepting layer checks that the waits are made (oracle 23, L3).
 
 **RHQ14: Submission outcomes.** `submit` **must** return one of three
 outcomes:
@@ -149,7 +149,7 @@ native call is the case this rules out.
 **RHQ5: Loss is a value.** `submit`, `waitTimeline`, `queryTimeline`,
 `waitIdle`, and the presenter's acquire and present **must** return
 `deviceLost` once the device is lost, except a `submit` admitted before the
-loss was observed, whose outcome RHQ16 decides, and **must** be `nothrow @nogc`.
+loss was observed, whose outcome RHQ16 decides, and a presenter call RHW6 refuses off its owner thread, and **must** be `nothrow @nogc`.
 Admission **must** close at the first observation: a call that starts after
 any call has observed the loss **must** return `deviceLost`. A wait in
 progress when the loss is observed on another thread **must** return
@@ -158,7 +158,7 @@ progress when the loss is observed on another thread **must** return
 **RHQ6: Loss is sticky, and the drain is proven.** After any call has
 observed the loss, every later call on that device **must** return
 `deviceLost` without calling the driver, except `waitIdle`, the destroy
-calls, the generation and capability queries, `quarantineDevice` and `releaseAfterDrain`. `waitIdle` **must** return `deviceLost`
+calls, the generation and capability queries, `quarantineDevice`, `releaseAfterDrain` and `releaseParkedPresenters` ([RHW7](./presentation.md#requirements)). `waitIdle` **must** return `deviceLost`
 only once the driver reports that the device runs no more work for the
 program: that return _establishes the drain_, as each backend defines it
 ([RHB17](./backends.md#_4-choosing-a-backend-and-checking-parity)). If the driver's wait fails
@@ -213,9 +213,9 @@ tell in O(1) that its handles belong to a lost device.
 **RHQ8: Rebuilding.** After a loss, every call on the device **may** still be
 made and returns as RHQ5, RHQ6 and RHQ12 say; the calls that do work are the
 destroy calls, `waitIdle`, `quarantineDevice` (RHQ15), the device's
-generation and capability record, and the retire queue's
-`releaseAfterDrain` (RHQ12).
-Every destroy call on a lost device made in the order RHG4 requires **must** succeed and **must not** wait
+generation and capability record, the retire queue's
+`releaseAfterDrain` (RHQ12), and `releaseParkedPresenters` (RHW7).
+Every destroy call of an object RHG4 names on a lost device, made in the order RHG4 requires, **must** succeed and **must not** wait
 for the GPU. Until the drain is established (RHQ6), a destroy **must**
 release only the object's host-side state and defer the native release, and
 the memory behind it, to the drain; once it is established, a destroy
@@ -282,7 +282,7 @@ device is quarantined instead (RHQ15). An abandonment **may** destroy
 host-side state, in the order the releases were retired, and **must not**
 make memory or a slot the GPU can reach available for reuse; the library's
 own releases (RHM10) abandon by destroying host-side state and dropping
-their deferred frees. A retired point **must** be one every
+their deferred frees. A program supplies a completion and **may** supply an abandonment; without one, its abandonment is empty, counts as run, and does nothing. A retired point **must** be one every
 use of what the release frees happens before (RHG7); a program whose uses
 span queues retires at a join submission's point (RHQ2). Retiring **must**
 either queue every release of one call or none, and a call the queue cannot
