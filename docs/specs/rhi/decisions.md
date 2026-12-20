@@ -480,7 +480,7 @@ device joins the test hosts.
 The validation layer forgets accesses at a host observation, and RADV and
 lavapipe are coherent, so no native run on the project's hardware can show
 a missing watermark wait. Slice R2 passes a test that records every
-`vkQueueSubmit2` and checks the exact waits, and fails with them removed;
+native submission's waits (RHI-D50) and checks the exact ones, and fails with them removed;
 D33's native justification is Vulkan's text (RHQ4, oracle 23 L3). A run on
 a non-coherent GPU gates production use. Narrowing RHI-D18 to explicit
 program waits would need no hidden waits, at the cost RHI-D33 rejected.
@@ -491,11 +491,12 @@ program waits would need no hidden waits, at the cost RHI-D33 rejected.
 
 A presenter destroyed on a lost device whose drain is not established,
 whether its destruction began before or after the loss was observed,
-releases its host-side state and parks its native state with the device;
+provided its native release had not begun, releases its host-side state and parks its native state with the device;
 its window stays alive. `releaseParkedPresenters`, called with the borrow
 on the connection's owner thread after the drain, releases it; under
 quarantine it is retained for good (RHW7, RHV4, oracle 23 F1). No verdict
-then depends on which side of the observation a destruction began.
+then depends on which side of the observation a destruction began; the
+decision is made once, when native release begins (RHI-D47).
 
 ### RHI-D40: Presenter creation reserves its destruction's cleanup
 
@@ -504,7 +505,7 @@ then depends on which side of the observation a destruction began.
 Creation reserves the library's memory that destruction's consuming
 submissions need, and a rebuild or reattachment that needs more reserves
 it first; a driver's own memory failure, which no reservation prevents, is
-retried up to a bound, and only past it reaches RHI-D31's loss of the
+retried up to a bound (three times, RHI-D48), and only past it reaches RHI-D31's loss of the
 device (RHW9). Without the reservation, memory pressure would turn into a
 lost device that retains its memory while the rebuild needs more.
 
@@ -514,7 +515,7 @@ lost device that retains its memory while the rebuild needs more.
 
 The bound past which an acquire returns `timeout` uses the minimum image
 count the surface reports for the swapchain's present mode, through
-`VK_KHR_surface_maintenance1` (or its EXT predecessor), which swapchain
+`VK_KHR_surface_maintenance1` (or its EXT predecessor, RHI-D45), which swapchain
 maintenance already requires and RHW1 checks; the refusal is the library's rule, stricter than Vulkan's (RHW2).
 
 ### RHI-D42: A program's release may omit its abandonment
@@ -533,7 +534,88 @@ cost of the extra queue.
 Where queue zero's family has a second queue, the device reserves it for
 presents and does not expose it, so a present that blocks, as FIFO may,
 delays no submission to queue zero; without one, queue zero's lock covers
-the present and P1 measures the delay (RHW6, RHQ1).
+the present and P1 measures the delay (RHW6, RHQ1). No owned driver has a
+second queue in that family, so the reserved queue is exercised only on
+another machine (RHI-D46).
+
+### RHI-D44: An observation raises the watermarks before it returns
+
+**State:** accepted (owner, 2026-12-21) · **Revisit:** with RHI-D33.
+
+RHI-D33 did not say when a watermark is raised. A raise made after the
+observation returns lets a `submit` that the program ordered after it, through
+its own flag, read the old watermark and omit a wait. The raise is an
+atomic maximum made before the observation returns, and the read at a
+`submit`'s entry sees every raise that happens before the call (RHQ4).
+Queries and waits stay concurrent (RHG3) because the maximum commutes;
+they are no longer immutable (oracle 23, L3).
+
+### RHI-D45: Either form of the maintenance extensions is accepted
+
+**State:** accepted (owner, 2026-12-21) · **Revisit:** when the owned
+drivers expose the `KHR` forms.
+
+Every owned driver exposes `VK_EXT_swapchain_maintenance1` and
+`VK_EXT_surface_maintenance1` and neither `KHR` form, so requiring the
+`KHR` swapchain extension would refuse every presenter here. RHW1 accepts
+the `KHR` pair or the `EXT` pair; a presenter uses one pair, not a mix.
+
+### RHI-D46: P1's timing legs have criteria
+
+**State:** accepted (owner, 2026-12-21) · **Revisit:** with RHI-D43 and
+Q9.
+
+Where a present queue is reserved, a render thread's submission while a
+FIFO present blocks stays within twice its unblocked median; where none
+is, the ratio and the owner thread's stall to other windows' events are
+recorded as numbers. The reserved-queue leg needs a device whose queue
+zero family has two queues; RADV and lavapipe have one (oracle 23, P1;
+testing §5).
+
+### RHI-D47: Destruction decides once whether it parks, and reports it
+
+**State:** accepted (owner, 2026-12-21) · **Revisit:** Q8.
+
+A presenter's destruction decides when its native release begins whether
+to release or park, and native release calls cannot fail, so no
+presenter's state is split. A release that began before the loss was
+observed completes, under quarantine too, since it begins only after every
+cleanup step is discharged and so after every use of its objects was
+observed complete. Destruction reports whether it released, parked or
+retained the native state, retained meaning the device was quarantined
+when the decision was made, whichever call marked it, so the program knows which windows must stay
+alive. An attached presenter releases its old state at its first
+successful reattachment or its destruction after the drain, when the
+drain has discharged its cleanup (RHW7, RHW9, oracle 23 F1).
+
+### RHI-D48: Cleanup memory failures are retried three times
+
+**State:** accepted (owner, 2026-12-21) · **Revisit:** a driver whose
+memory failures clear after a pause.
+
+RHI-D40's bound is three immediate retries, without sleeping, because
+destruction must not block; a fourth failure reaches RHI-D31. A bound
+with a number gives P1 something to inject past (RHW9).
+
+### RHI-D49: Releasing parked state is a quiesced operation
+
+**State:** accepted (owner, 2026-12-21) · **Revisit:** Q8.
+
+`releaseParkedPresenters` needs exclusive device access and the
+connection's owner thread, so a program whose owner thread also renders
+stops its other render threads first, as for `waitIdle`. The debug mode
+reports a quiesced operation called while another thread uses the device
+(RHG3, RHW7, RHV4).
+
+### RHI-D50: Oracle 23's L3 is backend-neutral and its late read bounded
+
+**State:** accepted (owner, 2026-12-21) · **Revisit:** none.
+
+RHQ4 binds every backend, so L3's intercepting layer records every native
+submission's waits, Vulkan's, Metal 4's and the mock's alike. A read of
+X's earlier value after the observation is clean only before X's range
+is returned to the arena; after that it is a use the return did not wait
+for, outside the contract (RHG7).
 
 ## Open questions
 
@@ -603,7 +685,7 @@ checks. Until then the figures speak for that workload on that GPU only.
 
 ### Q8: Presenting on Metal 4
 
-**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36, RHI-D37, RHI-D39 to RHI-D41, RHI-D43. **Resolver:** the owner, after a Metal
+**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36, RHI-D37, RHI-D39 to RHI-D41, RHI-D43, RHI-D45 to RHI-D49. **Resolver:** the owner, after a Metal
 presenter prototype. **Blocks:** making the Metal backend the macOS default
 (R7).
 

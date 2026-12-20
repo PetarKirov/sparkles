@@ -34,13 +34,15 @@ unchanged is [open question Q8](./decisions.md#q8-presenting-on-metal-4).
 **RHW1: A presenter per window.** A device created with presentation
 enabled **must** accept presenters, one per window, created from the
 window's native handles. A presenter **must** fail with `unsupported` when
-queue zero cannot present to the window's surface, or when the device lacks
-`VK_KHR_swapchain_maintenance1`, whose present fences and image release
-RHW2 and RHW5 need, or the instance lacks `VK_KHR_surface_maintenance1`
-(or its predecessor `VK_EXT_surface_maintenance1`) and
-`VK_KHR_get_surface_capabilities2`, which RHW2's image count needs, and
-**must** name the missing predicate to the
-diagnostic callback. A device **must** never
+queue zero cannot present to the window's surface, when no complete pair
+of maintenance extensions is present — `VK_KHR_swapchain_maintenance1` on
+the device with `VK_KHR_surface_maintenance1` on the instance, or the
+predecessors `VK_EXT_swapchain_maintenance1` with
+`VK_EXT_surface_maintenance1` — whose present fences, image release and
+per-mode image counts RHW2 and RHW5 need, or when the instance lacks
+`VK_KHR_get_surface_capabilities2`, which RHW2's image count needs; it
+**must** use one complete pair, never a mix, and **must** name the missing
+predicate to the diagnostic callback. A device **must** never
 own a window.
 
 **RHW2: Acquire, and the lease.** Acquiring **must** take a timeout and
@@ -131,15 +133,18 @@ need (RHQ14), and a rebuild (RHW5) or reattachment (RHW7) that needs more
 state intact; so destruction never fails for want of the library's memory.
 Destruction takes the display borrow and **must** discharge every
 outstanding step; a step the driver refuses for memory, in a consuming
-submission or an observation, it retries up to a bound the presenter
-documents. A step that fails because the device is lost parks with the
-rest of the presenter's native state (RHW7). If a step still fails on a
-live device, past the memory bound or for another reason, the presenter **must** mark the device lost and quarantined
+submission or an observation, it retries at once, without sleeping, up to
+three times. While a lost device's drain is not established, a step that
+fails because the device is lost parks with the rest of the presenter's
+native state (RHW7); once the drain is established, it has discharged
+every outstanding step, and destruction releases. Native release begins
+only after every step is discharged, and makes no wait, submission or
+image release. If a step still fails on a
+live device, past those retries or for another reason, the presenter **must** mark the device lost and quarantined
 ([RHQ15](./submission.md#_2-device-loss)): the presenter's native state —
 its swapchain, surface, semaphores and fences — and the device's are
-retained for the rest of the process, and the window **must** stay alive as
-long. On a lost device whose drain is not established, its destruction
-parks its native state with the device (RHW7). A step the window system answers with out of
+retained for the rest of the process, but for a native release already
+begun (RHW7), and the window **must** stay alive as long. A step the window system answers with out of
 date or surface lost is discharged by retiring the generation (RHW5).
 Leases are counted by serial, so a later acquire of the same image
 starts a new cycle.
@@ -195,8 +200,8 @@ covers the present, and P1 measures the delay. The presenter's own consuming sub
 run only inside its calls.
 
 **RHW7: Surviving loss.** After a device loss, a presenter **must**
-survive: it releases its own native swapchain state once the lost
-device's drain is established
+survive: it releases its own native swapchain state at its first
+successful reattachment or its destruction after the lost device's drain is established
 ([RHQ8](./submission.md#_2-device-loss)), and reattaching it to a new device
 **must** fail with `deviceLost` until the lost device's drain is
 established ([RHQ6](./submission.md#_2-device-loss)), because the window's
@@ -211,11 +216,21 @@ reports. Under quarantine ([RHQ15](./submission.md#_2-device-loss)) the presente
 reattached: the old window **must** stay alive with the quarantined device,
 and the program presents to a new window. A presenter destroyed on a lost
 device whose drain is not established, whether its destruction began
-before or after the loss was observed, **must** release only its host-side
+before or after the loss was observed, provided the loss is observed
+before its native release begins, **must** release only its host-side
 state and _park_ its native state — swapchain, surface, semaphores and
 fences — with the device, and the window **must** stay alive while that
-state is parked. Once the drain is established,
-`releaseParkedPresenters(device, borrow)`, called with exclusive access to
+state is parked. Destruction decides once, when its native release
+begins, whether it releases or parks, and native release calls cannot
+fail, so no presenter's state is split between the two. A native release
+that began before the loss was observed **must** complete, under
+quarantine too: it begins only after every step is discharged, so every
+use of its objects was observed complete. Destruction **must** report
+whether it released, parked or retained the native state (retained if the device is quarantined at the decision,
+whichever call marked it: this presenter's failure (RHW9), another
+presenter's or `quarantineDevice`), so the program knows which
+windows to keep. Once the drain is established,
+`releaseParkedPresenters(device, borrow)`, a quiesced operation called with exclusive access to
 the device as `waitIdle` is (RHG3), on the owner thread of the borrow's
 connection, **must** release the state parked for that connection's
 windows; the borrow is passed where the window system requires one (RHW6),

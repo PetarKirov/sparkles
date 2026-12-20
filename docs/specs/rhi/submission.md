@@ -103,8 +103,11 @@ commands, with every stage and access in the signal's scope. The backend
 records, for each accepted submission, the internal value it signals and
 the internal values its waits cover on other queues. An observation raises
 each queue's watermark to the greatest internal value the certified
-submissions cover on that queue. Each `submit` reads the watermarks at its
-entry and waits for every queue's internal timeline at its watermark, with
+submissions cover on that queue; the raise **must** happen before the
+observation returns, and a watermark never decreases, each raise being an
+atomic maximum. Each `submit` reads the watermarks at its
+entry, and the read **must** see every raise that happens before the call
+begins; it waits for every queue's internal timeline at its watermark, with
 every stage and access in the wait's scope; it **may** omit a wait its own
 queue has already made at that value or a greater one. A submission's record **may** be dropped once its point is observed and the watermarks it raises are raised.
 
@@ -178,7 +181,8 @@ requirement does not settle.
 
 **RHQ15: Quarantine.** A device whose drain cannot be established **must**
 stay quarantined: its native objects and the memory behind them **must
-not** be released for the rest of the process, while the destroy calls and
+not** be released for the rest of the process, except by a presenter's
+native release begun before the loss was observed (RHW7), while the destroy calls and
 `destroyDevice` release only host-side state. A program **may** call
 `quarantineDevice` on a lost device whose drain is not established, giving
 up on the drain; the call only marks the device and runs nothing. A device
@@ -186,7 +190,8 @@ is also marked lost and quarantined at once when a presenter's cleanup
 cannot be discharged at the presenter's destruction (RHW9), and admission
 closes as for any loss (RHQ5). From the mark on, whichever call made it,
 `waitIdle` **must** never establish the drain, no native object of the
-device is released, and the retire queue abandons the releases it holds
+device is released but by a presenter's native release begun before the
+loss was observed (RHW7), and the retire queue abandons the releases it holds
 instead of completing them (RHQ10, RHQ12), so that the device's children
 can be destroyed before it (RHG4). An abandonment that frees memory the
 library does not own, such as memory the program imported, does so on the
@@ -218,8 +223,9 @@ generation and capability record, the retire queue's
 Every destroy call of an object RHG4 names on a lost device, made in the order RHG4 requires, **must** succeed and **must not** wait
 for the GPU. Until the drain is established (RHQ6), a destroy **must**
 release only the object's host-side state and defer the native release, and
-the memory behind it, to the drain; once it is established, a destroy
-releases both at once. The program **must** still destroy children
+the memory behind it, to the drain, except a presenter's native release
+begun before the loss was observed, which completes (RHW7); once it is
+established, a destroy releases both at once. The program **must** still destroy children
 before parents — views before their textures, textures before their
 texture heap, everything before the device (RHG4) — so a parent is never
 destroyed while a child it backs is alive, whichever side of the drain each

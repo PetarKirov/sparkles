@@ -61,12 +61,18 @@ The specification is a draft. Its gate requires:
 - [x] A review of the RHI-D37 to RHI-D43 amendment by a reviewer other than
       the author: three rounds, the last finding nothing blocking on
       2026-12-20 (`rhi-review-author-side/d37-d43-round-*.md`).
+- [x] The independent reviewer's third round, of that amendment
+      (2026-12-20): accept with three mandatory amendments. The owner's
+      decisions RHI-D44 to RHI-D50 answer it.
+- [x] A review of the RHI-D44 to RHI-D50 amendment by a reviewer other than
+      the author: three rounds, the last finding nothing blocking on
+      2026-12-21 (`rhi-review-author-side/d44-d50-round-*.md`).
 - [ ] Two readers classify each trace of oracle 23 independently and agree
       on its legality, release owners, outcomes, native cleanup and
       expected coverage. The third review's appendix is one reading of the
       traces before the L3, F1 and P1 revisions; the independent review's
       frozen table is one reading of them at `1c8656923`, and its second round
-      re-read the changed traces at `023d65d2f`, the same reader. A second
+      re-read the changed traces at `023d65d2f` and its third at `a5ba1af04`, the same reader. A second
       reader of the traces as they now stand is owed.
 
 No slice starts before the gate.

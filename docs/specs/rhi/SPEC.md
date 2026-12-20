@@ -190,11 +190,14 @@ the library.
 **RHG3: External synchronization.** Each queue and each command pool,
 including the recording of its command buffers, **must** be used by one
 thread at a time; different queues and pools **may** be used concurrently.
-Creating and destroying distinct objects, immutable queries and timeline
-waits **may** run concurrently on one device. Waiting for the device to idle,
+Creating and destroying distinct objects, queries and timeline
+waits **may** run concurrently on one device; a query or wait that observes
+a point raises RHQ4's watermarks by an atomic maximum, and may drop
+records and mark the device lost, which are also safe concurrently. Waiting for the device to idle,
 releasing parked presenter state
 ([RHW7](./presentation.md#requirements)) and destroying the device **must**
-have exclusive access. The library **must not**
+have exclusive access: they are quiesced operations, and the program
+stops its other threads' use of the device first. The library **must not**
 take a lock on the recording path.
 
 A presenter, a retire queue and the diagnostic callback's configuration
