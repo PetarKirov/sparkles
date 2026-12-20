@@ -131,7 +131,10 @@ wait for a point that no accepted submission signals and that is not
 already reached (RHQ3); a handle of an ended lease recorded or submitted
 (RHW2); a presenter call from a thread other than its connection's owner thread
 (RHW6); a drained device destroyed while presenter state is still parked
-with it (RHW7); and a release that calls its
+with it, or while a presenter is still attached to it (RHW7); a quiesced
+operation — waiting for the device to idle, releasing parked presenter
+state or destroying the device — called while another call on the device,
+recording included, is in progress (RHG3); and a release that calls its
 own retire queue (RHQ10).
 
 **RHV5: Corpus acceptance.** On the [hazard
