@@ -191,8 +191,10 @@ the library.
 including the recording of its command buffers, **must** be used by one
 thread at a time; different queues and pools **may** be used concurrently.
 Creating and destroying distinct objects, immutable queries and timeline
-waits **may** run concurrently on one device. Waiting for the device to idle
-and destroying it **must** have exclusive access. The library **must not**
+waits **may** run concurrently on one device. Waiting for the device to idle,
+releasing parked presenter state
+([RHW7](./presentation.md#requirements)) and destroying the device **must**
+have exclusive access. The library **must not**
 take a lock on the recording path.
 
 A presenter, a retire queue and the diagnostic callback's configuration
@@ -200,11 +202,12 @@ A presenter, a retire queue and the diagnostic callback's configuration
 enabled, queue zero **may** be used by several threads at once: the library
 serializes its submissions and presents there with a lock held from a
 call's reservations to its publication, and never while a presenter waits
-for an image.
+for an image; a queue reserved for presents has a lock of its own
+([RHW6](./presentation.md#requirements)).
 
 _Rationale:_ Painters record in parallel from per-thread pools. A hidden lock
 there would serialize them. The prototypes needed one lock, the
-emulated path's descriptor lock ([RHB9](./backends.md#_2-vulkan-with-emulated-heaps)); queue zero's lock for presenters (RHI-D36) is on the submission path, not the recording one.
+emulated path's descriptor lock ([RHB9](./backends.md#_2-vulkan-with-emulated-heaps)); queue zero's lock and the present queue's (RHI-D36, RHI-D43) are on the submission path, not the recording one.
 
 **RHG4: Immediate destruction.** Destroying a heap, texture, view, pipeline,
 depth-stencil state, descriptor heap, timeline or command pool **must**
