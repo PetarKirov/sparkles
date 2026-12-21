@@ -645,7 +645,8 @@ nothing blocked on every owned driver under back-to-back submission (100 %,
 before the next (the measured calibration drained the queue instead), compares the blocked run's 95th percentile
 with the unblocked run's, within twice, and passes only after a
 calibration does: two runs of 100 calls with nothing blocked, the larger
-95th percentile within twice the smaller; a failed calibration makes it inconclusive (oracle 23, P1).
+95th percentile within twice the smaller; a calibration failing three
+times makes it inconclusive (RHI-D54; oracle 23, P1).
 
 ### RHI-D53: A reattachment releases before it creates
 
@@ -667,9 +668,23 @@ swapchain on the same surface fails with that error while the old one is
 alive, and succeeds once it is destroyed. The same run accepts a second
 surface of the window, with a swapchain on it while the old swapchain is
 alive, so Mesa enforces the rule per surface; the swapchain's release is
-the required step and the surface's is conservative. X11 on lavapipe
+the required step and the surface's is conservative. Releasing before
+creating is the portable order: it holds under Vulkan's per-window text
+and under Mesa's per-surface enforcement on Wayland alike. X11 on lavapipe
 enforces neither, and RADV did not run on a
 window system.
+
+### RHI-D54: P1's calibration is retried
+
+**State:** accepted (owner, 2026-12-22) · **Revisit:** with RHI-D52.
+
+Made as RHI-D52 words it, waiting for each submission's point, the
+calibration failed with nothing blocked in up to 2 % of pairs on the owned
+drivers: 2, 0 and 0 of 300 pairs on RADV on the RX 9070 XT, RADV on the
+610M and lavapipe, and 3, 1 and 6 in an earlier run, with more expected on
+a loaded host. One failure is therefore no evidence. P1 makes the
+calibration up to three times, stopping at the first that passes, and the
+leg is inconclusive only when all three fail (oracle 23, P1).
 
 ## Open questions
 

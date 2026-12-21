@@ -216,7 +216,8 @@ Vulkan allows a window at most one swapchain that is not retired (some
 window systems enforce it per surface) and the old one belongs to the lost
 device; releasing the old surface first is
 conservative, since some window systems accept a second surface of a
-window. A creation that then fails releases whatever it already created,
+window. Releasing before creating is the portable order, holding under
+Vulkan's per-window text and under a per-surface enforcement alike. A creation that then fails releases whatever it already created,
 a new surface included, and leaves the presenter _detached_, with no native
 state and its window alive: a detached presenter makes no native call,
 its acquire, present and discard return `deviceLost` as on the lost
