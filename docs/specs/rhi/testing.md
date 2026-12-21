@@ -314,7 +314,10 @@ between 2026-12-12 and 2026-12-17.
       wait is reported missing. The same is repeated with the submission
       waiting for one on a second queue that waited for one on a third, and
       the second `submit` reusing the third's memory: it waits on the
-      third queue's internal timeline (RHQ4, RHS5, RHI-D51). With the observation, the return of X's range and the
+      third queue's internal timeline, a rule of the library, not of the
+      memory model: the chain of waits through the second queue already
+      orders it on the GPU
+      (RHQ4, RHS5, RHI-D51). With the observation, the return of X's range and the
       destruction of T all removed, and the second queue writing X's own
       bytes, a hazard (RHQ4, RHI-D18, RHI-D33, RHI-D38). A draw reads slot S naming A; S is
       rewritten to B before the submission and A destroyed: legal, and
@@ -374,10 +377,14 @@ between 2026-12-12 and 2026-12-17.
       (RHW7, RHW9, RHI-D47). A presenter reattached after the drain releases
       its old swapchain, then its surface, before creating the new ones;
       with the surface's creation failing, and in a second variant the
-      swapchain's, it is left detached with no native state and its window
-      alive, its acquire returns `deviceLost` without a native call, and a
+      swapchain's after the new surface exists, releasing that surface, it
+      is left detached with no native state
+      and its window alive, its acquire returns `deviceLost` without a native call, and a
       second reattachment succeeds; a detached presenter destroyed reports
-      released (RHW7, RHI-D53).
+      released. The release order runs natively on lavapipe under Weston,
+      two devices standing in for the old and the new, the old one not
+      lost, so the run checks only the window system's rule (RHW7,
+      RHI-D53).
       The submission half
       runs from R2, the present half from R5.
     - **F2:** a release that calls its retire queue under the debug mode; a
@@ -402,7 +409,7 @@ between 2026-12-12 and 2026-12-17.
       while window 2's present follows the acquire on the owner thread,
       delayed by at most the timeout passed; window 1's FIFO present
       blocks while the render thread submits, each run making one `submit`
-      per frame and draining the queue before the next, 100 calls blocked
+      per frame and waiting for that submission's point before the next, 100 calls blocked
       and 100 not, the fixture confirming the block by the present lasting
       longer than a refresh interval; a calibration first makes two runs of
       100 calls each, made as the leg's with nothing blocked, and passes

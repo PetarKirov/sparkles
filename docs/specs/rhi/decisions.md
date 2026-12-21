@@ -641,8 +641,8 @@ Q9.
 
 RHI-D46's criterion, a 95th percentile against a median, failed with
 nothing blocked on every owned driver under back-to-back submission (100 %,
-97 % and 22 % of trials). The leg now submits once per frame with the
-queue drained between calls, compares the blocked run's 95th percentile
+97 % and 22 % of trials). The leg now submits once per frame, waiting for each submission's point
+before the next (the measured calibration drained the queue instead), compares the blocked run's 95th percentile
 with the unblocked run's, within twice, and passes only after a
 calibration does: two runs of 100 calls with nothing blocked, the larger
 95th percentile within twice the smaller; a failed calibration makes it inconclusive (oracle 23, P1).
@@ -651,8 +651,9 @@ calibration does: two runs of 100 calls with nothing blocked, the larger
 
 **State:** accepted (owner, 2026-12-21) · **Revisit:** Q8.
 
-A window has at most one swapchain that is not retired, and on some
-window systems one surface, and the old ones belong to the lost device,
+Vulkan allows a window at most one swapchain that is not retired, some
+window systems enforcing it per surface, and the old ones belong to the
+lost device,
 so the old swapchain cannot be passed as the new one's predecessor. A
 reattachment reserves its cleanup memory, releases the whole old native
 state, swapchain before surface, then creates the new ones; a failed
@@ -660,8 +661,15 @@ creation leaves the presenter detached, making no native call, returning
 `deviceLost` and reporting released at destruction, and a later
 reattachment tries again. The program reattaches or destroys every presenter before
 destroying the lost device (RHW7, oracle 23 F1). Vulkan's text and
-`VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` are the evidence; headless surfaces do
-not enforce the rule, so no owned run confirms it.
+`VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` are the evidence, and an owned run
+confirms it on Wayland with lavapipe, the old device healthy: a second
+swapchain on the same surface fails with that error while the old one is
+alive, and succeeds once it is destroyed. The same run accepts a second
+surface of the window, with a swapchain on it while the old swapchain is
+alive, so Mesa enforces the rule per surface; the swapchain's release is
+the required step and the surface's is conservative. X11 on lavapipe
+enforces neither, and RADV did not run on a
+window system.
 
 ## Open questions
 
