@@ -212,9 +212,12 @@ loop and the program's reference to the presenter untouched. A
 reattachment first reserves its cleanup memory (RHW9), then releases the
 whole old native state — swapchain before surface, with their semaphores
 and fences — and only then creates the new surface and swapchain, because
-a window has at most one swapchain that is not retired and, on some
-window systems, one surface, and the old ones belong to the lost device. A
-creation that then fails leaves the presenter _detached_, with no native
+Vulkan allows a window at most one swapchain that is not retired (some
+window systems enforce it per surface) and the old one belongs to the lost
+device; releasing the old surface first is
+conservative, since some window systems accept a second surface of a
+window. A creation that then fails releases whatever it already created,
+a new surface included, and leaves the presenter _detached_, with no native
 state and its window alive: a detached presenter makes no native call,
 its acquire, present and discard return `deviceLost` as on the lost
 device, `releaseParkedPresenters` finds nothing of it, its destruction
