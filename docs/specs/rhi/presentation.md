@@ -39,7 +39,8 @@ of maintenance extensions is present — `VK_KHR_swapchain_maintenance1` on
 the device with `VK_KHR_surface_maintenance1` on the instance, or the
 predecessors `VK_EXT_swapchain_maintenance1` with
 `VK_EXT_surface_maintenance1` — whose present fences, image release and
-per-mode image counts RHW2 and RHW5 need, or when the instance lacks
+per-mode image counts RHW2 and RHW5 need, when the device was created
+without the swapchain maintenance feature enabled, or when the instance lacks
 `VK_KHR_get_surface_capabilities2`, which RHW2's image count needs; it
 **must** use one complete pair, never a mix, and **must** name the missing
 predicate to the diagnostic callback. A device **must** never
@@ -134,12 +135,12 @@ state intact; so destruction never fails for want of the library's memory.
 Destruction takes the display borrow and **must** discharge every
 outstanding step; a step the driver refuses for memory, in a consuming
 submission or an observation, it retries at once, without sleeping, up to
-three times. While a lost device's drain is not established, a step that
+three times, four attempts in all. While a lost device's drain is not established, a step that
 fails because the device is lost parks with the rest of the presenter's
 native state (RHW7); once the drain is established, it has discharged
 every outstanding step, and destruction releases. Native release begins
-only after every step is discharged, and makes no wait, submission or
-image release. If a step still fails on a
+only after every step is discharged, and issues no wait, submission or
+image release of its own. If a step still fails on a
 live device, past those retries or for another reason, the presenter **must** mark the device lost and quarantined
 ([RHQ15](./submission.md#_2-device-loss)): the presenter's native state —
 its swapchain, surface, semaphores and fences — and the device's are
@@ -200,19 +201,29 @@ covers the present, and P1 measures the delay. The presenter's own consuming sub
 run only inside its calls.
 
 **RHW7: Surviving loss.** After a device loss, a presenter **must**
-survive: it releases its own native swapchain state at its first
-successful reattachment or its destruction after the lost device's drain is established
-([RHQ8](./submission.md#_2-device-loss)), and reattaching it to a new device
+survive: once the lost device's drain is established
+([RHQ8](./submission.md#_2-device-loss)), it releases its own native
+state — swapchain, surface, semaphores and fences — when it is next reattached or destroyed, and reattaching it to a new device
 **must** fail with `deviceLost` until the lost device's drain is
 established ([RHQ6](./submission.md#_2-device-loss)), because the window's
 surface and swapchain stay with the lost device until then; once it is
 established, reattaching **must** rebuild that state for the same window, with the window, its event
-loop and the program's reference to the presenter untouched. Leases of the
-lost device **must** be invalid after the loss. The presenter **must** release
-its old swapchain and surface once the drain is established and before the
-lost device is destroyed; destroying a lost device whose drain is established while a
-presenter is still attached to it is a programmer error the debug mode
-reports. Under quarantine ([RHQ15](./submission.md#_2-device-loss)) the presenter cannot be
+loop and the program's reference to the presenter untouched. A
+reattachment first reserves its cleanup memory (RHW9), then releases the
+whole old native state — swapchain before surface, with their semaphores
+and fences — and only then creates the new surface and swapchain, because
+a window has at most one swapchain that is not retired and, on some
+window systems, one surface, and the old ones belong to the lost device. A
+creation that then fails leaves the presenter _detached_, with no native
+state and its window alive: a detached presenter makes no native call,
+its acquire, present and discard return `deviceLost` as on the lost
+device, `releaseParkedPresenters` finds nothing of it, its destruction
+releases its host-side state and reports released, and a later
+reattachment tries again. Leases of the
+lost device **must** be invalid after the loss. The program **must** reattach or
+destroy every presenter attached to a lost device before destroying that
+device; destroying a lost device while a presenter is still attached to
+it, drained or not, is a programmer error the debug mode reports. Under quarantine ([RHQ15](./submission.md#_2-device-loss)) the presenter cannot be
 reattached: the old window **must** stay alive with the quarantined device,
 and the program presents to a new window. A presenter destroyed on a lost
 device whose drain is not established, whether its destruction began
@@ -221,7 +232,9 @@ before its native release begins, **must** release only its host-side
 state and _park_ its native state — swapchain, surface, semaphores and
 fences — with the device, and the window **must** stay alive while that
 state is parked. Destruction decides once, when its native release
-begins, whether it releases or parks, and native release calls cannot
+begins and from the device's state read then, whether it releases or
+parks; a loss observed between that read and the first native release call
+counts as observed after the decision, and native release calls cannot
 fail, so no presenter's state is split between the two. A native release
 that began before the loss was observed **must** complete, under
 quarantine too: it begins only after every step is discharged, so every
