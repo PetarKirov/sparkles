@@ -568,7 +568,7 @@ Q9.
 Where a present queue is reserved, a render thread's submission while a
 FIFO present blocks stays within twice its unblocked timing, the
 comparison RHI-D52 fixes; where none is, the ratio and the owner thread's stall to other windows' events are
-recorded as numbers. The reserved-queue leg needs a device whose queue
+recorded as numbers, with the calibration's attempt count and ratios (RHI-D55). The reserved-queue leg needs a device whose queue
 zero family has two queues; RADV and lavapipe have one (oracle 23, P1;
 testing §5).
 
@@ -685,6 +685,18 @@ drivers: 2, 0 and 0 of 300 pairs on RADV on the RX 9070 XT, RADV on the
 a loaded host. One failure is therefore no evidence. P1 makes the
 calibration up to three times, stopping at the first that passes, and the
 leg is inconclusive only when all three fail (oracle 23, P1).
+
+### RHI-D55: P1 calibrates apart from the leg, reserved queue or not
+
+**State:** accepted (owner, 2026-12-22) · **Revisit:** with RHI-D43 and
+Q9.
+
+Where no present queue is reserved, P1 gives no verdict and RHI-D46
+records the ratio. The calibration is still made, as RHI-D54 makes it, and
+its attempt count and ratios are recorded with the leg's ratio, so a
+recorded ratio can be read against the host's own noise. Each attempt
+makes two runs of its own, and the leg's unblocked run is made after the
+calibration, never taken from it (oracle 23, P1).
 
 ## Open questions
 
