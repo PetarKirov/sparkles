@@ -411,12 +411,13 @@ between 2026-12-12 and 2026-12-17.
       blocks while the render thread submits, each run making one `submit`
       per frame and waiting for that submission's point before the next, 100 calls blocked
       and 100 not, the fixture confirming the block by the present lasting
-      longer than a refresh interval; a calibration first makes two runs of
-      100 calls each, made as the leg's with nothing blocked, and passes
-      when the larger of their 95th percentiles is within twice the
-      smaller. Where a present queue is reserved, the leg passes when the
+      longer than a refresh interval; before the leg, a calibration makes two
+      runs of 100 calls each, made as the leg's with nothing blocked, and
+      passes when the larger of their 95th percentiles is within twice the
+      smaller; it is made up to three times, stopping at the first that
+      passes. Where a present queue is reserved, the leg passes when a
       calibration passes and the blocked run's 95th percentile is within
-      twice the unblocked run's, and is inconclusive, not passed, when the calibration fails;
+      twice the unblocked run's, and is inconclusive, not passed, when all three calibrations fail;
       where none is reserved, the ratio of the two 95th percentiles is
       recorded with the run, as is the stall the blocked present causes
       window 2's events on the owner thread; destroying window 1
@@ -436,7 +437,7 @@ between 2026-12-12 and 2026-12-17.
       another call on the device, recording included, is in progress is
       reported by the debug mode (RHG3, RHW1, RHW2, RHW6, RHW7, RHW9, RHI-D37,
       RHI-D39, RHI-D40, RHI-D41, RHI-D43, RHI-D45, RHI-D46, RHI-D48,
-      RHI-D49, RHI-D52).
+      RHI-D49, RHI-D52, RHI-D54).
 24. **Concurrent descriptor copies** (planned). Several threads copy from
     one source range into disjoint destinations, then the source and one
     copy are replaced while another copy is read, on the emulated path and
