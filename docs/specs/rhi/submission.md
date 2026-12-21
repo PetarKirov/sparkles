@@ -100,10 +100,19 @@ conflict with an access before the observation remains.
 The backend **must** meet this with waits. Each queue has an internal
 timeline that every accepted submission to it signals, after all of its
 commands, with every stage and access in the signal's scope. The backend
-records, for each accepted submission, the internal value it signals and
-the internal values its waits cover on other queues. An observation raises
-each queue's watermark to the greatest internal value the certified
-submissions cover on that queue; the raise **must** happen before the
+records, for each submission, the internal value it signals and the
+internal values it covers on other queues, transitively: each wait covers
+the waited submission's internal value and every value that submission's
+record covers, read when the record is written (a record already dropped
+covers nothing more, its values being raised). The record **must** be
+published before the native call, so that every point an observation can
+find reached has a record, and withdrawn before the outcome is published
+if the submission is rejected (RHQ14); an uncertain submission keeps its
+record, since its work may run. An observation raises each queue's
+watermark to the greatest internal value covered on that queue by the
+records of the submissions RHQ3 covers at the observed value — the value
+a query returned, or the point a successful wait waited for — a record
+covering its own internal value on its own queue; the raise **must** happen before the
 observation returns, and a watermark never decreases, each raise being an
 atomic maximum. Each `submit` reads the watermarks at its
 entry, and the read **must** see every raise that happens before the call
@@ -221,7 +230,8 @@ destroy calls, `waitIdle`, `quarantineDevice` (RHQ15), the device's
 generation and capability record, the retire queue's
 `releaseAfterDrain` (RHQ12), and `releaseParkedPresenters` (RHW7).
 Every destroy call of an object RHG4 names on a lost device, made in the order RHG4 requires, **must** succeed and **must not** wait
-for the GPU. Until the drain is established (RHQ6), a destroy **must**
+for the GPU; a presenter's destruction also returns whether it released,
+parked or retained its native state (RHW7). Until the drain is established (RHQ6), a destroy **must**
 release only the object's host-side state and defer the native release, and
 the memory behind it, to the drain, except a presenter's native release
 begun before the loss was observed, which completes (RHW7); once it is

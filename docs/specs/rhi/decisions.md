@@ -210,7 +210,7 @@ program's alternative when it cannot afford the retained memory.
 **State:** accepted (owner, 2026-12-19) · **Revisit:** Q8.
 
 The presenter object and its window survive a device loss, and only the
-native swapchain state is rebuilt when it is reattached, which waits for
+native surface and swapchain state is rebuilt when it is reattached (RHI-D53), which waits for
 the lost device's drain, since the window's surface stays with that device
 until then (RHQ8, RHW7). An
 acquired image is a lease for one acquisition serial within one generation,
@@ -505,7 +505,7 @@ decision is made once, when native release begins (RHI-D47).
 Creation reserves the library's memory that destruction's consuming
 submissions need, and a rebuild or reattachment that needs more reserves
 it first; a driver's own memory failure, which no reservation prevents, is
-retried up to a bound (three times, RHI-D48), and only past it reaches RHI-D31's loss of the
+retried up to a bound (four attempts in all, RHI-D48), and only past it reaches RHI-D31's loss of the
 device (RHW9). Without the reservation, memory pressure would turn into a
 lost device that retains its memory while the rebuild needs more.
 
@@ -566,8 +566,8 @@ the `KHR` pair or the `EXT` pair; a presenter uses one pair, not a mix.
 Q9.
 
 Where a present queue is reserved, a render thread's submission while a
-FIFO present blocks stays within twice its unblocked median; where none
-is, the ratio and the owner thread's stall to other windows' events are
+FIFO present blocks stays within twice its unblocked timing, the
+comparison RHI-D52 fixes; where none is, the ratio and the owner thread's stall to other windows' events are
 recorded as numbers. The reserved-queue leg needs a device whose queue
 zero family has two queues; RADV and lavapipe have one (oracle 23, P1;
 testing §5).
@@ -584,17 +584,19 @@ cleanup step is discharged and so after every use of its objects was
 observed complete. Destruction reports whether it released, parked or
 retained the native state, retained meaning the device was quarantined
 when the decision was made, whichever call marked it, so the program knows which windows must stay
-alive. An attached presenter releases its old state at its first
-successful reattachment or its destruction after the drain, when the
-drain has discharged its cleanup (RHW7, RHW9, oracle 23 F1).
+alive. An attached presenter releases its old state at its next
+reattachment or destruction after the drain, when the drain has
+discharged its cleanup, in the order RHI-D53 gives (RHW7, RHW9, oracle 23
+F1).
 
 ### RHI-D48: Cleanup memory failures are retried three times
 
 **State:** accepted (owner, 2026-12-21) · **Revisit:** a driver whose
 memory failures clear after a pause.
 
-RHI-D40's bound is three immediate retries, without sleeping, because
-destruction must not block; a fourth failure reaches RHI-D31. A bound
+RHI-D40's bound is three immediate retries, four attempts in all, without
+sleeping, because destruction must not block; a fourth failure reaches
+RHI-D31. A bound
 with a number gives P1 something to inject past (RHW9).
 
 ### RHI-D49: Releasing parked state is a quiesced operation
@@ -616,6 +618,50 @@ submission's waits, Vulkan's, Metal 4's and the mock's alike. A read of
 X's earlier value after the observation is clean only before X's range
 is returned to the arena; after that it is a use the return did not wait
 for, outside the contract (RHG7).
+
+### RHI-D51: A submission's record is published before its native call
+
+**State:** accepted (owner, 2026-12-21) · **Revisit:** with RHI-D33.
+
+The GPU can reach a submission's point before its native call returns. If
+the record were written only after acceptance, a concurrent query could
+find the point reached, raise nothing, and let a `submit` ordered after it
+omit its wait; the reviewer's model shows it in 2 of 10 schedules. The
+record is published before the native call and withdrawn on rejection
+before the outcome is published; an uncertain submission keeps it. A
+record's cover is transitive through its waits, and an observation raises
+from the records of the submissions RHQ3 covers at the value it saw (RHQ4,
+oracle 23 L3). Its cost falls under slice R2's
+measurement of RHI-D33.
+
+### RHI-D52: P1's timing leg is calibrated
+
+**State:** accepted (owner, 2026-12-21) · **Revisit:** with RHI-D43 and
+Q9.
+
+RHI-D46's criterion, a 95th percentile against a median, failed with
+nothing blocked on every owned driver under back-to-back submission (100 %,
+97 % and 22 % of trials). The leg now submits once per frame with the
+queue drained between calls, compares the blocked run's 95th percentile
+with the unblocked run's, within twice, and passes only after a
+calibration does: two runs of 100 calls with nothing blocked, the larger
+95th percentile within twice the smaller; a failed calibration makes it inconclusive (oracle 23, P1).
+
+### RHI-D53: A reattachment releases before it creates
+
+**State:** accepted (owner, 2026-12-21) · **Revisit:** Q8.
+
+A window has at most one swapchain that is not retired, and on some
+window systems one surface, and the old ones belong to the lost device,
+so the old swapchain cannot be passed as the new one's predecessor. A
+reattachment reserves its cleanup memory, releases the whole old native
+state, swapchain before surface, then creates the new ones; a failed
+creation leaves the presenter detached, making no native call, returning
+`deviceLost` and reporting released at destruction, and a later
+reattachment tries again. The program reattaches or destroys every presenter before
+destroying the lost device (RHW7, oracle 23 F1). Vulkan's text and
+`VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` are the evidence; headless surfaces do
+not enforce the rule, so no owned run confirms it.
 
 ## Open questions
 
@@ -685,7 +731,7 @@ checks. Until then the figures speak for that workload on that GPU only.
 
 ### Q8: Presenting on Metal 4
 
-**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36, RHI-D37, RHI-D39 to RHI-D41, RHI-D43, RHI-D45 to RHI-D49. **Resolver:** the owner, after a Metal
+**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36, RHI-D37, RHI-D39 to RHI-D41, RHI-D43, RHI-D45 to RHI-D49, RHI-D53. **Resolver:** the owner, after a Metal
 presenter prototype. **Blocks:** making the Metal backend the macOS default
 (R7).
 
