@@ -88,9 +88,15 @@ The specification is a draft. Its gate requires:
       on its legality, release owners, outcomes, native cleanup and
       expected coverage. The third review's appendix is one reading of the
       traces before the L3, F1 and P1 revisions; the independent review's
-      frozen table is one reading of them at `1c8656923`, and its second round
-      re-read the changed traces at `023d65d2f`, its third at `a5ba1af04`, its fourth at `7c2eb2407`, its fifth at `6def9e46e`, its sixth at `fbe56c651` and its seventh at `e6f496242`, the same reader. A second
-      reader of the traces as they now stand is owed.
+      frozen table is one reading of them at `f12488934`, and its second round
+      re-read the changed traces at `81955dda3`, its third at `31c635716`,
+      its fourth at `583121821`, its fifth at `fcd391aab`, its sixth at
+      `4d7bbc630` and its seventh at `e840200e9`, the same reader. The second
+      and fifth rounds read those commits before later fixes were folded into
+      them. The review directories carry the hashes the rounds read before
+      the branch's history was squashed: `1c8656923`, `023d65d2f`,
+      `a5ba1af04`, `7c2eb2407`, `6def9e46e`, `fbe56c651` and `e6f496242`. A
+      second reader of the traces as they now stand is owed.
 
 No slice starts before the gate.
 
