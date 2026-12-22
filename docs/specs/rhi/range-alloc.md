@@ -26,7 +26,8 @@ ordinary Phobos allocator, and its algorithms are pure. Optional primitives,
 combinators and capability checks follow the [allocator
 guide](../../guidelines/allocators/index.md) and Design by Introspection, so
 range allocators compose as Phobos's do. Two combinators are new: one defers
-frees until a timeline point is reached, and one binds an extent to the RHI
+frees until a timeline point is reached, and names the points a user on
+another queue waits for, and one binds an extent to the RHI
 object it backs.
 
 The algorithms know nothing of the RHI, and `sparkles:vulkan`'s device-memory
@@ -135,7 +136,8 @@ exactly and in every build mode, wherever the extent lies, inside a range
 that has since merged with its free neighbours included. A retiring
 allocator (RAL10) **must** make the same check when an extent is retired,
 not only when its point is reached, so that a second retirement is refused
-whether the first is still queued or has already reached the parent. A free
+whether the first is still queued, has already reached the parent, or was
+made through another retiring allocator over the same parent (RAL10). A free
 of an extent whose units were handed out again since (a stale copy) is a
 programmer error the allocators need not detect. Every allocator that frees any live
 extent in any order (the bitmap blocks, the offset heap and the tagless
@@ -166,8 +168,9 @@ that extent **must** restore the top from before the allocation, its
 alignment padding included, so that an allocation undone at once (RAL5,
 RAL11) leaves the range as it was; any other individual free **must** be
 refused and change nothing (RAL17). The last allocation is the last
-`allocate`, `alignedAllocate` or `allocateAll` that succeeded: a failed
-request changes nothing (RAL5), an `expand` of that extent keeps it the
+`allocate`, `alignedAllocate` or `allocateAll` that succeeded with a
+nonempty extent: a failed request, and `allocate(0)`, which returns the
+empty extent, change nothing (RAL5), an `expand` of that extent keeps it the
 last one, grown, and an `expand` of any other extent fails.
 
 _Rationale:_ A bump range that freed any newest extent could not tell a live
@@ -224,7 +227,12 @@ point is reached, and then free it in the parent. With a clock, retiring an
 extent that is not live in the parent (`isLive`), or that overlaps one
 already queued, **must** be refused and leave the queue as it was (RAL17),
 so a free counts as made when it is retired; a retiring allocator with a
-clock over a parent without `isLive` **must not** compile.
+clock over a parent without `isLive` **must not** compile. A retired extent
+**must** stay reserved in the parent, not live to any allocator sharing that
+parent and never handed out, until its collection frees it or `abandonAll`
+drops it, so that a second retirement through another retiring allocator
+over the same parent, or a direct free in the parent, is refused while it
+is queued.
 A free the parent still refuses — at a collection, or at once because its
 point was already reached — is a double free the admission check missed: it
 **must** be counted, reported and dropped, never offered again, so that it
@@ -247,6 +255,23 @@ binding it hands each dropped entry's handle to the space's abandon hook
 (RAL11), and it changes nothing else; a second call finds nothing. Without a
 clock it **must** behave exactly as its parent, in the parent's currency and
 with each of the parent's primitives, a binding allocator's included.
+
+With a clock, a retiring allocator is also the optional cross-queue layer
+above the RHI. Its retirement certifies the units to the host only
+([RHQ4](./submission.md#_1-queues-and-submissions)), so it **must** return
+with each extent it hands out the points a later user on another queue
+waits for before touching those units: at most one point on each
+timeline its retirements named (one timeline per queue), at or after the
+last retirement of any of those units on that timeline
+([RHS5](./commands.md#_2-synchronization)). It reports them through an
+optional primitive beside `allocate`, which keeps Phobos's signature. It **may** replace a point it
+holds, or hands back, by any later point of the same timeline that is
+reached or that an accepted submission signals, so that a returned wait
+stays within `maxTimelineStep` of the timeline's current value (RHQ3). The
+timelines it holds points on are long-lived, one per queue, and **must**
+stay alive while it holds them: the program, which supplies the clock,
+keeps them alive, and the RHI's retiring texture allocator (RHM10) keeps
+its own.
 
 **RAL11: Binding.** A binding allocator over a parent and a space **must**
 turn each extent into the object the space places there — a GPU address, a
@@ -311,7 +336,9 @@ took the extent back are both sound only while no hook reenters.
 **RAL13: Frame rings.** A frame ring **must** hold one arena per frame in
 flight, hand out extents from the current frame's arena, and reset an arena
 for reuse only once the timeline point of the frame that last used it is
-reached.
+reached. A frame ring serves one queue: the arena's next user there needs
+only a barrier against the old frame's accesses, and a user on another
+queue waits for that point ([RHS5](./commands.md#_2-synchronization)).
 
 **RAL14: Routing and statistics.** A segregator **must** route each request
 by size to one of two parents and each free by the same rule; a fallback

@@ -2042,7 +2042,7 @@
     "id": "completion-point",
     "term": "completion point",
     "summary": "The timeline point a submission signals once all of its work has finished.",
-    "definition": "The [timeline point](/glossary#timeline-point) every submission must name and signals after all its commands complete. Other submissions wait for it to order their work after; the CPU's observation of it, by a wait or a query, is how it knows the submission's memory is free to reuse. See [submission](/specs/rhi/submission).",
+    "definition": "The [timeline point](/glossary#timeline-point) every submission must name and signals after all its commands complete. Other submissions wait for it to order their work after; the CPU's observation of it, by a wait or a query, is how it knows the submission's memory may be freed or rewritten from the host, while a later submission on another queue that reuses that memory waits for the point itself. See [submission](/specs/rhi/submission).",
     "authority": [
       {
         "text": "Sparkles: `sparkles:rhi` submission, timelines and device loss",

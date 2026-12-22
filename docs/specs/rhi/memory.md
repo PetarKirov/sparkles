@@ -109,10 +109,11 @@ returns undefined values; it is not a programmer error.
 **RHM9: Aliasing.** A texture **may** be placed over bytes that another
 texture used. The new texture's `initializeTexture` **must** be ordered
 after every access to the old texture whose placement overlaps it, reads
-included, by a barrier within a submission, by timeline waits across
-submissions, or by an observation of their points before the
-initialization is submitted ([RHS1, RHS5](./commands.md#_2-synchronization),
-[RHQ4](./submission.md#_1-queues-and-submissions)). After that
+included, by barriers on the queue that made those accesses, or by
+timeline waits from another queue
+([RHS1, RHS5](./commands.md#_2-synchronization)); an observation of their
+points orders no device work
+([RHQ4](./submission.md#_1-queues-and-submissions)). After that
 initialization the old texture and its views **must not** be used again,
 and the old texture **may** only be destroyed; a texture to be used again
 over those bytes is created again, since nothing reactivates one. A
@@ -131,6 +132,13 @@ it.
 over the [range allocators](./range-alloc.md), a texture allocator that
 places textures in texture heaps and a slot allocator for descriptor heaps,
 whose frees take effect only when a given timeline point has been observed.
+Like the retiring allocator they rest on
+([RAL10](./range-alloc.md#_3-combinators)), the texture allocator **must**
+return with each placement the points, at most one per queue, that a
+submission on another queue initializing a texture over those bytes waits
+for (RHM9), and keep each queue's timeline it holds points on alive while
+it holds them; a slot is rewritten by the host, which the observation
+alone permits (RHD4).
 A texture and the slot that names it **must** be freeable together at one
 point, by one call that defers both frees or neither
 ([RHQ10](./submission.md#_3-retiring-and-joining)). Their clock

@@ -46,10 +46,15 @@ pointer and each descriptor-slot index in its root, the shader stages that
 read or write through it and which of the two each does, over how many
 bytes or slots, and, for a slot, whether it is sampled or used as storage;
 and to mark a declaration _conservative_, a superset of what the shader may
-touch, its stages included. A
+touch, its stages included. A pipeline that reads a root **must** also
+declare the byte ranges of the root struct it reads directly and the
+stages that read each, and every draw or dispatch with it **must**
+contribute those ranges of its root as `shaderRead` in those stages. A
 pipeline with no declaration, or one whose root is written by the GPU,
 **must** contribute _incomplete coverage_ (RHV8), reported once per
-pipeline, never an empty access set. A declaration is trusted as given: a
+pipeline, never an empty access set; for a root the GPU wrote, that
+coverage is for what the command reaches through the root, while its
+direct reads of the declared root ranges stay exact. A declaration is trusted as given: a
 field of a declared root that the declaration leaves out is not tracked,
 and an access through it is outside the debug mode's view.
 
@@ -61,22 +66,25 @@ declaration without stages either misses a fragment read after a barrier
 to the vertex stage or convicts the legal twin whose vertex shader reads;
 an independent review's model on 2026-12-20 did both. A read alone does not
 tell sampling from a read-only storage access, which RHD8 types apart.
+Without the root's own ranges, a CPU overwrite of a root in flight and an
+omitted shader destination after a dispatch that wrote the root go
+unreported (RHI-D59).
 
 **RHV3: Replay at submission.** At each submission, the debug mode **must**
 replay its command buffers over the accesses they make — the ranges of
 their commands, the declared shader accesses, and the host accesses
 announced (RHV9) — keyed by device, heap and placement, with texture
 subresources tracked apart. It **must** apply the dependency rules of
-[RHS1 and RHS5](./commands.md#_2-synchronization) as stated, carrying each
-submission's predecessors only along the waits it made and the observations
-made before its `submit` call began ([RHQ4](./submission.md#_1-queues-and-submissions)),
-a wait for (T, v), or an observation of it,
-bringing every submission that signalled T up to v and their predecessors. The set
-of observed points is fixed when the call begins, and the replay's effects
-are recorded only once the submission is accepted; that the host ordered
-the observing thread before the submitting one is the program's
-obligation, which the debug mode assumes (RHV9). It **must**
-report every conflicting pair that no chain of barriers, waits and observations orders,
+[RHS1 and RHS5](./commands.md#_2-synchronization) as stated: on one queue,
+carrying its earlier submissions' accesses forward so that a barrier of a
+later submission orders them; across queues, carrying each submission's
+predecessors only along the waits it made, a wait for (T, v) bringing every
+submission that signalled T up to v and their predecessors. An observation
+([RHQ4](./submission.md#_1-queues-and-submissions)) orders no device access
+and serves only the host-access check of RHV9. The replay **must** read the
+slots and root bytes a submission reaches before its native call (RHC2),
+and its effects are recorded only once the submission is accepted. It **must**
+report every conflicting pair that no chain of barriers and waits orders,
 grouped into one diagnostic per pair of commands. It **must** also check
 the aliasing rule of [RHM9](./memory.md#_2-texture-heaps-and-placement).
 
@@ -99,6 +107,8 @@ programmer error outside its view. Without it, each submission that reads or
 writes memory the CPU can map **must** get one incomplete-coverage report. The
 debug mode **must** treat an observation of a point (RHQ4) as known to
 every host thread; handing it from one thread to another is the program's.
+An observation orders host accesses only: a later submission's conflicting
+access is checked by RHV3 alone.
 The corpora (RHV5) run with host tracking selected.
 
 _Rationale:_ A word written and restored between two library calls while a
@@ -111,7 +121,8 @@ report: a barrier inside a render pass (RHS2), or a command recorded where
 RHC10 forbids it; a draw or dispatch with no PSO ever bound in its command
 buffer, a dispatch after a render pass with no `bindPso` since, and a draw
 in a render pass that relies on a PSO bound before that pass began (RHC4);
-a GPU range that spans two heaps (RHM4), and overlapping copy ranges (RHC7);
+a GPU range that spans two heaps (RHM4), overlapping copy ranges, and a
+copy pitch that is not a whole number of texel blocks (RHC7);
 through an exact declaration, a descriptor index at or past its heap's capacity, a slot
 never written, a slot a destroyed texture invalidated (RHD7, RHD8), or a
 use of a slot that does not match the
@@ -130,12 +141,14 @@ from a value still pending on it or still waited for, or a
 wait for a point that no accepted submission signals and that is not
 already reached (RHQ3); a handle of an ended lease recorded or submitted
 (RHW2); a presenter call from a thread other than its connection's owner thread
-(RHW6); a drained device destroyed while presenter state is still parked
+(RHW6); a presenter created for a window that still has a presenter,
+attached, detached, parked or retained (RHW1); a drained device destroyed while presenter state is still parked
 with it, or a lost device destroyed, drained or not, while a presenter
 is still attached to it (RHW7); a quiesced
 operation — waiting for the device to idle, releasing parked presenter
 state or destroying the device — called while another call on the device,
-recording included, is in progress (RHG3); and a release that calls its
+a recording call included, is in progress, a command buffer merely left
+open not counting (RHG3); and a release that calls its
 own retire queue (RHQ10).
 
 **RHV5: Corpus acceptance.** On the [hazard

@@ -28,10 +28,22 @@ program correct by the capability record is correct everywhere.
 
 **RHB1: Platform requirements.** The backend **must** require Vulkan 1.4
 with `VK_EXT_descriptor_heap`, `VK_KHR_device_address_commands` and
-`VK_KHR_shader_untyped_pointers`, and the features `bufferDeviceAddress`,
+`VK_KHR_shader_untyped_pointers`, and the features `descriptorHeap`,
+`deviceAddressCommands`, `shaderUntypedPointers`, `bufferDeviceAddress`,
 `scalarBlockLayout`, `timelineSemaphore`, `synchronization2`,
-`dynamicRendering`, `maintenance4`, `maintenance5`, `multiDrawIndirect` and
-`drawIndirectFirstInstance`. It **must** use
+`dynamicRendering`, `maintenance4`, `maintenance5`, `multiDrawIndirect`,
+`drawIndirectFirstInstance`, `fragmentStoresAndAtomics`,
+`vertexPipelineStoresAndAtomics`, `shaderStorageImageReadWithoutFormat` and
+`shaderStorageImageWriteWithoutFormat`: the stores and atomics for the
+shader writes the [stage table](./commands.md#_3-stages-and-access-kinds)
+allows in the `fragment` and `vertex` stages, the storage-image pair because
+a storage slot takes its format from its last write
+([RHD8](./descriptors.md#requirements)), not from the shader. This list, with RHB16's, **must** hold every
+feature a clause of this specification relies on, and device creation
+**must** enable each one explicitly. The other features the prototype
+enables — `shaderDrawParameters`, `shaderInt16`, `shaderFloat16` and the
+16-bit storage features — are relied on by no clause: a program whose
+shaders use them checks the capability record. It **must** use
 `VK_KHR_unified_image_layouts` where offered, and the general layout
 otherwise.
 
@@ -56,7 +68,9 @@ binaries that meet the emulated-path interface
 require Vulkan 1.4 with the features `bufferDeviceAddress`,
 `scalarBlockLayout`, `timelineSemaphore`, `synchronization2`,
 `dynamicRendering`, `maintenance4`, `maintenance5`, `multiDrawIndirect`,
-`drawIndirectFirstInstance`, `shaderInt64`, `runtimeDescriptorArray`,
+`drawIndirectFirstInstance`, `fragmentStoresAndAtomics`,
+`vertexPipelineStoresAndAtomics`, `shaderStorageImageReadWithoutFormat`,
+`shaderStorageImageWriteWithoutFormat`, `shaderInt64`, `runtimeDescriptorArray`,
 `descriptorBindingPartiallyBound`,
 `descriptorBindingUpdateUnusedWhilePending`, the update-after-bind features
 for sampled images, storage images and samplers, and the non-uniform indexing features for sampled and storage
@@ -120,7 +134,8 @@ admitted to it, commits and event waits and signals alike.
 
 **RHB12: Barriers.** A barrier **must** give the ordering and visibility of
 [RHS1](./commands.md#_2-synchronization) for every pair of stages it names,
-across encoder boundaries and for copy and host destinations too; how the
+across encoder boundaries, against earlier submissions to its queue (RHS5),
+and for copy and host destinations too; how the
 Metal backend gets them (producer-side stage barriers, encoder ends) is its
 own.
 
