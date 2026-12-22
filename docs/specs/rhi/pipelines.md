@@ -55,9 +55,13 @@ need no capabilities beyond `Shader` and `PhysicalStorageBufferAddresses`.
 constant block, followed by the 32-bit base slots of the bound texture and
 sampler heaps, which the shader adds to every descriptor index. Samplers,
 sampled images and storage images **must** be runtime-sized arrays at set 0,
-bindings 0, 2 and 3. Every texture and sampler index **must** be marked
-`NonUniform`, because the heap path lets the lanes of one invocation group
-index different slots and a descriptor array does not without it. Such a
+bindings 0, 2 and 3. Every access through those arrays **must** carry the
+`NonUniform` decoration on the operand Vulkan's runtime SPIR-V rules
+(10148–10149) require it on: the resource or sampler operand the access
+uses, after every access chain, load, combination into a sampled image and
+copy from the array, not only on the index, which **may** be marked too.
+The heap path lets the lanes of one invocation group index different
+slots, and a descriptor array does not without that decoration. Such a
 module **may** use `Int64`, `RuntimeDescriptorArray`, `ShaderNonUniform` and
 the sampled- and storage-image array non-uniform indexing capabilities, and
 **must not** use the descriptor-heap or untyped-pointer capabilities.
@@ -87,7 +91,9 @@ multiple of the capability `rootAlignment`, which is at least 16, at least
 the root schema's alignment (RHP3) and at least every native minimum for
 the way the backend binds a root, and **must** lie in a live GPU heap of
 the same device. A PSO **must** state at creation
-whether its shaders read a root; a draw or dispatch whose PSO reads none
+whether its shaders read a root, and the debug mode's declaration of one
+that does names the root's byte ranges and the stages that read them
+([RHV2](./debug.md#_1-the-tracker)); a draw or dispatch whose PSO reads none
 **may** pass null, and the backend **must** then pass the shader a null
 address, never a previous draw's; any other null root is a programmer
 error. An access through a pointer **must** stay within the GPU heap the
@@ -121,8 +127,8 @@ different invocations of one command, one of them a write, **must** all be
 such atomics ([section 2 of commands](./commands.md#_2-synchronization)). An atomic **must not** be relied on to publish
 other data, and no invocation **may** wait for another workgroup's
 progress. Data one dispatch publishes for another **must** cross a barrier
-within a submission (RHS1), or a wait or an observation between
-submissions (RHS5).
+within a submission (RHS1), or the barriers or waits RHS5 names between
+submissions; an observation orders no device work.
 
 **RHP4: Workgroup size.** A compute PSO's workgroup size **must** equal the
 size the shader was compiled with. Where the binary records it, the backend

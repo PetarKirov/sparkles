@@ -15,10 +15,11 @@ already bound, a root pointer and a count. The rules that matter are those
 about state that does not survive a boundary — a render pass, a native
 encoder — because the backends disagree there unless the contract decides.
 
-Synchronization has two tools. Within a submission, a barrier orders every
-earlier command in its source scope against every later command in its
-destination scope; it names no resource. Between submissions and with the
-CPU, timeline points order work ([submission](./submission.md)). Images stay
+Synchronization has two tools. On one queue, a barrier orders every earlier
+command in its source scope, in its submission or an earlier one, against
+every later command in its destination scope; it names no resource. Between
+queues and with the CPU, timeline points order work
+([submission](./submission.md)). Images stay
 in one general layout, so neither tool ever changes a layout. The second half
 of this page states which pairs of accesses need which tool, and the [hazard
 corpus](../../glossary.md#hazard-corpus) is their acceptance suite.
@@ -63,7 +64,10 @@ before the submission names its new object, and the old one **may** be
 destroyed. Liveness through slots and root data is decided from the slots and bytes as
 they stand at the `submit` call, never from bytes no one has written; what
 an address the GPU itself writes later reaches is the program's obligation,
-which the debug mode reports as incomplete coverage (RHV2).
+which the debug mode reports as incomplete coverage (RHV2). The backend,
+and the debug mode's replay (RHV3), **must** read those slots and bytes
+before the native call: the GPU can run the work, and the host rewrite a
+slot after observing it, before that call returns.
 
 _Rationale:_ A program streams roots and slots into memory a recorded but
 not yet submitted command buffer will read; the freeze starts at
@@ -140,13 +144,22 @@ each with byte offsets and pitches, and a copy and a scaled blit from one
 texture region to another, with nearest or linear filtering. A texture
 region's offset and extent **must** be multiples of the copy granularity,
 except at a mip level's edge. The source and destination of one copy
-**must not** overlap. A row pitch **must** hold a row of the region's
-blocks, and a blit **must** filter linearly only formats the capability
-record reports filterable.
+**must not** overlap. A row pitch **must** be a whole number of the
+format's texel blocks and hold a row of the region's blocks, and a slice
+pitch a whole multiple of the row pitch that holds a slice of its rows; a
+pitch that is not is a programmer error, which the backend **must not**
+repack. The row pitch in texels and the slice pitch in rows **must** fit in
+32 bits, and the backend **must** check that narrowing; a pitch that does
+not fit is a programmer error. A memory offset **must** be a multiple of the
+block size, and also of 4 on a copy-only queue and, on every queue, for a
+depth or stencil format. A blit **must** filter linearly only formats the capability record
+reports filterable.
 
 _Rationale:_ Effects read scratch targets as textures, and text-lab's loupe
 scales a region of the frame; without a texture copy each costs a round trip
-through memory.
+through memory. Vulkan's copies take a row length in texels, so a byte
+pitch between whole blocks has no native form: P1's conversion turned a
+pitch of 5 into 4 and read the second row from the wrong byte (RHI-D65).
 
 **RHC11: Failures while recording.** Recording **must not** allocate beyond
 what the pool reserved when it was created, or by `reservePool`. A command
@@ -211,14 +224,15 @@ separate command that writes them, followed by a barrier, is the legal
 form. Apart from these, accesses of one command conflict with nothing.
 
 **RHS1: Global barriers.** `barrier(before, beforeAccess, after,
-afterAccess)` **must** order the execution of every command earlier in the
-submission (RHQ2), in the `before` stages and every logically earlier one,
-before every later command of the submission in the `after` stages and every
-logically later one. It **must** make the writes of the kinds in
+afterAccess)` **must** order the execution of every command earlier in
+submission order on its queue — earlier in its submission (RHQ2), or in an
+earlier submission to that queue (RHS5) — in the `before` stages and every
+logically earlier one, before every later command on that queue in the
+`after` stages and every logically later one. It **must** make the writes of the kinds in
 `beforeAccess`, made in the `before` stages, visible to accesses of the
 kinds in `afterAccess` in the `after` stages exactly as named: visibility
 does not extend to logically later stages. Conflicting accesses within a
-submission **must** be ordered so:
+submission **must** be ordered so, and across submissions as RHS5 says:
 
 | Earlier access | Later access | Needs                                                                                   |
 | -------------- | ------------ | --------------------------------------------------------------------------------------- |
@@ -226,8 +240,10 @@ submission **must** be ordered so:
 | write          | write        | the same, with the first write made visible to the second's stage                       |
 | read           | write        | a chain of barriers ordering execution; the access kinds **may** be empty               |
 
-A chain is a sequence of barriers each of whose `after` stages cover the
-next one's `before` stages. A write is made visible to a later access when
+A chain is a sequence of barriers in which each barrier's `after` stages,
+with every stage logically later than one of them, share at least one stage
+with the next barrier's `before` stages and every stage logically earlier
+than one of them. A write is made visible to a later access when
 some barrier of the chain names the write's stage and kind in `before` and
 `beforeAccess`, and that barrier or a later one of the chain names the
 access's stage and kind in `after` and `afterAccess`. Each access kind **must** be valid only in the
@@ -236,7 +252,11 @@ and a barrier naming another pair is a programmer error.
 
 _Rationale:_ A compute write made visible to the vertex stage is not visible
 to a fragment read in Vulkan, though the barrier's execution scope covers
-fragment; the earlier wording let a program assume it was.
+fragment; the earlier wording let a program assume it was. Vulkan chains
+two barriers when their widened execution scopes intersect, and a rule
+that the first cover the second rejected 1,118 of 1,476 two-barrier
+programs Vulkan orders
+([RHI-D56](./decisions.md#rhi-d56-a-barrier-chain-needs-intersecting-scopes-as-in-vulkan)).
 
 **RHS2: No barrier inside a render pass.** A barrier recorded inside a
 render pass is a programmer error on every backend, and the debug mode
@@ -261,21 +281,28 @@ API has no flush or invalidate.
 
 **RHS5: Between submissions.** Two conflicting accesses in different
 submissions — read then write, write then read, or two writes — **must** be
-ordered by waits, or by an observation of the earlier one's point that happens before the
-later one's `submit` call on the host ([RHQ4](./submission.md#_1-queues-and-submissions)). A submission that waits for point (T, v) is ordered after
+ordered on the device by a chain of barriers and timeline waits, with the
+visibility RHS1 requires. On one queue a barrier is enough, since its first
+scope reaches back into earlier submissions to that queue in submission
+order (RHS1); submission order alone orders nothing. Across queues only
+waits order: a submission that waits for point (T, v) is ordered after
 every submission that signalled T at a value up to v (RHQ3), and after
-every submission those are ordered after, transitively. This holds whether
-the two run on one queue or on two; neither submission order alone nor a
-barrier orders accesses across a submission boundary. Initialization
-([RHM8](./memory.md#_2-texture-heaps-and-placement)) is a write like any other. A wait that a third
-submission makes orders nothing for the two unless the later one is
-ordered after that third.
+every submission those are ordered after, transitively, so a wait for a
+join submission's point (RHQ2) orders after everything the join waited
+for. A host observation orders no device access, even of a submission
+whose `submit` call follows it ([RHQ4](./submission.md#_1-queues-and-submissions)).
+Initialization ([RHM8](./memory.md#_2-texture-heaps-and-placement)) is a
+write like any other. A wait that a third submission makes orders nothing
+for the two unless the later one is ordered after that third.
 
-_Rationale:_ RADV ends each submission with a wait for idle, so the race
-never showed on one queue there. Across queues it corrupted every
-iteration. Requiring waits on one queue too costs a semaphore wait where
-a barrier would do, and lets the debug mode check each submission against
-the points it waited for.
+_Rationale:_ Vulkan defines a barrier's scopes in submission order, which
+spans the submissions of one queue, so a barrier there costs less than a
+semaphore wait and orders as much
+([RHI-D68](./decisions.md#rhi-d68-on-one-queue-a-barrier-orders-against-earlier-submissions));
+whether Metal 4's queue barriers do the same is unverified. Across queues
+P3's scenarios without a wait corrupted every iteration on RADV, and an
+observation makes results visible to the host, not to another queue
+([RHI-D58](./decisions.md#rhi-d58-an-observation-certifies-to-the-host-and-orders-no-device-work)).
 
 **RHS6: One layout.** Every texture **must** be usable by every command and
 every shader access its usage flags allow, at any time after

@@ -52,7 +52,8 @@ plus [timeline points](../../glossary.md#timeline-point) between submissions
 and the CPU. Images keep one layout for every use, so no barrier changes a
 layout. Heap space is subdivided by [range allocators](./range-alloc.md),
 and a retiring layer returns space to them only once the GPU has finished
-with it. Everything the model omits — resource tracking, implicit
+with it, naming the waits a submission on another queue needs before it
+reuses that space. Everything the model omits — resource tracking, implicit
 synchronization, automatic lifetime — is the program's or a utility's, and
 the [debug mode](./debug.md) checks it.
 
@@ -117,12 +118,13 @@ mode, and its effect is undefined.
 3. **Barriers name stages and accesses, never resources.** A barrier orders
    all prior work in its source scope against all later work in its
    destination scope. Images never change layout.
-4. **Timelines are the only cross-submission and CPU synchronization.** A
+4. **Timelines are the only cross-queue and CPU synchronization.** A
    submission waits for timeline points and signals its
    [completion point](../../glossary.md#completion-point). Each timeline
    belongs to one queue, so a reached value proves every earlier signal on it
-   complete. The CPU learns that GPU work is done only by waiting for or
-   querying a timeline point.
+   complete; on one queue a barrier also orders against earlier submissions.
+   The CPU learns that GPU work is done only by waiting for or querying a
+   timeline point, and what it learns orders no GPU work.
 5. **Destruction is immediate; deferral is the caller's.** Destroying an
    object that recorded or executing work still uses is a programmer error.
    Retirement at timeline points is a utility above the core. Nothing the GPU
@@ -191,13 +193,16 @@ the library.
 including the recording of its command buffers, **must** be used by one
 thread at a time; different queues and pools **may** be used concurrently.
 Creating and destroying distinct objects, queries and timeline
-waits **may** run concurrently on one device; a query or wait that observes
-a point raises RHQ4's watermarks by an atomic maximum, and may drop
-records and mark the device lost, which are also safe concurrently. Waiting for the device to idle,
+waits **may** run concurrently on one device; a query or wait may mark the
+device lost, and raises the timeline's observed maximum
+([RHQ14](./submission.md#_1-queues-and-submissions)), which are also safe
+concurrently. Waiting for the device to idle,
 releasing parked presenter state
 ([RHW7](./presentation.md#requirements)) and destroying the device **must**
 have exclusive access: they are quiesced operations, and the program
-stops its other threads' use of the device first. The library **must not**
+stops its other threads' use of the device first, so that no other call on
+the device, a recording call included, is in progress; a command buffer
+left open between recording calls is no such call. The library **must not**
 take a lock on the recording path.
 
 A presenter, a retire queue and the diagnostic callback's configuration
@@ -225,8 +230,10 @@ outlives every call in progress on the object
 ([RHQ16](./submission.md#_2-device-loss)). Every object made from a device,
 command pools included, **must** be destroyed before the device, on a
 lost device too. A live device **must** be destroyed only after all its
-submissions have been observed complete; a lost one only after its drain
-is established, or under quarantine. A presenter whose cleanup cannot be
+submissions have been observed complete, and its destruction waits for
+every native semaphore the library still owns
+([RHQ4](./submission.md#_1-queues-and-submissions)); a lost one only after
+its drain is established, or under quarantine. A presenter whose cleanup cannot be
 discharged marks its device lost and quarantined
 ([RHQ15](./submission.md#_2-device-loss)).
 
@@ -240,10 +247,15 @@ that submission is observed complete ([RHC2](./commands.md#_1-recording)). A tim
 or signals it, a retire queue holds a release at one of its points, a
 thread waits for it, or a presenter keeps it. Freeing or reusing anything
 **must** wait until it is in use by nothing: at a point every use happens
-before, which across queues is the point of a join submission
-([RHQ2](./submission.md#_1-queues-and-submissions)). Once such a point is
-observed, the bytes start a new lifetime and carry no wait to their earlier
-uses ([RHQ4](./submission.md#_1-queues-and-submissions)).
+before, which across queues is one point per queue that used it, or the
+point of a join submission that waits for them
+([RHQ2](./submission.md#_1-queues-and-submissions)). Freeing it, or reusing
+it from the host, needs an observation of those points
+([RHQ4](./submission.md#_1-queues-and-submissions)). Reusing it on the
+device needs a submission ordered after every use as
+[RHS5](./commands.md#_2-synchronization) says: on the queue of the uses, by
+a barrier; on another queue, by waits for those points, which `desc.waits`
+**may** list directly, or for the join's point.
 
 **RHG8: What may allocate.** Recording and submission **must** be `nothrow @nogc`,
 and **must not** allocate beyond what pools and queues reserved at

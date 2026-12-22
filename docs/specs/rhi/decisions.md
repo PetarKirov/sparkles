@@ -134,8 +134,10 @@ and can stall unrelated work.
 
 ### RHI-D10: Only timeline waits order work across submissions
 
-**State:** accepted (owner, 2026-12-19) · **Revisit when** a measured
-workload loses overlap to the extra waits on one queue.
+**State:** accepted (owner, 2026-12-19); superseded in part (owner,
+2026-12-22): on one queue by RHI-D68, a barrier there ordering against
+earlier submissions, and its last clause, that an observation orders later
+submissions, by RHI-D58 · **Revisit:** with RHI-D68.
 
 Every conflicting pair of accesses in two submissions — not only a write
 then a read — needs a chain of timeline waits, on one queue as on two
@@ -233,8 +235,8 @@ stale copy, are not part of R1.
 
 ### RHI-D18: An observation starts a new lifetime
 
-**State:** accepted (owner, 2026-12-19) · **Revisit when** slice R2
-measures the per-queue waits of RHI-D33 above their budget.
+**State:** superseded by RHI-D58 (owner, 2026-12-22); first accepted
+(owner, 2026-12-19).
 
 An observation that certifies every use of some bytes ends their conflict
 history: every submission whose `submit` call begins after it on the host
@@ -341,8 +343,10 @@ reach.
 
 ### RHI-D27: The entry of `submit` decides what an observation orders
 
-**State:** accepted (owner, 2026-12-20) · **Revisit when** slice R2 cannot
-order work after an observation at the call's entry.
+**State:** accepted (owner, 2026-12-20); its first sentence superseded by
+RHI-D58 (owner, 2026-12-22), since an observation orders no submission,
+whenever it is made; the sentence on reservation failures stands ·
+**Revisit:** with RHI-D32.
 
 The observations that happen before a `submit` call begins are fixed at its
 entry, and only they order the submission (RHQ4, RHV3); one made during the
@@ -401,19 +405,22 @@ retention rule for the private work.
 ### RHI-D32: A native rejection survives a concurrent loss
 
 **State:** accepted (owner, 2026-12-20) · **Revisit when** a backend's
-driver can report a memory failure after enqueuing work.
+driver can report a memory failure after enqueuing work, or the RHI gains
+a host-side signal or a timeline shared by queues, either of which could
+reach a rejected submission's point during its call (RHI-D62).
 
 A native memory failure stays a rejection even when another thread observes
 the loss during the call, since the driver left everything it names
 unaffected; any native result outside RHQ14's rejected list is uncertain
-and marks the device lost (RHQ14, RHQ16). Forcing uncertainty would retain
+and marks the device lost (RHQ14, RHQ16). RHI-D62 comes first: a
+submission whose point an observation already reported reached is
+accepted, whatever the call's native result. Forcing uncertainty would retain
 objects no submission uses.
 
 ### RHI-D33: Observations order later submissions through per-queue timelines
 
-**State:** accepted (owner, 2026-12-20) · **Revisit when** slice R2
-measures the waits adding more than 2 % to the median CPU time of `submit`, on UI or streaming
-workloads.
+**State:** superseded by RHI-D58 (owner, 2026-12-22); first accepted
+(owner, 2026-12-20).
 
 Each queue has an internal timeline that every accepted submission
 signals. An observation raises per-queue watermarks, and each `submit`
@@ -474,8 +481,8 @@ clean Vulkan mechanism.
 
 ### RHI-D38: D33's waits are checked by an intercepting layer
 
-**State:** accepted (owner, 2026-12-20) · **Revisit when** a non-coherent
-device joins the test hosts.
+**State:** superseded by RHI-D58 (owner, 2026-12-22); first accepted
+(owner, 2026-12-20).
 
 The validation layer forgets accesses at a host observation, and RADV and
 lavapipe are coherent, so no native run on the project's hardware can show
@@ -517,6 +524,9 @@ The bound past which an acquire returns `timeout` uses the minimum image
 count the surface reports for the swapchain's present mode, through
 `VK_KHR_surface_maintenance1` (or its EXT predecessor, RHI-D45), which swapchain
 maintenance already requires and RHW1 checks; the refusal is the library's rule, stricter than Vulkan's (RHW2).
+The swapchain names only its present mode at creation, so Vulkan's own
+bound is that same minimum, and the image count is read from the swapchain
+after creation (RHI-D61).
 
 ### RHI-D42: A program's release may omit its abandonment
 
@@ -540,7 +550,8 @@ another machine (RHI-D46).
 
 ### RHI-D44: An observation raises the watermarks before it returns
 
-**State:** accepted (owner, 2026-12-21) · **Revisit:** with RHI-D33.
+**State:** superseded by RHI-D58 (owner, 2026-12-22); first accepted
+(owner, 2026-12-21).
 
 RHI-D33 did not say when a watermark is raised. A raise made after the
 observation returns lets a `submit` that the program ordered after it, through
@@ -552,12 +563,14 @@ they are no longer immutable (oracle 23, L3).
 
 ### RHI-D45: Either form of the maintenance extensions is accepted
 
-**State:** accepted (owner, 2026-12-21) · **Revisit:** when the owned
-drivers expose the `KHR` forms.
+**State:** accepted (owner, 2026-12-21) · **Revisit:** when every driver
+the project supports exposes the `KHR` forms.
 
-Every owned driver exposes `VK_EXT_swapchain_maintenance1` and
-`VK_EXT_surface_maintenance1` and neither `KHR` form, so requiring the
-`KHR` swapchain extension would refuse every presenter here. RHW1 accepts
+The owned drivers under the system Mesa 25.2.6 expose
+`VK_EXT_swapchain_maintenance1` and `VK_EXT_surface_maintenance1` and
+neither `KHR` form, while Mesa 26.2.5 exposes both pairs on the same
+devices (the ninth independent round), so requiring the `KHR` swapchain
+extension would refuse every presenter under the system driver. RHW1 accepts
 the `KHR` pair or the `EXT` pair; a presenter uses one pair, not a mix.
 
 ### RHI-D46: P1's timing legs have criteria
@@ -595,8 +608,9 @@ F1).
 memory failures clear after a pause.
 
 RHI-D40's bound is three immediate retries, four attempts in all, without
-sleeping, because destruction must not block; a fourth failure reaches
-RHI-D31. A bound
+sleeping: destruction may wait for accepted work, its consuming
+submissions' points and its present fences (RHW9), but does not sleep
+between retries; a fourth failure reaches RHI-D31. A bound
 with a number gives P1 something to inject past (RHW9).
 
 ### RHI-D49: Releasing parked state is a quiesced operation
@@ -611,7 +625,13 @@ reports a quiesced operation called while another thread uses the device
 
 ### RHI-D50: Oracle 23's L3 is backend-neutral and its late read bounded
 
-**State:** accepted (owner, 2026-12-21) · **Revisit:** none.
+**State:** accepted (owner, 2026-12-21); its first sentence, on the
+intercepting layer, superseded by RHI-D58 (owner, 2026-12-22); the bound on
+the late read stands: X's range goes back to the arena through a retiring
+allocator at a point every use, a late read included, happens before
+(RHG7, RAL10), so a read that point does not cover is outside the
+contract ·
+**Revisit:** none.
 
 RHQ4 binds every backend, so L3's intercepting layer records every native
 submission's waits, Vulkan's, Metal 4's and the mock's alike. A read of
@@ -621,7 +641,8 @@ for, outside the contract (RHG7).
 
 ### RHI-D51: A submission's record is published before its native call
 
-**State:** accepted (owner, 2026-12-21) · **Revisit:** with RHI-D33.
+**State:** superseded by RHI-D58 (owner, 2026-12-22); first accepted
+(owner, 2026-12-21).
 
 The GPU can reach a submission's point before its native call returns. If
 the record were written only after acceptance, a concurrent query could
@@ -684,7 +705,8 @@ drivers: 2, 0 and 0 of 300 pairs on RADV on the RX 9070 XT, RADV on the
 610M and lavapipe, and 3, 1 and 6 in an earlier run, with more expected on
 a loaded host. One failure is therefore no evidence. P1 makes the
 calibration up to three times, stopping at the first that passes, and the
-leg is inconclusive only when all three fail (oracle 23, P1).
+leg is inconclusive only when all three fail (oracle 23, P1). RHI-D66
+retries a failed leg the same way.
 
 ### RHI-D55: P1 calibrates apart from the leg, reserved queue or not
 
@@ -697,6 +719,218 @@ its attempt count and ratios are recorded with the leg's ratio, so a
 recorded ratio can be read against the host's own noise. Each attempt
 makes two runs of its own, and the leg's unblocked run is made after the
 calibration, never taken from it (oracle 23, P1).
+
+### RHI-D56: A barrier chain needs intersecting scopes, as in Vulkan
+
+**State:** accepted (owner, 2026-12-22) · **Revisit:** none.
+
+Two barriers chain when the first's `after` stages, with every logically
+later stage, share a stage with the second's `before` stages and every
+logically earlier one (RHS1); the earlier rule, that the first cover the
+second, was stricter than Vulkan's. The eighth independent round's model
+found that "cover" rejected 1,118 of 1,476 two-barrier programs Vulkan
+orders, and 534 with the stages widened, and never accepted one Vulkan
+rejects; synchronization validation was clean on the trace on all three
+owned devices. Since the debug mode applies RHS1 as stated (RHV3), the
+stricter rule would have convicted legal programs. P3's `Tracker` already
+chains by intersection. Oracle 25 holds the trace and its disjoint twin.
+
+### RHI-D57: A native semaphore outlives every batch that names it
+
+**State:** accepted (owner, 2026-12-22) · **Revisit:** none.
+
+Vulkan forbids destroying a semaphore until every batch that names it has
+completed (`VUID-vkDestroySemaphore-semaphore-05149`), and the signals of
+one batch are unordered, so a reached value does not prove its batch
+complete: on llvmpipe a timeline was seen reached while another semaphore of
+the same batch lagged in 539 to 703 of 5,000 submissions per run, and never
+when the other semaphore was signalled in an earlier batch. The backend
+signals any semaphore of its own that a submission signals, a presenter's
+render-finished semaphore among them, in a batch before the one that
+signals the program's timeline, or defers the timeline's native destruction
+until that semaphore is known reached; `destroyDevice` on a live device
+waits for every native semaphore the library still owns (RHQ4, RHG4,
+oracle 23 L3). This is the part of the eighth round's second finding that
+survives RHI-D58.
+
+### RHI-D58: An observation certifies to the host and orders no device work
+
+**State:** accepted (owner, 2026-12-22) · **Revisit when** a measured
+workload shows programs omitting cross-queue waits that an optional layer
+above the RHI cannot supply.
+
+RHI-D18 and RHI-D33 are reversed. An observation certifies the observed
+work's bytes to the host, which may then free, rewrite or reallocate them;
+a later submission whose device access conflicts with certified work is
+ordered after it only by a barrier on the same queue (RHI-D68) or a wait on
+another: several waits listed in `desc.waits`, or a join submission
+(RHQ2), which stays available but is not required (RHQ4, RHS5, RHG7). The
+per-queue internal timelines, watermarks and records, their publication,
+withdrawal and dropping, and the intercepting layer that checked them are
+removed, and the cross-queue convenience moves to the retiring allocators
+(RHI-D67). Every `submit` paid for that convenience: the eighth independent
+round measured the signal and first wait at 5 to 22 % of the native call's
+CPU time on both owned GPUs, against the 2 % budget RHI-D33 set, for a
+convenience few programs use. The machinery also produced most mandatory
+findings since the third round (RHI-D44, RHI-D51, and the eighth and ninth
+rounds' findings on batch signals, rejected waits, record drops and frozen
+private waits), and a thin waist exposes timeline waits plainly. RHI-D18,
+RHI-D33, RHI-D38, RHI-D44 and RHI-D51 are superseded; RHI-D27 and RHI-D50
+in part, and RHI-D10's last clause.
+
+### RHI-D59: A pipeline declares the root bytes it reads
+
+**State:** accepted (owner, 2026-12-22) · **Revisit:** Q4.
+
+RHV2 declared what a shader reaches through a root's pointers and slots,
+but not the root struct's own bytes, so the debug mode could not report a
+CPU overwrite of a root in flight, nor S2 without its shader destination:
+the eighth round's model gave no report where one was due in both cases.
+A pipeline that reads a root declares the root's byte ranges and the
+stages that read each, and each command contributes them as `shaderRead`
+(RHV2, RHV3, RHP11); the ninth round's scalar root, read in the vertex
+stage after a write published to that stage only, needs the ranges apart
+from the stages. A root the GPU wrote still gives incomplete coverage, and
+S2's three omissions each have their own expected report (oracle 23).
+
+### RHI-D60: Oracle 23's second reading, on condition
+
+**State:** accepted (owner, 2026-12-22) · **Revisit:** none.
+
+The eighth independent round's frozen table counts as the second reading
+of oracle 23's traces, although its reader is of the same model family as
+the first, on condition that its differences from the ninth round's
+reading are reconciled: S1's access kinds, S2's root, where the error
+falls when L3's slot target is destroyed, and whether P1 includes the
+observation of a consuming submission. Oracle 23 states the reconciled
+readings, and PLAN's Stage 0 item stays open until a reader confirms them
+for the traces RHI-D58 rewrote.
+
+### RHI-D61: The swapchain names one present mode, and the lock wait is timed
+
+**State:** accepted (owner, 2026-12-22) · **Revisit:** Q8.
+
+Vulkan's progress bound for an acquire uses the largest minimum image count
+of the modes named at swapchain creation, or the surface's generic minimum
+when none is named, and a mode's own minimum can differ either way: the
+ninth round's model holds two images within RHW2's bound and past
+Vulkan's. The swapchain is created with a present-mode list naming only its
+mode, the library reads the actual image count after creation, and a
+zero-time native acquire that reports the image not ready returns
+`timeout` (RHW2, RHW8). Waiting for queue zero's lock, which the cleanup's
+resubmissions take, counts against the acquire's timeout; if it uses all
+of it, the acquire returns `timeout`, makes no native acquire and keeps the
+cleanup outstanding. P1 measures a clean blocked acquire and a contended
+retry as separate legs (oracle 23).
+
+### RHI-D62: An observed point makes its submission accepted
+
+**State:** accepted (owner, 2026-12-22) · **Revisit:** none.
+
+The GPU can reach a submission's point before its native call returns, and
+another thread can observe it then. Once any observation has reported the
+point reached, the submission counts as accepted, and a failure met or
+reported afterwards is a loss after acceptance, which marks the device lost
+but never makes the outcome uncertain or rejected, so no observation is
+retracted; the rule comes before every other outcome RHQ14 and RHQ16 give.
+After a loss the failing `submit` cannot query the driver (RHQ6), so each
+timeline keeps on the host the greatest value an observation has reported,
+raised by a sequentially consistent atomic maximum before the
+observation reads the device's loss mark, while a failing `submit` sets
+the mark before it compares its point with that value: either the
+`submit` sees the raise and reports `none`, or the observation sees the
+mark and returns `deviceLost`, never both a reached point and an
+uncertain outcome (RHQ14, RHQ5). The slots and root bytes a submission reaches, and the debug
+replay's view of them, are read before the native call, since the host may
+rewrite a slot once it has observed the point (RHC2, RHV3). This is what
+remains of the ninth round's third finding after RHI-D58.
+
+### RHI-D63: The non-uniform mark sits on the resource operand, and features are enabled
+
+**State:** accepted (owner, 2026-12-22) · **Revisit:** none.
+
+Vulkan's runtime SPIR-V rules (10148–10149) require the `NonUniform`
+decoration on the operand that uses the resource, not on the index alone;
+the ninth round removed the marks from P1's emulated module but for its two
+index sums, and the result still validated. The emulated path's audit
+follows each descriptor through access chains, loads, combinations and
+copies to that operand, with divergent twins and an index-only mutant
+(RHP9, oracle 17). RHB1 and RHB16 list every feature the contract uses,
+`vertexPipelineStoresAndAtomics` among them, which Vulkan 1.4 does not
+mandate and a vertex-stage `shaderWrite` needs, and the audit of oracle 30
+checks that device creation enables each one explicitly (the eighth
+round's L-2).
+
+### RHI-D64: A retired extent stays reserved in a shared parent
+
+**State:** accepted (owner, 2026-12-22) · **Revisit:** none.
+
+When two retiring allocators share one parent, the ninth round's
+`sibling.d` had both retire one slot: the second saw a live parent extent
+and an empty queue of its own, and its collection later freed the slot's
+next owner. A retired extent stays reserved in the parent, not live to any
+allocator sharing it, until it is collected or abandoned, so a second
+retirement or a direct free is refused (RAL10, RAL17, oracle 28). The
+ledger's RAL10 row is corrected: P7's `collect` exists, and counts
+accepted returns while offering refused ones again.
+
+### RHI-D65: A copy pitch is a whole number of blocks
+
+**State:** accepted (owner, 2026-12-22) · **Revisit when** a consumer needs
+pitches between blocks and a repacking path is measured.
+
+Vulkan's copies take a row length in texels, so a byte pitch between whole
+blocks has no native form: P1 divides by the block size, and a 1×2 RGBA8
+copy at pitch 5 read its second row from byte 4. Such a pitch is a
+programmer error the debug mode reports, never repacked; RHC7 states the
+block, slice, offset and narrowing requirements (oracle 30).
+
+### RHI-D66: P1's leg is retried, by nearest rank
+
+**State:** accepted (owner, 2026-12-22) · **Revisit:** with RHI-D43 and
+Q9.
+
+A leg can fail with nothing blocked: the eighth round saw 3 false failures
+in 1,500 legs on the RX 9070 XT, and the ninth a fresh pair at a ratio of
+2.63 after a calibration that passed. P1's 95th percentiles are by nearest
+rank; a failed leg is made again with a fresh calibration and fresh runs,
+up to three times in all, and fails only if all three fail, as RHI-D54
+retries the calibration. Each run records its raw ratios, its outliers and
+its longest stall, since five stalls of 100 times in 100 samples pass a
+nearest-rank 95th percentile (oracle 23, P1).
+
+### RHI-D67: The retiring allocators return the waits for another queue
+
+**State:** accepted (owner, 2026-12-22) · **Revisit when** a workload needs
+last-use points on several timelines per retiring allocator.
+
+RHI-D58 leaves a reuse on another queue needing a wait on the point of the
+bytes' last use, which an allocator forgot once its free took effect. The
+retiring allocator (RAL10), which already holds that point, returns with
+each extent the waits to add, at most one point per queue, through an
+optional primitive, so `allocate` keeps its Phobos signature; the
+retiring texture allocator does the same (RHM10); it is the optional
+cross-queue layer above the RHI and keeps alive the long-lived timelines,
+one per queue, it holds points on. A held point may be replaced by any
+later point on the same timeline, which keeps a returned wait within
+Vulkan's largest timeline difference: the form of the ninth round's first
+finding that survives RHI-D58. RHI-D50's bound on a late read holds
+through this layer: a range is retired at a point every use of it, a late
+read included, happens before, and a read that point does not cover is
+outside the contract (RHG7).
+
+### RHI-D68: On one queue, a barrier orders against earlier submissions
+
+**State:** accepted (owner, 2026-12-22) · **Revisit when** Metal 4's queue
+barriers are shown not to give the same order.
+
+Vulkan defines a barrier's first scope over every command earlier in
+submission order, which spans the earlier submissions to the same queue,
+so reuse on one queue needs a barrier only and across queues a wait
+(RHS1, RHS5). This replaces RHI-D10's rule that one queue needs waits too,
+makes RAL13's frame ring legal with a barrier, and costs the debug mode a
+history per queue across submissions. Metal 4's equivalent, its queue
+barriers, is unverified (RHB12).
 
 ## Open questions
 
@@ -766,7 +1000,7 @@ checks. Until then the figures speak for that workload on that GPU only.
 
 ### Q8: Presenting on Metal 4
 
-**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36, RHI-D37, RHI-D39 to RHI-D41, RHI-D43, RHI-D45 to RHI-D49, RHI-D53. **Resolver:** the owner, after a Metal
+**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36, RHI-D37, RHI-D39 to RHI-D41, RHI-D43, RHI-D45 to RHI-D49, RHI-D53, RHI-D61. **Resolver:** the owner, after a Metal
 presenter prototype. **Blocks:** making the Metal backend the macOS default
 (R7).
 
@@ -779,7 +1013,8 @@ replaces swapchain retirement (RHW5), is open.
 
 ### Q9: Present mode and pacing
 
-**Affects:** RHW8. **Resolver:** the owner. **Blocks:** nothing before R5.
+**Affects:** RHW2, RHW8, RHI-D46, RHI-D52, RHI-D54, RHI-D55, RHI-D61,
+RHI-D66. **Resolver:** the owner. **Blocks:** nothing before R5.
 
 FIFO stalled after 7–11 presents on Weston with both lavapipe and RADV,
 because the compositor stopped sending frame callbacks, while mailbox ran

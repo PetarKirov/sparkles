@@ -43,8 +43,10 @@ per-mode image counts RHW2 and RHW5 need, when the device was created
 without the swapchain maintenance feature enabled, or when the instance lacks
 `VK_KHR_get_surface_capabilities2`, which RHW2's image count needs; it
 **must** use one complete pair, never a mix, and **must** name the missing
-predicate to the diagnostic callback. A device **must** never
-own a window.
+predicate to the diagnostic callback. Creating a presenter for a window
+that still has a presenter, attached, detached, parked or retained (RHW7),
+**must** fail with `invalidArgument` before any native call, and the debug
+mode reports it. A device **must** never own a window.
 
 **RHW2: Acquire, and the lease.** Acquiring **must** take a timeout and
 return a lease: a render view and a texture for the next swapchain image,
@@ -61,12 +63,20 @@ presenter's outstanding cleanup (RHW9), waiting, with no lock held and for
 at most its timeout, for the consuming points of the images it is to
 release; what the cleanup discharged stays discharged whatever the acquire
 returns. If the presenter then still holds more images than the swapchain
-lets it acquire with a guarantee of progress — its image count less the
-minimum image count the surface reports for the swapchain's present mode,
-read through the surface maintenance extension RHW1 requires — the acquire **must** return `timeout` without
-requesting one, at once when the program's own leases alone exceed that
-bound. That refusal is the library's rule, stricter than Vulkan's, which
-forbids only an infinite wait past the bound. The timeout is one budget for the whole call, the cleanup's wait and the native acquire together. The lease's
+lets it acquire with a guarantee of progress, the acquire **must** return
+`timeout` without requesting one, at once when the program's own leases
+alone exceed that bound. The bound is the swapchain's image count, read
+from the swapchain after creation, less the minimum image count the
+surface reports for the swapchain's present mode, read through the surface
+maintenance extension RHW1 requires. Because the swapchain names only that
+mode (RHW8), Vulkan's own progress bound is the same number. That refusal is the library's rule, stricter than Vulkan's, which
+forbids only an infinite wait past the bound. The timeout is one budget for
+the whole call: the cleanup's wait, the wait for queue zero's lock that
+the cleanup's resubmissions take (RHW6), and the native acquire together.
+If waiting for the lock uses the whole budget, the acquire **must** return
+`timeout`, make no native acquire and keep the cleanup outstanding for its
+next call. A native acquire with a zero timeout that reports the image not
+ready **must** return `timeout`. The lease's
 handles **must** be usable like any other texture, including as a copy
 source where the surface allows it, only by the submission that presents
 that lease, and by nothing recorded for a later one. Recording or submitting a handle
@@ -261,5 +271,7 @@ parked state and its windows are retained for the rest of the process.
 **RHW8: Present mode.** The present mode — FIFO, mailbox or immediate —
 **must** be a parameter of presenter creation, changeable only by
 recreating the swapchain, and a mode the surface does not offer **must** be
-refused with `unsupported` rather than replaced. Which mode a program
+refused with `unsupported` rather than replaced. The swapchain **must** be
+created with a present-mode list naming only that mode, so that Vulkan
+bounds its progress by that mode's minimum image count (RHW2). Which mode a program
 should use for pacing is [open question Q9](./decisions.md#q9-present-mode-and-pacing).

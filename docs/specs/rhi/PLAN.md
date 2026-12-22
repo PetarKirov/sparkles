@@ -84,6 +84,13 @@ The specification is a draft. Its gate requires:
 - [x] The independent reviewer's seventh round, of that amendment
       (2026-12-22): accept, with three wording findings: two made as wording, the
       third answered by the owner's decision RHI-D55.
+- [x] Two independent reviews of that amendment, made apart, the eighth
+      round at `dffaf1abe` and the ninth at `07c1ec129` (2026-12-22): both
+      accept with mandatory amendments. The owner's decisions RHI-D56 to
+      RHI-D68 answer them, RHI-D58 reversing RHI-D18 and RHI-D33.
+- [x] A review of the RHI-D56 to RHI-D68 amendment by a reviewer other than
+      the author: three rounds, the last finding nothing blocking on
+      2026-12-22 (`rhi-review-author-side/d56-d68-round-*.md`).
 - [ ] Two readers classify each trace of oracle 23 independently and agree
       on its legality, release owners, outcomes, native cleanup and
       expected coverage. The third review's appendix is one reading of the
@@ -95,8 +102,17 @@ The specification is a draft. Its gate requires:
       and fifth rounds read those commits before later fixes were folded into
       them. The review directories carry the hashes the rounds read before
       the branch's history was squashed: `1c8656923`, `023d65d2f`,
-      `a5ba1af04`, `7c2eb2407`, `6def9e46e`, `fbe56c651` and `e6f496242`. A
-      second reader of the traces as they now stand is owed.
+      `a5ba1af04`, `7c2eb2407`, `6def9e46e`, `fbe56c651` and `e6f496242`.
+      The eighth round's frozen table, read at `dffaf1abe`, counts as the
+      second reading, its reader being of the same model family as the
+      first, on condition that its differences from the ninth round's
+      reading at `07c1ec129` are reconciled (RHI-D60): S1's access kinds,
+      S2's root, where the error falls when L3's slot target is destroyed,
+      and whether P1 includes the observation of a consuming submission.
+      Oracle 23 states the reconciled readings. Still owed: both readings
+      precede RHI-D58, so the traces it rewrote (L2, L3) and those the
+      RHI-D56 to RHI-D68 amendment extended (S1 to S3, L1, F1, P1) need a
+      reader's confirmation, or a re-read, before this item is ticked.
 
 No slice starts before the gate.
 
@@ -112,7 +128,8 @@ benchmark matrix that also replays the C++ allocator. **Acceptance:** every
 model test passes through the test runner, with seeds retained; placements
 equal the C++ allocator's on the recorded traces; RAL16's bound holds;
 the ownership models (oracle 28) pass, the reviews' witnesses
-included, in debug and optimized builds; RAL15 and RAL16 are measured again
+included, the shared-parent retirement among them, and so do the
+last-use points of RAL10 (oracle 5), in debug and optimized builds; RAL15 and RAL16 are measured again
 with double-free detection on (RHI-D23).
 **Excludes:** thread safety, multiple clocks per retiring allocator.
 
@@ -130,15 +147,12 @@ variant and the trace models S1–S5, L2, L3 and the submission half of F1
 multi-queue trace natively on RADV and through the model on lavapipe —
 their broken twins classified by the
 CPU model, since the debug mode comes in R3; the corpus and P1's upload
-tests are migrated first (oracle 4), its debug-mode half running in R3; the
-per-queue watermark waits that order work after an observation (RHQ4,
-RHI-D33) are justified from the Vulkan memory model, a cross-queue read
-after an observation without a program wait reads the written values, and
-L3's two-queue overwrite is clean under synchronization validation, each
-recorded `submit` carries the waits, which an intercepting layer that records each `vkQueueSubmit2` checks at their exact values, and the intercepting layer and the model report them missing when removed (RHI-D38), production use further needing L3 on a non-coherent GPU, outside these slices; their CPU cost per `submit`,
-median and p99, with and without them, is measured on a UI frame loop, a
-chain of dependent dispatches on two queues and a streaming workload, and
-adds no more than 2 % to the median CPU time of `submit` in the same build without them, with no p99 stall attributable to them; oracle 31's rewrite of a slot from one kind to the other reads the new texture; and the wire-schema goldens, allocation
+tests are migrated first (oracle 4), its debug-mode half running in R3;
+L3's two-queue reuse, which waits for the writer's point, is clean under
+synchronization validation, and no native semaphore is destroyed before
+every batch that names it has completed (RHQ4, RHI-D57), production use
+further needing the corpus, L2 and L3 on a non-coherent GPU, outside these
+slices; oracle 31's rewrite of a slot from one kind to the other reads the new texture; and the wire-schema goldens, allocation
 instrumentation and profile conformance (oracles 26, 29 and 30) pass; the layers report
 nothing (RHV6); a minimal painter replays the recorded frames within
 RHB15's tolerance on both drivers, against the reference canvas.

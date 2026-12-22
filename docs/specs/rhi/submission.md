@@ -13,7 +13,7 @@ points first, and it always signals one when its work is done: its
 [completion point](../../glossary.md#completion-point). A [timeline
 point](../../glossary.md#timeline-point) is a semaphore and a value: a counter
 on the GPU that only grows, and a target the CPU or another submission can
-wait for. Timelines are the only way work is ordered across submissions and
+wait for. Timelines are the only way work is ordered across queues and
 observed by the CPU, which makes them also the basis of everything that must
 wait for the GPU to stop using memory: freeing it, reusing it, cancelling
 work.
@@ -44,8 +44,9 @@ for every timeline point in `desc.waits` before any command of the
 submission starts, run the commands of its command buffers as one sequence,
 in the order of `desc.commandBuffers` and then of recording, and signal
 `desc.completion` after all of them have completed. A barrier in a later
-command buffer of the submission orders against commands of an earlier one
-([RHS1](./commands.md#_2-synchronization)). A submission without a
+command buffer of the submission orders against commands of an earlier one,
+and against commands of earlier submissions to the same queue
+([RHS1, RHS5](./commands.md#_2-synchronization)). A submission without a
 completion point is a programmer error. A submission with no command buffers
 **must** be accepted: it waits and signals, and is how a program joins
 points of several queues into one.
@@ -84,52 +85,43 @@ retire queue rely on. An observation on one
 thread certifies nothing to another until the host orders the two threads,
 as with any shared data.
 
-An observation also ends the history of what it certifies. Every
-submission whose `submit` call the observation happens before on the host,
-on any queue, **must** be ordered after the certified work, its accesses included, as if it waited
-for the observed point, and the backend **must** make that hold without the
-program naming the point. The call's entry is the boundary: the
-observations that happen before it are fixed when the call begins, and one
-made while the call is in progress, even before it is accepted, orders
-nothing for it. A timeout, or a queried value below the point, is no
-observation and orders nothing. Memory whose every use an observation certified
-**may** be reused by any later submission, even after the timeline that
-ordered its uses is destroyed: a new lifetime of those bytes starts, and no
-conflict with an access before the observation remains.
+An observation certifies to the host and orders no device work. Once the
+program has observed a point that certifies every use of some bytes, the
+host **may** free them, rewrite them or reallocate them to another use
+([RHS4](./commands.md#_2-synchronization),
+[RHG7](./SPEC.md#_4-requirements-that-span-the-topics)). A later submission
+whose access conflicts with the certified work **must** still be ordered
+after it as RHS5 says: on the queue that did the work, by a barrier; on
+another queue, by a wait for the certifying point, which `desc.waits`
+**may** list beside any others, or for the point of a join submission
+(RHQ2), which is available but not required. The backend **must not** add a
+wait the program did not name, and an observation made before a `submit`
+call orders that submission no more than one made after it. A timeout, or a
+queried value below the point, is no observation.
 
-The backend **must** meet this with waits. Each queue has an internal
-timeline that every accepted submission to it signals, after all of its
-commands, with every stage and access in the signal's scope. The backend
-records, for each submission, the internal value it signals and the
-internal values it covers on other queues, transitively: each wait covers
-the waited submission's internal value and every value that submission's
-record covers, read when the record is written (a record already dropped
-covers nothing more, its values being raised). The record **must** be
-published before the native call, so that every point an observation can
-find reached has a record, and withdrawn before the outcome is published
-if the submission is rejected (RHQ14); an uncertain submission keeps its
-record, since its work may run. An observation raises each queue's
-watermark to the greatest internal value covered on that queue by the
-records of the submissions RHQ3 covers at the observed value — the value
-a query returned, or the point a successful wait waited for — a record
-covering its own internal value on its own queue; the raise **must** happen before the
-observation returns, and a watermark never decreases, each raise being an
-atomic maximum. Each `submit` reads the watermarks at its
-entry, and the read **must** see every raise that happens before the call
-begins; it waits for every queue's internal timeline at its watermark, with
-every stage and access in the wait's scope; it **may** omit a wait its own
-queue has already made at that value or a greater one. A submission's record **may** be dropped once its point is observed and the watermarks it raises are raised.
+The backend **must** destroy a native semaphore only after every batch that
+names it has completed, not when its value is observed. The signals of one
+batch are unordered, so a semaphore the library owns that a submission
+signals beside the program's timeline, such as a presenter's
+render-finished semaphore
+([RHW9](./presentation.md#requirements)), **must** be signalled in a batch
+before the one that signals the program's timeline, or the native
+destruction of that timeline **must** be deferred until the library's
+semaphore is known to be reached. A binary semaphore cannot be queried, so
+the evidence is the present fence that consumed it or a later observed
+point on its queue, and the deferral's records **must** come from storage
+reserved in advance (RHG8). `destroyDevice` on a live device **must**
+wait for every native semaphore the library still owns.
 
-_Rationale:_ Without the boundary, recycled memory would carry wait edges
-to every timeline that ever touched it, and a program could neither destroy
-a timeline nor reuse an arena without keeping them. A barrier orders only
-work of its own queue, and a semaphore's signal makes the signalled work's
-writes available only to a submission that waits for it, so a backend
-relying on either passes on a coherent GPU such as RADV and breaks on one
-with non-coherent caches or compression metadata (RHM9). The waits are
-normally satisfied when they are made, so they cost one wait entry per queue
-and do not stall the GPU; slice R2 measures that cost. They survive the
-destruction of the program's timeline because they name the library's own. Their native justification is Vulkan's text alone: RADV and lavapipe are coherent, and the synchronization validation layer forgets accesses at a host observation, so no native run on the project's hardware can show a missing wait; an intercepting layer checks that the waits are made (oracle 23, L3).
+_Rationale:_ Ordering device work after an observation would make every
+`submit` signal and wait for timelines of the library's own, at 5 to 22 % of
+the native call's CPU time on the owned GPUs, for a convenience few programs
+use; a program that reuses bytes on another queue names the wait, or takes
+it from the retiring allocators ([RAL10](./range-alloc.md#_3-combinators),
+[RHI-D58](./decisions.md#rhi-d58-an-observation-certifies-to-the-host-and-orders-no-device-work)).
+Vulkan forbids destroying a semaphore while a batch that names it may still
+run, and on llvmpipe a timeline was seen reached while another semaphore of
+its batch was still unsignalled.
 
 **RHQ14: Submission outcomes.** `submit` **must** return one of three
 outcomes:
@@ -142,12 +134,35 @@ outcomes:
 
 Before the native submission, the backend **must** reserve everything the
 submission needs that can fail, so that a failure after the native call
-accepted the work is reported as `deviceLost`, never as a rejection. An
-error the driver reports later for accepted work (Metal's commit feedback)
-**must** mark the device lost. A native result that is neither success, a
-memory failure nor device loss — `VK_ERROR_UNKNOWN`,
+accepted the work is reported as `deviceLost`, never as a rejection, unless
+the point was already observed, as the last rule of this requirement says.
+An error the driver reports later for accepted work (Metal's commit
+feedback) **must** mark the device lost. A native result that is neither
+success, a memory failure nor device loss — `VK_ERROR_UNKNOWN`,
 `VK_ERROR_VALIDATION_FAILED`, or any result the backend does not map —
-**must** be reported as `deviceLost`, uncertain, and mark the device lost.
+**must** mark the device lost and be reported as `deviceLost`, uncertain,
+subject to that same rule.
+
+Once any observation has reported a submission's point reached, that
+submission **must** count as accepted, even if its outcome is not yet
+published, and this overrides every other outcome RHQ14 and RHQ16 give, a
+native memory failure included: `submit` returns `none`, and a failure met
+or reported after that is a loss after acceptance, which marks the device
+lost, never an uncertain or rejected outcome, so no observation a caller
+was given is retracted. Each timeline **must** therefore keep, on the host,
+the greatest value an observation of it has reported. An observation
+**must** raise it by a sequentially consistent atomic maximum and then read
+the device's loss mark, returning `deviceLost` instead of the value if the
+mark is set. A `submit` whose native call or later step failed **must**
+set the loss mark first, when its failure marks the device lost, and only
+then compare its point with that value, without calling the driver, before
+it publishes its outcome. Either the `submit` sees the raise and reports
+`none`, or the observation sees the mark and reports no point. A native
+memory failure sets no mark: its work cannot run, and no other submission
+can reach its point while the call is in progress, since one thread uses
+the queue at a time (RHG3) and only that queue signals the timeline, with
+increasing values (RHQ3); a later submission that reuses or passes the
+value certifies only what it signalled. The value orders no device work.
 
 _Rationale:_ A caller freeing what a rejected submission named is safe only
 if none of it can run, and a caller joining an accepted point is safe only
@@ -165,7 +180,8 @@ loss was observed, whose outcome RHQ16 decides, and a presenter call RHW6 refuse
 Admission **must** close at the first observation: a call that starts after
 any call has observed the loss **must** return `deviceLost`. A wait in
 progress when the loss is observed on another thread **must** return
-`deviceLost` without waiting for its point or its timeout.
+`deviceLost` without waiting for its point or its timeout, and an
+observation in progress returns `deviceLost` as RHQ14's last rule says.
 
 **RHQ6: Loss is sticky, and the drain is proven.** After any call has
 observed the loss, every later call on that device **must** return
@@ -269,7 +285,9 @@ is rejected, since no point was consumed. A call past every reservation
 gives the driver's result — a native memory failure stays a rejection even
 when another thread has observed the loss meanwhile, since the driver left
 everything it names unaffected — or return `deviceLost` without entering
-it, which is uncertain. Once published, an outcome does not change.
+it, which is uncertain; in either case RHQ14's last rule, for a point an
+observation already reported reached, comes first. Once published, an
+outcome does not change.
 
 _Rationale:_ A thread woken from an infinite wait by the loss still runs
 through the timeline's wrapper on its way out, and a feedback handler can
@@ -300,7 +318,10 @@ make memory or a slot the GPU can reach available for reuse; the library's
 own releases (RHM10) abandon by destroying host-side state and dropping
 their deferred frees. A program supplies a completion and **may** supply an abandonment; without one, its abandonment is empty, counts as run, and does nothing. A retired point **must** be one every
 use of what the release frees happens before (RHG7); a program whose uses
-span queues retires at a join submission's point (RHQ2). Retiring **must**
+span queues retires at a join submission's point (RHQ2). A completion
+certifies what it releases to the host only: a later submission that reuses
+those bytes on another queue still waits for the point (RHQ4, RHS5).
+Retiring **must**
 either queue every release of one call or none, and a call the queue cannot
 hold **must** fail and leave the releases the caller's. A collection
 **must** query each timeline at most once, take the releases it finds due
