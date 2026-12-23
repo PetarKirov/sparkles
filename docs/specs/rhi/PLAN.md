@@ -91,7 +91,7 @@ The specification is a draft. Its gate requires:
 - [x] A review of the RHI-D56 to RHI-D68 amendment by a reviewer other than
       the author: three rounds, the last finding nothing blocking on
       2026-12-22 (`rhi-review-author-side/d56-d68-round-*.md`).
-- [ ] Two readers classify each trace of oracle 23 independently and agree
+- [x] Two readers classify each trace of oracle 23 independently and agree
       on its legality, release owners, outcomes, native cleanup and
       expected coverage. The third review's appendix is one reading of the
       traces before the L3, F1 and P1 revisions; the independent review's
@@ -109,10 +109,25 @@ The specification is a draft. Its gate requires:
       reading at `07c1ec129` are reconciled (RHI-D60): S1's access kinds,
       S2's root, where the error falls when L3's slot target is destroyed,
       and whether P1 includes the observation of a consuming submission.
-      Oracle 23 states the reconciled readings. Still owed: both readings
-      precede RHI-D58, so the traces it rewrote (L2, L3) and those the
-      RHI-D56 to RHI-D68 amendment extended (S1 to S3, L1, F1, P1) need a
-      reader's confirmation, or a re-read, before this item is ticked.
+      Oracle 23 states the reconciled readings. Both readings precede
+      RHI-D58; the traces it rewrote (L2, L3) and those the RHI-D56 to
+      RHI-D68 amendment extended (S1 to S3, L1, F1, P1) were confirmed at
+      `fe248d3cc` by the tenth round's reader, who wrote the eighth, and the
+      eleventh's, who wrote the ninth, each agreeing with RHI-D60's
+      reconciliation, with qualifications the RHI-D69 to RHI-D76 amendment
+      answers. Both readers are Claude models and neither is new, so this
+      is not a new independent pair; the owner accepts it as the second
+      reading on that understanding (RHI-D60). The fixtures the RHI-D69 to
+      RHI-D76 amendment adds have been read only by the author-side
+      review below, which classified no traces of its own; oracle 23 still requires two readers of a
+      trace before a slice relies on it.
+- [x] Two independent reviews of the RHI-D56 to RHI-D68 amendment, the
+      tenth and eleventh rounds, both at `fe248d3cc` (2026-12-22): both
+      accept with mandatory amendments. The owner's decisions RHI-D69 to
+      RHI-D76 answer them.
+- [x] A review of the RHI-D69 to RHI-D76 amendment by a reviewer other than
+      the author: three rounds, the last finding only a typo, fixed, on
+      2026-12-23 (`rhi-review-author-side/d69-d76-round-*.md`).
 
 No slice starts before the gate.
 
@@ -121,17 +136,19 @@ No slice starts before the gate.
 ### R1: Range allocators
 
 **Obligations:** RAL1–RAL18. **Prerequisites:** none beyond the gate (RHI-D7
-and RHI-D8 settle the extent and the package). **Deliverable:** the
+and RHI-D8 settle the extent and the package, and RHI-D71 the shared
+parent: two retiring allocators with a clock share none). **Deliverable:** the
 allocators, moved from the prototype into `sparkles:range-alloc`, with the
 interval-set models as the test suite and the trace benchmark as a
 benchmark matrix that also replays the C++ allocator. **Acceptance:** every
 model test passes through the test runner, with seeds retained; placements
 equal the C++ allocator's on the recorded traces; RAL16's bound holds;
 the ownership models (oracle 28) pass, the reviews' witnesses
-included, the shared-parent retirement among them, and so do the
-last-use points of RAL10 (oracle 5), in debug and optimized builds; RAL15 and RAL16 are measured again
+included, the refused sharing of a parent and the bulk reset among them,
+and so do the last-use points of RAL10 (oracle 5), in debug and optimized builds; RAL15 and RAL16 are measured again
 with double-free detection on (RHI-D23).
-**Excludes:** thread safety, multiple clocks per retiring allocator.
+**Excludes:** thread safety, multiple clocks or timelines per retiring
+allocator.
 
 ### R2: The Vulkan heap path
 
@@ -213,7 +230,11 @@ MoltenVK and pre-1.4 drivers until Q3.
 **Obligations:** RHB10–RHB14, RHP10, RHB15, RHB17 and RHS7 for Metal, and the
 Metal presenter once Q8 settles its contract. **Prerequisites:** R2, R3, Q8.
 **Acceptance:** the functional tests, the hazard corpus and the painter replay
-pass on an Apple GPU under Metal API and shader validation, and the
+pass on an Apple GPU under Metal API and shader validation, the corpus
+with its barrier chains, barriers that reach earlier submissions and
+waits that reach later ones and another timeline's prefix, and
+observations that certify earlier command buffers, which gates
+the backend (RHB12, RHI-D69, RHI-D75), and the
 Metal drain model of oracle 8 holds (RHB17); the Metal
 presenter meets the contract Q8 settles. **Excludes:** Metal before
 Metal 4, and making Metal the macOS default before its presenter exists.

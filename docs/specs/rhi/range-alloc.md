@@ -62,7 +62,7 @@ the table below, with Phobos's meaning unless the table says otherwise.
 | `allocateAll`     | the whole space, if nothing is allocated                         |
 | `available`       | the free units in all free ranges together                       |
 | `space`           | the extent of the whole space this allocator hands out within    |
-| `isLive`          | whether no unit of an extent, as handed out, is free             |
+| `isLive`          | whether no unit of an extent, as handed out, is free or retired  |
 
 _Rationale:_ Moving GPU data is a GPU copy the caller records, so no
 allocator may pretend to reallocate.
@@ -85,7 +85,9 @@ concept (RAL2) accepts **must** have a usable extent type. A combinator
 **must** detect its parents' primitives only through these checks (for a
 parent whose currency is not an extent, the same check in that currency),
 never by whether a call compiles or a member of the name exists, so that no
-composition advertises a primitive its parent lacks. The checks cover
+composition advertises a primitive its parent lacks. The declarations
+`freesInAnyOrder`, `retirementMark` and RAL18's busy mark, `busyMark`, are
+detected the same way, by exact signature. The checks cover
 member functions only: an allocator whose primitive is an alias to a free
 function, or reached through `alias this`, is not recognized.
 
@@ -136,8 +138,8 @@ exactly and in every build mode, wherever the extent lies, inside a range
 that has since merged with its free neighbours included. A retiring
 allocator (RAL10) **must** make the same check when an extent is retired,
 not only when its point is reached, so that a second retirement is refused
-whether the first is still queued, has already reached the parent, or was
-made through another retiring allocator over the same parent (RAL10). A free
+whether the first is still queued or has already reached the parent; two
+retiring allocators with a clock never share a parent (RAL10). A free
 of an extent whose units were handed out again since (a stale copy) is a
 programmer error the allocators need not detect. Every allocator that frees any live
 extent in any order (the bitmap blocks, the offset heap and the tagless
@@ -157,7 +159,8 @@ expansion, those near 2^64 included. After any sequence of operations,
 `available` **must** equal the space minus the live extents' occupied units
 and minus the units the allocator's own contract keeps in use without an
 extent: for a bump range, everything below its top (RAL7), which counts the
-padding it retains.
+padding it retains; for a retiring allocator, its outstanding retired
+extents (RAL10).
 
 ## 2. Building blocks
 
@@ -224,15 +227,35 @@ record; the free ranges' boundaries are all a free has to find.
 **RAL10: Retirement.** A retiring allocator over a parent and a clock
 **must** defer each free until the clock reports that the given timeline
 point is reached, and then free it in the parent. With a clock, retiring an
-extent that is not live in the parent (`isLive`), or that overlaps one
-already queued, **must** be refused and leave the queue as it was (RAL17),
+extent that is not live in the parent (`isLive`), or that overlaps an
+outstanding one, queued or abandoned, **must** be refused and leave the queue as it was (RAL17),
 so a free counts as made when it is retired; a retiring allocator with a
-clock over a parent without `isLive` **must not** compile. A retired extent
-**must** stay reserved in the parent, not live to any allocator sharing that
-parent and never handed out, until its collection frees it or `abandonAll`
-drops it, so that a second retirement through another retiring allocator
-over the same parent, or a direct free in the parent, is refused while it
-is queued.
+clock over a parent without `isLive` **must not** compile. Two retiring
+allocators with a clock **must not** share a parent: a parent is _shared by
+reference_ when a combinator holds it through a pointer, a class reference
+or a handle type, which its member's type shows; such a parent **must**
+carry a retirement mark: a member `retirementMark`, declared as
+`freesInAnyOrder` is, returning by `ref` the library's mark type, which counts
+the retiring allocators with a clock claiming the parent and their
+outstanding extents, detected as RAL3 detects a primitive, by its exact
+signature, and consulted by the parent's own `deallocateAll`. Building a second retiring allocator with a clock over a marked
+parent **must** be refused, with an assertion that holds in every build
+mode, and while the mark counts an outstanding retired extent the parent's
+own bulk operations (`deallocateAll`) **must** be refused, returning
+`false` with no change; a retiring allocator with a clock otherwise holds its parent by
+value, so no direct call reaches it, and one over a parent shared by
+reference without the mark **must not** compile. A retired extent stays live in the parent,
+and is _outstanding_, until its collection frees it, or for good once
+`abandonAll` drops it; the retiring allocator's own `isLive` reports it as
+not live, so a second retirement is refused (RAL17), its `available`
+excludes it and its `empty` is false. While any retired extent is
+outstanding, a bulk operation on the parent — `deallocateAll`, through the
+retiring allocator or on the marked parent — **must** be refused and
+change nothing, after `abandonAll` too, since the abandoned storage must
+stay unavailable. A free of a retired extent other than by its collection
+is a programmer error that the allocators need not detect (RAL17), and an extent allocated from the parent
+other than through the retiring allocator comes with no last-use point:
+the waits its user needs are the program's (RHS5).
 A free the parent still refuses — at a collection, or at once because its
 point was already reached — is a double free the admission check missed: it
 **must** be counted, reported and dropped, never offered again, so that it
@@ -257,21 +280,30 @@ clock it **must** behave exactly as its parent, in the parent's currency and
 with each of the parent's primitives, a binding allocator's included.
 
 With a clock, a retiring allocator is also the optional cross-queue layer
-above the RHI. Its retirement certifies the units to the host only
+above the RHI. It retires at points of one timeline, so uses of an extent
+on several queues retire at the point of a join submission that waits for
+them ([RHQ2](./submission.md#_1-queues-and-submissions)). Its retirement
+certifies the units to the host only
 ([RHQ4](./submission.md#_1-queues-and-submissions)), so it **must** return
-with each extent it hands out the points a later user on another queue
-waits for before touching those units: at most one point on each
-timeline its retirements named (one timeline per queue), at or after the
-last retirement of any of those units on that timeline
-([RHS5](./commands.md#_2-synchronization)). It reports them through an
-optional primitive beside `allocate`, which keeps Phobos's signature. It **may** replace a point it
-holds, or hands back, by any later point of the same timeline that is
-reached or that an accepted submission signals, so that a returned wait
-stays within `maxTimelineStep` of the timeline's current value (RHQ3). The
-timelines it holds points on are long-lived, one per queue, and **must**
-stay alive while it holds them: the program, which supplies the clock,
-keeps them alive, and the RHI's retiring texture allocator (RHM10) keeps
-its own.
+with each extent it hands out, and with each `expand` that grows one, the
+point a later user on another queue waits for before touching those
+units: one point of its timeline, at or after the last retirement of any
+of those units ([RHS5](./commands.md#_2-synchronization)), or none if no
+unit was retired. It reports it through an optional primitive beside
+`allocate` and `expand`, which keep Phobos's signatures. A returned point proves the
+coverage the reuse needs, not that a wait for it is valid natively: RHQ3's
+distance rule applies when the submission that waits for it is made,
+against the timeline's current value and pending values and against that
+submission's own signals. The allocator **may** replace a point it holds,
+and the program one it was handed, by any later point of the same timeline
+that is reached or that an accepted submission signals, which keeps the
+wait within `maxTimelineStep` (RHQ3). The timeline is long-lived and
+**must** stay alive while the allocator holds points on it, and from the
+handing back of a point until the `submit` that waits for it has returned,
+a handoff of the point between threads included, which the host orders
+(RHQ4): the program, which supplies the clock, keeps it alive, and the
+RHI's retiring texture allocator (RHM10) keeps its own for as long as it
+exists.
 
 **RAL11: Binding.** A binding allocator over a parent and a space **must**
 turn each extent into the object the space places there — a GPU address, a
@@ -318,7 +350,9 @@ busy for the whole of each of its public calls, and halt, in every build
 mode and before anything changes, on any call into it while the mark is
 set; so a hook that calls into any allocator of the composition that
 called it is caught by the outermost one. A parent shared by reference
-between allocators **must** carry that mark itself, and every combinator
+(RAL10) between allocators **must** carry that mark itself, as a member
+`busyMark` returning by `ref` the library's busy-mark type, detected by its
+exact signature (RAL3), and every combinator
 over it **must** set and check the parent's mark for the whole of each of
 its own public calls, so that a call through a sibling is caught; a combinator over a shared parent without
 it **must not** compile. A

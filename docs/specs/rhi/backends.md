@@ -32,9 +32,11 @@ with `VK_EXT_descriptor_heap`, `VK_KHR_device_address_commands` and
 `deviceAddressCommands`, `shaderUntypedPointers`, `bufferDeviceAddress`,
 `scalarBlockLayout`, `timelineSemaphore`, `synchronization2`,
 `dynamicRendering`, `maintenance4`, `maintenance5`, `multiDrawIndirect`,
-`drawIndirectFirstInstance`, `fragmentStoresAndAtomics`,
+`drawIndirectFirstInstance`, `independentBlend`, `fragmentStoresAndAtomics`,
 `vertexPipelineStoresAndAtomics`, `shaderStorageImageReadWithoutFormat` and
-`shaderStorageImageWriteWithoutFormat`: the stores and atomics for the
+`shaderStorageImageWriteWithoutFormat`: `independentBlend` because each
+colour target of a raster PSO has its own blend state
+([RHP5](./pipelines.md#_2-pipeline-state)), the stores and atomics for the
 shader writes the [stage table](./commands.md#_3-stages-and-access-kinds)
 allows in the `fragment` and `vertex` stages, the storage-image pair because
 a storage slot takes its format from its last write
@@ -45,7 +47,11 @@ enables — `shaderDrawParameters`, `shaderInt16`, `shaderFloat16` and the
 16-bit storage features — are relied on by no clause: a program whose
 shaders use them checks the capability record. It **must** use
 `VK_KHR_unified_image_layouts` where offered, and the general layout
-otherwise.
+otherwise. On this path and the emulated one (RHB16), every native
+timeline wait and signal **must** use `VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT`
+as its stage mask, since a signal's first scope and a wait's second are
+limited by it, and RHS5's reach into every stage and RHI-D75's prefix
+rely on the whole scope.
 
 **RHB2: Mapping.** The root **must** be pushed as an 8-byte push address per
 draw or dispatch. Texture and sampler descriptor heaps **must** be ranges of
@@ -68,7 +74,7 @@ binaries that meet the emulated-path interface
 require Vulkan 1.4 with the features `bufferDeviceAddress`,
 `scalarBlockLayout`, `timelineSemaphore`, `synchronization2`,
 `dynamicRendering`, `maintenance4`, `maintenance5`, `multiDrawIndirect`,
-`drawIndirectFirstInstance`, `fragmentStoresAndAtomics`,
+`drawIndirectFirstInstance`, `independentBlend`, `fragmentStoresAndAtomics`,
 `vertexPipelineStoresAndAtomics`, `shaderStorageImageReadWithoutFormat`,
 `shaderStorageImageWriteWithoutFormat`, `shaderInt64`, `runtimeDescriptorArray`,
 `descriptorBindingPartiallyBound`,
@@ -106,9 +112,14 @@ another heap's slots; that is the programmer error of
 **RHB7: Live heap limit.** The backend **must** report its live-heap limit
 under [RHM5](./memory.md#_1-gpu-heaps).
 
-**RHB8: Meaningless masks.** `Access.descriptorRead`, `Stage.task` and
-`Stage.mesh` **may** be dropped from barriers. Mesh shading **must** be
-reported absent, and a raster PSO with a mesh stage **must** fail with
+**RHB8: Meaningless masks.** `Access.descriptorRead` **may** be dropped
+from barriers. The path offers neither `Stage.task` nor `Stage.mesh`, so
+they lie outside every barrier's effective stages
+([commands section 3](./commands.md#_3-stages-and-access-kinds)): the
+backend **must** compute those stages as the debug mode does, before
+widening and intersection, and lower an empty set as naming no stage; it
+**must not** keep a stage the device does not offer, nor compute a chain
+from the stages as named. Mesh shading **must** be reported absent, and a raster PSO with a mesh stage **must** fail with
 `unsupported` ([RHP5](./pipelines.md#_2-pipeline-state)).
 
 **RHB9: One descriptor lock.** Descriptor writes and copies **may**
@@ -134,10 +145,32 @@ admitted to it, commits and event waits and signals alike.
 
 **RHB12: Barriers.** A barrier **must** give the ordering and visibility of
 [RHS1](./commands.md#_2-synchronization) for every pair of stages it names,
-across encoder boundaries, against earlier submissions to its queue (RHS5),
-and for copy and host destinations too; how the
-Metal backend gets them (producer-side stage barriers, encoder ends) is its
-own.
+and for every chain RHS1 forms, across encoder boundaries, against earlier
+submissions to its queue (RHS5), and for copy and host destinations too;
+a timeline wait **must** give the reach and visibility RHS5 states. Metal
+does not chain two barriers through a stage they share unless work in that
+stage runs between them, so the backend **must** close the chains itself:
+it widens each barrier's source stages by those of the barriers it chains
+with, which orders nothing RHS1 does not, and carries the device
+visibility of the barriers it absorbs; and it gives the first barrier of
+each command buffer every source stage, since a chain can cross
+submissions (RHS5) and a command buffer cannot know at recording what
+precedes it, which orders more than RHS1 requires, a cost the backend
+accepts. How it gets
+the rest (producer-side stage barriers, encoder ends) is its own.
+
+_Rationale:_ Apple documents that a barrier orders work, not other
+barriers, and that two barriers do not combine through a shared stage
+unless work in that stage runs between them: a dispatch writing X, a
+barrier from dispatch to blit, a barrier from blit to dispatch and a
+dispatch reading X, with no blit between, is ordered by RHS1 and not by
+Metal. Of 495,248 two-barrier programs RHS1 orders, an independent
+review's model found 24,944 left unordered by one native barrier per call,
+and none with both rules above
+([RHI-D69](./decisions.md#rhi-d69-on-metal-the-backend-closes-barrier-chains)).
+That model rests on Apple's text: no chain, cross-submission barrier or
+wait has run on Metal, and the hazard corpus run there, those included,
+gates the backend (R7).
 
 **RHB13: Clip space.** The backend **must** mirror every viewport so that
 clip space and pixel results match the Vulkan backends'.

@@ -194,7 +194,7 @@ including the recording of its command buffers, **must** be used by one
 thread at a time; different queues and pools **may** be used concurrently.
 Creating and destroying distinct objects, queries and timeline
 waits **may** run concurrently on one device; a query or wait may mark the
-device lost, and raises the timeline's observed maximum
+device lost, and raises the maximum of the timeline's attempted observations
 ([RHQ14](./submission.md#_1-queues-and-submissions)), which are also safe
 concurrently. Waiting for the device to idle,
 releasing parked presenter state
@@ -245,10 +245,16 @@ complete; what a command reaches only through root data or a descriptor
 slot is in use from the acceptance of the submission that reaches it until
 that submission is observed complete ([RHC2](./commands.md#_1-recording)). A timeline is also in use while an accepted submission waits for
 or signals it, a retire queue holds a release at one of its points, a
-thread waits for it, or a presenter keeps it. Freeing or reusing anything
+thread waits for it, or a presenter keeps it. Whatever a `submit` names —
+its command buffers and their pools, the timelines it waits for and
+signals, and their wrappers — is also in use until that call has returned,
+even when its point was observed before then
+([RHQ16](./submission.md#_2-device-loss)). Freeing or reusing anything
 **must** wait until it is in use by nothing: at a point every use happens
-before, which across queues is one point per queue that used it, or the
-point of a join submission that waits for them
+before, which across queues is one point per queue that used it, covering
+every use on that queue in the submission that signals it or an earlier
+one, whatever timeline those signal (RHS5), or the point of a join submission that
+waits for them
 ([RHQ2](./submission.md#_1-queues-and-submissions)). Freeing it, or reusing
 it from the host, needs an observation of those points
 ([RHQ4](./submission.md#_1-queues-and-submissions)). Reusing it on the
