@@ -71,8 +71,12 @@ surface reports for the swapchain's present mode, read through the surface
 maintenance extension RHW1 requires. Because the swapchain names only that
 mode (RHW8), Vulkan's own progress bound is the same number. That refusal is the library's rule, stricter than Vulkan's, which
 forbids only an infinite wait past the bound. The timeout is one budget for
-the whole call: the cleanup's wait, the wait for queue zero's lock that
-the cleanup's resubmissions take (RHW6), and the native acquire together.
+the wait requests of the whole call: the cleanup's wait, the wait for queue
+zero's lock that the cleanup's resubmissions take (RHW6), and the native
+acquire together, each requesting at most what the earlier ones left. It bounds
+what the call asks to wait, not the time it takes: a driver **may** round a
+wait up, so the elapsed time can pass the timeout, and a test records it
+apart.
 If waiting for the lock uses the whole budget, the acquire **must** return
 `timeout`, make no native acquire and keep the cleanup outstanding for its
 next call. A native acquire with a zero timeout that reports the image not
@@ -191,8 +195,8 @@ reentrant. A presenter **must** be used by one thread at a time, which **must** 
 of its window's connection where there is one; a call from another thread
 **must** be refused with `invalidArgument` before any native call or
 submission, a check made before any other, a lost device's `deviceLost` included. Each call **must** hold the borrow only while it calls into the
-window system. An acquire holds it for its native acquire, which waits no
-longer than the acquire's timeout, so the program bounds how long the other
+window system. An acquire holds it for its native acquire, which requests
+no longer a wait than the acquire's timeout leaves (RHW2), so the program bounds how long the other
 windows' events wait by the timeout it passes; a present holds it for its
 native present, which takes no timeout and may block under FIFO, so a
 hidden window's present can stall the connection's other windows, which P1

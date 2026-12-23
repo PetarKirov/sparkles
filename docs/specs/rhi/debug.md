@@ -78,15 +78,32 @@ subresources tracked apart. It **must** apply the dependency rules of
 [RHS1 and RHS5](./commands.md#_2-synchronization) as stated: on one queue,
 carrying its earlier submissions' accesses forward so that a barrier of a
 later submission orders them; across queues, carrying each submission's
-predecessors only along the waits it made, a wait for (T, v) bringing every
-submission that signalled T up to v and their predecessors. An observation
+predecessors only along the waits it and earlier submissions to its queue
+made, a wait for (T, v) bringing every submission it covers — every
+submission that signalled T up to v, every earlier submission to that
+queue whatever timeline it signalled, and their predecessors — and
+ordering them, with all their writes visible, before every access of its
+own submission and of every later one to its queue, in every stage. A
+barrier's stages are its effective stages
+([commands section 3](./commands.md#_3-stages-and-access-kinds)),
+computed as the backend computes them. An observation
 ([RHQ4](./submission.md#_1-queues-and-submissions)) orders no device access
-and serves only the host-access check of RHV9. The replay **must** read the
-slots and root bytes a submission reaches before its native call (RHC2),
-and its effects are recorded only once the submission is accepted. It **must**
+and serves only the host-access check of RHV9. Before the native call, the
+replay **must** capture the host-known inputs of
+[RHC2](./commands.md#_1-recording), the slots and the host-written root
+bytes a submission reaches, and, for data the GPU produces, only its
+address, declared spans, stages and provenance, never reading that data on
+the CPU nor scanning the memory it reaches. It **must** also enter the
+submission's effects into its history before the native call, so that a
+submission another thread makes after observing the point finds them, and
+withdraw them if the submission is rejected. It **must**
 report every conflicting pair that no chain of barriers and waits orders,
 grouped into one diagnostic per pair of commands. It **must** also check
 the aliasing rule of [RHM9](./memory.md#_2-texture-heaps-and-placement).
+The history **must** forget a range's entries when the heap or object
+holding it is destroyed; a long streaming run that destroys neither may
+otherwise exhaust the debug capacity, which RHV8 reports as incomplete
+coverage.
 
 **RHV8: Kinds of report.** Every report **must** be either an _API
 error_, a programmer error of RHV4 that is not a conflict, or one of three
@@ -121,8 +138,11 @@ report: a barrier inside a render pass (RHS2), or a command recorded where
 RHC10 forbids it; a draw or dispatch with no PSO ever bound in its command
 buffer, a dispatch after a render pass with no `bindPso` since, and a draw
 in a render pass that relies on a PSO bound before that pass began (RHC4);
-a GPU range that spans two heaps (RHM4), overlapping copy ranges, and a
-copy pitch that is not a whole number of texel blocks (RHC7);
+a GPU range that spans two heaps (RHM4), overlapping copy ranges, a copy
+row pitch that is not a whole number of texel blocks or exceeds 2^31 − 1
+bytes, a slice pitch that is not a whole multiple of the row pitch, a
+pitch that does not narrow to 32 bits, and a copy whose last byte lies
+past its memory range (RHC7);
 through an exact declaration, a descriptor index at or past its heap's capacity, a slot
 never written, a slot a destroyed texture invalidated (RHD7, RHD8), or a
 use of a slot that does not match the

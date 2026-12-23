@@ -134,10 +134,10 @@ places textures in texture heaps and a slot allocator for descriptor heaps,
 whose frees take effect only when a given timeline point has been observed.
 Like the retiring allocator they rest on
 ([RAL10](./range-alloc.md#_3-combinators)), the texture allocator **must**
-return with each placement the points, at most one per queue, that a
+return with each placement the point, on its one timeline, that a
 submission on another queue initializing a texture over those bytes waits
-for (RHM9), and keep each queue's timeline it holds points on alive while
-it holds them; a slot is rewritten by the host, which the observation
+for (RHM9), textures used on several queues retiring at a join's point,
+and keep that timeline alive for as long as it exists; a slot is rewritten by the host, which the observation
 alone permits (RHD4).
 A texture and the slot that names it **must** be freeable together at one
 point, by one call that defers both frees or neither

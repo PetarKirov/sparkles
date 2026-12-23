@@ -78,9 +78,11 @@ first, and `deviceLost` if the device is lost. A timeout of zero **must**
 poll; the largest value **must** wait without limit. `queryTimeline`
 **must** return the timeline's current value without waiting. A `none` from
 the wait, or a queried value at least the point's, is an _observation_ of
-the point: it certifies the completion of every submission RHQ3 covers and
-of every submission those were ordered after by waits, transitively
-([RHS5](./commands.md#_2-synchronization)), and is what RHD4, RHS3 and the
+the point: it certifies the completion of every submission RHQ3 covers, of
+every submission made to the same queue before one of those, whatever
+timeline it signalled, and of every submission those were ordered after by waits, transitively:
+the submissions a wait for the point covers
+([RHS5](./commands.md#_2-synchronization)). It is what RHD4, RHS3 and the
 retire queue rely on. An observation on one
 thread certifies nothing to another until the host orders the two threads,
 as with any shared data.
@@ -150,14 +152,21 @@ native memory failure included: `submit` returns `none`, and a failure met
 or reported after that is a loss after acceptance, which marks the device
 lost, never an uncertain or rejected outcome, so no observation a caller
 was given is retracted. Each timeline **must** therefore keep, on the host,
-the greatest value an observation of it has reported. An observation
-**must** raise it by a sequentially consistent atomic maximum and then read
-the device's loss mark, returning `deviceLost` instead of the value if the
-mark is set. A `submit` whose native call or later step failed **must**
+the _maximum of attempted observations_: the greatest value an observation
+of it has read from the driver, whether or not that observation went on to
+report it. An observation **must** raise it by an atomic maximum and then
+read the device's loss mark, returning `deviceLost` instead of the value if
+the mark is set. A `submit` whose native call or later step failed **must**
 set the loss mark first, when its failure marks the device lost, and only
-then compare its point with that value, without calling the driver, before
-it publishes its outcome. Either the `submit` sees the raise and reports
-`none`, or the observation sees the mark and reports no point. A native
+then read the maximum and compare its point with it, without calling the
+driver, before it publishes its outcome. All four operations — the raise
+and the read of the mark, the mark and the read of the maximum — **must** be
+sequentially consistent. Either the `submit` sees the raise and reports
+`none`, or the observation sees the mark and reports no point, and both
+**may** happen: an observation that returns `deviceLost` while the
+`submit` counts as accepted is a permitted, conservative outcome. The
+maximum is never a certificate to the host, a trigger for retirement or a
+wait edge: only an observation that returned the point is (RHQ4). A native
 memory failure sets no mark: its work cannot run, and no other submission
 can reach its point while the call is in progress, since one thread uses
 the queue at a time (RHG3) and only that queue signals the timeline, with
@@ -266,6 +275,11 @@ drain is established ([RHW7](./presentation.md#requirements)).
 
 **RHQ16: Host state outlives its calls.** On a live device, destroying
 an object while another thread calls it is a programmer error (RHG3, RHG7).
+A `submit` uses everything it names — its command buffers and their
+pools, the timelines it waits for and signals, and their wrappers — until
+it returns, even after another thread has observed its point, so
+resetting or destroying one of them before then is such an error, and on a
+lost device the destroy waits for the call as below.
 On a lost device, a destroy **must not** release an object's host-side state while a call on
 that object is in progress or a native callback may still reach it. A call
 in progress is one admitted before the destroy: on a lost device it returns

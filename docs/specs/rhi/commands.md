@@ -34,7 +34,11 @@ A command buffer **must** be recorded from its pool by one thread at a time
 submitted again or discarded. Resetting a pool **must** discard every
 command buffer recorded from it, submitted or not, and **must** happen only
 after every accepted submission of its command buffers has been observed
-complete ([RHQ4](./submission.md#_1-queues-and-submissions)). A command
+complete ([RHQ4](./submission.md#_1-queues-and-submissions)) and the
+`submit` call of each has returned: a pool is in use by every `submit` that
+names one of its command buffers until that call returns, even when another
+thread has observed the submission's point before then
+([RHG7](./SPEC.md#_4-requirements-that-span-the-topics)). A command
 buffer that is recorded but never accepted uses what it names until its
 pool is reset or destroyed.
 
@@ -61,13 +65,20 @@ from root data or from memory the GPU wrote — **must** be alive from the
 acceptance of the first submission that may reach it until that submission's
 completion point is observed, and is not pinned before: a slot rewritten
 before the submission names its new object, and the old one **may** be
-destroyed. Liveness through slots and root data is decided from the slots and bytes as
-they stand at the `submit` call, never from bytes no one has written; what
-an address the GPU itself writes later reaches is the program's obligation,
-which the debug mode reports as incomplete coverage (RHV2). The backend,
-and the debug mode's replay (RHV3), **must** read those slots and bytes
-before the native call: the GPU can run the work, and the host rewrite a
-slot after observing it, before that call returns.
+destroyed. Liveness through slots and root data is decided from the slots
+and the host-written bytes as they stand at the `submit` call, never from
+bytes no one has written. Before the native call, the backend and the debug
+mode's replay (RHV3) **must** capture the host-known inputs that submission
+and replay need, the slots and the host-written root bytes a submission
+reaches among them: the GPU can run the work, and the host rewrite a slot
+after observing it, before that call returns. For data the GPU produces — a
+root written by that submission or an earlier one, indirect arguments, an
+address read from memory the GPU wrote — they **must** capture only its
+address, its declared spans, the stages that read it and its provenance,
+and **must not** read that data on the CPU or scan the memory reachable
+from it. A command's direct reads of a root's declared ranges stay exact
+(RHV2); what it reaches through data the GPU produced is incomplete
+coverage, and that object's liveness is the program's obligation.
 
 _Rationale:_ A program streams roots and slots into memory a recorded but
 not yet submitted command buffer will read; the freeze starts at
@@ -148,9 +159,12 @@ except at a mip level's edge. The source and destination of one copy
 format's texel blocks and hold a row of the region's blocks, and a slice
 pitch a whole multiple of the row pitch that holds a slice of its rows; a
 pitch that is not is a programmer error, which the backend **must not**
-repack. The row pitch in texels and the slice pitch in rows **must** fit in
-32 bits, and the backend **must** check that narrowing; a pitch that does
-not fit is a programmer error. A memory offset **must** be a multiple of the
+repack. The row pitch **must** be at most 2^31 − 1 bytes, the row pitch in
+texels and the slice pitch in rows **must** fit in 32 bits, the slice pitch
+counted in texel rows, its rows of blocks multiplied by the block height,
+and the last byte the copy touches **must** lie within its memory range,
+computed with 64-bit arithmetic; the backend **must** check each, and a
+pitch that breaks one is a programmer error. A memory offset **must** be a multiple of the
 block size, and also of 4 on a copy-only queue and, on every queue, for a
 depth or stencil format. A blit **must** filter linearly only formats the capability record
 reports filterable.
@@ -160,6 +174,9 @@ scales a region of the frame; without a texture copy each costs a round trip
 through memory. Vulkan's copies take a row length in texels, so a byte
 pitch between whole blocks has no native form: P1's conversion turned a
 pitch of 5 into 4 and read the second row from the wrong byte (RHI-D65).
+Vulkan also caps a copy's row in bytes at 2^31 − 1 (valid usage 09108 of
+the address copies and of the buffer copies), so a row pitch of 2^31 bytes, 2^29 texels of RGBA8, fits both
+native counts and still breaks the copy.
 
 **RHC11: Failures while recording.** Recording **must not** allocate beyond
 what the pool reserved when it was created, or by `reservePool`. A command
@@ -248,7 +265,10 @@ some barrier of the chain names the write's stage and kind in `before` and
 `beforeAccess`, and that barrier or a later one of the chain names the
 access's stage and kind in `after` and `afterAccess`. Each access kind **must** be valid only in the
 stages of the table in [the stage and access table](#_3-stages-and-access-kinds),
-and a barrier naming another pair is a programmer error.
+and a barrier naming another pair is a programmer error. Every rule here
+reads a barrier's `before` and `after` stages as its effective stages
+([section 3](#_3-stages-and-access-kinds)), taken before any widening to
+logically earlier or later stages and before any intersection of a chain.
 
 _Rationale:_ A compute write made visible to the vertex stage is not visible
 to a fragment read in Vulkan, though the barrier's execution scope covers
@@ -281,19 +301,28 @@ API has no flush or invalidate.
 
 **RHS5: Between submissions.** Two conflicting accesses in different
 submissions — read then write, write then read, or two writes — **must** be
-ordered on the device by a chain of barriers and timeline waits, with the
-visibility RHS1 requires. On one queue a barrier is enough, since its first
+ordered on the device by a barrier or a timeline wait. On one queue a
+barrier is enough, with the visibility RHS1 requires, since its first
 scope reaches back into earlier submissions to that queue in submission
-order (RHS1); submission order alone orders nothing. Across queues only
-waits order: a submission that waits for point (T, v) is ordered after
-every submission that signalled T at a value up to v (RHQ3), and after
-every submission those are ordered after, transitively, so a wait for a
-join submission's point (RHQ2) orders after everything the join waited
-for. A host observation orders no device access, even of a submission
-whose `submit` call follows it ([RHQ4](./submission.md#_1-queues-and-submissions)).
+order (RHS1); submission order alone orders nothing, though it carries a
+wait's reach, as below. Across queues only waits order. A wait for point
+(T, v) _covers_ every submission that signalled T at a value up to v
+(RHQ3), every submission to the same queue before one of those, whatever
+timeline it signalled, since a signal covers every earlier submission on
+its queue, and every submission those are ordered after, transitively, so
+a wait for a join submission's point (RHQ2) covers everything the join
+waited for. A wait **must** order every submission it covers before every
+command, in every stage, of its own submission and of every later
+submission to its queue, and make all their device writes visible to every
+device access there: no barrier is needed after it, and a wait made in an
+earlier submission to the queue, an empty one included, serves the later
+ones. The host still needs RHS3's barrier to read what they wrote. A host
+observation orders no device access, even of a submission whose `submit`
+call follows it ([RHQ4](./submission.md#_1-queues-and-submissions)).
 Initialization ([RHM8](./memory.md#_2-texture-heaps-and-placement)) is a
 write like any other. A wait that a third submission makes orders nothing
-for the two unless the later one is ordered after that third.
+for the two unless the later one is that third submission, a later
+submission to the third's queue, or ordered after one of them.
 
 _Rationale:_ Vulkan defines a barrier's scopes in submission order, which
 spans the submissions of one queue, so a barrier there costs less than a
@@ -303,6 +332,13 @@ whether Metal 4's queue barriers do the same is unverified. Across queues
 P3's scenarios without a wait corrupted every iteration on RADV, and an
 observation makes results visible to the host, not to another queue
 ([RHI-D58](./decisions.md#rhi-d58-an-observation-certifies-to-the-host-and-orders-no-device-work)).
+Vulkan's wait reaches every later command in submission order, in its
+stages and for all device accesses, and its signal every earlier command
+of its queue: a wait alone, and a wait in an earlier empty submission,
+were clean under synchronization validation on two RADV queues
+([RHI-D70](./decisions.md#rhi-d70-a-timeline-wait-orders-every-later-command-of-its-queue),
+[RHI-D75](./decisions.md#rhi-d75-a-wait-covers-the-whole-prefix-of-the-signalling-queue));
+Metal 4's equivalent is unverified, and gates the Metal backend (RHB12).
 
 **RHS6: One layout.** Every texture **must** be usable by every command and
 every shader access its usage flags allow, at any time after
@@ -326,6 +362,17 @@ late ones, after it, and **must** be treated as both. For dispatches:
 `indirect`, then `compute`. `transfer` and `host` stand apart: neither is
 logically before or after another stage. `allCommands` names every stage
 but `host`.
+
+A device _offers_ a stage when it supports that shader stage: `task` and
+`mesh` only where the capability record reports mesh shading, every other
+stage on every device. A barrier's _effective_ stages, on each side, are
+the stages it names that its device offers; an empty set names no stage,
+so that side orders against nothing and chains with nothing. A barrier
+whose effective stages on a side are empty while it keeps that side's
+access kinds, such as `mesh` with `shaderRead` on a device without mesh
+shading, is legal, and orders and makes visible nothing on that side. The backend
+and the debug mode (RHV3) **must** compute the effective stages the same
+way, before widening and intersection (RHS1).
 
 | Access kind                             | Valid in the stages                             |
 | --------------------------------------- | ----------------------------------------------- |
