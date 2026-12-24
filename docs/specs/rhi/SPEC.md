@@ -277,8 +277,9 @@ not `malloc` or a driver's pools. The promise is what the prototypes can
 meet now; a bound on every allocation is measured before it is promised.
 
 **RHG5: Capabilities are queried, not assumed.** A device **must** report
-its path, its queues, its texture-heap alignment, its copy granularity, its
-timestamp precision and valid bits, its root alignment, its largest timeline
+its path, its queues, its texture-heap alignment, its copy granularity and
+timestamp valid bits for each queue, its timestamp precision, its root
+alignment, its largest timeline
 step, whether readback memory is cached, its optional formats and features
 (mesh shading, 32-bit atomics and `largeIndices` among them) and its limits in one
 capability record, and after a loss whether the drain is established. A

@@ -118,9 +118,14 @@ The specification is a draft. Its gate requires:
       answers. Both readers are Claude models and neither is new, so this
       is not a new independent pair; the owner accepts it as the second
       reading on that understanding (RHI-D60). The fixtures the RHI-D69 to
-      RHI-D76 amendment adds have been read only by the author-side
-      review below, which classified no traces of its own; oracle 23 still requires two readers of a
-      trace before a slice relies on it.
+      RHI-D76 amendment adds have one classification, by the twelfth
+      round's reader at `113415873`, a returning reader, who wrote the
+      eighth and tenth; the author-side review below classified no traces
+      of its own. The second is owed: once the other returning reader, who
+      wrote the ninth and eleventh, classifies them, the two count, with
+      RHI-D60's caveat that both are Claude models and neither is new.
+      Oracle 23 still requires two readers of a trace before a slice
+      relies on it.
 - [x] Two independent reviews of the RHI-D56 to RHI-D68 amendment, the
       tenth and eleventh rounds, both at `fe248d3cc` (2026-12-22): both
       accept with mandatory amendments. The owner's decisions RHI-D69 to
@@ -128,6 +133,13 @@ The specification is a draft. Its gate requires:
 - [x] A review of the RHI-D69 to RHI-D76 amendment by a reviewer other than
       the author: three rounds, the last finding only a typo, fixed, on
       2026-12-23 (`rhi-review-author-side/d69-d76-round-*.md`).
+- [x] The twelfth independent round, of the RHI-D69 to RHI-D76 amendment,
+      at `113415873` (2026-12-24): accept with mandatory amendments. The
+      owner's decisions RHI-D77 to RHI-D81 answer them; its three wording
+      findings are made.
+- [x] A review of the RHI-D77 to RHI-D81 amendment by a reviewer other than
+      the author: three rounds, the last finding nothing blocking on
+      2026-12-24 (`rhi-review-author-side/d77-d81-round-*.md`).
 
 No slice starts before the gate.
 
@@ -136,15 +148,18 @@ No slice starts before the gate.
 ### R1: Range allocators
 
 **Obligations:** RAL1–RAL18. **Prerequisites:** none beyond the gate (RHI-D7
-and RHI-D8 settle the extent and the package, and RHI-D71 the shared
-parent: two retiring allocators with a clock share none). **Deliverable:** the
+and RHI-D8 settle the extent and the package, RHI-D71 the shared
+parent, which two retiring allocators with a clock never share, RHI-D79
+the bulk reset's point and what a returned none means, and RHI-D80 the
+combinators that forward the retirement mark). **Deliverable:** the
 allocators, moved from the prototype into `sparkles:range-alloc`, with the
 interval-set models as the test suite and the trace benchmark as a
 benchmark matrix that also replays the C++ allocator. **Acceptance:** every
 model test passes through the test runner, with seeds retained; placements
 equal the C++ allocator's on the recorded traces; RAL16's bound holds;
 the ownership models (oracle 28) pass, the reviews' witnesses
-included, the refused sharing of a parent and the bulk reset among them,
+included, the refused sharing of a parent, a sharing hidden behind a
+combinator, the bulk reset and the routes to a returned none among them,
 and so do the last-use points of RAL10 (oracle 5), in debug and optimized builds; RAL15 and RAL16 are measured again
 with double-free detection on (RHI-D23).
 **Excludes:** thread safety, multiple clocks or timelines per retiring
@@ -154,8 +169,9 @@ allocator.
 
 **Obligations:** RHG1–RHG8, RHM1–RHM9, RHD1–RHD8, RHP1–RHP7, RHP11–RHP12,
 the heap-path buffer half of RHP8, RHC1–RHC11, RHS1–RHS7, RHQ1–RHQ16 except
-the presenter clauses of RHQ5 and RHQ8 (R5), RHB1–RHB2, and RHB15 and RHB17 for the heap
-path. **Prerequisites:** R1.
+the presenter clauses of RHQ5 and RHQ8 (R5), RHB1–RHB2, RHB18, and RHB15 and RHB17 for the heap
+path. **Prerequisites:** R1; RHI-D78 settles the stages and access kinds a
+queue offers, and RHI-D81 what a native wait's success proves.
 **Deliverable:** `sparkles:rhi` with the Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus
@@ -165,9 +181,15 @@ multi-queue trace natively on RADV and through the model on lavapipe —
 their broken twins classified by the
 CPU model, since the debug mode comes in R3; the corpus and P1's upload
 tests are migrated first (oracle 4), its debug-mode half running in R3;
+barriers on compute-only and copy-only queues lower only the stages and
+access kinds their queue offers, clean under validation (oracle 25,
+RHI-D78);
 L3's two-queue reuse, which waits for the writer's point, is clean under
 synchronization validation, and no native semaphore is destroyed before
-every batch that names it has completed (RHQ4, RHI-D57), production use
+every batch that names it has completed (RHQ4, RHI-D57), a wait whose
+injected success the counter does not confirm returns `deviceLost`
+(RHB18, F1), and the retire-queue scripts retire no release of what a
+`submit` names before that call has returned (RHQ10), production use
 further needing the corpus, L2 and L3 on a non-coherent GPU, outside these
 slices; oracle 31's rewrite of a slot from one kind to the other reads the new texture; and the wire-schema goldens, allocation
 instrumentation and profile conformance (oracles 26, 29 and 30) pass; the layers report
@@ -210,14 +232,16 @@ session read back every frame exact and match the compositor's screen; two
 windows on one device, a resize, a zero-area window, a lost surface and an
 injected device loss each run, as do trace P1 and the present half of F1
 of oracle 23, every exit of RHW9 under fault injection (oracle 10), and
-the debug mode's lease check.
+the debug mode's lease check. P1's timing leg requires the remaining
+present to exceed twice the unblocked 95th percentile of a call, timed from
+the presenter's taking of its lock (RHI-D76).
 **Excludes:** the Metal presenter (R7), devices without swapchain present
 fences (Q3).
 
 ### R6: The emulated Vulkan path
 
-**Obligations:** RHB3–RHB9, RHB16, RHP9, and RHB15, RHB17 and RHS7
-for the emulated path.
+**Obligations:** RHB3–RHB9, RHB16, RHP9, and RHB15, RHB17, RHB18 and
+RHS7 for the emulated path.
 **Prerequisites:** R2; Q3 decides whether it also serves older devices.
 **Acceptance:** the functional tests, the corpus and the painter replay pass
 on KosmicKrisp and on lavapipe forced onto the emulated path, and
@@ -234,7 +258,9 @@ pass on an Apple GPU under Metal API and shader validation, the corpus
 with its barrier chains, barriers that reach earlier submissions and
 waits that reach later ones and another timeline's prefix, and
 observations that certify earlier command buffers, which gates
-the backend (RHB12, RHI-D69, RHI-D75), and the
+the backend (RHB12, RHI-D69, RHI-D75), the chain that crosses command
+buffers among them, with the first barrier of each command buffer taking
+every stage on both sides (RHI-D77), whose cost in time is measured, and the
 Metal drain model of oracle 8 holds (RHB17); the Metal
 presenter meets the contract Q8 settles. **Excludes:** Metal before
 Metal 4, and making Metal the macOS default before its presenter exists.

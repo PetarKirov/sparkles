@@ -50,19 +50,20 @@ has an `alignment` and an `allocate(n)` returning its extent type, and
 **must not** if it defines `reallocate`. The optional primitives are those of
 the table below, with Phobos's meaning unless the table says otherwise.
 
-| Primitive         | Meaning                                                          |
-| ----------------- | ---------------------------------------------------------------- |
-| `alignedAllocate` | an extent whose offset is a multiple of the given alignment      |
-| `goodAllocSize`   | the units a request of `n` occupies                              |
-| `deallocate`      | returns an extent; the empty extent succeeds and changes nothing |
-| `deallocateAll`   | returns every extent                                             |
-| `owns`            | whether an extent lies in the space this allocator hands out     |
-| `expand`          | grows an extent in place                                         |
-| `empty`           | whether nothing is allocated                                     |
-| `allocateAll`     | the whole space, if nothing is allocated                         |
-| `available`       | the free units in all free ranges together                       |
-| `space`           | the extent of the whole space this allocator hands out within    |
-| `isLive`          | whether no unit of an extent, as handed out, is free or retired  |
+| Primitive         | Meaning                                                                                                                                              |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `alignedAllocate` | an extent whose offset is a multiple of the given alignment                                                                                          |
+| `goodAllocSize`   | the units a request of `n` occupies                                                                                                                  |
+| `deallocate`      | returns an extent; the empty extent succeeds and changes nothing                                                                                     |
+| `deallocateAll`   | returns every extent                                                                                                                                 |
+| `owns`            | whether an extent lies in the space this allocator hands out                                                                                         |
+| `expand`          | grows an extent in place                                                                                                                             |
+| `empty`           | whether nothing is allocated                                                                                                                         |
+| `allocateAll`     | the whole space, if nothing is allocated                                                                                                             |
+| `available`       | the free units in all free ranges together                                                                                                           |
+| `space`           | the extent of the whole space this allocator hands out within                                                                                        |
+| `isLive`          | whether no unit of an extent, as handed out, is free or retired                                                                                      |
+| `deallocateAllAt` | a retiring allocator's bulk reset at a point (RAL10); not Phobos's; only a retiring allocator with a clock defines it, and no combinator forwards it |
 
 _Rationale:_ Moving GPU data is a GPU copy the caller records, so no
 allocator may pretend to reallocate.
@@ -242,17 +243,38 @@ signature, and consulted by the parent's own `deallocateAll`. Building a second 
 parent **must** be refused, with an assertion that holds in every build
 mode, and while the mark counts an outstanding retired extent the parent's
 own bulk operations (`deallocateAll`) **must** be refused, returning
-`false` with no change; a retiring allocator with a clock otherwise holds its parent by
-value, so no direct call reaches it, and one over a parent shared by
-reference without the mark **must not** compile. A retired extent stays live in the parent,
+`false` with no change; one over a parent shared by reference without the
+mark **must not** compile. A combinator between them can hide the sharing:
+a retiring allocator may hold by value a combinator, such as a statistics
+collector, that points to the parent. Two rules close it. A combinator
+over a marked parent, directly or through other combinators, **must**
+define `retirementMark` itself, by the same exact signature (RAL3),
+returning a mark that claims every marked parent below it and counts the
+outstanding extents at each: a segregator over two marked parents claims
+both. And a retiring allocator with a clock **must** follow its members
+recursively through those held by value: every allocator it reaches
+through a pointer, a class reference or a handle type **must** define
+`retirementMark`, or the retiring allocator **must not** compile, and it
+claims each marked parent it reaches, by its own search or through a
+combinator's mark, exactly once, counting its outstanding extents there
+once, so that the refusal needs no combinator's cooperation and a retiring
+allocator never refuses its own claim. A second claim on any
+marked parent is refused as above. A retired extent stays live in the parent,
 and is _outstanding_, until its collection frees it, or for good once
 `abandonAll` drops it; the retiring allocator's own `isLive` reports it as
 not live, so a second retirement is refused (RAL17), its `available`
 excludes it and its `empty` is false. While any retired extent is
-outstanding, a bulk operation on the parent — `deallocateAll`, through the
-retiring allocator or on the marked parent — **must** be refused and
-change nothing, after `abandonAll` too, since the abandoned storage must
-stay unavailable. A free of a retired extent other than by its collection
+outstanding, a bulk operation on the parent — the retiring allocator's
+bulk reset, or `deallocateAll` on the marked parent — **must** be refused
+and change nothing, after `abandonAll` too, since the abandoned storage
+must stay unavailable. A retiring allocator with a clock **must not**
+define `deallocateAll`; its bulk reset is `deallocateAllAt(point)`, a
+point of its clock's timeline that every use of the units it frees
+happens before. It **must** first return what is due, and **must** be
+refused, returning `false` with nothing changed beyond that collection,
+while a retired extent is outstanding or unless its clock reports the point reached; otherwise it
+frees every unit at once and records the point for each as its last-use
+point. A free of a retired extent other than by its collection
 is a programmer error that the allocators need not detect (RAL17), and an extent allocated from the parent
 other than through the retiring allocator comes with no last-use point:
 the waits its user needs are the program's (RHS5).
@@ -269,8 +291,8 @@ parent is reused through a frame ring (RAL13) instead. A deferred free the
 queue cannot hold, because its host allocator refuses, **must** fail and
 leave the extent live and the caller's.
 Its `allocate`, `alignedAllocate`, `allocateAll` and `expand` **must** first
-return what is due. Points passed to one retiring allocator **must** be
-nondecreasing. With a clock, it **must** also provide `collect`, which
+return what is due. Points passed to one retiring allocator, by
+retirement or by `deallocateAllAt`, **must** be nondecreasing. With a clock, it **must** also provide `collect`, which
 returns what is due and allocates nothing, and `abandonAll`, which takes
 every queued entry out and drops it, never offering it to the parent, so
 that its extents stay unavailable and no native object is released; over a
@@ -287,9 +309,13 @@ certifies the units to the host only
 ([RHQ4](./submission.md#_1-queues-and-submissions)), so it **must** return
 with each extent it hands out, and with each `expand` that grows one, the
 point a later user on another queue waits for before touching those
-units: one point of its timeline, at or after the last retirement of any
-of those units ([RHS5](./commands.md#_2-synchronization)), or none if no
-unit was retired. It reports it through an optional primitive beside
+units: one point of its timeline, at or after the last-use point of any
+of those units, recorded by a retirement or a bulk reset
+([RHS5](./commands.md#_2-synchronization)), or none if no unit has one.
+None means only that no unit was retired or reset here, not that no wait
+is needed: for a unit a user without a clock freed directly in a parent
+it shares, and for a unit retired by an earlier retiring allocator over
+the parent, since destroyed, the waits a reuse needs are the program's. It reports it through an optional primitive beside
 `allocate` and `expand`, which keep Phobos's signatures. A returned point proves the
 coverage the reuse needs, not that a wait for it is valid natively: RHQ3's
 distance rule applies when the submission that waits for it is made,

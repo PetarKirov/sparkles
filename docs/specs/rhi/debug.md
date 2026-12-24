@@ -84,9 +84,10 @@ submission that signalled T up to v, every earlier submission to that
 queue whatever timeline it signalled, and their predecessors — and
 ordering them, with all their writes visible, before every access of its
 own submission and of every later one to its queue, in every stage. A
-barrier's stages are its effective stages
-([commands section 3](./commands.md#_3-stages-and-access-kinds)),
-computed as the backend computes them. An observation
+barrier's stages and access kinds are its effective ones
+([commands section 3](./commands.md#_3-stages-and-access-kinds)), those
+its device and its command buffer's queue offer, computed as the backend
+computes them. An observation
 ([RHQ4](./submission.md#_1-queues-and-submissions)) orders no device access
 and serves only the host-access check of RHV9. Before the native call, the
 replay **must** capture the host-known inputs of

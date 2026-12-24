@@ -83,7 +83,13 @@ every submission made to the same queue before one of those, whatever
 timeline it signalled, and of every submission those were ordered after by waits, transitively:
 the submissions a wait for the point covers
 ([RHS5](./commands.md#_2-synchronization)). It is what RHD4, RHS3 and the
-retire queue rely on. An observation on one
+retire queue rely on. A native wait's success is not proof by itself, since
+Vulkan lets a driver return it because the device was lost: there the wait is
+an observation only once the timeline's counter, read after the wait
+returns, is at least the point, that value being the one it raises RHQ14's
+maximum to, and if the counter is below the point the backend marks the
+device lost and the wait returns `deviceLost`
+([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)). An observation on one
 thread certifies nothing to another until the host orders the two threads,
 as with any shared data.
 
@@ -190,7 +196,10 @@ Admission **must** close at the first observation: a call that starts after
 any call has observed the loss **must** return `deviceLost`. A wait in
 progress when the loss is observed on another thread **must** return
 `deviceLost` without waiting for its point or its timeout, and an
-observation in progress returns `deviceLost` as RHQ14's last rule says.
+observation in progress returns `deviceLost` as RHQ14's last rule says. A
+wait whose native success the counter does not confirm is itself an
+observation of the loss: it marks the device lost and returns `deviceLost`
+(RHQ4, [RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)).
 
 **RHQ6: Loss is sticky, and the drain is proven.** After any call has
 observed the loss, every later call on that device **must** return
@@ -335,7 +344,11 @@ use of what the release frees happens before (RHG7); a program whose uses
 span queues retires at a join submission's point (RHQ2). A completion
 certifies what it releases to the host only: a later submission that reuses
 those bytes on another queue still waits for the point (RHQ4, RHS5).
-Retiring **must**
+A release of anything a `submit` names — its command buffers and their
+pools, the timelines it waits for and signals, and their wrappers
+([RHG7](./SPEC.md#_4-requirements-that-span-the-topics)) — **must** be
+retired only after that call has returned, even when its point is
+observed earlier (RHQ16). Retiring **must**
 either queue every release of one call or none, and a call the queue cannot
 hold **must** fail and leave the releases the caller's. A collection
 **must** query each timeline at most once, take the releases it finds due
@@ -346,7 +359,9 @@ decrease, therefore run in the order their points are reached. Across
 timelines the queue promises no order of reaching. A release **must not**
 call its own retire queue; the debug mode **must** report one that does.
 
-_Rationale:_ Two semaphores that both pass their points between two
+_Rationale:_ A release retired before its `submit` returned could
+complete on another thread's collection while the call still uses what it
+frees. Two semaphores that both pass their points between two
 collections cannot reveal which passed first, so only the order of
 retirement and the order of points on one timeline are observable. A
 texture and the slot naming it retired by two calls can see the second
