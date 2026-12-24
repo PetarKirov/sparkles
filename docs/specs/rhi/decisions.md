@@ -931,7 +931,8 @@ nearest-rank 95th percentile (oracle 23, P1).
 returns one point, not one per queue, and a returned point proves the
 coverage a reuse needs, not native validity (RAL10); and narrowed (owner,
 2026-12-24) by RHI-D79: a returned none means only that no unit was
-retired or reset there · **Revisit when** a
+retired or reset there, and by RHI-D82: a returned point proves the
+coverage only over a parent nobody else frees into · **Revisit when** a
 workload needs last-use points on several timelines per retiring
 allocator.
 
@@ -969,7 +970,8 @@ barriers, is unverified (RHB12).
 RHI-D77: the first barrier of each command buffer takes every stage on
 both sides with full device visibility, later barriers are widened by the
 widened source stages, and the widening orders more than RHS1, a cost in
-time only · **Revisit when** the hazard
+time only; and by RHI-D84: later barriers are widened only by the
+barriers after the first · **Revisit when** the hazard
 corpus has run on Metal, chains and cross-submission barriers included.
 
 Apple documents that a barrier orders work, not other barriers, and that
@@ -1009,7 +1011,8 @@ another stage were reported. S3 adds both cases (oracle 23).
 ### RHI-D71: Retiring allocators with a clock share no parent
 
 **State:** accepted (owner, 2026-12-23); its refusal extended (owner,
-2026-12-24) by RHI-D80 to a parent reached through a combinator, and its
+2026-12-24) by RHI-D80 to a parent reached through a combinator and by
+RHI-D83 to a space an allocator list creates later, and its
 bulk reset given a point by RHI-D79 · **Revisit when** a workload needs
 two retiring allocators over one parent and a reservation primitive is
 specified.
@@ -1104,7 +1107,9 @@ RHI-D69's gate.
 **State:** accepted (owner, 2026-12-23); its overlap bounded (owner,
 2026-12-24): after each `submit`'s entry or the presenter's taking of its
 lock, whichever is later, the present lasts more than twice the unblocked
-95th percentile of a call · **Revisit:** Q9.
+95th percentile of a call; and counted (owner, 2026-12-24): a `submit`
+is overlapped only if the present took its lock first, and a run needs
+95 of its 100 calls overlapped · **Revisit:** Q9.
 
 A present that holds the wrong lock for 50 ticks with a refresh of 16 lets
 a one-tick submit that starts at tick 49 pass in 2 ticks, so a long present
@@ -1120,7 +1125,9 @@ time is recorded apart, since a driver may round a wait up
 
 ### RHI-D77: The first barrier of a command buffer takes every stage
 
-**State:** accepted (owner, 2026-12-24) · **Revisit when** the hazard
+**State:** accepted (owner, 2026-12-24); narrowed (owner,
+2026-12-24) by RHI-D84: later barriers are widened only by the barriers
+after the first, so they no longer take every source stage through it · **Revisit when** the hazard
 corpus has run on Metal, chains and cross-submission barriers included.
 
 RHI-D69's recipe gave the first barrier of each command buffer every
@@ -1181,7 +1188,9 @@ fourth finding.
 
 ### RHI-D79: A returned none is not proof that no wait is needed
 
-**State:** accepted (owner, 2026-12-24) · **Revisit when** a retiring
+**State:** accepted (owner, 2026-12-24); extended (owner,
+2026-12-24) by RHI-D82: a returned point, too, covers only the uses that
+ended in a retirement or a reset there · **Revisit when** a retiring
 allocator can learn the points of units freed outside it.
 
 Since RHI-D58 a program on another queue relies on the point RAL10 returns
@@ -1207,7 +1216,8 @@ point of RHI-D67.
 
 ### RHI-D80: Combinators forward the retirement mark
 
-**State:** accepted (owner, 2026-12-24) · **Revisit:** with RHI-D71.
+**State:** accepted (owner, 2026-12-24); extended (owner,
+2026-12-24) by RHI-D83 to spaces an allocator list creates later · **Revisit:** with RHI-D71.
 
 RAL10 refused a second retiring allocator over a marked parent when the
 retiring allocator's member type showed a pointer, but a retiring
@@ -1230,7 +1240,11 @@ corrected: it is false for a combinator that points to the parent. Oracle
 
 ### RHI-D81: A successful native wait is confirmed by the counter
 
-**State:** accepted (owner, 2026-12-24) · **Revisit when** a driver is
+**State:** accepted (owner, 2026-12-24); extended (owner,
+2026-12-24): `waitIdle`'s native success is confirmed by every timeline's
+counter, a counter above the greatest value handed to the driver is a
+loss, and a signalled present fence replaces only a wait for it, RHW5's
+observations still preceding the native release (RHB18, RHW9) · **Revisit when** a driver is
 seen returning success for a wait on a lost device, or Vulkan states what
 a counter read returns after a loss.
 
@@ -1253,6 +1267,83 @@ the point. No driver has been seen doing this, and it cannot be provoked
 on the owned devices. No statement of Vulkan was found on what a counter
 read returns after a loss, and the rule relies on it reporting no value
 the device did not reach.
+
+### RHI-D82: A returned answer covers only what ended here
+
+**State:** accepted (owner, 2026-12-24) · **Revisit:** with RHI-D79.
+
+RHI-D79 warned that a returned none hides a needed wait when units become
+free outside the retiring allocator, and missed the same routes when the
+unit already has a point. Slot 0 is retired at 3 and collected; a second
+user of the shared parent, one without a clock, takes it, uses it at 8,
+observes 8 and frees it; the retiring allocator then hands it out with
+point 3, and a user on another queue that waits for 3 races the use at 8.
+After a short run nearly every unit has a point, so this is the common
+case. The thirteenth independent round's model (`stale_point.d`) gave too
+old a point in 22,563 of 67,626 grants when a second user allocates, uses
+and frees directly, in 24,993 of 118,775 when the retiring allocator's own
+extents are freed directly in the parent, and in 38,437 of 120,936 when the
+parent's owner calls its `deallocateAll` with nothing outstanding; with
+retirement and the reset with a point only, in none of 121,246. Any
+answer RAL10 returns, a point or none, covers only the uses that ended in
+a retirement or a `deallocateAllAt` at that retiring allocator; where
+anyone else frees into its parent, the waits are the program's, and the
+sentence that a returned point proves the coverage the reuse needs holds
+only over a parent nobody else frees into. Oracle 28 adds the witness, and
+its "each returns none" now holds only for a unit that never had a point.
+This extends RHI-D79.
+
+### RHI-D83: A space a list makes later reaches no marked parent
+
+**State:** accepted (owner, 2026-12-24) · **Revisit when** a
+workload needs a list of spaces over a shared parent without retirement.
+
+A retiring allocator with a clock claims the marked parents it reaches
+when it is built (RHI-D80), but an allocator list (RAL12) creates its
+spaces later, through a factory. In the thirteenth independent round's
+`late_claim.d`, two retiring allocators, each over a list whose factory
+makes statistics collectors of one bitmap, were both built; the bitmap's
+`deallocateAll` then succeeded with a retired extent outstanding, and the
+second allocator was handed the first's retired slot. Every type involved
+defines what the rule asks for, so nothing failed to compile. The control,
+the same collectors without the lists, was refused. A space a list creates
+through its factory must not reach a marked parent by reference, refused
+at compile time by the recursive member search RAL10 uses (RAL12), the
+simpler of the round's two fixes: the other, a list claiming each space's
+parents when it creates the space, would make a request fail on a refused
+claim. The rule also refuses such a list where no retiring allocator is
+built at all, a list of spaces over a shared parent that carries the mark.
+Oracle 28 holds the case as one that must not compile, with its
+control. This extends RHI-D80.
+
+### RHI-D84: Later barriers skip the first when widening
+
+**State:** accepted (owner, 2026-12-24) · **Revisit when** the hazard
+corpus has run on Metal, its cost included.
+
+RHI-D77's recipe widened every later barrier by the barriers it chains
+with, and every barrier with a source chains with the first, whose
+destination is every stage: in the thirteenth independent round's
+`metal_precise.d`, over 3,000,000 random programs of two to eight
+barriers, all 8,998,142 later barriers took every source stage, so a
+compute-to-compute barrier after a render pass waited for its fragment
+work, which RHS1 does not ask. The first barrier is a native barrier on
+work and already orders everything before it against everything after it,
+so a later barrier need absorb only the barriers after the first. In RHB12
+the first barrier of each command buffer keeps every stage on both sides
+with full device visibility (RHI-D77); every later barrier's source stages
+are widened by those, as already widened, of the barriers after the first
+that it chains with, and it takes their visibility. The model then loses
+no ordered pair or visibility over the 3,000,000 programs, nor over
+181,512,456 ordered pairs of three barriers, and later barriers with every
+source stage fall to 337,125; a mutant giving the first barrier only its
+named destination, RHI-D69's, loses 4,451 ordered pairs there and 88,065
+over three barriers, so the check can fail. Ordered pairs RHS1 does not
+ask for fall only from 1,338,392 to 1,062,188, since the first barrier
+causes most of them and still must. Oracle 25 adds a render pass followed
+by a compute-to-compute barrier, checking the source stages the backend
+emits. Nothing was measured on Metal; the evidence is Apple's text and the
+model, and R7 measures the cost. This narrows RHI-D77.
 
 ## Open questions
 
@@ -1346,7 +1437,7 @@ callbacks should pace it, need a run on a real compositor session.
 
 ### Q10: Barrier chains with no work between
 
-**Affects:** RHS1, RHV3, RHB12, RHI-D56, RHI-D77. **Resolver:** the owner,
+**Affects:** RHS1, RHV3, RHB12, RHI-D56, RHI-D77, RHI-D84. **Resolver:** the owner,
 by asking Khronos. **Blocks:** nothing; RHS1 rests on the validation
 result until it is answered.
 

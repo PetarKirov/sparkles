@@ -259,7 +259,10 @@ claims each marked parent it reaches, by its own search or through a
 combinator's mark, exactly once, counting its outstanding extents there
 once, so that the refusal needs no combinator's cooperation and a retiring
 allocator never refuses its own claim. A second claim on any
-marked parent is refused as above. A retired extent stays live in the parent,
+marked parent is refused as above. The search sees only what exists when
+the retiring allocator is built, so a space an allocator list creates later
+through its factory **must not** reach a marked parent by reference
+(RAL12). A retired extent stays live in the parent,
 and is _outstanding_, until its collection frees it, or for good once
 `abandonAll` drops it; the retiring allocator's own `isLive` reports it as
 not live, so a second retirement is refused (RAL17), its `available`
@@ -267,7 +270,12 @@ excludes it and its `empty` is false. While any retired extent is
 outstanding, a bulk operation on the parent — the retiring allocator's
 bulk reset, or `deallocateAll` on the marked parent — **must** be refused
 and change nothing, after `abandonAll` too, since the abandoned storage
-must stay unavailable. A retiring allocator with a clock **must not**
+must stay unavailable. A refused bulk reset **must** change nothing at any
+level of a composition: a combinator's `deallocateAll`, and a retiring
+allocator's `deallocateAllAt`, **must** first consult the mark of every
+marked parent below it, and when any of them would refuse, return `false`
+with no parent reset and no statistics changed, beyond the collection
+`deallocateAllAt` makes first. A retiring allocator with a clock **must not**
 define `deallocateAll`; its bulk reset is `deallocateAllAt(point)`, a
 point of its clock's timeline that every use of the units it frees
 happens before. It **must** first return what is due, and **must** be
@@ -312,11 +320,17 @@ point a later user on another queue waits for before touching those
 units: one point of its timeline, at or after the last-use point of any
 of those units, recorded by a retirement or a bulk reset
 ([RHS5](./commands.md#_2-synchronization)), or none if no unit has one.
-None means only that no unit was retired or reset here, not that no wait
-is needed: for a unit a user without a clock freed directly in a parent
-it shares, and for a unit retired by an earlier retiring allocator over
-the parent, since destroyed, the waits a reuse needs are the program's. It reports it through an optional primitive beside
-`allocate` and `expand`, which keep Phobos's signatures. A returned point proves the
+Any answer, a point or none, covers only the uses that ended here, in a
+retirement or a bulk reset (`deallocateAllAt`) at this allocator: none
+means only that no unit was retired or reset here, not that no wait is
+needed, and a point can be older than a unit's last use. Where anyone else
+frees into the parent — a user without a clock that allocates, uses and
+frees there directly, a direct free in the parent of an extent this
+allocator handed out, the parent's owner resetting it, or an earlier
+retiring allocator over the parent, since destroyed — the waits a reuse
+needs are the program's. It reports it through an optional primitive beside
+`allocate` and `expand`, which keep Phobos's signatures. Over a parent
+nobody else frees into, a returned point proves the
 coverage the reuse needs, not that a wait for it is valid natively: RHQ3's
 distance rule applies when the submission that waits for it is made,
 against the timeline's current value and pending values and against that
@@ -364,7 +378,13 @@ the factory, never within the `deallocate` that emptied them (RAL11): at
 the start of its next `allocate` or `alignedAllocate`, its next successful
 `deallocate` of a nonempty extent, `deallocateAll`, an explicit trim, or
 its destructor. `deallocate` of the empty extent, a refused `deallocate`,
-`expand` and its queries **must not** destroy a space.
+`expand` and its queries **must not** destroy a space. A space the factory
+creates **must not** reach an allocator that carries `retirementMark` by
+reference: a list whose space type, followed recursively through its
+members held by value as RAL10 follows a retiring allocator's, reaches
+such an allocator through a pointer, a class reference or a handle type
+**must not** compile, since a retiring allocator built before the space
+exists cannot claim what it reaches (RAL10).
 
 **RAL18: Hooks do not reenter.** A hook a combinator calls — a space's
 placement, release and abandon hooks, a list's factory, a clock — **must not**

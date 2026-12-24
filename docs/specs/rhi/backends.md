@@ -64,16 +64,33 @@ point only once the timeline's counter, read with
 `vkGetSemaphoreCounterValue` after the wait returns, is at least the
 point; a lower value **must** mark the device lost, and the wait returns
 `deviceLost` ([RHQ4](./submission.md#_1-queues-and-submissions)). A
-failed read **must** be mapped as RHQ14 maps a native result, and the wait
+`vkDeviceWaitIdle` that returns `VK_SUCCESS` on a device not known to be
+lost **must** count as `waitIdle`'s observation only once every
+timeline's counter, read after it returns, is at least that timeline's
+last accepted value; a lower value **must** mark the device lost, and
+`waitIdle` returns `deviceLost`
+([RHQ6](./submission.md#_2-device-loss)). Every counter the backend reads,
+for a wait's confirmation, for `waitIdle` or for `queryTimeline`, that is
+above the greatest value the backend has ever handed to the driver for
+that timeline, its initial value included, **must** also mark the device
+lost, and the call returns `deviceLost`. The backend **must** record that
+greatest value, sequentially consistent, before the native call that
+hands it to the driver, so that a concurrent read of a value just
+signalled never exceeds it. A
+failed read **must** be mapped as RHQ14 maps a native result, and the call
 returns that result. A present fence has
-no counter: its signal serves only the presenter's release
-([RHW9](./presentation.md#requirements)).
+no counter: its signal replaces only a wait for it in the presenter's
+release ([RHW9](./presentation.md#requirements)).
 
 _Rationale:_ Vulkan lets `vkWaitSemaphores` return `VK_SUCCESS` because
 the device was lost, and mapped memory of a lost device then holds
 undefined contents, so a success alone would certify bytes the GPU never
-wrote. No driver has been seen doing so, and none can be provoked to here
+wrote; `vkDeviceWaitIdle` may return `VK_SUCCESS` on a lost device too. No
+driver has been seen doing so, and none can be provoked to here
 ([RHI-D81](./decisions.md#rhi-d81-a-successful-native-wait-is-confirmed-by-the-counter)).
+D3D12 documents that a removed device's fences read `UINT64_MAX`; whether
+any Vulkan driver reads a counter above every submitted value after a loss
+is a hypothesis, and the check costs one comparison.
 
 ## 2. Vulkan with emulated heaps
 
@@ -173,12 +190,11 @@ It **must** give the first barrier of each command buffer every stage
 `host` destination the barrier names, with full device visibility: every
 device write made available and visible to every device access. It
 **must** widen the source stages of every later barrier by the source
-stages, as already widened, of the barriers it chains with, and give it
-the visibility of the barriers it absorbs. Since the first barrier's
-destination is every stage, every later native barrier of the command
-buffer with a nonempty source therefore takes every source stage and full
-device visibility. How it gets the rest (producer-side stage barriers,
-encoder ends) is its own.
+stages, as already widened, of the barriers after the first that it chains
+with, and give it the visibility of those barriers. The first barrier is a
+native barrier on work: it already orders everything before it against
+everything after it, so a later barrier need not absorb it. How it gets the
+rest (producer-side stage barriers, encoder ends) is its own.
 
 _Rationale:_ Apple documents that a barrier orders work, not other
 barriers, and that two barriers do not combine through a shared stage
@@ -191,9 +207,15 @@ every source stage fails with three barriers, and a model over four
 stages and three barriers finds no ordered program the rules above leave
 unguaranteed
 ([RHI-D77](./decisions.md#rhi-d77-the-first-barrier-of-a-command-buffer-takes-every-stage)).
-The widening orders work recorded between chained barriers, which RHS1
-does not: a cost in time, which R7 measures, never in correctness. No
-chain, cross-submission barrier or wait has run on Metal; the hazard
+Both the first barrier, which takes every stage, and the widening order
+work RHS1 does not ask for: a cost in time, which R7 measures, never in
+correctness. Later barriers do not take every source stage through the
+first: a model of the rule lost no ordered pair or visibility, and left
+337,125 later barriers with every source stage where absorbing the first
+left 8,998,142
+([RHI-D84](./decisions.md#rhi-d84-later-barriers-skip-the-first-when-widening)).
+The first barrier of each command buffer still orders more than RHS1 asks.
+No chain, cross-submission barrier or wait has run on Metal; the hazard
 corpus run there gates the backend (R7).
 
 **RHB13: Clip space.** The backend **must** mirror every viewport so that

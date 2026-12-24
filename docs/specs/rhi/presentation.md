@@ -128,9 +128,13 @@ like any other ([RHB17](./backends.md#_4-choosing-a-backend-and-checking-parity)
 semaphore twice, or wait for a point that a lost device will never reach.
 A present fence has no counter to confirm it
 ([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), and a signalled
-one suffices for the image's return and the presenter's native release
-even when the device was lost before it signalled; it certifies nothing
-about the contents of any memory, and is no observation
+one suffices in place of a wait for that fence, for the image's return and
+the presenter's native release, even when the device was lost before it
+signalled; it replaces only that wait: before the native release after a
+loss, every submission that used one of the swapchain's images **must**
+still have been observed complete, or the drain established, as RHW5 and
+RHW7 require. It certifies nothing about the contents of any memory, and
+is no observation
 ([RHQ4](./submission.md#_1-queues-and-submissions)).
 The presenter **must** prepare the present fence — reset it, unarmed —
 before the submission is accepted: a failure to prepare it **must** reject
@@ -181,8 +185,10 @@ requires the device to have stopped using it. The prototype also reset the
 fence after the work was accepted and ignored the result, though a reset
 can fail for memory; and a cleanup restarted from its first step would wait
 on the render-finished semaphore a second time. A present fence that a lost device
-signalled suffices, since Vulkan counts a lost device's work as no longer
-in use.
+signalled suffices in place of its wait, since Vulkan counts a lost
+device's work as no longer in use; that rule speaks of a wait that
+returned `VK_ERROR_DEVICE_LOST`, not of a success, so it does not stand in
+for RHW5's observations of the submissions that used the images.
 
 **RHW5: Retirement without waiting.** The presenter **must** reuse its
 per-frame presentation state, and destroy an old swapchain, only once the
