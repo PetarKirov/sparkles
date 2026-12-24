@@ -141,9 +141,11 @@ keeps only the stages and access kinds that queue offers
 
 _Rationale:_ Vulkan accepts a blit only from a pool whose queue family
 supports graphics, a timestamp only on a family with non-zero valid bits
-(`VUID-vkCmdWriteTimestamp2-timestampValidBits-03863`), and a
-device-address copy between memory and a depth or stencil aspect only on a
-family that supports graphics (valid usage 07737).
+(`VUID-vkCmdWriteTimestamp2-timestampValidBits-03863`) and at a stage the
+family supports (valid usage 03860), and a device-address copy between
+memory and a depth or stencil aspect only on a family that supports
+graphics (`VUID-vkCmdCopyMemoryToImageKHR-commandBuffer-13106` and its
+`vkCmdCopyImageToMemoryKHR` twin, `VUID-vkCmdCopyImageToMemoryKHR-commandBuffer-13106`).
 
 Descriptor heaps set in a command buffer **must** stay set across render
 pass boundaries until the command buffer ends. Nothing set in one command
@@ -213,8 +215,11 @@ runs.
 
 **RHC8: Timestamps.** `writeTimestamp` **must** write a GPU time, in ticks of
 the capability's timestamp period, no earlier than the completion of the
-selected stage of all prior commands. Inside a render pass only the vertex
-and fragment stages **may** be selected. A timestamp slot **must** read back
+selected stage of all prior commands. The selected stage **must** be one
+the command buffer's queue offers ([section 3](#_3-stages-and-access-kinds)),
+so a compute-only queue selects no vertex or fragment stage; any other is
+a programmer error the debug mode **must** report. Inside a render pass
+only the vertex and fragment stages **may** be selected. A timestamp slot **must** read back
 as absent, never as a time, when the driver did not write it in the
 submission being read, wrote it as zero, or wrote it in an earlier use of
 the slot. The capability record **must** report the number of valid bits
@@ -239,7 +244,11 @@ unwritten or zero: Metal, and KosmicKrisp, which wrote zero for both
 in-pass timestamps in 199 of 200 runs of a probe and failed P1's
 render-continuation test in 10 of 40 runs. An unwritten entry reported as
 a time makes a profile lie, and so does a stale one from the slot's last
-use.
+use. A hypothesis, untested since no owned device has a copy-only queue:
+there Vulkan lets no command buffer reset a query
+(`VUID-vkCmdResetQueryPool-commandBuffer-cmdpool`), so the Vulkan backends
+would have to reset a copy-only queue's timestamp slots from the host to
+keep RHC8's absent result.
 
 ## 2. Synchronization
 

@@ -89,7 +89,17 @@ an observation only once the timeline's counter, read after the wait
 returns, is at least the point, that value being the one it raises RHQ14's
 maximum to, and if the counter is below the point the backend marks the
 device lost and the wait returns `deviceLost`
-([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)). An observation on one
+([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)). A `none` from
+`waitIdle` is an observation, of each timeline of the device, of the last
+value an accepted submission signals on it, and its native wait's success
+is no more proof by itself: on Vulkan a successful `vkDeviceWaitIdle` counts as
+that observation only once each timeline's counter, read after it
+returns, is at least that timeline's last accepted value, each value read
+raising that timeline's maximum; if any counter is below it, the backend
+marks the device lost and `waitIdle` returns `deviceLost` (RHQ6, RHB18).
+On Vulkan a counter read above every value the backend has handed to the
+driver for its timeline is no observation either: it marks the device
+lost (RHB18). An observation on one
 thread certifies nothing to another until the host orders the two threads,
 as with any shared data.
 
@@ -199,7 +209,8 @@ progress when the loss is observed on another thread **must** return
 observation in progress returns `deviceLost` as RHQ14's last rule says. A
 wait whose native success the counter does not confirm is itself an
 observation of the loss: it marks the device lost and returns `deviceLost`
-(RHQ4, [RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)).
+(RHQ4, [RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), and so is
+a `waitIdle` whose native success a counter does not confirm.
 
 **RHQ6: Loss is sticky, and the drain is proven.** After any call has
 observed the loss, every later call on that device **must** return
@@ -207,7 +218,12 @@ observed the loss, every later call on that device **must** return
 calls, the generation and capability queries, `quarantineDevice`, `releaseAfterDrain` and `releaseParkedPresenters` ([RHW7](./presentation.md#requirements)). `waitIdle` **must** return `deviceLost`
 only once the driver reports that the device runs no more work for the
 program: that return _establishes the drain_, as each backend defines it
-([RHB17](./backends.md#_4-choosing-a-backend-and-checking-parity)). If the driver's wait fails
+([RHB17](./backends.md#_4-choosing-a-backend-and-checking-parity)). A
+`waitIdle` that marks the device lost after its native wait returned — a
+counter below the last accepted value or above the greatest value handed
+to the driver, or a counter read reporting loss
+([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)) — returns
+`deviceLost` and so establishes the drain as RHB17 defines it. If the driver's wait fails
 for another reason, `waitIdle` **must** return that error instead; the
 drain is then not established, the program **may** call `waitIdle` again,
 and nothing the device may still read or write **may** be freed. No timeout
