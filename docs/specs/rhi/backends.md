@@ -58,6 +58,23 @@ draw or dispatch. Texture and sampler descriptor heaps **must** be ranges of
 the device's resource and sampler heaps. Copies, index binds and indirect
 commands **must** be device-address commands.
 
+**RHB18: A wait's success on Vulkan.** On both Vulkan paths, a
+`vkWaitSemaphores` that returns `VK_SUCCESS` **must** count as reaching its
+point only once the timeline's counter, read with
+`vkGetSemaphoreCounterValue` after the wait returns, is at least the
+point; a lower value **must** mark the device lost, and the wait returns
+`deviceLost` ([RHQ4](./submission.md#_1-queues-and-submissions)). A
+failed read **must** be mapped as RHQ14 maps a native result, and the wait
+returns that result. A present fence has
+no counter: its signal serves only the presenter's release
+([RHW9](./presentation.md#requirements)).
+
+_Rationale:_ Vulkan lets `vkWaitSemaphores` return `VK_SUCCESS` because
+the device was lost, and mapped memory of a lost device then holds
+undefined contents, so a success alone would certify bytes the GPU never
+wrote. No driver has been seen doing so, and none can be provoked to here
+([RHI-D81](./decisions.md#rhi-d81-a-successful-native-wait-is-confirmed-by-the-counter)).
+
 ## 2. Vulkan with emulated heaps
 
 **RHB3: Selection.** Device creation **must** select the heap path when
@@ -116,10 +133,11 @@ under [RHM5](./memory.md#_1-gpu-heaps).
 from barriers. The path offers neither `Stage.task` nor `Stage.mesh`, so
 they lie outside every barrier's effective stages
 ([commands section 3](./commands.md#_3-stages-and-access-kinds)): the
-backend **must** compute those stages as the debug mode does, before
-widening and intersection, and lower an empty set as naming no stage; it
-**must not** keep a stage the device does not offer, nor compute a chain
-from the stages as named. Mesh shading **must** be reported absent, and a raster PSO with a mesh stage **must** fail with
+backend **must** compute those stages, and the access kinds they leave
+valid, as the debug mode does, before widening and intersection, and lower
+an empty set as naming no stage; it **must not** keep a stage the device or
+the queue does not offer, nor an access kind no remaining stage allows, nor
+compute a chain from the stages as named. Mesh shading **must** be reported absent, and a raster PSO with a mesh stage **must** fail with
 `unsupported` ([RHP5](./pipelines.md#_2-pipeline-state)).
 
 **RHB9: One descriptor lock.** Descriptor writes and copies **may**
@@ -149,28 +167,34 @@ and for every chain RHS1 forms, across encoder boundaries, against earlier
 submissions to its queue (RHS5), and for copy and host destinations too;
 a timeline wait **must** give the reach and visibility RHS5 states. Metal
 does not chain two barriers through a stage they share unless work in that
-stage runs between them, so the backend **must** close the chains itself:
-it widens each barrier's source stages by those of the barriers it chains
-with, which orders nothing RHS1 does not, and carries the device
-visibility of the barriers it absorbs; and it gives the first barrier of
-each command buffer every source stage, since a chain can cross
-submissions (RHS5) and a command buffer cannot know at recording what
-precedes it, which orders more than RHS1 requires, a cost the backend
-accepts. How it gets
-the rest (producer-side stage barriers, encoder ends) is its own.
+stage runs between them, so the backend **must** close the chains itself.
+It **must** give the first barrier of each command buffer every stage
+`allCommands` names, every stage but `host`, on both sides, keeping a
+`host` destination the barrier names, with full device visibility: every
+device write made available and visible to every device access. It
+**must** widen the source stages of every later barrier by the source
+stages, as already widened, of the barriers it chains with, and give it
+the visibility of the barriers it absorbs. Since the first barrier's
+destination is every stage, every later native barrier of the command
+buffer with a nonempty source therefore takes every source stage and full
+device visibility. How it gets the rest (producer-side stage barriers,
+encoder ends) is its own.
 
 _Rationale:_ Apple documents that a barrier orders work, not other
 barriers, and that two barriers do not combine through a shared stage
-unless work in that stage runs between them: a dispatch writing X, a
-barrier from dispatch to blit, a barrier from blit to dispatch and a
-dispatch reading X, with no blit between, is ordered by RHS1 and not by
-Metal. Of 495,248 two-barrier programs RHS1 orders, an independent
-review's model found 24,944 left unordered by one native barrier per call,
-and none with both rules above
+unless work in that stage runs between them, so one native barrier per
+call leaves chains RHS1 forms unordered
 ([RHI-D69](./decisions.md#rhi-d69-on-metal-the-backend-closes-barrier-chains)).
-That model rests on Apple's text: no chain, cross-submission barrier or
-wait has run on Metal, and the hazard corpus run there, those included,
-gates the backend (R7).
+A chain can cross command buffers and submissions, and a command buffer
+cannot know at recording what precedes it; a first barrier given only
+every source stage fails with three barriers, and a model over four
+stages and three barriers finds no ordered program the rules above leave
+unguaranteed
+([RHI-D77](./decisions.md#rhi-d77-the-first-barrier-of-a-command-buffer-takes-every-stage)).
+The widening orders work recorded between chained barriers, which RHS1
+does not: a cost in time, which R7 measures, never in correctness. No
+chain, cross-submission barrier or wait has run on Metal; the hazard
+corpus run there gates the backend (R7).
 
 **RHB13: Clip space.** The backend **must** mirror every viewport so that
 clip space and pixel results match the Vulkan backends'.

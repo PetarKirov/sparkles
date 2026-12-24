@@ -119,12 +119,31 @@ program the driver rejects, and it requires the segments' rendering
 information to match but for those flags.
 
 **RHC10: Where each command may be recorded.** The commands **must** be
-legal only where this table allows, and any other place is a programmer
-error the debug mode **must** report:
+legal only where this table allows, inside or outside a render pass and in
+a command buffer whose pool's queue (RHC1) is of a kind the table names
+([RHQ1](./submission.md#_1-queues-and-submissions)), and any other place is
+a programmer error the debug mode **must** report. A render pass **must**
+be begun only on a general queue:
 
-| Inside a render pass                                                                                                              | Outside a render pass                                                                   | Either                                                                    |
-| --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| draws (direct, indexed, indirect), `bindPso` of a raster PSO, `setViewport`, `setScissor`, `setDepthStencil`, `setBlendConstants` | dispatches, `bindPso` of a compute PSO, copies and blits, `initializeTexture`, barriers | timestamps (RHC8), `setTextureDescriptorHeap`, `setSamplerDescriptorHeap` |
+| Commands                                                                                                                          | Render pass | Queues                                                                                                     |
+| --------------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------- |
+| draws (direct, indexed, indirect), `bindPso` of a raster PSO, `setViewport`, `setScissor`, `setDepthStencil`, `setBlendConstants` | inside      | general                                                                                                    |
+| dispatches, `bindPso` of a compute PSO                                                                                            | outside     | general, compute-only                                                                                      |
+| blits                                                                                                                             | outside     | general                                                                                                    |
+| copies, `initializeTexture`, barriers                                                                                             | outside     | general, compute-only, copy-only                                                                           |
+| `setTextureDescriptorHeap`, `setSamplerDescriptorHeap`                                                                            | either      | general, compute-only                                                                                      |
+| timestamps (RHC8)                                                                                                                 | either      | general; compute-only and copy-only where the capability record reports non-zero valid bits for that queue |
+
+A copy between memory and a depth or stencil texture **must** be recorded
+only on a general queue. A barrier on a compute-only or copy-only queue
+keeps only the stages and access kinds that queue offers
+([section 3](#_3-stages-and-access-kinds)).
+
+_Rationale:_ Vulkan accepts a blit only from a pool whose queue family
+supports graphics, a timestamp only on a family with non-zero valid bits
+(`VUID-vkCmdWriteTimestamp2-timestampValidBits-03863`), and a
+device-address copy between memory and a depth or stencil aspect only on a
+family that supports graphics (valid usage 07737).
 
 Descriptor heaps set in a command buffer **must** stay set across render
 pass boundaries until the command buffer ends. Nothing set in one command
@@ -153,7 +172,8 @@ instance, which every path honours.
 memory, from memory to a texture region and from a texture region to memory,
 each with byte offsets and pitches, and a copy and a scaled blit from one
 texture region to another, with nearest or linear filtering. A texture
-region's offset and extent **must** be multiples of the copy granularity,
+region's offset and extent **must** be multiples of the copy granularity of
+the command buffer's queue,
 except at a mip level's edge. The source and destination of one copy
 **must not** overlap. A row pitch **must** be a whole number of the
 format's texel blocks and hold a row of the region's blocks, and a slice
@@ -197,7 +217,9 @@ selected stage of all prior commands. Inside a render pass only the vertex
 and fragment stages **may** be selected. A timestamp slot **must** read back
 as absent, never as a time, when the driver did not write it in the
 submission being read, wrote it as zero, or wrote it in an earlier use of
-the slot. The capability record **must** report the number of valid bits; a
+the slot. The capability record **must** report the number of valid bits
+for each queue, and a timestamp **must** be written only on a queue whose
+count is not zero; a
 difference of two times **must** be taken modulo that width. Times **may**
 be compared only within one queue and one precision class (RHC9).
 
@@ -266,14 +288,19 @@ some barrier of the chain names the write's stage and kind in `before` and
 access's stage and kind in `after` and `afterAccess`. Each access kind **must** be valid only in the
 stages of the table in [the stage and access table](#_3-stages-and-access-kinds),
 and a barrier naming another pair is a programmer error. Every rule here
-reads a barrier's `before` and `after` stages as its effective stages
+reads a barrier's `before` and `after` stages as its effective stages, and
+its `beforeAccess` and `afterAccess` as its effective access kinds
 ([section 3](#_3-stages-and-access-kinds)), taken before any widening to
 logically earlier or later stages and before any intersection of a chain.
 
 _Rationale:_ A compute write made visible to the vertex stage is not visible
 to a fragment read in Vulkan, though the barrier's execution scope covers
-fragment; the earlier wording let a program assume it was. Vulkan chains
-two barriers when their widened execution scopes intersect, and a rule
+fragment; the earlier wording let a program assume it was. Chaining by
+intersecting widened scopes rests on Khronos' synchronization validation,
+which was clean on such a chain on all three owned devices; Vulkan's text
+chains two barriers when the operations in their scopes intersect, which
+leaves unsettled a chain with no work between the barriers
+([Q10](./decisions.md#q10-barrier-chains-with-no-work-between)). A rule
 that the first cover the second rejected 1,118 of 1,476 two-barrier
 programs Vulkan orders
 ([RHI-D56](./decisions.md#rhi-d56-a-barrier-chain-needs-intersecting-scopes-as-in-vulkan)).
@@ -365,14 +392,23 @@ but `host`.
 
 A device _offers_ a stage when it supports that shader stage: `task` and
 `mesh` only where the capability record reports mesh shading, every other
-stage on every device. A barrier's _effective_ stages, on each side, are
-the stages it names that its device offers; an empty set names no stage,
-so that side orders against nothing and chains with nothing. A barrier
-whose effective stages on a side are empty while it keeps that side's
-access kinds, such as `mesh` with `shaderRead` on a device without mesh
-shading, is legal, and orders and makes visible nothing on that side. The backend
-and the debug mode (RHV3) **must** compute the effective stages the same
-way, before widening and intersection (RHS1).
+stage on every device. A queue offers the stages of its kind
+([RHQ1](./submission.md#_1-queues-and-submissions)): a general queue every
+stage, a compute-only queue `indirect`, `compute`, `transfer` and `host`,
+and a copy-only queue `transfer` and `host`. A barrier's _effective_
+stages, on each side, are the stages it names that both its device and the
+queue of its command buffer's pool (RHC1) offer; an empty set names no
+stage, so that side orders against nothing and chains with nothing. Its
+effective access kinds, on each side, are the kinds it names there that
+the table below makes valid in at least one of that side's effective
+stages; the others are dropped with the stages that carried them, since
+emitting an access kind with no stage that allows it is invalid natively
+(Vulkan's valid usage, such as 03909). A barrier from `compute` and `shaderWrite`
+to `mesh` and `shaderRead` on a device without mesh shading, or to
+`fragment` and `shaderRead` on a compute-only queue, is therefore legal,
+and orders and makes visible nothing on its destination side. The backend
+and the debug mode (RHV3) **must** compute the effective stages and access
+kinds the same way, before widening and intersection (RHS1).
 
 | Access kind                             | Valid in the stages                             |
 | --------------------------------------- | ----------------------------------------------- |

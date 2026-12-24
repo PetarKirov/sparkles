@@ -126,6 +126,12 @@ signalled, or, where none was armed, once the point of the presenter's own
 consuming submission is observed; those submissions are admitted operations
 like any other ([RHB17](./backends.md#_4-choosing-a-backend-and-checking-parity)); it **must not** wait for a fence it did not arm, wait for a
 semaphore twice, or wait for a point that a lost device will never reach.
+A present fence has no counter to confirm it
+([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), and a signalled
+one suffices for the image's return and the presenter's native release
+even when the device was lost before it signalled; it certifies nothing
+about the contents of any memory, and is no observation
+([RHQ4](./submission.md#_1-queues-and-submissions)).
 The presenter **must** prepare the present fence — reset it, unarmed —
 before the submission is accepted: a failure to prepare it **must** reject
 the submission with that error, the lease held and nothing submitted, as in
@@ -174,7 +180,9 @@ reported out of date or a lost surface, and releasing an acquired image
 requires the device to have stopped using it. The prototype also reset the
 fence after the work was accepted and ignored the result, though a reset
 can fail for memory; and a cleanup restarted from its first step would wait
-on the render-finished semaphore a second time.
+on the render-finished semaphore a second time. A present fence that a lost device
+signalled suffices, since Vulkan counts a lost device's work as no longer
+in use.
 
 **RHW5: Retirement without waiting.** The presenter **must** reuse its
 per-frame presentation state, and destroy an old swapchain, only once the

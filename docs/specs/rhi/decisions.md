@@ -722,7 +722,10 @@ calibration, never taken from it (oracle 23, P1).
 
 ### RHI-D56: A barrier chain needs intersecting scopes, as in Vulkan
 
-**State:** accepted (owner, 2026-12-22) · **Revisit:** none.
+**State:** accepted (owner, 2026-12-22); its evidence restated (owner,
+2026-12-24): the synchronization-validation result, since Vulkan's text
+intersects sets of operations, which is ambiguous when no work lies
+between the barriers (Q10) · **Revisit:** Q10.
 
 Two barriers chain when the first's `after` stages, with every logically
 later stage, share a stage with the second's `before` stages and every
@@ -796,7 +799,11 @@ S2's three omissions each have their own expected report (oracle 23).
 ### RHI-D60: Oracle 23's second reading, on condition
 
 **State:** accepted (owner, 2026-12-22); its condition met (owner,
-2026-12-23), as its last paragraph says · **Revisit:** none.
+2026-12-23), as its last paragraph says; the fixtures of RHI-D69 to
+RHI-D76 have one classification, the twelfth round's, by a returning
+reader, and count as read twice once the other returning reader
+classifies them, on the understanding below (owner, 2026-12-24) ·
+**Revisit:** none.
 
 The eighth independent round's frozen table counts as the second reading
 of oracle 23's traces, although its reader is of the same model family as
@@ -922,7 +929,9 @@ nearest-rank 95th percentile (oracle 23, P1).
 **State:** accepted (owner, 2026-12-22); superseded in part (owner,
 2026-12-23) by RHI-D71: a retiring allocator has one timeline, so it
 returns one point, not one per queue, and a returned point proves the
-coverage a reuse needs, not native validity (RAL10) · **Revisit when** a
+coverage a reuse needs, not native validity (RAL10); and narrowed (owner,
+2026-12-24) by RHI-D79: a returned none means only that no unit was
+retired or reset there · **Revisit when** a
 workload needs last-use points on several timelines per retiring
 allocator.
 
@@ -956,7 +965,11 @@ barriers, is unverified (RHB12).
 
 ### RHI-D69: On Metal, the backend closes barrier chains
 
-**State:** accepted (owner, 2026-12-23) · **Revisit when** the hazard
+**State:** accepted (owner, 2026-12-23); narrowed (owner, 2026-12-24) by
+RHI-D77: the first barrier of each command buffer takes every stage on
+both sides with full device visibility, later barriers are widened by the
+widened source stages, and the widening orders more than RHS1, a cost in
+time only · **Revisit when** the hazard
 corpus has run on Metal, chains and cross-submission barriers included.
 
 Apple documents that a barrier orders work, not other barriers, and that
@@ -995,7 +1008,9 @@ another stage were reported. S3 adds both cases (oracle 23).
 
 ### RHI-D71: Retiring allocators with a clock share no parent
 
-**State:** accepted (owner, 2026-12-23) · **Revisit when** a workload needs
+**State:** accepted (owner, 2026-12-23); its refusal extended (owner,
+2026-12-24) by RHI-D80 to a parent reached through a combinator, and its
+bulk reset given a point by RHI-D79 · **Revisit when** a workload needs
 two retiring allocators over one parent and a reservation primitive is
 specified.
 
@@ -1055,7 +1070,9 @@ early observation (oracle 23).
 
 ### RHI-D74: Effective stages are the stages the device offers
 
-**State:** accepted (owner, 2026-12-23) · **Revisit:** none.
+**State:** accepted (owner, 2026-12-23); narrowed (owner, 2026-12-24) by
+RHI-D78: the queue limits the stages too, and access kinds no remaining
+stage allows are dropped with them · **Revisit:** none.
 
 RHB8 let the emulated path drop `Stage.mesh` from barriers, and dropping a
 stage can remove a chain's only intersection: compute writes, a barrier
@@ -1084,7 +1101,10 @@ RHI-D69's gate.
 
 ### RHI-D76: P1's overlap is checked, and the timeout bounds wait requests
 
-**State:** accepted (owner, 2026-12-23) · **Revisit:** Q9.
+**State:** accepted (owner, 2026-12-23); its overlap bounded (owner,
+2026-12-24): after each `submit`'s entry or the presenter's taking of its
+lock, whichever is later, the present lasts more than twice the unblocked
+95th percentile of a call · **Revisit:** Q9.
 
 A present that holds the wrong lock for 50 ticks with a refresh of 16 lets
 a one-tick submit that starts at tick 49 pass in 2 ticks, so a long present
@@ -1097,6 +1117,142 @@ timeout (RHW2, RHI-D61) is a budget for wait requests, and the elapsed
 time is recorded apart, since a driver may round a wait up
 (`vkWaitSemaphores`). The leg on a shared queue stays observational
 (oracle 23, P1).
+
+### RHI-D77: The first barrier of a command buffer takes every stage
+
+**State:** accepted (owner, 2026-12-24) · **Revisit when** the hazard
+corpus has run on Metal, chains and cross-submission barriers included.
+
+RHI-D69's recipe gave the first barrier of each command buffer every
+source stage and widened later ones by the stages of the barriers they
+chain with, and it fails with three barriers: in one command buffer a
+dispatch writes X and a barrier goes from dispatch to blit, and in the next
+a barrier from vertex to fragment, a barrier from blit to dispatch and a
+dispatch reading X. RHS1 orders the read through the first and third
+barriers; the backend widened only the second, whose destination is
+fragment, and the third, chaining with nothing in its own command buffer,
+stayed from blit to dispatch, so no native barrier covered the pair. With
+the last two barriers exchanged, the pair is ordered. Over four stages and
+three barriers, the twelfth independent round's model (`metal_split.d`)
+found 616,320 of 140,604,544 ordered programs without a guarantee when a
+command buffer ends after the first barrier, and widening by the named
+rather than the widened source stages lost 81,024 within one command
+buffer. The first barrier of each command buffer now takes every stage on
+both sides, those `allCommands` names, keeping a `host` destination it
+names, with full device visibility, every device write made
+available and visible to every device access; every later barrier's
+source stages are widened by the already widened source stages of the
+barriers it chains with, and it carries the visibility of the barriers it
+absorbs (RHB12); the model then loses none. In effect every later native
+barrier of a command buffer with a nonempty source takes every source
+stage and full device visibility, a cost R7 measures. RHI-D69's rationale is
+corrected: the widening orders work recorded between two chained barriers,
+which RHS1 does not, a cost in time, never in correctness. The witness and
+its control are in oracle 25, in one submission and split over two, and
+the split of RHI-D69's witness carries full device visibility on a second
+barrier that names no access. This narrows RHI-D69. Nothing ran on Metal:
+the evidence is Apple's text and the model.
+
+### RHI-D78: Queues limit stages and access kinds
+
+**State:** accepted (owner, 2026-12-24) · **Revisit:** none.
+
+RHI-D74 took a barrier's effective stages from the device, but RHQ1 also
+exposes compute-only and copy-only queues, and Vulkan allows in a barrier
+only the stages the command pool's queue family supports (valid usage
+09673 and 09674): a barrier from compute to compute and fragment on a
+compute-only queue was legal here and invalid natively. Dropping the stage
+in the backend alone reopens RHI-D74's defect: compute to fragment and
+transfer, then fragment to compute, is ordered for a tracker applying the
+named stages and not natively, in 7,168 of 108,032 ordered two-barrier
+programs of the twelfth round's model (`queue_chain.d`). Commands section
+3 also let a barrier keep an access kind whose stage was dropped, which is
+invalid natively (valid usage 03909), with no stage left and with only
+transfer left. A barrier's effective stages are the named stages both the
+device and the queue of the command buffer's pool offer, and its effective
+access kinds those valid in a remaining effective stage, the others
+dropped with the stage; the tracker (RHV3) and the backend (RHB8) compute
+both identically. RHC10 says which commands each kind of queue accepts;
+Vulkan blits need a graphics queue (`VUID-vkCmdBlitImage2-commandBuffer-cmdpool`).
+Oracle 25 adds the queue case, ordered once transfer joins the second
+barrier's source stages, and the dropped stage with its access kind. This
+narrows RHI-D74 and answers the queue-family check of the eleventh round's
+fourth finding.
+
+### RHI-D79: A returned none is not proof that no wait is needed
+
+**State:** accepted (owner, 2026-12-24) · **Revisit when** a retiring
+allocator can learn the points of units freed outside it.
+
+Since RHI-D58 a program on another queue relies on the point RAL10 returns
+with an extent, but units also become free without a retirement, and none
+then hid a needed wait in the twelfth round's model (`no_point.d`): a
+`deallocateAll` through the retiring allocator with nothing outstanding in
+77,516 of 146,918 grants, a direct free of a live extent in a parent shared
+with a user that has no clock in 15,892 of 111,193, and a second retiring
+allocator built after the first was destroyed in 15,009 of 97,082; with
+retirement only, and with the bulk reset taking a point, none. Oracle 28's
+own control, which collected, reset and handed out both slots, took the
+first route. The bulk reset of a retiring allocator with a clock takes a
+point of its clock's timeline, as a retirement takes one, and records it
+for every unit as its last-use point: such an allocator defines no
+`deallocateAll`, since RAL3 recognises a primitive by its exact
+signature, and its bulk reset is `deallocateAllAt(point)`, refused unless
+the clock reports the point reached, its point joining the nondecreasing
+order of retirements. For the other two routes, none means
+only that no unit was retired or reset here, and the waits are the
+program's (RAL10). Oracle 28 follows each route with a reuse on another
+queue, and its control takes the reset's point. This narrows the returned
+point of RHI-D67.
+
+### RHI-D80: Combinators forward the retirement mark
+
+**State:** accepted (owner, 2026-12-24) · **Revisit:** with RHI-D71.
+
+RAL10 refused a second retiring allocator over a marked parent when the
+retiring allocator's member type showed a pointer, but a retiring
+allocator may hold by value a combinator that points to the parent: in the
+twelfth round's `hidden_share.d`, two retiring allocators, each over its
+own statistics collector of one bitmap, were both built, and
+`deallocateAll` succeeded with a retired extent outstanding, which brings
+back the tenth round's shared parent and the eleventh's bulk reset; the
+control, both holding the bitmap by pointer, was refused. A combinator
+over a marked parent defines `retirementMark` by RAL3's exact signature,
+returning a mark that claims every marked parent below it, a segregator
+over two claiming both; and a retiring allocator with a clock follows its
+members recursively through those held by value, claims every marked
+allocator it reaches through a pointer, a class reference or a handle, and
+does not compile when one such allocator has no `retirementMark`, which
+catches `hidden_share.d` without the combinator's cooperation (RAL10). RAL10's sentence that a retiring allocator
+otherwise holds its parent by value, so no direct call reaches it, is
+corrected: it is false for a combinator that points to the parent. Oracle
+28 holds the case. This extends RHI-D71's refusal.
+
+### RHI-D81: A successful native wait is confirmed by the counter
+
+**State:** accepted (owner, 2026-12-24) · **Revisit when** a driver is
+seen returning success for a wait on a lost device, or Vulkan states what
+a counter read returns after a loss.
+
+RHQ4 made a `none` from `waitTimeline` a certificate, but Vulkan lets
+`vkWaitSemaphores`, and `vkWaitForFences`, return success because the
+device was lost, and a lost device's mapped memory then holds undefined
+contents. The loss mark is still clear, since no call has reported a loss,
+so RHQ14's operations would count a `submit` accepted, the retire queue
+would complete releases before any drain (against RHQ6) and the host would
+read undefined bytes: one of four placements of the loss mark in the
+twelfth round's `lost_wait.d` gave a false certificate, and none once the
+counter is read after the wait. On Vulkan a successful wait counts as an
+observation only once the counter, read afterwards, is at least the point;
+if it is not, the backend marks the device lost and the wait returns
+`deviceLost` (RHQ4, RHQ5, RHB18). A signalled present fence, which has no
+counter, still suffices for a presenter's image return and release (RHW9),
+on Vulkan's rule that a lost device's work no longer counts as in use; it
+certifies nothing about memory contents. F1 injects a wait success below
+the point. No driver has been seen doing this, and it cannot be provoked
+on the owned devices. No statement of Vulkan was found on what a counter
+read returns after a loss, and the rule relies on it reporting no value
+the device did not reach.
 
 ## Open questions
 
@@ -1166,7 +1322,7 @@ checks. Until then the figures speak for that workload on that GPU only.
 
 ### Q8: Presenting on Metal 4
 
-**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36, RHI-D37, RHI-D39 to RHI-D41, RHI-D43, RHI-D45 to RHI-D49, RHI-D53, RHI-D61, RHI-D76. **Resolver:** the owner, after a Metal
+**Affects:** RHW1–RHW9, RHB14, RHI-D21, RHI-D26, RHI-D31, RHI-D36, RHI-D37, RHI-D39 to RHI-D41, RHI-D43, RHI-D45 to RHI-D49, RHI-D53, RHI-D61, RHI-D76, RHI-D81. **Resolver:** the owner, after a Metal
 presenter prototype. **Blocks:** making the Metal backend the macOS default
 (R7).
 
@@ -1187,3 +1343,22 @@ because the compositor stopped sending frame callbacks, while mailbox ran
 every frame. Whether that is Weston's behaviour or the presenter's, which
 mode a painter should default to, and whether present wait or frame
 callbacks should pace it, need a run on a real compositor session.
+
+### Q10: Barrier chains with no work between
+
+**Affects:** RHS1, RHV3, RHB12, RHI-D56, RHI-D77. **Resolver:** the owner,
+by asking Khronos. **Blocks:** nothing; RHS1 rests on the validation
+result until it is answered.
+
+RHS1 chains two barriers when their widened execution scopes intersect,
+and Khronos' synchronization validation orders such a chain, clean on the
+trace on all three owned devices (RHI-D56). Vulkan's current text, though,
+forms a chain when the operations in the first barrier's second scope and
+those in the second barrier's first scope intersect: sets of operations,
+which, read literally, share only work recorded between the two barriers,
+so that with no work between them the text could be read like Apple's
+rule. No text found says whether a chain needs that work. The
+question for Khronos is whether two barriers with no command between them
+chain through a shared stage; if they do not, RHS1, the tracker and the
+hazard corpus's chain fixtures change. A validation-layer or driver probe
+with no work between the barriers would be evidence short of an answer.
