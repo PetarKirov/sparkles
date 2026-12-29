@@ -68,6 +68,12 @@ of it. Its sections follow what a user thinks they are changing:
 | `keys`          | the binding overlay ([`TKM`](./keymap.md)), as hue's `CFG6`                                                                                         |
 | `rex`           | saved hosts, connection, workspace, terminal, activity, SSH and Tailscale settings ([`TRX11`](./rex.md))                                            |
 
+The [program status](./program-status.md) section `programStatus` controls
+`enabled`, `showInTabs`, `showInPaneHeaders` (all true) and `notify`
+(false). [Program resume](./program-resume.md) reads `programResume.mode`
+(`off`, `ask`, `trusted`), `trustedArgv`, `trustedCwd` and `guestLauncher`
+at application startup. Resume requires `behaviour.restore`.
+
 ### The layers
 
 From lowest to highest, each layer a sparse overlay in which an absent setting

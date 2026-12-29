@@ -875,6 +875,10 @@
         ]
       },
       {
+        "text": "terminal-view",
+        "link": "/libs/terminal-view/"
+      },
+      {
         "text": "recovery",
         "link": "/libs/recovery/",
         "collapsed": true,
@@ -2449,6 +2453,14 @@
           {
             "text": "Terminal protocols",
             "link": "/specs/terminal/protocols"
+          },
+          {
+            "text": "Program status",
+            "link": "/specs/terminal/program-status"
+          },
+          {
+            "text": "Program resume",
+            "link": "/specs/terminal/program-resume"
           },
           {
             "text": "About, logs, notifications",

@@ -54,6 +54,18 @@ owner from the alternatives it lists.
 | D49 | Where does a page go?                                                    | below the tab pill, over the panes only; the whole workspace                                                                                            | **the whole workspace**, set by the repository owner on 2026-10-06 in UAT: the page mockups draw settings, about and the logs full screen, and the pill and `⋯` above a page offered nothing a page's Back does not; the extra-keys row hides under a page unless the keyboard is up (`TPG20`)                                                                             | a page that needs the opener while open                                            | accepted                            |
 | D50 | How does the terminal attach to remote Rex sessions?                     | mirror Rex's server layout in the workspace; keep local tabs beside Rex; make Rex a separate window                                                     | **mirror the server-authoritative view in the existing workspace** (`TRX5`, `TRX7`, `TRX8`): a Rex session's windows become tabs and placed terminal blocks become remote-mirror panes; local restore state stays untouched. Ordinary attach never creates or destroys server layout, and the server view is the final state.                                              | a user asks to keep local tabs beside a Rex session                                | accepted                            |
 
+## Program protocols
+
+Proposed: show [live activity](./program-status.md) in a separate page,
+with system alerts off initially. This lets several workers share a pane
+without generating a history entry for each progress update. Review after
+measuring the first multi-worker workloads.
+
+Proposed: make [program resume](./program-resume.md) opt-in, with review
+per command and a narrow exception for an explicit vector and directory.
+The authentication token establishes access to a local environment; the
+user decides which commands can run on restart.
+
 ## Open questions
 
 | ID  | Question                                                                                                                         | Affects                 | Resolver / decision point                                                                                                                                                                                                                                |

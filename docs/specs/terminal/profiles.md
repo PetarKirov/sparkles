@@ -171,6 +171,10 @@ at the exit prompt without execution. Live processes are not serialized or
 reattached by this contract. Resolved environment-variable values **must not**
 be copied into workspace metadata merely because a pane captured them in memory.
 
+[Program resume](./program-resume.md) adds an optional command offer.
+Profile and environment resolution must succeed before that offer. Its
+argument vector remains separate from the explicit one-off command.
+
 **TPF9: One-off execution.** An explicitly requested one-off command **must**
 run through the selected environment's session adapter using explicit argv/env.
 It **must not** bypass that environment through an Android host shell. The pane
