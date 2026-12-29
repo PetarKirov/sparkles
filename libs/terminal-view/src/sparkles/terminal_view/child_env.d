@@ -10,6 +10,7 @@ module sparkles.terminal_view.child_env;
 
 /// Variables dropped by exact name.
 private static immutable droppedVars = [
+    "OSC7577_TOKEN",
     "TERM_PROGRAM", "TERM_PROGRAM_VERSION",
     "TERMINFO", // points into the host terminal's own terminfo tree
     "WINDOWID", "VTE_VERSION",
@@ -45,6 +46,7 @@ unittest
 {
     // Exact names.
     assert(dropsFromChildEnv("TERM_PROGRAM"));
+    assert(dropsFromChildEnv("OSC7577_TOKEN"));
     assert(dropsFromChildEnv("TMUX"));
     // Prefixes.
     assert(dropsFromChildEnv("GHOSTTY_RESOURCES_DIR"));
@@ -57,6 +59,49 @@ unittest
     assert(!dropsFromChildEnv("COLORTERM"));
     // A prefix must anchor at the start.
     assert(!dropsFromChildEnv("MY_KITTY_THING"));
+}
+
+/// Build explicit envp in the parent, including for a caller-supplied env.
+/// A nested terminal never forwards another PTY's token, even when disabled.
+package const(char)*[] privateEnv(const(char)*[] supplied, scope const(char)[] token) @system
+{
+    import std.process : environment;
+    import std.string : fromStringz, toStringz;
+    import std.algorithm.searching : startsWith;
+
+    const(char)*[] result;
+    if (supplied is null)
+    {
+        foreach (key, value; environment.toAA)
+            if (key != "OSC7577_TOKEN")
+                result ~= (key ~ "=" ~ value).toStringz;
+    }
+    else
+    {
+        foreach (entry; supplied)
+        {
+            if (entry is null)
+                break;
+            if (!entry.fromStringz.startsWith("OSC7577_TOKEN="))
+                result ~= entry;
+        }
+    }
+    if (token.length)
+        result ~= ("OSC7577_TOKEN=" ~ token.idup).toStringz;
+    result ~= null;
+    return result;
+}
+
+///
+@("child_env.privateToken")
+@system unittest
+{
+    import std.string : fromStringz;
+    const(char)*[] env = ["OSC7577_TOKEN=outside".ptr, "TERM=test".ptr, null];
+    auto a = privateEnv(env, "inside");
+    auto b = privateEnv(env, null);
+    assert(a.length == 3 && a[1].fromStringz == "OSC7577_TOKEN=inside");
+    assert(b.length == 2 && b[0].fromStringz == "TERM=test");
 }
 
 /// Applies the policy to *this* process, then advertises what this terminal

@@ -413,6 +413,10 @@ struct TerminalViewOptions
     /// The protocol policy (`TPR9`, `TPR19`–`TPR21`): the application's
     /// `notifications`, `paste` and `clipboard.osc52` settings.
     ProtocolPolicy policy;
+    /// Enable authenticated OSC 7577 for a newly spawned local session.
+    bool programResume;
+    /// A reported directory is mandatory for a resume launch.
+    bool requireCwd;
     /// What protocol events do — the application's hooks, called from
     /// $(LREF TerminalView.deliverEvents). All optional.
     TerminalViewHooks hooks;
@@ -921,6 +925,15 @@ struct TerminalView
         // Sanitize in the parent; the child inherits (no setenv between fork
         // and exec).
         sanitizeChildEnv();
+        import sparkles.terminal_view.child_env : privateEnv;
+        import sparkles.terminal_view.program_resume : ResumeInbox;
+
+        s.protocol.resume = ResumeInbox.init;
+        bool advertise;
+        version (linux)
+            advertise = opts.programResume && opts.hooks.resumeChanged !is null
+                && s.protocol.resume.begin();
+        auto env = privateEnv(opts.env, advertise ? s.protocol.resume.token : null);
 
         const(char)*[4] argv;
         if (opts.shellCommand !is null)
@@ -940,17 +953,16 @@ struct TerminalView
         if (s.child == 0)
         {
             // Only async-signal-safe calls between fork and exec.
-            if (opts.cwd !is null)
-                cast(void) chdir(opts.cwd);
+            if (opts.cwd !is null && chdir(opts.cwd) != 0 && opts.requireCwd)
+                _exit(126);
             const(char)* prog = opts.program !is null ? opts.program : shellZ;
             auto args = opts.program !is null ? cast(char**) opts.argv.ptr
                 : cast(char**) argv.ptr;
-            if (opts.env !is null)
-                execve(prog, args, cast(char**) opts.env.ptr);
-            else
-                execv(prog, args);
+            execve(prog, args, cast(char**) env.ptr);
             _exit(127);
         }
+        if (advertise)
+            s.protocol.resume.attach(s.child);
         return true;
     }
 
@@ -2416,6 +2428,25 @@ struct TerminalView
             return;
         auto hooks = &opts.hooks;
         auto inbox = &s.protocol;
+        if (opts.programResume)
+        {
+            import core.stdc.time : time;
+            inbox.resume.checkExit(time(null));
+            // A stopped job can exit without writing another byte. Wake
+            // even a hidden, otherwise idle pane while it has a candidate.
+            static if (__traits(hasMember, H, "wakeIn"))
+            {
+                import core.time : seconds;
+                if (inbox.resume.record.pid)
+                    h.wakeIn(1.seconds);
+            }
+            if (inbox.resume.dirty)
+            {
+                inbox.resume.dirty = false;
+                if (hooks.resumeChanged !is null)
+                    hooks.resumeChanged(inbox.resume.record);
+            }
+        }
         if (s.childExited)
             inbox.statuses.prune(true);
         if (inbox.deliveredStatus != inbox.statuses.generation)
@@ -3608,6 +3639,76 @@ bool pasteNeedsConfirm(PasteConfirm policy, in char[] text) @safe pure nothrow @
         == "\x1b[200~ls\nrm -rf x [201~\x1b[201~");
     // Without it, newlines become carriage returns, as a keyboard sends.
     assert(encodedPaste("a\nb", false) == "a\rb");
+}
+
+///
+@("terminal_view.component.resumePerPtyAndAuthenticatedWithdrawal")
+@system unittest
+{
+    version (linux)
+    {
+        import core.sys.posix.unistd : getuid;
+        import core.thread : Thread;
+        import core.time : msecs;
+        import sparkles.terminal_view.program_resume : ResumeCandidate;
+        import sparkles.test_runner.skip : skipTest;
+        import std.process : executeShell;
+
+        if (!getuid() || executeShell("command -v sha256sum").status)
+            return skipTest("requires unprivileged Linux and sha256sum");
+        static immutable(char)*[4] argv = ["sh", "-c", `
+            report() {
+                body="pid=$$:time=$(date +%s):$1"
+                sum=$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | sha256sum)
+                printf '\033]7577;%s:mac=%s\007' "$body" "${sum%% *}"
+            }
+            report 'argv=ZWNobw==,SGk='
+            read -r line
+            report clear=1
+            read -r line
+        `, null];
+        auto a = new TerminalView;
+        auto b = new TerminalView;
+        scope (exit) { a.close(); b.close(); }
+        bool live;
+        static struct Host {}
+        Host h;
+        foreach (tv; [a, b])
+        {
+            tv.opts = TerminalViewOptions(program: "/bin/sh", argv: cast(const(char)*[]) argv[],
+                programResume: true);
+            tv.opts.hooks.resumeChanged = (in ResumeCandidate c) {
+                live = c.pid != 0;
+                if (live)
+                    assert(c.argument(0) == "echo" && c.argument(1) == "Hi");
+            };
+            assert(tv.openCore(40, 4, 0, 0));
+        }
+        assert(a.s.protocol.resume.token != b.s.protocol.resume.token);
+        foreach (_; 0 .. 200)
+        {
+            a.pump();
+            a.deliverEvents(h);
+            if (live)
+                break;
+            Thread.sleep(5.msecs);
+        }
+        assert(live && a.s.protocol.resume.record.pid == a.s.child);
+        feedPtyChunk(a.s, "\x1bc\x1b]133;A\x07\x1b]7577;?\x07");
+        assert(a.s.protocol.resume.record.pid == a.s.child);
+        a.sendPaste("ok");
+        import sparkles.terminal_view.input : pty_write;
+        pty_write(a.s.pty_fd, "\r".ptr, 1);
+        foreach (_; 0 .. 200)
+        {
+            a.pump();
+            a.deliverEvents(h);
+            if (!live)
+                break;
+            Thread.sleep(5.msecs);
+        }
+        assert(!live);
+    }
 }
 
 @("terminal_view.component.explicitProgramRunsWithItsOwnCwdAndEnv")

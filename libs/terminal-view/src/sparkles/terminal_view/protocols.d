@@ -21,6 +21,7 @@ import sparkles.base.buffer : HeapBuffer;
 import sparkles.terminal_view.notification_log : NotificationRoute, NotifyWhen;
 import sparkles.terminal_view.osc_query : OscScanner;
 import sparkles.terminal_view.osc_scan;
+import sparkles.terminal_view.program_resume : ResumeInbox, ResumeCandidate;
 
 /// Notifications held between two deliveries; more are counted and dropped.
 enum size_t maxPendingNotifications = 32;
@@ -115,6 +116,8 @@ struct TerminalViewHooks
 {
     /// OSC 7501: inspect the latest per-PTY snapshot once per delivery.
     void delegate() programStatusChanged;
+    /// OSC 7577. pid zero withdraws the candidate; data borrowed for the call.
+    void delegate(in ResumeCandidate record) resumeChanged;
     /// OSC 0/2: the pane's title changed (sanitized, `TPR1`/`TPR2`). Unset,
     /// the whole-surface component sets the window title instead.
     void delegate(scope const(char)[] title) titleChanged;
@@ -163,6 +166,7 @@ struct ProtocolInbox
     ProgramStatuses statuses;
     ulong deliveredStatus;
     bool statusDisabled;
+    ResumeInbox resume;
     char[maxIconBytes] icon = 0;
     size_t iconLen;
     bool iconDirty;
@@ -204,6 +208,11 @@ void observeOsc(ref ProtocolInbox inbox, ref const OscScanner sc, int ptyFd,
     }
     switch (command)
     {
+        case 7577:
+            import core.stdc.time : time;
+            if (payload.length >= 5 && payload[0 .. 5] == "7577;")
+                inbox.resume.observe(payload[5 .. $], time(null));
+            break;
         case 7501:
             if (inbox.statusDisabled || payload.length + (sc.endedWithBel ? 3 : 4) > 4096
                 || payload.length < 5 || payload[0 .. 5] != "7501;")

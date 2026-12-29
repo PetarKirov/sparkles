@@ -26,3 +26,4 @@ public import sparkles.terminal_view.posix_util;
 public import sparkles.terminal_view.process_info;
 public import sparkles.terminal_view.protocols;
 public import sparkles.terminal_view.program_status;
+public import sparkles.terminal_view.program_resume;
