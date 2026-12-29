@@ -114,7 +114,9 @@ healthy device in up to about one query in a thousand, on each driver tried
 ([RHI-D85](./decisions.md#rhi-d85-the-bound-is-loaded-after-the-counter)).
 On an Apple M4 Max, loaded after the counter but without the reader's
 fence, it still lost a healthy device in 902 of 139,509,681 reads of a CPU
-litmus test, and in none of 225,400,733 with both fences; the reader's fence costs no instruction on x86-64 and
+litmus test, and in none of 225,400,733 with both fences, which experiment
+P8 repeats over `sparkles.base.sync`'s platform policy
+([`p8-counter-bound`](../../research/rhi/experiments/p8-counter-bound/README.md)); the reader's fence costs no instruction on x86-64 and
 one `dmb ishld` on AArch64, and the writer's, once per `submit`, was not
 measured ([RHI-D87](./decisions.md#rhi-d87-fences-order-the-bound-against-the-driver)).
 

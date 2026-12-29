@@ -1452,7 +1452,14 @@ without the reader's fence 902 and 658 false losses on macOS, with the
 writer's fence absent and present, and 8 and 41 on aarch64 Linux in a VM on
 the same machine; with both fences none in 225,400,733 reads on macOS and
 277,152,281 on Linux. The writer-side gap was not observed there, and
-x86-64 showed none. The writer therefore issues a sequentially consistent
+x86-64 showed none. Experiment P8
+([`p8-counter-bound`](../../research/rhi/experiments/p8-counter-bound/README.md))
+repeats the test in the shape of `sparkles.base.sync`'s litmus tests, over
+its platform policy with a fence added: the weakened policy lost a healthy
+device in its first round on both Arm systems and none on x86-64; with
+both fences none in about 1.2 billion reads on macOS and 1.3 billion on
+Linux; without the reader's fence 180 and 707; without the writer's fence
+none. The writer therefore issues a sequentially consistent
 fence between recording the bound and the native call that hands it over,
 and the reader an acquire fence between the counter's read and the
 bound's load (RHB18). The library also issues an acquire fence after a
