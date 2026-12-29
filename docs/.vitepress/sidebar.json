@@ -604,6 +604,10 @@
           {
             "text": "drawTable playground",
             "link": "/libs/core-cli/table"
+          },
+          {
+            "text": "Program status and resume",
+            "link": "/libs/core-cli/program-protocol"
           }
         ]
       },

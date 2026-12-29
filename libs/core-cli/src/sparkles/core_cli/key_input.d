@@ -119,43 +119,55 @@ unittest
 // as it does on a desktop with no tty.
 version (Android)
 {
-    private KeySession beginRawKeySession() @trusted nothrow
+    private KeySession beginRawKeySession() @safe nothrow
         => KeySession(() => Key.cancel, () {});
 }
 else version (Posix)
 {
     private enum escTimeoutMs = 35;
 
-    private KeySession beginRawKeySession() @trusted nothrow
+    private KeySession beginRawKeySession() @safe nothrow
+    {
+        auto restore = enterCbreak();
+        return restore is null ? KeySession(() => Key.cancel, () {})
+            : KeySession(() => readKeyPosix(), restore);
+    }
+
+    // Both arrow navigation and program protocol replies need byte input.
+    // A failed mode change must not leave a query in the shell's input.
+    package auto enterCbreak() @safe nothrow
     {
         import core.sys.posix.termios : ECHO, ICANON, ISIG, tcgetattr, TCSANOW,
             TCSAFLUSH, tcsetattr, termios, VMIN, VTIME;
         import core.sys.posix.unistd : STDIN_FILENO;
 
         termios original;
-        if (tcgetattr(STDIN_FILENO, &original) != 0)
-            return KeySession(() => Key.cancel, () {});
+        alias Restore = void delegate() @nogc nothrow;
+        if (() @trusted { return tcgetattr(STDIN_FILENO, &original); }() != 0)
+            return Restore.init;
 
         auto raw = original;
         raw.c_lflag &= ~(ECHO | ICANON | ISIG);
         raw.c_cc[VMIN] = 1;
         raw.c_cc[VTIME] = 0;
-        tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw);
+        if (() @trusted { return tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw); }() != 0)
+            return Restore.init;
 
         auto restored = false;
         void finish() @nogc nothrow
         {
             if (restored) return;
             restored = true;
-            tcsetattr(STDIN_FILENO, TCSANOW, &original);
+            () @trusted { tcsetattr(STDIN_FILENO, TCSANOW, &original); }();
         }
-        return KeySession(() => readKeyPosix(), &finish);
+        Restore restore = &finish;
+        return restore;
     }
 
     /// Reads one byte, retrying on `EINTR` (a `SIGWINCH` resize — see
     /// `term_caps.d`'s handler — must not spuriously cancel the prompt).
     /// Returns `1` (byte read), `0` (real EOF), or `-1` (other error).
-    private ptrdiff_t readBytePosix(ref char b) @trusted nothrow @nogc
+    package ptrdiff_t readBytePosix(ref char b) @trusted nothrow @nogc
     {
         import core.stdc.errno : EINTR, errno;
         import core.sys.posix.unistd : read, STDIN_FILENO;
