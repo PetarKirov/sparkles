@@ -2,24 +2,21 @@
 /// commands. Only the last accepted candidate is retained for a PTY.
 module sparkles.terminal_view.program_resume;
 
-import sparkles.terminal_view.program_status : decodeLine, delimiter, validPair;
 import std.digest.sha : SHA256;
 
-enum ResumeResult { ignored, rejected, cleared, accepted }
+import sparkles.base.text.readers : readInteger;
+
+import sparkles.terminal_view.osc_scan : decodeLine, delimiter, validPair;
+
+private enum ResumeResult { ignored, rejected, cleared, accepted }
 private enum hex = "0123456789abcdef";
 
 private ulong positive(scope const(char)[] s) @safe pure nothrow @nogc
 {
-    ulong n;
     if (!s.length || s[0] == '0')
         return 0;
-    foreach (char c; s)
-    {
-        if (c < '0' || c > '9' || n > (ulong.max - (c - '0')) / 10)
-            return 0;
-        n = n * 10 + c - '0';
-    }
-    return n;
+    const n = readInteger!ulong(s);
+    return n.hasValue && !s.length ? n.value : 0;
 }
 
 private char[64] signature(scope const(char)[] raw, scope const(char)[] token)
@@ -41,11 +38,14 @@ private char[64] signature(scope const(char)[] raw, scope const(char)[] token)
 /// Data only. No shell command text or environment crosses this boundary.
 struct ResumeCandidate
 {
+    /// OSC 7577's minimum supported argument count, including argv[0].
+    enum maxArguments = 64;
+
     int pid;
     ulong time;
     ulong started;
     private char[4096] data;
-    private ushort[65] offsets;
+    private ushort[maxArguments + 1] offsets;
     private ushort size;
     private ushort cwdBegin, cwdEnd;
     size_t count;
@@ -111,7 +111,7 @@ struct ResumeCandidate
                     for (size_t i;;)
                     {
                         const j = i + delimiter(v[i .. $], ',');
-                        if (count == 64 || !append(v[i .. j]))
+                        if (count == maxArguments || !append(v[i .. j]))
                             return false;
                         offsets[++count] = size;
                         if (j == v.length)

@@ -16,6 +16,7 @@ import sparkles.base.vfs : ambientAuthority, AtomicMode, CreateDefault, Dir, Err
     openRoot, OpenMode, Rights;
 import sparkles.event_horizon.sys.vfs : BlockingVfs;
 import sparkles.terminal_view.component : TerminalViewOptions;
+import sparkles.terminal_view.osc_scan : isOscText;
 import sparkles.terminal_view.program_resume : ResumeCandidate;
 import sparkles.wired.json : fromJSON, toJSON;
 
@@ -44,24 +45,16 @@ private bool validKey(string key) @safe pure nothrow @nogc
     return true;
 }
 
-private bool usable(string s) @safe pure nothrow @nogc
-{
-    foreach (char c; s)
-        if (c < ' ' || c == 127)
-            return false;
-    return true;
-}
-
 private bool valid(in ResumePlan plan) @safe pure
 {
-    if (plan.format != 1 || !plan.argv.length || plan.argv.length > 64
+    if (plan.format != 1 || !plan.argv.length || plan.argv.length > ResumeCandidate.maxArguments
         || !plan.argv[0].length || plan.argv[0][0] == '-'
         || (plan.argv[0][0] != '/' && plan.argv[0].canFind('/'))
-        || !usable(plan.cwd) || (plan.required && !plan.cwd.length)
+        || !isOscText(plan.cwd) || (plan.required && !plan.cwd.length)
         || (plan.cwd.length && plan.cwd[0] != '/'))
         return false;
     foreach (arg; plan.argv)
-        if (!usable(arg))
+        if (!isOscText(arg))
             return false;
     return true;
 }
@@ -175,7 +168,7 @@ struct ResumeStore
             try
             {
                 const dir = readLink(text("/proc/", candidate.pid, "/cwd"));
-                if (usable(dir) && dir.isDir)
+                if (isOscText(dir) && dir.isDir)
                     p.cwd = dir;
             }
             catch (Exception) {}
@@ -401,10 +394,17 @@ string quoted(string s) @safe pure
         assert(o.argv[i].fromStringz == arg);
     assert(o.shellCommand is null && o.argv[$-1] is null);
     assert(!store.take(key, 0, restored));
-    import std.file : setAttributes;
+    import std.file : setAttributes, write;
 
     assert(store.store(key, plan));
     const file = buildPath(store.directory, key);
+    // A private JSON file can still be malformed. Decoding it must not
+    // widen the set of commands we accept from the wire.
+    auto invalid = plan;
+    invalid.argv = ["sh", "a\u009bb"];
+    write(file, toJSON(invalid).value[]);
+    assert(!store.take(key, 0, restored) && !file.exists);
+    assert(store.store(key, plan));
     setAttributes(file, octal!644);
     assert(!store.take(key, 0, restored) && !file.exists);
     assert(store.store(key, plan));

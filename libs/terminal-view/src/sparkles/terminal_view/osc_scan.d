@@ -2,7 +2,8 @@
 The OSC payloads the VT engine leaves to its host (`TPR2`, `TPR4`, `TPR8`,
 `TPR20`, `TPR21`, terminal `TDV15`): titles and icon strings, OSC 7 working
 directories, OSC 9 / 777 / 99 notifications, OSC 52 clipboard operations and
-the open requests of OSC 5379.
+the open requests of OSC 5379. OSC 7501 and 7577 share the pair grammar
+and single-line text decoder here; each owns its own rejection rules.
 
 libghostty-vt recognizes these sequences but exposes only the title as data
 ([protocols](../../../../../docs/specs/terminal/protocols.md)), so the host
@@ -40,6 +41,41 @@ enum size_t maxOpenTargetBytes = 2048;
 
 // ── sanitizing ──────────────────────────────────────────────────────────────
 
+// Zero for a control or an ill-formed byte. The permissive title scanner
+// skips those bytes; structured fields must reject the entire value.
+private size_t printableLength(scope const(char)[] s, size_t i) pure nothrow @nogc
+{
+    const c = s[i];
+    if (c < 0x80)
+        return c < ' ' || c == 0x7f ? 0 : 1;
+    const n = utf8SequenceLength(s, i);
+    return n == 2 && c == 0xc2 && s[i + 1] <= 0x9f ? 0 : n;
+}
+
+/// True for valid UTF-8 free of C0, DEL and C1 controls. A persisted OSC
+/// argument must pass the same check as the original wire value.
+bool isOscText(scope const(char)[] raw) pure nothrow @nogc
+{
+    for (size_t i; i < raw.length;)
+    {
+        const n = printableLength(raw, i);
+        if (!n)
+            return false;
+        i += n;
+    }
+    return true;
+}
+
+///
+@("osc_scan.isOscText.strictSingleLine")
+@safe pure nothrow @nogc unittest
+{
+    assert(isOscText("") && isOscText("café 科学"));
+    static immutable invalid = ["\0", "\t", "\x7f", "\u009f", "\xc2", "\xff"];
+    foreach (s; invalid)
+        assert(!isOscText(s));
+}
+
 /**
 Appends the printable part of `raw` to `dst[len .. $]`, advancing `len`:
 ill-formed UTF-8 and every C0 control, DEL and C1 control (U+0080–U+009F)
@@ -53,24 +89,8 @@ bool appendSanitized(scope const(char)[] raw, scope char[] dst, ref size_t len)
     size_t i;
     while (i < raw.length)
     {
-        const c = raw[i];
-        size_t n = 1;
-        if (c >= 0x80)
-        {
-            n = utf8SequenceLength(raw, i);
-            if (n == 0)
-            {
-                ++i; // ill-formed: drop the byte
-                continue;
-            }
-            // U+0080–U+009F are C1 controls, encoded C2 80 … C2 9F.
-            if (n == 2 && c == 0xC2 && raw[i + 1] <= 0x9F)
-            {
-                i += 2;
-                continue;
-            }
-        }
-        else if (c < 0x20 || c == 0x7F)
+        const n = printableLength(raw, i);
+        if (!n)
         {
             ++i;
             continue;
@@ -388,15 +408,47 @@ struct KittyNotifyAssembler
     }
 }
 
-private bool isIdentifier(scope const(char)[] s) pure nothrow @nogc
+package bool isIdentifier(scope const(char)[] s) pure nothrow @nogc
 {
-    if (s.length > maxNotifyIdBytes)
-        return false;
-    foreach (c; s)
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-            || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '+' || c == '.'))
+    foreach (char c; s)
+        if (!identifierByte(c))
             return false;
     return true;
+}
+
+private bool identifierByte(char c) pure nothrow @nogc =>
+    c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+    || c == '_' || c == '.' || c == '+' || c == '-';
+
+package bool validPair(scope const(char)[] key, scope const(char)[] value) pure nothrow @nogc
+{
+    if (!key.length)
+        return false;
+    foreach (char c; key)
+        if (c < 'a' || c > 'z')
+            return false;
+    foreach (char c; value)
+        if (!identifierByte(c) && c != ',' && c != '/' && c != '=')
+            return false;
+    return true;
+}
+
+package size_t delimiter(scope const(char)[] s, char separator) pure nothrow @nogc
+{
+    foreach (i, char c; s)
+        if (c == separator)
+            return i;
+    return s.length;
+}
+
+// Accept omitted padding, never partial padding or padding inside the text.
+package ptrdiff_t decodeLine(scope const(char)[] src, scope char[] dst) pure nothrow @nogc
+{
+    foreach (i, char c; src)
+        if (c == '=' && (src.length % 4 || i + 2 < src.length || src[$ - 1] != '='))
+            return -1;
+    const n = decodeBase64Lenient(src, cast(ubyte[]) dst);
+    return n < 0 || !isOscText(dst[0 .. n]) ? -1 : n;
 }
 
 /**
@@ -512,15 +564,8 @@ size_t parseOpenRequest(scope const(char)[] payload, ref char[maxOpenTargetBytes
     enum verb = "open;";
     if (args.length <= verb.length || args[0 .. verb.length] != verb)
         return 0;
-    ubyte[maxOpenTargetBytes] raw;
-    const n = decodeBase64Lenient(args[verb.length .. $], raw[]);
-    if (n <= 0)
-        return 0;
-    const text = cast(const(char)[]) raw[0 .. n];
-    size_t len;
-    if (!appendSanitized(text, dst[], len) || len != text.length)
-        return 0; // a control character or ill-formed text: not a path we take
-    return len;
+    const n = decodeBase64Lenient(args[verb.length .. $], cast(ubyte[]) dst[]);
+    return n > 0 && isOscText(dst[0 .. n]) ? cast(size_t) n : 0;
 }
 
 ///
@@ -631,7 +676,7 @@ private NotifyOutcome parseKitty(scope const(char)[] args, ref KittyNotifyAssemb
         switch (kv[0])
         {
             case 'i':
-                if (!isIdentifier(v))
+                if (v.length > maxNotifyIdBytes || !isIdentifier(v))
                     return NotifyOutcome.none;
                 id = meta[kvStart + 2 .. j]; // `v`, sliced from the longer-lived `meta`
                 break;

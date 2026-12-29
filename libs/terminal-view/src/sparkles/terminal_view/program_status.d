@@ -2,59 +2,14 @@
 module sparkles.terminal_view.program_status;
 
 import sparkles.base.buffer : HeapBuffer;
-import sparkles.base.text.utf8 : utf8SequenceLength;
-import sparkles.terminal_view.osc_scan : decodeBase64Lenient;
+import sparkles.base.text.readers : readInteger;
+
+import sparkles.terminal_view.osc_scan : decodeLine, delimiter, isIdentifier, validPair;
 
 @safe pure nothrow @nogc:
 
 enum ProgramState : ubyte { idle, working, done, blocked, error }
 enum BlockedKind : ubyte { unspecified, permission, question, auth }
-
-package bool segmentByte(char c) =>
-    c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
-    || c == '_' || c == '.' || c == '+' || c == '-';
-
-package bool validPair(scope const(char)[] k, scope const(char)[] v)
-{
-    if (!k.length)
-        return false;
-    foreach (char c; k)
-        if (c < 'a' || c > 'z')
-            return false;
-    foreach (char c; v)
-        if (!segmentByte(c) && c != ',' && c != '/' && c != '=')
-            return false;
-    return true;
-}
-
-// Accept omitted padding, never partial padding or padding inside the text.
-package ptrdiff_t decodeLine(scope const(char)[] src, scope char[] dst)
-{
-    foreach (i, char c; src)
-        if (c == '=' && (src.length % 4 || i + 2 < src.length || src[$-1] != '='))
-            return -1;
-    const n = decodeBase64Lenient(src, cast(ubyte[]) dst);
-    if (n < 0)
-        return -1;
-    const text = dst[0 .. n];
-    for (size_t i; i < text.length;)
-    {
-        const len = text[i] < 128 ? 1 : utf8SequenceLength(text, i);
-        if (!len || text[i] < ' ' || text[i] == 127
-            || (text[i] == 0xc2 && text[i+1] <= 0x9f))
-            return -1;
-        i += len;
-    }
-    return n;
-}
-
-package size_t delimiter(scope const(char)[] s, char delimiter)
-{
-    foreach (i, char c; s)
-        if (c == delimiter)
-            return i;
-    return s.length;
-}
 
 private const(char)[] trim(return scope const(char)[] s)
 {
@@ -65,20 +20,23 @@ private const(char)[] trim(return scope const(char)[] s)
     return s;
 }
 
-private bool pathValid(scope const(char)[] path, uint depth)
+// A malformed path can be superseded by a later id. A size limit applies
+// to every pair, even when a later id would otherwise win.
+private bool pathWithinLimits(scope const(char)[] path, out bool valid)
 {
-    size_t len;
-    foreach (char c; path)
+    valid = true;
+    foreach (level; 0 .. 8)
     {
-        if (c == '/' && len && depth > 1)
-        {
-            --depth;
-            len = 0;
-        }
-        else if (!segmentByte(c) || ++len > 32)
+        const n = delimiter(path, '/');
+        if (n > 32)
             return false;
+        if (!n || !isIdentifier(path[0 .. n]))
+            valid = false;
+        if (n == path.length)
+            return true;
+        path = path[n + 1 .. $];
     }
-    return len != 0;
+    return false;
 }
 
 /// A report owns its bytes. Empty id denotes the root, -1 indeterminate progress.
@@ -138,21 +96,13 @@ private bool parse(scope const(char)[] body, out ProgramStatus r, out bool clear
                     v == "question" ? BlockedKind.question : BlockedKind.unspecified;
                 break;
             case "progress":
-                int p = v.length ? 0 : -1;
-                foreach (char c; v)
-                {
-                    if (c < '0' || c > '9' || (p = p * 10 + c - '0') > 100)
-                    {
-                        p = -1;
-                        break;
-                    }
-                }
-                r.progress = p;
+                const(char)[] rest = v;
+                const p = readInteger!uint(rest);
+                r.progress = p.hasValue && !rest.length && p.value <= 100 ? cast(int) p.value : -1;
                 break;
             case "id":
-                if (v.length > r.idBytes.length)
+                if (v.length > r.idBytes.length || !pathWithinLimits(v, validId))
                     return false;
-                validId = pathValid(v, 8);
                 r.idBytes[0 .. v.length] = v[];
                 r.idLen = v.length;
                 break;
@@ -160,7 +110,7 @@ private bool parse(scope const(char)[] body, out ProgramStatus r, out bool clear
                 if (v.length > r.appBytes.length)
                     return false;
                 r.appBytes[0 .. v.length] = v[];
-                r.appLen = pathValid(v, 1) ? v.length : 0;
+                r.appLen = isIdentifier(v) ? v.length : 0;
                 break;
             case "msg":
             case "title":
@@ -297,11 +247,17 @@ struct ProgramStatuses
     s.report("state=idle:broken: state = blocked :future=1:progress=101:kind=auth:title=SGk=");
     static immutable invalid = ["state=clear:id=", "state=clear:id=bad//path", "state=future",
         "state=clear:msg=AQ==", "state=idle:msg=woA=", "state=done:title=/w==",
-        "state=done:msg=Zg=:msg=Zg=="];
+        "state=done:msg=Zg=:msg=Zg==",
+        "state=done:id=a/b/c/d/e/f/g/h/i:id=ok",
+        "state=done:id=123456789012345678901234567890123:id=ok"];
     foreach (bad; invalid)
         s.report(bad);
     assert(s.generation == 1 && s.records[0].kind == BlockedKind.auth);
     assert(s.records[0].progress == -1 && s.records[0].title == "Hi");
+    s.report("state=working:progress=100x:id=bad//path:id=a/b/c/d/e/f/g/h");
+    assert(s.records.length == 2 && s.records[1].progress == -1);
+    s.report("state=working:progress=429496729600");
+    assert(s.records[0].progress == -1);
 }
 
 ///
