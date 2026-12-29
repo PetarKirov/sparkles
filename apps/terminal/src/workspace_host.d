@@ -245,6 +245,61 @@ struct WorkspaceHost
     import activity : Indicator;
     import settings : ProgramStatusConfig;
     ProgramStatusConfig programStatus;
+    import activity_page : ActivityRow;
+    ActivityRow[][uint] activities;
+    private MonoTime nextAlert;
+    private int[string][uint] previousStates;
+
+    private void updateActivity(PaneId id) @system
+    {
+        import activity : displayLine;
+        import core.time : seconds;
+        import sparkles.terminal_view.notification_log : routeNotification;
+        import sparkles.terminal_view.program_status : ProgramState;
+        import std.conv : text;
+
+        auto tv = pool.byId(id);
+        if (tv is null)
+            return;
+        auto store = &tv.s.protocol.statuses;
+        ActivityRow[] rows;
+        int[string] current;
+        const old = previousStates.get(id, null);
+        foreach (ref r; store.records)
+        {
+            Indicator mark;
+            mark.consider(r, 0);
+            const name = r.id.idup;
+            string title = text("Pane ", id, " · ", mark.decorate(text(r.state)));
+            const app = store.effectiveApp(r.id);
+            if (app.length)
+                title ~= " · " ~ app;
+            if (name.length)
+                title ~= " / " ~ name;
+            if (r.title.length)
+                title ~= " · " ~ displayLine(r.title);
+            if (r.message.length)
+                title ~= " · " ~ displayLine(r.message);
+            rows ~= ActivityRow(id, title, mark.rank);
+            current[name] = r.state;
+            if (programStatus.notify && r.state != ProgramState.idle && r.state != ProgramState.working
+                && old.get(name, -1) != r.state && MonoTime.currTime >= nextAlert
+                && tv.opts.hooks.notify !is null)
+            {
+                nextAlert = MonoTime.currTime + 5.seconds;
+                Notification n;
+                // The ordinary notification path logs its title. Keep all
+                // program-provided text on the in-process Activity page.
+                n.appendTitle(text("Pane ", id, " · ", r.state));
+                n.appendBody("Open Activity for details");
+                tv.opts.hooks.notify(n, routeNotification(tv.opts.policy.notifyWhen,
+                    tv.opts.visible && tv.seen));
+            }
+        }
+        previousStates[id] = current;
+        activities[id] = rows;
+        repaint = true;
+    }
     private ulong[PaneId] acknowledged;
 
     private Indicator indicator(PaneId id) @system
@@ -1347,7 +1402,7 @@ struct WorkspaceHost
         import sparkles.base.logger : trace;
 
         o.hooks.titleChanged = (scope const(char)[] t) { trace(i"pane $(id): title \"$(t)\""); };
-        o.hooks.programStatusChanged = () { self.repaint = true; };
+        o.hooks.programStatusChanged = () { self.updateActivity(id); };
         // What the pane asks of the user (`TPR19`, `TPR21`) goes on the
         // surface stack; what it says goes in a toast (`TPR9`, `TPR20`).
         auto inner = o.hooks.notify;
@@ -1704,6 +1759,8 @@ struct WorkspaceHost
         banners.remove(id);
         restoredCommand.remove(id);
         acknowledged.remove(id);
+        activities.remove(id);
+        previousStates.remove(id);
         if (owner !is null)
             owner.close(id);
         else
@@ -2164,7 +2221,7 @@ struct WorkspaceHost
         const rows = theme.targetRows > 2 ? theme.targetRows : 2;
         Rect openerRect;
         Rect panelRect;
-        auto tabs = treeTabs();
+        auto tabs = treeTabs(compact: !pill);
         const ids = OpenerHits.ask(hits, tabs.length);
         if (pill)
         {
@@ -2763,7 +2820,7 @@ struct WorkspaceHost
     }
 
     /// The tabs and panes, as the opener and the tree show them (`TSS12`).
-    TreeTab[] treeTabs() @system
+    TreeTab[] treeTabs(bool compact = false) @system
     {
         TreeTab[] tabs;
         foreach (ti, ref t; ws.tabs)
@@ -2800,6 +2857,10 @@ struct WorkspaceHost
             foreach (ref p; tab.panes)
                 if (p.id == lead)
                     tab.icon = p.icon;
+            // The narrow rail has no title. The tree and pill retain the
+            // program's own icon, with the full status beside the title.
+            if (compact && strongest.rank)
+                tab.icon = strongest.glyph;
             tabs ~= tab;
         }
         return tabs;
@@ -3772,6 +3833,7 @@ struct WorkspaceHost
     void forward(H)(ref H h, in KeyEvent k) @system
     {
         import sparkles.input : Event;
+        import sparkles.input.events : KeyAction;
 
         // A viewer pane has no program: its keys are the viewer's, and
         // `q`/`Esc` close it (`TDV6`).
@@ -3797,7 +3859,7 @@ struct WorkspaceHost
             if (tv.s.terminal !is null && !tv.s.childExited)
             {
                 const gen = tv.s.protocol.statuses.generation;
-                if (gen && acknowledged.get(ws.focused, 0UL) != gen)
+                if (k.action != KeyAction.release && gen && acknowledged.get(ws.focused, 0UL) != gen)
                 {
                     acknowledged[ws.focused] = gen;
                     repaint = true;
@@ -3964,6 +4026,7 @@ struct WorkspaceHost
             case TermCommand.openAbout:
             case TermCommand.openLogs:
             case TermCommand.openNotifications:
+            case TermCommand.openActivity:
                 import pages : openPage;
 
                 openPage(this, c.cmd);
@@ -4085,6 +4148,53 @@ import sparkles.input : KeyEvent, PointerEvent, WheelEvent;
     assert(exitActionFor(OnExit.prompt, false, 0) == ExitAction.prompt);
     assert(exitActionFor(OnExit.close, true, 0) == ExitAction.prompt);
     assert(exitActionFor(OnExit.hold, true, 1) == ExitAction.hold);
+}
+
+/// A hidden pane can raise an alert, but a progress update or another
+/// task inside the rate limit cannot trigger another interruption.
+@("workspace_host.activity.transitionsAndPrivacy")
+@system unittest
+{
+    import sparkles.terminal_view.osc_query : OscScanner;
+    import sparkles.terminal_view.protocols : observeOsc;
+    import std.algorithm.searching : canFind;
+
+    auto h = new WorkspaceHost;
+    scope (exit) h.pool.closeAll();
+    assert(h.start("/", null));
+    const id = h.ws.focused;
+    auto tv = h.focusedView();
+    tv.opts.visible = false;
+    const originalIcon = h.treeTabs()[0].icon;
+    int alerts;
+    tv.opts.hooks.notify = (in Notification n, NotificationRoute route) {
+        assert(route == NotificationRoute.system);
+        assert(!n.title.canFind("secret") && !n.body.canFind("secret"));
+        ++alerts;
+    };
+    void report(string fields)
+    {
+        OscScanner sc;
+        sc.payload ~= "7501;" ~ fields;
+        observeOsc(tv.s.protocol, sc, -1);
+        tv.opts.hooks.programStatusChanged();
+    }
+    report("state=done");
+    assert(!alerts);
+    h.programStatus.notify = true;
+    report("state=blocked:msg=c2VjcmV0");
+    assert(alerts == 1 && h.activities[id][0].label.canFind("secret"));
+    assert(h.treeTabs(compact: true)[0].icon == "?");
+    assert(h.treeTabs()[0].icon == originalIcon);
+    report("state=error:id=b");
+    assert(alerts == 1);
+    h.nextAlert = MonoTime.init;
+    report("state=blocked:progress=45");
+    assert(alerts == 1);
+    report("state=done:id=b");
+    assert(alerts == 2);
+    h.closePane(id);
+    assert(id !in h.activities && id !in h.previousStates);
 }
 
 @("workspace_host.reportConfigWarnings.onceEach")

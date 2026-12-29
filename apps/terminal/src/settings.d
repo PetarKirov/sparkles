@@ -447,6 +447,8 @@ struct ProgramStatusConfig
     bool showInTabs = true;
     @Description("Show program activity beside pane titles.")
     bool showInPaneHeaders = true;
+    @Description("Notify on blocked, completed and failed tasks using the notification policy.")
+    bool notify;
 }
 
 /// ditto

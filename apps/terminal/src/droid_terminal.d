@@ -466,6 +466,9 @@ struct DroidTerminal
         foreach (id, tv; host.pool)
         {
             tv.opts.policy = base.policy;
+            tv.s.protocol.statusDisabled = !config.effective.programStatus.enabled;
+            if (tv.s.protocol.statusDisabled)
+                tv.s.protocol.statuses.reset();
             tv.opts.scrollbackLimit = base.scrollbackLimit;
         }
         useColors(base.colors);
@@ -623,7 +626,8 @@ struct DroidTerminal
                 TermCommand.zoomPane,
                 TermCommand.closePane, TermCommand.promptRerun, TermCommand.promptShell,
                 TermCommand.promptClose, TermCommand.tabTree, TermCommand.sessions, TermCommand.openAbout,
-                TermCommand.openLogs, TermCommand.openNotifications, TermCommand.showCredits:
+                TermCommand.openLogs, TermCommand.openNotifications, TermCommand.openActivity,
+                TermCommand.showCredits:
                 break;
         }
     }

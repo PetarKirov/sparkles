@@ -526,6 +526,7 @@ string iconOf(TermCommand c) @safe pure nothrow @nogc
         case TermCommand.openAbout: return iconText(ActionIcon.about);
         case TermCommand.openLogs: return iconText(ActionIcon.logs);
         case TermCommand.openNotifications: return iconText(ActionIcon.notifications);
+        case TermCommand.openActivity: return "◐";
         case TermCommand.showCredits: return iconText(ActionIcon.credits);
         case TermCommand.openSettings: return iconText(ActionIcon.settings);
         default: return "·";

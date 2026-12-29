@@ -332,7 +332,8 @@ struct DesktopTerminal
                 TermCommand.zoomPane,
                 TermCommand.closePane, TermCommand.promptRerun, TermCommand.promptShell,
                 TermCommand.promptClose, TermCommand.tabTree, TermCommand.sessions, TermCommand.openAbout,
-                TermCommand.openLogs, TermCommand.openNotifications, TermCommand.showCredits:
+                TermCommand.openLogs, TermCommand.openNotifications, TermCommand.openActivity,
+                TermCommand.showCredits:
                 break;
         }
     }
