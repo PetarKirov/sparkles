@@ -84,14 +84,14 @@ a host execution. [TPF8](./profiles.md) governs named profile integration.
 
 ## Verification
 
-| Requirement | Status  | Evidence                                                                                                                                                  |
-| ----------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TRS1–TRS3   | partial | `program_resume.upstreamVectorsAndReplay`, `program_resume.strictRejectionAndEmptyArgs`, `terminal_view.component.resumePerPtyAndAuthenticatedWithdrawal` |
-| TRS4–TRS6   | partial | `resume.privateSingleUseAndLiteralArguments`, `resume_page.explicitConsentOnly`, `resume.trustRequiresExactContextVectorAndDirectory`                     |
-| TRS4–TRS5   | partial | `workspace_host.resume.independentOffersAndDisabledRestore`                                                                                               |
-| TRS4        | partial | `resume.claimRejectsLinksAndSpecialFiles`                                                                                                                 |
-| TRS6        | partial | `resume.bashReadsDataOnceAfterStartup`, `resume.guestPathsStayInTheGuest`                                                                                 |
+| Requirement | Status  | Evidence                                                                                                                                                                                                                                                                                                |
+| ----------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TRS1–TRS3   | partial | `child_env.privateToken`, `program_resume.upstreamVectorsAndReplay`, `program_resume.strictRejectionAndEmptyArgs`, `program_resume.minimumCapacityOwnerIsolationAndReplay`, `terminal_view.component.resumePerPtyAndAuthenticatedWithdrawal`. PID reuse and elevated sessions still need native checks. |
+| TRS4        | partial | `resume.privateSingleUseAndLiteralArguments`, `resume.claimRejectsLinksAndSpecialFiles`. The two-process restore check covers desktop Linux. Power loss during a write remains untested.                                                                                                                |
+| TRS5        | partial | `workspace_host.resume.independentOffersAndDisabledRestore`, `resume_page.explicitConsentOnly`, `resume_page.longArgumentsAreVisibleInFull`, `resume.trustRequiresExactContextVectorAndDirectory`. Touch approval has emulator coverage only.                                                           |
+| TRS6        | partial | `resume.bashReadsDataOnceAfterStartup`, `resume.guestPathsStayInTheGuest`. The desktop check covers Bash, sh and fish. Physical Android devices remain unverified.                                                                                                                                      |
 
+See the [evidence ledger](./testing.md#evidence-ledger) for platform results.
 The restart check kills the application after the private file appears.
 Restart once and decline, then repeat and accept. A marker must appear only
 after consent. A further restart must offer nothing without a new report.

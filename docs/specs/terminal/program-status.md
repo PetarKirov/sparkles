@@ -56,12 +56,13 @@ workspace. The alert carries the pane and state only.
 
 ## Verification
 
-| Requirement | Status  | Evidence                                                                                                                         |
-| ----------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| TPS1–TPS2   | partial | `program_status.atomicValidation`, `program_status.evictLeastRecentlyUpdated`, `protocol_oracle.programStatus.orderAndLifecycle` |
-| TPS3–TPS4   | partial | `activity.priorityAndAcknowledgement`, `activity.disarmDirectionOverrides`, `activity_page.highestPriorityFocusesOrigin`         |
-| TPS4        | partial | `workspace_host.activity.transitionsAndPrivacy`, `activity.batchPriorityAndLifetime`                                             |
+| Requirement | Status  | Evidence                                                                                                                                                                                                                                                                      |
+| ----------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TPS1–TPS2   | partial | `program_status.atomicValidation`, `program_status.evictLeastRecentlyUpdated`, `program_status.replaceHierarchyAndLifetime`, `protocol_oracle.programStatus.orderAndLifecycle`. The recording PTY still needs an exit with both transient and persistent records.             |
+| TPS3        | partial | `protocol_oracle.programStatus.wireLimitAndDisabled` covers coalescing and withdrawal. Delivery to hidden tabs has a desktop check only.                                                                                                                                      |
+| TPS4        | partial | `activity.priorityAndAcknowledgement`, `activity.disarmDirectionOverrides`, `activity_page.highestPriorityFocusesOrigin`, `workspace_host.activity.transitionsAndPrivacy`, `activity.batchPriorityAndLifetime`. A held press through a reorder still needs a physical device. |
 
+See the [evidence ledger](./testing.md#evidence-ledger) for platform results.
 The device check is a blocked child in a background tab: select its Activity
 row, check focus, let the task finish and check that a key acknowledges the
 mark. A second blocked update within five seconds must produce no second alert.
