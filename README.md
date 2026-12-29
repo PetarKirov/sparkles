@@ -1049,6 +1049,7 @@ dub run --single libs/core-cli/examples/layout.d
 dub run --single libs/core-cli/examples/prompts.d       # interactive
 dub run --single libs/core-cli/examples/live-tasklist.d # animated
 dub run --single libs/core-cli/examples/resumable-pipeline.d # simulated release; try -- --trace
+dub run --single libs/core-cli/examples/terminal-protocols.d # press g for the guided tour
 dub run --single libs/base/examples/term-caps.d
 ```
 

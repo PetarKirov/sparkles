@@ -23,6 +23,31 @@ Append `-- --trace` for a transcript or `-- --auto --interval 20` for a
 quick run. With output piped, the simulation makes the same choices as
 `--auto` and prints only the transition log.
 
+## Explore individual sequences
+
+Run `dub run --single libs/core-cli/examples/terminal-protocols.d -- --trace`
+in a disposable tab. The trace shows the actual replies to the status,
+colour and device queries. Press `g` for the tour or a number for one
+experiment. Enter advances, `t` toggles tracing at the menu and `q` quits.
+
+- **1–2**: Watch two workers inherit their parent's application ID, retry
+  an error and clear the subtree. Compare OSC 9;4 with the three kinds of
+  blocked status. The authentication example asks for no credentials.
+- **3**: Leave an offer pending while you restart the terminal, or press
+  Enter to send a signed withdrawal. Approval starts a new process at
+  `--resume checkpoint`.
+- **4–6**: Inspect the title, directory and hyperlink, choose a notification
+  protocol or change your colour scheme while the program listens for reports.
+  The terminal decides which effects to display. A title can persist if the
+  emulator lacks a title stack.
+- **7–8**: Try a shell prompt boundary, full reset or clipboard write. These
+  ask first. A prompt clears transient records across the pane. A full reset
+  erases the screen and all status records. The clipboard test writes only
+  the displayed sample and never requests clipboard contents.
+
+`--auto` skips notifications, prompt marks, reset and clipboard writes.
+Redirect output for a plain walkthrough that sends no sequences.
+
 ## Send a report
 
 `sparkles.core_cli.program_protocol` writes complete sequences to an output
