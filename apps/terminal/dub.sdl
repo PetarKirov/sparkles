@@ -16,6 +16,7 @@ dependency "sparkles:base" path="../.."
 dependency "sparkles:ghostty" path="../.."
 dependency "sparkles:raylib-text" path="../.."
 dependency "sparkles:terminal-view" path="../.."
+dependency "sparkles:rex" path="../.."
 dependency "sparkles:ui-app" path="../.."
 // Named so its configuration can be selected: dub ignores a `subConfiguration`
 // for a package that is not a direct dependency.

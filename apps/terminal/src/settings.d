@@ -146,6 +146,79 @@ enum OpenTarget : ubyte
     external,
 }
 
+// Rex (`TRX`).
+
+/// `TRX2`: how a saved host routes to its server.
+enum RexRoute : ubyte
+{
+    /// Connect directly to the endpoint.
+    direct,
+    /// Use the built-in Tailscale node (later slice).
+    builtin,
+}
+
+/// `TRX8`: where a new Rex tab starts.
+enum RexNewTabCwd : ubyte
+{
+    /// The focused pane's directory.
+    inherit,
+    /// The host's home directory.
+    home,
+    /// `rex.workspace.newTabCwdPath`.
+    custom,
+}
+
+/// `TRX8`: when closing a Rex pane or tab asks first.
+enum RexCloseConfirm : ubyte
+{
+    always,
+    @WireName("if_program") ifProgram,
+    never,
+}
+
+/// `TRX8`: the Undo Close window.
+enum RexUndoClose : ubyte
+{
+    off,
+    @WireName("30s") sec30,
+    @WireName("1m") min1,
+    @WireName("2m") min2,
+    @WireName("5m") min5,
+}
+
+/// `TRX7`: which terminal theme the client declares to the server.
+enum RexThemeChoice : ubyte
+{
+    @WireName("follow_server") followServer,
+    @WireName("rex_default") rexDefault,
+    @WireName("follow_chrome") followChrome,
+    named,
+}
+
+/// `TRX7`: how typed input is echoed locally.
+enum RexLocalEcho : ubyte
+{
+    off,
+    adaptive,
+    always,
+}
+
+/// `TRX7`: where a selection's foreground or background comes from.
+enum RexSelectionColor : ubyte
+{
+    theme,
+    foreground,
+    background,
+}
+
+/// `TRX7`: how links that ask to open an app are handled.
+enum RexAppLinks : ubyte
+{
+    @WireName("ask_first") askFirst,
+    @WireName("always_open") alwaysOpen,
+    @WireName("never_open") neverOpen,
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Platform defaults (declared once, here).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -439,6 +512,211 @@ struct ScrollbarConfig
     ScrollbarWidth touchWidth = ScrollbarWidth.thin;
 }
 
+/// `TRX2`: one saved Rex host.
+@WireSection
+struct RexHostConfig
+{
+    @Description("Stable host id used by workspace state and SSH keys; empty derives from endpoint.")
+    string id;
+
+    @Description("Host display name.")
+    string label;
+
+    @Description("unix:///path.sock, ws://host:port, wss://host:port, http(s)://..., or ssh://user@host[:port][/socket].")
+    string endpoint;
+
+    @Description("Default shell for new sessions, tabs and splits on this host; empty uses the server login shell.")
+    string shell;
+
+    @Description("Accept remote-control actions from this host.")
+    bool remoteControl = false;
+
+    @Description("Allow Lua prompts from this host.")
+    bool prompts = true;
+
+    @Description("Connect only on demand, for hardware keys; pauses automatic retries.")
+    bool pauseRetries = false;
+
+    @Description("SSH login name when not written in the endpoint.")
+    string sshUser;
+
+    @Description("SSH key id or path used for this host; secrets stay in the platform secret store.")
+    string sshKey;
+
+    @Description("Pinned SSH host-key fingerprint (SHA256:...); empty asks on first connect.")
+    string sshHostKey;
+
+    @Description("Per-host connection timeout in ms; 0 uses rex.connection.connectTimeoutMs.")
+    int connectTimeoutMs = 0;
+
+    @Description("Tailscale route: direct or builtin (builtin reserved for later).")
+    RexRoute route = RexRoute.direct;
+}
+
+/// `TRX2`: SSH settings shared by saved hosts.
+@WireSection
+struct RexSshConfig
+{
+    @Description("SSH agent socket path; empty uses SSH_AUTH_SOCK.")
+    string agent;
+}
+
+/// `TRX3`–`TRX4`: connection and retry settings.
+@WireSection
+struct RexConnectionConfig
+{
+    @Description("Control connection timeout in ms.")
+    int connectTimeoutMs = 8000;
+
+    @Description("Request timeout in ms.")
+    int requestTimeoutMs = 8000;
+
+    @Description("Reconnect automatically after transport loss.")
+    bool reconnect = true;
+
+    @Description("Delay between reconnect attempts in ms.")
+    int retryDelayMs = 3000;
+
+    @Description("Keep data streams and the control connection alive with pings.")
+    bool keepalive = true;
+}
+
+/// `TRX8`: workspace and close policy for Rex sessions.
+@WireSection
+struct RexWorkspaceConfig
+{
+    @Description("Follow the server's active window and focused block.")
+    bool followFocus = false;
+
+    @Description("Allow commands and events to switch session and tab.")
+    bool allowSessionTabSwitching = true;
+
+    @Description("New tab working directory: inherit, home or custom.")
+    RexNewTabCwd newTabCwd = RexNewTabCwd.inherit;
+
+    @Description("Absolute path on the host for newTabCwd = custom.")
+    string newTabCwdPath;
+
+    @Description("Generate tab and pane titles from the foreground program and directory when no label is set.")
+    bool generatedTitles = false;
+
+    @Description("When closing a pane, tab or session asks first: always, if_program or never.")
+    RexCloseConfirm closeConfirm = RexCloseConfirm.always;
+
+    @Description("Undo Close time limit: off, 30s, 1m, 2m or 5m.")
+    RexUndoClose undoClose = RexUndoClose.min1;
+
+    @Description("Restore the last selected host, session, tab and pane on launch.")
+    bool restoreLast = true;
+
+    @Description("Show tab numbers.")
+    bool tabNumbers = false;
+
+    @Description("Show activity in tabs.")
+    bool showActivity = true;
+}
+
+/// `TRX7`: local display and server-theme policy for Rex panes.
+@WireSection
+struct RexTerminalConfig
+{
+    @Description("Theme declared to the server: follow_server, rex_default, follow_chrome or named.")
+    RexThemeChoice theme = RexThemeChoice.followServer;
+
+    @Description("Theme name when theme = named.")
+    string themeName;
+
+    @Description("Local echo: off, adaptive or always.")
+    RexLocalEcho localEcho = RexLocalEcho.off;
+
+    @Description("Keep program-set cell backgrounds.")
+    bool keepProgramBackground = false;
+
+    @Description("Copy on selection.")
+    bool copyOnSelection = false;
+
+    @Description("Own PRIMARY selection.")
+    bool primarySelection = false;
+
+    @Description("Shift+middle click pastes.")
+    bool shiftMiddleClickPaste = false;
+
+    @Description("Selection foreground source.")
+    RexSelectionColor selectionForeground = RexSelectionColor.theme;
+
+    @Description("Selection background source.")
+    RexSelectionColor selectionBackground = RexSelectionColor.theme;
+
+    @Description("Show recent paths in the path browser.")
+    bool showRecentPaths = true;
+
+    @Description("Scroll speed multiplier (0.25 to 5.0).")
+    float scrollMultiplier = 1.0;
+
+    @Description("How app links open: ask_first, always_open or never_open.")
+    RexAppLinks linksOpenApps = RexAppLinks.askFirst;
+}
+
+/// `TRX9`: activity and notification policy for Rex programs.
+@WireSection
+struct RexActivityConfig
+{
+    @Description("Notify on working state.")
+    bool working = false;
+
+    @Description("Notify on blocked/needs-input state.")
+    bool blocked = true;
+
+    @Description("Notify on error.")
+    bool error = true;
+
+    @Description("Notify on done.")
+    bool done = true;
+
+    @Description("Pass through program desktop notifications.")
+    bool programMessages = true;
+
+    @Description("Play activity sounds where available.")
+    bool sounds = false;
+}
+
+/// `TRX10`: Tailscale settings, reserved until Tailscale support lands.
+@WireSection
+struct RexTailscaleConfig
+{
+    @Description("Use the built-in Tailscale node when available.")
+    bool builtin = false;
+}
+
+/// `TRX2`, `TRX11`: the Rex configuration section.
+@WireSection
+struct RexConfig
+{
+    @Description("Saved Rex hosts.")
+    RexHostConfig[] hosts;
+
+    @Description("Client label shown to servers; empty uses hostname.")
+    string clientLabel;
+
+    @Description("Sync shared hosts from the connected server's hosts.list.")
+    bool syncSharedHosts = true;
+
+    @Description("Layer this computer's Rex config over other hosts (future).")
+    bool localRexConfig = true;
+
+    @Description("Pass --session-naming to rex skill setup (future).")
+    bool agentSessionNaming = false;
+
+    @Description("Download directory; empty uses the platform download folder.")
+    string downloadDirectory;
+
+    RexConnectionConfig connection;
+    RexWorkspaceConfig workspace;
+    RexTerminalConfig terminal;
+    RexActivityConfig activity;
+    RexSshConfig ssh;
+    RexTailscaleConfig tailscale;
+}
 /// The whole configuration (`TCF1`). `TerminalConfig.init` is the defaults
 /// layer.
 struct TerminalConfig
@@ -471,6 +749,8 @@ struct TerminalConfig
     /// (`TKM8`). Contexts are `overlay` and `pane`; `leader` spells the leader.
     @Description("Key bindings over the defaults: context, chord path, command or null.")
     KeysConfig keys;
+    @Section("Rex")
+    RexConfig rex;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -1,0 +1,210 @@
+---
+status: accepted
+owner: sparkles:terminal
+reviewed: 2026-12-29
+---
+
+# Rex remote terminals (`TRX`)
+
+## Abstract
+
+`sparkles:terminal` can attach to a Rex server and present its sessions in the
+same workspace as local panes. A Rex server owns the shells, their processes,
+the layout of tabs and splits, and the terminal streams; the app is a client
+that mirrors them. The protocol lives in `sparkles:rex`, the pane mirror in
+`sparkles:terminal-view`, and the host, workspace and settings integration in
+`apps/terminal`.
+
+## Introduction
+
+A terminal is useful on one machine, but people often have a shell running on
+another: a desktop in the room, a server in a tailnet, a phone that wants to
+join the same session. Rex exposes those sessions over a WebSocket control
+protocol and per-block data streams carrying Ghostty snapshots and live VT
+output. The reference clients show the model: a server has sessions; a session
+has windows (tabs), layers and blocks (panes); a terminal block has a data
+connection, input methods, ownership and status events.
+
+Sparkles already has the emulator, the workspace, the settings page and the
+transport seams. The hard part is keeping one authority: the server owns the
+layout, while the app owns its chrome, input and local panes. Mirroring a
+remote terminal means suppressing the local pty's answers, feeding the
+snapshot and live bytes into the same `TerminalView`, and mapping server
+windows and blocks onto the existing tabs and panes without inventing layout.
+
+This page specifies the first slice: desktop and Android WebSocket and Unix
+socket connections, session attach and view, tiled terminal blocks, the remote
+mirror, basic input, resize and ownership, the `rex` configuration section and
+host editing. SSH, Tailscale, uploads, downloads, ports, program resume and Lua
+actions follow in later slices. The wire protocol is specified here; the
+terminal's own configuration, keymap and session pages keep their
+responsibilities.
+
+## 1. Endpoints and hosts (`TRX1`)
+
+**TRX1: Endpoint vocabulary.** An endpoint **must** be one of:
+
+- `unix:///absolute/path.sock`, with percent escapes decoded in the path, or a
+  bare absolute path;
+- `ws://host[:port]`, `http://host[:port]`, `tcp://host:port` for a plaintext
+  WebSocket, defaulting to port 80 for `ws://` and `http://`;
+- `wss://host[:port]`, `https://host[:port]` for TLS, defaulting to port 443;
+- `ssh://[user@]host[:port][/socket]` for the later SSH slice.
+
+Scheme and host names **must** be lower-cased and canonicalized; default ports
+and a trailing slash are dropped from the canonical spelling. A WebSocket
+endpoint with a path, query or fragment is refused. IPv6 hosts are bracketed.
+`REX_SERVER`, when non-blank, overrides the default local endpoint; otherwise
+Linux uses `$XDG_RUNTIME_DIR/rex/server.sock` (or `/run/user/<uid>/rex/server.sock`)
+and macOS uses `~/Library/Application Support/rex/server.sock`.
+
+**TRX2: Host configuration.** A saved Rex host **must** carry a stable id, a
+label, an endpoint, an optional default shell, remote-control and prompt flags,
+SSH fields and a connection timeout. Non-secret host fields live in
+`config.json` under `rex.hosts`; the host id keys runtime state and platform
+secrets. An endpoint override from the command line or `REX_SERVER` **must**
+not be written into `config.json`.
+
+## 2. Control connection (`TRX3`–`TRX4`)
+
+**TRX3: Handshake.** The control connection **must** open `/api/control` with
+subprotocol `rex.control.v1`. The client **must** send a `hello` under 512 bytes
+within five seconds, advertising API revision 64 and minimum 0, with its client
+name, platform, version, optional label and optional reconnect token. The
+server's first message **must** be a `welcome` with protocol `rex.control.v1` and
+a nonzero `limits.max_message_bytes`; any other first message is refused. The
+negotiated `api_revision` **must** be within the offered range.
+
+**TRX4: Ordering and reconnect.** Requests **must** carry nonempty string ids;
+responses **must** be matched by id, with server errors surfaced as API errors.
+The client **must** queue events in arrival order. A response's `seq` is the
+last event queued before the request started: the caller applies the response's
+view first, then skips events with `seq <= response.seq`, and applies later
+events idempotently. A `session_view_changed` event carries only a revision, so
+the client **must** fetch `session.view` when the revision is higher than the
+held view. On reconnect the client **must** send the latest reconnect token,
+reload every session view, and resume data streams where possible. Input
+**must** not be replayed across a disconnect.
+
+## 3. Sessions, windows, layers and blocks (`TRX5`)
+
+**TRX5: Server-authoritative view.** The client **must** treat `session.bootstrap`
+and `session.view` as authoritative: windows are tabs in view order, tiled
+layers define pane splits and ratios, floating layers sit over tiled content,
+zoomed blocks fill the window, and blocks are panes. `session.bootstrap` with
+event scope `all` attaches the selected session or the requested session ids.
+The client **must** ignore unknown fields and events. A block with `ui`
+containing `terminal` is a terminal pane; an older server's blocks are
+classified by creator `com.superlogical.terminal`. Detached blocks belong in a
+block list, not a tab.
+
+## 4. Terminal data stream (`TRX6`)
+
+**TRX6: Data handshake and framing.** For an attached terminal block the client
+**must** request `data.connect` with `data_ref_id = "terminal"` and subprotocol
+`rex.data.terminal.v1`, decode the 22-character base64url ticket to 16 bytes, and
+open `/api/data` with that subprotocol. The binary handshake **must** send HELLO
+(`0x01` + 16 ticket bytes) or RESUME (`0x02` + 16 token bytes + little-endian
+`u64` consumed offset), accept a 32-byte WELCOME (`0x81` + token + 3 zero bytes
+
+- `u32` retention + nonzero `u64` nonce), and report REJECT (`0x82` + reason).
+  After WELCOME, binary chunks are 1 to 65536 bytes and chunk boundaries are not
+  record boundaries. The stream **must** start with `GHOSTSNP\x01\x00`; the client
+  **must** find the FINISH record (tag 6) across chunk splits, treat the bytes
+  after FINISH as live VT output, and cap the snapshot at 128 MiB. Rex APCs
+  `ESC _ rex1;<nonce>;<JSON> ESC \\` **must** be parsed across chunk splits, matched
+  against the connection nonce, and removed from VT output; `resize`, `theme` and
+  `child_exited` are handled and unknown types ignored. The byte count for RESUME
+  **must** include WELCOME's post-handshake bytes (snapshot, VT and APCs), not
+  bytes read ahead. A normal close is 1000; a dropped connection resumes within
+  the server's retention window; overflow or a rejected RESUME starts over with a
+  fresh ticket and snapshot.
+
+## 5. Remote pane mirror (`TRX7`)
+
+**TRX7: Remote mirror.** `TerminalView` **must** support a remote mode with no
+pty or child: it creates the terminal at the pane's grid and cell metrics,
+replaces it with the snapshot-decoded terminal, feeds live VT bytes without the
+host OSC scanner or local protocol replies, and applies `resize`, `theme` and
+`child_exited` APCs without echoing them back. It **must** keep selection,
+scrollback, links, kitty graphics, synchronized output and painting. Local OSC
+52 answers, focus reports, title and directory hooks **must** be suppressed for
+remote panes; Rex block events supply titles, directories, notifications and
+clipboard copies. A remote pane **must** not respawn locally; `child_exited`
+keeps the last screen and shows the exit state.
+
+## 6. Workspace and commands (`TRX8`)
+
+**TRX8: Workspace mapping.** The workspace **must** map each Rex window to a
+tab and each placed terminal block to a pane, preserving server focus and zoom.
+Tab, split, close, focus, zoom, resize, rename, move and float commands **must**
+call the corresponding `session.*` or `block.*` methods rather than mutating
+server layout locally; the server view remains the final state. Ordinary
+attachment **must** not create or destroy sessions or layout. Closing a remote
+pane or tab follows Rex close semantics and does not use the local
+`behaviour.onExit` policy. The workspace's local tab and pane limits **must** not
+silently drop a Rex window or block.
+
+## 7. Input, ownership, clipboard and status (`TRX9`)
+
+**TRX9: Input and events.** Input **must** route to the focused remote pane
+through `com.superlogical.terminal.write` for encoded bytes (with
+`client.key`/`block.event` available for structured keys, paste, mouse, wheel
+and focus), and resize through `com.superlogical.terminal.resize`. Ownership
+**must** use `session.own_block` and `session.disown_block`; size and theme
+changes apply when the client owns the block or no client does. Server
+`block_event`s update pane title, directory, process, activity, notifications
+and clipboard copies; clipboard reads use `com.superlogical.terminal.clipboard_read`
+or `blob_read` with byte offsets and an 8 MiB cap. Remote control is off by
+default per host.
+
+## 8. Transports and Android (`TRX10`)
+
+**TRX10: Transports.** The desktop **must** provide Unix sockets, TCP and TLS
+with certificate and hostname verification through OpenSSL and the system trust
+store, with no insecure bypass. Android **must** provide the same endpoints
+through the framework's socket and TLS stack over JNI, with no DEX and no TLS
+library in the APK; plain sockets may use POSIX. The WebSocket client **must**
+be shared across platforms and **must** request and verify the negotiated
+subprotocol, mask client frames, handle fragmentation, ping/pong and close, and
+respect the server's maximum message size. A network worker **must** work on
+both the native host (no `spawnDaemon`) and the raylib host; VT mutation stays
+on the frame loop.
+
+## 9. Configuration and host editor (`TRX11`)
+
+**TRX11: Rex settings.** `TerminalConfig` **must** include a `rex` section with
+hosts, connection, workspace, terminal, activity, SSH and Tailscale settings,
+reflected by `sparkles:wired` like every other section. The settings page
+**must** edit existing hosts; because generic arrays cannot add or remove
+elements, a Rex host surface **must** add, remove, reorder and test hosts and
+save the whole `rex.hosts` array. Live-apply rules **must** reconnect when a
+host endpoint changes and apply local display and activity settings live; SSH
+secrets stay in the platform secret store. Malformed hosts produce located
+warnings and do not stop the app.
+
+## Status (`TRX`)
+
+| ID      | Status                                                                                                                                                            | Traces to                                                                                                              |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `TRX1`  | full                                                                                                                                                              | `RexEndpoint`, `RexEndpoint.parse`, `RexEndpoint.discover`, `RexEndpoint.wsUrl`                                        |
+| `TRX2`  | partial: `rex.hosts` schema, CLI endpoint/session flags and first saved host auto-connect exist; host editor surface and runtime state follow                     | `RexConfig`, `RexHostConfig`, `TerminalConfig`                                                                         |
+| `TRX3`  | full                                                                                                                                                              | `RexControlCore.hello`, `RexControlCore.accept`, `RexControl.connect`                                                  |
+| `TRX4`  | partial: request/response/event core and app reconnect loop exist; event-seq skipping and data RESUME follow                                                      | `RexControlCore.receive`, `RexControlCore.takeEvents`, `RexControl.request`                                            |
+| `TRX5`  | full                                                                                                                                                              | `parseView`, `parseBootstrap`, `parseSessionList`, `RexSessionView`                                                    |
+| `TRX6`  | full                                                                                                                                                              | `RexDataStream`, `SnapshotBuffer`, `RexApcParser`, `parseResizeApc`, `parseThemeApc`, `parseChildExitApc`              |
+| `TRX7`  | full                                                                                                                                                              | `TerminalView`, `TerminalView.openRemote`, `feedRemoteSnapshot`, `feedRemoteVt`, `applyRemoteResize`, `markRemoteExit` |
+| `TRX8`  | partial: window/tab and block/pane mapping, focus, zoom, split, close and new-tab commands exist; divider resize, rename, move, float and workspace limits follow | `Workspace.mintRemote`, `WorkspaceHost.applyRexView`, `WorkspaceHost.run`                                              |
+| `TRX9`  | partial: encoded input, paste, resize, ownership, focus/zoom and title/pwd events route; notifications, activity and clipboard events follow                      | `RexPaneBridge`, `RexControl.request`, `RexEvent`                                                                      |
+| `TRX10` | partial: desktop Unix/TCP/TLS and shared WebSocket exist; Android JNI transport is written, Android build and live smoke follow                                   | `WebSocket`, `PosixStream`, `TlsStream`, `AndroidSocketStream`                                                         |
+| `TRX11` | partial: `rex` schema, CLI flags, first saved host auto-connect and `rex.` apply rule exist; host editor surface and reconnect on endpoint change follow          | `RexConfig`, `TerminalSettingsStore`, `RexController`                                                                  |
+
+## Open questions
+
+- Which `ui` kind should a non-terminal Rex block use before viewer panes are
+  mapped? The first slice shows a placeholder pane with its label and creator.
+- Should the workspace keep local tabs beside Rex tabs, or swap the whole
+  workspace to the attached session? The first slice swaps to the attached
+  session and keeps local restore state untouched.
+- How should a saved host's label default when empty: the endpoint's host name,
+  the session's label, or the endpoint itself?

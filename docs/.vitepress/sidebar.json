@@ -2405,6 +2405,10 @@
             "link": "/specs/terminal/sessions"
           },
           {
+            "text": "Rex remote terminals",
+            "link": "/specs/terminal/rex"
+          },
+          {
             "text": "Opening files: the viewer",
             "link": "/specs/terminal/viewer"
           },

@@ -70,6 +70,8 @@ void effect_write_pty(GhosttyTerminal terminal, void* userdata, const(ubyte)* da
 {
     import sparkles.terminal_view.input : pty_write;
     auto ctx = cast(EffectsContext*) userdata;
+    if (ctx.pty_fd < 0)
+        return; // a remote pane has no local pty to answer
     pty_write(ctx.pty_fd, data, len);
 }
 

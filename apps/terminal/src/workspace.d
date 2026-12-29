@@ -49,6 +49,19 @@ struct PaneSpec
 
     /// Whether this is a viewer pane.
     bool isDocument() const @safe pure nothrow @nogc => document.length != 0;
+
+    /// `TRX8`: this pane mirrors a Rex block, not a local pty.
+    bool remote;
+    string rexHostId;
+    string rexSessionId;
+    string rexWindowId;
+    string rexBlockId;
+    string rexCreator;
+    string rexFlavor;
+    string rexOwner;
+
+    /// Whether this pane mirrors a Rex block.
+    bool isRemote() const @safe pure nothrow @nogc => remote;
 }
 
 /// Where an opened file goes (`TDV2`), the workspace's half of `open.target`.
@@ -496,6 +509,16 @@ struct Workspace
             p.cwd = cwd;
     }
 
+    /// Mints a pane mirrored from a Rex block (`TRX8`).
+    PaneId mintRemote(string label, string hostId, string sessionId, string windowId,
+        string blockId, string creator, string flavor, string owner) @safe pure nothrow
+    {
+        const id = ++lastId;
+        panes ~= PaneSpec(id: id, titlePin: label, remote: true,
+            rexHostId: hostId, rexSessionId: sessionId, rexWindowId: windowId,
+            rexBlockId: blockId, rexCreator: creator, rexFlavor: flavor, rexOwner: owner);
+        return id;
+    }
     private PaneId mint(string cwd, string command) @safe pure nothrow
     {
         const id = ++lastId;
@@ -794,4 +817,24 @@ version (unittest)
     foreach (_; 0 .. 100)
         cast(void) w.resizeToward(Direction.left, screen);
     assert(widthOf(a) == 4);
+}
+
+@("workspace.mintRemote.carriesBlockIdentity")
+@safe pure nothrow unittest
+{
+    Workspace w;
+    const id = w.mintRemote("shell", "host-1", "session-1", "window-1", "block-1",
+        "com.superlogical.terminal", "com.superlogical.terminal.shell", "client:1");
+    assert(id != 0);
+    auto p = w.spec(id);
+    assert(p !is null && p.isRemote && !p.isDocument);
+    assert(p.titlePin == "shell" && p.rexHostId == "host-1"
+        && p.rexSessionId == "session-1" && p.rexWindowId == "window-1"
+        && p.rexBlockId == "block-1"
+        && p.rexCreator == "com.superlogical.terminal"
+        && p.rexFlavor == "com.superlogical.terminal.shell"
+        && p.rexOwner == "client:1");
+    const other = w.mintRemote("logs", "host-1", "session-1", "window-1", "block-2",
+        "plugin", "viewer", null);
+    assert(other > id && w.panes.length == 2);
 }

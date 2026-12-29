@@ -30,6 +30,10 @@ to `sparkles:terminal-view`, so any embedder gets the same protocol
 behaviour; what an event becomes, such as a tab title, a system notification
 or a clipboard write, belongs to `apps/terminal`.
 
+A remote Rex pane ([`TRX7`](./rex.md)) feeds live VT bytes from the server and
+suppresses the host scanner, local protocol replies and local title/pwd hooks,
+because Rex owns the pty and delivers those as block events.
+
 This page covers titles and icons, the working directory, links,
 notifications, the colour scheme, the encoding of keys and pastes, and OSC 52
 clipboard access. The screen semantics are libghostty-vt's and are out of

@@ -2226,5 +2226,47 @@
     ],
     "owner": "sparkles:event-horizon",
     "seeAlso": ["sans-io"]
+  },
+  {
+    "id": "rex-host",
+    "term": "Rex host",
+    "summary": "A saved connection to a Rex server: its endpoint, label, shell default and SSH settings.",
+    "definition": "A saved Rex server entry in `config.json` under `rex.hosts`. Its stable id keys runtime state and platform secrets; the endpoint is a Unix socket, a WebSocket URL or an SSH target. Non-secret fields live in configuration, while reconnect tokens and SSH credentials stay in memory or the platform secret store.",
+    "authority": [
+      {
+        "text": "Rex remote terminals contract",
+        "link": "/specs/terminal/rex#1-endpoints-and-hosts-trx1"
+      }
+    ],
+    "owner": "sparkles:terminal",
+    "seeAlso": ["rex-session", "rex-block"]
+  },
+  {
+    "id": "rex-session",
+    "term": "Rex session",
+    "summary": "A server-owned set of Rex windows, layers and blocks that a client mirrors in its workspace.",
+    "definition": "The server's unit of layout and lifetime in Rex. A session has windows (tabs), each with a tiled layer and optional floating layers holding blocks (panes). The server view is authoritative; a client attaches to receive its events and mirrors its windows and terminal blocks without inventing layout.",
+    "authority": [
+      {
+        "text": "Rex remote terminals contract",
+        "link": "/specs/terminal/rex#3-sessions-windows-layers-and-blocks-trx5"
+      }
+    ],
+    "owner": "sparkles:terminal",
+    "seeAlso": ["rex-host", "rex-block"]
+  },
+  {
+    "id": "rex-block",
+    "term": "Rex block",
+    "summary": "A pane-like server object in a Rex layer; a terminal block carries a snapshot and live VT data stream.",
+    "definition": "A block placed in a Rex window's layer, identified by `block_id`. A terminal block (creator `com.superlogical.terminal`, or `ui` containing `terminal` on newer servers) has a data connection carrying a Ghostty snapshot followed by live VT output and Rex APCs, and accepts input, resize and ownership methods.",
+    "authority": [
+      {
+        "text": "Rex remote terminals contract",
+        "link": "/specs/terminal/rex#4-terminal-data-stream-trx6"
+      }
+    ],
+    "owner": "sparkles:terminal",
+    "seeAlso": ["rex-session", "pane"]
   }
 ]

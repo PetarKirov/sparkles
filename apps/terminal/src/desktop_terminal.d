@@ -89,6 +89,8 @@ struct DesktopTerminal
     void shutdown(H)(ref H h) @system
     {
         save();
+        if (host.rex !is null)
+            host.rex.stop();
         host.pool.closeAll();
     }
 

@@ -71,14 +71,15 @@ the document viewer is hue's, extracted into a library. Android packaging,
 session modes and the nix-on-droid bootstrap are specified on the [Android
 page](./android.md). Restoring running processes is a non-goal, because a
 process cannot be serialized; so are Java components on Android, session
-sharing and remote attach in the style of tmux, plugins, and Play Store
-distribution. [Scope](#scope) gives the reason for each.
+sharing and detaching in the style of tmux, plugins, and Play Store
+distribution. Remote attach is the [Rex](./rex.md) page's (`TRX`). [Scope](#scope)
+gives the reason for each.
 
 The [ownership table](#owning-package-per-obligation) maps each obligation
 to its package and page. The topic pages, [Configuration](./config.md),
 [Keymap](./keymap.md), [Protocols](./protocols.md), [Pages](./pages.md),
-[Selection](./selection.md), [Sessions](./sessions.md) and
-[Viewer](./viewer.md), each hold their requirements under their own ID
+[Selection](./selection.md), [Sessions](./sessions.md), [Viewer](./viewer.md) and
+[Rex](./rex.md), each hold their requirements under their own ID
 prefixes. [Design](./design.md) registers the mockups and the design-system
 rules every surface meets, [Decisions](./decisions.md) records the choices
 behind the tree, [Testing](./testing.md) holds the oracles and the evidence
@@ -106,7 +107,7 @@ except where a row names a platform.
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Java on Android (an `ActionMode`, a service) | [Android `D2`](./android.md#decisions): no DEX. Menus are drawn natively ([D6](./decisions.md)); a notification tap uses framework classes |
 | Restoring running processes                  | A process cannot be serialized; the layout, titles and directories can ([`TSS`](./sessions.md))                                            |
-| Session sharing, detaching, remote attach    | zellij/tmux's server model; out of scope until a consumer needs it                                                                         |
+| Session sharing and detaching (tmux-style)   | Rex remote attach is specified on the [Rex page](./rex.md) (`TRX`); local session sharing remains out of scope                             |
 | A plugin system                              | No consumer                                                                                                                                |
 | Play Store                                   | `targetSdk 28` ([NOD3](./android.md#requirements))                                                                                         |
 
@@ -126,6 +127,7 @@ except where a row names a platform.
 | The credits document and its licence staging                           | `docs/credits/`; the Nix builders                                              | [pages](./pages.md) `TPG12`–`TPG17` |
 | Respawn, the pane pool                                                 | `sparkles:terminal-view`                                                       | [sessions](./sessions.md) `TSS`     |
 | Exit prompt, tabs, splits, restore                                     | `apps/terminal`; layout `sparkles:ui` `DCK`                                    | [sessions](./sessions.md) `TSS`     |
+| Rex control/data client, remote pane mirror, host mapping              | `sparkles:rex`, `sparkles:terminal-view`, `apps/terminal`                      | [rex](./rex.md) `TRX`               |
 | Every surface's look                                                   | the chosen mockup; [design system](../design-system/index.md)                  | [design](./design.md)               |
 
 ## Pages
@@ -146,8 +148,8 @@ claim implementation or acceptance of those amendments.
 | [Pages](./pages.md)          | about, credits, logs, notification log (`TPG`)                                          |
 | [Selection](./selection.md)  | touch selection, handles, the selection menu, autofill (`TSE`)                          |
 | [Sessions](./sessions.md)    | exit prompt, tabs, splits, restore, deep-link focus (`TSS`)                             |
+| [Rex](./rex.md)              | remote attach: endpoints, control/data protocol, remote mirror, host config (`TRX`)     |
 | [Viewer](./viewer.md)        | opening files inside the app; the embedded document viewer (`TDV`)                      |
-| [Design](./design.md)        | the mockup register and the design-system rules every surface meets                     |
 | [Decisions](./decisions.md)  | D6 onward (Android's D1–D5 stay on its page)                                            |
 | [Delivery plan](./PLAN.md)   | milestones, gates, exclusions                                                           |
 | [Testing](./testing.md)      | oracles and the evidence ledger                                                         |

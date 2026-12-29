@@ -66,6 +66,7 @@ of it. Its sections follow what a user thinks they are changing:
 | `scrollbar`     | `touchWidth` (`thin`/`wide`)                                                                                                                        |
 | `lantern`       | `enabled`, `delayMs`, `leader`                                                                                                                      |
 | `keys`          | the binding overlay ([`TKM`](./keymap.md)), as hue's `CFG6`                                                                                         |
+| `rex`           | saved hosts, connection, workspace, terminal, activity, SSH and Tailscale settings ([`TRX11`](./rex.md))                                            |
 
 ### The layers
 
