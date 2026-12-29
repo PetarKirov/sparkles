@@ -184,6 +184,58 @@ private KeyEvent key(Key k, Mods m = Mods(), dchar unshifted = 0, string text = 
     return e;
 }
 
+///
+@("protocol_oracle.programStatus.orderAndLifecycle")
+@system unittest
+{
+    TerminalViewOptions o;
+    int calls;
+    o.hooks.programStatusChanged = () { ++calls; };
+    auto p = RecordingPty.open(o);
+    scope (exit) p.close();
+    p.program("\x1b]7501;?\x1b\\\x1b[c");
+    const reply = p.take();
+    assert(reply.length > 10 && reply[0 .. 10] == "\x1b]7501;?\x1b\\");
+    p.program("\x1b]7501;state=working\x07\x1b]7501;state=done:id=b\x1b\\");
+    assert(calls == 0);
+    p.deliver();
+    auto store = &p.tv.s.protocol.statuses;
+    assert(calls == 1 && store.records.length == 2);
+    p.program("\x1b[?1049h\x1b[!p\x1b[?1049l");
+    assert(store.records.length == 2);
+    p.program("\x1b]133;A;aid=1\x07");
+    assert(store.records.length == 1 && store.records[0].id == "b");
+    p.program("\x1b" ~ "c\x1b]7501;state=idle\x07");
+    assert(store.records.length == 1 && !store.records[0].id.length);
+}
+
+///
+@("protocol_oracle.programStatus.wireLimitAndDisabled")
+@system unittest
+{
+    import std.array : replicate;
+
+    auto p = RecordingPty.open(TerminalViewOptions());
+    scope (exit) p.close();
+    auto store = &p.tv.s.protocol.statuses;
+    enum prefix = "\x1b]7501;state=working:future=";
+    foreach (st; ["\x07", "\x1b\\"])
+    {
+        const body = prefix ~ "a".replicate(4096 - prefix.length - st.length);
+        const before = store.generation;
+        p.program(body ~ st);
+        assert(store.generation == before + 1);
+        p.program(body ~ "b" ~ st);
+        assert(store.generation == before + 1);
+        p.program("\x1b]7501;?" ~ st);
+        assert(p.take() == "\x1b]7501;?" ~ st);
+    }
+    p.tv.s.protocol.statusDisabled = true;
+    store.reset();
+    p.program("\x1b]7501;state=working\x07\x1b]7501;?\x07");
+    assert(!p.take().length && !store.records.length);
+}
+
 // ── TPR1, TPR2: titles and icons (XTerm: OSC 0 icon+title, 1 icon, 2 title) ──
 
 @("protocol_oracle.TPR1.titleAndIconFromOsc0Through2")

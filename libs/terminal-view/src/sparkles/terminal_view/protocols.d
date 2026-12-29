@@ -7,9 +7,10 @@ notifications and the clipboard.
 Capture runs inside the pty feed, which is `@nogc nothrow` and must never
 call out: an embedder's hook could close the pane mid-feed. So the feed only
 $(I records) — bounded, pointer-free — and `TerminalView.deliverEvents`
-applies the policy and calls the hooks afterwards. The one reply sent from
-the feed is kitty's notification support query (`p=?`), which needs no
+applies the policy and calls the hooks afterwards. The feed replies to
+kitty's notification support query (`p=?`), which needs no
 policy and must precede a DA1 answer that follows it in the same chunk.
+The same ordering applies to the OSC 7501 feature reply.
 
 The policy and hook vocabulary the embedder fills in
 ($(LREF ProtocolPolicy), $(LREF TerminalViewHooks)) lives here too.
@@ -112,6 +113,8 @@ borrowed for the call.
 */
 struct TerminalViewHooks
 {
+    /// OSC 7501: inspect the latest per-PTY snapshot once per delivery.
+    void delegate() programStatusChanged;
     /// OSC 0/2: the pane's title changed (sanitized, `TPR1`/`TPR2`). Unset,
     /// the whole-surface component sets the window title instead.
     void delegate(scope const(char)[] title) titleChanged;
@@ -156,6 +159,10 @@ feed, consumed by `TerminalView.deliverEvents`.
 */
 struct ProtocolInbox
 {
+    import sparkles.terminal_view.program_status : ProgramStatuses;
+    ProgramStatuses statuses;
+    ulong deliveredStatus;
+    bool statusDisabled;
     char[maxIconBytes] icon = 0;
     size_t iconLen;
     bool iconDirty;
@@ -197,6 +204,24 @@ void observeOsc(ref ProtocolInbox inbox, ref const OscScanner sc, int ptyFd,
     }
     switch (command)
     {
+        case 7501:
+            if (inbox.statusDisabled || payload.length + (sc.endedWithBel ? 3 : 4) > 4096
+                || payload.length < 5 || payload[0 .. 5] != "7501;")
+                break;
+            if (payload[5 .. $] == "?")
+            {
+                import sparkles.terminal_view.input : pty_write;
+                const reply = sc.endedWithBel ? "\x1b]7501;?\x07" : "\x1b]7501;?\x1b\\";
+                pty_write(ptyFd, reply.ptr, reply.length);
+            }
+            else
+                inbox.statuses.report(payload[5 .. $]);
+            break;
+        case 133:
+            const args = oscArgs(payload);
+            if (args == "A" || (args.length >= 2 && args[0 .. 2] == "A;"))
+                inbox.statuses.prune(true);
+            break;
         case 0:
         case 1:
             inbox.iconLen = sanitizeIcon(oscArgs(payload), inbox.icon);

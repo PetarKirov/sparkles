@@ -681,6 +681,9 @@ void feedPtyChunk(ref CoreState s, scope const(char)[] chunk)
         }
         const b = chunk[i];
         s.images.observeByte(b);
+        if (b == 'c' && (s.oscScan.state == OscScanner.State.esc
+            || s.oscScan.state == OscScanner.State.oscEsc))
+            s.protocol.statuses.prune(false); // RIS, including a split ESC c
         if (oscScanByte(s.oscScan, b))
         {
             ghostty_terminal_vt_write(s.terminal,

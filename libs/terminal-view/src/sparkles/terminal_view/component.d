@@ -1038,6 +1038,8 @@ struct TerminalView
             return false;
         }
         s.effects_ctx.pty_fd = s.pty_fd;
+        s.oscScan.state = typeof(s.oscScan.state).ground;
+        s.protocol.statuses.prune(false);
         s.childExited = false;
         s.childReaped = false;
         s.childStatus = -1;
@@ -2414,6 +2416,14 @@ struct TerminalView
             return;
         auto hooks = &opts.hooks;
         auto inbox = &s.protocol;
+        if (s.childExited)
+            inbox.statuses.prune(true);
+        if (inbox.deliveredStatus != inbox.statuses.generation)
+        {
+            inbox.deliveredStatus = inbox.statuses.generation;
+            if (hooks.programStatusChanged !is null)
+                hooks.programStatusChanged();
+        }
 
         if (hooks.titleChanged !is null && takeTitleChanged())
             hooks.titleChanged(title);
