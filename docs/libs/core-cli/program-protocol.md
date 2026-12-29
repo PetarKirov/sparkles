@@ -4,6 +4,25 @@ An application can tell its terminal what needs attention ([OSC 7501](https://ww
 and offer a command to restart it ([OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume.md)).
 The two features work independently.
 
+## Try a restart
+
+Run `dub run --single libs/core-cli/examples/resumable-pipeline.d` in
+[Sparkles Terminal](../../apps/terminal/getting-started.md#offer-to-resume-a-program).
+Enable workspace restore and set `programResume.mode` to `ask` before
+starting the terminal. Leave the tab during the simulated test run. Open
+Activity (`Ctrl+Shift+Space`, then `i` on desktop) and follow the blocked
+row back. Press `?` for details, then `r` to retry or `s` to skip.
+
+At deployment approval, quit the whole terminal application. Reopen it,
+review the command and press `r`, then Enter. The executable must still
+exist at the reported path. The new process starts at `--resume approval`
+with the same seed and skip decision. Press `y` to finish or `n` to
+cancel. Either choice withdraws the offer. No deployment takes place.
+
+Append `-- --trace` for a transcript or `-- --auto --interval 20` for a
+quick run. With output piped, the simulation makes the same choices as
+`--auto` and prints only the transition log.
+
 ## Send a report
 
 `sparkles.core_cli.program_protocol` writes complete sequences to an output
