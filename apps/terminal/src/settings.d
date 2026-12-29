@@ -439,6 +439,16 @@ struct NotificationsConfig
 
 /// ditto
 @WireSection
+struct ProgramResumeConfig
+{
+    @Description("Offer authenticated local commands on next startup. Applies to new sessions.")
+    ResumeMode mode;
+}
+
+enum ResumeMode : ubyte { off, ask }
+
+/// ditto
+@WireSection
 struct ProgramStatusConfig
 {
     @Description("Accept program activity reports (OSC 7501).")
@@ -768,6 +778,8 @@ struct TerminalConfig
     NotificationsConfig notifications;
     @Section("Program status")
     ProgramStatusConfig programStatus;
+    @Section("Program resume")
+    ProgramResumeConfig programResume;
     @Section("Key guide")
     LanternConfig lantern;
     @Label("interface") @Section("Interface")

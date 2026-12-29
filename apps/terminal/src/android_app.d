@@ -196,7 +196,7 @@ int androidMain()
         if (saved.hasError)
             warning(i"workspace: not restored: $(saved.error.toString)");
         else
-            restoredSession = app.host.restore(saved.value);
+            restoredSession = app.host.restore(saved.value, app.statePath);
     }
     if (!restoredSession)
         cast(void) app.host.start(paths.home, null);

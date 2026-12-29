@@ -47,6 +47,8 @@ struct PaneSpec
     /// the embedded viewer instead of running a program, and restore re-opens
     /// it.
     string document;
+    /// Opaque lookup key only. Arguments are kept in a separate private file.
+    string resumeKey;
 
     /// Whether this is a viewer pane.
     bool isDocument() const @safe pure nothrow @nogc => document.length != 0;

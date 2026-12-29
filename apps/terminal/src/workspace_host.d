@@ -245,6 +245,29 @@ struct WorkspaceHost
     import activity : Indicator;
     import settings : ProgramStatusConfig;
     ProgramStatusConfig programStatus;
+    import resume : ResumeStore, ResumePlan;
+    ResumeStore resumes;
+    private bool[PaneId] reviewing;
+
+    private void decideResume(PaneId id, ResumePlan plan, bool launch) @system
+    {
+        if (!reviewing.remove(id))
+            return;
+        auto tv = pool.byId(id);
+        if (!tv)
+            return;
+        if (launch)
+        {
+            if (resumes.prepare(plan, tv.opts))
+            {
+                restoredCommand.remove(id);
+                ws.focusPane(id);
+            }
+            else
+                surfaces.toast("Resume unavailable; using normal restore");
+        }
+        invalidate();
+    }
     import activity_page : ActivityRow;
     ActivityRow[][uint] activities;
     private MonoTime nextAlert;
@@ -463,7 +486,7 @@ struct WorkspaceHost
     /// Re-creates a saved workspace (`TSS14`): fresh shells in each pane's
     /// directory; a pane that ran an explicit command comes back at its exit
     /// prompt instead of running it. False when nothing usable was saved.
-    bool restore(SavedWorkspace s) @system
+    bool restore(SavedWorkspace s, string workspacePath = null) @system
     {
         rexRestoreHostId = s.rexHostId;
         rexRestoreSessionId = s.rexSessionId;
@@ -473,14 +496,38 @@ struct WorkspaceHost
         if (w.empty)
             return false;
         ws = w;
+        ResumeStore cleanup;
         foreach (ref spec; ws.panes)
         {
+            const previous = spec.resumeKey;
+            // A disabled session must never carry an old offer through to
+            // the next enabled launch. Use the same ownership checks for
+            // deletion and keep the cleanup store separate from capture.
+            spec.resumeKey = null;
+            if (previous.length && !resumes.directory.length && workspacePath.length)
+            {
+                if (!cleanup.directory.length)
+                    cleanup.open(workspacePath, "discard", null, null);
+                cleanup.discard(previous);
+            }
             if (spec.command.length)
                 restoredCommand[spec.id] = true;
             if (!create(spec.id))
                 return false;
+            ResumePlan plan;
+            if (!spec.isDocument && resumes.take(previous, spec.id, plan))
+                offerResume(spec.id, plan);
         }
         return true;
+    }
+
+    private void offerResume(PaneId id, ResumePlan plan) @system
+    {
+        import resume_page : ResumePage;
+
+        reviewing[id] = true;
+        auto self = &this;
+        surfaces.push(new ResumePage(plan, (bool launch) { self.decideResume(id, plan, launch); }));
     }
 
     /// The saved form, for restore.
@@ -1349,7 +1396,7 @@ struct WorkspaceHost
 
     private bool create(PaneId id) @system
     {
-        const spec = ws.spec(id);
+        auto spec = ws.spec(id);
         assert(spec !is null);
         if (spec.isDocument)
             return createViewer(id, spec.document);
@@ -1403,6 +1450,20 @@ struct WorkspaceHost
 
         o.hooks.titleChanged = (scope const(char)[] t) { trace(i"pane $(id): title \"$(t)\""); };
         o.hooks.programStatusChanged = () { self.updateActivity(id); };
+        if (!o.remote && resumes.directory.length && o.adoptMaster < 0)
+        {
+            import sparkles.terminal_view.program_resume : ResumeCandidate;
+            import std.uuid : randomUUID;
+
+            spec.resumeKey = randomUUID().toString();
+            const key = spec.resumeKey;
+            o.programResume = true;
+            o.hooks.resumeChanged = (in ResumeCandidate c) {
+                if (auto pane = self.pool.byId(id))
+                    if (!self.resumes.update(key, id, pane.s.child, c))
+                        self.surfaces.toast("Could not save program resume data");
+            };
+        }
         // What the pane asks of the user (`TPR19`, `TPR21`) goes on the
         // surface stack; what it says goes in a toast (`TPR9`, `TPR20`).
         auto inner = o.hooks.notify;
@@ -1743,6 +1804,9 @@ struct WorkspaceHost
             closeRexBlock(id, *spec);
             return;
         }
+        reviewing.remove(id);
+        if (spec !is null && !spec.remote)
+            resumes.discard(spec.resumeKey);
         if (auto p = id in viewers)
         {
             (*p).release();
@@ -1851,6 +1915,8 @@ struct WorkspaceHost
         lastFocused = ws.focused;
         foreach (id, tv; pool)
         {
+            if (id in reviewing)
+                continue;
             const b = boxOf(id);
             tv.opts.visible = b !is null;
             tv.opts.pollMouse = false; // its mouse arrives as events (`notePointer`)
@@ -2101,6 +2167,10 @@ struct WorkspaceHost
 
     private bool hoverPointer; // a pointer that hovers is over the window
 
+    private import surfaces : Surface;
+    private Surface pressedSurface;
+    private int pressedX, pressedY;
+
     void notePointer(in PointerEvent p)
     {
         import sparkles.input.events : PointerAction, PointerButton, Point;
@@ -2121,15 +2191,30 @@ struct WorkspaceHost
         // A drag carries no reliable button here: it must not set
         // `pointerLeft` by itself, only preserve the press's state.
 
-        // A modal surface owns the pointer: record state (above) only,
-        // and drop any capture so it cannot leak past the modal.
+        // Desktop pages receive discrete clicks here. Touch already gets a
+        // gesture-level tap from the Android host. Never accept a release
+        // from the pane below as consent on a newly opened page.
         if (surfaces.modal)
         {
             repaint |= surfaces.pointer(p);
+            if (mousePointer && leftPress)
+            {
+                pressedSurface = surfaces.stack[$-1];
+                pressedX = p.pos.x;
+                pressedY = p.pos.y;
+            }
             if (leftRelease)
+            {
+                import std.math : abs;
+                if (pressedSurface is surfaces.stack[$-1]
+                    && abs(p.pos.x - pressedX) <= 3 && abs(p.pos.y - pressedY) <= 3)
+                    repaint |= surfaces.tap(p.pos.x, p.pos.y);
+                pressedSurface = null;
                 pointerCapture = 0;
+            }
             return;
         }
+        pressedSurface = null;
         if (leftPress && pressQueueCount < pressQueue.length)
             pressQueue[pressQueueCount++] = [p.pos.x, p.pos.y];
 
@@ -3328,6 +3413,8 @@ struct WorkspaceHost
         foreach (ref b; boxes)
             if (auto tv = pool.byId(b.id))
             {
+                if (b.id in reviewing)
+                    continue;
                 fill(b.outer.x, b.outer.y, b.outer.width, b.outer.height, tv.background);
                 tv.paintPanePx(h, b.content.x, b.content.y, b.content.width, b.content.height);
                 paintPaneBar(canvas, b, tv);
@@ -4116,7 +4203,9 @@ struct WorkspaceHost
             tv.opts.env = o.env;
             tv.opts.cwd = o.cwd;
             tv.opts.shellCommand = o.shellCommand;
+            tv.opts.requireCwd = false;
         }
+        resumes.discard(spec.resumeKey);
         if (tv.respawn(h))
         {
             prompting.remove(id);
@@ -4135,6 +4224,64 @@ import sparkles.input : KeyEvent, PointerEvent, WheelEvent;
 // ─────────────────────────────────────────────────────────────────────────────
 // Tests.
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// A choice in one restored pane never authorizes another pane's command.
+@("workspace_host.resume.independentOffersAndDisabledRestore")
+@system unittest
+{
+    import core.sys.posix.unistd : getuid;
+    import resume : ResumePlan;
+    import sparkles.input.events : Key;
+    import sparkles.test_runner.skip : skipTest;
+    import sparkles.test_utils.tmpfs : TmpFS;
+    import sparkles.wired.json : toJSON;
+    import std.conv : octal;
+    import std.file : exists, setAttributes, write;
+    import std.path : buildPath;
+    import std.string : fromStringz;
+    import std.uuid : randomUUID;
+
+    if (!getuid())
+        return skipTest("elevated resume is disabled");
+    auto tmp = TmpFS.create();
+    const file = buildPath(tmp.dir, "workspace.json");
+    auto h = new WorkspaceHost;
+    scope (exit) h.pool.closeAll();
+    assert(h.resumes.open(file, "test", "/", "/bin"));
+    Workspace w;
+    Refusal why;
+    const a = w.newTab("/", "original command", why);
+    const b = w.newTab("/", "other command", why);
+    string record(PaneId id)
+    {
+        const key = randomUUID().toString();
+        w.spec(id).resumeKey = key;
+        const path = buildPath(h.resumes.directory, key);
+        auto json = toJSON(ResumePlan(uid: getuid(), pane: id, context: "test",
+            argv: ["/bin/sh", "literal argument"]));
+        assert(!json.hasError);
+        write(path, json.value[]);
+        setAttributes(path, octal!600);
+        return path;
+    }
+    const first = record(a), second = record(b);
+    assert(h.restore(saved(w), file));
+    assert(!first.exists && !second.exists && h.reviewing.length == 2);
+    assert(h.ws.spec(a).resumeKey != w.spec(a).resumeKey);
+    h.surfaces.cancel();
+    assert(b in h.restoredCommand && b !in h.reviewing);
+    assert(h.surfaces.key(KeyEvent(Key.char_, 'r')));
+    h.surfaces.confirm();
+    assert(!h.reviewing.length && !h.surfaces.modal);
+    assert(a !in h.restoredCommand && b in h.restoredCommand);
+    assert(h.pool.byId(a).opts.argv[1].fromStringz == "literal argument");
+    const inactive = record(a);
+    auto off = new WorkspaceHost;
+    scope (exit) off.pool.closeAll();
+    assert(off.restore(saved(w), file));
+    assert(!inactive.exists && !off.ws.spec(a).resumeKey.length);
+    assert(!off.surfaces.modal && !off.pool.byId(a).opts.programResume);
+}
 
 @("workspace_host.exitActionFor.thePolicy")
 @safe pure nothrow @nogc unittest

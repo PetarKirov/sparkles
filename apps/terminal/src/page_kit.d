@@ -283,6 +283,7 @@ abstract class Page : Surface, Scrollable, Pasteable, TextInputSurface, PointerA
             final switch (cast(PageControl) control)
             {
                 case PageControl.back:
+                    cancel();
                     return true;
                 case PageControl.search:
                     searching = true;

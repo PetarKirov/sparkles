@@ -45,7 +45,10 @@ final class ActivityPage : Page
             selected = 0;
         entries = hitBlock(hits, keyId, shown.length);
         Builder b;
-        uint[] top = [header(b, "Activity", ctx, backHit)];
+        SurfaceContext bar = ctx;
+        if (bar.targetRows < 2)
+            bar.targetRows = 2;
+        uint[] top = [header(b, "Activity", bar, backHit)];
         uint[] items;
         foreach (i, ref r; shown)
         {

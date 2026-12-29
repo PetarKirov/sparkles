@@ -192,6 +192,20 @@ int launchDesktop(ref CommandNode!TerminalCli node)
         // The last session's tabs and splits (`TSS14`), unless a command was
         // given — then that command is the session.
         app.statePath = buildPath(desktopStateDir(), "sparkles-terminal", "workspace.json");
+        version (linux)
+        {
+            import settings : ResumeMode;
+            import std.process : environment;
+            import std.path : absolutePath;
+
+            if (lc.effective.behaviour.restore && lc.effective.programResume.mode == ResumeMode.ask)
+            {
+                const root = configPath.length ? absolutePath(configPath) : "default";
+                if (!app.host.resumes.open(app.statePath, "desktop:" ~ root ~ ":" ~
+                    environment.get("SHELL", "/bin/sh"), getcwd(), environment.get("PATH")))
+                    lc.warnings ~= "Program resume disabled: cannot establish private storage";
+            }
+        }
         bool restoredSession;
         if (!command.length && lc.effective.behaviour.restore && app.statePath.exists)
         {
@@ -200,7 +214,7 @@ int launchDesktop(ref CommandNode!TerminalCli node)
                 lc.warnings ~= "workspace: " ~ app.statePath ~ " was not restored: "
                     ~ saved.error.toString;
             else
-                restoredSession = app.host.restore(saved.value);
+                restoredSession = app.host.restore(saved.value, app.statePath);
         }
         if (!restoredSession && !app.host.start(getcwd(), commandLine(command)))
         {
