@@ -242,7 +242,7 @@ struct WorkspaceHost
     NotificationLog notifications;
     /// ditto
     NotificationsConfig notificationsConfig;
-    import activity : Indicator;
+    import activity : ActivityModel, Indicator;
     import settings : ProgramStatusConfig;
     ProgramStatusConfig programStatus;
     import resume : ResumeStore, ResumePlan;
@@ -268,14 +268,11 @@ struct WorkspaceHost
         }
         invalidate();
     }
-    import activity_page : ActivityRow;
-    ActivityRow[][uint] activities;
+    ActivityModel activities;
     private MonoTime nextAlert;
-    private int[string][uint] previousStates;
 
     private void updateActivity(PaneId id) @system
     {
-        import activity : displayLine;
         import core.time : seconds;
         import sparkles.terminal_view.notification_log : routeNotification;
         import sparkles.terminal_view.program_status : ProgramState;
@@ -284,43 +281,18 @@ struct WorkspaceHost
         auto tv = pool.byId(id);
         if (tv is null)
             return;
-        auto store = &tv.s.protocol.statuses;
-        ActivityRow[] rows;
-        int[string] current;
-        const old = previousStates.get(id, null);
-        foreach (ref r; store.records)
+        const alert = activities.update(id, tv.s.protocol.statuses);
+        if (programStatus.notify && alert != ProgramState.idle
+            && tv.opts.hooks.notify !is null && MonoTime.currTime >= nextAlert)
         {
-            Indicator mark;
-            mark.consider(r, 0);
-            const name = r.id.idup;
-            string title = text("Pane ", id, " · ", mark.decorate(text(r.state)));
-            const app = store.effectiveApp(r.id);
-            if (app.length)
-                title ~= " · " ~ app;
-            if (name.length)
-                title ~= " / " ~ name;
-            if (r.title.length)
-                title ~= " · " ~ displayLine(r.title);
-            if (r.message.length)
-                title ~= " · " ~ displayLine(r.message);
-            rows ~= ActivityRow(id, title, mark.rank);
-            current[name] = r.state;
-            if (programStatus.notify && r.state != ProgramState.idle && r.state != ProgramState.working
-                && old.get(name, -1) != r.state && MonoTime.currTime >= nextAlert
-                && tv.opts.hooks.notify !is null)
-            {
-                nextAlert = MonoTime.currTime + 5.seconds;
-                Notification n;
-                // The ordinary notification path logs its title. Keep all
-                // program-provided text on the in-process Activity page.
-                n.appendTitle(text("Pane ", id, " · ", r.state));
-                n.appendBody("Open Activity for details");
-                tv.opts.hooks.notify(n, routeNotification(tv.opts.policy.notifyWhen,
-                    tv.opts.visible && tv.seen));
-            }
+            nextAlert = MonoTime.currTime + 5.seconds;
+            Notification n;
+            // Notification titles reach the log. Only Activity gets the message.
+            n.appendTitle(text("Pane ", id, " · ", alert));
+            n.appendBody("Open Activity for details");
+            tv.opts.hooks.notify(n, routeNotification(tv.opts.policy.notifyWhen,
+                tv.opts.visible && tv.seen));
         }
-        previousStates[id] = current;
-        activities[id] = rows;
         repaint = true;
     }
     private ulong[PaneId] acknowledged;
@@ -1826,7 +1798,6 @@ struct WorkspaceHost
         restoredCommand.remove(id);
         acknowledged.remove(id);
         activities.remove(id);
-        previousStates.remove(id);
         if (owner !is null)
             owner.close(id);
         else
@@ -4332,7 +4303,7 @@ import sparkles.input : KeyEvent, PointerEvent, WheelEvent;
     assert(!alerts);
     h.programStatus.notify = true;
     report("state=blocked:msg=c2VjcmV0");
-    assert(alerts == 1 && h.activities[id][0].label.canFind("secret"));
+    assert(alerts == 1 && h.activities.rows[0].label.canFind("secret"));
     assert(h.treeTabs(compact: true)[0].icon == "?");
     assert(h.treeTabs()[0].icon == originalIcon);
     report("state=error:id=b");
@@ -4343,7 +4314,7 @@ import sparkles.input : KeyEvent, PointerEvent, WheelEvent;
     report("state=done:id=b");
     assert(alerts == 2);
     h.closePane(id);
-    assert(id !in h.activities && id !in h.previousStates);
+    assert(!h.activities.rows.length);
 }
 
 @("workspace_host.reportConfigWarnings.onceEach")

@@ -25,8 +25,8 @@ the cache; Nix will ask once whether to trust it).
 ## Track a task
 
 Press `Ctrl+Shift+Space`, then `i` for Activity (on Android use
-`Ctrl+Alt+Space`, then `i`). Choose a row to focus its pane. Use `j` and
-`k` to select and Enter to open. Try these reports in a shell:
+`Ctrl+Alt+Space`, then `i`). Choose a row to focus its pane. Use the arrow
+keys or `j` and `k` to select and Enter to open. Try these reports in a shell:
 
 ```sh
 printf '\033]7501;state=working:app=demo:progress=45\007'

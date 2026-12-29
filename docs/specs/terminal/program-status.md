@@ -47,7 +47,9 @@ with the workspace.
 source pane, use plain text and neutralize direction overrides. Priority is
 blocked, error, working, done, idle. A forwarded key acknowledges earlier
 completion and failure marks in that pane. Activity (`Leader i`) retains
-the live rows, including acknowledged results. Selecting a row follows
+the live rows, including acknowledged results. Reordering preserves the
+keyboard selection and a held press by pane and task id
+([INP28](../ui/input.md)). Selecting a row follows
 [TSS15](./sessions.md). Optional alerts use the pane's notification route,
 only on entering blocked, done or error, at most once per five seconds per
 workspace. The alert carries the pane and state only.
@@ -58,7 +60,7 @@ workspace. The alert carries the pane and state only.
 | ----------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | TPS1–TPS2   | partial | `program_status.atomicValidation`, `program_status.evictLeastRecentlyUpdated`, `protocol_oracle.programStatus.orderAndLifecycle` |
 | TPS3–TPS4   | partial | `activity.priorityAndAcknowledgement`, `activity.disarmDirectionOverrides`, `activity_page.highestPriorityFocusesOrigin`         |
-| TPS4        | partial | `workspace_host.activity.transitionsAndPrivacy`                                                                                  |
+| TPS4        | partial | `workspace_host.activity.transitionsAndPrivacy`, `activity.batchPriorityAndLifetime`                                             |
 
 The device check is a blocked child in a background tab: select its Activity
 row, check focus, let the task finish and check that a key acknowledges the
