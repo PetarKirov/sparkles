@@ -169,8 +169,15 @@ or reported after that is a loss after acceptance, which marks the device
 lost, never an uncertain or rejected outcome, so no observation a caller
 was given is retracted. Each timeline **must** therefore keep, on the host,
 the _maximum of attempted observations_: the greatest value an observation
-of it has read from the driver, whether or not that observation went on to
-report it. An observation **must** raise it by an atomic maximum and then
+of it has read from the driver and that passed the backend's bound on
+it, where it has one ([RHB18](./backends.md#_1-vulkan-with-descriptor-heaps)), whether or
+not that observation went on to report it; a value the bound rejects
+raises nothing, so on a backend that keeps the bound a `submit` that
+meets a native memory failure is never counted accepted on a value it
+never handed to the driver; a backend without one, Metal among them,
+trusts its counter reads here
+([RHI-D85](./decisions.md#rhi-d85-the-bound-is-loaded-after-the-counter)). An observation
+**must** raise it by an atomic maximum and then
 read the device's loss mark, returning `deviceLost` instead of the value if
 the mark is set. A `submit` whose native call or later step failed **must**
 set the loss mark first, when its failure marks the device lost, and only

@@ -143,7 +143,9 @@ a GPU range that spans two heaps (RHM4), overlapping copy ranges, a copy
 row pitch that is not a whole number of texel blocks or exceeds 2^31 − 1
 bytes, a slice pitch that is not a whole multiple of the row pitch, a
 pitch that does not narrow to 32 bits, and a copy whose last byte lies
-past its memory range (RHC7);
+past its memory range (RHC7); a timestamp at a stage its command
+buffer's queue does not offer, or inside a render pass at a stage other
+than the vertex and fragment stages (RHC8);
 through an exact declaration, a descriptor index at or past its heap's capacity, a slot
 never written, a slot a destroyed texture invalidated (RHD7, RHD8), or a
 use of a slot that does not match the

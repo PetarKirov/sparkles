@@ -1109,7 +1109,9 @@ RHI-D69's gate.
 lock, whichever is later, the present lasts more than twice the unblocked
 95th percentile of a call; and counted (owner, 2026-12-24): a `submit`
 is overlapped only if the present took its lock first, and a run needs
-95 of its 100 calls overlapped · **Revisit:** Q9.
+95 of its 100 calls overlapped; limited (owner, 2026-12-29) to the
+blocked run and the wrong-lock mock, the isolated control having no
+present to overlap · **Revisit:** Q9.
 
 A present that holds the wrong lock for 50 ticks with a refresh of 16 lets
 a one-tick submit that starts at tick 49 pass in 2 ticks, so a long present
@@ -1244,7 +1246,10 @@ corrected: it is false for a combinator that points to the parent. Oracle
 2026-12-24): `waitIdle`'s native success is confirmed by every timeline's
 counter, a counter above the greatest value handed to the driver is a
 loss, and a signalled present fence replaces only a wait for it, RHW5's
-observations still preceding the native release (RHB18, RHW9) · **Revisit when** a driver is
+observations still preceding the native release (RHB18, RHW9); narrowed
+(owner, 2026-12-29) by RHI-D85: the bound on a counter is loaded after the
+counter and applied before the maximum of attempted observations is raised
+· **Revisit when** a driver is
 seen returning success for a wait on a lost device, or Vulkan states what
 a counter read returns after a loss.
 
@@ -1270,7 +1275,9 @@ the device did not reach.
 
 ### RHI-D82: A returned answer covers only what ended here
 
-**State:** accepted (owner, 2026-12-24) · **Revisit:** with RHI-D79.
+**State:** accepted (owner, 2026-12-24); extended (owner, 2026-12-29) by
+RHI-D86: a point covers a unit only while the unit names the same bytes ·
+**Revisit:** with RHI-D79.
 
 RHI-D79 warned that a returned none hides a needed wait when units become
 free outside the retiring allocator, and missed the same routes when the
@@ -1295,7 +1302,11 @@ This extends RHI-D79.
 
 ### RHI-D83: A space a list makes later reaches no marked parent
 
-**State:** accepted (owner, 2026-12-24) · **Revisit when** a
+**State:** accepted (owner, 2026-12-24); extended (owner, 2026-12-29):
+under a retiring allocator with a clock, a list's spaces reach no
+allocator by reference, marked or not, and a list's bookkeeping pointer to
+its own spaces is not a shared parent (RAL10, RAL12; the fourteenth
+independent round's `late_unmarked.d`) · **Revisit when** a
 workload needs a list of spaces over a shared parent without retirement.
 
 A retiring allocator with a clock claims the marked parents it reaches
@@ -1318,7 +1329,9 @@ control. This extends RHI-D80.
 
 ### RHI-D84: Later barriers skip the first when widening
 
-**State:** accepted (owner, 2026-12-24) · **Revisit when** the hazard
+**State:** accepted (owner, 2026-12-24); amended (owner, 2026-12-29) by
+round 14: the first barrier's destination always includes `host` ·
+**Revisit when** the hazard
 corpus has run on Metal, its cost included.
 
 RHI-D77's recipe widened every later barrier by the barriers it chains
@@ -1342,8 +1355,70 @@ over three barriers, so the check can fail. Ordered pairs RHS1 does not
 ask for fall only from 1,338,392 to 1,062,188, since the first barrier
 causes most of them and still must. Oracle 25 adds a render pass followed
 by a compute-to-compute barrier, checking the source stages the backend
-emits. Nothing was measured on Metal; the evidence is Apple's text and the
+emits. Since round 14 the first barrier's destination always includes
+`host`, with host visibility, so a chain that reaches the host through it
+keeps its visibility (RHB12): the fourteenth independent round's
+`host_chain.d` lost 3,261 of 144,178 ordered host pairs and 778 of 37,604
+visible ones without it, and none with it, later barriers staying narrow.
+Nothing was measured on Metal; the evidence is Apple's text and the
 model, and R7 measures the cost. This narrows RHI-D77.
+
+### RHI-D85: The bound is loaded after the counter
+
+**State:** accepted (owner, 2026-12-29) · **Revisit when** a Vulkan
+driver is seen reading a counter above every submitted value after a loss.
+
+RHB18 made a counter above the greatest value handed to the driver a loss,
+and said when that value is recorded, not when a reader loads it. A query
+that loads the bound, 7, before another thread records 8 and submits, then
+reads the counter at 8, marks a healthy device lost. In the fourteenth
+independent round's `bound_order.d`, 1 of 20 interleavings gave a false
+loss with the bound loaded before the counter and none with it loaded
+after; its `healthy_counters.c`, legal work only, computed a false loss in
+1,905 of 1,696,342 queries on an RX 9070 XT, 2,374 of 1,885,544 on a 610M
+and 16,481 of 53,203,274 on llvmpipe with the bound loaded first, and in
+none of 2,407,302, 2,130,938 and 56,774,752 with it loaded after. RHQ14
+also let a bogus value raise the maximum of attempted observations: a
+`submit` on that timeline meeting a native memory failure then found its
+point passed and returned `none` for work that never ran, in 31 of 35
+interleavings. The backend still records the bound, sequentially
+consistent, before the native call; a reader loads it, sequentially
+consistent, after reading the counter, and applies it before RHQ14's
+raise, so a value the bound rejects raises nothing and the maximum holds
+only values that passed it (RHB18, RHQ14). The model then gives a rejected
+or uncertain `submit` in all 35 interleavings, and RHQ14's guarantee holds
+in 70 of 70, where a mutant that compares before it marks breaks it in 3.
+F1's race adds both orders and the injected counter during a `submit`
+failing for memory. The guarantee holds only on a backend that keeps the
+bound, the Vulkan paths; one without it, Metal among them, trusts its
+counter reads there, and whether Metal needs a bound is the owner's
+call. This narrows RHI-D81.
+
+### RHI-D86: A point holds only while its unit names the same bytes
+
+**State:** accepted (owner, 2026-12-29) · **Revisit when** a workload needs
+a list whose factory carves its spaces from a longer-lived heap.
+
+RAL10 records last-use points per unit, and an allocator list (RAL12)
+names units by space index and stride, so a space destroyed and made
+again can name other bytes at the same offsets. Spaces 1 and 2 stand on
+regions R1 and R2 of one GPU heap; both empty and are destroyed, their
+regions going back to the factory, and the next space 1 is made on R2. Its
+units still carry R1's points, so a user on another queue waits for R1's
+last use and races R2's. Every use ended in a retirement at the retiring
+allocator, so RHI-D82's exceptions do not cover it. The fourteenth
+independent round's `list_backing.d`, running P7's `AllocatorList` and
+`BitmapBlocks` with one user and no direct free, found a point older than
+the bytes' last use in 4,530 of 54,533 grants when the factory reused a
+heap's regions last freed first, and in none with a new heap for each
+space or the same region for each index. A last-use point covers a unit
+only while the unit names the same bytes (RAL10); a list that drops a
+space and makes one again must have its factory give each space memory of
+its own, such as a new native heap, or the same bytes for the same index,
+and otherwise the waits are the program's (RAL12). The RHI's texture
+allocator makes each heap a new native heap, or gives an index the same
+bytes each time, so its points hold (RHM10).
+Oracle 28 adds the witness and both controls. This extends RHI-D82.
 
 ## Open questions
 

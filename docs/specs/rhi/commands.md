@@ -219,7 +219,8 @@ selected stage of all prior commands. The selected stage **must** be one
 the command buffer's queue offers ([section 3](#_3-stages-and-access-kinds)),
 so a compute-only queue selects no vertex or fragment stage; any other is
 a programmer error the debug mode **must** report. Inside a render pass
-only the vertex and fragment stages **may** be selected. A timestamp slot **must** read back
+only the vertex and fragment stages **may** be selected, and any other
+there is a programmer error the debug mode **must** report too (RHV4). A timestamp slot **must** read back
 as absent, never as a time, when the driver did not write it in the
 submission being read, wrote it as zero, or wrote it in an earlier use of
 the slot. The capability record **must** report the number of valid bits

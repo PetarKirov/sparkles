@@ -138,7 +138,11 @@ return with each placement the point, on its one timeline, that a
 submission on another queue initializing a texture over those bytes waits
 for (RHM9), textures used on several queues retiring at a join's point,
 and keep that timeline alive for as long as it exists; a slot is rewritten by the host, which the observation
-alone permits (RHD4).
+alone permits (RHD4). Each texture heap it makes, through an allocator
+list's factory or otherwise, **must** be a new native heap, or the same bytes
+each time for the same index, so the points it returns still cover the
+bytes its units name when a heap is made again
+([RAL12](./range-alloc.md#_3-combinators)).
 A texture and the slot that names it **must** be freeable together at one
 point, by one call that defers both frees or neither
 ([RHQ10](./submission.md#_3-retiring-and-joining)). Their clock

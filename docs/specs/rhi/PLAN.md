@@ -124,9 +124,12 @@ The specification is a draft. Its gate requires:
       of its own. The thirteenth round, at `11dfe5ff8` and rechecked at
       `62b7904a5`, classified them again with the RHI-D77 to RHI-D81
       fixtures of oracles 25 and 28, by the same reader, so it is not the
-      second reading; the fixtures RHI-D82 to RHI-D84 add have no
-      classification yet. The second is owed for the fixtures of the RHI-D69 to
-      RHI-D84 amendments: once the other returning reader, who
+      second reading. The fourteenth round, at `5f0bc1654`, by the same
+      returning reader, classified them again with the fixtures RHI-D82 to
+      RHI-D84 add to oracles 9, 25 and 28, so it is not the second reading
+      either; the fixtures RHI-D85 and RHI-D86 add have no classification
+      yet. The second is owed for the fixtures of the RHI-D69 to
+      RHI-D86 amendments: once the other returning reader, who
       wrote the ninth and eleventh, classifies them, the two count, with
       RHI-D60's caveat that both are Claude models and neither is new.
       Oracle 23 still requires two readers of a trace before a slice
@@ -152,6 +155,13 @@ The specification is a draft. Its gate requires:
 - [x] A review of the RHI-D82 to RHI-D84 amendment by a reviewer other than
       the author: one round, finding nothing blocking on 2026-12-24
       (`rhi-review-author-side/d82-d84-round-1.md`).
+- [x] The fourteenth independent round, of the RHI-D82 to RHI-D84
+      amendment, at `5f0bc1654` (2026-12-29): accept with mandatory
+      amendments. The owner's decisions RHI-D85 and RHI-D86 answer them;
+      its wording findings are made.
+- [x] A review of the RHI-D85 and RHI-D86 amendment by a reviewer other
+      than the author: two rounds, the last finding nothing blocking on
+      2026-12-29 (`rhi-review-author-side/d85-d86-round-*.md`).
 
 No slice starts before the gate.
 
@@ -164,7 +174,9 @@ and RHI-D8 settle the extent and the package, RHI-D71 the shared
 parent, which two retiring allocators with a clock never share, RHI-D79
 the bulk reset's point and what a returned none means, RHI-D80 the
 combinators that forward the retirement mark, RHI-D82 which uses a
-returned answer covers, RHI-D83 the spaces a list makes later, and
+returned answer covers, RHI-D83 the spaces a list makes later and,
+under a retiring allocator with a clock, their reaching no allocator by
+reference, RHI-D86 the bytes a point covers, and
 RAL10's refused reset, which changes nothing at any level). **Deliverable:** the
 allocators, moved from the prototype into `sparkles:range-alloc`, with the
 interval-set models as the test suite and the trace benchmark as a
@@ -173,7 +185,8 @@ model test passes through the test runner, with seeds retained; placements
 equal the C++ allocator's on the recorded traces; RAL16's bound holds;
 the ownership models (oracle 28) pass, the reviews' witnesses
 included, the refused sharing of a parent, a sharing hidden behind a
-combinator or behind a list's later spaces, the bulk reset, a refused
+combinator or behind a list's later spaces, marked or not, a space made
+again on other bytes (RHI-D86), the bulk reset, a refused
 reset of a combinator, and the routes to a returned none or an older point among them,
 and so do the last-use points of RAL10 (oracle 5), in debug and optimized builds; RAL15 and RAL16 are measured again
 with double-free detection on (RHI-D23).
@@ -189,7 +202,10 @@ path. **Prerequisites:** R1; RHI-D78 settles the stages and access kinds a
 queue offers, RHI-D81 what a native wait's success proves, RHC8 and
 RHC10 which copies and timestamp stages a queue accepts, and RHQ4 and
 RHB18 what `waitIdle`'s success and a counter above every submitted value
-prove.
+prove, RHI-D85 the order in which that bound is loaded and applied, and
+RHC8 and RHV4 that a timestamp at a stage its queue does not offer, or
+inside a render pass at a stage other than vertex or fragment, is a
+programmer error.
 **Deliverable:** `sparkles:rhi` with the Vulkan heap path, written to the
 contract, with the ported functional tests, the hazard corpus and oracles 8
 and 10 to 14 as its suite. **Acceptance:** the functional tests, every correct corpus
@@ -207,7 +223,9 @@ synchronization validation, and no native semaphore is destroyed before
 every batch that names it has completed (RHQ4, RHI-D57), a wait whose
 injected success the counter does not confirm returns `deviceLost`
 (RHB18, F1), as do a `waitIdle` whose success a counter does not
-confirm and a counter read above every value handed to the driver, and the retire-queue scripts retire no release of what a
+confirm and a counter read above every value handed to the driver; no order
+of a query racing a `submit` loses a healthy device, and a rejected counter
+read raises no maximum (RHI-D85); and the retire-queue scripts retire no release of what a
 `submit` names before that call has returned (RHQ10), production use
 further needing the corpus, L2 and L3 on a non-coherent GPU, outside these
 slices; oracle 31's rewrite of a slot from one kind to the other reads the new texture; and the wire-schema goldens, allocation
@@ -238,8 +256,9 @@ retiring texture allocator over texture heaps and a retiring slot allocator
 over descriptor heaps, both on the range allocators, with the adapters that
 bind an extent to a texture or a slot. **Acceptance:** a
 painter that redraws a recording ten times keeps its heaps and slots
-constant from the first pass on, with every frame unchanged, and trace L1
-of oracle 23 passes. **Excludes:**
+constant from the first pass on, with every frame unchanged, each texture
+heap a new native heap or the same bytes for its index (RHI-D86), and
+trace L1 of oracle 23 passes. **Excludes:**
 allocation from several threads.
 
 ### R5: Presentation on Vulkan
@@ -253,8 +272,9 @@ injected device loss each run, as do trace P1 and the present half of F1
 of oracle 23, every exit of RHW9 under fault injection (oracle 10), and
 the debug mode's lease check. P1's timing leg requires the remaining
 present to exceed twice the unblocked 95th percentile of a call, counting a
-`submit` only when the presenter took its lock first, and a run with
-fewer than 95 of its 100 calls overlapped is inconclusive (RHI-D76); a
+`submit` only when the presenter took its lock first, and a blocked or
+wrong-lock run with fewer than 95 of its 100 calls overlapped is
+inconclusive, the present-free control exempt (RHI-D76); a
 present fence a loss signalled replaces only its own wait, and no native
 release precedes RHW5's observations or the drain (RHW9).
 **Excludes:** the Metal presenter (R7), devices without swapchain present
@@ -284,7 +304,8 @@ the backend (RHB12, RHI-D69, RHI-D75), the chain that crosses command
 buffers among them, with the first barrier of each command buffer taking
 every stage on both sides (RHI-D77) and later barriers widened only by
 those after the first (RHI-D84), a render pass followed by a
-compute-to-compute barrier among them, whose cost in time is measured, and the
+compute-to-compute barrier and a chain that reaches the host through the
+first barrier, whose destination always takes `host`, among them, whose cost in time is measured, and the
 Metal drain model of oracle 8 holds (RHB17); the Metal
 presenter meets the contract Q8 settles. **Excludes:** Metal before
 Metal 4, and making Metal the macOS default before its presenter exists.

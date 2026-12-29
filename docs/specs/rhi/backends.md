@@ -75,8 +75,14 @@ above the greatest value the backend has ever handed to the driver for
 that timeline, its initial value included, **must** also mark the device
 lost, and the call returns `deviceLost`. The backend **must** record that
 greatest value, sequentially consistent, before the native call that
-hands it to the driver, so that a concurrent read of a value just
-signalled never exceeds it. A
+hands it to the driver, and a reader **must** load it, sequentially
+consistent, after it reads the counter, so that a value just signalled
+never exceeds the bound it is compared with: loaded before the counter, a
+bound can miss a value recorded and signalled in between and lose a
+healthy device. The reader **must** apply the bound before RHQ14's raise of
+the maximum of attempted observations
+([RHQ14](./submission.md#_1-queues-and-submissions)), so a value the bound
+rejects raises nothing. A
 failed read **must** be mapped as RHQ14 maps a native result, and the call
 returns that result. A present fence has
 no counter: its signal replaces only a wait for it in the presenter's
@@ -90,7 +96,11 @@ driver has been seen doing so, and none can be provoked to here
 ([RHI-D81](./decisions.md#rhi-d81-a-successful-native-wait-is-confirmed-by-the-counter)).
 D3D12 documents that a removed device's fences read `UINT64_MAX`; whether
 any Vulkan driver reads a counter above every submitted value after a loss
-is a hypothesis, and the check costs one comparison.
+is a hypothesis, and the check costs one comparison per read and one store per
+`submit`. The bound is recorded before the native call and loaded after
+the counter, the two orders opposite on purpose: loaded first, it lost a
+healthy device in up to about one query in a thousand, on each driver tried
+([RHI-D85](./decisions.md#rhi-d85-the-bound-is-loaded-after-the-counter)).
 
 ## 2. Vulkan with emulated heaps
 
@@ -186,9 +196,13 @@ a timeline wait **must** give the reach and visibility RHS5 states. Metal
 does not chain two barriers through a stage they share unless work in that
 stage runs between them, so the backend **must** close the chains itself.
 It **must** give the first barrier of each command buffer every stage
-`allCommands` names, every stage but `host`, on both sides, keeping a
-`host` destination the barrier names, with full device visibility: every
-device write made available and visible to every device access. It
+`allCommands` names, every stage but `host`, on both sides, and `host`
+among its destination stages whether or not the barrier names it, with
+full visibility: every device write made available and visible to every
+device access and to the host, so that a chain that reaches the host
+through the first barrier keeps its visibility. Metal's visibility
+options name no host option, so the host's part **may** need nothing
+native; the rule states what the chain promises. It
 **must** widen the source stages of every later barrier by the source
 stages, as already widened, of the barriers after the first that it chains
 with, and give it the visibility of those barriers. The first barrier is a
@@ -215,8 +229,15 @@ first: a model of the rule lost no ordered pair or visibility, and left
 left 8,998,142
 ([RHI-D84](./decisions.md#rhi-d84-later-barriers-skip-the-first-when-widening)).
 The first barrier of each command buffer still orders more than RHS1 asks.
-No chain, cross-submission barrier or wait has run on Metal; the hazard
-corpus run there gates the backend (R7).
+With a `host` stage in the model, a dispatch, a first barrier from
+`compute` to `transfer` and a later one from `transfer` to `host` lost
+the host's visibility when the first barrier left `host` out: the
+fourteenth independent round's `host_chain.d` lost 3,261 of 144,178
+ordered host pairs and 778 of 37,604 visible ones, and none once the
+first barrier's destination always took `host`, later barriers staying
+narrow; whether an Apple GPU shows the difference is untested. No chain,
+cross-submission barrier or wait has run on Metal; the hazard corpus run
+there gates the backend (R7).
 
 **RHB13: Clip space.** The backend **must** mirror every viewport so that
 clip space and pixel results match the Vulkan backends'.
