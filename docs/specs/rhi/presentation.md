@@ -72,7 +72,9 @@ maintenance extension RHW1 requires. Because the swapchain names only that
 mode (RHW8), Vulkan's own progress bound is the same number. That refusal is the library's rule, stricter than Vulkan's, which
 forbids only an infinite wait past the bound. The timeout is one budget for
 the wait requests of the whole call: the cleanup's wait, the wait for queue
-zero's lock that the cleanup's resubmissions take (RHW6), and the native
+zero's lock that the cleanup's resubmissions take (RHW6), made by the
+lock's deadline form
+([RHG3](./SPEC.md#_4-requirements-that-span-the-topics)), and the native
 acquire together, each requesting at most what the earlier ones left. It bounds
 what the call asks to wait, not the time it takes: a driver **may** round a
 wait up, so the elapsed time can pass the timeout, and a test records it

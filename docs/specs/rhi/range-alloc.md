@@ -252,9 +252,12 @@ define `retirementMark` itself, by the same exact signature (RAL3),
 returning a mark that claims every marked parent below it and counts the
 outstanding extents at each: a segregator over two marked parents claims
 both. And a retiring allocator with a clock **must** follow its members
-recursively through those held by value: every allocator it reaches
-through a pointer, a class reference or a handle type **must** define
-`retirementMark`, or the retiring allocator **must not** compile, and it
+recursively through those held by value: every range allocator (RAL2) it
+reaches through a pointer, a class reference or a handle type **must**
+define `retirementMark`, or the retiring allocator **must not** compile;
+the search continues through a marked allocator held by reference, into
+its members as it follows its own, so an unmarked range allocator below
+one is still found and refuses the build; and it
 claims each marked parent it reaches, by its own search or through a
 combinator's mark, exactly once, counting its outstanding extents there
 once, so that the refusal needs no combinator's cooperation and a retiring
@@ -266,7 +269,9 @@ plain bitmaps stays legal, and the spaces behind it are RAL12's. The search
 sees only what exists when the retiring allocator is built, so a space an
 allocator list creates later through its factory **must not** reach a
 marked parent by reference, nor, under a retiring allocator with a clock,
-any allocator by reference (RAL12). A retired extent stays live in the parent,
+any range allocator by reference (RAL12). A host allocator (RAL4) is not a
+range allocator, so a handle to a shared host pool is no parent and
+refuses nothing. A retired extent stays live in the parent,
 and is _outstanding_, until its collection frees it, or for good once
 `abandonAll` drops it; the retiring allocator's own `isLive` reports it as
 not live, so a second retirement is refused (RAL17), its `available`
@@ -334,8 +339,9 @@ allocator handed out, the parent's owner resetting it, or an earlier
 retiring allocator over the parent, since destroyed — the waits a reuse
 needs are the program's. A last-use point covers a unit only while the
 unit names the same bytes: over an allocator list whose factory makes a
-space again at an index on other memory, the units keep the points of the
-memory before, and the waits a reuse needs are the program's (RAL12). It
+space again at an index on other memory, or on memory something else
+used while the space was gone, the units keep the points of the memory
+before, and the waits a reuse needs are the program's (RAL12). It
 reports the point through an optional primitive beside
 `allocate` and `expand`, which keep Phobos's signatures. Over a parent
 nobody else frees into, whose units name the same bytes for as long as
@@ -388,24 +394,25 @@ the start of its next `allocate` or `alignedAllocate`, its next successful
 `deallocate` of a nonempty extent, `deallocateAll`, an explicit trim, or
 its destructor. `deallocate` of the empty extent, a refused `deallocate`,
 `expand` and its queries **must not** destroy a space. A space the factory
-creates **must not** reach an allocator that carries `retirementMark` by
-reference: a list whose space type, followed recursively through its
+creates **must not** reach a range allocator that carries
+`retirementMark` by reference: a list whose space type, followed recursively through its
 members held by value as RAL10 follows a retiring allocator's, reaches
 such an allocator through a pointer, a class reference or a handle type
 **must not** compile, since a retiring allocator built before the space
 exists cannot claim what it reaches (RAL10). When a retiring allocator
-with a clock is over a list, directly or through combinators it holds by
-value, the list's spaces **must not** reach any allocator by reference,
-marked or not: such a retiring allocator **must not** compile, since an
+with a clock is over a list, however it reaches it, by value, through
+combinators or by reference, the list's spaces **must not** reach any
+range allocator (RAL2) by reference, marked or not: such a retiring allocator **must not** compile, since an
 unmarked parent a later space reaches is one RAL10's search never saw.
 The last-use points a retiring allocator over a list returns hold only
 while each unit names the same bytes (RAL10), so a list that destroys a
 space and later makes one again at an index **must** have its factory give
 each space memory of its own, such as a new native heap, or the same bytes
-each time for the same index, for the points to cover a reuse; with any
-other factory, such as one that
-carves spaces from regions of a longer-lived heap and hands a remade space
-another space's region, the waits a reuse needs are the program's.
+each time for the same index, which nothing else uses between, for the
+points to cover a reuse; with any other factory, such as one that carves
+spaces from regions of a longer-lived heap and hands a remade space
+another space's region, or one that gives index `i` of two lists the same
+region `i`, the waits a reuse needs are the program's.
 
 **RAL18: Hooks do not reenter.** A hook a combinator calls — a space's
 placement, release and abandon hooks, a list's factory, a clock — **must not**

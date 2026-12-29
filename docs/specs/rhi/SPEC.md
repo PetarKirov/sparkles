@@ -211,11 +211,25 @@ enabled, queue zero **may** be used by several threads at once: the library
 serializes its submissions and presents there with a lock held from a
 call's reservations to its publication, and never while a presenter waits
 for an image; a queue reserved for presents has a lock of its own
-([RHW6](./presentation.md#requirements)).
+([RHW6](./presentation.md#requirements)). Each lock the library takes,
+these two and the emulated path's descriptor lock
+([RHB9](./backends.md#_2-vulkan-with-emulated-heaps)), **must** be
+`sparkles.base.sync`'s `Mutex`
+([SYM1–SYM10](../base/sync/primitives.md#_3-mutex)), held through a
+`Guarded!T` where the data it guards is contained, or declares itself
+contained ([SYG1, SYG3](../base/sync/primitives.md#_5-guarded-data)),
+and bare where that data holds a mutable indirection and declares no
+containment, as a native queue handle, the retire queue or RHB9's view
+tables may; a wait for one
+that counts against a timeout
+([RHW2](./presentation.md#requirements)) **must** use its deadline form
+(SYM3).
 
 _Rationale:_ Painters record in parallel from per-thread pools. A hidden lock
 there would serialize them. The prototypes needed one lock, the
-emulated path's descriptor lock ([RHB9](./backends.md#_2-vulkan-with-emulated-heaps)); queue zero's lock and the present queue's (RHI-D36, RHI-D43) are on the submission path, not the recording one.
+emulated path's descriptor lock ([RHB9](./backends.md#_2-vulkan-with-emulated-heaps)); queue zero's lock and the present queue's (RHI-D36, RHI-D43) are on the submission path, not the recording one. Taking the locks from `sparkles.base.sync`
+([RHI-D89](./decisions.md#rhi-d89-locks-atomics-and-waits-come-from-sparkles-base-sync))
+means the RHI writes no lock and no timed lock wait of its own.
 
 **RHG4: Immediate destruction.** Destroying a heap, texture, view, pipeline,
 depth-stencil state, descriptor heap, timeline or command pool **must**

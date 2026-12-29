@@ -1306,7 +1306,11 @@ This extends RHI-D79.
 under a retiring allocator with a clock, a list's spaces reach no
 allocator by reference, marked or not, and a list's bookkeeping pointer to
 its own spaces is not a shared parent (RAL10, RAL12; the fourteenth
-independent round's `late_unmarked.d`) · **Revisit when** a
+independent round's `late_unmarked.d`); amended (owner, 2026-12-29) by
+round 15: the rule holds however the retiring allocator reaches the list,
+the search continues through marked allocators held by reference, and
+both rules name range allocators, not host allocators (RAL10, RAL12) ·
+**Revisit when** a
 workload needs a list of spaces over a shared parent without retirement.
 
 A retiring allocator with a clock claims the marked parents it reaches
@@ -1365,7 +1369,9 @@ model, and R7 measures the cost. This narrows RHI-D77.
 
 ### RHI-D85: The bound is loaded after the counter
 
-**State:** accepted (owner, 2026-12-29) · **Revisit when** a Vulkan
+**State:** accepted (owner, 2026-12-29); narrowed (owner, 2026-12-29)
+by RHI-D87: fences separate the bound from the driver's calls on both
+sides · **Revisit when** a Vulkan
 driver is seen reading a counter above every submitted value after a loss.
 
 RHB18 made a counter above the greatest value handed to the driver a loss,
@@ -1396,7 +1402,9 @@ call. This narrows RHI-D81.
 
 ### RHI-D86: A point holds only while its unit names the same bytes
 
-**State:** accepted (owner, 2026-12-29) · **Revisit when** a workload needs
+**State:** accepted (owner, 2026-12-29); narrowed (owner, 2026-12-29)
+by RHI-D88: the same bytes for an index count only if nothing else uses
+them between · **Revisit when** a workload needs
 a list whose factory carves its spaces from a longer-lived heap.
 
 RAL10 records last-use points per unit, and an allocator list (RAL12)
@@ -1415,10 +1423,98 @@ space or the same region for each index. A last-use point covers a unit
 only while the unit names the same bytes (RAL10); a list that drops a
 space and makes one again must have its factory give each space memory of
 its own, such as a new native heap, or the same bytes for the same index,
-and otherwise the waits are the program's (RAL12). The RHI's texture
-allocator makes each heap a new native heap, or gives an index the same
-bytes each time, so its points hold (RHM10).
+which nothing else uses between, and otherwise the waits are the
+program's (RAL12). The RHI's texture allocator makes each heap a new
+native heap, or gives an index the same bytes each time, which nothing
+else uses between, so its points hold (RHM10).
 Oracle 28 adds the witness and both controls. This extends RHI-D82.
+
+### RHI-D87: Fences order the bound against the driver
+
+**State:** accepted (owner, 2026-12-29) · **Revisit when** the bound's
+litmus test has run on an Arm host in CI, or a driver documents a barrier
+around its counter read and its submit.
+
+RHI-D85 made the bound's load sequentially consistent and placed it after
+the counter's read. The counter is read by the driver, not by one of the
+library's atomics, and a sequentially consistent load orders what follows
+it, not a plain load before it; Vulkan leaves host barriers to the
+application. On a weakly ordered host the bound's load may take effect
+first and read 7; another thread records 8 and submits, the GPU signals 8,
+and the counter's read gives 8, so a healthy device is marked lost. The
+writer has the same gap when the native submit contains no barrier. The
+fifteenth independent round's `weak_bound.d` lost a healthy device in 1 of
+20 orders with RHI-D85's edges, and in none of 10 with both sides
+ordered; its `weak_codegen.d` showed LDC emitting `ldr; ldar` on AArch64
+for that order, and `ldr; dmb ishld; ldar` with an acquire fence. A CPU
+litmus test of the bound, run by the author on an Apple M4 Max, gave
+without the reader's fence 902 and 658 false losses on macOS, with the
+writer's fence absent and present, and 8 and 41 on aarch64 Linux in a VM on
+the same machine; with both fences none in 225,400,733 reads on macOS and
+277,152,281 on Linux. The writer-side gap was not observed there, and
+x86-64 showed none. The writer therefore issues a sequentially consistent
+fence between recording the bound and the native call that hands it over,
+and the reader an acquire fence between the counter's read and the
+bound's load (RHB18). The library also issues an acquire fence after a
+counter read that reports an observation, before the observation returns,
+so the program's reads of memory the observation certifies are ordered
+after it without a fence of the program's (RHQ4, RHS3); on the reader's
+path that is the same fence. F1 enumerates the reader's two loads, and
+the writer's record and call, in both orders unless a fence separates
+them. The reader's fence costs no instruction on x86-64 and one
+`dmb ishld` on AArch64; the writer's full fence, once per `submit`, was
+not measured. This narrows RHI-D85.
+
+### RHI-D88: The same bytes, which nothing else uses between
+
+**State:** accepted (owner, 2026-12-29) · **Revisit when** a workload
+needs two lists that share one set of regions.
+
+RHI-D86 accepted a factory that gives an index the same bytes each time.
+While the list has no space at that index, the region is back with the
+factory, which may lend it to someone else. Two lists take their regions
+from one set, index `i` always on region `i`, never lent to both at once:
+list A's space 1 is dropped, list B's space 1 uses the region and is
+dropped, and A makes space 1 again; its units carry A's old points, or
+none, while B used the bytes later. Nobody else frees into either list,
+so RAL10's exceptions do not cover it. The fifteenth independent round's
+`shared_region.d`, running P7's `AllocatorList` and `BitmapBlocks` with a
+modelled point table, one user for each list and no direct free, found a
+point older than the bytes' last use in 5,928 of 70,220 grants, 2,635 of
+them with no point at all, and in none of 105,946 with a set of regions
+for each list. RAL12, RHM10 and RHI-D86 now accept the same bytes each
+time for the same index only when nothing else uses them between, and
+oracle 28 adds the two-list witness, its fixed-region control taking a
+set of regions of its own. This narrows RHI-D86.
+
+### RHI-D89: Locks, atomics and waits come from `sparkles.base.sync`
+
+**State:** accepted (owner, 2026-12-29) · **Revisit when**
+`sparkles.base.sync`'s platform policy gains a fence, or Q11 is decided.
+
+The specification named its locks and atomics without saying what
+implements them, while `sparkles.base.sync` already gives the repository `@nogc nothrow` locks whose `.init` is ready,
+a timed acquisition and a platform policy over which an interleaving model
+and a weakened platform check every ordering. Each lock the library takes
+— queue zero's (RHG3, RHI-D36), the reserved present queue's (RHW6,
+RHI-D43) and the emulated path's descriptor lock (RHB9) — is
+`sparkles.base.sync`'s `Mutex`, held through `Guarded!T` where the data
+it guards is contained (SYG3) and bare otherwise, and RHI-D61's and RHI-D76's timed admission, where waiting for queue
+zero's lock counts against the acquire's timeout, uses `Mutex`'s deadline
+form (SYM3, SYG1; RHG3, RHW2). RHQ14's handshake (the raise, the mark and
+the compare), the maximum of attempted observations and RHB18's bound are
+written over that library's platform policy (DS12), so that F1 explores
+them on its interleaving model, and its weakened platform shows on arm64,
+in a litmus test in the style of its oracle 9, that each ordering and
+fence is needed. The policy has no fence member today, and the model has
+none either; nor would a fence member alone let the model find the
+reader's gap, since its sequentially consistent load reads the latest
+store, so F1's scenario enumerates the bound's reorderable pairs itself,
+while RHQ14's handshake, all sequentially consistent, the model checks
+exactly. The RHI needs a fence, a change to `sparkles.base.sync` outside this
+specification, and the RHI's experiment defines its own until it exists.
+Whether a wait from a fiber should park through `sparkles.base.sync`'s
+parker is Q11.
 
 ## Open questions
 
@@ -1528,3 +1624,17 @@ question for Khronos is whether two barriers with no command between them
 chain through a shared stage; if they do not, RHS1, the tracker and the
 hazard corpus's chain fixtures change. A validation-layer or driver probe
 with no work between the barriers would be evidence short of an answer.
+
+### Q11: Waiting from a fiber
+
+**Affects:** RHQ4, RHQ6, RHI-D89. **Resolver:** the owner.
+**Blocks:** nothing before R2.
+
+`waitTimeline` and `waitIdle` block the calling thread in a native wait.
+Called from a fiber on an event loop of `sparkles:event-horizon`, they
+block the loop's thread and every fiber on it. `sparkles.base.sync`'s
+primitives park a fiber through its parker instead, so the loop keeps
+running. The question is whether the RHI's waits should do the same, and
+then which thread makes the native wait and wakes the fiber: a thread of
+the library's own, the loop's blocking pool, or a native wait the loop
+can poll, such as a semaphore exported as a file descriptor.

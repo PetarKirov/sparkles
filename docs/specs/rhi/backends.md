@@ -74,12 +74,23 @@ for a wait's confirmation, for `waitIdle` or for `queryTimeline`, that is
 above the greatest value the backend has ever handed to the driver for
 that timeline, its initial value included, **must** also mark the device
 lost, and the call returns `deviceLost`. The backend **must** record that
-greatest value, sequentially consistent, before the native call that
-hands it to the driver, and a reader **must** load it, sequentially
-consistent, after it reads the counter, so that a value just signalled
+greatest value, sequentially consistent, and then issue a sequentially
+consistent fence before the native call that hands it to the driver, and
+a reader **must** read the counter, then issue an acquire fence, then
+load the bound, sequentially consistent, so that a value just signalled
 never exceeds the bound it is compared with: loaded before the counter, a
 bound can miss a value recorded and signalled in between and lose a
-healthy device. The reader **must** apply the bound before RHQ14's raise of
+healthy device.
+
+The fences are needed because the driver's calls are not
+the library's atomics: a sequentially consistent load orders what follows
+it, not the driver's plain read before it, and a native call need not
+contain a barrier, so on a weakly ordered host the two loads, or the
+record and the call, can take effect in the other order. The reader's
+fence also serves RHQ4's, which a counter read that reports an
+observation issues before the observation returns. The record, the
+fences and the loads are written over `sparkles.base.sync`'s platform
+policy ([RHQ14](./submission.md#_1-queues-and-submissions)). The reader **must** apply the bound before RHQ14's raise of
 the maximum of attempted observations
 ([RHQ14](./submission.md#_1-queues-and-submissions)), so a value the bound
 rejects raises nothing. A
@@ -101,6 +112,11 @@ is a hypothesis, and the check costs one comparison per read and one store per
 the counter, the two orders opposite on purpose: loaded first, it lost a
 healthy device in up to about one query in a thousand, on each driver tried
 ([RHI-D85](./decisions.md#rhi-d85-the-bound-is-loaded-after-the-counter)).
+On an Apple M4 Max, loaded after the counter but without the reader's
+fence, it still lost a healthy device in 902 of 139,509,681 reads of a CPU
+litmus test, and in none of 225,400,733 with both fences; the reader's fence costs no instruction on x86-64 and
+one `dmb ishld` on AArch64, and the writer's, once per `submit`, was not
+measured ([RHI-D87](./decisions.md#rhi-d87-fences-order-the-bound-against-the-driver)).
 
 ## 2. Vulkan with emulated heaps
 

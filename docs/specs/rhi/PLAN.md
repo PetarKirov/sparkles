@@ -127,9 +127,12 @@ The specification is a draft. Its gate requires:
       second reading. The fourteenth round, at `5f0bc1654`, by the same
       returning reader, classified them again with the fixtures RHI-D82 to
       RHI-D84 add to oracles 9, 25 and 28, so it is not the second reading
-      either; the fixtures RHI-D85 and RHI-D86 add have no classification
-      yet. The second is owed for the fixtures of the RHI-D69 to
-      RHI-D86 amendments: once the other returning reader, who
+      either. The fifteenth round, at `e7e948ef7`, by the same returning
+      reader, classified them again with the fixtures RHI-D85 and RHI-D86
+      add to oracles 9, 25 and 28, so it is not the second reading either;
+      the fixtures RHI-D87 to RHI-D89 add have no classification yet. The
+      second is owed for the fixtures of the RHI-D69 to RHI-D89
+      amendments: once the other returning reader, who
       wrote the ninth and eleventh, classifies them, the two count, with
       RHI-D60's caveat that both are Claude models and neither is new.
       Oracle 23 still requires two readers of a trace before a slice
@@ -162,6 +165,13 @@ The specification is a draft. Its gate requires:
 - [x] A review of the RHI-D85 and RHI-D86 amendment by a reviewer other
       than the author: two rounds, the last finding nothing blocking on
       2026-12-29 (`rhi-review-author-side/d85-d86-round-*.md`).
+- [x] The fifteenth independent round, of the RHI-D85 and RHI-D86
+      amendment, at `e7e948ef7` (2026-12-29): accept with mandatory
+      amendments. The owner's decisions RHI-D87 and RHI-D88 answer them,
+      RHI-D89 is the owner's addition, and its wording findings are made.
+- [x] A review of the RHI-D87 to RHI-D89 amendment by a reviewer other
+      than the author: two rounds, the last finding nothing blocking on
+      2026-12-29 (`rhi-review-author-side/d87-d89-round-*.md`).
 
 No slice starts before the gate.
 
@@ -176,8 +186,10 @@ the bulk reset's point and what a returned none means, RHI-D80 the
 combinators that forward the retirement mark, RHI-D82 which uses a
 returned answer covers, RHI-D83 the spaces a list makes later and,
 under a retiring allocator with a clock, their reaching no allocator by
-reference, RHI-D86 the bytes a point covers, and
-RAL10's refused reset, which changes nothing at any level). **Deliverable:** the
+reference, however it reaches the list, RHI-D86 and RHI-D88 the bytes a point
+covers, which nothing else uses between, RAL10's search through marked
+allocators held by reference and its rules naming range allocators only,
+and RAL10's refused reset, which changes nothing at any level). **Deliverable:** the
 allocators, moved from the prototype into `sparkles:range-alloc`, with the
 interval-set models as the test suite and the trace benchmark as a
 benchmark matrix that also replays the C++ allocator. **Acceptance:** every
@@ -185,8 +197,10 @@ model test passes through the test runner, with seeds retained; placements
 equal the C++ allocator's on the recorded traces; RAL16's bound holds;
 the ownership models (oracle 28) pass, the reviews' witnesses
 included, the refused sharing of a parent, a sharing hidden behind a
-combinator or behind a list's later spaces, marked or not, a space made
-again on other bytes (RHI-D86), the bulk reset, a refused
+combinator or behind a list's later spaces, marked or not, a list or a
+marked collector held by pointer, a space made again on other bytes
+(RHI-D86) or on bytes another list used between (RHI-D88), a list of
+bitmaps over a pooled host allocator, which builds, the bulk reset, a refused
 reset of a combinator, and the routes to a returned none or an older point among them,
 and so do the last-use points of RAL10 (oracle 5), in debug and optimized builds; RAL15 and RAL16 are measured again
 with double-free detection on (RHI-D23).
@@ -202,7 +216,10 @@ path. **Prerequisites:** R1; RHI-D78 settles the stages and access kinds a
 queue offers, RHI-D81 what a native wait's success proves, RHC8 and
 RHC10 which copies and timestamp stages a queue accepts, and RHQ4 and
 RHB18 what `waitIdle`'s success and a counter above every submitted value
-prove, RHI-D85 the order in which that bound is loaded and applied, and
+prove, RHI-D85 the order in which that bound is loaded and applied,
+RHI-D87 the fences around it and after an observation's read, RHI-D89
+the locks and the platform policy the handshake and the bound are
+written over, and
 RHC8 and RHV4 that a timestamp at a stage its queue does not offer, or
 inside a render pass at a stage other than vertex or fragment, is a
 programmer error.
@@ -225,10 +242,14 @@ injected success the counter does not confirm returns `deviceLost`
 (RHB18, F1), as do a `waitIdle` whose success a counter does not
 confirm and a counter read above every value handed to the driver; no order
 of a query racing a `submit` loses a healthy device, and a rejected counter
-read raises no maximum (RHI-D85); and the retire-queue scripts retire no release of what a
+read raises no maximum (RHI-D85), the race explored with the query's
+loads, and the `submit`'s record and call, reorderable unless a fence
+separates them, and the bound's litmus test over `sparkles.base.sync`'s
+native and weakened platforms showing on arm64 that each fence and
+ordering is needed (RHI-D87, RHI-D89); and the retire-queue scripts retire no release of what a
 `submit` names before that call has returned (RHQ10), production use
-further needing the corpus, L2 and L3 on a non-coherent GPU, outside these
-slices; oracle 31's rewrite of a slot from one kind to the other reads the new texture; and the wire-schema goldens, allocation
+further needing the corpus, L2 and L3 on a non-coherent GPU and the
+bound's litmus test on an Arm host in CI, outside these slices; oracle 31's rewrite of a slot from one kind to the other reads the new texture; and the wire-schema goldens, allocation
 instrumentation and profile conformance (oracles 26, 29 and 30) pass; the layers report
 nothing (RHV6); a minimal painter replays the recorded frames within
 RHB15's tolerance on both drivers, against the reference canvas.
@@ -257,7 +278,8 @@ over descriptor heaps, both on the range allocators, with the adapters that
 bind an extent to a texture or a slot. **Acceptance:** a
 painter that redraws a recording ten times keeps its heaps and slots
 constant from the first pass on, with every frame unchanged, each texture
-heap a new native heap or the same bytes for its index (RHI-D86), and
+heap a new native heap or the same bytes for its index, which nothing
+else uses between (RHI-D86, RHI-D88), and
 trace L1 of oracle 23 passes. **Excludes:**
 allocation from several threads.
 

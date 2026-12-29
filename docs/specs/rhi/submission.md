@@ -99,7 +99,15 @@ raising that timeline's maximum; if any counter is below it, the backend
 marks the device lost and `waitIdle` returns `deviceLost` (RHQ6, RHB18).
 On Vulkan a counter read above every value the backend has handed to the
 driver for its timeline is no observation either: it marks the device
-lost (RHB18). An observation on one
+lost (RHB18). After the native read that reports an observation, a
+counter's read or a wait's return, the backend **must** issue an acquire
+fence before the observation returns, so that the program's reads of
+memory the observation certifies (RHS3) are ordered after that read
+without a fence of the program's: the driver's read is not one of the
+library's atomics, and on a weakly ordered host nothing else orders the
+program's loads after it
+([RHI-D87](./decisions.md#rhi-d87-fences-order-the-bound-against-the-driver)).
+An observation on one
 thread certifies nothing to another until the host orders the two threads,
 as with any shared data.
 
@@ -184,7 +192,14 @@ set the loss mark first, when its failure marks the device lost, and only
 then read the maximum and compare its point with it, without calling the
 driver, before it publishes its outcome. All four operations — the raise
 and the read of the mark, the mark and the read of the maximum — **must** be
-sequentially consistent. Either the `submit` sees the raise and reports
+sequentially consistent. They, the maximum and RHB18's bound and fences
+**must** be written over `sparkles.base.sync`'s platform policy, as its
+primitives are ([DS12](../base/sync/decisions.md#ds12-an-exhaustive-interleaving-model-as-the-primary-oracle)),
+so that oracle 23's F1 explores them on that library's interleaving model,
+exactly for the handshake and through enumerated orders for the bound,
+and its weakened platform shows, in a litmus test on arm64, that each
+ordering and fence is needed
+([RHI-D89](./decisions.md#rhi-d89-locks-atomics-and-waits-come-from-sparkles-base-sync)). Either the `submit` sees the raise and reports
 `none`, or the observation sees the mark and reports no point, and both
 **may** happen: an observation that returns `deviceLost` while the
 `submit` counts as accepted is a permitted, conservative outcome. The
