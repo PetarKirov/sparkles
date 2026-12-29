@@ -196,14 +196,21 @@ int launchDesktop(ref CommandNode!TerminalCli node)
         {
             import settings : ResumeMode;
             import std.process : environment;
-            import std.path : absolutePath;
+            import std.path : absolutePath, baseName;
 
-            if (lc.effective.behaviour.restore && lc.effective.programResume.mode == ResumeMode.ask)
+            if (lc.effective.behaviour.restore && lc.effective.programResume.mode != ResumeMode.off)
             {
                 const root = configPath.length ? absolutePath(configPath) : "default";
+                const shell = environment.get("SHELL", "/bin/sh");
                 if (!app.host.resumes.open(app.statePath, "desktop:" ~ root ~ ":" ~
-                    environment.get("SHELL", "/bin/sh"), getcwd(), environment.get("PATH")))
+                    shell, getcwd(), environment.get("PATH")))
                     lc.warnings ~= "Program resume disabled: cannot establish private storage";
+                else
+                {
+                    app.host.resumes.policy = lc.effective.programResume;
+                    if (baseName(shell) == "bash")
+                        app.host.resumes.bash = shell;
+                }
             }
         }
         bool restoredSession;

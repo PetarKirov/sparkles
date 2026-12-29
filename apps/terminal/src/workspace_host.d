@@ -526,6 +526,8 @@ struct WorkspaceHost
         import resume_page : ResumePage;
 
         reviewing[id] = true;
+        if (resumes.trusted(plan))
+            return decideResume(id, plan, true);
         auto self = &this;
         surfaces.push(new ResumePage(plan, (bool launch) { self.decideResume(id, plan, launch); }));
     }

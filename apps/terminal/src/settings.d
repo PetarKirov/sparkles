@@ -443,9 +443,15 @@ struct ProgramResumeConfig
 {
     @Description("Offer authenticated local commands on next startup. Applies to new sessions.")
     ResumeMode mode;
+    @Description("Allow unattended resume only for this exact absolute argv and reported directory in trusted mode.")
+    string[] trustedArgv;
+    @Description("Required absolute directory for trusted resume.")
+    string trustedCwd;
+    @Description("Android bootstrap profile only: absolute path to the guest resume adapter.")
+    string guestLauncher;
 }
 
-enum ResumeMode : ubyte { off, ask }
+enum ResumeMode : ubyte { off, ask, trusted }
 
 /// ditto
 @WireSection

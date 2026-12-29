@@ -132,6 +132,29 @@ int androidMain()
     TerminalViewOptions first;
     const installing = configureSession(app, config, paths, first);
     const bootstrapped = config.mode != SessionMode.shell;
+    if (!installing && app.config.effective.behaviour.restore)
+    {
+        import settings : ResumeMode;
+        import std.conv : text;
+
+        auto policy = app.config.effective.programResume;
+        if (policy.mode != ResumeMode.off)
+        {
+            const adapter = bootstrapped ? policy.guestLauncher : "";
+            const identity = text("android:", paths.packageName, ":", config.mode, ":",
+                paths.files, ":", app.configPath, ":", adapter);
+            if (bootstrapped && (!adapter.length || adapter[0] != '/' || !adapter.exists))
+                app.host.surfaces.toast("Program resume needs a guest launcher for this profile");
+            else if (app.host.resumes.open(app.statePath, identity, paths.home,
+                    paths.shellBin ~ ":/system/bin"))
+            {
+                app.host.resumes.policy = policy;
+                app.host.resumes.guestLauncher = adapter;
+            }
+            else
+                app.host.surfaces.toast("Private resume storage unavailable");
+        }
+    }
     bool firstPending = true;
     app.host.paneOptions = (in PaneSpec spec, bool shell) {
         import std.string : toStringz;

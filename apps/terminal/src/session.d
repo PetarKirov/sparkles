@@ -227,7 +227,7 @@ string[] sessionEnvironment(scope const string[] parent, const SessionPaths p,
 
     static immutable dropped = [
         "LD_LIBRARY_PATH", "LD_PRELOAD", "SPARKLES_NATIVE_LIBRARY_DIR",
-        "SPARKLES_TERMINAL_OPEN",
+        "SPARKLES_TERMINAL_OPEN", "OSC7577_TOKEN",
     ];
     string[] result;
     foreach (entry; parent)
