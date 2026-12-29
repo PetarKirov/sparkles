@@ -257,7 +257,10 @@ reaches through a pointer, a class reference or a handle type **must**
 define `retirementMark`, or the retiring allocator **must not** compile;
 the search continues through a marked allocator held by reference, into
 its members as it follows its own, so an unmarked range allocator below
-one is still found and refuses the build; and it
+one is still found and refuses the build; the search visits each
+allocator type once, so a type that refers to its own type, directly or
+through others, compiles and is searched once, a type seen again adding
+nothing (RHI-D94); and it
 claims each marked parent it reaches, by its own search or through a
 combinator's mark, exactly once, counting its outstanding extents there
 once, so that the refusal needs no combinator's cooperation and a retiring

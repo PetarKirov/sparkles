@@ -197,9 +197,13 @@ sequentially consistent. They, the maximum and RHB18's bound and fences
 primitives are ([DS12](../base/sync/decisions.md#ds12-an-exhaustive-interleaving-model-as-the-primary-oracle)),
 so that oracle 23's F1 explores them on that library's interleaving model,
 exactly for the handshake and through enumerated orders for the bound,
-and its weakened platform shows, in a litmus test on arm64, that each
-ordering and fence is needed
-([RHI-D89](./decisions.md#rhi-d89-locks-atomics-and-waits-come-from-sparkles-base-sync)). Either the `submit` sees the raise and reports
+and a litmus test on arm64 runs the bound as F1 says: its weakened
+platform, which weakens every ordering at once, and the variant without
+the reader's fence **must** lose a healthy device, while the variant
+without the writer's fence is run and its count recorded, no Arm host
+having shown that gap
+([RHI-D89](./decisions.md#rhi-d89-locks-atomics-and-waits-come-from-sparkles-base-sync),
+RHI-D92). Either the `submit` sees the raise and reports
 `none`, or the observation sees the mark and reports no point, and both
 **may** happen: an observation that returns `deviceLost` while the
 `submit` counts as accepted is a permitted, conservative outcome. The
@@ -331,9 +335,12 @@ On a lost device, a destroy **must not** release an object's host-side state whi
 that object is in progress or a native callback may still reach it. A call
 in progress is one admitted before the destroy: on a lost device it returns
 promptly (RHQ5), and the destroy **must** wait for it to leave the object,
-not for the GPU. On a live or a lost device, a native callback, such as
-Metal's commit feedback,
-**must** hold its own reference to the state it reports to, released only
+not for the GPU. Every call that may wait through `sparkles.base.sync`
+pins its caller, every other wait is native and the diagnostic callback
+does not suspend (RHG2, RHG3, RHI-D90), so a call in progress is never a
+suspended fiber of the destroying thread, which a destroy blocking that
+thread would never let leave. On a live or a lost device, a native
+callback, such as Metal's commit feedback, **must** hold its own reference to the state it reports to, released only
 after the callback has run or the native object has been released; under
 quarantine (RHQ15) that state lives for the rest of the process. A `submit`
 in progress when the loss is observed **must** publish one outcome (RHQ14)

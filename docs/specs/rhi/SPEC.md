@@ -187,7 +187,14 @@ callback.
 **RHG2: Diagnostics.** The diagnostic callback **must** be called
 synchronously on the thread whose call failed, with a message valid only for
 the duration of the callback, and the callback **must not** call back into
-the library.
+the library. It runs inside the failing call, possibly while one of the
+library's locks is held, and **must not** suspend its fiber. While the
+failing call is pinned, as a call that may wait through
+`sparkles.base.sync` is (RHG3, RHI-D90), the callback also **must not** wait on a `Condition`, and
+either is a programming error, which builds with assertions detect
+([SYK9](../base/sync/SPEC.md#_4-parkers), RHI-D96); in a call that is
+not pinned, such as a recording call, a suspension is still forbidden but
+not detected.
 
 **RHG3: External synchronization.** Each queue and each command pool,
 including the recording of its command buffers, **must** be used by one
@@ -223,13 +230,41 @@ containment, as a native queue handle, the retire queue or RHB9's view
 tables may; a wait for one
 that counts against a timeout
 ([RHW2](./presentation.md#requirements)) **must** use its deadline form
-(SYM3).
+(SYM3), except when the clock's reading (`MonoTime`) plus the time the
+timeout leaves would pass the clock's range: that wait **must** use the
+form without a deadline, so the longest timeout (`Duration.max`) waits and
+never returns `timeout` at once, and it counts as requesting what the
+timeout leaves, and leaves what remains of the timeout when it returns
+(RHI-D93). Every call that may take one of these three
+locks **must** pin its caller
+([SYK9](../base/sync/SPEC.md#_4-parkers)) for the whole call, so that a
+wait for a lock blocks the thread as a native wait does and no other fiber
+of that thread runs meanwhile. One thread at a time is then also one call
+at a time, and a call in progress is never a suspended fiber, so the
+quiesced operations above need no rule for fibers (RHI-D90). The library
+waits through `sparkles.base.sync` only for these locks; a call that waits
+through any other of its primitives **must** pin its caller in the same
+way, and no pinned call waits on a `Condition`, which a pin other than its
+lock's forbids (SYK9). Every other wait the library makes is native and
+blocks the thread, and RHG2 forbids the diagnostic callback to suspend.
+Queue zero's lock serializes submissions but does not order the timeline values that
+several threads took before submitting: a program that signals one
+timeline from several threads **must** order taking a value and
+submitting it, or give each thread a timeline of its own, so that each
+submission signals a greater value
+([RHQ3](./submission.md#_1-queues-and-submissions), RHI-D95).
 
 _Rationale:_ Painters record in parallel from per-thread pools. A hidden lock
 there would serialize them. The prototypes needed one lock, the
 emulated path's descriptor lock ([RHB9](./backends.md#_2-vulkan-with-emulated-heaps)); queue zero's lock and the present queue's (RHI-D36, RHI-D43) are on the submission path, not the recording one. Taking the locks from `sparkles.base.sync`
 ([RHI-D89](./decisions.md#rhi-d89-locks-atomics-and-waits-come-from-sparkles-base-sync))
-means the RHI writes no lock and no timed lock wait of its own.
+means the RHI writes no lock and no timed lock wait of its own. Their
+waits park through the caller's parker, which on a fiber would suspend it
+and let a second call of the same thread enter a presenter; pinning keeps
+lock waits blocking, as native waits are, until
+[Q11](./decisions.md#q11-waiting-from-a-fiber) decides fiber-aware
+waiting for both
+([RHI-D90](./decisions.md#rhi-d90-the-library-pins-its-caller-for-any-call-that-may-take-a-lock)).
 
 **RHG4: Immediate destruction.** Destroying a heap, texture, view, pipeline,
 depth-stencil state, descriptor heap, timeline or command pool **must**

@@ -1496,7 +1496,10 @@ set of regions of its own. This narrows RHI-D86.
 
 ### RHI-D89: Locks, atomics and waits come from `sparkles.base.sync`
 
-**State:** accepted (owner, 2026-12-29) · **Revisit when**
+**State:** accepted (owner, 2026-12-29); narrowed (owner, 2026-12-30) by
+RHI-D90: a lock wait blocks the thread, since every call that may take a
+lock pins its caller, and by RHI-D92: the arm64 litmus test shows what F1
+says, not that each ordering and fence is needed · **Revisit when**
 `sparkles.base.sync`'s platform policy gains a fence, or Q11 is decided.
 
 The specification named its locks and atomics without saying what
@@ -1522,6 +1525,165 @@ exactly. The RHI needs a fence, a change to `sparkles.base.sync` outside this
 specification, and the RHI's experiment defines its own until it exists.
 Whether a wait from a fiber should park through `sparkles.base.sync`'s
 parker is Q11.
+
+### RHI-D90: The library pins its caller for any call that may take a lock
+
+**State:** accepted (owner, 2026-12-30) · **Revisit when** Q11 is
+decided.
+
+Every wait of `sparkles.base.sync` parks through the caller's parker, so
+after RHI-D89 a fiber that finds one of the library's locks held suspends,
+and its thread runs other fibers. RHG3 protects a presenter by one thread
+at a time and RHW6 checks the owner thread; two fibers on that thread
+satisfy both. On the owner thread, a fiber's acquire whose cleanup must
+resubmit a consuming submission waits for queue zero's lock behind
+another connection's FIFO present and suspends; a second fiber's acquire
+on the same presenter finds the same cleanup outstanding and waits too;
+both then submit, and one binary semaphore is waited for twice, which
+Vulkan forbids. The sixteenth independent round's `fiber_reentry.d`, over
+the real `Mutex` and parking lot with a fiber parker of its own and a
+model of the presenter's cleanup, consumed one semaphore twice in 200 of
+200 runs with a suspending lock wait, and in none of 200 with waits that
+block the thread or with the library pinning its caller. The same cause
+reaches RHQ16: a destroy on a lost device that waits, blocking its
+thread, for a call to leave never lets a suspended fiber of that thread
+leave; in the probe the call had not left 500 ms after the lock was free
+at 20 ms. And RHG3's quiesced operations ask the program to stop its
+other threads, which misses a suspended fiber of its own.
+
+Every RHI call that may take one of RHG3's three locks — queue zero's, the
+reserved present queue's and RHB9's descriptor lock — therefore pins its
+caller (SYK9) for the whole call, so a lock wait blocks the thread as a
+native wait does and no other fiber of that thread runs meanwhile. RHG3's
+and RHW6's one thread at a time is then also one call at a time, RHQ16's
+destroy cannot meet a suspended fiber of its own thread, and RHG3's
+quiesced operations need no rule for fibers. Q11 now covers lock waits as
+well as native waits: fiber-aware waiting, unpinning, is decided for
+both together. The alternative, one call at a time with a suspended
+fiber's call counted, a presenter refusing re-entry and RHQ16's destroy
+parking, was rejected: it adds rules for what Q11 decides as a whole.
+Oracle 23's P1 adds two fibers on the owner thread calling one presenter
+while queue zero's lock is held, and a destroy on a lost device while a
+fiber of the same thread waits inside a call, the second fiber readied
+then and running only after the call has left. No prototype pins.
+
+The conclusion needs a premise: the library has no other suspension
+point. It waits through `sparkles.base.sync` only for these locks; a call
+that waits through any other of its primitives pins its caller likewise,
+no pinned call waits on a `Condition`, whose code asserts that only its
+lock's pin is held (SYK9), and every other wait is native and blocks the
+thread (RHG3, RHQ16, RHW6); and the diagnostic callback must not suspend
+(RHG2, RHI-D96), so it adds no suspension point either. The rule thus
+covers, beyond the lock-taking calls its title names, any call that
+waits through another `sparkles.base.sync` primitive. The RHI pins
+through `parker.d`'s public `pin` and `unpin`; `sparkles.base.sync`'s
+specification states pinning only as an effect of holding a
+non-interruptible lock (SYK9), so promising an explicit pin there is a
+follow-up for that library, beside RHI-D91's explorer gap. This narrows
+RHI-D89.
+
+### RHI-D91: F1 states its preemption bound
+
+**State:** accepted (owner, 2026-12-30) · **Revisit when**
+`sparkles.base.sync`'s explorer is shown to find every order within its
+bound.
+
+F1 says its bound mutants must fail on `sparkles.base.sync`'s interleaving
+model. At the model's default preemption bound of 2, the sixteenth
+independent round's `f1_model.d` found the mutant without the reader's
+fence holding, its search complete; it fails from bound 3 up, while plain
+enumeration finds a failing order that needs one preemption. RHQ14's
+handshake holds at bounds 1, 2, 3 and 6, and its mutants fail at every
+bound from 2 up, the relaxed one from 1.
+F1 therefore runs the explorer at a preemption bound no less than the
+scenario's length, its number of steps that can be preempted, stated in
+the fixture, and each mutant must fail at the bound the real run uses; a
+mutant that holds at the run's bound fails the fixture. The explorer
+appears to skip orders its bound allows, perhaps through partial-order
+reduction combined with a preemption bound, which is not proved; that is
+a follow-up for `sparkles.base.sync`, outside this specification, whose
+own complete results at bound 2 may be affected.
+
+### RHI-D92: RHQ14 and R2 take F1's wording for the litmus test
+
+**State:** accepted (owner, 2026-12-30) · **Revisit with** RHI-D87.
+
+RHQ14 and R2's acceptance said the weakened platform shows on arm64 that
+each ordering and fence is needed. F1 was corrected and they were not:
+no Arm host has shown the writer's gap, and `WeakPlatform` weakens every
+ordering at once, so it cannot show that any one is needed. Both now
+take F1's claim: the weakened platform and the variant without the
+reader's fence must lose a healthy device on arm64, and the variant
+without the writer's fence is run and its count recorded. This narrows
+RHI-D89.
+
+### RHI-D93: A deadline past the clock's range
+
+**State:** accepted (owner, 2026-12-30) · **Revisit when**
+`sparkles.base.sync`'s deadline form saturates on its own.
+
+RHW2 takes a relative timeout to the absolute deadline of `lockUntil`. A
+very long timeout added to the clock's reading passes the clock's range
+and wraps into the past, and the sixteenth independent round's
+`deadline.d` saw `lockUntil` time out at once for `Duration.max` and for
+`Duration.max` less a second, behind a lock free after 50 ms. When the
+clock's reading plus the remaining timeout would pass the clock's range,
+the wait uses the lock form without a deadline, so `Duration.max` waits
+and never returns `timeout` at once; such a wait counts as requesting what
+the timeout leaves and leaves what remains of it when it returns, which
+keeps RHW2's single budget without using it up (RHG3, RHW2).
+The clock is `MonoTime`, which `lockUntil` takes. Oracle 23's P1 adds an
+acquire with the longest timeout behind a held lock.
+
+### RHI-D94: RAL10's search visits each type once
+
+**State:** accepted (owner, 2026-12-30) · **Revisit when** the search
+needs to tell two members of one type apart.
+
+Since RHI-D89's amendment RAL10's recursive search continues through
+marked allocators held by reference, with no end condition, so an
+allocator type that points to its own type does not compile: the
+sixteenth independent round's `cyclic_type.d` showed it, and the same
+search with a list of the types already seen compiles. The search
+through members, and through marked allocators held by reference, visits
+each allocator type once: a type that refers to its own type compiles
+and is searched once, a type seen again adding nothing. Oracle 28 builds
+a retiring allocator over a self-referential marked type. No prototype
+has the search.
+
+### RHI-D95: Queue zero's lock does not order values
+
+**State:** accepted (owner, 2026-12-30) · **Revisit when** the library
+hands out timeline values itself.
+
+RHG3 lets several threads submit to queue zero, and RHQ3 requires each
+submission to signal a greater value. If two threads take values of one
+timeline and then submit, the lock can admit them in the other order: the
+sixteenth independent round's `value_order.d` found 28,969 of 800,000
+submissions out of order, each step safe by itself, and none when the
+program held its own lock over both steps. The lock serializes
+submissions; it does not order the values threads took before
+submitting. A program that signals one timeline from several threads
+must order taking a value and submitting it, or give each thread a
+timeline (RHG3, RHQ3). The rule is older than RHI-D89, which did not
+change it.
+
+### RHI-D96: The diagnostic callback must not suspend
+
+**State:** accepted (owner, 2026-12-30) · **Revisit with** Q11.
+
+RHG2's callback runs on the failing call's thread, inside that call,
+possibly under one of the library's locks. With `sparkles.base.sync`'s
+`Mutex`, a callback that suspends its fiber there, to write a log for
+example, is a programming error (SYK9). RHG2 therefore forbids the
+callback to suspend its fiber. While the failing call is pinned, as a
+call that may wait through `sparkles.base.sync` is (RHI-D90), the
+callback also must not wait on a `Condition`, which SYK9 forbids while
+another pin is held, and builds with assertions detect either error; in a
+call that is not pinned, such as a recording call, which takes no lock, a
+suspension is still forbidden but not detected. Calling it with no lock
+held was rejected: it means deferring the message past the call that
+failed.
 
 ## Open questions
 
@@ -1634,14 +1796,20 @@ with no work between the barriers would be evidence short of an answer.
 
 ### Q11: Waiting from a fiber
 
-**Affects:** RHQ4, RHQ6, RHI-D89. **Resolver:** the owner.
+**Affects:** RHG2, RHG3, RHQ4, RHQ6, RHQ16, RHW6, RHI-D89, RHI-D90,
+RHI-D96.
+**Resolver:** the owner.
 **Blocks:** nothing before R2.
 
 `waitTimeline` and `waitIdle` block the calling thread in a native wait.
 Called from a fiber on an event loop of `sparkles:event-horizon`, they
-block the loop's thread and every fiber on it. `sparkles.base.sync`'s
-primitives park a fiber through its parker instead, so the loop keeps
-running. The question is whether the RHI's waits should do the same, and
-then which thread makes the native wait and wakes the fiber: a thread of
-the library's own, the loop's blocking pool, or a native wait the loop
+block the loop's thread and every fiber on it. Waits for the library's
+locks do the same, since every call that may take one pins its caller
+(RHI-D90). `sparkles.base.sync`'s primitives, unpinned, park a fiber
+through its parker instead, so the loop keeps running. The question is
+whether the RHI's native waits and lock waits should do the same, decided
+for both together, with what one call at a time (RHG3, RHW6) and RHQ16's
+wait for a call to leave then mean for a suspended fiber, and then which
+thread makes the native wait and wakes the fiber: a thread of the
+library's own, the loop's blocking pool, or a native wait the loop
 can poll, such as a semaphore exported as a file descriptor.
