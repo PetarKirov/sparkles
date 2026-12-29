@@ -2,18 +2,26 @@
 /// random lookup key. The command never enters the exit banner or log.
 module resume;
 
-import core.sys.posix.sys.stat : lstat, mkdir, stat_t, S_ISDIR, S_ISREG;
-import core.sys.posix.unistd : getuid, geteuid, getgid, getegid, access, X_OK, unlink;
-import sparkles.terminal_view.program_resume : ResumeCandidate;
-import sparkles.terminal_view.component : TerminalViewOptions;
-import sparkles.wired.json : readJSONFile, toJSON;
-import settings : ProgramResumeConfig, ResumeMode;
+import core.sys.posix.sys.stat : fstat, lstat, stat_t, S_ISDIR, S_ISREG;
+import core.sys.posix.unistd : access, getegid, geteuid, getgid, getuid, X_OK;
+
 import std.algorithm.searching : canFind;
-import std.conv : text;
+import std.conv : octal, text;
 import std.file : exists, isDir, isFile, mkdirRecurse, readLink;
 import std.path : buildPath, dirName;
 import std.string : toStringz;
+import std.uuid : randomUUID;
 
+import sparkles.base.vfs : ambientAuthority, AtomicMode, CreateDefault, Dir, ErrorKind,
+    openRoot, OpenMode, Rights;
+import sparkles.event_horizon.sys.vfs : BlockingVfs;
+import sparkles.terminal_view.component : TerminalViewOptions;
+import sparkles.terminal_view.program_resume : ResumeCandidate;
+import sparkles.wired.json : fromJSON, toJSON;
+
+import settings : ProgramResumeConfig, ResumeMode;
+
+/// The private record. Only a random key crosses into the workspace file.
 struct ResumePlan
 {
     int format = 1;
@@ -58,8 +66,16 @@ private bool valid(in ResumePlan plan) @safe pure
     return true;
 }
 
+/// All filesystem operations are relative to a checked private directory.
+/// A separate handle per operation keeps the workspace free of open files.
 struct ResumeStore
 {
+    private enum Rights rights = cast(Rights)(Rights.lookup | Rights.create | Rights.write
+        | Rights.read | Rights.rename | Rights.remove);
+    private alias Directory = Dir!(BlockingVfs, rights);
+    private enum maximumBytes = 64 * 1024;
+    private enum durable = AtomicMode(syncDirectory: true);
+
     string directory;
     string context;
     string defaultCwd;
@@ -88,32 +104,58 @@ struct ResumeStore
             mkdirRecurse(parent);
         catch (Exception)
             return false;
-        stat_t st;
-        if (lstat(parent.toStringz, &st) || !S_ISDIR(st.st_mode)
-            || st.st_uid != getuid() || (st.st_mode & 0x12)) // group/other writable
+        Directory handle;
+        if (!openDirectory(parent, handle, create: true))
             return false;
-        const dir = buildPath(parent, "resume");
-        import std.conv : octal;
-        mkdir(dir.toStringz, octal!700);
-        if (lstat(dir.toStringz, &st) || !S_ISDIR(st.st_mode)
-            || st.st_uid != getuid() || (st.st_mode & octal!777) != octal!700)
-            return false;
-        directory = dir;
+        directory = buildPath(parent, "resume");
         context = identity;
         defaultCwd = cwd;
         path = searchPath;
         return true;
     }
 
-    bool discard(string key) @system
+    // The workspace path comes from the platform. Refuse a linked state
+    // directory and compare the open handle with the entry we inspected.
+    // openDir then resolves the one child without following a symlink.
+    private static bool openDirectory(string parent, out Directory dir, bool create = false) @system
     {
-        import core.stdc.errno : errno, ENOENT;
+        import core.lifetime : move;
+        import sparkles.base.text.cstring : toTempStringz;
 
-        if (!directory.length || !validKey(key))
+        stat_t entry, st;
+        if (lstat(parent.toTempStringz.ptr, &entry) || !S_ISDIR(entry.st_mode))
             return false;
-        return unlink(buildPath(directory, key).toStringz) == 0 || errno == ENOENT;
+        auto fs = new BlockingVfs;
+        auto root = openRoot!rights(fs, parent, ambientAuthority(), create: CreateDefault.ownerOnly);
+        if (root.hasError || fstat(fs.borrowFd(root.value.backendHandle).fd, &st)
+            || st.st_dev != entry.st_dev || st.st_ino != entry.st_ino
+            || st.st_uid != getuid() || (st.st_mode & octal!22))
+            return false;
+        if (create)
+        {
+            auto made = root.value.mkdirAt("resume");
+            if (made.hasError && made.error.kind != ErrorKind.exists)
+                return false;
+        }
+        auto child = root.value.openDir("resume");
+        if (child.hasError || fstat(fs.borrowFd(child.value.backendHandle).fd, &st)
+            || st.st_uid != getuid() || (st.st_mode & octal!777) != octal!700)
+            return false;
+        dir = move(child.value);
+        return true;
     }
 
+    /// Withdraw a record, including one whose owner has already cleared it.
+    bool discard(string key) @system
+    {
+        Directory dir;
+        if (!directory.length || !validKey(key) || !openDirectory(directory.dirName, dir))
+            return false;
+        auto removed = dir.unlinkAt(key);
+        return !removed.hasError || removed.error.kind == ErrorKind.notFound;
+    }
+
+    /// Capture the owner's local cwd only when its paths have host meaning.
     bool update(string key, uint pane, int child, in ResumeCandidate candidate) @system
     {
         if (!candidate.pid)
@@ -145,54 +187,53 @@ struct ResumeStore
     {
         if (!directory.length || !validKey(key))
             return false;
-        if (valid(plan) && publish(buildPath(directory, key), plan))
-            return true;
-        discard(key); // an old command is no longer current
+        Directory dir;
+        if (!openDirectory(directory.dirName, dir))
+            return false;
+        if (valid(plan))
+        {
+            auto json = toJSON(plan);
+            if (!json.hasError && json.value.length <= maximumBytes
+                && !dir.writeFileAtomic!durable(key, json.value[]).hasError)
+                return true;
+        }
+        dir.unlinkAt(key); // an old command is no longer current
         return false;
     }
 
-    private bool publish(string file, ResumePlan plan) @system
-    {
-        auto json = toJSON(plan);
-        return !json.hasError && writePrivate(file, json.value[]);
-    }
-
-    private bool writePrivate(string file, scope const(char)[] bytes) @system
-    {
-        import core.sys.posix.fcntl : openFile = open, O_WRONLY, O_CREAT, O_EXCL, O_CLOEXEC;
-        import core.sys.posix.unistd : close, write, fsync;
-        import core.stdc.stdio : rename;
-        import std.conv : octal;
-        import std.uuid : randomUUID;
-
-        const tmp = buildPath(directory, ".tmp-" ~ randomUUID().toString());
-        const fd = openFile(tmp.toStringz, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, octal!600);
-        if (fd < 0)
-            return false;
-        scope (exit) unlink(tmp.toStringz);
-        const ok = write(fd, bytes.ptr, bytes.length) == bytes.length && !fsync(fd);
-        return !close(fd) && ok && !rename(tmp.toStringz, file.toStringz);
-    }
-
-    /// Only a successful unlink can authorize an offer. Two instances
-    /// racing to restore the same workspace cannot both use this file.
+    /// A rename claims the record before reading. Another restorer cannot
+    /// claim it too, and publishing a newer report cannot change this read.
     bool take(string key, uint pane, out ResumePlan plan) @system
     {
-        import std.conv : octal;
-
-        if (!directory.length || !validKey(key))
+        Directory dir;
+        if (!directory.length || !validKey(key) || !openDirectory(directory.dirName, dir))
             return false;
-        const file = buildPath(directory, key);
-        stat_t st;
-        if (lstat(file.toStringz, &st) || !S_ISREG(st.st_mode) || st.st_uid != getuid())
+        const claim = ".take-" ~ randomUUID().toString();
+        if (dir.renameAt(key, dir, claim).hasError)
             return false;
-        if ((st.st_mode & octal!77) || st.st_nlink != 1 || st.st_size > 64 * 1024)
+        auto file = dir.openFile!(OpenMode.regularRead)(claim);
+        if (file.hasError)
         {
-            discard(key);
+            dir.unlinkAt(claim);
             return false;
         }
-        auto r = readJSONFile!ResumePlan(file);
-        if (unlink(file.toStringz) || r.hasError || !valid(r.value)
+        stat_t st;
+        const checked = fstat(file.value.borrowFd.fd, &st) == 0 && S_ISREG(st.st_mode)
+            && st.st_uid == getuid() && !(st.st_mode & octal!77) && st.st_nlink == 1
+            && st.st_size > 0 && st.st_size <= maximumBytes;
+        if (dir.unlinkAt(claim).hasError || !checked)
+            return false;
+        auto bytes = new ubyte[cast(size_t) st.st_size];
+        size_t used;
+        while (used < bytes.length)
+        {
+            auto n = file.value.read(bytes[used .. $]);
+            if (n.hasError || !n.value)
+                return false;
+            used += n.value;
+        }
+        auto r = fromJSON!ResumePlan(cast(const(char)[]) bytes);
+        if (r.hasError || !valid(r.value)
             || r.value.uid != getuid() || r.value.context != context || r.value.pane != pane)
             return false;
         plan = r.value;
@@ -271,19 +312,20 @@ struct ResumeStore
 
     private bool prepareBash(in ResumePlan plan, string cwd, ref TerminalViewOptions o) @system
     {
-        import std.uuid : randomUUID;
-
-        if (bash[0] != '/' || !bash.isFile || access(bash.toStringz, X_OK))
+        Directory dir;
+        if (bash[0] != '/' || !bash.isFile || access(bash.toStringz, X_OK)
+            || !openDirectory(directory.dirName, dir))
             return false;
-        const rc = buildPath(directory, ".bash-" ~ randomUUID().toString());
+        const name = ".bash-" ~ randomUUID().toString();
+        const rc = buildPath(directory, name);
         string data;
         foreach (arg; plan.argv)
             data ~= arg ~ '\0';
-        if (!writePrivate(rc, bashStartup))
+        if (dir.writeFileAtomic!(AtomicMode.createNew)(name, bashStartup).hasError)
             return false;
-        if (!writePrivate(rc ~ ".args", data))
+        if (dir.writeFileAtomic!(AtomicMode.createNew)(name ~ ".args", data).hasError)
         {
-            unlink(rc.toStringz);
+            dir.unlinkAt(name);
             return false;
         }
         o.program = bash.toStringz;
@@ -336,7 +378,6 @@ string quoted(string s) @safe pure
     import sparkles.test_utils.tmpfs : TmpFS;
     import sparkles.test_runner.skip : skipTest;
     import std.string : fromStringz;
-    import std.uuid : randomUUID;
 
     if (!getuid())
         return skipTest("elevated resume is disabled");
@@ -361,7 +402,6 @@ string quoted(string s) @safe pure
     assert(o.shellCommand is null && o.argv[$-1] is null);
     assert(!store.take(key, 0, restored));
     import std.file : setAttributes;
-    import std.conv : octal;
 
     assert(store.store(key, plan));
     const file = buildPath(store.directory, key);
@@ -380,6 +420,50 @@ string quoted(string s) @safe pure
     store.context = "different";
     assert(!store.take(key, 0, restored));
     assert(!store.discard("../workspace.json"));
+}
+
+/// Neither a replaced directory nor a linked or nonregular command file
+/// authorizes execution. The target outside the store is never modified.
+@("resume.claimRejectsLinksAndSpecialFiles")
+@system unittest
+{
+    import core.sys.posix.sys.stat : mkfifo;
+    import core.sys.posix.unistd : link;
+    import std.file : rename, remove, symlink, setAttributes, write;
+
+    import sparkles.test_runner.skip : skipTest;
+    import sparkles.test_utils.tmpfs : TmpFS;
+
+    if (!getuid())
+        return skipTest("elevated resume is disabled");
+    auto tmp = TmpFS.create();
+    ResumeStore store;
+    assert(store.open(buildPath(tmp.dir, "workspace.json"), "local", "/", "/bin"));
+    const key = randomUUID().toString();
+    const path = buildPath(store.directory, key);
+    const target = buildPath(tmp.dir, "other");
+    ResumePlan plan;
+    plan.context = "local";
+    plan.uid = getuid();
+    plan.argv = ["true"];
+    assert(store.store(key, plan));
+    rename(path, target);
+    ResumePlan restored;
+    symlink(target, path);
+    assert(!store.take(key, 0, restored) && target.exists);
+    assert(link(target.toStringz, path.toStringz) == 0);
+    assert(!store.take(key, 0, restored) && target.exists);
+    assert(mkfifo(path.toStringz, octal!600) == 0);
+    assert(!store.take(key, 0, restored) && !path.exists);
+    write(path, new ubyte[ResumeStore.maximumBytes + 1]);
+    setAttributes(path, octal!600);
+    assert(!store.take(key, 0, restored) && !path.exists);
+    const moved = buildPath(tmp.dir, "moved");
+    rename(store.directory, moved);
+    symlink(moved, store.directory);
+    assert(!store.store(key, plan) && !store.discard(key));
+    assert(!buildPath(moved, key).exists);
+    remove(store.directory);
 }
 
 ///

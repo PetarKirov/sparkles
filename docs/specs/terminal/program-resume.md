@@ -58,6 +58,10 @@ belongs in the file. Consume a record before offering it so a failed launch
 cannot retry on the next restart. Restoring a workspace while resume is
 disabled drops the old keys and discards their files when the store is
 accessible. A restored program must report again for a further restart.
+Use [owner-only atomic writes](../base/vfs/SPEC.md#vfo9-atomic-write).
+Restore claims the name with a rename relative to the private directory,
+then verifies and reads the same open regular file. Reject symbolic links,
+multiple hard links, nonregular files and records larger than 64 KiB.
 
 **TRS5: Consent.** With `programResume.mode` set to `ask`, the pane **must**
 wait for a decision. Show escaped arguments, context and cwd. Only the
@@ -85,6 +89,7 @@ a host execution. [TPF8](./profiles.md) governs named profile integration.
 | TRS1–TRS3   | partial | `program_resume.upstreamVectorsAndReplay`, `program_resume.strictRejectionAndEmptyArgs`, `terminal_view.component.resumePerPtyAndAuthenticatedWithdrawal` |
 | TRS4–TRS6   | partial | `resume.privateSingleUseAndLiteralArguments`, `resume_page.explicitConsentOnly`, `resume.trustRequiresExactContextVectorAndDirectory`                     |
 | TRS4–TRS5   | partial | `workspace_host.resume.independentOffersAndDisabledRestore`                                                                                               |
+| TRS4        | partial | `resume.claimRejectsLinksAndSpecialFiles`                                                                                                                 |
 | TRS6        | partial | `resume.bashReadsDataOnceAfterStartup`, `resume.guestPathsStayInTheGuest`                                                                                 |
 
 The restart check kills the application after the private file appears.
