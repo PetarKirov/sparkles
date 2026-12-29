@@ -399,6 +399,17 @@ struct TerminalViewOptions
     /// embedder can decide over all its panes.
     bool embedded = false;
 
+    /// `TRX7`: open as a remote Rex pane: no pty or child is spawned.
+    bool remote = false;
+    /// Raw encoded input bytes to send to the server (keys, mouse, focus).
+    void delegate(scope const(ubyte)[] bytes) nothrow @nogc remoteSend;
+    /// Cleaned paste text to send through Rex's paste event; null sends encoded bytes.
+    void delegate(scope const(char)[] text) remotePaste;
+    /// Called when the pane grid changes, to request a server resize.
+    void delegate(ushort cols, ushort rows, int cellW, int cellH) nothrow @nogc remoteResize;
+    /// Called when the server reports the block's program exited.
+    void delegate(long exitCode) nothrow @nogc remoteExited;
+
     /// The protocol policy (`TPR9`, `TPR19`–`TPR21`): the application's
     /// `notifications`, `paste` and `clipboard.osc52` settings.
     ProtocolPolicy policy;
@@ -622,8 +633,17 @@ struct TerminalView
             return false;
         }
 
-        // The VT effects. userdata aims at the embedded effects context, which
-        // is why the instance is non-copyable.
+        finishOpen();
+        return true;
+    }
+
+    // The VT effects and kitty options on the current terminal; also called
+    // after a remote snapshot replaces it (`TRX7`).
+    private void installEffects() @system
+    {
+        import core.stdc.stdlib : getenv;
+        import core.stdc.string : strlen;
+
         s.effects_ctx.pty_fd = s.pty_fd;
         s.effects_ctx.cellWidth = s.cellWidth;
         s.effects_ctx.cellHeight = s.cellHeight;
@@ -642,8 +662,6 @@ struct TerminalView
         s.terminal.setEffect!GHOSTTY_TERMINAL_OPT_COLOR_SCHEME(&effect_color_scheme);
         s.terminal.setEffect!GHOSTTY_TERMINAL_OPT_BELL(&effect_bell);
 
-        // Kitty graphics: a storage limit is required, plus the file mediums.
-        // Fontless (no renderer for them), the protocol stays disabled.
         if (s.drawsPixels)
         {
             installPngDecoder();
@@ -652,21 +670,22 @@ struct TerminalView
             bool kittyMedium = true;
             ghostty_terminal_set(s.terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_FILE, &kittyMedium);
             ghostty_terminal_set(s.terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM, &kittyMedium);
-            // The temporary-file medium reads (and deletes) files only under
-            // this directory: the one a client's mkstemp would pick.
             const(char)* tmp = getenv("TMPDIR");
             if (tmp is null || *tmp == 0)
                 tmp = "/tmp";
             const tmpDir = GhosttyString(cast(const(ubyte)*) tmp, strlen(tmp));
             ghostty_terminal_set(s.terminal, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE, &tmpDir);
         }
+    }
 
+    // The common tail of `openCore` and `openRemote`: effects, render state,
+    // base colours, colour overrides and the input objects.
+    private void finishOpen() @system
+    {
+        installEffects();
         ghostty_render_state_new(null, &s.render_state);
         ghostty_render_state_row_iterator_new(null, &s.row_iter);
         ghostty_render_state_row_cells_new(null, &s.cells);
-
-        // Promote the render-state fallback colors to terminal defaults so the
-        // OSC 10/11/12 color-query responder reports what is on screen.
         {
             GhosttyRenderStateColors colors;
             colors.size = GhosttyRenderStateColors.sizeof;
@@ -686,9 +705,122 @@ struct TerminalView
         ghostty_key_encoder_new(null, &s.key_encoder);
         ghostty_mouse_event_new(null, &s.mouse_event);
         ghostty_mouse_encoder_new(null, &s.mouse_encoder);
-
         opened = true;
+    }
+
+    /**
+    Opens a remote pane (`TRX7`): a terminal at `cols`×`rows` with no pty or
+    child. The caller feeds the snapshot and live stream with
+    $(LREF feedRemoteSnapshot) and $(LREF feedRemoteVt).
+    */
+    bool openRemote(ushort cols, ushort rows, int cellWidthPx, int cellHeightPx,
+        bool drawsPixels = false) @system
+    {
+        opts.remote = true;
+        s.cellWidth = cellWidthPx > 0 ? cellWidthPx : 1;
+        s.cellHeight = cellHeightPx > 0 ? cellHeightPx : 1;
+        s.cols = cols > 0 ? cols : 1;
+        s.rows = rows > 0 ? rows : 1;
+        s.exitBehavior = opts.exitBehavior;
+        s.internalScrollbar = opts.internalScrollbar;
+        s.debugScreenshotAndExit = opts.debugScreenshotAndExit;
+        s.drawsPixels = drawsPixels;
+        s.pty_fd = -1;
+        s.child = 0;
+        s.childReaped = true;
+        newTerminal(&s.terminal, s.cols, s.rows, opts.scrollbackLimit);
+        enableGraphemeClusters(s.terminal);
+        ghostty_terminal_resize(s.terminal, s.cols, s.rows, s.cellWidth, s.cellHeight);
+        finishOpen();
         return true;
+    }
+
+    /// Replaces the terminal with a decoded Ghostty snapshot (`TRX6`, `TRX7`).
+    bool feedRemoteSnapshot(scope const(ubyte)[] snapshot) @system
+    {
+        if (!opened || !opts.remote)
+            return false;
+        GhosttySnapshotDecoder dec;
+        if (ghostty_snapshot_decoder_new_buf(null, &dec, snapshot.ptr, snapshot.length) != GHOSTTY_SUCCESS)
+            return false;
+        scope (exit) ghostty_snapshot_decoder_free(dec);
+        ulong kittyStorage = 64 * 1024 * 1024;
+        ghostty_snapshot_decoder_set(dec, GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT, &kittyStorage);
+        GhosttyTerminal term;
+        if (ghostty_snapshot_decoder_decode(dec, &term) != GHOSTTY_SUCCESS || term is null)
+            return false;
+        ghostty_terminal_free(s.terminal);
+        s.terminal = term;
+        ushort c, r;
+        if (ghostty_terminal_get(s.terminal, GHOSTTY_TERMINAL_DATA_COLS, &c) == GHOSTTY_SUCCESS && c)
+            s.cols = c;
+        if (ghostty_terminal_get(s.terminal, GHOSTTY_TERMINAL_DATA_ROWS, &r) == GHOSTTY_SUCCESS && r)
+            s.rows = r;
+        ghostty_terminal_resize(s.terminal, s.cols, s.rows, s.cellWidth, s.cellHeight);
+        installEffects();
+        invalidate();
+        return true;
+    }
+
+    /// Feeds live VT bytes from a remote stream (no host OSC scanner or replies).
+    void feedRemoteVt(scope const(ubyte)[] bytes) @system nothrow @nogc
+    {
+        if (!opened || !opts.remote || bytes.length == 0)
+            return;
+        ghostty_terminal_vt_write(s.terminal, bytes.ptr, cast(uint) bytes.length);
+        ++s.imageMutationEpoch;
+    }
+
+    /// Applies a server `resize` APC without echoing it back.
+    void applyRemoteResize(ushort cols, ushort rows, int cellWidthPx = 0, int cellHeightPx = 0)
+        @system nothrow @nogc
+    {
+        if (!opened || !opts.remote || cols == 0 || rows == 0)
+            return;
+        if (cellWidthPx > 0)
+            s.cellWidth = cellWidthPx;
+        if (cellHeightPx > 0)
+            s.cellHeight = cellHeightPx;
+        if (cols == s.cols && rows == s.rows)
+            return;
+        resizeGrid(cols, rows, false);
+    }
+
+    /// Marks a remote program's exit from `child_exited`.
+    void markRemoteExit(long exitCode) @system nothrow @nogc
+    {
+        if (!opened || !opts.remote)
+            return;
+        s.childExited = true;
+        s.childReaped = true;
+        s.childStatus = cast(int) exitCode;
+        if (opts.remoteExited !is null)
+            opts.remoteExited(exitCode);
+        invalidate();
+    }
+
+    // Sends bytes to the pty, or to the remote input hook (`TRX7`).
+    private void writePty(scope const(ubyte)[] bytes) @system nothrow @nogc
+    {
+        if (bytes.length == 0)
+            return;
+        if (opts.remote)
+        {
+            if (opts.remoteSend !is null)
+                opts.remoteSend(bytes);
+            return;
+        }
+        pty_write(s.pty_fd, bytes.ptr, bytes.length);
+    }
+
+    // Encodes the current mouse event and sends it through the pty or remote hook.
+    private void encodeMouse() @system nothrow @nogc
+    {
+        ubyte[128] buf = void;
+        size_t written = 0;
+        if (ghostty_mouse_encoder_encode(s.mouse_encoder, s.mouse_event,
+                buf.ptr, buf.length, &written) == GHOSTTY_SUCCESS && written > 0)
+            writePty(buf[0 .. written]);
     }
 
     /// Resolves the program and forks it on a fresh pty (`s.pty_fd`,
@@ -802,7 +934,7 @@ struct TerminalView
     {
         import core.sys.posix.unistd : close;
 
-        if (!opened || !s.childExited || (s.child > 0 && !s.childReaped))
+        if (!opened || !s.childExited || (s.child > 0 && !s.childReaped) || opts.remote)
             return false;
         stopStream();
         if (s.pty_fd >= 0 && s.pty_fd != opts.adoptMaster)
@@ -1070,15 +1202,18 @@ struct TerminalView
             version (TerminalViewVulkan)
             {
                 static if (reportsCellPixels!H)
-                    ok = openPixels(cast(ushort) paneCols, cast(ushort) paneRows,
-                        h.cellWidth, h.cellHeight);
+                    ok = opts.remote
+                        ? openRemote(cast(ushort) paneCols, cast(ushort) paneRows, h.cellWidth, h.cellHeight, true)
+                        : openPixels(cast(ushort) paneCols, cast(ushort) paneRows, h.cellWidth, h.cellHeight);
             }
             else version (TerminalViewRaylib)
             {
                 static if (__traits(compiles, { auto c = h.canvas; FontSet* f = c.fonts; }))
                 {
                     auto c = h.canvas;
-                    ok = open(c.fonts, cast(ushort) paneCols, cast(ushort) paneRows);
+                    ok = opts.remote
+                        ? openRemote(cast(ushort) paneCols, cast(ushort) paneRows, c.fonts.cellW(), c.fonts.cellH(), true)
+                        : open(c.fonts, cast(ushort) paneCols, cast(ushort) paneRows);
                 }
             }
             if (!ok)
@@ -1087,7 +1222,8 @@ struct TerminalView
                 h.skipFrame();
                 return false;
             }
-            startReading(h);
+            if (!opts.remote)
+                startReading(h);
         }
 
         // Last frame's bracket ended after our paint ran (HST13), so pending
@@ -1138,12 +1274,13 @@ struct TerminalView
             setSeen(opts.visible && IsWindowFocused() && !IsWindowMinimized());
         else
             setSeen(opts.visible && prevFocused);
-        deliverEvents(h);
+        if (!opts.remote)
+            deliverEvents(h);
 
         // A captured OSC title becomes the window's — the whole surface IS
         // the window here; an embedder consumes takeTitleChanged for its tab
         // (or sets `hooks.titleChanged`, which `deliverEvents` serves first).
-        if (takeTitleChanged())
+        if (!opts.remote && takeTitleChanged())
         {
             const t = title;
             char[maxTitleBytes + 1] z = 0;
@@ -1813,7 +1950,7 @@ struct TerminalView
         const bytes = encodeKeyEvent(s.key_encoder, s.key_event, ke, buf);
         if (bytes.length > 0)
         {
-            pty_write(s.pty_fd, bytes.ptr, bytes.length);
+            writePty(cast(const(ubyte)[]) bytes);
             return true;
         }
         // Text with no encodable key (IME/compose, or a typed code point the
@@ -1822,7 +1959,7 @@ struct TerminalView
         if (ke.action != KeyAction.release
             && ghosttyKeyOf(ke) == GHOSTTY_KEY_UNIDENTIFIED && ke.text.length > 0)
         {
-            pty_write(s.pty_fd, ke.text.ptr, ke.text.length);
+            writePty(cast(const(ubyte)[]) ke.text);
             return true;
         }
         return false;
@@ -1863,15 +2000,15 @@ struct TerminalView
         {
             const down = encodeKeyEvent(s.key_encoder, s.key_event, press, buf);
             if (down.length)
-                pty_write(s.pty_fd, down.ptr, down.length);
+                writePty(cast(const(ubyte)[]) down);
             else if (press.text.length)
-                pty_write(s.pty_fd, press.text.ptr, press.text.length);
+                writePty(cast(const(ubyte)[]) press.text);
             KeyEvent release = press;
             release.action = KeyAction.release;
             release.text(null);
             const up = encodeKeyEvent(s.key_encoder, s.key_event, release, buf);
             if (up.length)
-                pty_write(s.pty_fd, up.ptr, up.length);
+                writePty(cast(const(ubyte)[]) up);
             return true;
         }
 
@@ -1883,7 +2020,7 @@ struct TerminalView
         ubyte flags;
         ghostty_terminal_get(s.terminal, GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, &flags);
         const out_ = kittyTextEvent(text, flags, buf);
-        pty_write(s.pty_fd, out_.ptr, out_.length);
+        writePty(cast(const(ubyte)[]) out_);
         return true;
     }
 
@@ -1965,7 +2102,7 @@ struct TerminalView
             case PointerAction.leave:
                 assert(0);
         }
-        mouse_encode_and_write(s.pty_fd, s.mouse_encoder, s.mouse_event);
+        encodeMouse();
         return true;
     }
 
@@ -1985,9 +2122,9 @@ struct TerminalView
         foreach (_; 0 .. dy < 0 ? -dy : dy)
         {
             ghostty_mouse_event_set_action(s.mouse_event, GHOSTTY_MOUSE_ACTION_PRESS);
-            mouse_encode_and_write(s.pty_fd, s.mouse_encoder, s.mouse_event);
+            encodeMouse();
             ghostty_mouse_event_set_action(s.mouse_event, GHOSTTY_MOUSE_ACTION_RELEASE);
-            mouse_encode_and_write(s.pty_fd, s.mouse_encoder, s.mouse_event);
+            encodeMouse();
         }
         return true;
     }
@@ -2346,7 +2483,7 @@ struct TerminalView
         w.put(';');
         encodeBase64(w, cast(const(ubyte)[]) text);
         w.put(readEndedWithBel ? "\x07" : "\x1b\\");
-        pty_write(s.pty_fd, w[].ptr, w[].length);
+        writePty(cast(const(ubyte)[]) w[]);
     }
 
     private void deliverNotification(in Notification n) @system
@@ -2454,7 +2591,7 @@ struct TerminalView
         recolor(colors);
         s.effects_ctx.scheme = scheme;
         s.effects_ctx.schemeSet = true;
-        if (!opened || before == scheme || s.childExited)
+        if (!opened || before == scheme || s.childExited || opts.remote)
             return;
         bool report = false;
         if (terminalModeGet(s.terminal, GHOSTTY_MODE_REPORT_COLOR_SCHEME, &report) == GHOSTTY_SUCCESS
@@ -2462,7 +2599,7 @@ struct TerminalView
         {
             static immutable dark = "\x1b[?997;1n", light = "\x1b[?997;2n";
             const bytes = scheme == ColorScheme.dark ? dark : light;
-            pty_write(s.pty_fd, bytes.ptr, bytes.length);
+            writePty(cast(const(ubyte)[]) bytes);
         }
     }
 
@@ -2861,9 +2998,14 @@ struct TerminalView
 
     private void writePaste(in char[] clean) @system
     {
+        if (opts.remote && opts.remotePaste !is null)
+        {
+            opts.remotePaste(clean);
+            return;
+        }
         const encoded = encodedPaste(clean, bracketedPaste);
         if (encoded.length)
-            pty_write(s.pty_fd, encoded.ptr, encoded.length);
+            writePty(cast(const(ubyte)[]) encoded);
     }
 
     /// Reports a focus edge to the pty when DECSET 1004 is on — the
@@ -2883,7 +3025,7 @@ struct TerminalView
             const fev = focused ? GHOSTTY_FOCUS_GAINED : GHOSTTY_FOCUS_LOST;
             if (ghostty_focus_encode(fev, fbuf.ptr, fbuf.length, &written) == GHOSTTY_SUCCESS
                 && written > 0)
-                pty_write(s.pty_fd, fbuf.ptr, written);
+                writePty(fbuf[0 .. written]);
         }
     }
 
@@ -3075,7 +3217,7 @@ struct TerminalView
     /// ditto
     int contentLift() const @safe pure nothrow @nogc => liftRows;
 
-    private void resizeGrid(ushort cols, ushort rows) @system nothrow @nogc
+    private void resizeGrid(ushort cols, ushort rows, bool notify = true) @system nothrow @nogc
     {
         pendingForce = true; // the next decideRedraw must repaint
         s.cols = cols > 0 ? cols : 1;
@@ -3087,6 +3229,12 @@ struct TerminalView
         s.effects_ctx.rows = s.rows;
         s.effects_ctx.cellWidth = s.cellWidth;
         s.effects_ctx.cellHeight = s.cellHeight;
+        if (opts.remote)
+        {
+            if (notify && opts.remoteResize !is null)
+                opts.remoteResize(s.cols, s.rows, s.cellWidth, s.cellHeight);
+            return;
+        }
         winsize ws = {
             ws_row: s.rows,
             ws_col: s.cols,
@@ -3115,6 +3263,8 @@ struct TerminalView
         // Not open yet (a key routed to a pane before its first frame): there
         // is no pty, and a failed read must not read as the child's exit.
         if (!opened)
+            return;
+        if (opts.remote)
             return;
         // Not open yet (a key routed to a pane before its first frame): there
         // is no pty, and a failed read must not read as the child's exit.

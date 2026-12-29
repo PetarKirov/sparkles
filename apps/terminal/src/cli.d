@@ -175,6 +175,12 @@ struct TerminalCli
     @(Option("exit-behavior", description: "On child exit: close | wait-for-key | hold | hold-on-failure (default)."))
     string exitBehavior;
 
+    @(Option("rex-endpoint", description: "Connect to a Rex server at this endpoint instead of a local shell."))
+    string rexEndpoint;
+
+    @(Option("rex-session", description: "Preferred Rex session id."))
+    string rexSession;
+
     @(Option("debug-take-screenshot-and-exit", description: "Takes a screenshot after 2 seconds and exits."))
     bool debugScreenshot;
 
@@ -242,6 +248,8 @@ struct LaunchFlags
     int windowRows = 30;
     bool debugScreenshot;
     string[] command;
+    string rexEndpoint;
+    string rexSession;
 }
 
 /// The flags that were actually typed, as sparse overlays. An empty
@@ -254,6 +262,8 @@ LaunchFlags parsedLaunch(in CommandNode!TerminalCli node)
     r.windowRows = node.windowHeight;
     r.debugScreenshot = node.debugScreenshot;
     r.command = node.value.command.dup;
+    r.rexEndpoint = node.rexEndpoint;
+    r.rexSession = node.rexSession;
     const seen = node.seenOptions;
 
     void take(string field, string flag, scope void delegate(ref Sparse!TerminalConfig) apply)

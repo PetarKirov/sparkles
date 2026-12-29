@@ -20,6 +20,8 @@ names something nothing ships.
 
 <!-- @include: ./parts/libghostty-vt.md -->
 
+<!-- @include: ./parts/openssl.md -->
+
 <!-- @include: ./parts/raylib.md -->
 
 <!-- @include: ./parts/freetype.md -->

@@ -39,8 +39,8 @@ window holds. Respawning a pane and the pane pool belong to
 `sparkles:terminal-view`; the workspace, the prompt, the tree and restore
 belong to `apps/terminal`; the split-and-tab layout is `sparkles:ui`'s dock
 ([`DCK`](../ui/containers.md)). Restoring running processes is out of scope,
-because a process cannot be serialized; so are detaching, session sharing and
-remote attach in the style of tmux. Viewer panes take part in all of this as
+because a process cannot be serialized; so are detaching and session sharing in
+the style of tmux. Remote attach is [Rex](./rex.md) (`TRX`). Viewer panes take part in all of this as
 [Viewer](./viewer.md) specifies.
 
 The requirements follow in three groups, the exit prompt, tabs and splits,

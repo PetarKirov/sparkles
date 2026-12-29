@@ -18,10 +18,10 @@ module workspace_host;
 
 import sparkles.base.term_color : RgbColor;
 import viewer_link : chromeTheme, DocViewEnv, DocViewPane, PaneKey;
-import sparkles.terminal_view.component : Scrollback, TerminalView, TerminalViewOptions;
+import sparkles.terminal_view.component : ColorOverrides, Scrollback, TerminalView, TerminalViewOptions;
 import sparkles.terminal_view.input : ExitBehavior;
 import sparkles.terminal_view.pool : TerminalPool;
-import sparkles.ui.components.dock : Axis, DockFrames, DividerFrame, PaneId;
+import sparkles.ui.components.dock : Axis, DockFrames, DockLayout, DividerFrame, PaneId;
 import sparkles.ui.geometry : Rect;
 
 import std.datetime.systime : Clock, SysTime;
@@ -51,7 +51,11 @@ import sparkles.ui.pointer_affordance : Affordance, PointerShapes, shapeOf;
 import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.style : Slot;
 import workspace : dividerAt, dividerClamp, Direction, maxPanesPerTab, maxTabs, PaneSpec,
-    Placement, Refusal, restored, saved, SavedWorkspace, Workspace;
+    Placement, Refusal, restored, saved, SavedWorkspace, Tab, Workspace;
+import sparkles.rex : RexEvent, RexLayer, RexLayerBlock, RexLayoutNode, RexSessionView, RexSplit, RexWindow;
+import sparkles.rex.json : jsonField, jsonString;
+import rex_host : RexController, RexPaneBridge, RexUpdate, RexUpdateKind;
+import termux_config : parseHexColor;
 
 /// What a divider offers under the pointer (`TSS10`): the shape a desktop
 /// pointer takes there.
@@ -281,6 +285,19 @@ struct WorkspaceHost
     private PaneId lastFocused;
     private string pendingClipboard; // an OSC 52 write, set by the next frame
     private bool clipboardPending;
+    /// `TRX8`: the controller when a Rex session is shown; null locally.
+    RexController rex;
+    /// The last server view applied.
+    string rexSessionId;
+    /// Map a Rex block id to its workspace pane.
+    PaneId[string] rexPane;
+    /// The bridge for each remote pane.
+    RexPaneBridge[PaneId] rexBridges;
+    /// Whether a Rex session is attached.
+    bool rexAttached;
+    /// The local workspace saved when Rex took over (`TRX8`).
+    SavedWorkspace localSaved;
+    bool hasLocalSaved;
 
     @disable this(this);
 
@@ -299,6 +316,11 @@ struct WorkspaceHost
     /// Whether a structural change happened since the last $(LREF takeDirty).
     bool takeDirty() @safe pure nothrow @nogc
     {
+        if (rexAttached)
+        {
+            dirty = false;
+            return false;
+        }
         const d = dirty;
         dirty = false;
         return d;
@@ -337,8 +359,415 @@ struct WorkspaceHost
     /// The saved form, for restore.
     SavedWorkspace snapshot() @system
     {
+        if (rexAttached)
+            return hasLocalSaved ? localSaved : SavedWorkspace.init;
         refreshCwds();
         return saved(ws);
+    }
+    /// `TRX8`: attaches a Rex controller; its view replaces the workspace while
+    /// the local snapshot stays untouched.
+    void attachRex(RexController ctl) @system
+    {
+        if (rex is ctl)
+            return;
+        if (rex !is null)
+            rex.stop();
+        rex = ctl;
+        rexAttached = false;
+        rexSessionId = null;
+        rexPane = null;
+        rexBridges = null;
+        if (!hasLocalSaved)
+        {
+            localSaved = saved(ws);
+            hasLocalSaved = true;
+        }
+        if (rex !is null)
+            rex.start();
+    }
+
+    /// `TRX8`: detaches the controller and restores the local workspace.
+    void detachRex() @system
+    {
+        if (rex !is null)
+        {
+            rex.stop();
+            rex = null;
+        }
+        rexAttached = false;
+        rexSessionId = null;
+        rexPane = null;
+        rexBridges = null;
+        PaneId[] old;
+        foreach (p; ws.panes)
+            old ~= p.id;
+        ws = Workspace.init;
+        foreach (id; old)
+            closePane(id);
+        if (hasLocalSaved)
+        {
+            auto w = restored(localSaved);
+            localSaved = SavedWorkspace.init;
+            hasLocalSaved = false;
+            if (!w.empty)
+            {
+                ws = w;
+                foreach (ref spec; ws.panes)
+                {
+                    if (spec.command.length)
+                        restoredCommand[spec.id] = true;
+                    if (!create(spec.id))
+                        break;
+                }
+            }
+        }
+        repaint = true;
+    }
+
+    /// `TRX8`: maps one server window to a tab.
+    private void applyRexWindow(ref Workspace next, string hostId, string sessionId,
+        const ref RexWindow w, ref PaneId[string] paneByBlock) @system
+    {
+        const(RexLayerBlock)[] blocks;
+        foreach (ref l; w.layers)
+            foreach (ref b; l.blocks)
+                blocks ~= b;
+
+        const(RexLayer)* tiled;
+        foreach (ref l; w.layers)
+            if (l.isTiled)
+            {
+                tiled = &l;
+                break;
+            }
+
+        void collect(const(RexLayoutNode) node)
+        {
+            if (node is null)
+                return;
+            if (node.blockId.length)
+            {
+                bool found;
+                foreach (ref b; blocks)
+                    if (b.blockId == node.blockId)
+                    {
+                        found = true;
+                        break;
+                    }
+                if (!found)
+                {
+                    RexLayerBlock b;
+                    b.blockId = node.blockId;
+                    b.label = node.blockId;
+                    blocks ~= b;
+                }
+            }
+            if (node.split !is null)
+            {
+                collect(node.split.before);
+                collect(node.split.after);
+            }
+        }
+        if (tiled !is null)
+            collect(tiled.layout);
+
+        PaneId paneFor(const ref RexLayerBlock block)
+        {
+            if (auto p = block.blockId in paneByBlock)
+                return *p;
+            PaneId id;
+            if (auto old = block.blockId in rexPane)
+            {
+                id = *old;
+                if (auto oldSpec = ws.spec(id))
+                {
+                    next.panes ~= *oldSpec;
+                    if (auto s = next.spec(id))
+                    {
+                        s.titlePin = block.label;
+                        s.rexHostId = hostId;
+                        s.rexSessionId = sessionId;
+                        s.rexWindowId = w.windowId;
+                        s.rexBlockId = block.blockId;
+                        s.rexCreator = block.creatorName;
+                        s.rexFlavor = block.flavor;
+                        s.rexOwner = block.owner;
+                    }
+                }
+            }
+            if (id == 0)
+                id = next.mintRemote(block.label, hostId, sessionId, w.windowId,
+                    block.blockId, block.creatorName, block.flavor, block.owner);
+            paneByBlock[block.blockId] = id;
+            return id;
+        }
+        foreach (ref b; blocks)
+            cast(void) paneFor(b);
+
+        DockLayout layout;
+        bool[string] placed;
+
+        uint build(const(RexLayoutNode) node)
+        {
+            if (node is null)
+                return uint.max;
+            if (node.split !is null)
+            {
+                const a = build(node.split.before);
+                const b = build(node.split.after);
+                if (a == uint.max)
+                    return b;
+                if (b == uint.max)
+                    return a;
+                uint[] kids = [cast(uint) a, cast(uint) b];
+                const idx = layout.addSplit(node.split.direction == "vertical" ? Axis.y : Axis.x, kids);
+                int beforeW = cast(int)(node.split.ratio * 1000);
+                if (beforeW < 1)
+                    beforeW = 1;
+                if (beforeW > 999)
+                    beforeW = 999;
+                layout.nodes[a].weight = beforeW;
+                layout.nodes[b].weight = 1000 - beforeW;
+                return idx;
+            }
+            if (node.blockId.length)
+                if (auto p = node.blockId in paneByBlock)
+                {
+                    placed[node.blockId] = true;
+                    return layout.addLeaf(*p);
+                }
+            return uint.max;
+        }
+
+        uint root = uint.max;
+        if (tiled !is null)
+            root = build(tiled.layout);
+        foreach (ref b; blocks)
+        {
+            if (b.blockId in placed)
+                continue;
+            const leaf = layout.addLeaf(paneByBlock[b.blockId]);
+            placed[b.blockId] = true;
+            if (root == uint.max)
+                root = leaf;
+            else
+            {
+                uint[] kids = [root, leaf];
+                root = layout.addSplit(Axis.x, kids);
+            }
+        }
+        if (root == uint.max)
+            return;
+        layout.root = root;
+
+        PaneId focused = layout.firstPane(layout.root);
+        if (w.focusedBlockId.length)
+            if (auto p = w.focusedBlockId in paneByBlock)
+                focused = *p;
+        PaneId zoomed;
+        if (w.zoomedBlockId.length)
+        {
+            if (auto p = w.zoomedBlockId in paneByBlock)
+                zoomed = *p;
+        }
+        else if (w.tiledZoomedBlockId.length)
+        {
+            if (auto p = w.tiledZoomedBlockId in paneByBlock)
+                zoomed = *p;
+        }
+        next.tabs ~= Tab(w.label, layout, focused, zoomed);
+    }
+
+    /// `TRX8`: maps a server session view onto the workspace, preserving pane
+    /// ids for blocks that remain.
+    void applyRexView(const ref RexSessionView view) @system
+    {
+        Workspace next;
+        next.lastId = ws.lastId;
+        PaneId[string] paneByBlock;
+        PaneId[] oldIds;
+        foreach (ref p; ws.panes)
+            oldIds ~= p.id;
+
+        const hostId = rex !is null ? rex.hostId : null;
+        size_t current;
+        bool haveCurrent;
+        foreach (i, ref w; view.windows)
+        {
+            const before = next.tabs.length;
+            applyRexWindow(next, hostId, view.sessionId, w, paneByBlock);
+            if (next.tabs.length > before && w.windowId == view.activeWindowId)
+            {
+                current = next.tabs.length - 1;
+                haveCurrent = true;
+            }
+        }
+        next.current = next.tabs.length ? (haveCurrent ? current : 0) : 0;
+
+        ws = next;
+        rexPane = paneByBlock;
+        rexSessionId = view.sessionId;
+        rexAttached = true;
+        foreach (id; oldIds)
+            if (ws.spec(id) is null)
+                closePane(id);
+        foreach (ref spec; ws.panes)
+            if (pool.byId(spec.id) is null)
+                cast(void) create(spec.id);
+        repaint = true;
+    }
+
+    private TerminalView* paneForBlock(string blockId) @system
+    {
+        if (auto p = blockId in rexPane)
+            return pool.byId(*p);
+        return null;
+    }
+
+    private static ColorOverrides rexTheme(const ref RexUpdate u) @system
+    {
+        ColorOverrides c;
+        RgbColor rgb;
+        if (u.foreground.length && parseHexColor(u.foreground, rgb))
+        {
+            c.foreground = rgb;
+            c.hasForeground = true;
+        }
+        if (u.background.length && parseHexColor(u.background, rgb))
+        {
+            c.background = rgb;
+            c.hasBackground = true;
+        }
+        if (u.cursor.length && parseHexColor(u.cursor, rgb))
+        {
+            c.cursor = rgb;
+            c.hasCursor = true;
+        }
+        foreach (i, entry; u.palette)
+        {
+            if (i >= 16)
+                break;
+            if (parseHexColor(entry, rgb))
+            {
+                c.palette[i] = rgb;
+                c.paletteMask |= cast(ushort)(1 << i);
+            }
+        }
+        return c;
+    }
+
+    private void applyRexEvent(RexEvent e) @system
+    {
+        if (e.name == "block_closed")
+        {
+            const id = jsonString(e.payload, "block_id");
+            if (id.length)
+                if (auto p = id in rexPane)
+                {
+                    const pane = *p;
+                    rexPane.remove(id);
+                    closePane(pane);
+                }
+            return;
+        }
+        if (e.name == "session_destroyed")
+        {
+            if (jsonString(e.payload, "session_id") == rexSessionId)
+                rexAttached = false;
+            return;
+        }
+        string blockId;
+        string name = e.name;
+        auto payload = e.payload;
+        if (name == "block_event")
+        {
+            blockId = jsonString(payload, "block_id");
+            auto inner = jsonField(payload, "event");
+            name = jsonString(inner, "type");
+            payload = jsonField(inner, "payload");
+        }
+        else
+            blockId = jsonString(payload, "block_id");
+        if (blockId.length && (blockId in rexPane) !is null)
+            if (auto spec = ws.spec(rexPane[blockId]))
+            {
+                if (name == "title_changed")
+                {
+                    const title = jsonString(payload, "title");
+                    if (title.length)
+                        spec.titlePin = title;
+                }
+                else if (name == "pwd_changed")
+                {
+                    const cwd = jsonString(payload, "pwd");
+                    if (cwd.length)
+                        spec.cwd = cwd;
+                }
+                repaint = true;
+            }
+    }
+
+    private void applyRexUpdate(RexUpdate u) @system
+    {
+        import sparkles.base.logger : trace;
+
+        final switch (u.kind)
+        {
+            case RexUpdateKind.connected:
+            case RexUpdateKind.disconnected:
+                break;
+            case RexUpdateKind.failed:
+                if (u.message.length)
+                {
+                    notice = u.message;
+                    surfaces.toast(u.message);
+                }
+                break;
+            case RexUpdateKind.bootstrap:
+            case RexUpdateKind.view:
+                if (u.view.sessionId.length || u.view.windows.length)
+                    applyRexView(u.view);
+                break;
+            case RexUpdateKind.event:
+                applyRexEvent(u.event);
+                break;
+            case RexUpdateKind.snapshot:
+                if (auto tv = paneForBlock(u.blockId))
+                {
+                    if (tv.feedRemoteSnapshot(u.bytes))
+                        repaint = true;
+                    else
+                        trace(i"rex: snapshot for $(u.blockId) did not decode");
+                }
+                break;
+            case RexUpdateKind.vt:
+                if (auto tv = paneForBlock(u.blockId))
+                    tv.feedRemoteVt(u.bytes);
+                break;
+            case RexUpdateKind.resize:
+                if (auto tv = paneForBlock(u.blockId))
+                    tv.applyRemoteResize(u.cols, u.rows, u.cellW, u.cellH);
+                break;
+            case RexUpdateKind.theme:
+                if (auto tv = paneForBlock(u.blockId))
+                    tv.recolor(rexTheme(u));
+                break;
+            case RexUpdateKind.exit:
+                if (auto tv = paneForBlock(u.blockId))
+                {
+                    tv.markRemoteExit(u.exitCode);
+                    repaint = true;
+                }
+                break;
+            case RexUpdateKind.blockClosed:
+                if (auto p = u.blockId in rexPane)
+                {
+                    const pane = *p;
+                    rexPane.remove(u.blockId);
+                    closePane(pane);
+                }
+                break;
+        }
     }
 
     /**
@@ -404,6 +833,29 @@ struct WorkspaceHost
         // (`paintPaneBar`, `SCV13`): the view's own sat over the last column.
         o.internalScrollbar = false;
         o.embedded = true;
+        if (spec.remote)
+        {
+            o.remote = true;
+            if (rex !is null)
+            {
+                auto bridge = rex.bridge(spec.rexBlockId);
+                rexBridges[id] = bridge;
+                const blockId = spec.rexBlockId;
+                o.remoteSend = (scope const(ubyte)[] bytes) nothrow @nogc {
+                    if (bridge !is null)
+                        bridge.send(bytes);
+                };
+                o.remotePaste = (scope const(char)[] text) {
+                    if (rex !is null)
+                        rex.paste(blockId, text);
+                };
+                o.remoteResize = (ushort cols, ushort rows, int cw, int ch) nothrow @nogc {
+                    if (bridge !is null)
+                        bridge.requestResize(cols, rows, cw, ch);
+                };
+                o.remoteExited = (long code) nothrow @nogc {};
+            }
+        }
         auto self = &this;
         // Every protocol event reaches the log at `trace` — "debug" in the
         // log page (`TPG7`). What a program put on the clipboard is logged by
@@ -673,12 +1125,20 @@ struct WorkspaceHost
     /// it was the last.
     void closePane(PaneId id) @system
     {
+        auto spec = ws.spec(id);
+        if (rexAttached && rex !is null && spec !is null && spec.remote
+            && (spec.rexBlockId in rexPane) !is null)
+        {
+            rex.closeBlock(spec.rexBlockId);
+            return;
+        }
         if (auto p = id in viewers)
         {
             (*p).release();
             viewers.remove(id);
         }
         pool.closeFor(id);
+        rexBridges.remove(id);
         prompting.remove(id);
         expanded.remove(id);
         bannerScroll.remove(id);
@@ -707,6 +1167,13 @@ struct WorkspaceHost
         // frame did not ask for is freed (`INP27`).
         hits.beginFrame();
         adoptHost(h);
+        if (rex !is null)
+        {
+            static if (__traits(compiles, h.wakeIn(50.msecs)))
+                h.wakeIn(50.msecs);
+            foreach (u; rex.pollUpdates())
+                applyRexUpdate(u);
+        }
 
         // Files programs asked to open (`TDV1`) become panes before the layout
         // is read; a quarter-second wake bounds how long a request waits on an
@@ -2281,8 +2748,9 @@ struct WorkspaceHost
                 continue;
             const spec = ws.spec(id);
             const explicit = spec !is null && spec.command.length > 0;
-            final switch (exitActionFor(onExit, explicit || (id in restoredCommand) !is null,
-                tv.s.childStatus))
+            const action = spec !is null && spec.remote ? ExitAction.hold
+                : exitActionFor(onExit, explicit || (id in restoredCommand) !is null, tv.s.childStatus);
+            final switch (action)
             {
                 case ExitAction.close:
                     closing ~= id;
@@ -2377,6 +2845,15 @@ struct WorkspaceHost
                 tv.handle(h, Event(k));
     }
 
+    private void focusRemoteFocused() @system
+    {
+        if (!rexAttached || rex is null)
+            return;
+        if (auto spec = ws.spec(ws.focused))
+            if (spec.remote && spec.rexBlockId.length)
+                rex.focus(spec.rexBlockId);
+    }
+
     /**
     Runs a workspace command; false when `c` is not one. `area` is the pane
     area in cells, for directional focus.
@@ -2393,26 +2870,85 @@ struct WorkspaceHost
         final switch (c.cmd)
         {
             case TermCommand.newTab:
+                if (rexAttached && rex !is null)
+                {
+                    rex.newTab();
+                    break;
+                }
                 const from = ws.spec(ws.focused);
                 const id = ws.newTab(from !is null ? from.cwd : null, null, why);
                 if (id)
                     cast(void) create(id);
                 break;
             case TermCommand.closeTab:
+                if (rexAttached && rex !is null)
+                {
+                    const tabPanes = ws.panesOf(ws.current);
+                    if (tabPanes.length)
+                        if (auto spec = ws.spec(tabPanes[0]))
+                            if (spec.rexWindowId.length)
+                                rex.closeWindow(spec.rexWindowId);
+                    break;
+                }
                 foreach (id; ws.panesOf(ws.current))
                     closePane(id);
                 break;
             case TermCommand.nextTab:
+                if (rexAttached && rex !is null)
+                {
+                    if (ws.tabs.length > 1)
+                    {
+                        const next = (ws.current + 1) % ws.tabs.length;
+                        const ids = ws.panesOf(next);
+                        if (ids.length)
+                            if (auto spec = ws.spec(ids[0]))
+                                if (spec.rexWindowId.length)
+                                    rex.focusWindow(spec.rexWindowId);
+                    }
+                    break;
+                }
                 cast(void) ws.cycleTab(1);
                 break;
             case TermCommand.prevTab:
+                if (rexAttached && rex !is null)
+                {
+                    if (ws.tabs.length > 1)
+                    {
+                        const prev = (ws.current + ws.tabs.length - 1) % ws.tabs.length;
+                        const ids = ws.panesOf(prev);
+                        if (ids.length)
+                            if (auto spec = ws.spec(ids[0]))
+                                if (spec.rexWindowId.length)
+                                    rex.focusWindow(spec.rexWindowId);
+                    }
+                    break;
+                }
                 cast(void) ws.cycleTab(-1);
                 break;
             case TermCommand.goToTab:
+                if (rexAttached && rex !is null)
+                {
+                    if (c.arg < ws.tabs.length)
+                    {
+                        const ids = ws.panesOf(c.arg);
+                        if (ids.length)
+                            if (auto spec = ws.spec(ids[0]))
+                                if (spec.rexWindowId.length)
+                                    rex.focusWindow(spec.rexWindowId);
+                    }
+                    break;
+                }
                 cast(void) ws.selectTab(c.arg);
                 break;
             case TermCommand.splitRight:
             case TermCommand.splitDown:
+                if (rexAttached && rex !is null)
+                {
+                    if (auto spec = ws.spec(ws.focused))
+                        if (spec.rexBlockId.length)
+                            rex.split(spec.rexBlockId, c.cmd == TermCommand.splitRight);
+                    break;
+                }
                 const id = ws.split(c.cmd == TermCommand.splitRight
                     ? Axis.x : Axis.y, why);
                 if (id)
@@ -2420,15 +2956,19 @@ struct WorkspaceHost
                 break;
             case TermCommand.focusLeft:
                 cast(void) ws.focusToward(Direction.left, panes);
+                focusRemoteFocused();
                 break;
             case TermCommand.focusRight:
                 cast(void) ws.focusToward(Direction.right, panes);
+                focusRemoteFocused();
                 break;
             case TermCommand.focusUp:
                 cast(void) ws.focusToward(Direction.up, panes);
+                focusRemoteFocused();
                 break;
             case TermCommand.focusDown:
                 cast(void) ws.focusToward(Direction.down, panes);
+                focusRemoteFocused();
                 break;
             case TermCommand.resizeLeft:
             case TermCommand.resizeRight:
@@ -2438,6 +2978,13 @@ struct WorkspaceHost
                     repaint = dirty = true;
                 break;
             case TermCommand.zoomPane:
+                if (rexAttached && rex !is null)
+                {
+                    if (auto spec = ws.spec(ws.focused))
+                        if (spec.rexBlockId.length)
+                            rex.zoom(spec.rexBlockId, ws.tabs[ws.current].zoomed == 0);
+                    break;
+                }
                 ws.toggleZoom();
                 break;
             case TermCommand.tabTree:
@@ -2530,6 +3077,8 @@ struct WorkspaceHost
         if (tv is null || !promptOpen)
             return;
         auto spec = ws.spec(id);
+        if (spec is null || spec.remote)
+            return;
         if (shell)
             spec.command = null;
         restoredCommand.remove(id);
@@ -3003,4 +3552,87 @@ version (unittest)
     const written = s.shapes.length;
     ev(PointerAction.press, bx, by);
     assert(s.shapes.length == written, "and a finger after it is not shaped");
+}
+
+@("workspace_host.applyRexView.mapsWindowsBlocksAndKeepsIds")
+@system unittest
+{
+    auto h = new WorkspaceHost;
+    h.paneOptions = (in PaneSpec spec, bool shell) => TerminalViewOptions.init;
+
+    RexWindow window(string id, string label, string focused, string a, string b)
+    {
+        RexWindow w;
+        w.windowId = id;
+        w.label = label;
+        w.focusedBlockId = focused;
+        RexLayer layer;
+        layer.kind = "tiled";
+        RexLayerBlock ba;
+        ba.blockId = a;
+        ba.label = "A";
+        ba.creatorName = "com.superlogical.terminal";
+        ba.ui = ["terminal"];
+        RexLayerBlock bb;
+        bb.blockId = b;
+        bb.label = "B";
+        bb.creatorName = "com.superlogical.terminal";
+        bb.ui = ["terminal"];
+        layer.blocks = [ba, bb];
+        auto root = new RexLayoutNode;
+        auto split = new RexSplit;
+        split.direction = "horizontal";
+        split.ratio = 0.25;
+        auto left = new RexLayoutNode;
+        left.blockId = a;
+        auto right = new RexLayoutNode;
+        right.blockId = b;
+        split.before = left;
+        split.after = right;
+        root.split = split;
+        layer.layout = root;
+        w.layers = [layer];
+        return w;
+    }
+
+    RexSessionView view;
+    view.revision = 7;
+    view.sessionId = "session:1";
+    view.activeWindowId = "window:2";
+    view.windows = [
+        window("window:1", "one", "block:2", "block:1", "block:2"),
+        window("window:2", "two", "block:3", "block:3", "block:4"),
+    ];
+    h.applyRexView(view);
+
+    assert(h.rexAttached && h.rexSessionId == "session:1");
+    assert(h.ws.tabs.length == 2 && h.ws.current == 1);
+    assert(h.ws.tabs[0].titlePin == "one" && h.ws.tabs[1].titlePin == "two");
+    assert(h.ws.panes.length == 4);
+    assert(h.rexPane.length == 4);
+    const id1 = h.rexPane["block:1"];
+    const id2 = h.rexPane["block:2"];
+    assert(id1 && id2 && h.ws.panesOf(0).length == 2);
+    assert(h.ws.tabs[0].focused == id2, "server focus");
+    assert(h.ws.spec(id1).remote && h.ws.spec(id1).rexBlockId == "block:1");
+    assert(h.pool.byId(id1) !is null && h.pool.byId(id1).opts.remote);
+
+    const layout = h.ws.tabs[0].layout;
+    const n1 = layout.nodeOf(id1);
+    const n2 = layout.nodeOf(id2);
+    import std.conv : text;
+    assert(layout.nodes[n1].weight == 250 && layout.nodes[n2].weight == 750,
+        text("weights ", layout.nodes[n1].weight, " ", layout.nodes[n2].weight));
+
+    RexSessionView next;
+    next.revision = 8;
+    next.sessionId = "session:1";
+    next.activeWindowId = "window:1";
+    next.windows = [window("window:1", "one", "block:1", "block:1", "block:5")];
+    h.applyRexView(next);
+    assert(h.ws.tabs.length == 1 && h.ws.panes.length == 2);
+    assert(h.rexPane["block:1"] == id1, "surviving block keeps its pane");
+    assert(h.pool.byId(id2) is null, "removed block's pane closes");
+    assert(h.rexPane["block:5"] != 0);
+    assert(h.ws.tabs[0].focused == id1);
 }

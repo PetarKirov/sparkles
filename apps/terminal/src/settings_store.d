@@ -48,6 +48,7 @@ enum TerminalApply : uint
     chrome = 32,   /// the button labels, overlay style, pane chrome and opener
     behaviour = 64, /// the exit policy and the scrollback
     policy = 128,  /// the paste, clipboard, notification and link policy
+    rex = 256,     /// the Rex host, connection and display settings (`TRX11`)
 }
 
 /// The live-apply table, longest prefix wins.
@@ -67,6 +68,7 @@ immutable ApplyRule[] terminalApplyRules = [
     ApplyRule("notifications.", TerminalApply.policy),
     ApplyRule("links.", TerminalApply.policy),
     ApplyRule("open.", TerminalApply.policy),
+    ApplyRule("rex.", TerminalApply.rex),
 ];
 
 /// The configuration the page edits, and where it came from.
