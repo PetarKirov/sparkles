@@ -1,0 +1,20 @@
+# P8 check-counter-bound.d, 2026-12-29, x86-64, the local workstation, through the dev shell
+# first line: the machine; then each policy's writer and reader instructions (--asm), memory accesses and fences in program order; then the run
+AMD Ryzen 9 7940HX with Radeon Graphics, Linux 6.18.26, 32 threads; LDC - the LLVM D compiler (1.43.0):
+native, writer: movq movq movq movq movb movups movq movq movq movq movq movq movzbl movq movq xchgq lock movq movq movq movups movups movq movq
+native, reader: xchgb movq movq movq movq movq movq movq
+weakened, writer: movq movq movq movq movb movups movq movq movq movq movq movq movzbl movq movq movq movq movq movq movq movq movq movq movq movq movups movups movq movq
+weakened, reader: xchgb movq movq movq movq movq movq movq
+no reader fence, writer: movq movq movq movq movb movups movq movq movq movq movq movq movzbl movq movq xchgq lock movq movq movq movups movups movq movq
+no reader fence, reader: xchgb movq movq movq movq movq movq movq
+no writer fence, writer: movq movq movq movq movb movups movq movq movq movq movq movq movzbl movq movq xchgq movq movq movq movq movq xchgq movq movq movq movups movups movq movq
+no writer fence, reader: xchgb movq movq movq movq movq movq movq
+no fences, writer: movq movq movq movq movb movups movq movq movq movq movq movq movzbl movq movq xchgq movq movq movq movq movq xchgq movq movq movq movups movups movq movq
+no fences, reader: xchgb movq movq movq movq movq movq movq
+litmus counter bound, native (both fences): 0 false losses in 5015530862 reads, 24472 rounds
+litmus counter bound, weakened (relaxed, no fences): 0 false losses in 20006090 reads, 1000 rounds
+litmus counter bound, native, no reader fence: 0 false losses in 3691564928 reads, 17928 rounds
+litmus counter bound, native, no writer fence: 0 false losses in 2656266233 reads, 98883 rounds
+litmus counter bound, native, no fences: 0 false losses in 2652397457 reads, 101762 rounds
+3 modules passed unittests
+exit status: 0

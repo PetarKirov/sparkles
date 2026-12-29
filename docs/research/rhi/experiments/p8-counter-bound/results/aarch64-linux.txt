@@ -1,0 +1,20 @@
+# P8 check-counter-bound.d, 2026-12-29, aarch64-linux, nix-darwin's linux-builder (QEMU with HVF on the same M4 Max, host CPU), linux-builder.nix
+# first line: the machine; then each policy's writer and reader instructions (--asm), memory accesses and fences in program order; then the run
+nproc: 8; ldc2 LDC - the LLVM D compiler (1.42.0):
+native, writer: stp stp stp ldr stp ldr stp ldr str strb str str ldr ldr ldp ldr str str ldur str ldr stur ldp stp ldr ldr stp ldr str ldr ldr str ldr stp stp ldarb ldr ldr stlr dmb ish ldr ldr str ldr ldr str str ldp ldp ldp
+native, reader: stp stlrb ldr ldp ldr ldr dmb ishld ldar stp ldp
+weakened, writer: stp stp stp ldr stp ldr stp ldr str strb str str ldr ldr ldp ldr str str ldur str ldr stur ldp stp ldr ldr stp ldr str ldr ldr str ldr stp stp ldarb ldr ldr str ldr ldr str ldr ldr str str ldp ldp ldp
+weakened, reader: stp stlrb ldr ldr ldr ldr ldr ldr stp ldp
+no reader fence, writer: stp stp stp ldr stp ldr stp ldr str strb str str ldr ldr ldp ldr str str ldur str ldr stur ldp stp ldr ldr stp ldr str ldr ldr str ldr stp stp ldarb ldr ldr stlr dmb ish ldr ldr str ldr ldr str str ldp ldp ldp
+no reader fence, reader: stp stlrb ldr ldp ldr ldr ldar stp ldp
+no writer fence, writer: stp stp stp ldr stp ldr stp ldr str strb str str ldr ldr ldp ldr str str ldur str ldr stur ldp stp ldr ldr stp ldr str ldr ldr str ldr stp stp ldarb ldr ldr stlr ldr ldr str ldr ldr str str ldp ldp ldp
+no writer fence, reader: stp stlrb ldr ldp ldr ldr dmb ishld ldar stp ldp
+no fences, writer: stp stp stp ldr stp ldr stp ldr str strb str str ldr ldr ldp ldr str str ldur str ldr stur ldp stp ldr ldr stp ldr str ldr ldr str ldr stp stp ldarb ldr ldr stlr ldr ldr str ldr ldr str str ldp ldp ldp
+no fences, reader: stp stlrb ldr ldp ldr ldr ldar stp ldp
+litmus counter bound, native (both fences): 0 false losses in 1343997454 reads, 23580 rounds
+litmus counter bound, weakened (relaxed, no fences): 795 false losses in 20377 reads, 1 rounds
+litmus counter bound, native, no reader fence: 707 false losses in 1100355234 reads, 17855 rounds
+litmus counter bound, native, no writer fence: 0 false losses in 1030628587 reads, 18476 rounds
+litmus counter bound, native, no fences: 2423 false losses in 1094692774 reads, 18548 rounds
+3 modules passed unittests
+exit status: 0

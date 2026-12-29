@@ -1,0 +1,19 @@
+# P8 check-counter-bound.d, 2026-12-29, aarch64-darwin, mac-local, through the dev shell
+# first line: the machine; then each policy's writer and reader instructions (--asm), memory accesses and fences in program order; then the run
+Apple M4 Max, macOS 27.2.1, 14 cores; LDC - the LLVM D compiler (1.43.0):
+native, writer: stp stp stp stp stp str strb stp ldr ldr stp ldr ldr ldarb ldr ldr stlr dmb ish ldr ldr str ldr ldr ldp str str ldp ldp
+native, reader: stp stlrb ldr ldp ldr ldr dmb ishld ldar stp ldp
+weakened, writer: stp stp stp stp stp str strb stp ldr ldr stp ldr ldr ldarb ldr ldr str ldr ldr str ldr ldr ldp str str ldp ldp
+weakened, reader: stp stlrb ldr ldr ldr ldr ldr ldr stp ldp
+no reader fence, writer: stp stp stp stp stp str strb stp ldr ldr stp ldr ldr ldarb ldr ldr stlr dmb ish ldr ldr str ldr ldr ldp str str ldp ldp
+no reader fence, reader: stp stlrb ldr ldp ldr ldr ldar stp ldp
+no writer fence, writer: stp stp stp stp stp str strb stp ldr ldr stp ldr ldr ldarb ldr ldr stlr ldr ldr str ldr ldr ldp str str ldp ldp
+no writer fence, reader: stp stlrb ldr ldp ldr ldr dmb ishld ldar stp ldp
+no fences, writer: stp stp stp stp stp str strb stp ldr ldr stp ldr ldr ldarb ldr ldr stlr ldr ldr str ldr ldr ldp str str ldp ldp
+no fences, reader: stp stlrb ldr ldp ldr ldr ldar stp ldp
+litmus counter bound, native (both fences): 0 false losses in 1216473939 reads, 26139 rounds
+litmus counter bound, weakened (relaxed, no fences): 509 false losses in 20159 reads, 1 rounds
+litmus counter bound, native, no reader fence: 180 false losses in 942376435 reads, 19274 rounds
+litmus counter bound, native, no writer fence: 0 false losses in 1045426683 reads, 19693 rounds
+litmus counter bound, native, no fences: 2339 false losses in 1023416798 reads, 20021 rounds
+exit status: 0

@@ -34,6 +34,7 @@ the glyph-run IR belong to their own efforts.
 | P5  | [D shaders with GPU pointers](./p5-d-shaders/) (LDC/LLVM SPIR-V fork)              | Can D replace Slang as the shader language?                                |
 | P6  | [Swapchain, presentation and device loss](./p6-present/) in this model             | The parts the blog post leaves out                                         |
 | P7  | [Range allocators](./p7-range-alloc/) for heaps, textures and descriptor slots     | Can Phobos-shaped allocators manage space they never touch, and fix P2?    |
+| P8  | [Counter-bound fences](./p8-counter-bound/) as a litmus test                       | Does RHB18's fenced bound ever lose a healthy device on Arm?               |
 
 P5 runs alongside the others from the start, because it is the longest task.
 After P1–P6 come the D-specific improvements over the faithful baseline: typed
@@ -218,6 +219,15 @@ upstreaming process.
   longer grows the texture heap. The allocators become a small
   `sparkles:range-alloc` package (the owner's decision), which
   `libs/vulkan`'s `DeviceMemory` could be rebuilt on.
+- **P8: the counter bound needs the reader's fence on Arm.** Written over
+  `base.sync`'s platform policy with a fence member added, [RHB18's
+  bound](./p8-counter-bound/) never marked a healthy device lost with
+  RHI-D87's two fences, in 1.2–5.0 billion checked reads on x86-64 and on
+  an M4 Max under macOS and Linux. Without the reader's acquire fence it did,
+  180 and 707 times in about a billion reads on the two Arm systems (2,339
+  and 2,423 without either fence); the weakened bound failed in its first
+  round there and passed on x86-64. The writer's fence was never needed in
+  practice. `base.sync`'s platform needs a fence member for the RHI.
 
 <!-- References -->
 
