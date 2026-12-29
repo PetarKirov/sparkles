@@ -199,7 +199,7 @@ private KeyEvent key(Key k, Mods m = Mods(), dchar unshifted = 0, string text = 
     p.program("\x1b]7501;state=working\x07\x1b]7501;state=done:id=b\x1b\\");
     assert(calls == 0);
     p.deliver();
-    auto store = &p.tv.s.protocol.statuses;
+    auto store = &p.tv.programStatuses();
     assert(calls == 1 && store.records.length == 2);
     p.program("\x1b[?1049h\x1b[!p\x1b[?1049l");
     assert(store.records.length == 2);
@@ -215,9 +215,12 @@ private KeyEvent key(Key k, Mods m = Mods(), dchar unshifted = 0, string text = 
 {
     import std.array : replicate;
 
-    auto p = RecordingPty.open(TerminalViewOptions());
+    TerminalViewOptions o;
+    int changes;
+    o.hooks.programStatusChanged = () { ++changes; };
+    auto p = RecordingPty.open(o);
     scope (exit) p.close();
-    auto store = &p.tv.s.protocol.statuses;
+    auto store = &p.tv.programStatuses();
     enum prefix = "\x1b]7501;state=working:future=";
     foreach (st; ["\x07", "\x1b\\"])
     {
@@ -230,10 +233,17 @@ private KeyEvent key(Key k, Mods m = Mods(), dchar unshifted = 0, string text = 
         p.program("\x1b]7501;?" ~ st);
         assert(p.take() == "\x1b]7501;?" ~ st);
     }
-    p.tv.s.protocol.statusDisabled = true;
-    store.reset();
+    p.deliver();
+    assert(changes == 1);
+    p.tv.setProgramStatusEnabled(false);
+    assert(changes == 1 && !store.records.length);
     p.program("\x1b]7501;state=working\x07\x1b]7501;?\x07");
     assert(!p.take().length && !store.records.length);
+    p.deliver();
+    assert(changes == 2);
+    p.tv.setProgramStatusEnabled(true);
+    p.program("\x1b]7501;state=working\x07\x1b]7501;?\x07");
+    assert(p.take() == "\x1b]7501;?\x07" && store.records.length == 1);
 }
 
 // ── TPR1, TPR2: titles and icons (XTerm: OSC 0 icon+title, 1 icon, 2 title) ──

@@ -452,6 +452,7 @@ struct DroidTerminal
     {
         import cli : viewOptionsFrom;
         import extra_keys : extraKeysFromLayout;
+        import settings_page : applyToWorkspace;
         import sparkles.base.logger : warning;
 
         auto allWarnings = warnings;
@@ -463,27 +464,10 @@ struct DroidTerminal
         keys = extraKeysFromLayout(config.effective.extraKeys.layout, allWarnings);
         // The system's scheme (`TPR13`); `view` follows it changing.
         base = viewOptionsFrom(config.effective, systemDark: platform.systemDark, allWarnings);
-        foreach (id, tv; host.pool)
-        {
-            tv.opts.policy = base.policy;
-            tv.s.protocol.statusDisabled = !config.effective.programStatus.enabled;
-            if (tv.s.protocol.statusDisabled)
-                tv.s.protocol.statuses.reset();
-            tv.opts.scrollbackLimit = base.scrollbackLimit;
-        }
+        applyToWorkspace(host, config.effective);
         useColors(base.colors);
         next.policy = base.policy;
         next.scrollbackLimit = base.scrollbackLimit;
-        host.onExit = config.effective.behaviour.onExit;
-        host.rexCloseConfirm = config.effective.rex.workspace.closeConfirm;
-        host.labels = config.effective.ui.buttonLabels;
-        host.overlayStyle = config.effective.ui.overlayStyle;
-        host.notificationsConfig = config.effective.notifications;
-        host.programStatus = config.effective.programStatus;
-        host.tabsOpener = config.effective.ui.tabsOpener;
-        host.paneChrome = config.effective.ui.paneChrome;
-        host.viewerLineNumbers = config.effective.viewer.lineNumbers;
-        host.viewerCodeLineNumbers = config.effective.viewer.codeLineNumbers;
         host.wideBars = config.effective.scrollbar.touchWidth == ScrollbarWidth.wide;
         host.linkTap = config.effective.links.tap;
         host.linkLongPress = config.effective.links.longPress;

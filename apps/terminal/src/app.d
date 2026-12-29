@@ -133,16 +133,9 @@ int launchDesktop(ref CommandNode!TerminalCli node)
         // scheme the panes open in (`TPR13`).
         app.desktop.start(lc.effective, lc.warnings);
         auto base = viewOptionsFrom(lc.effective, systemDark: app.desktop.systemDark, lc.warnings);
-        app.host.onExit = lc.effective.behaviour.onExit;
-        app.host.rexCloseConfirm = lc.effective.rex.workspace.closeConfirm;
-        app.host.labels = lc.effective.ui.buttonLabels;
-        app.host.overlayStyle = lc.effective.ui.overlayStyle;
-        app.host.notificationsConfig = lc.effective.notifications;
-        app.host.programStatus = lc.effective.programStatus;
-        app.host.tabsOpener = lc.effective.ui.tabsOpener;
-        app.host.paneChrome = lc.effective.ui.paneChrome;
-        app.host.viewerLineNumbers = lc.effective.viewer.lineNumbers;
-        app.host.viewerCodeLineNumbers = lc.effective.viewer.codeLineNumbers;
+        import settings_page : applyToWorkspace;
+
+        applyToWorkspace(app.host, lc.effective);
         app.host.wideBars = lc.effective.scrollbar.touchWidth == ScrollbarWidth.wide;
         app.host.linkTap = lc.effective.links.tap;
         app.host.linkLongPress = lc.effective.links.longPress;

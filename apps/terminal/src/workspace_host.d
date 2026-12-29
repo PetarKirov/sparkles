@@ -281,7 +281,7 @@ struct WorkspaceHost
         auto tv = pool.byId(id);
         if (tv is null)
             return;
-        const alert = activities.update(id, tv.s.protocol.statuses);
+        const alert = activities.update(id, tv.programStatuses);
         if (programStatus.notify && alert != ProgramState.idle
             && tv.opts.hooks.notify !is null && MonoTime.currTime >= nextAlert)
         {
@@ -301,7 +301,7 @@ struct WorkspaceHost
     {
         Indicator i;
         if (auto tv = pool.byId(id))
-            foreach (ref r; tv.s.protocol.statuses.records)
+            foreach (ref r; tv.programStatuses.records)
                 i.consider(r, acknowledged.get(id, 0UL));
         return i;
     }
@@ -1498,7 +1498,7 @@ struct WorkspaceHost
             return false;
         }
         started[id] = Clock.currTime;
-        tv.s.protocol.statusDisabled = !programStatus.enabled;
+        tv.setProgramStatusEnabled(programStatus.enabled);
         dirty = true;
         return true;
     }
@@ -3918,7 +3918,7 @@ struct WorkspaceHost
         if (auto tv = focusedView())
             if (tv.s.terminal !is null && !tv.s.childExited)
             {
-                const gen = tv.s.protocol.statuses.generation;
+                const gen = tv.programStatuses.generation;
                 if (k.action != KeyAction.release && gen && acknowledged.get(ws.focused, 0UL) != gen)
                 {
                     acknowledged[ws.focused] = gen;

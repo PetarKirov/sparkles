@@ -64,6 +64,7 @@ import sparkles.terminal_view.painter : isTerminalPainter, NoTextures;
 import sparkles.terminal_view.png_decoder : installPngDecoder;
 import sparkles.terminal_view.pointer : PaneGeometry, pointerEvent, pointerFrame, PointerTrack,
     wheelEvent;
+import sparkles.terminal_view.program_status : ProgramStatuses;
 import sparkles.terminal_view.protocols : ClipboardReadAnswer, ClipboardReadPolicy,
     ColorScheme, maxPendingOpens, PasteConfirm, PasteConfirmRequest, ProtocolPolicy,
     TerminalViewHooks;
@@ -2400,6 +2401,20 @@ struct TerminalView
 
     /// ditto
     bool seen() const @safe pure nothrow @nogc => paneSeen;
+
+    /// OSC 7501 records for this PTY (`TPS3`). Borrow their contents only
+    /// until the next pump, reset or change to the reporting policy.
+    ref const(ProgramStatuses) programStatuses() const return @safe pure nothrow @nogc
+        => s.protocol.statuses;
+
+    /// Disable probes and reports together, withdrawing all live records.
+    /// As with a wire update, the host hears about it at `deliverEvents`.
+    void setProgramStatusEnabled(bool enabled) @safe pure nothrow @nogc
+    {
+        s.protocol.statusDisabled = !enabled;
+        if (!enabled)
+            s.protocol.statuses.reset();
+    }
 
     /// The log this pane records notifications into (`TPG9`): the
     /// application's when given, else its own.

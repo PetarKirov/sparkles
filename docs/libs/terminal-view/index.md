@@ -7,7 +7,7 @@ for pumping, rendering and shutdown.
 ## Observe program activity
 
 Set `TerminalViewOptions.hooks.programStatusChanged` before opening the
-pane. On delivery, read `view.s.protocol.statuses.records`. Each record
+pane. On delivery, read `view.programStatuses.records`. Each record
 has an `id`, `state`, `kind`, `progress`, `title`, `message` and update
 generation. `progress == -1` means indeterminate. Use `effectiveApp(id)`
 on the store for inherited app names.
@@ -15,8 +15,9 @@ on the store for inherited app names.
 The slices borrow pane storage. Copy what the UI needs before the next
 pump. Treat text as untrusted plain text. A host that drives the pane
 manually calls `deliverEvents` after pumping, including for hidden panes.
-Setting `view.s.protocol.statusDisabled` suppresses reports and probes;
-call `view.s.protocol.statuses.reset()` when turning the feature off.
+Call `view.setProgramStatusEnabled(false)` to suppress reports and probes
+and clear the pane's records. The next delivery signals the change if the
+pane held any records. Pass `true` to accept new reports again.
 
 ## Receive resume candidates
 

@@ -1467,7 +1467,7 @@ The part of a live apply (`TCF8`) every embedder shares: the host's chrome
 settings and exit policy, and every pane's protocol policy and scrollback.
 Colours, the font, the key table and the extra keys are the embedder's.
 */
-void applyToWorkspace(H)(ref H host, TerminalConfig c) @system
+void applyToWorkspace(H)(ref H host, TerminalConfig c)
 {
     import cli : protocolPolicyFrom;
 
@@ -1477,6 +1477,7 @@ void applyToWorkspace(H)(ref H host, TerminalConfig c) @system
     host.overlayStyle = c.ui.overlayStyle;
     host.tabsOpener = c.ui.tabsOpener;
     host.paneChrome = c.ui.paneChrome;
+    host.notificationsConfig = c.notifications;
     host.programStatus = c.programStatus;
     host.viewerLineNumbers = c.viewer.lineNumbers;
     host.viewerCodeLineNumbers = c.viewer.codeLineNumbers;
@@ -1485,9 +1486,7 @@ void applyToWorkspace(H)(ref H host, TerminalConfig c) @system
     foreach (id, tv; host.pool)
     {
         tv.opts.policy = policy;
-        tv.s.protocol.statusDisabled = !c.programStatus.enabled;
-        if (!c.programStatus.enabled)
-            tv.s.protocol.statuses.reset();
+        tv.setProgramStatusEnabled(c.programStatus.enabled);
         tv.opts.scrollbackLimit = limit;
     }
     host.invalidate();
