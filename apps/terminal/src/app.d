@@ -138,6 +138,7 @@ int launchDesktop(ref CommandNode!TerminalCli node)
         app.host.labels = lc.effective.ui.buttonLabels;
         app.host.overlayStyle = lc.effective.ui.overlayStyle;
         app.host.notificationsConfig = lc.effective.notifications;
+        app.host.programStatus = lc.effective.programStatus;
         app.host.tabsOpener = lc.effective.ui.tabsOpener;
         app.host.paneChrome = lc.effective.ui.paneChrome;
         app.host.viewerLineNumbers = lc.effective.viewer.lineNumbers;

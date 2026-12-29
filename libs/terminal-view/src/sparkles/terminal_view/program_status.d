@@ -196,6 +196,8 @@ struct ProgramStatuses
     @safe pure nothrow @nogc:
     private HeapBuffer!ProgramStatus rows;
     ulong generation;
+    /// Forget all records when the host turns status reporting off.
+    void reset() => prune(false);
     /// Borrowed until the next mutation.
     const(ProgramStatus)[] records() const return scope => rows[];
 
@@ -283,7 +285,7 @@ struct ProgramStatuses
     s.report("state=done:id=c");
     s.prune(true);
     assert(s.records.length == 2 && s.records[1].id == "c");
-    s.report("state=clear");
+    s.reset();
     assert(!s.records.length);
 }
 

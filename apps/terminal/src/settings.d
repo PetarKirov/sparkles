@@ -439,6 +439,18 @@ struct NotificationsConfig
 
 /// ditto
 @WireSection
+struct ProgramStatusConfig
+{
+    @Description("Accept program activity reports (OSC 7501).")
+    bool enabled = true;
+    @Description("Show program activity in the tab tree.")
+    bool showInTabs = true;
+    @Description("Show program activity beside pane titles.")
+    bool showInPaneHeaders = true;
+}
+
+/// ditto
+@WireSection
 struct LanternConfig
 {
     @Description("Show the key guide while a chord sequence is pending.")
@@ -752,6 +764,8 @@ struct TerminalConfig
     ClipboardConfig clipboard;
     @Section("Notifications")
     NotificationsConfig notifications;
+    @Section("Program status")
+    ProgramStatusConfig programStatus;
     @Section("Key guide")
     LanternConfig lantern;
     @Label("interface") @Section("Interface")

@@ -476,6 +476,7 @@ struct DroidTerminal
         host.labels = config.effective.ui.buttonLabels;
         host.overlayStyle = config.effective.ui.overlayStyle;
         host.notificationsConfig = config.effective.notifications;
+        host.programStatus = config.effective.programStatus;
         host.tabsOpener = config.effective.ui.tabsOpener;
         host.paneChrome = config.effective.ui.paneChrome;
         host.viewerLineNumbers = config.effective.viewer.lineNumbers;

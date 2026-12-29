@@ -1477,6 +1477,7 @@ void applyToWorkspace(H)(ref H host, TerminalConfig c) @system
     host.overlayStyle = c.ui.overlayStyle;
     host.tabsOpener = c.ui.tabsOpener;
     host.paneChrome = c.ui.paneChrome;
+    host.programStatus = c.programStatus;
     host.viewerLineNumbers = c.viewer.lineNumbers;
     host.viewerCodeLineNumbers = c.viewer.codeLineNumbers;
     const policy = protocolPolicyFrom(c);
@@ -1484,6 +1485,9 @@ void applyToWorkspace(H)(ref H host, TerminalConfig c) @system
     foreach (id, tv; host.pool)
     {
         tv.opts.policy = policy;
+        tv.s.protocol.statusDisabled = !c.programStatus.enabled;
+        if (!c.programStatus.enabled)
+            tv.s.protocol.statuses.reset();
         tv.opts.scrollbackLimit = limit;
     }
     host.invalidate();

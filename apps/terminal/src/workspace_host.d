@@ -242,6 +242,22 @@ struct WorkspaceHost
     NotificationLog notifications;
     /// ditto
     NotificationsConfig notificationsConfig;
+    import activity : Indicator;
+    import settings : ProgramStatusConfig;
+    ProgramStatusConfig programStatus;
+    private ulong[PaneId] acknowledged;
+
+    private Indicator indicator(PaneId id) @system
+    {
+        Indicator i;
+        if (auto tv = pool.byId(id))
+            foreach (ref r; tv.s.protocol.statuses.records)
+                i.consider(r, acknowledged.get(id, 0UL));
+        return i;
+    }
+
+    private string headerTitle(PaneId id) @system =>
+        programStatus.showInPaneHeaders ? indicator(id).decorate(paneTitle(id)) : paneTitle(id);
 
     // This frame's geometry, for `paint` and the hit tests.
     private PaneBox[] boxes;
@@ -1331,6 +1347,7 @@ struct WorkspaceHost
         import sparkles.base.logger : trace;
 
         o.hooks.titleChanged = (scope const(char)[] t) { trace(i"pane $(id): title \"$(t)\""); };
+        o.hooks.programStatusChanged = () { self.repaint = true; };
         // What the pane asks of the user (`TPR19`, `TPR21`) goes on the
         // surface stack; what it says goes in a toast (`TPR9`, `TPR20`).
         auto inner = o.hooks.notify;
@@ -1391,6 +1408,7 @@ struct WorkspaceHost
             return false;
         }
         started[id] = Clock.currTime;
+        tv.s.protocol.statusDisabled = !programStatus.enabled;
         dirty = true;
         return true;
     }
@@ -1685,6 +1703,7 @@ struct WorkspaceHost
         ended.remove(id);
         banners.remove(id);
         restoredCommand.remove(id);
+        acknowledged.remove(id);
         if (owner !is null)
             owner.close(id);
         else
@@ -2660,18 +2679,18 @@ struct WorkspaceHost
                         toolbarPane = b.id;
                         toolbarLayer = place(paneToolbar(
                             hits.block(toolbarKey(b.id), ToolAction.max + 1),
-                            paneTitle(b.id), paneDetail(b.id),
+                            headerTitle(b.id), paneDetail(b.id),
                             labels, theme.targetRows, tcols, remote, owned), tcols, rows,
                             b.outer.x + (b.outer.width - tcols * cellW) / 2, b.outer.y + padTop,
                             cellW, cellH, Place.top);
                     }
                     break;
                 case PaneChrome.header:
-                    paneChromeLayers ~= place(paneHeader(paneTitle(b.id), paneDetail(b.id),
+                    paneChromeLayers ~= place(paneHeader(headerTitle(b.id), paneDetail(b.id),
                         b.focused, cols), cols, 1, b.outer.x, b.outer.y, cellW, cellH, Place.top);
                     break;
                 case PaneChrome.framed:
-                    paneChromeLayers ~= place(paneFrame(paneTitle(b.id), b.focused, cols, rows),
+                    paneChromeLayers ~= place(paneFrame(headerTitle(b.id), b.focused, cols, rows),
                         cols, rows, b.outer.x, b.outer.y, cellW, cellH, Place.top);
                     break;
             }
@@ -2750,12 +2769,20 @@ struct WorkspaceHost
         foreach (ti, ref t; ws.tabs)
         {
             TreeTab tab;
+            Indicator strongest;
             tab.current = ti == ws.current;
             foreach (id; ws.panesOf(ti))
             {
                 TreePane p;
                 p.id = id;
                 p.title = paneTitle(id);
+                if (programStatus.showInTabs)
+                {
+                    const mark = indicator(id);
+                    p.title = mark.decorate(p.title);
+                    if (mark.rank > strongest.rank)
+                        strongest = mark;
+                }
                 auto tv = pool.byId(id);
                 p.icon = tv !is null && tv.icon.length ? owned(icons, id, tv.icon) : "❯";
                 p.detail = paneDetail(id);
@@ -2769,6 +2796,7 @@ struct WorkspaceHost
             }
             const lead = t.focused ? t.focused : (tab.panes.length ? tab.panes[0].id : 0);
             tab.title = t.titlePin.length ? t.titlePin : lead ? paneTitle(lead) : "tab";
+            tab.title = strongest.decorate(tab.title);
             foreach (ref p; tab.panes)
                 if (p.id == lead)
                     tab.icon = p.icon;
@@ -3767,7 +3795,15 @@ struct WorkspaceHost
         // frame, or too small to show) it has no terminal to take a key.
         if (auto tv = focusedView())
             if (tv.s.terminal !is null && !tv.s.childExited)
+            {
+                const gen = tv.s.protocol.statuses.generation;
+                if (gen && acknowledged.get(ws.focused, 0UL) != gen)
+                {
+                    acknowledged[ws.focused] = gen;
+                    repaint = true;
+                }
                 tv.handle(h, Event(k));
+            }
     }
 
     /// Selects tab `i` and asks the server to focus its window (`TRX8`).

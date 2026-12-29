@@ -66,6 +66,7 @@ immutable ApplyRule[] terminalApplyRules = [
     ApplyRule("paste.", TerminalApply.policy),
     ApplyRule("clipboard.", TerminalApply.policy),
     ApplyRule("notifications.", TerminalApply.policy),
+    ApplyRule("programStatus.", TerminalApply.policy),
     ApplyRule("links.", TerminalApply.policy),
     ApplyRule("open.", TerminalApply.policy),
     ApplyRule("rex.", TerminalApply.rex),
