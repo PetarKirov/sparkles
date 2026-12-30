@@ -16,16 +16,18 @@ module sparkles.ui.components.editor;
 
 import sparkles.base.term_style : UnderlineStyle;
 import sparkles.input.events : CompositionStyle;
+import sparkles.text_buffer.summary : Affinity;
 import sparkles.text_buffer.text : Text;
 import sparkles.ui.editor.selection : EditRange;
 import core.time : MonoTime;
 import sparkles.ui.editor.context : CaretTarget;
 import sparkles.ui.editor.layout : LayoutContext, ParagraphLayout;
+import sparkles.ui.editor.prose : ProseContext, proseLine;
 import sparkles.ui.editor.state : EditorState, ReadOnlySpan;
 import sparkles.ui.style : Slot;
 import sparkles.ui.geometry : Point, SizeSpec;
 import sparkles.ui.layout : Frame;
-import sparkles.ui.widget : Builder, TextSpan, Widget, WidgetKind;
+import sparkles.ui.widget : Builder, TextCaret, TextSpan, Widget, WidgetKind;
 
 /// How an editor is drawn.
 struct EditorViewOptions
@@ -963,6 +965,98 @@ uint editorView(ref Builder b, in EditorState state, EditorViewOptions options =
     foreach (line; first .. last)
         rows ~= b.add(row(line));
     return b.add(Widget(kind: WidgetKind.column, children: rows, width: SizeSpec.grow()));
+}
+
+/**
+An editor's text as prose (`STX26`): a column with a node for each logical line,
+set as `context.layouts` says. The primary caret is the host's cursor and the
+selection a background, so neither moves a letter. Where `context` has no host
+the rows are those of a cell editor, `context.options.wrapCells` wide.
+
+Node `proseLines[i]` shows line `i`, for `caretNear`.
+*/
+uint proseEditorView(ref Builder b, in EditorState state, ref ProseContext context,
+    EditorViewOptions options, out uint[] proseLines) @safe
+{
+    options.hostCursor = true;
+    const text = state.text;
+    const primary = state.selection.primary;
+    const composing = state.composition.active;
+    if (!text.length && !composing && options.placeholder.length)
+    {
+        auto w = proseLine([TextSpan(options.placeholder, Slot.muted)], context.layouts.style);
+        if (options.caretVisible && context.layouts.host is null)
+            w.caretColumn = 0;
+        else if (options.caretVisible)
+            w.caret = TextCaret(span: 0);
+        proseLines = [b.add(w)];
+        return b.add(Widget(kind: WidgetKind.column, children: proseLines.dup, width: SizeSpec.grow()));
+    }
+    foreach (line; 0 .. text.lineCount)
+    {
+        if (context.layouts.host is null)
+        {
+            uint[] rows;
+            foreach (row; visualRows(editorLineSpans(state, line, options), context.paragraph(text, line), state))
+                rows ~= b.add(Widget(kind: WidgetKind.rich, spans: row.spans, width: SizeSpec.grow(),
+                    height: SizeSpec.fixed(1), caretColumn: options.caretVisible ? row.caretColumn : -1));
+            proseLines ~= b.add(Widget(kind: WidgetKind.column, children: rows, width: SizeSpec.grow()));
+            continue;
+        }
+        const start = text.lineStart(line), end = text.lineEnd(line);
+        TextSpan[] spans;
+        void shown(size_t from, size_t to)
+        {
+            auto bytes = new char[to - from];
+            text.copyTo(from, to, bytes);
+            spans ~= TextSpan(text: bytes, slot: options.textSlot, srcStart: from, srcEnd: to);
+        }
+        TextCaret caret;
+        size_t at = start;
+        if (composing)
+            foreach (i, r; state.selection.ranges)
+            {
+                if (r.start < start || r.start > end)
+                    continue;
+                if (at < r.start)
+                    shown(at, r.start);
+                const first = spans.length;
+                preeditSpans(state, options, false, spans);
+                // In the note's own face, with the underline it was given.
+                foreach (ref s; spans[first .. $])
+                {
+                    const underline = s.textStyle.underline;
+                    s.textStyle = context.layouts.style;
+                    s.textStyle.underline = underline;
+                }
+                at = r.end < end ? r.end : end;
+                if (i != state.selection.primaryIndex)
+                    continue;
+                size_t left = state.composition.cursor;
+                foreach (k, ref const s; spans[first .. $])
+                {
+                    if (left <= s.text.length)
+                    {
+                        caret = TextCaret(cast(int)(first + k), left, true);
+                        break;
+                    }
+                    left -= s.text.length;
+                }
+            }
+        else if (primary.head >= start && primary.head <= end)
+            caret = TextCaret(0, primary.head - start, primary.affinity == Affinity.before);
+        if (at < end || !spans.length)
+            shown(at, end);
+        auto w = proseLine(spans, context.layouts.style);
+        if (options.caretVisible)
+            w.caret = caret;
+        if (!composing)
+            foreach (r; state.selection.ranges)
+                if (!r.empty && r.start < end && r.end > start)
+                    w.marks ~= [r.start, r.end];
+        proseLines ~= b.add(w);
+    }
+    return b.add(Widget(kind: WidgetKind.column, children: proseLines.dup, width: SizeSpec.grow()));
 }
 
 /// The primary caret's column in its line, in cells: the display width of

@@ -5993,6 +5993,7 @@ version (unittest)
         int naturalCells(ParagraphId id) => (bytes(id) + 1) / 2;
         int rows(ParagraphId id, int cells) => (bytes(id) + 2 * cells - 1) / (2 * cells);
         void eachRun(ParagraphId, int, int, Align, scope void delegate(size_t, in GlyphLine) @safe) {}
+        void eachMark(ParagraphId, int, int, Align, size_t, size_t, size_t, scope void delegate(in GlyphLine) @safe) {}
         void eachCluster(ParagraphId id, int cells, int, Align, scope void delegate(in ParagraphCluster) @safe sink)
         {
             uint n;

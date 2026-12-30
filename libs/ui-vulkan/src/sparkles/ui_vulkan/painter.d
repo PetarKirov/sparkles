@@ -852,14 +852,15 @@ if (isImageSource!Images)
     /**
     A paragraph's run (`GlyphRun`) in flow step `step`'s face: its background
     over its line's height, its glyphs, and its underline and strike at the
-    cell font's distances from its baseline. False, and nothing drawn, where
-    `flowGlyphsPx` draws nothing.
+    cell font's distances from its baseline. One with no glyphs (a mark, white
+    space) needs no face. False, and nothing drawn, where `flowGlyphsPx` draws
+    nothing.
     */
     bool glyphRunIn(int step, in Rect r, in GlyphLine line, in Visual v)
     {
         static if (drawsText && drawsGlyphIds!GlyphSource)
         {
-            if (!textReady || step < 0 || !images.interfaceStep(step).present)
+            if (!textReady || line.glyphs.length && (step < 0 || !images.interfaceStep(step).present))
                 return false;
             static int nearest(double v) => cast(int)(v >= 0 ? v + 0.5 : v - 0.5);
             const box = pixelsOf(r);
@@ -872,7 +873,8 @@ if (isImageSource!Images)
                 solid(Rect(left, top, right - left, box.y + nearest(line.top + line.height) - top),
                     rgba(v.bg, v.bgAlpha));
             }
-            cast(void) placeGlyphs(step, line.glyphs, double(box.x) + line.x, baseline, colour, backgroundOf(v));
+            if (line.glyphs.length)
+                cast(void) placeGlyphs(step, line.glyphs, double(box.x) + line.x, baseline, colour, backgroundOf(v));
             const metrics = images.textMetrics;
             if (v.underline != UnderlineStyle.none)
                 solid(Rect(left, baseline + metrics.underlineY - metrics.ascent, right - left,

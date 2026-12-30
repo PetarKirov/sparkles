@@ -1769,7 +1769,9 @@ struct Stepper(Texts, Context)
         }
         size_t cells;
         const preedit = state.composition.preedit;
-        for (size_t at; at < state.composition.cursor;)
+        static if (is(typeof(context.extentOf(preedit, size_t(0))) : size_t))
+            cells = context.extentOf(preedit, state.composition.cursor);
+        else for (size_t at; at < state.composition.cursor;)
         {
             const next = nextGraphemeBoundary(preedit, at);
             cells += clusterCells(preedit, at, next);

@@ -50,7 +50,8 @@ struct FieldResult
     EditEffects effects;
 }
 
-/// An editor embedded as a field, answering layout queries from `Context`.
+/// An editor embedded as a field, answering layout queries from `Context`,
+/// whose attributes its steps have.
 struct EditorFieldOf(Context)
 if (isEditContext!Context)
 {
@@ -112,7 +113,7 @@ if (isEditContext!Context)
     }
 
     /// Route a key (`EDI1`, `EDK5`). An unbound key is not handled.
-    FieldResult key(in KeyEvent event, MonoTime now = MonoTime.init) @safe pure nothrow @nogc
+    FieldResult key(in KeyEvent event, MonoTime now = MonoTime.init) @safe
     {
         EditCommand command;
         if (!editorCommand(event, target, *texts, command))
@@ -123,7 +124,7 @@ if (isEditContext!Context)
     /// Insert `text`, as typed or as a paste (`EDI4`). Text of any length
     /// goes in whole.
     FieldResult insert(scope const(char)[] text, bool paste = false, MonoTime now = MonoTime.init)
-        @safe pure nothrow @nogc
+        @safe
     {
         auto source = Given(text);
         return runWith(EditCommand.insert(TextId.init, paste), source, now);
@@ -155,7 +156,7 @@ if (isEditContext!Context)
     /// A paste (`EDI4`), or, when `request` is not 0, the answer to the
     /// field's clipboard read (`EDY5`): what a host's paste event carries.
     FieldResult paste(scope const(char)[] text, uint request = 0, MonoTime now = MonoTime.init)
-        @safe pure nothrow @nogc
+        @safe
         => request ? pasteAnswer(request, text, now) : insert(text, true, now);
 
     /**
@@ -166,7 +167,7 @@ if (isEditContext!Context)
     `insert`.
     */
     FieldResult compose(in CompositionEvent update, scope const(char)[] preedit,
-        MonoTime now = MonoTime.init) @safe pure nothrow @nogc
+        MonoTime now = MonoTime.init) @safe
     {
         auto source = Given(preedit);
         CompositionEvent served = update;
@@ -177,14 +178,14 @@ if (isEditContext!Context)
 
     /// Answer clipboard request `request` with `text` (`EDY5`).
     FieldResult pasteAnswer(uint request, scope const(char)[] text, MonoTime now = MonoTime.init)
-        @safe pure nothrow @nogc
+        @safe
     {
         auto source = Given(text);
         return runWith(EditCommand.pasteAnswer(request, TextId.init), source, now);
     }
 
     /// Run `command`.
-    FieldResult run(EditCommand command, MonoTime now = MonoTime.init) @safe pure nothrow @nogc
+    FieldResult run(EditCommand command, MonoTime now = MonoTime.init) @safe
     {
         auto result = runWith(command, *texts, now);
         if (command.text.valid)

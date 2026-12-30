@@ -22,28 +22,38 @@ enum testCell = Size(9, 18);
 ProseFonts testFonts(in int[TypeStep.max + 1] steps = [18, 15, 16, 22],
     FallbackFont[] fallbacks = null, bool real_ = false) @system
 {
-    import std.file : read;
     import std.path : buildPath;
     import std.process : environment;
 
     const dir = environment.get("SPARKLES_FONTS_PATH");
     assert(dir !is null, "SPARKLES_FONTS_PATH is unset: run inside `nix develop`");
     CellFont cell;
-    cell.bytes = cast(const(ubyte)[]) read(dir.buildPath("DejaVuSansMono.ttf"));
+    cell.bytes = fontFile(dir.buildPath("DejaVuSansMono.ttf"));
     cell.fallbacks = real_ ? shellFonts() : fallbacks;
     cell.cellW = testCell.width;
     cell.cellH = testCell.height;
     ProseFonts f;
-    f.bind([cast(const(ubyte)[]) read(dir.buildPath("NotoSans.ttf")), null, null, null], steps, cell);
+    f.bind([fontFile(dir.buildPath("NotoSans.ttf")), null, null, null], steps, cell);
     assert(f.store !is null);
     return f;
+}
+
+// A font file's bytes, read once for all the tests of the process: they run at
+// the same time, and the shell's fonts are tens of megabytes.
+private const(ubyte)[] fontFile(string path) @system
+{
+    import std.file : read;
+
+    __gshared immutable(ubyte)[][string] files;
+    synchronized
+        return files.require(path, cast(immutable(ubyte)[]) read(path));
 }
 
 private FallbackFont[] shellFonts() @system
 {
     import std.algorithm.searching : endsWith;
     import std.algorithm.sorting : sort;
-    import std.file : dirEntries, read, SpanMode;
+    import std.file : dirEntries, SpanMode;
     import std.process : environment;
 
     string[] names;
@@ -52,7 +62,7 @@ private FallbackFont[] shellFonts() @system
             names ~= e.name;
     FallbackFont[] all;
     foreach (name; names.sort)
-        all ~= FallbackFont(cast(const(ubyte)[]) read(name), 18, 1);
+        all ~= FallbackFont(fontFile(name), 18, 1);
     return all;
 }
 
@@ -110,7 +120,8 @@ private WidgetTree prose(TypeStep step = TypeStep.body) @safe
     assert(themed > own && size > 12 && size < 14, "a multiple of the em, not of the span");
 
     const(ubyte)[][] faces;
-    foreach (ref op; buildDisplayList(tree, frames, Palette.init, RgbColor.init, RgbColor.init, m))
+    // Laid out again: other heights let go of what the first layout names.
+    foreach (ref op; buildDisplayList(tree, layout(tree, Constraints(30, 99), m), Palette.init, RgbColor.init, RgbColor.init, m))
         if (op.kind == OpKind.glyphRun)
         {
             bool known;
@@ -144,7 +155,11 @@ private WidgetTree prose(TypeStep step = TypeStep.body) @safe
     old.budget = 1234;
     LineHeights heights;
     heights.of[FontRole.body] = 2;
+    const id = old.prepare(prose())[0];
+    f.lineHeights(LineHeights.init);
+    assert(old.keep(id), "the heights they were set in");
     f.lineHeights(heights);
+    assert(!old.keep(id), "others: whoever shows it lays it out again");
     f.bind([f.store.engine.face(FaceId(1)).bytes, null, null, null], [20, 20, 20, 20], CellFont.init);
     assert(f.store !is old && f.store.length == 0, "other sizes, other paragraphs");
     assert(f.store.budget == 1234, "the application's budget is kept");

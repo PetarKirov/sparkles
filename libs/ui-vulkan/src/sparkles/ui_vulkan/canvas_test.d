@@ -2633,6 +2633,39 @@ private ubyte[] twoColourImage()
     assert(inked > 300, "something drew");
 }
 
+/// What has no glyphs needs no face: a selection's box behind a paragraph's
+/// text is painted, and nothing counts as missing.
+@("ui_vulkan.canvas.glyphRunWithoutAFacePaintsItsBackground")
+@system unittest
+{
+    if (!readbackEnabled)
+        return skipTest(readbackSkipReason);
+    import std.file : read;
+    import std.path : buildPath;
+    import std.process : environment;
+    import sparkles.ui.canvas : GlyphLine;
+    import sparkles.ui_vulkan.painter : TextMetrics;
+
+    const dir = environment.get("SPARKLES_FONTS_PATH");
+    assert(dir !is null, "SPARKLES_FONTS_PATH is unset: run inside `nix develop`");
+    enum W = 60, H = 40;
+    auto rig = new Rig;
+    rig.open("ui-vulkan-faceless-run", W, H);
+    scope (success)
+        rig.close();
+    assert(rig.canvas.cellFont(cast(const(ubyte)[]) read(dir.buildPath("DejaVuSansMono.ttf")), 18,
+        TextMetrics(ascent: 16)));
+    FrameReport report;
+    const shot = rig.draw((ref Canvas c) {
+        c.glyphRun(Rect(0, 0, 5, 1), GlyphLine(x: 10, top: 4, width: 20, height: 12, baseline: 4),
+            Visual(bg: RgbColor(255, 0, 0), hasBg: true));
+    }, FrameMetrics(cellW: 11, cellH: 22), black, report);
+    foreach (y; 0 .. H)
+        foreach (x; 0 .. W)
+            assert((pixel(shot, W, x, y)[0] > 0) == (x >= 10 && x < 30 && y >= 4 && y < 16));
+    assert(report[Degradation.missingFace] == 0);
+}
+
 /// Measuring an interface run (`interfaceWidthPx`, a host's layout) shapes
 /// into the canvas's malloc-backed caches and allocates no GC memory — the
 /// fact a host relies on to hand the measurement to a `@nogc` wrap solver.

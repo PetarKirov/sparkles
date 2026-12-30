@@ -68,10 +68,12 @@ struct ProseFonts
     }
 
     /// The theme's line heights, from the next paragraph prepared on.
-    void lineHeights(in LineHeights heights) @safe pure nothrow @nogc
+    void lineHeights(in LineHeights heights) @safe
     {
-        if (fonts_ !is null)
-            fonts_.heights = heights; // a part of every paragraph's key
+        if (fonts_ is null || fonts_.heights == heights)
+            return;
+        fonts_.heights = heights;
+        store.reset(); // whoever holds a paragraph lays it out again
     }
 
     /// See `ParagraphStore.frameEnded`.

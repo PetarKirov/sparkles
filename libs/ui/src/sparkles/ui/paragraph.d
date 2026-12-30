@@ -74,6 +74,12 @@ interface Paragraphs
     */
     void eachCluster(ParagraphId id, int cells, int rows, Align align_,
         scope void delegate(in ParagraphCluster cluster) @safe sink);
+    /**
+    The boxes of the stretches of those lines that show bytes `from .. to` of
+    span `item`: runs without glyphs, for a background behind them.
+    */
+    void eachMark(ParagraphId id, int cells, int rows, Align align_, size_t item, size_t from, size_t to,
+        scope void delegate(in GlyphLine box) @safe sink);
     /// Names a paragraph for this frame without preparing it: a frame laid out
     /// earlier is shown again. False where it is gone, and must be laid out.
     bool keep(ParagraphId id);

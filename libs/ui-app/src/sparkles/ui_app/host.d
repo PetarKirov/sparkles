@@ -363,6 +363,7 @@ mixin template HostState(size_t opCapacity = frameOpCapacity,
     private import core.time : Duration;
     private import sparkles.input : Mods;
     private import sparkles.base.term_control : CursorShape, TextCursor;
+    private import sparkles.ui.paragraph_state : CellSpan;
     private import sparkles.base.term_color : RgbColor;
     private import sparkles.ui.tokens : capabilitiesOf, meet, Profile,
         TargetCapabilities;
@@ -539,7 +540,22 @@ mixin template HostState(size_t opCapacity = frameOpCapacity,
         _textCursor = TextCursor(true, x, y, shape);
         _textCursorColor = color;
         _textCursorHasColor = hasColor;
+        _textCursorBox = CellSpan.init;
     }
+
+    /// ditto, as a bar at the left of `box`, in cells and parts of cells: a
+    /// caret among letters set in a proportional face. A target that draws
+    /// cells shows it at the one it is in.
+    void textCursor(CellSpan box, RgbColor color = RgbColor.init, bool hasColor = false)
+        @safe pure nothrow @nogc
+    {
+        const at = box.cells;
+        textCursor(at.x, at.y, CursorShape.bar, color, hasColor);
+        _textCursorBox = box;
+    }
+
+    /// Where the caret asked for by box stands; no height for one asked for by cell.
+    CellSpan textCursorBox() const @safe pure nothrow @nogc => _textCursorBox;
 
     /// Hide the text cursor this frame (the default).
     void noTextCursor() @safe pure nothrow @nogc { _textCursor = TextCursor.init; }
@@ -555,6 +571,7 @@ mixin template HostState(size_t opCapacity = frameOpCapacity,
     private TextCursor _textCursor;
     private RgbColor _textCursorColor;
     private bool _textCursorHasColor;
+    private CellSpan _textCursorBox;
 
     /// The per-frame display list, owned and reused by the host (`HST4`). An
     /// application appends; it never sizes or clears one.
