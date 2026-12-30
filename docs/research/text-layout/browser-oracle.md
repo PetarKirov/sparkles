@@ -444,6 +444,31 @@ padding (finding 4).
 CJK punctuation trimming (`text-spacing-trim`) is not on the list: no
 majority asks for it.
 
+## With language data
+
+Text-layout has since gained items 1 and 2 as
+[inputs a caller hands in](../../libs/text-layout/how-to/use-language-data.md).
+The tables above are of paragraphs that name none, which still break the same.
+Laid out again as browsers tailor them, with ICU 78.3's four word lists and
+`LineBreak.normal`, against the same recorded browser lines, the matches are:
+
+| Group             | Strict, without | Strict, with | Breaks, without | Breaks, with |
+| ----------------- | --------------: | -----------: | --------------: | -----------: |
+| Thai              |           2 / 8 |        8 / 8 |           2 / 9 |        9 / 9 |
+| Lao and Khmer     |           5 / 8 |        8 / 8 |          5 / 12 |      12 / 12 |
+| Japanese          |               — |            — |         18 / 30 |      30 / 30 |
+| CJK punctuation   |               — |            — |         13 / 14 |      13 / 14 |
+| Every other group |       180 / 182 |    180 / 182 |       223 / 231 |    223 / 231 |
+| **All**           |       187 / 198 |    196 / 198 |       261 / 296 |    287 / 296 |
+
+The other groups' cases are as they were. The nine left in the breaks vote are
+the browsers' `/` and `-` rules (7), a rounding at a fit (1) and one CJK
+punctuation case.
+
+To repeat it, run the tool's `fonts`, `tailored` and `vote` in the development
+shell, which needs no browser. They overwrite `results/`, whose committed files
+are the run without language data.
+
 ## Reproducing
 
 From the repository root on Linux, in the `ui-research` dev shell, which

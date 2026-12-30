@@ -6,6 +6,7 @@
  * text-layout-browser-oracle fonts     # the served fonts, from $SPARKLES_FONTS_PATH
  * text-layout-browser-oracle browsers  # each engine's lines (from `nix develop .#ui-research`)
  * text-layout-browser-oracle layout    # text-layout's lines
+ * text-layout-browser-oracle tailored  # the same, with $SPARKLES_LANGUAGE_DATA's word lists and CSS `line-break`
  * text-layout-browser-oracle vote      # goldens, the comparison, the summary
  * text-layout-browser-oracle all       # the four, in order
  * ---
@@ -52,6 +53,8 @@ int main(string[] args)
         browsers(fixtures, args.length > 2 ? args[2 .. $] : engines.dup);
     if (cmd == "layout" || cmd == "all")
         layout(fixtures);
+    if (cmd == "tailored")
+        layout(fixtures, environment["SPARKLES_LANGUAGE_DATA"]);
     if (cmd == "vote" || cmd == "all")
         vote(fixtures);
     if (cmd == "page")
@@ -136,10 +139,10 @@ void browsers(in Fixture[] fixtures, string[] which)
     }
 }
 
-void layout(in Fixture[] fixtures)
+void layout(in Fixture[] fixtures, string languageData = null)
 {
     checkFonts();
-    auto r = layoutAll(fixtures, fontDir);
+    auto r = layoutAll(fixtures, fontDir, languageData);
     r["engine"] = "text-layout";
     r["fontFiles"] = parseJSON(readText(buildPath(fontDir, "manifest.json")));
     writeRun("text-layout", r);

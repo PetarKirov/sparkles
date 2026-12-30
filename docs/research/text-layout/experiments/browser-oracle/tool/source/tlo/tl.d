@@ -5,9 +5,9 @@
  */
 module tlo.tl;
 
-import std.algorithm : sort;
+import std.algorithm : sort, startsWith;
 import std.conv : to;
-import std.file : read;
+import std.file : read, readText;
 import std.json : JSONValue;
 import std.path : buildPath;
 
@@ -20,7 +20,9 @@ import tlo.fonts : face, faceFiles, stackFor;
 import tlo.page : probeSamples;
 
 /// Lays every fixture out at every width; the run, shaped like an engine's.
-JSONValue layoutAll(in Fixture[] fixtures, string fontDir)
+/// With `languageData` (`$SPARKLES_LANGUAGE_DATA`), as browsers tailor them:
+/// ICU's word lists, and CSS `line-break: normal` in the fixture's language.
+JSONValue layoutAll(in Fixture[] fixtures, string fontDir, string languageData = null)
 {
     auto e = new TextEngine;
     // The browsers apply `font-weight: 400` and `font-stretch: 100%` to a
@@ -43,6 +45,17 @@ JSONValue layoutAll(in Fixture[] fixtures, string fontDir)
         foreach (i, r; roles)
             s[i] = ids[r];
         return Font(FontStack(s[0 .. roles.length]), 16);
+    }
+
+    WordListId words;
+    if (languageData.length)
+    {
+        import sparkles.text_layout.language_compiler : compileWordList, parseWordLines, WordListSource;
+
+        string[] all;
+        foreach (list; ["thai", "lao", "khmer", "burmese"])
+            all ~= parseWordLines(readText(buildPath(languageData, "word-lists", list ~ "dict.txt")));
+        words = e.openWordList(compileWordList(all, WordListSource("icu", "Unicode-3.0"))).value;
     }
 
     Prepared p;
@@ -108,6 +121,12 @@ JSONValue layoutAll(in Fixture[] fixtures, string fontDir)
         PrepareOptions o;
         o.whiteSpace = fx.preWrap ? WhiteSpace.preWrap : WhiteSpace.normal;
         o.wordBreak = fx.keepAll ? WordBreak.keepAll : WordBreak.normal;
+        if (languageData.length)
+        {
+            o.words = words;
+            o.lineBreak = LineBreak.normal;
+            o.chineseOrJapanese = fx.lang.startsWith("ja") || fx.lang.startsWith("zh");
+        }
         InlineItem[] items;
         foreach (it; fx.items)
             items ~= InlineItem.of(it.text, fontOf(stackFor(fx.primary)), false, cast(float) it.padding);
