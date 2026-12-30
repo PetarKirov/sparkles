@@ -23,6 +23,12 @@ $(OL
     places a run's, so a painter shapes nothing.)
     $(LI $(REF caretClusters, sparkles,text_layout,interaction) says where each
     cluster of a line is, for hit tests, carets and selections.)
+    $(LI For pages: $(REF OptimalBreaker.alternatives, sparkles,text_layout,justify)
+    ranks a paragraph's other settings, $(REF Composition, sparkles,text_layout,fragments)
+    commits lines and cuts them into fragments,
+    $(REF settle, sparkles,text_layout,feedback) settles lines whose room depends
+    on them, and $(REF lineClusters, sparkles,text_layout,clusters) reports a
+    line with the text each glyph shows.)
 )
 
 Language data are the caller's: `TextEngine.openHyphenation` and
@@ -35,8 +41,12 @@ Design: `docs/specs/text-layout/`.
 */
 module sparkles.text_layout;
 
+public import sparkles.text_layout.alternatives;
+public import sparkles.text_layout.clusters;
 public import sparkles.text_layout.errors;
+public import sparkles.text_layout.feedback;
 public import sparkles.text_layout.font;
+public import sparkles.text_layout.fragments;
 public import sparkles.text_layout.glyphs;
 public import sparkles.text_layout.interaction;
 public import sparkles.text_layout.hyphenate;

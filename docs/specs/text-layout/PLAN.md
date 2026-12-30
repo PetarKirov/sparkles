@@ -45,13 +45,13 @@ font integration are separate gates; passing one does not imply another.
 
 The slices, in delivery order:
 
-| Slice                                                     | State                                                                   | Delivery prerequisite                                                                           |
-| --------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Stage 0: contract review and bounded feasibility          | contract review complete; feasibility pending                           | Repaired-trace review recorded in testing.md; experiments require actual base/font capabilities |
-| TL-M3: real shaped-flow paragraphs                        | in progress: [the slice](#the-delivered-slice) delivered, the rest open | Actual font M2/M4/M7; contextual measurement feasibility                                        |
-| Steps 1–3 of [the order](#delivery-order-after-the-slice) | step 1 delivered; step 2's library half delivered; step 3 designed      | The delivered slice; step 2 belongs to the UI-Q9 work, step 3 to design-system M9               |
-| TL-M4: source/visual interaction and consumer cutover     | not started; step 4                                                     | TL-M2/TL-M3 for each enabled mode; step 2's glyph-run contract                                  |
-| TL-M6: alternatives, fragmentation and page/export seam   | not started; step 4, after TL-M4                                        | Actual base exact alternatives; TL-M5 only for typography a request enables                     |
+| Slice                                                     | State                                                                                       | Delivery prerequisite                                                                           |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Stage 0: contract review and bounded feasibility          | contract review complete; feasibility pending                                               | Repaired-trace review recorded in testing.md; experiments require actual base/font capabilities |
+| TL-M3: real shaped-flow paragraphs                        | in progress: [the slice](#the-delivered-slice) delivered, the rest open                     | Actual font M2/M4/M7; contextual measurement feasibility                                        |
+| Steps 1–3 of [the order](#delivery-order-after-the-slice) | step 1 delivered; step 2's library half delivered; step 3 designed                          | The delivered slice; step 2 belongs to the UI-Q9 work, step 3 to design-system M9               |
+| TL-M4: source/visual interaction and consumer cutover     | not started; step 4                                                                         | TL-M2/TL-M3 for each enabled mode; step 2's glyph-run contract                                  |
+| TL-M6: alternatives, fragmentation and page/export seam   | text-layout's part delivered on [the slice](#the-delivered-slice): [state](#state-of-tl-m6) | Actual base exact alternatives; TL-M5 only for typography a request enables                     |
 
 These milestones hold no place in the owner's order. Each starts only when the owner
 schedules it or a consumer needs it:
@@ -106,7 +106,7 @@ slice. It is not a TL-M1 deliverable, and TL-M1 is not renamed to cover it.
 | TL-004 qualified identities     | open               | `Prepared.revision` is a process-unique preparation number used as a cache key; cursors and lines carry none, and nothing returns `staleIdentity`                                        |
 | TL-005 no implicit editing      | open               | Preparation stores normalized text; its byte ranges index that text, not the source, with no provenance map                                                                              |
 | TL-007 atomic effects           | open               | A failed preparation leaves the destination empty, not unchanged                                                                                                                         |
-| TL-008 structured exhaustion    | partial            | `LayoutErrorKind` names fourteen failures; `staleIdentity`, `missingFont`, `workLimit` and the capacity outcomes are absent                                                              |
+| TL-008 structured exhaustion    | partial            | `LayoutErrorKind` names eighteen failures; `staleIdentity`, `missingFont`, `workLimit` and the capacity outcomes are absent                                                              |
 | TL-009, TL-039 declared limits  | open               | Limits are fixed constants (64 faces, 65 535 items, 4 GiB of text), not declared per request                                                                                             |
 | TL-014 whole-paragraph analysis | met                | UAX #14 and UAX #9 run over the whole normalized paragraph; tailorings and hyphenation patterns are resources and modes the caller names (`PrepareOptions`), apart from default behavior |
 | TL-015 itemization              | open               | Shaping is partitioned at segments, which are break-opportunity units, as well as at face, level and script                                                                              |
@@ -119,7 +119,10 @@ slice. It is not a TL-M1 deliverable, and TL-M1 is not renamed to cover it.
 | TL-022 independent caches       | partial            | Each face's width cache is independent of paragraphs and keyed by text and direction; nothing keys on snapshot, projection or base and font revisions                                    |
 | TL-023 complete mapping         | open               | Runs carry text slices, item, face and level, but no glyph or cluster identities                                                                                                         |
 | TL-024, TL-055 carets           | open               | TL-M4                                                                                                                                                                                    |
-| TL-032 alternatives             | open               | One Knuth–Plass optimum, no ranked alternatives                                                                                                                                          |
+| TL-032 alternatives             | met on the slice   | `OptimalBreaker.alternatives`: ranked by base's `trySolveWrapAlternatives`, over width schedules and line-count bounds, with a state budget                                              |
+| TL-033, TL-058 fragments        | met on the slice   | `Composition.fragment`, `Composition.recompose`; recomposing fills line by line, the optimal breaker re-breaks only a whole paragraph                                                    |
+| TL-034 page feedback            | met on the slice   | `settle`: a bounded number of rounds, each naming the result it answers                                                                                                                  |
+| TL-035 export handoff           | partial            | `lineClusters`: glyphs, faces, source, reading order, synthetic hyphens; no vertical orientation (TL-M5) and no anchors but lines and items                                              |
 | TL-051 no silent downgrade      | partial            | A word too wide for its line always breaks between clusters, never inside one; that emergency break is not a request policy                                                              |
 | TL-059 measure equals paint     | partial            | Each run's measured width equals the glyphs preparation measured it with (`glyphCapture`); the renderer does not yet draw them ([testing](./testing.md#_3-evidence-ledger))              |
 | TL-060 language data            | met                | `word_list.d`, `hyphenate.d` and `tailoring.d`, over resources `language_compiler.d` compiles; tests in `language_test.d` and the property harness                                       |
@@ -405,6 +408,20 @@ nonconverged outcome. An export exercise reconstructs logical text and recognize
 synthetic hyphens from actual records. No test substitutes a mocked layout summary
 for real composition. Remove the exercise scaffolding after recording reproducible
 proof, keeping behavior regressions at the real interface.
+
+### State of TL-M6
+
+The interfaces are in `libs/text-layout`: `alternatives`, `fragments`, `feedback`
+and `clusters`. They stand on the slice's `Prepared`, so what TL-M1 and TL-M4 owe
+(TL-004's projections, TL-007, TL-009, TL-039) is still owed here too: a revision
+names a preparation, not a source and font snapshot. F1–F5 run in
+`handoff_test.d` over a fixed-advance face, which lets every number be checked by
+hand.
+
+The exercise host is that test module; none is in the library. The real consumers
+are `sparkles:paged`, which owns widows, orphans and keeps, and
+`sparkles:pdf`, which owns serialization. They run the same
+interfaces over the bundled fonts.
 
 ## 9. Release and handoff
 

@@ -798,6 +798,10 @@
               {
                 "text": "Use language data",
                 "link": "/libs/text-layout/how-to/use-language-data"
+              },
+              {
+                "text": "Fill pages",
+                "link": "/libs/text-layout/how-to/fill-pages"
               }
             ]
           },
