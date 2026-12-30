@@ -200,6 +200,7 @@ struct InterfaceMeasure(Faces)
 {
     import sparkles.base.text.grapheme : visibleWidth;
     import sparkles.ui.geometry : Size;
+    import sparkles.ui.paragraph : Paragraphs;
     import sparkles.ui.pixel_geometry : cellsCeil;
     import sparkles.ui.style : FontRole, TextStyle, uiStepOf;
 
@@ -207,6 +208,9 @@ struct InterfaceMeasure(Faces)
     bool active;  /// whether runs are measured in `faces`; off: cell metrics only
     int cellW = 1; /// one cell's width, in the faces' pixels
     int cellH = 1; /// one cell's height, in the same pixels
+    /// Sets prose in the same faces, where the host does (`STX2`): `layout`
+    /// then asks it for a paragraph's width and rows instead of this.
+    Paragraphs paragraphs;
 
     /// Advances add, and kerning never takes back a whole glyph, so a prefix
     /// never measures wider than its run: the wrap solver's linear search.
