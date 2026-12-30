@@ -18,9 +18,11 @@ import std.typecons : Nullable;
 import sparkles.base.buffer : HeapBuffer;
 import sparkles.base.text.wrap : WhitespaceMode;
 import sparkles.text_layout;
+import sparkles.ui.canvas : FaceAxis, GlyphFace, GlyphLine, GlyphRecord;
+import sparkles.ui.geometry : Point;
 import sparkles.ui.paragraph : ParagraphId, Paragraphs;
 import sparkles.ui.style : FontRole, TextStyle;
-import sparkles.ui.widget : Widget, WidgetKind, WidgetTree;
+import sparkles.ui.widget : Align, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.wrap : TextSpan, TextWrap;
 
 /// What a role sets text in.
@@ -62,6 +64,7 @@ final class ParagraphStore : Paragraphs
         size_t bytes_;
         size_t prepared_;
         uint generation_;
+        HeapBuffer!GlyphRecord run_; // the run being handed out
     }
 
     // A paragraph broken at one width.
@@ -81,6 +84,7 @@ final class ParagraphStore : Paragraphs
         Prepared prepared;
         ParagraphGlyphs glyphs;
         float lineHeight = 0;
+        float baseline = 0; // below each line's top, the same for every font on it
         int hangIndent; // cells every line but the first starts in by
         Broken[2] broken;
     }
@@ -212,6 +216,46 @@ final class ParagraphStore : Paragraphs
         return at.lines[];
     }
 
+    void eachRun(ParagraphId id, int cells, int rows, Align align_,
+        scope void delegate(size_t item, in GlyphLine run) @safe sink)
+    {
+        auto e = entry(id);
+        const broken = lines(id, cells);
+        foreach (i, ref line; broken)
+        {
+            const top = i * e.lineHeight;
+            if (top >= rows * float(cellH_))
+                break;
+            // A right-to-left paragraph starts at the right.
+            const hang = i ? e.hangIndent : 0;
+            const slack = room(cells, hang) - line.width;
+            const mirrored = (e.prepared.baseLevelAt(line.start.segment) & 1) != 0;
+            const share = align_ == Align.center ? 0.5f : (align_ == Align.end) != mirrored ? 1 : 0;
+            const left = (mirrored ? 0 : hang * float(cellW_)) + (slack > 0 ? slack * share : 0);
+            cast(void) lineRuns!((LineRun r) {
+                if (r.box || r.face == noFace || !r.text.length)
+                    return;
+                const font = e.prepared.itemInfo[r.item].font;
+                run_.clear(releaseStorage: false);
+                placedGlyphs!((PlacedGlyph g) {
+                    run_ ~= GlyphRecord(g.glyph, g.x - r.x, g.y, g.at);
+                })(e.glyphs, e.prepared, r);
+                const face = &engine.face(font.stack.faces[r.face]);
+                FaceAxis[maxFaceCoordinates] axes;
+                foreach (k, c; face.coordinates)
+                    axes[k] = FaceAxis(c.tag.value, c.value);
+                () @trusted {
+                    sink(r.item, GlyphLine(
+                        GlyphFace(face.bytes, axes[0 .. face.coordinates.length], face.index,
+                            cast(int)(font.size * 64 + 0.5f)),
+                        run_[], r.text, left + r.x, r.width,
+                        top + e.baseline, top, e.lineHeight,
+                        Point(cast(int)((left + r.x) / cellW_), cast(int)(top / cellH_))));
+                }();
+            })(e.prepared, line);
+        }
+    }
+
     /// What the paragraph was prepared into, for a painter. Stale ids fail.
     ref const(Prepared) prepared(ParagraphId id) => entry(id).prepared;
     /// ditto
@@ -301,6 +345,7 @@ final class ParagraphStore : Paragraphs
         e.generation = ++generation_;
         e.named = frame_;
         e.lineHeight = lineHeight;
+        e.baseline = baseline(engine.ascent(items_[0].font), engine.descent(items_[0].font), lineHeight);
         e.hangIndent = hang;
         e.bytes = Entry.sizeof + e.key.length + e.prepared.bytes + e.glyphs.bytes;
         bytes_ += e.bytes;
@@ -475,4 +520,55 @@ version (unittest)
     assert(s.lines(only(rich(text)), 6).length == 2 && s.lines(only(rich(text, 2)), 6).length == 3);
     // A span in a style the host has no face for leaves the node to the cells.
     assert(!only(rich([TextSpan("a"), TextSpan("b", textStyle: TextStyle(fontRole: FontRole.code))])));
+}
+
+@("ui.paragraph.paint.drawsWhatWasMeasured")
+@safe unittest
+{
+    import sparkles.base.term_color : RgbColor;
+    import sparkles.ui.canvas : OpKind, RecordingCanvas;
+    import sparkles.ui.display_list : buildDisplayList;
+    import sparkles.ui.interp.immediate : paint;
+    import sparkles.ui.style : Palette;
+
+    auto s = testStore();
+    DelegateMeasure m;
+    m.paragraphs = s;
+    enum text = "one paragraph of some words";
+    foreach (cells; 6 .. 20)
+    {
+        const tree = page(text);
+        auto frames = layout(tree, Constraints(cells, 99), m);
+        auto ops = buildDisplayList(tree, frames, Palette.init, RgbColor.init, RgbColor.init, m);
+        // Painted after the store has let go of what it laid out.
+        s.budget = 0;
+        s.frameEnded();
+        s.frameEnded();
+        assert(s.length == 0);
+        RecordingCanvas canvas;
+        canvas.paint(ops);
+        const rect = frames[0].rect;
+        string shown;
+        float right = 0, top = -1;
+        foreach (ref op; canvas.ops)
+        {
+            if (op.kind != OpKind.glyphRun)
+                continue;
+            const line = op.glyphLine;
+            assert(op.rect == rect && line.glyphs.length == line.text.length);
+            if (line.top != top)
+            {
+                assert(line.top == (top < 0 ? 0 : top + 15), "one line after another");
+                top = line.top;
+                right = 0;
+            }
+            assert(line.x >= right, "left to right");
+            right = line.x + line.width;
+            assert(right <= rect.width * 8 && line.top + line.height <= rect.height * 16, "inside its rect");
+            foreach (i, ref g; line.glyphs)
+                assert(g.x == i * 5 && text[g.at] == line.text[i], "each letter where it was measured");
+            shown ~= line.text;
+        }
+        assert(shown == "oneparagraphofsomewords", shown);
+    }
 }

@@ -31,7 +31,8 @@ import sparkles.base.term_color : RgbColor;
 import sparkles.ui.arena : FrameArena, GcArena, isArena;
 import sparkles.ui.canvas : boxChromeOf, DrawOp, FillRect, Glyph, ImageDraw,
     inkOf, Line, LineStyle, PopClip, PopEffect, PopShift, PushClip, PushEffect,
-    PushShift, Rule, RuleEdge, Scrollbar, TextRun, FillAxis, FillSpan;
+    PushShift, Rule, RuleEdge, Scrollbar, TextRun, FillAxis, FillSpan, GlyphLine,
+    GlyphRun, keepGlyphLine;
 import sparkles.ui.effect : EffectId;
 import sparkles.base.text.grapheme : visibleWidth;
 import sparkles.ui.geometry : Point, Rect, Size;
@@ -187,6 +188,15 @@ if (isArena!Arena)
     {
         _ops ~= DrawOp(FillSpan(rect: rect, from: from, to: to, axis: axis,
             fg: visual.fg, fgAlpha: visual.fgAlpha, slot: slot));
+    }
+
+    /// ditto — a paragraph's run by glyph id, its glyphs copied into the
+    /// arena (`STX15`): `line` may be a transient of the store it came from.
+    void glyphRun(in Rect rect, in GlyphLine line, Slot slot = Slot.inherit,
+        in Visual visual = Visual.init)
+    {
+        _ops ~= DrawOp(GlyphRun(rect: rect, line: keepGlyphLine(_arena, line),
+            ink: inkOf(visual), slot: slot));
     }
 
     /// ditto — extents in content units, so a backend resolves the thumb at

@@ -36,7 +36,7 @@ $(UL
 */
 module sparkles.ui.arena;
 
-import std.traits : hasIndirections;
+import std.traits : hasIndirections, Unqual;
 
 import sparkles.base.buffer : SharedBuffer;
 
@@ -138,6 +138,29 @@ struct FrameArena(size_t chunkBytes = defaultChunkBytes)
         return p;
     }
 
+    /// Copies an array of plain values into the arena.
+    const(T)[] storeAll(T)(scope const(T)[] values) @trusted
+    if (!hasIndirections!T)
+    {
+        if (!values.length)
+            return null;
+        auto p = cast(T*) take(T.sizeof * values.length, T.alignof).ptr;
+        p[0 .. values.length] = values[];
+        return p[0 .. values.length];
+    }
+
+    /**
+    $(LREF store) for a value with references, which the collector will not
+    see from here. `@system`: the caller answers for each of them pointing
+    into this arena, or at something kept alive elsewhere for as long.
+    */
+    const(T)* storeRooted(T)(in T value) @system
+    {
+        auto p = cast(T*) take(T.sizeof, T.alignof).ptr;
+        *cast(Unqual!T*) p = *cast(Unqual!T*) &value;
+        return p;
+    }
+
     /// Forgets everything, keeping the chunks for the next frame.
     void reset()
     {
@@ -218,6 +241,17 @@ struct GcArena
     {
         auto p = new T;
         *p = value;
+        return p;
+    }
+
+    /// ditto
+    const(T)[] storeAll(T)(scope const(T)[] values) => values.dup;
+
+    /// ditto
+    const(T)* storeRooted(T)(in T value) @system
+    {
+        auto p = new Unqual!T;
+        *p = *cast(Unqual!T*) &value;
         return p;
     }
 

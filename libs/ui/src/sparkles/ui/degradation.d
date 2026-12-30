@@ -22,7 +22,7 @@ import std.traits : EnumMembers, getUDAs;
 import sparkles.base.term_color : ColorDepth, RgbColor;
 import sparkles.base.term_style : UnderlineStyle;
 import sparkles.ui.canvas : DrawOp, FillRect, Glyph, Ink, Line, LineStyle, match,
-    FillSpan, ImageDraw, PopClip, PopEffect, PopShift, PushClip, PushEffect, PushShift,
+    FillSpan, GlyphRun, ImageDraw, PopClip, PopEffect, PopShift, PushClip, PushEffect, PushShift,
     Rule, RuleEdge, Scrollbar, TextRun;
 import sparkles.base.term_caps : BlockTier;
 import sparkles.ui.glyphs : admits, GlyphNeed, needOf;
@@ -336,6 +336,9 @@ DegradationReport degradationsOf(in DrawOp[] ops, in TargetCapabilities caps)
             (in PopEffect _) {},
             (in PushShift _) {},
             (in PopShift _) {},
+            // A target without proportional text is handed none: its host lays
+            // the paragraph out in cells (`STX18`).
+            (in GlyphRun g) { ink(g.ink); },
             // `GLY8`: eighth-blocks need the half blocks; without them a fill
             // takes whole cells, and below Unicode it is ASCII.
             (in FillSpan s) {

@@ -22,10 +22,11 @@ import sparkles.font.instance : UserCoordinate;
 import sparkles.input : PointerAction, PointerEvent;
 import sparkles.shaders : v4, vec4;
 import sparkles.text_layout;
+import sparkles.ui.canvas : GlyphRecord;
 import sparkles.ui.geometry : Size;
 import sparkles.ui.image : ImageData, ImageHandle, ImageRegistry;
 import sparkles.ui_app.native_loop : NativeCanvas;
-import sparkles.ui_vulkan.painter : FlowGlyph, rotationMap;
+import sparkles.ui_vulkan.painter : rotationMap;
 
 /// A type family.
 enum Family : ubyte { sans, serif, mono }
@@ -136,7 +137,7 @@ final class Kit
     private CanvasFaces!(TextEngine.maxFaces) canvasFaces_;
     private Font[string] fonts_;
     private Paragraph scratch_;
-    private UniqueBuffer!FlowGlyph run_; // the run being drawn
+    private UniqueBuffer!GlyphRecord run_; // the run being drawn
     /// Images pages draw: RGBA the page owns, registered here (the shell binds it each frame).
     ImageRegistry images;
 
@@ -322,7 +323,7 @@ final class Kit
             {
                 run_.clear(releaseStorage: false);
                 placedGlyphs!((PlacedGlyph g) {
-                    run_ ~= FlowGlyph(g.glyph, g.x * scale, g.y * scale);
+                    run_ ~= GlyphRecord(g.glyph, g.x * scale, g.y * scale, g.at);
                 })(p.glyphs, p.prepared, r);
                 canvas.flowGlyphsPx(st, run_[], x * scale, px(baseline * scale), c);
             }

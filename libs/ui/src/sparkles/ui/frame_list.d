@@ -165,6 +165,7 @@ struct FrameList
             case OpKind.rule:
             case OpKind.scrollbar:
             case OpKind.fillSpan:
+            case OpKind.glyphRun:
             case OpKind.image:
                 grow(_clipDepth ? op.rect.intersection(_clips[_clipDepth - 1])
                     : op.rect);

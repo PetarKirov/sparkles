@@ -162,7 +162,7 @@ static immutable OwnCall[] ownCalls = [
     OwnCall("beginGlyphPreparation"), OwnCall("finishGlyphPreparation"),
     OwnCall("textRendering", 0), OwnCall("releaseCaches"), OwnCall("releaseTargets"),
     OwnCall("loupe"), OwnCall("interfaceFaces"), OwnCall("specimenTextRendering"),
-    OwnCall("inspectTextPx"), OwnCall("flowGlyphsPx"),
+    OwnCall("inspectTextPx"), OwnCall("flowGlyphsPx"), OwnCall("glyphRun"),
 ];
 
 /// Every recorded call: the forwarded ones first, then the canvas's own.
@@ -197,7 +197,7 @@ bool isDrawing(size_t op) @safe pure nothrow @nogc
         return forwardedCalls[op] != "naturalTextWidthPx";
     const name = callName(op);
     return name == "interfaceTextPx" || name == "flowTextPx" || name == "flowTextAtBaselinePx"
-        || name == "flowGlyphsPx";
+        || name == "flowGlyphsPx" || name == "glyphRun";
 }
 
 /// The name a call index stands for.
