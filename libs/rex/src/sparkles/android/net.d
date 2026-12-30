@@ -14,10 +14,32 @@ import std.conv : to;
 import std.string : toLower;
 
 import sparkles.android.jni;
+import sparkles.android.activity : nativeActivity;
 import sparkles.rex.endpoint : RexEndpoint, RexScheme;
 import sparkles.rex.errors : RexErrorKind, RexResult, rexFail;
 import sparkles.rex.stream : RexStream;
 import sparkles.rex.transport : PosixStream;
+
+private bool jniAttached;
+
+private JniFrame openFrame() @trusted nothrow @nogc
+{
+    auto f = JniFrame.open(16);
+    if (f.ok)
+        jniAttached = true;
+    return f;
+}
+
+/// Detaches the calling worker thread from the Java VM when it exits.
+void detachCurrentThread() nothrow @nogc
+{
+    if (!jniAttached)
+        return;
+    auto vm = cast(JavaVM*) nativeActivity().vm;
+    if (vm !is null)
+        (*vm).DetachCurrentThread(vm);
+    jniAttached = false;
+}
 
 /// A blocking Android socket stream; input and output are global Java refs.
 class AndroidSocketStream : RexStream
@@ -36,7 +58,7 @@ class AndroidSocketStream : RexStream
             return rexFail!RexStream(RexErrorKind.unavailable,
                 "ssh:// endpoints are not implemented yet; forward the socket or use a ws(s):// endpoint");
 
-        auto f = JniFrame.open(64);
+        auto f = openFrame();
         if (!f.ok)
             return rexFail!RexStream(RexErrorKind.transport, "cannot attach to the Java VM");
         auto env = f.env;
@@ -99,7 +121,7 @@ class AndroidSocketStream : RexStream
         stream.outputRef = (*env).NewGlobalRef(env, output);
         if (stream.socketRef is null || stream.inputRef is null || stream.outputRef is null)
             return fail!RexStream(f, "cannot retain the socket");
-        return RexResult!RexStream(stream);
+        return RexResult!RexStream(cast(RexStream) stream);
     }
 
     override RexResult!ptrdiff_t read(scope ubyte[] buf) @system
@@ -108,7 +130,7 @@ class AndroidSocketStream : RexStream
             return rexFail!ptrdiff_t(RexErrorKind.closed, "the socket is closed");
         if (buf.length == 0)
             return RexResult!ptrdiff_t(0);
-        auto f = JniFrame.open(16);
+        auto f = openFrame();
         if (!f.ok)
             return rexFail!ptrdiff_t(RexErrorKind.transport, "cannot attach to the Java VM");
         auto env = f.env;
@@ -128,7 +150,7 @@ class AndroidSocketStream : RexStream
             return RexResult!ptrdiff_t(0);
         if (n > 0)
             (*env).GetByteArrayRegion(env, jbuf, 0, n, cast(jbyte*) buf.ptr);
-        return RexResult!ptrdiff_t(n);
+        return RexResult!ptrdiff_t(cast(ptrdiff_t) n);
     }
 
     override RexResult!void write(scope const(ubyte)[] data) @system
@@ -137,7 +159,7 @@ class AndroidSocketStream : RexStream
             return rexFail!void(RexErrorKind.closed, "the socket is closed");
         if (data.length == 0)
             return RexResult!void();
-        auto f = JniFrame.open(16);
+        auto f = openFrame();
         if (!f.ok)
             return rexFail!void(RexErrorKind.transport, "cannot attach to the Java VM");
         auto env = f.env;
@@ -164,14 +186,23 @@ class AndroidSocketStream : RexStream
         return RexResult!void();
     }
 
+    override void setTimeout(int ms) nothrow
+    {
+        withJni((ref JniFrame f) nothrow {
+            if (!f.ok || socketRef is null)
+                return;
+            f.callVoid(socketRef, "setSoTimeout", "(I)V", [jv(ms)]);
+        });
+    }
+
     override void close() nothrow
     {
         if (closed)
             return;
         closed = true;
-        auto f = JniFrame.open(16);
-        if (f.ok)
-        {
+        withJni((ref JniFrame f) nothrow {
+            if (!f.ok)
+                return;
             auto env = f.env;
             if (inputRef !is null)
                 f.callVoid(inputRef, "close", "()V");
@@ -185,7 +216,7 @@ class AndroidSocketStream : RexStream
                 (*env).DeleteGlobalRef(env, outputRef);
             if (socketRef !is null)
                 (*env).DeleteGlobalRef(env, socketRef);
-        }
+        });
         inputRef = null;
         outputRef = null;
         socketRef = null;

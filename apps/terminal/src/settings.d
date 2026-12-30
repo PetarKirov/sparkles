@@ -20,7 +20,7 @@ module settings;
 
 import sparkles.metadata : colorValue, Description, Label, NumericInput, PreferredInput, Range, Section;
 import sparkles.wired.overlay : WireSection;
-import sparkles.wired.policy : WireName;
+import sparkles.wired.policy : WireName, WireOptional;
 
 // The protocol policies are the emulator's own vocabulary: one declaration,
 // which the configuration names (`TCF1`).
@@ -516,39 +516,51 @@ struct ScrollbarConfig
 @WireSection
 struct RexHostConfig
 {
+    @WireOptional()
     @Description("Stable host id used by workspace state and SSH keys; empty derives from endpoint.")
     string id;
 
+    @WireOptional()
     @Description("Host display name.")
     string label;
 
+    @WireOptional()
     @Description("unix:///path.sock, ws://host:port, wss://host:port, http(s)://..., or ssh://user@host[:port][/socket].")
     string endpoint;
 
+    @WireOptional()
     @Description("Default shell for new sessions, tabs and splits on this host; empty uses the server login shell.")
     string shell;
 
+    @WireOptional()
     @Description("Accept remote-control actions from this host.")
     bool remoteControl = false;
 
+    @WireOptional()
     @Description("Allow Lua prompts from this host.")
     bool prompts = true;
 
+    @WireOptional()
     @Description("Connect only on demand, for hardware keys; pauses automatic retries.")
     bool pauseRetries = false;
 
+    @WireOptional()
     @Description("SSH login name when not written in the endpoint.")
     string sshUser;
 
+    @WireOptional()
     @Description("SSH key id or path used for this host; secrets stay in the platform secret store.")
     string sshKey;
 
+    @WireOptional()
     @Description("Pinned SSH host-key fingerprint (SHA256:...); empty asks on first connect.")
     string sshHostKey;
 
+    @WireOptional()
     @Description("Per-host connection timeout in ms; 0 uses rex.connection.connectTimeoutMs.")
     int connectTimeoutMs = 0;
 
+    @WireOptional()
     @Description("Tailscale route: direct or builtin (builtin reserved for later).")
     RexRoute route = RexRoute.direct;
 }
@@ -783,4 +795,19 @@ struct TerminalConfig
     auto r = fromJSON!ExtraKeysConfig(`{"visible":"never","layout":"[]"}`);
     assert(!r.hasError, r.error.toString);
     assert(r.value.visible == ExtraKeysVisibility.never);
+}
+
+@("settings.RexHostConfig.partialHostDecodes")
+@system unittest
+{
+    import sparkles.wired.json : fromJSON;
+    import sparkles.wired.overlay : Sparse;
+
+    auto one = fromJSON!RexHostConfig(`{"endpoint":"ws://host:1"}`);
+    assert(!one.hasError, one.error.toString);
+    assert(one.value.endpoint == "ws://host:1" && one.value.prompts
+        && !one.value.remoteControl && one.value.route == RexRoute.direct);
+
+    auto cfg = fromJSON!(Sparse!TerminalConfig)(`{"rex":{"hosts":[{"endpoint":"ws://host:1"}]}}`);
+    assert(!cfg.hasError, cfg.error.toString);
 }

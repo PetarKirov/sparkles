@@ -709,7 +709,7 @@ struct WorkspaceHost
 
     private void applyRexUpdate(RexUpdate u) @system
     {
-        import sparkles.base.logger : trace;
+        import sparkles.base.logger : trace, warning;
 
         final switch (u.kind)
         {
@@ -719,6 +719,7 @@ struct WorkspaceHost
             case RexUpdateKind.failed:
                 if (u.message.length)
                 {
+                    warning(i"rex: $(u.message)");
                     notice = u.message;
                     surfaces.toast(u.message);
                 }

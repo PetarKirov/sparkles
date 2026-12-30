@@ -258,6 +258,13 @@ class WebSocket
             maxMessage = limit;
     }
 
+    /// Changes the underlying transport's blocking timeout.
+    void setTimeout(int ms) nothrow
+    {
+        if (stream !is null)
+            stream.setTimeout(ms);
+    }
+
     /**
     Reads the next application message. Ping is answered with pong and pong
     is ignored; a close frame is returned as `WebSocketKind.close`.

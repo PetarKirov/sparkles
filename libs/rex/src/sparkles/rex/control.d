@@ -21,6 +21,7 @@ import sparkles.rex.json;
 import sparkles.rex.transport : connectEndpoint;
 import sparkles.rex.view;
 import sparkles.rex.websocket : WebSocket, WebSocketKind, rexControlSubprotocol;
+import sparkles.rex.stream : rexPollIntervalMs;
 
 /// The control API revision this client speaks.
 enum uint rexApiRevision = 64;
@@ -324,6 +325,7 @@ class RexControl
             ctl.core = accepted.value;
             ctl.ws.setMaxMessage(ctl.core.welcome.maxMessageBytes);
             ctl.reconnectToken = ctl.core.welcome.reconnectToken;
+            ctl.ws.setTimeout(rexPollIntervalMs);
             return RexResult!RexControl(ctl);
         }
     }

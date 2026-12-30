@@ -16,7 +16,7 @@ import sparkles.base.sync.mutex : Mutex;
 import sparkles.rex : RexApcParser, RexApcPart, RexApcPartKind, RexBootstrapResult,
     RexControl, RexDataStream, RexEndpoint, RexErrorKind, RexEvent, RexSessionView,
     SnapshotBuffer, parseBootstrap, parseChildExitApc, parseResizeApc,
-    parseThemeApc, parseView, rexApcType, rexTerminalSubprotocol;
+    parseThemeApc, parseView, rexApcType, rexTerminalSubprotocol, rexThreadCleanup;
 import sparkles.rex.json : jsonField;
 
 /// What a data worker sends the frame loop.
@@ -192,6 +192,7 @@ class RexDataWorker
 
     private void run()
     {
+        scope (exit) rexThreadCleanup();
         auto ds = RexDataStream.connect(endpoint, ticket, rexTerminalSubprotocol, 8000);
         if (ds.hasError)
         {
@@ -451,6 +452,7 @@ class RexController
 
     private void run()
     {
+        scope (exit) rexThreadCleanup();
         while (atomicLoad(stopFlag) == 0)
         {
             auto ctl = connectAndBootstrap();
@@ -471,6 +473,7 @@ class RexController
                 auto ev = control.pollEvents();
                 if (ev.hasError)
                 {
+                    warning(i"rex: control poll: $(ev.error.toString)");
                     if (ev.error.kind != RexErrorKind.closed && ev.error.kind != RexErrorKind.transport)
                         push(RexUpdate(RexUpdateKind.failed, null, ev.error.toString));
                     break;

@@ -134,6 +134,21 @@ sparkles.legacyPackages.${system}.mkTerminalApk {
   nix-on-droid's `terminal.font` and `terminal.colors` options write the last
   two; `termux-reload-settings` applies changes without a restart.
 
+## Rex remote terminals
+
+The app is a Rex client (`TRX10`). Open the settings page, drill into **Rex →
+Hosts**, choose **Add host**, and edit the host's label and endpoint
+(`ws://host:port`, `wss://host:port`, `tcp://host:port` or `unix:///path`).
+The endpoint is saved to `~/.config/sparkles-terminal/config.json`;
+**Test connection** checks it off the frame loop, and **Delete host**,
+**Move host up** and **Move host down** manage the saved list. When a host
+connects, its session replaces the local workspace; removing the host restores
+the local panes.
+
+Android reaches plain and TLS endpoints through the framework's `Socket` and
+`SSLSocket` over JNI, with the system trust store; the APK carries no Java code
+and no TLS library. `REX_SERVER` and `--rex-endpoint` remain desktop overrides.
+
 ## nix-on-droid
 
 On first start the app asks for the bootstrap location (Enter takes the

@@ -31,6 +31,7 @@ module settings_page;
 
 import sparkles.ui.glyphs : ActionIcon, iconText;
 import core.time : MonoTime, seconds;
+import core.thread : Thread;
 
 import std.conv : text;
 
@@ -50,13 +51,15 @@ import sparkles.ui.layout : Frame, layout;
 import sparkles.ui.property_tree : LeafKind, PropertyNode;
 import sparkles.ui.style : BorderStyle, Decoration, FontRole, Slot, TextStyle, TypeStep;
 import sparkles.ui.widget : Align, Builder, TextSpan, Widget, WidgetKind, WidgetTree;
+import sparkles.base.sync.mutex : Mutex;
+import sparkles.rex : RexControl, RexEndpoint, rexThreadCleanup;
 
 import chrome : cachedChromeLayout, chromeFaceKey, prepareScrolledPage;
 import keymap : Binding, isReserved, KeysConfig, leaderChord, leaderMark, TermCommand,
     TermScope, terminalBindings;
 import page_kit : adoptContext, barSpec, header, hitBlock, presentBar, ScrollBody, scrollSeconds;
 import sparkles.ui.components.chrome : fracByte, scrollbar;
-import settings : TerminalConfig;
+import settings : RexHostConfig, TerminalConfig;
 import settings_store : TerminalApply, TerminalSettingsPane, TerminalSettingsStore;
 import surfaces : Placement, PointerAffordances, PointerSurface, Scrollable, Surface,
     SurfaceContext;
@@ -90,6 +93,15 @@ private enum HitKey sectionsKey = HitKey("terminal.settings.sections");
 
 /// The `keys` field: the page shows the bindings in its place.
 private enum keysPath = "keys";
+
+/// What the Rex hosts rows do (`TRX11`).
+private enum RexAction : ubyte
+{
+    add, delete, up, down, test
+}
+
+/// The Rex host action rows' hit block.
+private enum HitKey rexActionKey = HitKey("terminal.settings.rex-actions");
 
 /// One binding of the merged table, as the keys section lists it.
 struct BindingRow
@@ -220,6 +232,9 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
     /// The page left the stack.
     bool closed;
 
+    /// Version reported to a Rex server when testing a host.
+    string rexVersionText = "dev";
+
     private void delegate(uint apply) @system applyFn;
     private SettingsSections sections;
     private ref string[] levels() @safe return => sections.levels;
@@ -239,7 +254,10 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
     private SectionsOptions opts; // the last build's, so a hit reads the row as drawn
     // The blocks the last build numbered its targets from; asked for on
     // every build, the memoised ones included.
-    private HitBlock controls, captureHits, bindingHits, bindingEditHits, sectionHits;
+    private HitBlock controls, captureHits, bindingHits, bindingEditHits, sectionHits, rexActionHits;
+    private Mutex rexTestLock;
+    private int rexTestSeq, rexTestSeen;
+    private string rexTestMessage;
     // The host asks for the tree on every tick, and building it allocates
     // every row: an idle page hands back the last one. Input marks it stale;
     // the rest of what it shows is the key.
@@ -272,10 +290,11 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
 
     private static struct Item
     {
-        enum Kind : ubyte { section, keysHeader, binding }
+        enum Kind : ubyte { section, keysHeader, binding, rexAdd, rexDelete, rexUp, rexDown, rexTest }
         Kind kind;
         SectionItem si;
         size_t binding;
+        size_t rexHost;
     }
 
     private static struct Toast
@@ -322,6 +341,7 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
     WidgetTree build(in SurfaceContext ctx, int cols, ref HitRegistry hits) @trusted
     {
         claimHits(hits);
+        pollRexTest();
         touch = ctx.touch;
         const rows = ctx.cellH > 0 ? ctx.area.height / ctx.cellH : 24;
         // A phone: the whole area. The desktop: a modal panel (`TSP6`).
@@ -453,6 +473,8 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
         // The sections block numbers every part of every node.
         const nodes = pane.tree.data.nodes.length;
         sectionHits = hitBlock(hits, sectionsKey, sectionHitCount(nodes));
+        const rexHosts = store.resolved.rex.hosts.length;
+        rexActionHits = hitBlock(hits, rexActionKey, 1 + (rexHosts ? rexHosts : 1) * 4);
     }
 
     bool activate(size_t id) @system
@@ -471,6 +493,12 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
         {
             focusOnBinding(i);
             startCapture(i);
+            return false;
+        }
+        size_t rex;
+        if (rexActionHits.indexOf(id, rex))
+        {
+            rexActionActivate(rex);
             return false;
         }
         uint node, part;
@@ -733,6 +761,20 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
         // sees only the overlay as a whole).
         if (!keysPlaced && !levels.length && searching)
             r ~= keysItems();
+        const level = levels.length ? levels[$ - 1] : null;
+        if (!searching && level == "rex.hosts")
+            r ~= Item(Item.Kind.rexAdd);
+        else if (!searching)
+        {
+            const idx = hostIndex(level);
+            if (idx >= 0 && idx < store.resolved.rex.hosts.length)
+            {
+                r ~= Item(Item.Kind.rexUp, rexHost: cast(size_t) idx);
+                r ~= Item(Item.Kind.rexDown, rexHost: cast(size_t) idx);
+                r ~= Item(Item.Kind.rexTest, rexHost: cast(size_t) idx);
+                r ~= Item(Item.Kind.rexDelete, rexHost: cast(size_t) idx);
+            }
+        }
         return r;
     }
 
@@ -775,6 +817,21 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
             }
             case Item.Kind.binding:
                 return bindingWidget(b, it.binding, focused, opt);
+            case Item.Kind.rexAdd:
+                return rexActionWidget(b, "＋ Add host", "Save a new Rex host",
+                    rexActionId(RexAction.add, 0), focused, opt);
+            case Item.Kind.rexDelete:
+                return rexActionWidget(b, "Delete host", "Remove this saved host",
+                    rexActionId(RexAction.delete, it.rexHost), focused, opt);
+            case Item.Kind.rexUp:
+                return rexActionWidget(b, "Move host up", "Earlier in rex.hosts",
+                    rexActionId(RexAction.up, it.rexHost), focused, opt);
+            case Item.Kind.rexDown:
+                return rexActionWidget(b, "Move host down", "Later in rex.hosts",
+                    rexActionId(RexAction.down, it.rexHost), focused, opt);
+            case Item.Kind.rexTest:
+                return rexActionWidget(b, "Test connection", "Connect once and report",
+                    rexActionId(RexAction.test, it.rexHost), focused, opt);
             case Item.Kind.section:
                 break;
         }
@@ -823,6 +880,193 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
             paintBackground: focused || capturing,
             decoration: Decoration(borderStyle: BorderStyle.solid, borderWidth: Insets(0, 0, 1, 0),
                 borderSlot: Slot.border)));
+    }
+
+    private static ptrdiff_t hostIndex(string path) @safe pure nothrow @nogc
+    {
+        enum prefix = "rex.hosts[";
+        if (path.length <= prefix.length || path[0 .. prefix.length] != prefix)
+            return -1;
+        const last = path.length - 1;
+        if (path[last] != ']')
+            return -1;
+        ptrdiff_t idx;
+        foreach (c; path[prefix.length .. last])
+        {
+            if (c < '0' || c > '9' || idx > 1000)
+                return -1;
+            idx = idx * 10 + (c - '0');
+        }
+        return idx;
+    }
+
+    private size_t rexActionId(RexAction action, size_t host) const @safe pure nothrow @nogc
+    {
+        if (action == RexAction.add)
+            return rexActionHits[0];
+        const slot = 1 + host * 4 + (cast(size_t) action - 1);
+        return rexActionHits[slot];
+    }
+
+    private uint rexActionWidget(ref Builder b, string label, string detail, size_t hitId,
+        bool focused, in SectionsOptions opt) @safe
+    {
+        const name = TextStyle(fontRole: FontRole.ui, typeStep: TypeStep.body);
+        TextSpan[] spans = [TextSpan(text: label, slot: Slot.textPrimary, textStyle: name)];
+        if (detail.length)
+            spans ~= TextSpan(text: "  " ~ detail, slot: Slot.muted,
+                textStyle: TextStyle(fontRole: FontRole.ui, typeStep: TypeStep.caption));
+        const row = b.add(Widget(kind: WidgetKind.rich, spans: spans, width: SizeSpec.grow()));
+        return b.add(Widget(kind: WidgetKind.panel, children: [row], width: SizeSpec.grow(),
+            padding: Insets(0, 1, 0, 1), hitId: hitId,
+            height: opt.targetRows > 1 ? SizeSpec.fixed(opt.targetRows) : SizeSpec.fit_,
+            slot: focused ? Slot.selection : Slot.inherit, paintBackground: focused,
+            decoration: Decoration(borderStyle: BorderStyle.solid,
+                borderWidth: Insets(0, 0, 1, 0), borderSlot: Slot.border)));
+    }
+
+    private void rexActionActivate(size_t slot) @system
+    {
+        if (slot == 0)
+        {
+            rexAddHost();
+            return;
+        }
+        const host = (slot - 1) / 4;
+        const action = cast(RexAction)(1 + (slot - 1) % 4);
+        final switch (action)
+        {
+            case RexAction.add:
+                break;
+            case RexAction.delete:
+                rexDeleteHost(host);
+                break;
+            case RexAction.up:
+                rexMoveHost(host, -1);
+                break;
+            case RexAction.down:
+                rexMoveHost(host, 1);
+                break;
+            case RexAction.test:
+                rexTestHost(host);
+                break;
+        }
+    }
+
+    private void rexAddHost() @system
+    {
+        auto hosts = store.resolved.rex.hosts.dup;
+        size_t n = hosts.length + 1;
+        string id;
+        bool used;
+        do
+        {
+            used = false;
+            id = text("host-", n);
+            foreach (h; hosts)
+                if (h.id == id)
+                {
+                    used = true;
+                    break;
+                }
+            if (used)
+                n++;
+        }
+        while (used);
+        RexHostConfig host;
+        host.id = id;
+        host.label = "Rex host";
+        hosts ~= host;
+        levels ~= text("rex.hosts[", hosts.length - 1, "]");
+        commitHosts(hosts);
+    }
+
+    private void rexDeleteHost(size_t index) @system
+    {
+        auto hosts = store.resolved.rex.hosts;
+        if (index >= hosts.length)
+            return;
+        auto next = hosts[0 .. index].dup ~ hosts[index + 1 .. $];
+        if (levels.length && hostIndex(levels[$ - 1]) == cast(ptrdiff_t) index)
+            popLevel();
+        commitHosts(next);
+    }
+
+    private void rexMoveHost(size_t index, int delta) @system
+    {
+        auto hosts = store.resolved.rex.hosts.dup;
+        const target = cast(long) index + delta;
+        if (target < 0 || target >= cast(long) hosts.length)
+            return;
+        const to = cast(size_t) target;
+        auto tmp = hosts[index];
+        hosts[index] = hosts[to];
+        hosts[to] = tmp;
+        if (levels.length && hostIndex(levels[$ - 1]) == cast(ptrdiff_t) index)
+            levels[$ - 1] = text("rex.hosts[", to, "]");
+        commitHosts(hosts);
+    }
+
+    private void rexTestHost(size_t index) @system
+    {
+        auto hosts = store.resolved.rex.hosts;
+        if (index >= hosts.length)
+            return;
+        const endpointText = hosts[index].endpoint;
+        auto ep = RexEndpoint.parse(endpointText);
+        if (ep.hasError)
+        {
+            showToast("✗ " ~ ep.error.toString, false, false);
+            stale = true;
+            return;
+        }
+        auto job = new RexTestJob;
+        job.page = this;
+        job.endpoint = ep.value;
+        job.endpointText = ep.value.toString;
+        job.label = hosts[index].label;
+        job.versionText = rexVersionText;
+        auto t = new Thread(&job.run);
+        t.isDaemon = true;
+        t.start();
+        showToast("Testing " ~ (job.label.length ? job.label : endpointText) ~ "…", false, false);
+        stale = true;
+    }
+
+    private void commitHosts(RexHostConfig[] hosts) @system
+    {
+        auto draft = pane.fileDraft;
+        draft.rex.hosts = hosts;
+        store.resolved.rex.hosts = hosts;
+        const err = store.save(draft, ["rex.hosts"]);
+        pane.fileDraft.rex.hosts = hosts;
+        pane.refresh();
+        if (err is null)
+        {
+            if (applyFn !is null)
+                applyFn(TerminalApply.rex);
+            showToast("✓ Rex hosts saved", false, false);
+        }
+        else
+            showToast("✗ not saved: " ~ err, false, false);
+        stale = true;
+    }
+
+    private void pollRexTest() @system
+    {
+        int seq;
+        string message;
+        {
+            auto g = rexTestLock.guard();
+            seq = rexTestSeq;
+            message = rexTestMessage;
+        }
+        if (seq != rexTestSeen)
+        {
+            rexTestSeen = seq;
+            showToast(message, false, false);
+            stale = true;
+        }
     }
 
     private uint titleBar(ref Builder b, in SurfaceContext ctx) @safe
@@ -951,6 +1195,21 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
                 return;
             case Item.Kind.binding:
                 startCapture(it.binding);
+                return;
+            case Item.Kind.rexAdd:
+                rexAddHost();
+                return;
+            case Item.Kind.rexDelete:
+                rexDeleteHost(it.rexHost);
+                return;
+            case Item.Kind.rexUp:
+                rexMoveHost(it.rexHost, -1);
+                return;
+            case Item.Kind.rexDown:
+                rexMoveHost(it.rexHost, 1);
+                return;
+            case Item.Kind.rexTest:
+                rexTestHost(it.rexHost);
                 return;
             case Item.Kind.section:
                 break;
@@ -1173,6 +1432,33 @@ final class SettingsPage : Surface, PointerSurface, Scrollable, PointerAffordanc
             showToast("✗ not saved: " ~ failure, false, false);
         else
             showToast(said, false, undoable && keysUndo.length > 0);
+    }
+}
+
+/// One host's connection test (`TRX11`), run off the frame loop.
+private final class RexTestJob
+{
+    SettingsPage page;
+    RexEndpoint endpoint;
+    string endpointText;
+    string label;
+    string versionText;
+
+    void run() @system
+    {
+        scope (exit) rexThreadCleanup();
+        auto r = RexControl.connect(endpoint, label, versionText, null, 3000);
+        string message;
+        if (r.hasError)
+            message = "✗ " ~ r.error.toString;
+        else
+        {
+            r.value.close();
+            message = "✓ Connected to " ~ endpointText;
+        }
+        auto g = page.rexTestLock.guard();
+        page.rexTestSeq++;
+        page.rexTestMessage = message;
     }
 }
 
@@ -1506,7 +1792,6 @@ version (unittest)
     assert(f.store.resolved.appearance.font.size == before);
     assert(!f.page.sections.drag.active);
 }
-
 @("settings_page.scroll.reusesMeasurementsAndMatchesFullLayout")
 @system unittest
 {
@@ -1539,4 +1824,34 @@ version (unittest)
     ctx.area.size.width -= ctx.cellW;
     cast(void) placeOne(f.page, ctx, f.hits);
     assert(f.page.measured !is measured);
+}
+
+@("settings_page.rexHosts.addMoveDeleteAndSave")
+@system unittest
+{
+    import std.algorithm.searching : canFind;
+    import std.file : exists;
+
+    auto fs = TmpFS.create();
+    auto f = new PageFixture(fs.dir);
+    f.open();
+    cast(void) f.page.build(phone(), 45, f.hits);
+    f.page.levels = ["rex", "rex.hosts"];
+    f.page.rexAddHost();
+    assert(f.store.resolved.rex.hosts.length == 1);
+    assert(f.store.resolved.rex.hosts[0].id == "host-1");
+    assert(f.page.levels[$ - 1] == "rex.hosts[0]");
+    assert(f.file.exists && squeezed(f.file).canFind(`"hosts"`), squeezed(f.file));
+
+    f.page.levels = ["rex", "rex.hosts"];
+    f.page.rexAddHost();
+    assert(f.store.resolved.rex.hosts.length == 2);
+    assert(f.page.levels[$ - 1] == "rex.hosts[1]");
+    f.page.rexMoveHost(1, -1);
+    assert(f.store.resolved.rex.hosts[0].id == "host-2");
+    assert(f.page.levels[$ - 1] == "rex.hosts[0]");
+    f.page.rexDeleteHost(0);
+    assert(f.store.resolved.rex.hosts.length == 1 && f.store.resolved.rex.hosts[0].id == "host-1");
+    assert(f.page.levels[$ - 1] == "rex.hosts");
+    assert(f.applied & TerminalApply.rex);
 }

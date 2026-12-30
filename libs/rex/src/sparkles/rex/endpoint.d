@@ -49,6 +49,9 @@ struct RexEndpoint
             return invalid("the endpoint is empty");
         if (hasWhitespace(address))
             return invalid("the endpoint contains whitespace");
+        const sep = address.indexOf("://");
+        if (sep > 0)
+            address = address[0 .. sep].toLower ~ address[sep .. $];
 
         if (address.startsWith("unix://"))
         {

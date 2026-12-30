@@ -48,6 +48,7 @@ import settings_load : LoadedConfig;
 import settings_page : SettingsPage;
 import settings_store : TerminalSettingsStore;
 import workspace_host : WorkspaceHost;
+import rex_setup : makeRexController, matchesRexController, resolveRexLaunch, rexEnvironmentEndpoint;
 
 /// The whole-surface Android component.
 struct DroidTerminal
@@ -97,6 +98,8 @@ struct DroidTerminal
     RgbColor accent = RgbColor(0x89, 0xb4, 0xfa);
     /// Where the workspace is saved (`TSS14`); empty: not saved.
     string statePath;
+    /// Version reported to Rex servers (`processBuild` in the Android entry).
+    string rexVersionText = "dev";
 
     /// The extra-keys row was swiped away; a swipe up from the bottom edge
     /// brings it back (`TCF7`). Not persisted.
@@ -138,6 +141,8 @@ struct DroidTerminal
     void shutdown(H)(ref H h) @system
     {
         save();
+        if (host.rex !is null)
+            host.rex.stop();
         host.pool.closeAll();
     }
 
@@ -148,7 +153,10 @@ struct DroidTerminal
         import am_server : takeReloadRequest;
 
         if (takeReloadRequest())
+        {
             loadSettings();
+            syncRex();
+        }
 
         cellW = cellWidthOf(h);
         cellH = cellHeightOf(h);
@@ -408,6 +416,26 @@ struct DroidTerminal
         applyConfig(config.warnings);
     }
 
+    /// `TRX`: starts the Rex controller once the local workspace exists.
+    void startRex() @system
+    {
+        syncRex();
+    }
+
+    private void syncRex() @system
+    {
+        auto launch = resolveRexLaunch(config.effective, null, null, rexEnvironmentEndpoint());
+        if (!launch.enabled)
+        {
+            if (host.rex !is null)
+                host.detachRex();
+            return;
+        }
+        if (matchesRexController(host.rex, launch, config.effective))
+            return;
+        host.attachRex(makeRexController(launch, config.effective, rexVersionText));
+    }
+
     /// Applies `config.effective` to the running app: at load, and after each
     /// settings-page edit (`TCF8`, `TSP2`).
     private void applyConfig(string[] warnings)
@@ -416,9 +444,15 @@ struct DroidTerminal
         import extra_keys : extraKeysFromLayout;
         import sparkles.base.logger : warning;
 
-        keys =extraKeysFromLayout(config.effective.extraKeys.layout, warnings);
+        auto allWarnings = warnings;
+        {
+            auto rex = resolveRexLaunch(config.effective, null, null, rexEnvironmentEndpoint());
+            foreach (w; rex.warnings)
+                allWarnings ~= w;
+        }
+        keys = extraKeysFromLayout(config.effective.extraKeys.layout, allWarnings);
         // The system's scheme (`TPR13`); `view` follows it changing.
-        base = viewOptionsFrom(config.effective, systemDark: platform.systemDark, warnings);
+        base = viewOptionsFrom(config.effective, systemDark: platform.systemDark, allWarnings);
         foreach (id, tv; host.pool)
         {
             tv.opts.policy = base.policy;
@@ -441,10 +475,10 @@ struct DroidTerminal
         host.linkSchemes = config.effective.links.schemes.dup;
         host.touch = true;
         selection.useAndroid(config.effective);
-        router.configure(config.effective, warnings);
-        foreach (w; warnings)
+        router.configure(config.effective, allWarnings);
+        foreach (w; allWarnings)
             warning(i"$(w)");
-        host.reportConfigWarnings(warnings);
+        host.reportConfigWarnings(allWarnings);
         host.invalidate();
     }
 
@@ -598,7 +632,10 @@ struct DroidTerminal
 
             if (mask & TerminalApply.font)
                 self.fontPending = true;
+            if (mask & TerminalApply.rex)
+                self.syncRex();
         });
+        settingsPage.rexVersionText = rexVersionText;
         host.surfaces.push(settingsPage);
         router.closeGuide();
     }
