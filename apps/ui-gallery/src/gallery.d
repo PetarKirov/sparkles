@@ -24,7 +24,7 @@ import sparkles.terminal_view.cell_paint : paintCells;
 import sparkles.ui.components.dock : Axis, DockContainer, PaneId, RouteKind;
 import sparkles.ui.components.chrome : headerBar, scrollView;
 import sparkles.ui.geometry : Constraints, Insets, Point, Rect, SizeSpec;
-import sparkles.ui.layout : Frame, layout;
+import sparkles.ui.layout : CellMeasure, Frame, layout;
 import sparkles.ui.state : hoverTargets, keyedRects, ScrollState,
     wantedPointerShape;
 import sparkles.ui.style : BorderStyle, Decoration, Slot, TextStyle, Visual;
@@ -42,6 +42,7 @@ import sparkles.ui.components.lantern_view : BoxLayout, LabelArena, LanternStyle
     Placement, viewLantern;
 import sparkles.ui.lantern : ltnStep = step, StepKind;
 import kit;
+import pages.text_page : noteWidth;
 import pages.split_page : dividerKey, splitMax = maxPane, splitMin = minPane;
 import pages.terminal_page : paneHeight, termPaneKey, terminalOwns = ownsId;
 import pages.overlays_page : closeOverlayMenu = closeMenu, cancelOverlayPress = cancelPress,
@@ -320,8 +321,11 @@ struct Gallery
         // The page first, so its natural height is known before the scroll
         // view that clips it is built — one measurement, shared by the
         // viewport, the clamp and the scrollbar, so the three cannot disagree.
+        // In the measures the frame is laid out in, prose in its faces too.
+        auto tm = measureOf(h);
+        syncNote(tm);
         const pageRoot = pages[s.page].view(b, s);
-        s.contentRows = measureHeight(b, pageRoot, s.contentWidth);
+        s.contentRows = measureHeight(b, pageRoot, s.contentWidth, tm);
         const viewport = s.contentHeight;
         dock.contentExtent(paneContent, s.contentWidth, s.contentRows);
 
@@ -336,7 +340,7 @@ struct Gallery
         {
             inspRoot = inspectorBody(b, s);
             s.inspectorRows = measureHeight(b, inspRoot,
-                inspectorInnerWidth(s));
+                inspectorInnerWidth(s), tm);
             dock.contentExtent(paneInsp, inspectorInnerWidth(s),
                 s.inspectorRows);
         }
@@ -498,7 +502,15 @@ struct Gallery
         s.caps = h.capabilities;
         s.guiCellW = 0;
         s.guiCellH = 0;
-        static if (__traits(compiles, {
+        static if (__traits(compiles, h.cellWidth, h.cellHeight))
+        {
+            if (s.backend == Backend.gui)
+            {
+                s.guiCellW = h.cellWidth;
+                s.guiCellH = h.cellHeight;
+            }
+        }
+        else static if (__traits(compiles, {
                 int cw_ = h.canvas.cellW;
                 int ch_ = h.canvas.cellH;
             }))
@@ -560,7 +572,7 @@ struct Gallery
                 (() @trusted => tv.onPaste(p))();
             return;
         }
-        if (s.page != propertyPageIndex || !s.prop.built || !s.prop.tv.searching)
+        if (!noteTakesKeys && (s.page != propertyPageIndex || !s.prop.built || !s.prop.tv.searching))
         {
             pasteBuf = null;
             return;
@@ -568,6 +580,12 @@ struct Gallery
         pasteBuf ~= p.text[];
         if (!p.last)
             return;
+        if (noteTakesKeys)
+        {
+            cast(void) s.textDemo.note.paste(pasteBuf, p.request);
+            pasteBuf = null;
+            return;
+        }
         if (s.prop.tv.filterPaste(pasteBuf, p.request) == TreeStep.rebuild)
             s.prop.refresh();
         pasteBuf = null;
@@ -579,6 +597,10 @@ struct Gallery
     {
         import sparkles.ui_app.host : withPreedit;
 
+        if (noteTakesKeys)
+            return withPreedit(h, update, (scope const(char)[] preedit) {
+                cast(void) s.textDemo.note.compose(update, preedit);
+            });
         if (s.page != propertyPageIndex || !s.prop.built || !s.prop.tv.searching)
             return;
         withPreedit(h, update, (scope const(char)[] preedit) {
@@ -734,6 +756,20 @@ struct Gallery
                 return;
         }
 
+        // The Text page's note, being edited, likewise.
+        if (noteTakesKeys)
+        {
+            import sparkles.ui.editor.field : forwardClipboard;
+
+            fieldSetupFor(h).applyTo(s.textDemo.note);
+            const used = s.textDemo.note.key(k);
+            forwardClipboard(s.textDemo.note, h);
+            if (used.cancelled)
+                s.textDemo.editing = false;
+            if (used.handled || used.cancelled)
+                return;
+        }
+
         // Escape closes the key guide before it means anything else —
         // otherwise dismissing the panel would quit the gallery (`LTN9`).
         if (s.lantern.shown && !s.lantern.active && isDismiss(k))
@@ -817,7 +853,7 @@ struct Gallery
             case GalleryCommand.tracksShrink:
             case GalleryCommand.gridPreset:
             case GalleryCommand.textGrow: case GalleryCommand.textShrink:
-            case GalleryCommand.textHang:
+            case GalleryCommand.textHang, GalleryCommand.textEdit:
             case GalleryCommand.compTabPrev: case GalleryCommand.compTabNext:
             case GalleryCommand.compAction: case GalleryCommand.compScrollDown:
             case GalleryCommand.compScrollUp:
@@ -889,6 +925,10 @@ struct Gallery
     private GalleryContext keyContext() const @safe
         => GalleryContext(pageScope: pages[s.page].scope_,
             contentRegion: s.region == Region.content);
+
+    /// Whether typed text goes to the Text page's note.
+    private bool noteTakesKeys() const @safe
+        => s.textDemo.editing && pages[s.page].scope_ == GalleryScope.pageText;
 
     /// Whether the keyboard belongs to the shell inside the pane.
     private bool terminalCaptures() const @safe
@@ -1378,7 +1418,7 @@ struct Gallery
         // layout per pointer event and buys the invariant outright.
         auto tree = view(h);
         auto frames = layout(tree,
-            Constraints(maxW: s.surface.width, maxH: s.surface.height));
+            Constraints(maxW: s.surface.width, maxH: s.surface.height), measureOf(h));
         const targets = hoverTargets(tree, frames);
         PointerEvent p = device;
         if (s.guiCellW > 0 && s.guiCellH > 0)
@@ -1386,9 +1426,10 @@ struct Gallery
             p.pos = Point(device.pos.x / s.guiCellW,
                 device.pos.y / s.guiCellH);
             s.guiPointerY = device.pos.y;
+            s.guiPointerX = device.pos.x;
         }
         else
-            s.guiPointerY = int.min;
+            s.guiPointerY = s.guiPointerX = int.min;
 
         // A terminal drag owns motion and release before the dock or the
         // showing page can consume them, even after a page/tab change.
@@ -1978,14 +2019,37 @@ struct Gallery
         ));
     }
 
-    private int measureHeight(ref Builder b, uint root, int width) @safe
+    /// How `h` measures text: `runApp`'s own choice.
+    private static auto measureOf(H)(ref H h)
+    {
+        static if (__traits(hasMember, H, "textMeasure"))
+            return h.textMeasure();
+        else
+            return CellMeasure.init;
+    }
+
+    /// The Text page's note is laid out by the paragraphs it is painted from.
+    private void syncNote(M)(ref M tm)
+    {
+        import sparkles.ui.paragraph : hasParagraphs;
+
+        s.textDemo.note.context.options.wrapCells = noteWidth(s);
+        static if (hasParagraphs!M)
+            if (s.textDemo.note.context.layouts.host !is tm.paragraphs)
+            {
+                s.textDemo.note.context.layouts.host = tm.paragraphs;
+                s.textDemo.note.context.forget();
+            }
+    }
+
+    private int measureHeight(M)(ref Builder b, uint root, int width, ref M tm)
     {
         // A throwaway layout of the page subtree alone. It is the same engine
         // and the same constraints the real pass uses, so the number is the one
         // the frame will actually have — not an estimate the scrollbar would
         // then contradict.
         auto probe = WidgetTree(b.nodes, root);
-        return layout(probe, Constraints(maxW: width))[root].rect.height;
+        return layout(probe, Constraints(maxW: width), tm)[root].rect.height;
     }
 }
 

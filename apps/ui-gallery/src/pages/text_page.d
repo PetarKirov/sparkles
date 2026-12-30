@@ -15,16 +15,19 @@ import std.conv : text;
 
 import sparkles.input : Key, KeyEvent, PointerEvent, PointerAction, PointerButton;
 import sparkles.base.text.grapheme : visibleWidth;
-import sparkles.ui.geometry : SizeSpec;
+import sparkles.ui.components.editor : EditorViewOptions, proseEditorView;
+import sparkles.ui.editor.prose : caretNear;
+import sparkles.ui.hit_ids : HitKey;
+import sparkles.ui.geometry : Insets, SizeSpec;
 import sparkles.ui.style : FontRole, Slot, TextStyle, TypeStep;
 import sparkles.ui.layout : Frame;
-import sparkles.ui.state : hoverTargets;
+import sparkles.ui.state : hitAt, hoverTargets;
 import sparkles.ui.widget : Builder, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.wrap : TextSpan, TextWrap;
 
 import kit;
 import keymap : GalleryCommand;
-import state : GalleryState, TextDemo;
+import state : GalleryState, hitOf, TextDemo;
 
 @safe:
 
@@ -37,11 +40,31 @@ private enum sample =
     "A widget names a semantic slot, never a concrete colour, and the palette "
     ~ "resolves it while the display list is built.";
 
+/// The note one may edit, until it is edited.
+private enum noteText = "Click here, or press e, and type. The caret stands between "
+    ~ "letters, AVATAR and office alike, and שלום עולם reads its own way.\n\n"
+    ~ "Escape leaves the note.";
+
+/// The note's hit block.
+private enum HitKey noteKey = HitKey("gallery.text-note");
+
+/// The page's `claimHits` hook: claims, and writes the note the first time.
+void claimHits(ref GalleryState s)
+{
+    s.hits.block(noteKey);
+    if (!s.textDemo.noteBegun)
+        s.textDemo.note.setText(noteText);
+    s.textDemo.noteBegun = true;
+}
+
+/// The cells across the note's text.
+int noteWidth(in GalleryState s) => clampWidth(s.contentWidth, s.contentWidth) - 2;
+
 /// ditto
 uint view(ref Builder b, in GalleryState s)
 {
     const w = s.contentWidth;
-    const d = s.textDemo;
+    ref const d = s.textDemo;
     const col = clampWidth(d.width, w);
 
     uint[] body_;
@@ -105,6 +128,16 @@ uint view(ref Builder b, in GalleryState s)
         ~ "drawn from the glyphs it was measured with. On the right, the same "
         ~ "spans in cells — what a terminal shows on both sides, and reports "
         ~ "as monospace-docs.", w);
+    body_ ~= spacer(b);
+
+    uint[] lines;
+    const note = proseEditorView(b, d.note.state, d.note.context,
+        EditorViewOptions(caretVisible: d.editing, placeholder: "An empty note"), lines);
+    body_ ~= section(b, "a note to edit — prose under a caret (STX26)", [
+        b.add(Widget(kind: WidgetKind.column, children: [note], hitId: s.hitOf(noteKey),
+            slot: Slot.code, paintBackground: true, padding: Insets(0, 1, 0, 1),
+            width: SizeSpec.fixed(noteWidth(s) + 2))),
+    ]);
     body_ ~= spacer(b);
 
     body_ ~= section(b, "visibleWidth — the one width authority", [
@@ -223,6 +256,51 @@ int clampWidth(int want, int pane) pure nothrow @nogc
     return want < 12 ? 12 : (want > hi ? hi : want);
 }
 
+/// A press in the note edits it and places the caret, a drag selects; a press
+/// anywhere else leaves it.
+bool handlePointer(ref GalleryState s, in PointerEvent p, in WidgetTree tree, in Frame[] frames)
+{
+    auto d = &s.textDemo;
+    if (p.action == PointerAction.release && d.drag.active)
+    {
+        d.drag.release();
+        return true;
+    }
+    const press = p.action == PointerAction.press && p.button == PointerButton.left;
+    if (!press && !(p.action == PointerAction.drag && d.drag.active))
+        return false;
+    const id = s.hitOf(noteKey);
+    if (press && hitAt(hoverTargets(tree, frames), p.pos.x, p.pos.y) != id)
+    {
+        d.editing = false;
+        return false;
+    }
+    // The line on screen holds the preedit, and the text does not: a press
+    // waits until the input method is done.
+    if (d.note.state.composition.active)
+        return true;
+    // Where the pointer is within its cell, on a target that says.
+    const x = s.guiPointerX == int.min || s.guiCellW <= 0 ? p.pos.x : s.guiPointerX / cast(float) s.guiCellW;
+    const y = s.guiPointerY == int.min || s.guiCellH <= 0 ? p.pos.y : s.guiPointerY / cast(float) s.guiCellH;
+    foreach (ref const node; tree.nodes)
+    {
+        if (node.hitId != id)
+            continue;
+        const lines = tree.nodes[node.children[0]].children;
+        size_t line;
+        foreach (i, n; lines)
+            if (frames[n].rect.y <= y)
+                line = i;
+        const at = frames[lines[line]].rect;
+        const caret = caretNear(d.note.context, d.note.state.text, line, x - at.x, y - at.y);
+        if (press)
+            d.drag.press(d.note.state, caret, p.mods.shift);
+        d.editing = true;
+        return d.drag.moveTo(d.note, caret);
+    }
+    return false;
+}
+
 /// ditto
 bool handleCommand(ref GalleryState s, GalleryCommand cmd, ubyte arg)
 {
@@ -236,6 +314,9 @@ bool handleCommand(ref GalleryState s, GalleryCommand cmd, ubyte arg)
             return true;
         case GalleryCommand.textHang:
             s.textDemo.hangIndent = (s.textDemo.hangIndent + 1) % 5;
+            return true;
+        case GalleryCommand.textEdit:
+            s.textDemo.editing = true;
             return true;
         default: return false;
     }
@@ -254,4 +335,39 @@ bool handleCommand(ref GalleryState s, GalleryCommand cmd, ubyte arg)
             assert(c >= 12);
             assert(c <= pane || c == 12, "wider than the pane only when the pane is tiny");
         }
+}
+
+@("ui_gallery.pages.textNoteIsEdited")
+@safe unittest
+{
+    import std.algorithm.searching : startsWith;
+    import sparkles.ui.geometry : Constraints, Point;
+    import sparkles.ui.layout : layout;
+    import scrollbars : rectOf;
+
+    GalleryState s;
+    claimHits(s);
+    s.textDemo.note.context.options.wrapCells = noteWidth(s);
+    auto b = Builder();
+    auto tree = b.finish(view(b, s));
+    const frames = layout(tree, Constraints(maxW: s.contentWidth));
+    const at = rectOf(tree, frames, s.hitOf(noteKey));
+
+    bool send(PointerAction action, int x, int y)
+        => handlePointer(s, PointerEvent(action: action, button: PointerButton.left, pos: Point(x, y)), tree, frames);
+    assert(send(PointerAction.press, at.x + 1 + 5, at.y) && s.textDemo.editing);
+    assert(s.textDemo.note.state.selection.primary.head == 5);
+    assert(send(PointerAction.drag, at.x + 1 + 10, at.y) && send(PointerAction.release, at.x + 11, at.y));
+    assert(s.textDemo.note.state.selection.primary.anchor == 5 && s.textDemo.note.state.selection.primary.head == 10);
+    assert(!send(PointerAction.drag, at.x + 1, at.y), "the drag ended");
+    cast(void) s.textDemo.note.insert("ed");
+    assert(s.textDemo.note.text.startsWith("Clicked, or"));
+    assert(!send(PointerAction.press, at.x, at.y - 2) && !s.textDemo.editing);
+
+    // Emptied, its placeholder takes the press.
+    s.textDemo.note.setText("");
+    b = Builder();
+    tree = b.finish(view(b, s));
+    assert(handlePointer(s, PointerEvent(action: PointerAction.press, button: PointerButton.left,
+        pos: Point(at.x + 4, at.y)), tree, layout(tree, Constraints(maxW: s.contentWidth))) && s.textDemo.editing);
 }

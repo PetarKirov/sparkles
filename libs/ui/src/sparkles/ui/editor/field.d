@@ -489,7 +489,7 @@ struct FieldSetup
     }
 
     /// Set up an existing `field` this way; its text and history stay.
-    void applyTo(ref EditorField field) const @safe pure nothrow @nogc
+    void applyTo(C)(ref EditorFieldOf!C field) const
     {
         field.target = target;
         field.context.clipboardWrite = clipboardWrite;

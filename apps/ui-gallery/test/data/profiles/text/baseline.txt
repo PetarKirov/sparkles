@@ -6,7 +6,7 @@
  > Text              | cell hits and copy consume that same plan; source bytes stay available. #
    Themes            |                                                                         #
    Slots             | column 34 cells hang 2                                                  #
-   Decoration        |                                                                         #
+   Decoration        |                                                                         |
    Effects           | +---------------------------------------------------------------------+ |
    Grid              | | none - one line, clipped by whatever contains it                    | |
    Components        | | A widget names a semantic slot, n~                                  | |
@@ -29,4 +29,4 @@
                      | +---------------------------------------------------------------------+ |
                      |                                                                         |
                      |
- pages + wider - narrower h hang indent                                         ? keys   q quit
+ pages + wider - narrower h hang indent e edit the note                         ? keys   q quit

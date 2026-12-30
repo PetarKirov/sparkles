@@ -61,7 +61,8 @@ import pages.terminal_page : terminalOnActivate = handleActivate,
     terminalClaimHits = claimHits, terminalOnCommand = handleCommand,
     terminalOnPointer = handlePointer,
     terminalStep = step, terminalView = view;
-import pages.text_page : textOnCommand = handleCommand, textView = view;
+import pages.text_page : textClaimHits = claimHits, textOnCommand = handleCommand,
+    textOnPointer = handlePointer, textView = view;
 import pages.tracks_page : tracksOnCommand = handleCommand,
     tracksView = view;
 import pages.welcome : welcomeView = view;
@@ -152,7 +153,8 @@ static immutable Page[] pages = [
     Page("Tracks", "the grid subset, resolved live", &tracksView,
         GalleryScope.pageTracks, &tracksOnCommand),
     Page("Text", "wrapping and measurement", &textView,
-        GalleryScope.pageText, &textOnCommand),
+        GalleryScope.pageText, &textOnCommand,
+        onPointer: &textOnPointer, claimHits: &textClaimHits),
     Page("Themes", "thirty-six built-ins, live", &themesView,
         onActivate: &themesOnActivate, claimHits: &themesClaimHits),
     Page("Slots", "the semantic colour vocabulary", &slotsView),

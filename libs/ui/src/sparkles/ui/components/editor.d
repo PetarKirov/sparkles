@@ -975,7 +975,7 @@ the rows are those of a cell editor, `context.options.wrapCells` wide.
 
 Node `proseLines[i]` shows line `i`, for `caretNear`.
 */
-uint proseEditorView(ref Builder b, in EditorState state, ref ProseContext context,
+uint proseEditorView(ref Builder b, in EditorState state, in ProseContext context,
     EditorViewOptions options, out uint[] proseLines) @safe
 {
     options.hostCursor = true;
@@ -992,12 +992,14 @@ uint proseEditorView(ref Builder b, in EditorState state, ref ProseContext conte
         proseLines = [b.add(w)];
         return b.add(Widget(kind: WidgetKind.column, children: proseLines.dup, width: SizeSpec.grow()));
     }
+    LayoutContext cells;
+    cells.options = context.options;
     foreach (line; 0 .. text.lineCount)
     {
         if (context.layouts.host is null)
         {
             uint[] rows;
-            foreach (row; visualRows(editorLineSpans(state, line, options), context.paragraph(text, line), state))
+            foreach (row; visualRows(editorLineSpans(state, line, options), cells.paragraph(text, line), state))
                 rows ~= b.add(Widget(kind: WidgetKind.rich, spans: row.spans, width: SizeSpec.grow(),
                     height: SizeSpec.fixed(1), caretColumn: options.caretVisible ? row.caretColumn : -1));
             proseLines ~= b.add(Widget(kind: WidgetKind.column, children: rows, width: SizeSpec.grow()));

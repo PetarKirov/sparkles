@@ -72,7 +72,7 @@ enum GalleryCommand : ubyte
     gridPreset,
 
     // The Text page.
-    textGrow, textShrink, textHang,
+    textGrow, textShrink, textHang, textEdit,
 
     // The Components page.
     compTabPrev, compTabNext,
@@ -209,6 +209,8 @@ immutable Binding[] galleryBindings = [
         "narrower"),
     bind(GalleryScope.pageText, chord('h'), GalleryCommand.textHang,
         "hang indent"),
+    bind(GalleryScope.pageText, chord('e'), GalleryCommand.textEdit,
+        "edit the note"),
 
     // ── the Components page ──────────────────────────────────────────────
     bind(GalleryScope.pageComponents, chord(Key.left),
