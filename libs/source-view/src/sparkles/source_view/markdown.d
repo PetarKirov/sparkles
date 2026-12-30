@@ -1940,7 +1940,7 @@ private uint viewBlock(ref Builder b, ref const MdBlock blk, const(char)[] src,
                 const lvl = blk.level < 1 ? 1 : (blk.level > 6 ? 6 : blk.level);
                 const accent = opt.theme.headingAccents[lvl - 1];
                 spans ~= TextSpan(opt.glyphs.headingIcons[lvl - 1] ~ " ",
-                    opt.proseSlot, style, fg: accent, hasFg: true, noBreak: true);
+                    opt.proseSlot, iconStyle(style), fg: accent, hasFg: true, noBreak: true);
                 inlinesToSpans(blk.inlines, src, style, opt.proseSlot, spans,
                     &opt.theme, opt.emph, opt.linkTable,
                     &opt.glyphs);
@@ -2259,6 +2259,15 @@ private TextStyle proseStyle(in MdViewOptions opt, bool title = false) @safe
     return s;
 }
 
+// An icon beside text in `style`: from the cell font, whose space keeps it off
+// the text, where the text is in a face of its own.
+private TextStyle iconStyle(TextStyle style) @safe pure nothrow @nogc
+{
+    if (style.fontRole == FontRole.body)
+        style.fontRole = FontRole.code;
+    return style;
+}
+
 private TextStyle codeStyle(MdViewOptions opt)
 {
     TextStyle s = opt.baseStyle;
@@ -2379,7 +2388,7 @@ void inlinesToSpans(in MdInline[] inls, const(char)[] src, TextStyle base,
                 // not underlined, not clickable, no source identity.
                 if (glyphs !is null)
                     spans ~= TextSpan(glyphs.linkIcon(inl.linkDest) ~ " ",
-                        Slot.info, base,
+                        Slot.info, iconStyle(base),
                         fg: vt !is null ? vt.linkFg : RgbColor.init,
                         hasFg: vt !is null);
                 auto s = base;
