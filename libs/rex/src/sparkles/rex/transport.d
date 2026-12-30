@@ -69,6 +69,12 @@ version (Posix)
         int fd = -1;
         int timeoutMs;
 
+        override void setTimeout(int ms) nothrow
+        {
+            timeoutMs = ms;
+            applyTimeouts();
+        }
+
         private this(int fd, int timeoutMs)
         {
             this.fd = fd;
@@ -175,7 +181,7 @@ version (Posix)
             return rexFail!RexStream(RexErrorKind.transport, "connect " ~ host ~ ":" ~ port.to!string ~ ": " ~ last);
         }
 
-        private void applyTimeouts()
+        private void applyTimeouts() nothrow
         {
             if (fd < 0 || timeoutMs <= 0)
                 return;
@@ -252,6 +258,7 @@ version (Posix)
 
 version (Posix)
 {
+    version (Android) {} else {
     import sparkles.rex.openssl_bridge;
 
     /// TLS over a connected POSIX stream, using OpenSSL and the system trust store.
@@ -261,6 +268,13 @@ version (Posix)
         private void* tls;
         private string host;
         private int timeoutMs;
+
+        override void setTimeout(int ms) nothrow
+        {
+            timeoutMs = ms;
+            if (base !is null)
+                base.setTimeout(ms);
+        }
 
         private this(PosixStream base, void* tls, string host, int timeoutMs)
         {
@@ -339,6 +353,17 @@ version (Posix)
             const p = sparkles_rex_tls_error();
             return p is null ? "TLS error" : p[0 .. cstrlen(p)].idup;
         }
+    }
+    }
+}
+
+/// Releases a Rex worker thread's platform attachment when it exits.
+void rexThreadCleanup() nothrow @nogc
+{
+    version (Android)
+    {
+        import sparkles.android.net : detachCurrentThread;
+        detachCurrentThread();
     }
 }
 

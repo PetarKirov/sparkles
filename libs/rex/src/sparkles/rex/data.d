@@ -20,6 +20,7 @@ import sparkles.rex.errors : RexErrorKind, RexResult, rexFail;
 import sparkles.rex.json;
 import sparkles.rex.transport : connectEndpoint;
 import sparkles.rex.websocket : WebSocket, WebSocketKind, rexTerminalSubprotocol;
+import sparkles.rex.stream : rexPollIntervalMs;
 
 /// The largest binary chunk on a data connection.
 enum size_t rexMaxDataChunk = 65536;
@@ -146,6 +147,7 @@ class RexDataStream
             ds.retentionMs = welcome.value.retentionMs;
             ds.received = offset;
             ds.timeoutMs = timeoutMs;
+            ds.ws.setTimeout(rexPollIntervalMs);
             return RexResult!RexDataStream(ds);
         }
     }

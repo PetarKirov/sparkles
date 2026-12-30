@@ -336,12 +336,34 @@ struct DesktopTerminal
     /// Opens the settings page as a modal panel (`TSP6`).
     private void openSettings() @system
     {
+        import about_page : processBuild;
         import settings_page : SettingsPage;
 
         settings = new TerminalSettingsStore;
         *settings = TerminalSettingsStore.from(config);
         auto self = &this;
-        host.surfaces.push(new SettingsPage(settings, (uint mask) { self.applySettings(mask); }));
+        auto page = new SettingsPage(settings, (uint mask) { self.applySettings(mask); });
+        page.rexVersionText = processBuild.info.version_.length ? processBuild.info.version_ : "dev";
+        host.surfaces.push(page);
+    }
+
+    private void syncRex() @system
+    {
+        import about_page : processBuild;
+        import rex_setup : makeRexController, matchesRexController, resolveRexLaunch,
+            rexEnvironmentEndpoint;
+
+        auto launch = resolveRexLaunch(config.effective, null, null, rexEnvironmentEndpoint());
+        if (!launch.enabled)
+        {
+            if (host.rex !is null)
+                host.detachRex();
+            return;
+        }
+        if (matchesRexController(host.rex, launch, config.effective))
+            return;
+        host.attachRex(makeRexController(launch, config.effective,
+            processBuild.info.version_.length ? processBuild.info.version_ : "dev"));
     }
 
     /// A committed page edit, applied to the running window (`TCF8`).
@@ -358,6 +380,8 @@ struct DesktopTerminal
         config.fileValue = settings.fileValue;
         config.fileOverlay = settings.fileOverlay;
         applyToWorkspace(host, c);
+        if (mask & TerminalApply.rex)
+            syncRex();
         string[] warnings;
         if (mask & TerminalApply.colors)
         {

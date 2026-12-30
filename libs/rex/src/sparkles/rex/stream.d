@@ -7,6 +7,10 @@ module sparkles.rex.stream;
 
 import sparkles.rex.errors : RexErrorKind, RexResult, rexFail;
 
+/// The polling interval a worker's blocking stream uses so commands and
+/// events keep moving while no traffic arrives.
+enum int rexPollIntervalMs = 100;
+
 /// A bidirectional byte stream. `read` returns 0 at end of stream.
 abstract class RexStream
 {
@@ -18,6 +22,9 @@ abstract class RexStream
 
     /// Releases the underlying handle; idempotent.
     abstract void close() nothrow;
+
+    /// Changes the blocking receive/send timeout; 0 blocks forever.
+    void setTimeout(int ms) nothrow {}
 
     /// Writes every byte of `data`.
     RexResult!void writeAll(scope const(ubyte)[] data)

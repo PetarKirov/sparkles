@@ -206,60 +206,18 @@ int launchDesktop(ref CommandNode!TerminalCli node)
             return false;
         }
         // Rex (`TRX`): connect when an endpoint is named by the flag, REX_SERVER or the first saved host.
-        import std.conv : to;
-        import sparkles.rex : RexEndpoint;
+        import rex_setup : makeRexController, resolveRexLaunch, rexEnvironmentEndpoint;
 
-        foreach (i, host; lc.effective.rex.hosts)
-        {
-            if (host.endpoint.length == 0)
-            {
-                lc.warnings ~= "rex.hosts[" ~ i.to!string ~ "]: endpoint is empty";
-                continue;
-            }
-            auto checked = RexEndpoint.parse(host.endpoint);
-            if (checked.hasError)
-                lc.warnings ~= "rex.hosts[" ~ i.to!string ~ "]: " ~ checked.error.toString;
-        }
-
-        string rexEndpoint = launch.rexEndpoint;
-        string rexLabel, rexHostId;
-        string preferredSession = launch.rexSession;
-        if (rexEndpoint.length == 0)
-        {
-            import std.process : environment;
-            rexEndpoint = environment.get("REX_SERVER", "");
-        }
-        if (rexEndpoint.length == 0 && lc.effective.rex.hosts.length)
-        {
-            const host = lc.effective.rex.hosts[0];
-            rexEndpoint = host.endpoint;
-            rexLabel = host.label;
-            rexHostId = host.id;
-        }
-        if (rexEndpoint.length)
+        auto rex = resolveRexLaunch(lc.effective, launch.rexEndpoint, launch.rexSession,
+            rexEnvironmentEndpoint());
+        foreach (w; rex.warnings)
+            lc.warnings ~= w;
+        if (rex.enabled)
         {
             import about_page : processBuild;
-            import rex_host : RexController;
 
-            auto ep = RexEndpoint.parse(rexEndpoint);
-            if (ep.hasError)
-                lc.warnings ~= "rex: " ~ ep.error.toString;
-            else
-            {
-                const conn = lc.effective.rex.connection;
-                int connectTimeout = conn.connectTimeoutMs;
-                if (rexHostId.length && lc.effective.rex.hosts.length
-                    && lc.effective.rex.hosts[0].connectTimeoutMs > 0)
-                    connectTimeout = lc.effective.rex.hosts[0].connectTimeoutMs;
-                auto ctl = new RexController(ep.value,
-                    rexHostId.length ? rexHostId : ep.value.toString,
-                    rexLabel.length ? rexLabel : lc.effective.rex.clientLabel,
-                    processBuild.info.version_.length ? processBuild.info.version_ : "dev",
-                    preferredSession.length ? preferredSession : null,
-                    connectTimeout, conn.requestTimeoutMs, conn.reconnect,
-                    conn.retryDelayMs);
-                app.host.attachRex(ctl);
-            }
+            app.host.attachRex(makeRexController(rex, lc.effective,
+                processBuild.info.version_.length ? processBuild.info.version_ : "dev"));
         }
         foreach (w; lc.warnings)
             warning(i"$(w)");

@@ -443,6 +443,13 @@ struct TerminalView
     TerminalViewOptions opts;
 
     private bool opened;
+    // Remote updates that arrive before the pane's first frame opens it.
+    private ubyte[] pendingRemoteSnapshot, pendingRemoteVt;
+    private ushort pendingResizeCols, pendingResizeRows;
+    private int pendingResizeCellW, pendingResizeCellH;
+    private bool hasPendingRemoteResize;
+    private bool pendingRemoteExit;
+    private long pendingRemoteExitCode;
     private bool prevFocused = true;
     private char[] pasteBuf; // a paste's chunks so far, until the last one
     private bool prevOverlayActive;
@@ -732,14 +739,47 @@ struct TerminalView
         enableGraphemeClusters(s.terminal);
         ghostty_terminal_resize(s.terminal, s.cols, s.rows, s.cellWidth, s.cellHeight);
         finishOpen();
+        applyPendingRemote();
         return true;
+    }
+
+    private void applyPendingRemote() @system
+    {
+        if (pendingRemoteSnapshot.length)
+        {
+            auto snapshot = pendingRemoteSnapshot;
+            pendingRemoteSnapshot = null;
+            cast(void) feedRemoteSnapshot(snapshot);
+        }
+        if (pendingRemoteVt.length)
+        {
+            auto bytes = pendingRemoteVt;
+            pendingRemoteVt = null;
+            feedRemoteVt(bytes);
+        }
+        if (hasPendingRemoteResize)
+        {
+            hasPendingRemoteResize = false;
+            applyRemoteResize(pendingResizeCols, pendingResizeRows,
+                pendingResizeCellW, pendingResizeCellH);
+        }
+        if (pendingRemoteExit)
+        {
+            pendingRemoteExit = false;
+            markRemoteExit(pendingRemoteExitCode);
+        }
     }
 
     /// Replaces the terminal with a decoded Ghostty snapshot (`TRX6`, `TRX7`).
     bool feedRemoteSnapshot(scope const(ubyte)[] snapshot) @system
     {
-        if (!opened || !opts.remote)
+        if (!opts.remote)
             return false;
+        if (!opened)
+        {
+            pendingRemoteSnapshot = snapshot.dup;
+            return true;
+        }
         GhosttySnapshotDecoder dec;
         if (ghostty_snapshot_decoder_new_buf(null, &dec, snapshot.ptr, snapshot.length) != GHOSTTY_SUCCESS)
             return false;
@@ -763,10 +803,15 @@ struct TerminalView
     }
 
     /// Feeds live VT bytes from a remote stream (no host OSC scanner or replies).
-    void feedRemoteVt(scope const(ubyte)[] bytes) @system nothrow @nogc
+    void feedRemoteVt(scope const(ubyte)[] bytes) @system nothrow
     {
-        if (!opened || !opts.remote || bytes.length == 0)
+        if (!opts.remote || bytes.length == 0)
             return;
+        if (!opened)
+        {
+            pendingRemoteVt ~= bytes;
+            return;
+        }
         ghostty_terminal_vt_write(s.terminal, bytes.ptr, cast(uint) bytes.length);
         ++s.imageMutationEpoch;
     }
@@ -775,8 +820,17 @@ struct TerminalView
     void applyRemoteResize(ushort cols, ushort rows, int cellWidthPx = 0, int cellHeightPx = 0)
         @system nothrow @nogc
     {
-        if (!opened || !opts.remote || cols == 0 || rows == 0)
+        if (!opts.remote || cols == 0 || rows == 0)
             return;
+        if (!opened)
+        {
+            pendingResizeCols = cols;
+            pendingResizeRows = rows;
+            pendingResizeCellW = cellWidthPx;
+            pendingResizeCellH = cellHeightPx;
+            hasPendingRemoteResize = true;
+            return;
+        }
         if (cellWidthPx > 0)
             s.cellWidth = cellWidthPx;
         if (cellHeightPx > 0)
@@ -789,8 +843,14 @@ struct TerminalView
     /// Marks a remote program's exit from `child_exited`.
     void markRemoteExit(long exitCode) @system nothrow @nogc
     {
-        if (!opened || !opts.remote)
+        if (!opts.remote)
             return;
+        if (!opened)
+        {
+            pendingRemoteExit = true;
+            pendingRemoteExitCode = exitCode;
+            return;
+        }
         s.childExited = true;
         s.childReaped = true;
         s.childStatus = cast(int) exitCode;
@@ -1073,6 +1133,10 @@ struct TerminalView
         s.selState.free();
         ghostty_terminal_free(s.terminal);
         opened = false;
+        pendingRemoteSnapshot = null;
+        pendingRemoteVt = null;
+        hasPendingRemoteResize = false;
+        pendingRemoteExit = false;
     }
 
     /// `runApp` calls this before the graphics context and borrowed fonts close.
@@ -4073,4 +4137,20 @@ private void openWithPlatform(scope const(char)[] uri) @system nothrow
     const lifted = tv.scrollPos;
     tv.scrollSmooth(WheelEvent(precise: true, ends: true), 0.06);
     assert(tv.animateScroll(1.0f / 60) && tv.scrollPos < lifted, "it coasts on");
+}
+
+@("terminal_view.component.remoteUpdatesBeforeOpenAreKept")
+@system unittest
+{
+    import std.algorithm.searching : canFind;
+
+    TerminalView tv;
+    tv.opts.remote = true;
+    tv.feedRemoteVt(cast(const(ubyte)[]) "pending");
+    tv.applyRemoteResize(20, 5);
+    tv.markRemoteExit(7);
+    assert(tv.openRemote(10, 3, 8, 16));
+    scope (exit) tv.close();
+    assert(tv.screenText.canFind("pending"), tv.screenText);
+    assert(tv.s.childExited && tv.s.childStatus == 7);
 }

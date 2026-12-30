@@ -119,6 +119,10 @@ int androidMain()
         openPage(app.host, page);
     };
     app.loadSettings(); // the options every pane starts from
+    {
+        import about_page : processBuild;
+        app.rexVersionText = processBuild.info.version_.length ? processBuild.info.version_ : "dev";
+    }
     app.host.mousePointer = false; // touch arrives as gestures
     app.statePath = buildPath(paths.files, "state", "workspace.json");
 
@@ -196,6 +200,7 @@ int androidMain()
     }
     if (!restoredSession)
         cast(void) app.host.start(paths.home, null);
+    app.startRex();
 
     // The configured font (`~/.termux/font.ttf` when nix-on-droid's
     // `terminal.font` wrote one, `NOD11`; else the bundled face), searched in
