@@ -47,6 +47,9 @@ enum WhiteSpace : ubyte
     normal,
     /// Spaces, tabs and newlines are kept: newlines break, tabs advance to stops.
     preWrap,
+    /// Runs of spaces and tabs collapse to one space, none beside a newline,
+    /// and newlines break.
+    preLine,
 }
 
 /// CSS `word-break`.
@@ -107,6 +110,11 @@ struct InlineItem
     bool box;
     /// The object's width (its margin box), for a `box` item.
     float boxWidth = 0;
+    /// No line breaks inside it but where a forced break stands, nor between
+    /// it and an item beside it held together too (CSS `white-space: nowrap`).
+    /// Its white space and the breaks at its edges are the text's own, which
+    /// `atomic` changes. One too long for a line is split as a long word is.
+    bool nowrap;
 
     @safe pure nothrow @nogc:
 
@@ -1147,6 +1155,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
     p.options_ = options;
     p.multiItem_ = items.length > 1;
     const pre = options.whiteSpace == WhiteSpace.preWrap;
+    const newlines = options.whiteSpace != WhiteSpace.normal; // kept, and break
 
     // 1. Normalized text and item ranges.
     size_t total;
@@ -1158,7 +1167,7 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
     if (total >= uint.max)
         return layoutErr!size_t(LayoutErrorKind.textTooLong, total);
     p.text_.reserve(total);
-    bool afterCr; // a pre-wrap text item ended in a CR: an LF starting the next is its pair
+    bool afterCr; // newlines kept, a text item ended in a CR: an LF starting the next is its pair
     foreach (i, ref it; items)
     {
         ItemInfo info;
@@ -1172,15 +1181,18 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
             p.text_ ~= "￼";
             afterCr = false;
         }
-        else if (pre)
+        else if (newlines)
         {
             const t = afterCr && it.text.length && it.text[0] == '\n' ? it.text[1 .. $] : it.text;
-            appendPreWrap(p.text_, t);
+            if (pre)
+                appendPreWrap(p.text_, t);
+            else
+                appendCollapsed!true(p.text_, t, it.atomic);
             if (it.text.length)
                 afterCr = t.length && t[$ - 1] == '\r';
         }
         else
-            appendCollapsed(p.text_, it.text, it.atomic);
+            appendCollapsed!false(p.text_, it.text, it.atomic);
         // Items are decoded apart: one ending inside a sequence must not
         // borrow the next one's bytes to finish it.
         if (i + 1 < items.length)
@@ -1277,12 +1289,12 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
         // what the whole item is. A forced break is the exception: a
         // segment of its own, as anywhere (see `InlineItem.atomic`).
         if (items[tokenItem[k]].atomic)
-            return c == '\n' && pre || mandatorySeparator(c) ? SegmentKind.hardBreak : SegmentKind.text;
+            return c == '\n' && newlines || mandatorySeparator(c) ? SegmentKind.hardBreak : SegmentKind.text;
         if (c == ' ')
             return pre ? SegmentKind.preservedSpace : SegmentKind.space;
         if (c == '\t' && pre)
             return SegmentKind.tab;
-        if (c == '\n' && pre || mandatorySeparator(c))
+        if (c == '\n' && newlines || mandatorySeparator(c))
             return SegmentKind.hardBreak;
         if (c == 0xAD)
             return SegmentKind.softHyphen;
@@ -1384,6 +1396,9 @@ private LayoutResult!size_t prepareImpl(ref TextEngine engine, ref PreparedColum
             const itemEdge = tokenItem[k1] != item && (items[item].atomic || items[tokenItem[k1]].atomic);
             if (b == UnicodeBoundaryKind.mandatory || kind == SegmentKind.hardBreak)
                 f |= SegmentFlag.breakAfter | SegmentFlag.mandatory;
+            else if (items[item].nowrap && items[tokenItem[k1]].nowrap)
+            {
+            }
             else if (itemEdge || b == UnicodeBoundaryKind.allowed && !keptAll(k1))
                 f |= SegmentFlag.breakAfter;
         }
@@ -1582,11 +1597,15 @@ private void buildChunks(ref PreparedColumns p) @safe pure nothrow @nogc
     p.chunkSegment_ ~= cast(uint) n;
 }
 
-private bool collapsible(char c) @safe pure nothrow @nogc
-    => c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
-
-private void appendCollapsed(ref Vec!char buf, scope const(char)[] s, bool atomic) @safe pure nothrow @nogc
+// Appends `s` with its white space collapsed, after what `buf` holds; with
+// `newlines`, those are kept and take the white space beside them, but what an
+// earlier item ended with: its range is settled, and at a line's end it hangs.
+private void appendCollapsed(bool newlines)(ref Vec!char buf, scope const(char)[] s, bool atomic)
 {
+    const from = buf.length;
+    static bool collapsible(char c)
+        => c == ' ' || c == '\t' || c == '\f' || !newlines && (c == '\n' || c == '\r');
+
     if (atomic)
     {
         while (s.length && collapsible(s[0]))
@@ -1594,11 +1613,19 @@ private void appendCollapsed(ref Vec!char buf, scope const(char)[] s, bool atomi
         while (s.length && collapsible(s[$ - 1]))
             s = s[0 .. $ - 1];
     }
-    foreach (c; s)
+    foreach (i, c; s)
     {
-        if (!collapsible(c))
+        if (newlines && (c == '\n' || c == '\r'))
+        {
+            if (c == '\r' && i + 1 < s.length && s[i + 1] == '\n')
+                continue;
+            if (buf.length > from && buf[$ - 1] == ' ')
+                buf.length = buf.length - 1;
+            buf ~= '\n';
+        }
+        else if (!collapsible(c))
             buf ~= c;
-        else if (buf.length && buf[$ - 1] != ' ') // never leading, never doubled
+        else if (buf.length && buf[$ - 1] != ' ' && (!newlines || buf[$ - 1] != '\n')) // never leading, never doubled
             buf ~= ' ';
     }
 }
@@ -2289,6 +2316,53 @@ version (unittest)
     assert(prepare(e, p, "hy­phen well-known", f).hasValue);
     assert(p.kinds[1] == SegmentKind.softHyphen && p.flags[1] & SegmentFlag.breakAfter);
     assert(p.segmentText(4) == "well-" && p.segmentText(5) == "known");
+}
+
+@("text_layout.prepare.inline.nowrap")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.layout : countLines, Cursor, LineRange, nextLine;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    // White space collapses across its edges, where lines may break as if
+    // it were not there; none inside it, nor inside the word it is part of.
+    InlineItem[3] items = [InlineItem.of("Ship ", f), InlineItem(" to @maya ", f, nowrap: true), InlineItem.of("'s note", f)];
+    assert(prepareInline(e, p, items[]).hasValue);
+    assert(p.text == "Ship to @maya 's note");
+    LineRange line;
+    assert(nextLine(p, 60, Cursor.init, line) && line.width == 20, "Ship");
+    assert(nextLine(p, 50, line.end, line) && line.width == 40, "to @maya");
+    assert(nextLine(p, 50, line.end, line) && line.width == 35, "'s note");
+    assert(p.minContent == 40);
+    // Too long for its line, it splits as a word does; two side by side hold.
+    assert(nextLine(p, 20, Cursor(2, 0), line) && line.width <= 20);
+    InlineItem[2] both = [InlineItem("a b", f, nowrap: true), InlineItem(" c d", f, nowrap: true)];
+    assert(prepareInline(e, p, both[]).hasValue);
+    assert(p.minContent == 35 && countLines(p, 35) == 1 && countLines(p, 30) == 2);
+}
+
+@("text_layout.prepare.preLine")
+@safe nothrow @nogc unittest
+{
+    import sparkles.text_layout.layout : countLines, naturalWidth;
+
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    const o = PrepareOptions(whiteSpace: WhiteSpace.preLine);
+    assert(prepare(e, p, "  a \t b  \r\n  c\n\nd ", f, o).hasValue);
+    assert(p.text == "a b\nc\n\nd ");
+    assert(countLines(p, 100) == 4);
+    InlineItem[2] items = [InlineItem.of("a \r", f), InlineItem.of("\n b", f)];
+    assert(prepareInline(e, p, items[], o).hasValue && p.text == "a\nb", "a pair across items is one newline");
+    items = [InlineItem.of("a ", f), InlineItem.of("\n b", f)];
+    assert(prepareInline(e, p, items[], o).hasValue && p.text == "a \nb", "the space hangs before it");
+    assert(p.itemInfo[0].end == p.itemInfo[1].start && countLines(p, 100) == 2 && naturalWidth(p) == 5);
+    assert(p.itemInfo[0].end == p.itemInfo[1].start && countLines(p, 100) == 2 && naturalWidth(p) == 5);
 }
 
 @("text_layout.prepare.inline.atomicAndBox")

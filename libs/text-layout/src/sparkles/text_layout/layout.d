@@ -1023,7 +1023,7 @@ opportunity stays on it. The chunks and the general path agree.
     char[256] buf;
     static immutable string[4] texts = ["a\u2029ב", "a\u2028ב", "a\u0085ב", "a\vב"];
     foreach (text; texts)
-        foreach (ws; [WhiteSpace.normal, WhiteSpace.preWrap])
+        foreach (ws; [WhiteSpace.normal, WhiteSpace.preWrap, WhiteSpace.preLine])
         {
             assert(prepare(e, p, text, f, PrepareOptions(whiteSpace: ws)).hasValue, text);
             assert(lines(e, p, 5, buf) == "a|ב", text);

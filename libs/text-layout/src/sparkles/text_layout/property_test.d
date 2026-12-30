@@ -84,6 +84,7 @@ private struct ItemSpec
     bool atomic;
     bool box;
     float boxWidth = 0;
+    bool nowrap;
 }
 
 private struct Case
@@ -109,7 +110,7 @@ private struct Case
         foreach (ref it; items)
         {
             ItemSpec s = ItemSpec(it.scalars.dup, it.font, it.letterSpacing, it.extra, it.atomic, it.box,
-                it.boxWidth);
+                it.boxWidth, it.nowrap);
             c.items ~= s;
         }
         return c;
@@ -234,6 +235,20 @@ private Case generate(ulong seed)
     return c;
 }
 
+// `generate`'s case, some of them with collapsed white space whose newlines
+// break, or items held together. A pinned seed names what `generate` made.
+private Case generateAny(ulong seed)
+{
+    auto c = generate(seed);
+    auto rng = Rng(seed ^ 0x9E37_79B9_7F4A_7C15);
+    if (rng.chance(25) && c.whiteSpace == WhiteSpace.normal)
+        c.whiteSpace = WhiteSpace.preLine;
+    if (rng.chance(25))
+        foreach (ref it; c.items)
+            it.nowrap = !it.box && rng.chance(40);
+    return c;
+}
+
 // ─── Rendering a case ───────────────────────────────────────────────────────
 
 private string literal(const(char)[] s)
@@ -286,6 +301,8 @@ private string render(const ref Case c)
         w ~= format!", font %s"(it.font);
         if (it.atomic)
             w ~= ", atomic";
+        if (it.nowrap)
+            w ~= ", nowrap";
         if (it.letterSpacing)
             w ~= format!", letterSpacing %s"(it.letterSpacing);
         if (it.extra)
@@ -647,6 +664,7 @@ private string checkImpl(ref TextEngine e, const ref Fonts fonts, const ref Case
         foreach (s; it.scalars)
             text ~= s;
         items ~= InlineItem.of(text, f, it.atomic, it.extra);
+        items[$ - 1].nowrap = it.nowrap;
     }
     const options = PrepareOptions(whiteSpace: c.whiteSpace, wordBreak: c.wordBreak, direction: c.direction,
         tabSize: c.tabSize, resolveBidi: c.resolveBidi);
@@ -880,6 +898,12 @@ private Case shrink(ref TextEngine e, const ref Fonts fonts, Case c, string tag)
                 attempt(t);
                 t = c.dup;
             }
+            if (t.items[i].nowrap)
+            {
+                t.items[i].nowrap = false;
+                attempt(t);
+                t = c.dup;
+            }
             if (t.items[i].font)
             {
                 t.items[i].font = 0;
@@ -922,7 +946,7 @@ private string run(ref TextEngine e, const ref Fonts fonts, ulong seed, size_t c
     foreach (i; 0 .. cases)
     {
         const s = caseSeed(seed, i);
-        const c = generate(s);
+        const c = generateAny(s);
         const f = check(e, fonts, c);
         if (f is null)
             continue;
