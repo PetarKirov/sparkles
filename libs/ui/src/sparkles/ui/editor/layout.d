@@ -84,6 +84,8 @@ struct LayoutRow
     size_t last;
     /// Total cells.
     uint cells;
+    /// Where its first cluster starts, past the paragraph's left edge.
+    uint indent;
     /// Whether any cluster on the row reads right to left.
     bool mixed;
 
@@ -92,6 +94,25 @@ struct LayoutRow
     size_t stops() const scope => last - first + 1;
     /// As the step's visual line.
     VisualLine line() const scope => VisualLine(start, end);
+}
+
+/// A cluster where another layout shows it (`ParagraphLayout.ofPlaced`).
+struct PlacedCluster
+{
+    /// Source bytes `[start, end)`.
+    size_t start;
+    /// ditto
+    size_t end;
+    /// Its visual row, from 0.
+    uint row;
+    /// Its edges, from the paragraph's left, in the layout's unit.
+    uint left;
+    /// ditto
+    uint right;
+    /// It reads right to left.
+    bool rtl;
+    /// It is white space.
+    bool space;
 }
 
 /// How paragraphs are laid out.
@@ -148,6 +169,85 @@ struct ParagraphLayout
         p.start = start;
         p.end = start + bytes.length;
         p.build(bytes, options);
+        return p;
+    }
+
+    /**
+    A paragraph laid out elsewhere: `placed`, its clusters in logical order,
+    where they are shown. The graphemes of `bytes`, the line's, that none of
+    them holds (white space hanging at a row's end) are clusters of no width
+    there.
+    */
+    static ParagraphLayout ofPlaced(scope const(char)[] bytes, size_t start, size_t line, bool rtl,
+        scope const(PlacedCluster)[] placed)
+    {
+        const end = start + bytes.length;
+        ParagraphLayout p;
+        p.start = start;
+        p.end = end;
+        p.line = line;
+        p.baseLevel = rtl;
+        UniqueBuffer!(uint, 64) lefts;
+        size_t first;
+        void add(size_t from, size_t to, bool reversed, bool space, uint left, uint right)
+        {
+            LayoutCluster c = {start: from, end: to, cells: right - left, level: reversed, space: space};
+            p.clusters.put(c);
+            lefts.put(left);
+        }
+        void hang(size_t from, size_t to, bool reversed, uint at)
+        {
+            while (from < to)
+            {
+                const next = start + nextGraphemeBoundary(bytes, from - start);
+                add(from, next < to ? next : to, reversed, true, at, at);
+                from = next;
+            }
+        }
+        // The row's hanging end, its summary and its visual order.
+        void finish(size_t to)
+        {
+            uint low = uint.max, high;
+            foreach (i; first .. p.clusters.length)
+            {
+                low = lefts[i] < low ? lefts[i] : low;
+                high = lefts[i] + p.clusters[i].cells > high ? lefts[i] + p.clusters[i].cells : high;
+            }
+            if (low == uint.max)
+                low = 0;
+            const at = p.clusters.length > first ? p.clusters[p.clusters.length - 1].end
+                : p.rows.length ? p.rows[p.rows.length - 1].end : start;
+            hang(at, to, rtl, rtl ? low : high);
+            p.addRow(first, p.clusters.length);
+            ref row = p.rows[p.rows.length - 1];
+            row.indent = low;
+            row.cells = high - low;
+            auto order = p.order[row.first .. row.last];
+            import std.algorithm.sorting : sort;
+
+            // Of those at one place, which way they read orders them.
+            order.sort!((a, b) {
+                if (lefts[a] != lefts[b])
+                    return lefts[a] < lefts[b];
+                const ra = p.clusters[a].rtl, rb = p.clusters[b].rtl;
+                return ra != rb ? ra : ra ? a > b : a < b;
+            });
+            foreach (k, c; order)
+            {
+                p.clusters[c].visual = cast(uint) k;
+                row.mixed |= p.clusters[c].rtl;
+            }
+            first = p.clusters.length;
+        }
+        foreach (i, ref const c; placed)
+        {
+            if (i && c.row != placed[i - 1].row)
+                finish(c.start);
+            const at = p.clusters.length ? p.clusters[p.clusters.length - 1].end : start;
+            hang(at, c.start, c.rtl, c.rtl ? c.right : c.left);
+            add(c.start, c.end, c.rtl, c.space, c.left, c.right);
+        }
+        finish(end);
         return p;
     }
 
@@ -228,7 +328,7 @@ struct ParagraphLayout
     /// The cells left of stop `k` on row `r`.
     size_t stopCells(size_t r, size_t k) const scope
     {
-        size_t x;
+        size_t x = rows[r].indent;
         foreach (i; 0 .. k)
             x += visualCluster(r, i).cells;
         return x;
@@ -239,7 +339,9 @@ struct ParagraphLayout
     size_t stopAtColumn(size_t r, size_t column) const scope
     {
         const count = rows[r].last - rows[r].first;
-        size_t x;
+        size_t x = rows[r].indent;
+        if (column <= x)
+            return 0;
         foreach (k; 0 .. count)
         {
             const cells = visualCluster(r, k).cells;
@@ -503,8 +605,12 @@ visual rows, visual Left/Right and Home/End, and caret columns with affinity.
 
 The few most recently used paragraphs are kept, keyed by their bytes'
 revision: a cached layout answers only while the text is byte-equal.
+
+`Layouts` lays them out: on the cell grid ($(LREF CellLayouts)), or as a host
+sets them in its own faces (`sparkles.ui.editor.prose`), where every column and
+area is in that layout's unit.
 */
-struct LayoutContext
+struct LayoutContextOf(Layouts)
 {
     MonoTime now;
     size_t viewportLines = 24;
@@ -514,6 +620,8 @@ struct LayoutContext
     bool clipboardWrite;
     /// How paragraphs are laid out; a change discards cached layouts.
     LayoutOptions options;
+    /// Where its paragraphs' layouts come from.
+    Layouts layouts;
     /// The logical line and row `caretArea` measures from: the view's top.
     size_t originLine;
     /// ditto
@@ -526,7 +634,18 @@ struct LayoutContext
     private bool[cacheSize] cachedValid;
     private size_t nextSlot;
 
-@safe pure nothrow @nogc:
+@safe:
+
+    /// Forgets the layouts kept: what `layouts` answers by (its fonts) changed.
+    void forget()
+    {
+        cachedValid[] = false;
+    }
+
+    static if (is(typeof(Layouts.init.extentOf(Text.init, size_t(0))) : size_t))
+        /// How far the first `upTo` bytes of `run`, a preedit, reach, in
+        /// `caretArea`'s unit.
+        size_t extentOf(in Text run, size_t upTo) => layouts.extentOf(run, upTo);
 
     /// Logical line `line`'s layout for `text`.
     ref const(ParagraphLayout) paragraph(in Text text, size_t line) return
@@ -537,7 +656,7 @@ struct LayoutContext
                 return cached[i];
         const slot = nextSlot;
         nextSlot = (nextSlot + 1) % cacheSize;
-        cached[slot] = ParagraphLayout.of(text, line, options);
+        cached[slot] = layouts.of(text, line, options);
         cachedText[slot] = Text(text);
         cachedOptions[slot] = options;
         cachedValid[slot] = true;
@@ -797,15 +916,32 @@ struct LayoutContext
                 && cachedText[i] == text)
                 return cached[i].rows.length;
         if (!options.wrapCells) return 1;
+        static if (Layouts.oneCellAByte)
+        {
         // No grapheme is wider than two cells or shorter than one byte, so a
         // line of at most `wrapCells / 2` bytes is one row, without a layout.
         const start = text.lineStart(line), length = text.lineEnd(line) - start;
         if (2 * length <= options.wrapCells) return 1;
         // Printable ASCII is one cell a byte: a line of it that fits is one row.
         if (length <= options.wrapCells && printableAscii(text, start, start + length)) return 1;
-        return ParagraphLayout.of(text, line, options).rows.length;
+        }
+        return layouts.of(text, line, options).rows.length;
     }
 }
+
+/// Layouts on the cell grid.
+struct CellLayouts
+{
+    /// Printable ASCII is a cell a byte, and nothing is wider than its bytes.
+    enum oneCellAByte = true;
+
+    /// Logical line `line` of `text`.
+    ParagraphLayout of(in Text text, size_t line, in LayoutOptions options) const @safe pure nothrow @nogc
+        => ParagraphLayout.of(text, line, options);
+}
+
+/// An edit context on the cell grid.
+alias LayoutContext = LayoutContextOf!CellLayouts;
 
 static assert(isEditContext!LayoutContext);
 

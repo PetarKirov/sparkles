@@ -100,6 +100,7 @@ final class ParagraphStore : Paragraphs
         float lineHeight = 0;
         float baseline = 0; // below each line's top, the same for every font on it
         float hang = 0; // pixels every line but the first starts in by
+        int hangCells; // ditto in cells, where the widget says it
         TextWrap wrap;
         Ellipsis* ellipsis; // in its first item's font
         // One per width asked for: its scratch layout's and the one shown, and
@@ -133,8 +134,12 @@ final class ParagraphStore : Paragraphs
         // Widths are kept in cells: broken again at the new ones.
         foreach (e; slots_)
             if (e !is null)
+            {
+                if (e.hangCells)
+                    e.hang = e.hangCells * float(cellW_);
                 foreach (b; e.broken)
                     b.asked = 0;
+            }
     }
 
     /// Forgets every paragraph: the fonts changed. Ids handed out are stale.
@@ -318,6 +323,32 @@ final class ParagraphStore : Paragraphs
         });
     }
 
+    void eachMark(ParagraphId id, int cells, int rows, Align align_, size_t item, size_t from, size_t to,
+        scope void delegate(in GlyphLine box) @safe sink)
+    {
+        GlyphLine box;
+        uint line;
+        void done()
+        {
+            if (box.width > 0)
+                sink(box);
+            box = GlyphLine.init;
+        }
+        eachCluster(id, cells, rows, align_, (in ParagraphCluster c) {
+            if (c.item != item || c.from >= to || c.to <= from || c.line != line)
+                done();
+            line = c.line;
+            if (c.item != item || c.from >= to || c.to <= from)
+                return;
+            const x = c.x * cellW_, width = c.width * cellW_, top = c.top * cellH_, height = c.height * cellH_;
+            if (box.height <= 0)
+                box = GlyphLine(x: x, top: top, height: height, baseline: top);
+            box.width = x + width - box.x;
+            box.cells = cellsOf(box.x, top, box.width, height);
+        });
+        done();
+    }
+
     bool keep(ParagraphId id)
     {
         if (!holds(id))
@@ -487,7 +518,9 @@ final class ParagraphStore : Paragraphs
         const options = PrepareOptions(whiteSpace: kept ? WhiteSpace.preWrap : WhiteSpace.preLine);
         const hang = n.kind == WidgetKind.rich && n.hangIndent > 0 ? n.hangIndent : 0;
         put(options.whiteSpace);
+        const byLeader = hangsByLeader(n, hang);
         put(hang);
+        put(byLeader);
         put(n.wrap);
         put(lineHeight);
 
@@ -511,7 +544,8 @@ final class ParagraphStore : Paragraphs
         e.named = frame_;
         e.lineHeight = lineHeight;
         e.baseline = baseline(engine.ascent(items_[0].font), engine.descent(items_[0].font), lineHeight);
-        e.hang = hangOf(n, hang, e.prepared);
+        e.hang = byLeader ? leaderWidth(e.prepared) : hang * float(cellW_);
+        e.hangCells = byLeader ? 0 : hang;
         e.wrap = n.wrap;
         e.bytes = Entry.sizeof + e.key.length + e.prepared.bytes + e.glyphs.bytes;
         bytes_ += e.bytes;
@@ -534,13 +568,16 @@ final class ParagraphStore : Paragraphs
     // What the lines after the first hang by. A widget says it in cells; one
     // that hangs by its leader (a list's marker, an icon) hangs by the
     // leader's own width here, so its lines start under its text.
-    private float hangOf(in Widget n, int cells, ref const Prepared p) const
+    private static bool hangsByLeader(in Widget n, int cells) pure nothrow @nogc
     {
         import sparkles.base.text.grapheme : visibleWidth;
 
-        if (!cells || n.spans.length < 2 || !n.spans[0].noBreak || n.spans[0].srcStart != size_t.max
-            || visibleWidth(n.spans[0].text) != cells)
-            return cells * float(cellW_);
+        return cells && n.spans.length >= 2 && n.spans[0].noBreak && n.spans[0].srcStart == size_t.max
+            && visibleWidth(n.spans[0].text) == cells;
+    }
+
+    private static float leaderWidth(ref const Prepared p) pure nothrow @nogc
+    {
         float width = 0;
         foreach (k; 0 .. p.length)
             if (p.starts[k] < p.itemInfo[0].end)
@@ -730,6 +767,16 @@ version (unittest)
     // for two letters, not two cells.
     auto item = [TextSpan("* ", noBreak: true), TextSpan("aaaa bbbb")];
     assert(s.hangIndent(only(rich(item, 2))) == 10 && s.hangIndent(only(rich(item, 3))) == 24);
+    // The same text with a source is no marker: a paragraph of its own.
+    auto authored = item.dup;
+    authored[0].srcStart = 0;
+    authored[0].srcEnd = 2;
+    assert(s.hangIndent(only(rich(authored, 2))) == 16 && s.hangIndent(only(rich(item, 2))) == 10);
+    // Wider cells, wider indents; a marker's own width stays.
+    const plain = only(rich(text, 2)), marked = only(rich(item, 2));
+    s.cell(12, 16);
+    assert(s.hangIndent(plain) == 24 && s.hangIndent(marked) == 10);
+    s.cell(8, 16);
     // A span in a style the host has no face for leaves the node to the cells.
     assert(!only(rich([TextSpan("a"), TextSpan("b", textStyle: TextStyle(fontRole: FontRole.code))])));
 }
@@ -885,6 +932,28 @@ version (unittest)
     const balanced = s.lines(s.prepare(even)[0], 13);
     assert(greedy.length == 2 && balanced.length == 2);
     assert(greedy[1].width < 10 && balanced[1].width > 40);
+}
+
+/// An effect on a paragraph itself covers it and nothing after it (`EFX5`).
+@("ui.paragraph.store.effectClosesAfterIt")
+@safe unittest
+{
+    import sparkles.base.term_color : RgbColor;
+    import sparkles.ui.canvas : OpKind;
+    import sparkles.ui.display_list : buildDisplayList;
+    import sparkles.ui.effect : Builtin;
+    import sparkles.ui.style : Palette;
+
+    auto s = testStore();
+    DelegateMeasure m;
+    m.paragraphs = s;
+    auto tree = page("one two");
+    tree.nodes[tree.root].effect = Builtin.dim;
+    auto frames = layout(tree, Constraints(40, 99), m);
+    OpKind[] kinds;
+    foreach (ref op; buildDisplayList(tree, frames, Palette.init, RgbColor.init, RgbColor.init, m))
+        kinds ~= op.kind;
+    assert(kinds.length > 2 && kinds[0] == OpKind.pushEffect && kinds[$ - 1] == OpKind.popEffect);
 }
 
 /// A phrase's background and underline run on under its spaces; spaces with

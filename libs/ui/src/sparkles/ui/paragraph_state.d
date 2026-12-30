@@ -11,7 +11,7 @@ a caller passes the host of its measurer (null: cells alone) and asks once.
 module sparkles.ui.paragraph_state;
 
 import sparkles.base.text.wrap_plan : ProvenanceKind, WrapAffinity;
-import sparkles.ui.geometry : Point, Rect;
+import sparkles.ui.geometry : Point, Rect, SizeSpec;
 import sparkles.ui.layout : childClipOf, Frame, unclipped;
 import sparkles.ui.overlay.arena : floats;
 import sparkles.ui.paragraph : ParagraphCluster, Paragraphs;
@@ -114,23 +114,40 @@ wide as its clusters are painted. Clipped as they are.
 */
 CellSpan[] selectionSpans(in WidgetTree tree, in Frame[] frames, Paragraphs host, size_t lo, size_t hi)
 {
-    CellSpan[] result;
-    foreach (r; cellRects(tree, frames, lo, hi))
-        result ~= CellSpan(r.x, r.y, r.width, r.height);
-    if (host is null || hi <= lo)
-        return result;
-    bool joins; // the cluster before was selected, on the same line of the same node
+    CellSpan[][1] result;
+    selectionSpans(tree, frames, host, [[lo, hi]], result[]);
+    return result[0];
+}
+
+/// ditto, for many `ranges` in one pass over the clusters: `result[i]` is the
+/// boxes of `ranges[i]`. They are in order, none inside another.
+void selectionSpans(in WidgetTree tree, in Frame[] frames, Paragraphs host, scope const(size_t[2])[] ranges,
+    scope CellSpan[][] result)
+in (ranges.length == result.length)
+{
+    foreach (i, ref const r; ranges)
+    {
+        result[i] = null;
+        foreach (rect; cellRects(tree, frames, r[0], r[1]))
+            result[i] ~= CellSpan(rect.x, rect.y, rect.width, rect.height);
+    }
+    if (host is null)
+        return;
+    // Each cluster shown has a number, one after the one it follows on its
+    // line: a range's box grows by a cluster that follows its last.
+    auto last = new size_t[ranges.length];
+    size_t number = 1;
     uint line;
     eachParagraph(tree, frames, host, (in Widget node, in Rect inner, in Rect clip, in ParagraphCluster c) {
         if (c.line != line)
-            joins = false;
+            ++number;
         line = c.line;
-        const range = sourceRange(node, c);
-        if (range[0] < 0 || range[1] <= cast(long) lo || range[0] >= cast(long) hi)
-        {
-            joins = joins && c.width <= 0;
+        if (c.width <= 0)
             return;
-        }
+        ++number;
+        const range = sourceRange(node, c);
+        if (range[0] < 0)
+            return;
         float left = inner.x + c.x, right = left + c.width, top = inner.y + c.top, bottom = top + c.height;
         left = left > clip.x ? left : clip.x;
         top = top > clip.y ? top : clip.y;
@@ -138,13 +155,29 @@ CellSpan[] selectionSpans(in WidgetTree tree, in Frame[] frames, Paragraphs host
         bottom = bottom < float(clip.y) + clip.height ? bottom : float(clip.y) + clip.height;
         if (right <= left || bottom <= top)
             return;
-        if (joins)
-            result[$ - 1].width = right - result[$ - 1].x;
-        else
-            result ~= CellSpan(left, top, right - left, bottom - top);
-        joins = true;
-    }, () { joins = false; });
-    return result;
+        // The first range that ends past it.
+        size_t low = 0, high = ranges.length;
+        while (low < high)
+        {
+            const mid = (low + high) / 2;
+            if (cast(long) ranges[mid][1] <= range[0])
+                low = mid + 1;
+            else
+                high = mid;
+        }
+        foreach (i; low .. ranges.length)
+        {
+            if (cast(long) ranges[i][0] >= range[1])
+                break;
+            if (ranges[i][0] >= ranges[i][1])
+                continue;
+            if (last[i] && last[i] + 1 == number)
+                result[i][$ - 1].width = right - result[i][$ - 1].x;
+            else
+                result[i] ~= CellSpan(left, top, right - left, bottom - top);
+            last[i] = number;
+        }
+    }, () { ++number; });
 }
 
 /// ditto, as the cells they touch.
@@ -156,6 +189,93 @@ Rect[] selectionRects(in WidgetTree tree, in Frame[] frames, Paragraphs host, si
     foreach (ref const s; selectionSpans(tree, frames, host, lo, hi))
         result ~= s.cells;
     return result;
+}
+
+/**
+Where the $(REF TextCaret, sparkles,ui,widget) of node `index`, a paragraph
+`host` set, stands: a box of no width, a line high. False where the node shows
+none, or it is scrolled or clipped out of sight.
+*/
+bool caretSpan(in WidgetTree tree, in Frame[] frames, Paragraphs host, size_t index, out CellSpan box)
+{
+    if (host is null || index >= frames.length || tree.nodes[index].caret.span < 0 || !frames[index].paragraph)
+        return false;
+    ref const node = tree.nodes[index];
+    const caret = node.caret;
+    const inner = frames[index].rect.deflate(node.padding);
+    // An empty paragraph has no cluster: its start, a row high.
+    box = CellSpan(inner.x, inner.y, 0, 1);
+    int best;
+    host.eachCluster(frames[index].paragraph, inner.width, inner.height, node.alignX, (in ParagraphCluster c) {
+        void offer(int rank, bool right)
+        {
+            if (rank <= best)
+                return;
+            best = rank;
+            box = CellSpan(inner.x + c.x + (right ? c.width : 0), inner.y + c.top, 0, c.height);
+        }
+        const item = cast(int) c.item;
+        if (item == caret.span && c.from == caret.at)
+            offer(caret.before ? 3 : 4, c.rtl);
+        if (item == caret.span && c.to == caret.at)
+            offer(caret.before ? 4 : 3, !c.rtl);
+        // Between two spans, the one before has the edge; past what hangs at
+        // a line's end, the last cluster before it.
+        else if (item < caret.span || item == caret.span && c.to < caret.at)
+        {
+            best = best < 2 ? 0 : best;
+            offer(1, !c.rtl);
+        }
+    });
+    Rect clip;
+    if (!clipAt(tree, frames, index, clip) || box.x < clip.x || box.x > clip.x + clip.width)
+        return false;
+    // As much of its height as shows.
+    const bottom = box.y + box.height < clip.y + clip.height ? box.y + box.height : clip.y + clip.height;
+    box.y = box.y > clip.y ? box.y : clip.y;
+    box.height = bottom - box.y;
+    return box.height > 0;
+}
+
+/**
+Gives each paragraph that crosses row `rows` of the surface only the rows above
+it, so that, laid out again, its last line there ends in an ellipsis (`STX17`):
+for a box shown in less room than it takes. False where none does.
+*/
+bool clampParagraphs(ref WidgetTree tree, in Frame[] frames, int rows) pure nothrow @nogc
+{
+    bool any;
+    foreach (i, ref const f; frames)
+        if (f.paragraph && f.rect.y < rows && f.rect.y + f.rect.height > rows)
+        {
+            tree.nodes[i].height = SizeSpec.fixed(rows - f.rect.y);
+            any = true;
+        }
+    return any;
+}
+
+/// What of the surface node `index` may paint on, as its ancestors clip it;
+/// false for one that is not shown.
+bool clipAt(in WidgetTree tree, in Frame[] frames, size_t index, out Rect clip) pure nothrow @nogc
+{
+    bool at(uint idx, Rect outer)
+    {
+        ref const node = tree.nodes[idx];
+        if (node.visibility != Visibility.visible || frames[idx].overlayHidden)
+            return false;
+        if (idx == index)
+        {
+            clip = outer;
+            return true;
+        }
+        const childClip = childClipOf(node, frames[idx].rect, outer);
+        foreach (ci; node.children)
+            if (at(ci, floats(tree, ci) ? unclipped() : childClip))
+                return true;
+        return false;
+    }
+
+    return tree.nodes.length && at(tree.root, unclipped());
 }
 
 private Point cellOf(float x, float y) pure nothrow @nogc
@@ -215,7 +335,7 @@ private void eachParagraph(in WidgetTree tree, in Frame[] frames, Paragraphs hos
             return;
         begin();
         host.eachCluster(frames[idx].paragraph, inner.width, inner.height, node.alignX,
-            (in ParagraphCluster c) => sink(node, inner, clip, c));
+            (in ParagraphCluster c) => sink(node, inner, visible, c));
     });
 }
 
@@ -226,7 +346,7 @@ private void walk(in WidgetTree tree, in Frame[] frames,
     void at(uint idx, Rect clip)
     {
         ref const node = tree.nodes[idx];
-        if (node.visibility != Visibility.visible)
+        if (node.visibility != Visibility.visible || frames[idx].overlayHidden)
             return;
         if (frames[idx].paragraph)
             visit(idx, frames[idx].rect.deflate(node.padding), clip);
@@ -285,6 +405,7 @@ version (unittest)
             return cast(int)(lines * 3 + 1) / 2;
         }
         void eachRun(ParagraphId, int, int, Align, scope void delegate(size_t, in GlyphLine) @safe) {}
+        void eachMark(ParagraphId, int, int, Align, size_t, size_t, size_t, scope void delegate(in GlyphLine) @safe) {}
         void eachCluster(ParagraphId id, int cells, int, Align, scope void delegate(in ParagraphCluster) @safe sink)
         {
             uint n;
@@ -343,6 +464,61 @@ version (unittest)
     assert(selectionRects(tree, frames, host, 13, 16) == [Rect(1, 0, 2, 2)], "the cells it touches");
     assert(selectionSpans(tree, frames, host, 41, 43) == [CellSpan(1, 3, 2, 1)]);
     assert(selectionSpans(tree, frames, host, 13, 13) == null);
+
+    // Many in one pass, as each alone; two that touch are two boxes.
+    const size_t[2][] ranges = [[12, 14], [14, 15], [15, 22], [41, 43]];
+    CellSpan[][4] all;
+    selectionSpans(tree, frames, host, ranges, all[]);
+    foreach (i, r; ranges)
+        assert(all[i].length && all[i] == selectionSpans(tree, frames, host, r[0], r[1]));
+}
+
+/// A caret scrolled or hidden out of sight is nowhere, and a paragraph cut at
+/// a row is given what is above it.
+@("ui.paragraphState.caretInSightAndClamp")
+@safe unittest
+{
+    import sparkles.ui.widget : TextCaret, Visibility;
+
+    auto host = new HalfCells;
+    DelegateMeasure m;
+    m.paragraphs = host;
+    WidgetTree build(int scrolled)
+    {
+        Builder b;
+        const line = b.add(Widget(kind: WidgetKind.rich, wrap: TextWrap.greedy, caret: TextCaret(0, 1),
+            spans: [TextSpan("abcdefgh", srcStart: 0, srcEnd: 8)]));
+        return b.finish(b.add(Widget(kind: WidgetKind.column, children: [line], height: SizeSpec.fixed(3),
+            clipY: true, childOffset: Point(0, scrolled))));
+    }
+    CellSpan box;
+    auto tree = build(0);
+    size_t line = tree.nodes[tree.root].children[0];
+    assert(caretSpan(tree, layout(tree, Constraints(4, 20), m), host, line, box) && box.x == 0.5f);
+    // Half of its line above the edge: the half that shows.
+    auto half = build(1);
+    assert(caretSpan(half, layout(half, Constraints(4, 20), m), host, line, box)
+        && box.y == 0 && box.height == 0.5f);
+    auto frames_ = layout(tree, Constraints(4, 20), m);
+    frames_[tree.root].overlayHidden = true;
+    assert(!caretSpan(tree, frames_, host, line, box) && sourceOffsetAt(tree, frames_, host, 0, 0) < 0);
+    // Nor is a hidden overlay's row of cells anywhere.
+    auto cells = sourced();
+    auto shown = layout(cells, Constraints(4, 20), m);
+    assert(sourceOffsetAt(cells, shown, host, 1.5f, 3.2f) == 41 && selectionSpans(cells, shown, host, 41, 43).length);
+    shown[cells.root].overlayHidden = true;
+    assert(sourceOffsetAt(cells, shown, host, 1.5f, 3.2f) < 0 && !selectionSpans(cells, shown, host, 41, 43).length);
+    auto away = build(3);
+    assert(!caretSpan(away, layout(away, Constraints(4, 20), m), host, line, box));
+    tree.nodes[tree.root].visibility = Visibility.hidden;
+    assert(!caretSpan(tree, layout(tree, Constraints(4, 20), m), host, line, box));
+
+    auto tall = build(0);
+    tall.nodes[tall.root].height = SizeSpec.init;
+    const frames = layout(tall, Constraints(2, 20), m);
+    const rows = frames[line].rect.height;
+    assert(rows > 1 && !clampParagraphs(tall, frames, rows) && clampParagraphs(tall, frames, rows - 1));
+    assert(layout(tall, Constraints(2, 20), m)[line].rect.height == rows - 1);
 }
 
 @("ui.paragraphState.documentRows")

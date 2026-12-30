@@ -46,8 +46,10 @@ import sparkles.ui.canvas : DrawOp, OpKind;
 import sparkles.ui.display_list : buildDisplayListInto;
 import sparkles.ui.geometry : Constraints, Rect;
 import sparkles.ui.layout : CellMeasure, Frame, layout;
+import sparkles.ui.paragraph : hasParagraphs, Paragraphs;
+import sparkles.ui.paragraph_state : caretSpan, CellSpan, clipAt;
 import sparkles.ui.style : Palette, Slot, Visual;
-import sparkles.ui.theme : FontRole, LineHeights, Theme;
+import sparkles.ui.theme : FontRole, FontSet, LineHeights, Theme;
 import sparkles.ui.widget : WidgetTree;
 import sparkles.ui_app.backend : Backend, BackendPolicy;
 import sparkles.ui_app.gui_options : GuiOptions, resolveTheme;
@@ -158,8 +160,20 @@ AppTheme appThemeOf(O)(const O o)
         pageFg: toRgbOr(t.defaultFg, RgbColor(0xd0, 0xd0, 0xd0)),
         pageBg: toRgbOr(t.defaultBg, RgbColor(0, 0, 0)),
         lineHeights: t.fonts.lineHeights,
-        bodyFamily: t.fonts.stackOf(FontRole.body).join(","),
+        bodyFamily: familyOf(t.fonts),
     );
+}
+
+private string familyOf(const FontSet fonts) @safe pure nothrow => fonts.stackOf(FontRole.body).join(",");
+
+/// Tells `h` the typography of a theme's `fonts`: for an application that
+/// measures text before it hands over a tree, or hands over none.
+void setTypography(Host)(ref Host h, const FontSet fonts)
+{
+    static if (__traits(hasMember, Host, "lineHeights"))
+        h.lineHeights(fonts.lineHeights);
+    static if (__traits(hasMember, Host, "bodyFamily"))
+        h.bodyFamily(familyOf(fonts));
 }
 
 /**
@@ -229,29 +243,48 @@ void presentApp(A, Host)(ref A app, ref Host h, in AppTheme th, ref FrameSnapsho
     auto listZone = cpuZone!"display-list";
     buildDisplayListInto(snap.tree, snap.frames, frame.palette, frame.pageFg,
         frame.pageBg, h.ops(), tm);
-    placeTextCursor(h, snap.tree, snap.frames, frame.palette);
+    static if (hasParagraphs!(typeof(tm)))
+        placeTextCursor(h, snap.tree, snap.frames, frame.palette, tm.paragraphs);
+    else
+        placeTextCursor(h, snap.tree, snap.frames, frame.palette);
 }
 
 /**
 Asks `h` for its text cursor (`HST20`) where the first node with a
-`caretColumn` puts it, once the tree is laid out: a component knows the caret's
+`caretColumn`, or a `caret` in one of `paragraphs`, puts it, once the tree is
+laid out: a component knows the caret's
 column in its line, and only layout knows where the line is. A caret outside
 its node's rect (scrolled or clipped away) shows none.
 */
-void placeTextCursor(Host)(ref Host h, in WidgetTree tree, in Frame[] frames, in Palette palette)
+void placeTextCursor(Host)(ref Host h, in WidgetTree tree, in Frame[] frames, in Palette palette,
+    Paragraphs paragraphs = null)
 {
     import sparkles.base.term_control : CursorShape;
 
+    const caret = palette.fg[Slot.caret];
+    const rgb = caret.kind == Color.Kind.rgb;
+    const colour = rgb ? caret.rgb : RgbColor.init;
     foreach (i, ref n; tree.nodes)
     {
-        if (n.caretColumn < 0 || i >= frames.length)
+        CellSpan box;
+        if (caretSpan(tree, frames, paragraphs, i, box))
+        {
+            h.textCursor(box, colour, rgb);
+            // The input method's candidates stand beside it (`EDI6`).
+            static if (__traits(compiles, h.textInputArea(box)))
+                h.textInputArea(box);
+            return;
+        }
+        Rect clip;
+        if (n.caretColumn < 0 || i >= frames.length || !clipAt(tree, frames, i, clip))
             continue;
         const r = frames[i].rect;
-        if (n.caretColumn > r.width || r.height <= 0)
+        if (n.caretColumn > r.width || r.height <= 0 || r.y < clip.y || r.y >= clip.y + clip.height
+            || r.x + n.caretColumn < clip.x
+            // At the end of a row as wide as its clip it stands past both.
+            || r.x + n.caretColumn >= clip.x + clip.width && n.caretColumn < r.width)
             return;
-        const caret = palette.fg[Slot.caret];
-        const rgb = caret.kind == Color.Kind.rgb;
-        h.textCursor(r.x + n.caretColumn, r.y, CursorShape.bar, rgb ? caret.rgb : RgbColor.init, rgb);
+        h.textCursor(r.x + n.caretColumn, r.y, CursorShape.bar, colour, rgb);
         return;
     }
 }

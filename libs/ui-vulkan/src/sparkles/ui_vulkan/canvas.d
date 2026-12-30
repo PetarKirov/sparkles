@@ -1506,6 +1506,9 @@ struct VulkanCanvas(B)
         mixin(recordOwn!("glyphRun", 0));
         import sparkles.font.errors : Tag;
 
+        // A mark, or white space: nothing of a face to draw.
+        if (!line.glyphs.length && painter_.glyphRunIn(-1, rect, line, v))
+            return;
         UserCoordinate[maxFlowAxes] axes;
         const n = line.face.axes.length < axes.length ? line.face.axes.length : axes.length;
         foreach (i, ref a; line.face.axes[0 .. n])

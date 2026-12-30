@@ -62,6 +62,16 @@ enum WidgetKind : ubyte
 /// $(MREF sparkles,ui,wrap) beside its line breaker, re-exported here.
 public import sparkles.ui.wrap : TextSpan;
 
+/// A caret in a node's text: at byte `at` of span `span`, on the side of the
+/// cluster `before` it or after, where a soft wrap or a change of direction
+/// parts the two.
+struct TextCaret
+{
+    int span = -1; ///
+    size_t at;     ///
+    bool before;   ///
+}
+
 /**
 One node in the widget arena. All fields default, so DIP1030 named-argument
 construction reads declaratively:
@@ -175,6 +185,12 @@ struct Widget
     /// node shows (`EDR1` with the host cursor, ui-app `HST20`); `-1` for none.
     /// The host places its own cursor there once the tree is laid out.
     int caretColumn = -1;
+    /// The text cursor of a node the host sets in its own faces (`STX26`),
+    /// where a column of cells says nothing; no span for none.
+    TextCaret caret;
+    /// Source byte ranges shown selected there, under its text, which they
+    /// never cut into other runs.
+    const(size_t[2])[] marks;
     /// Element identity (`WGT5`; 0 = anonymous): the renderer's per-element
     /// state store is addressed by this key, so scroll offsets, focus and
     /// animation phase survive a rebuild. $(B Identity) decides "is this the

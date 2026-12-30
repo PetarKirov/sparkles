@@ -47,7 +47,9 @@ Builds the display list into a caller-supplied sink — the `@nogc` path
 
 `Sink` is anything that accepts `~= DrawOp`, so a
 $(REF SharedBuffer, sparkles,base,buffer) the caller reuses across frames
-works, and a plain `DrawOp[]` still works. Attributes are $(B inferred) from the
+works, and a plain `DrawOp[]` still works. `tm` is the measurer `frames` were
+laid out with: paragraphs its host set are drawn by it, as glyph runs, so the
+sink takes those too (`STX16`). Attributes are $(B inferred) from the
 sink: with a `SharedBuffer` this whole path is `@nogc`, which a function
 returning an array can never be.
 
@@ -240,6 +242,9 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
     const bracketed = node.effect.valid;
     if (bracketed)
         ops.pushEffect(rect, node.effect);
+    scope (exit)
+        if (bracketed)
+            ops.popEffect();
 
     Visual vis = resolveVisual(pal, node.slot, node.decoration, node.textStyle, pageFg,
         pageBg, node.states);
@@ -279,6 +284,21 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
 
             const inner = rect.deflate(node.padding);
             bool clipped;
+            foreach (mark; node.marks)
+                foreach (item, ref const span; node.spans)
+                {
+                    if (span.srcStart == size_t.max || mark[0] >= span.srcEnd || mark[1] <= span.srcStart)
+                        continue;
+                    auto ink = spanVisual(node, TextSpan(slot: Slot.selection, paintBackground: true), pal, pageFg, pageBg);
+                    tm.paragraphs.eachMark(frames[idx].paragraph, inner.width, inner.height, node.alignX, item,
+                        mark[0] > span.srcStart ? mark[0] - span.srcStart : 0,
+                        (mark[1] < span.srcEnd ? mark[1] : span.srcEnd) - span.srcStart, (in GlyphLine box) {
+                            if (!clipped)
+                                ops.pushClip(inner);
+                            clipped = true;
+                            ops.glyphRun(inner, box, Slot.selection, ink);
+                        });
+                }
             tm.paragraphs.eachRun(frames[idx].paragraph, inner.width, inner.height, node.alignX,
                 (size_t item, in GlyphLine run) {
                 const ink = node.kind == WidgetKind.text ? vis : spanVisual(node, node.spans[item], pal, pageFg, pageBg);
@@ -302,6 +322,9 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
                 ops.popClip();
             return;
         }
+    // Its frame has no lines to draw instead.
+    assert(!frames[idx].paragraph,
+        "laid out by a host's paragraphs: draw it with the same measurer, into a sink that takes glyph runs");
 
     final switch (node.kind) with (WidgetKind)
     {
@@ -556,9 +579,6 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
                 ops.popClip();
             break;
     }
-
-    if (bracketed)
-        ops.popEffect();
 }
 
 @("ui.display_list.hoverPopup.surfaceThenText")

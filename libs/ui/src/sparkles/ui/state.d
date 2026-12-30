@@ -862,7 +862,7 @@ long sourceOffsetAt(in WidgetTree tree, in Frame[] frames, Point p,
     void walk(uint idx, Rect clip) nothrow @nogc
     {
         ref const node = tree.nodes[idx];
-        if (node.visibility != Visibility.visible)
+        if (node.visibility != Visibility.visible || frames[idx].overlayHidden)
             return;
         const inner = frames[idx].rect.deflate(node.padding);
         if (node.kind == WidgetKind.rich && clip.contains(p))
@@ -942,7 +942,7 @@ Rect[] selectionRects(in WidgetTree tree, in Frame[] frames,
     void walk(uint idx, Rect clip)
     {
         ref const node = tree.nodes[idx];
-        if (node.visibility != Visibility.visible)
+        if (node.visibility != Visibility.visible || frames[idx].overlayHidden)
             return;
         const inner = frames[idx].rect.deflate(node.padding);
         if (node.kind == WidgetKind.rich)

@@ -3893,6 +3893,7 @@ version (unittest)
         int naturalCells(ParagraphId id) => cast(int)(texts[id.slot].length + 1) / 2;
         int rows(ParagraphId, int) => 1;
         void eachRun(ParagraphId, int, int, Align, scope void delegate(size_t, in GlyphLine) @safe) {}
+        void eachMark(ParagraphId, int, int, Align, size_t, size_t, size_t, scope void delegate(in GlyphLine) @safe) {}
         void eachCluster(ParagraphId id, int, int, Align, scope void delegate(in ParagraphCluster) @safe sink)
         {
             foreach (uint k; 0 .. cast(uint) texts[id.slot].length)

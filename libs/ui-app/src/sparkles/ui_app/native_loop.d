@@ -47,6 +47,7 @@ import sparkles.ui.effect : EffectRegistry;
 import sparkles.input.gesture : PointF;
 import sparkles.ui.geometry : Size;
 import sparkles.ui.image : ImageRegistry;
+import sparkles.ui.paragraph_state : CellSpan;
 import sparkles.ui.theme : LineHeights;
 import sparkles.ui_app.backend : Backend;
 import sparkles.ui_app.gui_options : defaultGuiFont, FontRequest, WindowCells, WindowSystem;
@@ -1094,6 +1095,15 @@ struct NativeHost
         const cw = session_.font.cellW, ch = session_.font.cellH;
         session_.setTextInputArea(session_.insets.left + column * cw, session_.insets.top + row * ch,
             columns * cw, rows * ch);
+    }
+
+    /// ditto, for a caret between letters: a box in cells and parts of cells.
+    void textInputArea(in CellSpan box) @system
+    {
+        const cw = session_.font.cellW, ch = session_.font.cellH;
+        static int px(float v) => cast(int)(v + 0.5f);
+        session_.setTextInputArea(session_.insets.left + px(box.x * cw), session_.insets.top + px(box.y * ch),
+            px(box.width * cw) > 1 ? px(box.width * cw) : 1, px(box.height * ch));
     }
 
     /// One cell, in device pixels. A terminal pane opens with these
@@ -3929,12 +3939,20 @@ is a bar two density-independent pixels wide at the cell's left edge (or the
 whole cell, or a line under it). The raylib arm paints the same in `gui_loop`.
 */
 package void paintTextCursor(C)(ref C canvas, in TextCursor c, int cellW, int cellH, float density,
-    RgbColor color)
+    RgbColor color, CellSpan box = CellSpan.init)
 {
     if (!c.visible)
         return;
     const x = c.x * cellW, y = c.y * cellH;
     const thin = density > 1 ? cast(int)(2 * density + 0.5f) : 2;
+    // Between two letters of prose: as high as their line, centred on the edge.
+    if (box.height > 0)
+    {
+        const left = cast(int)(box.x * cellW + 0.5f) - thin / 2;
+        canvas.fillPx(left > 0 ? left : 0, cast(int)(box.y * cellH + 0.5f), thin,
+            cast(int)(box.height * cellH + 0.5f), rgba(color, 255));
+        return;
+    }
     final switch (c.shape)
     {
         case CursorShape.bar: canvas.fillPx(x, y, thin, cellH, rgba(color, 255)); break;
@@ -4205,7 +4223,8 @@ private FrameOutcome drawFrame(alias draw)(ref Gpu gpu, ref NativeHost host,
     }
     paintTextCursor(gpu.canvas, host.textCursorAsk, session.font.cellW, session.font.cellH,
         cast(float) session.scale,
-        host.textCursorHasColor ? host.textCursorColor : RgbColor(0xc0, 0xca, 0xf5));
+        host.textCursorHasColor ? host.textCursorColor : RgbColor(0xc0, 0xca, 0xf5),
+        host.textCursorBox);
     // The client frame last, over everything, in the bar's rows above the
     // cells (`F13`).
     if (session.frame.active)

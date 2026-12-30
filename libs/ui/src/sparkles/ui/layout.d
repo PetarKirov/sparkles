@@ -2103,6 +2103,7 @@ struct StyledMeasure
             => 2 * (cells > 0 ? (naturalCells(id) + cells - 1) / cells : 1);
         void eachRun(ParagraphId, int, int, Align, scope void delegate(size_t, in GlyphLine) @safe) {}
         void eachCluster(ParagraphId, int, int, Align, scope void delegate(in ParagraphCluster) @safe) {}
+        void eachMark(ParagraphId, int, int, Align, size_t, size_t, size_t, scope void delegate(in GlyphLine) @safe) {}
         bool keep(ParagraphId) => true;
     }
 

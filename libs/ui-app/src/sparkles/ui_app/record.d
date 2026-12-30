@@ -29,6 +29,7 @@ import sparkles.input : Event, InputCapabilities, InputTextPool, cellPointer, ma
 import sparkles.ui.arena : GcArena;
 import sparkles.ui.canvas : DrawOp, RecordingCanvas;
 import sparkles.ui.geometry : Size;
+import sparkles.ui.paragraph_state : CellSpan;
 import sparkles.ui_app.backend : Backend;
 import sparkles.ui_app.host : FrameOpsOf, HostState, canReadClipboard, isHost, modsOf,
     recordedOpCapacity, RunConfig, withRealSize;
@@ -98,6 +99,8 @@ struct RecordingHost
     uint[] clipboardReads;
     /// Caret areas a text field reported (`EDI6`), in cells, in order.
     int[4][] textInputAreas;
+    /// ditto
+    CellSpan[] textInputBoxes;
     /// Whether the application asked for fullscreen at any point.
     bool fullscreenToggled;
 
@@ -112,6 +115,8 @@ struct RecordingHost
     /// Records where a text field's caret is, in cells.
     void textInputArea(int column, int row, int columns, int rows) pure nothrow
         { textInputAreas ~= [column, row, columns, rows]; }
+    /// ditto, for a caret in prose
+    void textInputArea(in CellSpan box) pure nothrow { textInputBoxes ~= box; }
     void readClipboard(uint request) pure nothrow { clipboardReads ~= request; }
     void title(scope const(char)[] t) pure nothrow { titles ~= t.idup; }
     void writeOutOfBand(scope const(char)[] seq) pure nothrow { outOfBand ~= seq.idup; }
