@@ -814,6 +814,10 @@
               {
                 "text": "Fill pages",
                 "link": "/libs/text-layout/how-to/fill-pages"
+              },
+              {
+                "text": "Place a caret",
+                "link": "/libs/text-layout/how-to/place-a-caret"
               }
             ]
           },

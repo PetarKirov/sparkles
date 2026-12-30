@@ -69,17 +69,20 @@ and code-point routes come from font M7.
 host's paragraph store, the measure seam, glyph-run painting and font roles.
 Its slices STX-M0 to STX-M5 are M9's road to `GLY7` and are tracked here:
 
-| Slice  | Delivers                                                                  | State       |
-| ------ | ------------------------------------------------------------------------- | ----------- |
-| STX-M0 | the budget measured, with the store's default retention budget            | delivered   |
-| STX-M1 | the paragraph store and the measure seam                                  | delivered   |
-| STX-M2 | painting what was measured on the native window; `GLY7` on a gallery page | delivered   |
-| STX-M3 | hue's doc popups                                                          | not started |
-| STX-M4 | doc-view's Markdown                                                       | not started |
-| STX-M5 | the ui-gallery catalog page and the cutover (text-layout TL-036)          | not started |
+| Slice  | Delivers                                                                  | State                                             |
+| ------ | ------------------------------------------------------------------------- | ------------------------------------------------- |
+| STX-M0 | the budget measured, with the store's default retention budget            | delivered                                         |
+| STX-M1 | the paragraph store and the measure seam                                  | delivered                                         |
+| STX-M2 | painting what was measured on the native window; `GLY7` on a gallery page | delivered                                         |
+| STX-M3 | hue's doc popups                                                          | delivered, but for the corpus run at three widths |
+| STX-M4 | doc-view's Markdown                                                       | partial: below                                    |
+| STX-M5 | the ui-gallery catalog page and the cutover (text-layout TL-036)          | partial: below                                    |
 
-`GLY7`'s painting is delivered at STX-M2; hit-testing and selection from the same
-lines wait for text-layout TL-M4. STX-M3 to STX-M5 extend it to its consumers.
+`GLY7`'s painting is delivered at STX-M2, hit-testing and selection from the same
+lines with text-layout TL-M4, and STX-M3 to STX-M5 extend it to its consumers.
+[Shaped text §9](../ui/shaped-text.md#_9-delivery-slices) records what each has
+left: table cells and background workers for STX-M4, the other document panes for
+STX-M5.
 
 ## Standing gates
 
@@ -109,8 +112,7 @@ _One section describing the state, updated at each interruption._
   scrollbar's `trackLit` is a paint choice, not a state; the inspector
   header's spans choose their slot per span; the twoslash, source-view and hue
   views' slot declarations (`TOK6`).
-- **Gated elsewhere:** `GLY7`'s hit-testing and selection on text-layout TL-M4; `GLY11` on
-  font M7; `GLY12` and the `terminalUnclustered` form of `GLY6` on base/text
+- **Gated elsewhere:** `GLY11` on font M7; `GLY12` and the `terminalUnclustered` form of `GLY6` on base/text
   M5's TUI-grid cutover; `GLY5` on the text-sizing proposal's M0 and base/text's
   scaled footprints (OQ5, D54); `LAY10`/`LAY14` evidence on base/text M5 (D51).
 - **Blockers:** none. M4 needs the brand design exercise (owner, D23, OQ2).
@@ -118,6 +120,6 @@ _One section describing the state, updated at each interruption._
   component (draft specification; milestones E0–E2 after acceptance). Beside them: Windows Terminal and the Linux console into the
   `O5` corpus, with a person at the machine (iTerm2, Apple Terminal, macOS
   Ghostty and WezTerm are in); M4 once the owner's design session has
-  happened; `GLY7` through [shaped text](../ui/shaped-text.md)'s slices, next STX-M3.
+  happened; `GLY7` through [shaped text](../ui/shaped-text.md)'s slices, next STX-M4's table cells.
 
 → [Overview](./index.md) · [Testing](./testing.md)

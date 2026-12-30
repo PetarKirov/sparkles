@@ -549,6 +549,15 @@ copy **must** return the requested original source span in logical order unless 
 caller explicitly requests visible-text projection. A discretionary hyphen **must
 not** appear in original-source copy merely because it is visible.
 
+**TL-061: Composition in place.** Text an input method is composing **must** be laid
+out with the paragraph it is typed into, at the caret, as if it were inserted, and
+**must not** enter the paragraph's source. The rectangle handed to the input method
+**must** be the caret's within that layout, at the preedit's own cursor. Ending the
+composition **must** give the layout of the source alone.
+
+_Rationale:_ A preedit joins, kerns and wraps with the letters around it, so its
+extent measured apart is only an estimate of where its caret is painted.
+
 **TL-056: Cell-grid interaction.** Cell-grid interaction **must** use base's
 source/grid-cell projection, including whole-grapheme occupancy and wide-cell
 continuation. When shaping ink extends across several grid cells, a terminal

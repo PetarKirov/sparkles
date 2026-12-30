@@ -10,3 +10,13 @@ popups: 1245, 222136 bytes; opening the faces: 273 us
 document: 102400 bytes, 169 paragraphs, 735 lines at 700 px, 58847 glyphs
   prepared cold in 29.3 ms (287 ns per byte); every line counted at a new width in 41 us
   held prepared: 801 KiB; its glyph records at 20 bytes: 1149 KiB
+
+hue's window on the same host, both `checked`, software Vulkan (lavapipe), a
+100 KiB Markdown document (the start of docs/specs/ui/*.md joined), ms a frame:
+                                          p50   p95   p99   slowest
+  opened, 200 frames      in cells       4.1   7.6  10.2      43.9
+                          as prose       3.9   7.1   9.5      64.5
+  300 wheel notches, 1500 as prose       4.0   4.5   6.9      62.7
+  100 widths, 1200 frames in cells       3.5   4.5  10.9      45.1
+                          as prose       3.7   5.0  11.8      64.4
+The slowest frame of each run is the first, which opens the faces.
