@@ -14,9 +14,10 @@ import std.json : JSONType, JSONValue;
 import sparkles.base.logger : trace, warning;
 import sparkles.base.sync.mutex : Mutex;
 import sparkles.rex : RexApcParser, RexApcPart, RexApcPartKind, RexBootstrapResult,
-    RexControl, RexDataStream, RexEndpoint, RexErrorKind, RexEvent, RexSessionView,
-    SnapshotBuffer, parseBootstrap, parseChildExitApc, parseResizeApc,
-    parseThemeApc, parseView, rexApcType, rexTerminalSubprotocol, rexThreadCleanup;
+    RexControl, RexDataStream, RexEndpoint, RexErrorKind, RexEvent, RexSessionInfo,
+    RexSessionView, SnapshotBuffer, parseBootstrap, parseChildExitApc, parseResizeApc,
+    parseSessionList, parseThemeApc, parseView, rexApcType, rexTerminalSubprotocol,
+    rexThreadCleanup;
 import sparkles.rex.json : jsonField;
 
 /// What a data worker sends the frame loop.
@@ -36,6 +37,7 @@ enum RexUpdateKind : ubyte
     disconnected,
     failed,
     bootstrap,
+    sessions,
     view,
     event,
     snapshot,
@@ -45,13 +47,14 @@ enum RexUpdateKind : ubyte
     exit,
     blockClosed,
 }
-
 /// One update from a Rex worker to the frame loop.
 struct RexUpdate
 {
     RexUpdateKind kind;
     string blockId;
     string message;
+    string clientId;
+    RexSessionInfo[] sessions;
     RexSessionView view;
     RexEvent event;
     RexBootstrapResult bootstrap;
@@ -81,6 +84,8 @@ enum RexCmdKind : ubyte
     closeWindow,
     focusWindow,
     newSession,
+    listSessions,
+    attachSession,
 }
 
 struct RexCommand
@@ -88,6 +93,7 @@ struct RexCommand
     RexCmdKind kind;
     string blockId;
     string windowId;
+    string sessionId;
     string text;
     ubyte[] bytes;
     ushort cols, rows;
@@ -420,7 +426,12 @@ class RexController
     /// Queues creating a new session.
     void newSession()
         => queue(RexCommand(RexCmdKind.newSession));
-
+    /// Queues refreshing the server's session list.
+    void listSessions()
+        => queue(RexCommand(RexCmdKind.listSessions));
+    /// Queues attaching to another session.
+    void attachSession(string id)
+        => queue(RexCommand(RexCmdKind.attachSession, sessionId: id));
     /// Drains the updates collected since the last call.
     RexUpdate[] pollUpdates()
     {
@@ -539,6 +550,8 @@ class RexController
         clientId = boot.value.clientId;
         auto u = RexUpdate(RexUpdateKind.bootstrap);
         u.bootstrap = boot.value;
+        u.clientId = boot.value.clientId;
+        u.sessions = boot.value.sessions;
         if (boot.value.hasSelected)
         {
             sessionId = boot.value.selected.session.sessionId;
@@ -664,6 +677,7 @@ class RexController
                     payload["block_ids"] = JSONValue([JSONValue(cmd.blockId)]);
                     payload["mode"] = JSONValue("take");
                     request("session.own_block", payload);
+                    refreshView();
                     break;
                 }
                 case RexCmdKind.disown:
@@ -672,6 +686,7 @@ class RexController
                     payload["session_id"] = JSONValue(sessionId);
                     payload["block_ids"] = JSONValue([JSONValue(cmd.blockId)]);
                     request("session.disown_block", payload);
+                    refreshView();
                     break;
                 }
                 case RexCmdKind.focus:
@@ -765,7 +780,35 @@ class RexController
                         {
                             sessionId = newId.str;
                             request("session.attach", JSONValue(["session_id": sessionId]));
+                            viewRevision = 0;
                             refreshView();
+                            requestSessionList();
+                        }
+                    }
+                    break;
+                }
+                case RexCmdKind.listSessions:
+                {
+                    requestSessionList();
+                    break;
+                }
+                case RexCmdKind.attachSession:
+                {
+                    JSONValue payload = JSONValue.emptyObject;
+                    payload["session_id"] = JSONValue(cmd.sessionId);
+                    auto r = control.request("session.attach", payload);
+                    if (r.hasValue)
+                    {
+                        auto attached = parseAttachView(r.value.payload);
+                        if (attached.sessionId.length)
+                        {
+                            sessionId = cmd.sessionId;
+                            view = attached;
+                            viewRevision = view.revision;
+                            auto u = RexUpdate(RexUpdateKind.view);
+                            u.view = view;
+                            push(u);
+                            syncDataWorkers(control);
                         }
                     }
                     break;
@@ -779,6 +822,21 @@ class RexController
         auto r = control.request(method, payload);
         if (r.hasError)
             trace(i"rex: $(method) failed: $(r.error.toString)");
+    }
+
+    private void requestSessionList()
+    {
+        if (control is null)
+            return;
+        auto r = control.request("session.list", JSONValue.emptyObject);
+        if (r.hasError)
+            return;
+        auto list = parseSessionList(r.value.payload);
+        if (list.hasError)
+            return;
+        auto u = RexUpdate(RexUpdateKind.sessions);
+        u.sessions = list.value;
+        push(u);
     }
 
     private void handleEvent(RexEvent e)

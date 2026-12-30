@@ -610,7 +610,7 @@ struct DroidTerminal
                 TermCommand.resizeRight, TermCommand.resizeUp, TermCommand.resizeDown,
                 TermCommand.zoomPane,
                 TermCommand.closePane, TermCommand.promptRerun, TermCommand.promptShell,
-                TermCommand.promptClose, TermCommand.tabTree, TermCommand.openAbout,
+                TermCommand.promptClose, TermCommand.tabTree, TermCommand.sessions, TermCommand.openAbout,
                 TermCommand.openLogs, TermCommand.openNotifications, TermCommand.showCredits:
                 break;
         }
