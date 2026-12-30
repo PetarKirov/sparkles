@@ -517,6 +517,7 @@ string iconOf(TermCommand c) @safe pure nothrow @nogc
             TermCommand.resizeDown: return "⇔";
         case TermCommand.newTab: return "＋";
         case TermCommand.tabTree: return "☰";
+        case TermCommand.sessions: return "▤";
         case TermCommand.goToTab: return "#";
         case TermCommand.copy: return iconText(ActionIcon.copy);
         case TermCommand.paste: return iconText(ActionIcon.paste);

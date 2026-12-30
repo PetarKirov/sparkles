@@ -90,6 +90,7 @@ enum ToolAction : ubyte
     splitRight,
     splitDown,
     zoom,
+    own,
     close,
 }
 
@@ -144,15 +145,15 @@ private uint keepTitle(ref Builder b, uint title) @safe
 }
 
 /// The toolbar `reveal` shows over a pane's top: its title and directory,
-/// then split, zoom and close, numbered from `ids` (the block of
-/// $(LREF toolbarKey)).
+/// then split, zoom, the optional control toggle and close, numbered from `ids`
+/// (the block of $(LREF toolbarKey)).
 WidgetTree paneToolbar(in HitBlock ids, string title, string detail, ButtonLabels labels,
-    int targetRows, int cols) @safe
+    int targetRows, int cols, bool showOwn = false, bool owned = false) @safe
 {
     Builder b;
-    // Four captioned buttons need about 40 columns; a narrower pane (half a
+    // Five captioned buttons need about 60 columns; a narrower pane (half a
     // phone) shows their icons, so Close stays on screen.
-    if (labels != ButtonLabels.icon && cols < 48)
+    if (labels != ButtonLabels.icon && cols < (showOwn ? 60 : 48))
         labels = ButtonLabels.icon;
     uint[] name = [keepTitle(b, uiLabel(b, title, Slot.textPrimary, bold: true))];
     if (detail.length)
@@ -162,8 +163,11 @@ WidgetTree paneToolbar(in HitBlock ids, string title, string detail, ButtonLabel
     uint[] parts = [titleRow,
         button(b, "◫", "Right", labels, ids[ToolAction.splitRight], minRows: targetRows),
         button(b, "⬓", "Down", labels, ids[ToolAction.splitDown], minRows: targetRows),
-        button(b, "⤢", "Zoom", labels, ids[ToolAction.zoom], minRows: targetRows),
-        button(b, "×", "Close", labels, ids[ToolAction.close], minRows: targetRows)];
+        button(b, "⤢", "Zoom", labels, ids[ToolAction.zoom], minRows: targetRows)];
+    if (showOwn)
+        parts ~= button(b, "⇄", owned ? "Give control" : "Take control", labels,
+            ids[ToolAction.own], primary: !owned, minRows: targetRows);
+    parts ~= button(b, "×", "Close", labels, ids[ToolAction.close], minRows: targetRows);
     return b.finish(b.add(Widget(kind: WidgetKind.row, children: parts, gap: 1,
         padding: Insets(0, 1, 0, 1), width: SizeSpec.fixed(cols), alignY: Align.center,
         slot: Slot.surfaceRaised, paintBackground: true,

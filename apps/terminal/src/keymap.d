@@ -54,6 +54,7 @@ enum TermCommand : ubyte
 
     // Tabs and splits (`TSS8`).
     tabTree,         /// the tree of tabs and panes, with search (`TSS12`)
+    sessions,        /// the Rex session switcher (`TRX8`)
     newTab,
     closeTab,
     nextTab,
@@ -202,6 +203,7 @@ immutable Binding[] defaultBindings = [
         "credits"),
     bind(TermScope.pane, chord(leaderMark), chord('s'), TermCommand.openSettings,
         "settings"),
+    bind(TermScope.pane, chord(leaderMark), chord('w'), TermCommand.sessions, "sessions"),
     group(TermScope.pane, chord(leaderMark), chord('t'), "tab"),
     bind(TermScope.pane, chord(leaderMark), chord('t'), chord('n'), TermCommand.newTab,
         "new tab"),

@@ -36,6 +36,7 @@ import pane_chrome : PaneBox, paneBoxes, paneFrame, paneHeader, paneToolbar, Too
 import sparkles.ui.hit_ids : HitBlock, HitKey, HitRegistry;
 import page_kit : pageClipboard;
 import tab_tree : TabTree, TreePane, TreeTab;
+import session_picker : SessionEntry, SessionPicker;
 import confirmations : ClipboardRead, PasteConfirm;
 import sparkles.terminal_view.notification_log : NotificationLog, NotificationRoute;
 import sparkles.terminal_view.osc_scan : Notification;
@@ -52,7 +53,8 @@ import sparkles.ui.tokens : TargetCapabilities;
 import sparkles.ui.style : Slot;
 import workspace : dividerAt, dividerClamp, Direction, maxPanesPerTab, maxTabs, PaneSpec,
     Placement, Refusal, restored, saved, SavedWorkspace, Tab, Workspace;
-import sparkles.rex : RexEvent, RexLayer, RexLayerBlock, RexLayoutNode, RexSessionView, RexSplit, RexWindow;
+import sparkles.rex : RexEvent, RexLayer, RexLayerBlock, RexLayoutNode, RexSessionInfo,
+    RexSessionView, RexSplit, RexWindow;
 import sparkles.rex.json : jsonField, jsonString;
 import rex_host : RexController, RexPaneBridge, RexUpdate, RexUpdateKind;
 import termux_config : parseHexColor;
@@ -289,6 +291,12 @@ struct WorkspaceHost
     RexController rex;
     /// The last server view applied.
     string rexSessionId;
+    /// The sessions the server last listed.
+    RexSessionInfo[] rexSessions;
+    /// Our client id, from the Rex handshake.
+    string rexClientId;
+    /// The attached session's label.
+    string rexSessionLabel;
     /// Map a Rex block id to its workspace pane.
     PaneId[string] rexPane;
     /// The bridge for each remote pane.
@@ -607,6 +615,7 @@ struct WorkspaceHost
         ws = next;
         rexPane = paneByBlock;
         rexSessionId = view.sessionId;
+        rexSessionLabel = view.label;
         rexAttached = true;
         foreach (id; oldIds)
             if (ws.spec(id) is null)
@@ -725,6 +734,17 @@ struct WorkspaceHost
                 }
                 break;
             case RexUpdateKind.bootstrap:
+                if (u.clientId.length)
+                    rexClientId = u.clientId;
+                if (u.sessions.length)
+                    rexSessions = u.sessions;
+                if (u.view.sessionId.length || u.view.windows.length)
+                    applyRexView(u.view);
+                break;
+            case RexUpdateKind.sessions:
+                rexSessions = u.sessions;
+                repaint = true;
+                break;
             case RexUpdateKind.view:
                 if (u.view.sessionId.length || u.view.windows.length)
                     applyRexView(u.view);
@@ -2106,11 +2126,14 @@ struct WorkspaceHost
                     if (b.id == revealed)
                     {
                         const tcols = (b.outer.width - 2 * padX) / cellW;
+                        auto spec = ws.spec(b.id);
+                        const remote = spec !is null && spec.remote && rexAttached && rex !is null;
+                        const owned = remote && rexClientId.length && spec.rexOwner == rexClientId;
                         toolbarPane = b.id;
                         toolbarLayer = place(paneToolbar(
                             hits.block(toolbarKey(b.id), ToolAction.max + 1),
                             paneTitle(b.id), paneDetail(b.id),
-                            labels, theme.targetRows, tcols), tcols, rows,
+                            labels, theme.targetRows, tcols, remote, owned), tcols, rows,
                             b.outer.x + (b.outer.width - tcols * cellW) / 2, b.outer.y + padTop,
                             cellW, cellH, Place.top);
                     }
@@ -2309,6 +2332,49 @@ struct WorkspaceHost
         });
         tree.clipboard(pageClipboard((string text) { self.setClipboard(text); }));
         surfaces.push(tree);
+    }
+
+    /// Opens the session switcher (`TRX8`), or closes it when open.
+    void openSessions() @system
+    {
+        if (surfaces.stack.length && cast(SessionPicker) surfaces.stack[$ - 1] !is null)
+        {
+            surfaces.cancel();
+            return;
+        }
+        if (!rexAttached || rex is null)
+        {
+            surfaces.toast("no Rex session");
+            return;
+        }
+        rex.listSessions();
+        auto self = &this;
+        surfaces.push(new SessionPicker(() => self.sessionEntries(),
+            (string id) {
+                if (self.rex !is null && id.length)
+                    self.rex.attachSession(id);
+            }, () {
+                if (self.rex !is null)
+                    self.rex.newSession();
+            }));
+        repaint = true;
+    }
+
+    private SessionEntry[] sessionEntries() @system
+    {
+        SessionEntry[] entries;
+        bool foundCurrent;
+        foreach (ref s; rexSessions)
+        {
+            const current = s.sessionId == rexSessionId;
+            if (current)
+                foundCurrent = true;
+            entries ~= SessionEntry(s.sessionId, s.label.length ? s.label : s.sessionId, current);
+        }
+        if (!foundCurrent && rexSessionId.length)
+            entries ~= SessionEntry(rexSessionId,
+                rexSessionLabel.length ? rexSessionLabel : rexSessionId, true);
+        return entries;
     }
 
     /**
@@ -2697,6 +2763,27 @@ struct WorkspaceHost
                     case ToolAction.zoom:
                         ws.toggleZoom();
                         break;
+                    case ToolAction.own:
+                        if (rexAttached && rex !is null)
+                            if (auto spec = ws.spec(pane))
+                                if (spec.remote && spec.rexBlockId.length)
+                                {
+                                    const take = !(rexClientId.length && spec.rexOwner == rexClientId);
+                                    rex.own(spec.rexBlockId, take);
+                                    if (take)
+                                    {
+                                        if (rexClientId.length)
+                                            spec.rexOwner = rexClientId;
+                                        if (auto tv = pool.byId(pane))
+                                            rex.resize(spec.rexBlockId, tv.s.cols, tv.s.rows,
+                                                tv.s.cellWidth, tv.s.cellHeight);
+                                    }
+                                    else
+                                        spec.rexOwner = null;
+                                    surfaces.toast(take ? "Controlling pane" : "Released pane");
+                                    repaint = true;
+                                }
+                        break;
                     case ToolAction.close:
                         closePane(pane);
                         break;
@@ -2987,6 +3074,9 @@ struct WorkspaceHost
                     break;
                 }
                 ws.toggleZoom();
+                break;
+            case TermCommand.sessions:
+                openSessions();
                 break;
             case TermCommand.tabTree:
                 toggleTree();

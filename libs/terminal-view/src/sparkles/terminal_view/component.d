@@ -443,6 +443,10 @@ struct TerminalView
     TerminalViewOptions opts;
 
     private bool opened;
+    // Remote pane's last requested local cell grid; server resizes set the
+    // emulator's grid and are not echoed back as pane resizes.
+    private ushort remotePaneCols, remotePaneRows;
+    private bool remotePaneKnown;
     // Remote updates that arrive before the pane's first frame opens it.
     private ubyte[] pendingRemoteSnapshot, pendingRemoteVt;
     private ushort pendingResizeCols, pendingResizeRows;
@@ -728,6 +732,9 @@ struct TerminalView
         s.cellHeight = cellHeightPx > 0 ? cellHeightPx : 1;
         s.cols = cols > 0 ? cols : 1;
         s.rows = rows > 0 ? rows : 1;
+        remotePaneCols = s.cols;
+        remotePaneRows = s.rows;
+        remotePaneKnown = false;
         s.exitBehavior = opts.exitBehavior;
         s.internalScrollbar = opts.internalScrollbar;
         s.debugScreenshotAndExit = opts.debugScreenshotAndExit;
@@ -831,10 +838,6 @@ struct TerminalView
             hasPendingRemoteResize = true;
             return;
         }
-        if (cellWidthPx > 0)
-            s.cellWidth = cellWidthPx;
-        if (cellHeightPx > 0)
-            s.cellHeight = cellHeightPx;
         if (cols == s.cols && rows == s.rows)
             return;
         resizeGrid(cols, rows, false);
@@ -1137,6 +1140,7 @@ struct TerminalView
         pendingRemoteVt = null;
         hasPendingRemoteResize = false;
         pendingRemoteExit = false;
+        remotePaneKnown = false;
     }
 
     /// `runApp` calls this before the graphics context and borrowed fonts close.
@@ -1297,7 +1301,9 @@ struct TerminalView
                 forceFirstFrames = 1;
 
         // Grid follow: the pane's size (cells) is authoritative — window
-        // resizes and font-size changes both arrive as a size change.
+        // resizes and font-size changes both arrive as a size change. A remote
+        // pane's grid belongs to the server: local pane changes only ask it to
+        // resize, and server resize APCs set the emulator's grid.
         bool gridChanged = false;
         const newFontSize = h.fontSizePx;
         if (newFontSize > 0 && newFontSize != s.fontSize)
@@ -1321,12 +1327,33 @@ struct TerminalView
             }
             gridChanged = true;
         }
-        if (paneCols > 0 && paneRows > 0
-            && (paneCols != s.cols || paneRows != s.rows))
-            gridChanged = true;
-        if (gridChanged)
-            resizeGrid(cast(ushort) (paneCols > 0 ? paneCols : 1),
-                cast(ushort) (paneRows > 0 ? paneRows : 1));
+        if (opts.remote)
+        {
+            if (gridChanged)
+                resizeGrid(s.cols, s.rows, false);
+            if (paneCols > 0 && paneRows > 0)
+            {
+                const pc = cast(ushort) paneCols;
+                const pr = cast(ushort) paneRows;
+                if (!remotePaneKnown || pc != remotePaneCols || pr != remotePaneRows)
+                {
+                    remotePaneCols = pc;
+                    remotePaneRows = pr;
+                    remotePaneKnown = true;
+                    if (opts.remoteResize !is null)
+                        opts.remoteResize(pc, pr, s.cellWidth, s.cellHeight);
+                }
+            }
+        }
+        else
+        {
+            if (paneCols > 0 && paneRows > 0
+                && (paneCols != s.cols || paneRows != s.rows))
+                gridChanged = true;
+            if (gridChanged)
+                resizeGrid(cast(ushort) (paneCols > 0 ? paneCols : 1),
+                    cast(ushort) (paneRows > 0 ? paneRows : 1));
+        }
 
         pump();
         wakeForSynchronizedOutput(h);
