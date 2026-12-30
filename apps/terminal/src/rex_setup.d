@@ -19,6 +19,7 @@ struct RexLaunch
     string label;
     string preferredSession;
     int timeoutMs = 8000;
+    bool takeControl = true;
     string[] warnings;
 }
 
@@ -58,6 +59,7 @@ RexLaunch resolveRexLaunch(const ref TerminalConfig cfg, string cliEndpoint,
         l.hostId = host.id;
         if (host.connectTimeoutMs > 0)
             l.timeoutMs = host.connectTimeoutMs;
+        l.takeControl = host.takeControl;
     }
     if (endpointText.length == 0)
         return l;
@@ -86,7 +88,7 @@ RexController makeRexController(const ref RexLaunch l, const ref TerminalConfig 
         versionText.length ? versionText : "dev",
         l.preferredSession.length ? l.preferredSession : null,
         l.timeoutMs, cfg.rex.connection.requestTimeoutMs, cfg.rex.connection.reconnect,
-        cfg.rex.connection.retryDelayMs);
+        cfg.rex.connection.retryDelayMs, l.takeControl);
 }
 
 /// Whether `ctl` already targets the resolved launch and connection settings.
@@ -102,7 +104,8 @@ bool matchesRexController(const RexController ctl, const ref RexLaunch l,
         && ctl.timeoutMs == l.timeoutMs && ctl.preferredSession == preferred
         && ctl.requestTimeoutMs == cfg.rex.connection.requestTimeoutMs
         && ctl.reconnect == cfg.rex.connection.reconnect
-        && ctl.retryDelayMs == cfg.rex.connection.retryDelayMs;
+        && ctl.retryDelayMs == cfg.rex.connection.retryDelayMs
+        && ctl.takeControl == l.takeControl;
 }
 
 /// `REX_SERVER` when the platform exposes it; empty on platforms without it.
@@ -126,16 +129,20 @@ string rexEnvironmentEndpoint() @system
     host.label = "Desk";
     host.endpoint = "WS://Example.COM:80/";
     host.connectTimeoutMs = 2500;
+    host.takeControl = false;
     cfg.rex.hosts = [host];
 
     auto saved = resolveRexLaunch(cfg, null, "session-1", null);
     assert(saved.enabled && saved.endpoint.host == "example.com" && saved.endpoint.port == 80);
     assert(saved.hostId == "host-1" && saved.label == "Desk" && saved.timeoutMs == 2500);
-    assert(saved.preferredSession == "session-1");
+    assert(saved.preferredSession == "session-1" && !saved.takeControl);
+    auto savedCtl = makeRexController(saved, cfg, "v");
+    assert(!savedCtl.takeControl && matchesRexController(savedCtl, saved, cfg));
 
     auto cli = resolveRexLaunch(cfg, "wss://Other.EXAMPLE", null, null);
     assert(cli.enabled && cli.endpoint.scheme == RexScheme.tls && cli.endpoint.port == 443);
     assert(cli.hostId == "wss://other.example" && cli.timeoutMs == cfg.rex.connection.connectTimeoutMs);
+    assert(cli.takeControl);
 
     auto env = resolveRexLaunch(cfg, null, null, "tcp://127.0.0.1:9000");
     assert(env.enabled && env.endpoint.host == "127.0.0.1" && env.endpoint.port == 9000);
