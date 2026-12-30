@@ -78,6 +78,19 @@ RexLaunch resolveRexLaunch(const ref TerminalConfig cfg, string cliEndpoint,
     return l;
 }
 
+/// `TRX8`: prefers the saved session when it belongs to the resolved host.
+void applySavedRexSession(ref RexLaunch l, const ref TerminalConfig cfg,
+    string savedHostId, string savedSession) @safe pure nothrow @nogc
+{
+    if (!cfg.rex.workspace.restoreLast || l.preferredSession.length
+        || savedSession.length == 0)
+        return;
+    const hostId = l.hostId.length ? l.hostId : l.endpointText;
+    if (savedHostId.length && savedHostId != hostId)
+        return;
+    l.preferredSession = savedSession;
+}
+
 /// Builds the controller for a resolved launch.
 RexController makeRexController(const ref RexLaunch l, const ref TerminalConfig cfg,
     string versionText)
@@ -99,9 +112,8 @@ bool matchesRexController(const RexController ctl, const ref RexLaunch l,
         return false;
     const hostId = l.hostId.length ? l.hostId : l.endpointText;
     const label = l.label.length ? l.label : cfg.rex.clientLabel;
-    const preferred = l.preferredSession.length ? l.preferredSession : null;
     return ctl.endpoint == l.endpoint && ctl.hostId == hostId && ctl.label == label
-        && ctl.timeoutMs == l.timeoutMs && ctl.preferredSession == preferred
+        && ctl.timeoutMs == l.timeoutMs
         && ctl.requestTimeoutMs == cfg.rex.connection.requestTimeoutMs
         && ctl.reconnect == cfg.rex.connection.reconnect
         && ctl.retryDelayMs == cfg.rex.connection.retryDelayMs
@@ -149,4 +161,21 @@ string rexEnvironmentEndpoint() @system
 
     auto bad = resolveRexLaunch(cfg, "http://host:80/extra", null, null);
     assert(!bad.enabled && bad.warnings.length == 1 && bad.warnings[0].length > 4);
+
+    auto savedCfg = cfg;
+    savedCfg.rex.workspace.restoreLast = true;
+    auto restored = resolveRexLaunch(savedCfg, null, null, null);
+    applySavedRexSession(restored, savedCfg, "host-1", "session-1");
+    assert(restored.preferredSession == "session-1");
+    auto cliWins = resolveRexLaunch(savedCfg, null, "session-cli", null);
+    applySavedRexSession(cliWins, savedCfg, "host-1", "session-1");
+    assert(cliWins.preferredSession == "session-cli");
+    auto otherHost = resolveRexLaunch(savedCfg, null, null, null);
+    applySavedRexSession(otherHost, savedCfg, "host-other", "session-1");
+    assert(otherHost.preferredSession.length == 0);
+    auto noRestore = savedCfg;
+    noRestore.rex.workspace.restoreLast = false;
+    auto fresh = resolveRexLaunch(noRestore, null, null, null);
+    applySavedRexSession(fresh, noRestore, "host-1", "session-1");
+    assert(fresh.preferredSession.length == 0);
 }

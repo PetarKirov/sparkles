@@ -584,6 +584,8 @@ class RexController
                 }
             }
         }
+        if (sessionId.length)
+            preferredSession = sessionId;
         push(u);
         syncDataWorkers(ctl.value);
         return ctl.value;
@@ -781,6 +783,7 @@ class RexController
                         if (newId.type == JSONType.string)
                         {
                             sessionId = newId.str;
+                            preferredSession = sessionId;
                             request("session.attach", JSONValue(["session_id": sessionId]));
                             viewRevision = 0;
                             refreshView();
@@ -805,6 +808,7 @@ class RexController
                         if (attached.sessionId.length)
                         {
                             sessionId = cmd.sessionId;
+                            preferredSession = sessionId;
                             view = attached;
                             viewRevision = view.revision;
                             auto u = RexUpdate(RexUpdateKind.view);
@@ -865,7 +869,10 @@ class RexController
         {
             const id = jsonStringLocal(e.payload, "session_id");
             if (id == sessionId)
+            {
                 sessionId = null;
+                preferredSession = null;
+            }
         }
     }
 
