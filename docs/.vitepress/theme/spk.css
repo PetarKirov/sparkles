@@ -50,6 +50,8 @@
   --spk-font-family-mono: 'FiraCode Nerd Font Mono', 'Fira Code', 'Symbols Nerd Font Mono', 'Symbols Nerd Font', 'JetBrains Mono', ui-monospace, 'Menlo', 'Monaco', 'Consolas', 'Liberation Mono', 'Courier New', monospace;
   --spk-font-family-sans: 'Inter', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
   --spk-font-heading: var(--spk-font-family-display);
+  --spk-font-ui: var(--spk-font-family-sans);
+  --spk-font-ui-mono: var(--spk-font-family-mono);
   --spk-gutter-band-bg: #f8f8f8;
   --spk-gutter-band-fg: #9d9da1;
   --spk-gutter-fg: #9d9da1;
@@ -161,6 +163,8 @@ html.dark {
   --spk-font-family-mono: 'FiraCode Nerd Font Mono', 'Fira Code', 'Symbols Nerd Font Mono', 'Symbols Nerd Font', 'JetBrains Mono', ui-monospace, 'Menlo', 'Monaco', 'Consolas', 'Liberation Mono', 'Courier New', monospace;
   --spk-font-family-sans: 'Inter', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
   --spk-font-heading: var(--spk-font-family-display);
+  --spk-font-ui: var(--spk-font-family-sans);
+  --spk-font-ui-mono: var(--spk-font-family-mono);
   --spk-gutter-band-bg: #222226;
   --spk-gutter-band-fg: #7d7d7b;
   --spk-gutter-fg: #7d7d7b;

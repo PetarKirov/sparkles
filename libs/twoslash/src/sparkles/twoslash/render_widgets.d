@@ -920,7 +920,7 @@ private uint docsLine(ref Builder b, const(char)[] text, size_t hit,
     return b.add(Widget(kind: WidgetKind.text, text: text.length ? text : " ",
         slot: Slot.docs, hitId: hit, width: width,
         wrap: maxWidth > 0 ? TextWrap.greedy : TextWrap.none,
-        textStyle: TextStyle(fontRole: FontRole.docs, fontScale: M.docsFontScale)));
+        textStyle: TextStyle(fontRole: FontRole.body, fontScale: M.docsFontScale)));
 }
 
 /// The cells a popup's content has: the cap less its border and section
@@ -932,7 +932,7 @@ private int popupInterior(int maxWidth) @safe pure nothrow @nogc
 }
 
 private TextStyle docsBase() pure nothrow @nogc
-    => TextStyle(fontRole: FontRole.docs, fontScale: M.docsFontScale);
+    => TextStyle(fontRole: FontRole.body, fontScale: M.docsFontScale);
 
 
 /// `src[span]` guarded against a malformed range.
@@ -964,7 +964,7 @@ private uint buildPopupTag(ref Builder b, const string[] tag, size_t hit,
         parts ~= b.add(Widget(kind: WidgetKind.text, text: tag[1],
             slot: Slot.docs, hitId: hit, width: width,
             wrap: width.max > 0 ? TextWrap.greedy : TextWrap.none,
-            textStyle: TextStyle(fontRole: FontRole.docs, fontScale: M.docsFontScale)));
+            textStyle: TextStyle(fontRole: FontRole.body, fontScale: M.docsFontScale)));
     }
     return b.container(WidgetKind.row, parts, gap: 1);
 }
@@ -1614,7 +1614,7 @@ version (unittest)
             sawSig = op.visual.fontRole == FontRole.code && op.visual.fontScale == 100;
         // Docs: the sans face at 0.8em, muted.
         if (op.text == "Wraps a value in a Box." && op.visual.fg == RgbColor(0x88, 0x88, 0x88))
-            sawDocs = op.visual.fontRole == FontRole.docs && op.visual.fontScale == 80;
+            sawDocs = op.visual.fontRole == FontRole.body && op.visual.fontScale == 80;
         // The `@param` chip: a rounded grey pill in the code face at 0.92em.
         // The pill is the fill emitted just before the run — that is the op a
         // backend rounds and fills, while the run carries the face. (They used

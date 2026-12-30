@@ -30,6 +30,7 @@ module sparkles.ui.theme;
 
 import sparkles.base.term_color : Color, mix, RgbColor;
 import sparkles.ui.effect : ThemeEffects;
+import sparkles.wired.policy : CaseStyle, WireCase;
 import sparkles.ui.style : ColorScheme, defaultTwoslashPalette, Palette, Slot,
     schemeForBackground;
 
@@ -58,12 +59,38 @@ enum FontFace : ubyte
     display, /// the face for headings and other large text
 }
 
-/// A font role, named by what it is for: the upper layer, each naming a face.
+/**
+What a run of text is for (`STX20`, SD10): the upper of the two font layers. A
+widget names a run's role and a theme names each role's face, so neither names
+a face to the other.
+*/
+@WireCase(CaseStyle.kebabCase)
 enum FontRole : ubyte
 {
-    body,    /// running text
+    inherit, /// the role of the text around it: code on a page that names none
     code,    /// code, terminal content, anything on the cell grid
+    body,    /// running text: documentation, prose
+    /// The interface: an application's own chrome (headers, rows, chips,
+    /// buttons) in a proportional sans at its $(REF TypeStep, sparkles,ui,style)'s
+    /// size, where the target has one (design-system `GLY10`); monospace elsewhere.
+    ui,
+    /// Interface data: a value, a path or a key chord in an application's
+    /// chrome — the cell font's family at its type step's size, its x-height
+    /// matched to the interface face's, so it reads at the size of the label
+    /// beside it (`GLY10`, D64). The cell font on a cell target.
+    uiMono,
     heading, /// headings
+}
+
+/// A line height for each $(LREF FontRole), as a multiple of the text's size;
+/// 0 leaves a role to its face's own line spacing (`STX12`, D66).
+struct LineHeights
+{
+    double[FontRole.max + 1] of = 0; ///
+
+    /// The height of a line of `role`: `size` times the theme's, or `own`.
+    float opCall(FontRole role, float size, float own) const @safe pure nothrow @nogc
+        => of[role] > 0 ? cast(float)(of[role] * size) : own;
 }
 
 /**
@@ -77,7 +104,11 @@ struct FontSet
 {
     string[][FontFace.max + 1] faces; /// each face's stack, by $(LREF FontFace)
     /// The face each role draws with, by $(LREF FontRole).
-    FontFace[FontRole.max + 1] roles = [FontFace.sans, FontFace.mono, FontFace.display];
+    /// `inherit` names none of its own.
+    FontFace[FontRole.max + 1] roles = [FontRole.inherit: FontFace.mono, FontRole.code: FontFace.mono,
+        FontRole.body: FontFace.sans, FontRole.ui: FontFace.sans, FontRole.uiMono: FontFace.mono,
+        FontRole.heading: FontFace.display];
+    LineHeights lineHeights; /// each role's typography
 
     /// Whether the theme names any face.
     bool any() const pure nothrow @nogc

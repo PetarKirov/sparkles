@@ -1979,12 +1979,12 @@ struct StyledMeasure
         int width(scope const(char)[] s) const pure nothrow @nogc
             => cast(int) visibleWidth(s);
         int width(scope const(char)[] s, in TextStyle st) const pure nothrow @nogc
-            => st.fontRole == FontRole.docs
+            => st.fontRole == FontRole.body
                 ? (cast(int) visibleWidth(s) + 1) / 2 : cast(int) visibleWidth(s);
         int rows(in TextStyle) const pure nothrow @nogc => 1;
     }
     auto b = Builder();
-    const st = TextStyle(fontRole: FontRole.docs);
+    const st = TextStyle(fontRole: FontRole.body);
     auto w = Widget(kind: WidgetKind.rich,
         spans: [TextSpan("Doubles a number, the ddoc travels into the hover popup.", textStyle: st)],
         textStyle: st, wrap: TextWrap.greedy);

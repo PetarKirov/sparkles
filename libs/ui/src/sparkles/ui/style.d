@@ -28,6 +28,8 @@ import sparkles.base.term_style : TextAttr, UnderlineStyle;
 import sparkles.wired.policy : CaseStyle, WireCase, WireName;
 import sparkles.ui.geometry : Insets;
 import sparkles.base.geometry : Side;
+/// The one enum of what a run of text is for, which a theme names faces by too.
+public import sparkles.ui.theme : FontRole;
 
 @safe:
 
@@ -415,26 +417,6 @@ enum BorderStyle : ubyte
     double_,
 }
 
-/// Which font family a text run wants. The concrete faces live in the backend
-/// (`sparkles:raylib-text`'s `FontSet`, the browser's monospace/sans stacks);
-/// the model only names the role — CSS `--twoslash-code-font` (mono / `inherit`)
-/// vs `--twoslash-docs-font` (`sans-serif`).
-enum FontRole : ubyte
-{
-    inherit, /// the surrounding text font (monospace code)
-    code,    /// the code/monospace face
-    docs,    /// the documentation/sans face
-    /// The interface face: an application's own chrome (headers, rows,
-    /// chips, buttons) in a proportional sans at its $(LREF TypeStep)'s size,
-    /// where the target has one (design-system `GLY10`); monospace elsewhere.
-    ui,
-    /// Interface data: a value, a path or a key chord in an application's
-    /// chrome — the cell font's family at its $(LREF TypeStep)'s size, its
-    /// x-height matched to the interface face's, so it reads at the size of
-    /// the label beside it (`GLY10`, D64). The cell font on a cell target.
-    uiMono,
-}
-
 /**
 The chrome type scale (design-system `GLY10`): the size a `FontRole.ui` run is
 drawn at, in density-independent px. Steps, not sizes, so a backend that cannot
@@ -462,7 +444,7 @@ int typeStepDp(TypeStep step) @safe pure nothrow @nogc
 
 /**
 The interface-face step a run draws at, or -1 for the cell font: an interface
-run (`FontRole.ui`, `GLY10`) at its own step, and a docs run (`GLY7`) at body
+run (`FontRole.ui`, `GLY10`) at its own step, and a prose run (`GLY7`) at body
 size, or caption when it asks for less than 90 % of the cell font.
 */
 int uiStepOf(FontRole role, TypeStep step, ushort fontScale) @safe pure nothrow @nogc
@@ -472,8 +454,8 @@ int uiStepOf(FontRole role, TypeStep step, ushort fontScale) @safe pure nothrow 
         case FontRole.ui:
         case FontRole.uiMono:
             return step;
-        case FontRole.docs:
-            return fontScale < 90 ? TypeStep.caption : TypeStep.body;
+        case FontRole.body:
+            return fontScale < 90 ? TypeStep.caption : step;
         default:
             return -1;
     }
@@ -486,8 +468,9 @@ unittest
     assert(uiStepOf(FontRole.ui, TypeStep.title, 100) == TypeStep.title);
     assert(uiStepOf(FontRole.uiMono, TypeStep.caption, 100) == TypeStep.caption,
         "interface data: the cell font at a step");
-    assert(uiStepOf(FontRole.docs, TypeStep.body, 80) == TypeStep.caption);
-    assert(uiStepOf(FontRole.docs, TypeStep.body, 100) == TypeStep.body);
+    assert(uiStepOf(FontRole.body, TypeStep.body, 80) == TypeStep.caption);
+    assert(uiStepOf(FontRole.body, TypeStep.body, 100) == TypeStep.body);
+    assert(uiStepOf(FontRole.body, TypeStep.title, 100) == TypeStep.title);
     assert(uiStepOf(FontRole.code, TypeStep.title, 100) == -1);
     assert(uiStepOf(FontRole.inherit, TypeStep.body, 100) == -1);
 }
@@ -1407,9 +1390,9 @@ unittest
 
     // Docs prose: sans face, 0.8em, italic → fontRole/scale carried, italic packed.
     const docs = resolveVisual(pal, Slot.docs,
-        Decoration.init, TextStyle(fontRole: FontRole.docs, fontScale: 80, italic: true),
+        Decoration.init, TextStyle(fontRole: FontRole.body, fontScale: 80, italic: true),
         pageFg, pageBg);
-    assert(docs.fontRole == FontRole.docs && docs.fontScale == 80);
+    assert(docs.fontRole == FontRole.body && docs.fontScale == 80);
     assert((docs.styleBits & TextAttr.italic.bits) != 0);
     assert((docs.styleBits & TextAttr.bold.bits) == 0);
 

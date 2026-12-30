@@ -273,7 +273,7 @@ struct TargetCapabilities
         pointerLeave: false);
 
     bool subCellScroll;    /// scroll offsets finer than a cell (GUI/Web)
-    bool proportionalText; /// a proportional face for `FontRole.docs` (GUI/Web)
+    bool proportionalText; /// a proportional face for `FontRole.body` (GUI/Web)
     bool radius;           /// corner radius honoured, not projected
     bool shadow;           /// drop shadow honoured
     bool alpha;            /// translucent fills honoured

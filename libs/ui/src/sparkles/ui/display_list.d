@@ -803,7 +803,7 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
     // (sans face, 0.8em, italic).
     auto b = Builder();
     const docs = b.add(Widget(kind: WidgetKind.text, text: "The title.", slot: Slot.docs,
-        textStyle: TextStyle(fontRole: FontRole.docs, fontScale: 80, italic: true)));
+        textStyle: TextStyle(fontRole: FontRole.body, fontScale: 80, italic: true)));
     const popup = b.container(WidgetKind.popup, [docs],
         slot: Slot.surface, padding: Insets.all(1), paintBackground: true,
         decoration: Decoration(borderWidth: Insets.all(1), borderStyle: BorderStyle.solid,
@@ -827,7 +827,7 @@ private void emit(Sink, TM)(in WidgetTree tree, uint idx, in Frame[] frames,
     // The text op carries the resolved font role/scale + the packed italic bit.
     const t = ops[$ - 2];
     assert(t.kind == OpKind.textRun && t.text == "The title.");
-    assert(t.visual.fontRole == FontRole.docs && t.visual.fontScale == 80);
+    assert(t.visual.fontRole == FontRole.body && t.visual.fontScale == 80);
     assert((t.visual.styleBits & TextAttr.italic.bits) != 0);
 }
 

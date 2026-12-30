@@ -36,7 +36,7 @@ import std.range.primitives : isOutputRange, put;
 What the inline-style HTML target declares (`CAP1`) — a constant, since a
 browser needs no probing for what this writer emits: every color and glyph,
 `border-radius`, `box-shadow`, `rgba` fills, a sans face for
-`FontRole.docs`, `font-size` for a scaled run, wavy and dotted
+`FontRole.body`, `font-size` for a scaled run, wavy and dotted
 `text-decoration`, and pixel scrolling. Links and Nerd Font icons it does not
 carry yet (the site's own font stack is the design system's `WEB*` work),
 and its input is the pure-CSS `staticPointer`.
@@ -491,7 +491,7 @@ private void textStyle(Writer)(ref Writer w, in Visual vis)
         case inherit, code:
             put(w, ";font-family:ui-monospace,monospace");
             break;
-        case docs:
+        case body, heading:
             put(w, ";font-family:sans-serif");
             break;
         case ui:
@@ -645,7 +645,7 @@ private void escape(Writer)(ref Writer w, scope const(char)[] s)
     // A popup surface (border + radius + shadow + arrow) over a docs run (sans, 0.8em).
     auto b = Builder();
     const docs = b.add(Widget(kind: WidgetKind.text, text: "Wraps <T>.", slot: Slot.docs,
-        textStyle: TextStyle(fontRole: FontRole.docs, fontScale: 80)));
+        textStyle: TextStyle(fontRole: FontRole.body, fontScale: 80)));
     const popup = b.add(Widget(kind: WidgetKind.popup, slot: Slot.surface,
         padding: Insets.all(1), paintBackground: true, children: [docs],
         decoration: Decoration(borderWidth: Insets.all(1), borderStyle: BorderStyle.solid,
