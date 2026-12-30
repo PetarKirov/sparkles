@@ -20,7 +20,7 @@ import sparkles.base.text.wrap : WhitespaceMode;
 import sparkles.text_layout;
 import sparkles.ui.canvas : FaceAxis, GlyphFace, GlyphLine, GlyphRecord;
 import sparkles.ui.geometry : Rect;
-import sparkles.ui.paragraph : ParagraphId, Paragraphs;
+import sparkles.ui.paragraph : ParagraphCluster, ParagraphId, Paragraphs;
 import sparkles.ui.style : FontRole, TextStyle, TypeStep, uiStepOf;
 import sparkles.ui.widget : Align, Widget, WidgetKind, WidgetTree;
 import sparkles.ui.wrap : TextSpan, TextWrap;
@@ -247,18 +247,7 @@ final class ParagraphStore : Paragraphs
         scope void delegate(size_t item, in GlyphLine run) @safe sink)
     {
         auto e = entry(id);
-        const broken = lines(id, cells);
-        foreach (i, ref line; broken)
-        {
-            const top = i * e.lineHeight;
-            if (top >= rows * float(cellH_))
-                break;
-            // A right-to-left paragraph starts at the right.
-            const hang = i ? e.hangIndent : 0;
-            const slack = room(cells, hang) - line.width;
-            const mirrored = (e.prepared.baseLevelAt(line.start.segment) & 1) != 0;
-            const share = align_ == Align.center ? 0.5f : (align_ == Align.end) != mirrored ? 1 : 0;
-            const left = (mirrored ? 0 : hang * float(cellW_)) + (slack > 0 ? slack * share : 0);
+        eachLine(id, cells, rows, align_, (size_t _, ref const LineRange line, float left, float top) {
             cast(void) lineRuns!((LineRun r) {
                 if (r.box || !r.text.length)
                     return;
@@ -282,6 +271,49 @@ final class ParagraphStore : Paragraphs
                         cellsOf(left + r.x, top, r.width, e.lineHeight)));
                 }();
             })(e.prepared, line, PaintOptions(keepSpaces: true));
+        });
+    }
+
+    void eachCluster(ParagraphId id, int cells, int rows, Align align_,
+        scope void delegate(in ParagraphCluster cluster) @safe sink)
+    {
+        if (!holds(id))
+            return;
+        auto e = entry(id);
+        eachLine(id, cells, rows, align_, (size_t i, ref const LineRange line, float left, float top) {
+            cast(void) caretClusters!((CaretCluster c) {
+                const from = e.prepared.sourceOf(c.item, c.start, c.end);
+                sink(ParagraphCluster(c.item, from[0], from[1], cast(uint) i, (left + c.x) / cellW_,
+                    c.width / cellW_, top / cellH_, e.lineHeight / cellH_, c.rtl));
+            })(e.prepared, line);
+        });
+    }
+
+    bool keep(ParagraphId id)
+    {
+        if (!holds(id))
+            return false;
+        slots_[id.slot].named = frame_;
+        return true;
+    }
+
+    // The lines that start within the first `rows` rows, each with its left
+    // edge as aligned and its top, in pixels.
+    private void eachLine(ParagraphId id, int cells, int rows, Align align_,
+        scope void delegate(size_t i, ref const LineRange line, float left, float top) @safe visit)
+    {
+        auto e = entry(id);
+        foreach (i, ref line; lines(id, cells))
+        {
+            const top = i * e.lineHeight;
+            if (top >= rows * float(cellH_))
+                break;
+            // A right-to-left paragraph starts at the right.
+            const hang = i ? e.hangIndent : 0;
+            const slack = room(cells, hang) - line.width;
+            const mirrored = (e.prepared.baseLevelAt(line.start.segment) & 1) != 0;
+            const share = align_ == Align.center ? 0.5f : (align_ == Align.end) != mirrored ? 1 : 0;
+            visit(i, line, (mirrored ? 0 : hang * float(cellW_)) + (slack > 0 ? slack * share : 0), top);
         }
     }
 
@@ -508,6 +540,31 @@ version (unittest)
         s.frameEnded();
     }
     assert(s.preparations == 2 && s.length == 2, "each text once, at every width");
+}
+
+@("ui.paragraph.store.clustersAreWhereTheyArePainted")
+@safe unittest
+{
+    auto s = testStore();
+    // 5 px a letter over cells of 8: "one  two" is one line, "three" the next.
+    const id = s.prepare(page("one  two three"))[0];
+    ParagraphCluster[] all;
+    s.eachCluster(id, 6, 9, Align.start, (in ParagraphCluster c) { all ~= c; });
+    assert(all.length == 12, "seven, the space they broke at hangs, then five");
+    assert(all[1].from == 1 && all[1].to == 2 && all[1].x == 5 / 8f && all[1].width == 5 / 8f);
+    assert(all[4].from == 5 && all[4].x == 20 / 8f, "past the space that collapsed");
+    const last = all[$ - 1];
+    assert(last.line == 1 && last.from == 13 && last.top == 15 / 16f && last.height == 15 / 16f);
+
+    // Shown again without a layout, it is kept; gone, it says so.
+    s.frameEnded();
+    assert(s.keep(id));
+    s.budget = 0;
+    s.frameEnded();
+    assert(s.holds(id), "named this frame");
+    s.frameEnded();
+    assert(!s.keep(id));
+    s.eachCluster(id, 6, 9, Align.start, (in ParagraphCluster) { assert(false); });
 }
 
 @("ui.paragraph.store.staleHandleReadsNothing")
