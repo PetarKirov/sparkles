@@ -419,8 +419,8 @@ names a preparation, not a source and font snapshot. F1–F5 run in
 hand.
 
 The exercise host is that test module; none is in the library. The real consumers
-are `sparkles:paged`, which owns widows, orphans and keeps, and
-`sparkles:pdf`, which owns serialization. They run the same
+are [`sparkles:paged`](../paged/SPEC.md), which owns widows, orphans and keeps, and
+[`sparkles:pdf`](../pdf/SPEC.md), which owns serialization. They run the same
 interfaces over the bundled fonts.
 
 ## 9. Release and handoff
