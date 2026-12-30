@@ -71,7 +71,7 @@ Its slices STX-M0 to STX-M5 are M9's road to `GLY7` and are tracked here:
 
 | Slice  | Delivers                                                                  | State       |
 | ------ | ------------------------------------------------------------------------- | ----------- |
-| STX-M0 | the budget measured, with the store's default retention budget            | not started |
+| STX-M0 | the budget measured, with the store's default retention budget            | delivered   |
 | STX-M1 | the paragraph store and the measure seam in `sparkles:ui`                 | not started |
 | STX-M2 | painting what was measured on the native window; `GLY7` on a gallery page | not started |
 | STX-M3 | hue's doc popups                                                          | not started |
