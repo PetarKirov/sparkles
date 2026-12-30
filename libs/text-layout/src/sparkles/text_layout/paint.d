@@ -68,7 +68,7 @@ struct LineRun
     uint start;
 
     /// Whether the run reads right to left.
-    bool rtl() const @safe pure nothrow @nogc => (level & 1) != 0;
+    bool rtl() const scope @safe pure nothrow @nogc => (level & 1) != 0;
 }
 
 /// Options for `lineRuns`.
@@ -114,9 +114,22 @@ float lineRuns(alias onRun)(return ref const Prepared p, in LineRange line, in P
         const c1 = s == line.end.segment ? line.end.cluster : p.clusterCount(s);
         const space = kind == SegmentKind.space || kind == SegmentKind.preservedSpace || kind == SegmentKind.tab;
         const np = p.pieceCount(s);
-        foreach (k; 0 .. np)
+        // From the piece that holds the line's first cluster of it, to the
+        // last: a long word may have as many pieces as letters.
+        size_t k0 = 0;
+        for (size_t past = np; kind == SegmentKind.text && k0 + 1 < past;)
+        {
+            const mid = (k0 + past) / 2;
+            if (p.piece(s, mid).firstCluster <= c0)
+                k0 = mid;
+            else
+                past = mid;
+        }
+        foreach (k; k0 .. np)
         {
             const pc = p.piece(s, k);
+            if (kind == SegmentKind.text && pc.firstCluster >= c1)
+                break;
             const pEnd = k + 1 < np ? p.piece(s, k + 1).firstCluster : p.clusterCount(s);
             const a = pc.firstCluster > c0 ? pc.firstCluster : c0;
             const b = pEnd < c1 ? pEnd : c1;
@@ -565,6 +578,39 @@ version (unittest)
 // level, and so does the white space before it, so reordering never carries
 // text across it. "אב\t12" resolves to levels 1, 1, 1, 2, 2; reversing the
 // tab with them would put "12" at the left edge.
+/// A word of many pieces, cut into lines: each line's runs are its own
+/// letters, whichever piece it starts in.
+@("text_layout.paint.lineRuns.manyPieces")
+@system unittest
+{
+    TextEngine e;
+    Font f;
+    fixedSetup(e, f);
+    Prepared p;
+    string word;
+    foreach (_; 0 .. 30)
+        word ~= "aא";
+    assert(prepare(e, p, word, f).hasValue);
+    foreach (width; [10, 15, 35, 1000])
+    {
+        LineRange line;
+        size_t bytes;
+        for (Cursor at; nextLine(p, width, at, line); at = line.end)
+        {
+            const from = bytes;
+            uint low = uint.max, high;
+            const drawn = lineRuns!((LineRun r) {
+                bytes += r.text.length;
+                low = r.start < low ? r.start : low;
+                const end = cast(uint)(r.start + r.text.length);
+                high = end > high ? end : high;
+            })(p, line);
+            assert(drawn == line.width && low == from && high == bytes);
+        }
+        assert(bytes == word.length);
+    }
+}
+
 @("text_layout.paint.lineRuns.tabResetsLevel")
 @safe nothrow @nogc unittest
 {
