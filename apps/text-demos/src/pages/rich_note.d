@@ -369,7 +369,7 @@ private vec4 over(vec4 under, vec4 c) @safe pure nothrow @nogc => mix(under, v4(
 /// The Rich Text page.
 final class RichNote : Page
 {
-    private Prepared note_, lede_;
+    private Paragraph note_, lede_;
     private bool ready_;
     private Slider width_ = Slider("", bodyDefaultWidth, bodyMinWidth, bodyMaxWidth);
     private double requested_ = bodyDefaultWidth;

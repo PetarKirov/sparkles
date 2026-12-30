@@ -71,7 +71,7 @@ private struct Tween
 
 final class Accordion : Page
 {
-    private Prepared[items.length] prepared_;
+    private Paragraph[items.length] prepared_;
     private bool ready_;
     private size_t open_ = 0;
     private Tween[items.length] heights_;

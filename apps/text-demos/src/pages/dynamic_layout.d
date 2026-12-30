@@ -161,7 +161,7 @@ private struct EmblemState
 
 final class DynamicLayout : Page
 {
-    private Prepared body_, headline_, probe_, credit_, creditNarrow_;
+    private Paragraph body_, headline_, probe_, credit_, creditNarrow_;
     private bool ready_;
     private double creditWidth_ = 0, creditNarrowWidth_ = 0;
     private EmblemState[2] emblems_;

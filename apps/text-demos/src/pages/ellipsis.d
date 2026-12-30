@@ -324,7 +324,7 @@ private immutable string pathText = "~/Projects/atlas/packages/renderer/src/text
 /// The Ellipsis page.
 final class Ellipsis : Page
 {
-    private Prepared end_, rtl_, path_;
+    private Paragraph end_, rtl_, path_;
     private Label label_;
     private TailWidths tails_;
     private bool ready_;
@@ -421,7 +421,7 @@ final class Ellipsis : Page
         }
         float base(double top, size_t i) => kit.baselineIn(top + i * lineHeight, lineHeight, copy);
         // A cut fragment, drawn on its own as `drawn` measured it; a whole line, as the paragraph laid it.
-        void draw(ref const Prepared p, in LineRange line, bool cut, double x, float baseline, vec4 c)
+        void draw(ref const Paragraph p, in LineRange line, bool cut, double x, float baseline, vec4 c)
         {
             if (cut)
                 kit.text(lineText(p, line), copy, cast(float) x, baseline, c);

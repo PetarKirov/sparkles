@@ -128,8 +128,8 @@ private struct Drag
 
 final class Editorial : Page
 {
-    private Prepared body_, headline_, probe_, dropCap_;
-    private Prepared[2] pullquotes_;
+    private Paragraph body_, headline_, probe_, dropCap_;
+    private Paragraph[2] pullquotes_;
     private bool ready_;
     private Orb[orbDefs.length] orbs_;
     private bool placed_;

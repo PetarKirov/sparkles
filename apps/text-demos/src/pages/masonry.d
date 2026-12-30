@@ -92,7 +92,7 @@ void computeLayout(alias heightOf)(double windowWidth, size_t count, ref Masonry
 final class Masonry : Page
 {
     private string[] texts_;
-    private Prepared[] cards_;
+    private Paragraph[] cards_;
     private MasonryLayout layout_;
     private double prepareMillis_ = 0;
     private double scroll_ = 0, target_ = 0;
@@ -108,7 +108,7 @@ final class Masonry : Page
         // Shower thoughts from pretext's demo (MIT): see NOTICE.md.
         foreach (v; parseJSON(import("shower-thoughts.json")).array)
             texts_ ~= v.str;
-        cards_ = new Prepared[texts_.length];
+        cards_ = new Paragraph[texts_.length];
         const t0 = MonoTime.currTime;
         foreach (i, t; texts_)
             kit.prepare(cards_[i], t, style);
