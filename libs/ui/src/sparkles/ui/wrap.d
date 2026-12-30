@@ -1102,8 +1102,16 @@ private TextSpan[][] projectSpanMetadata(WrapPlan plan, const(TextSpan)[] author
                 if (fragment.kind == FragmentKind.anchor) continue;
                 const text = fragment.kind == FragmentKind.bytes ? fragment.bytes : renderedSpaces(fragment.repeat);
                 const first = fragment.consumedStart, last = fragment.consumedEnd;
-                size_t si;
-                while (si < authored.length && starts[si + 1] <= first) ++si;
+                // The first span that ends past it.
+                size_t si, past = authored.length;
+                while (si < past)
+                {
+                    const mid = (si + past) / 2;
+                    if (starts[mid + 1] <= first)
+                        si = mid + 1;
+                    else
+                        past = mid;
+                }
                 bool emitted;
                 do
                 {

@@ -2501,82 +2501,66 @@ void pushProse(const(char)[] text, TextStyle style, Slot slot,
     import sparkles.base.text.wrap_plan : ProvenanceKind;
     if (!text.length)
         return;
-    char[] norm;
-    norm.reserve(text.length);
-    bool ws;
     // `DVN6`: emphasis is decided HERE because this is the one place that
     // still knows both the source offset and the output offset. Whitespace
     // collapsing makes them diverge, so a post-pass over the finished spans
     // could not place a boundary correctly.
-    const marking = em !is null && em.spans.length != 0
-        && srcStart != size_t.max;
-    bool inEmph;
-    size_t runStart;
-
-    void flush(size_t at, bool emphasized)
-    {
-        if (norm.length == 0)
-            return;
-        spans ~= TextSpan(norm, emphasized ? em.slot : slot, style,
-            srcStart: runStart,
-            srcEnd: at, sourceRelation: norm == text[runStart - srcStart .. at - srcStart]
-                ? ProvenanceKind.original : ProvenanceKind.replacement);
-        norm = null;
-    }
-
     const sourced = srcStart != size_t.max;
-    size_t wsFrom;
-    if (sourced)
-        runStart = srcStart;
+    const marking = em !is null && em.spans.length != 0 && sourced;
+    char[] norm; // freshly allocated for each span, never mutated after
+    norm.reserve(text.length);
+    size_t from; // where in `text` it starts
+    bool emphasized;
 
-    // A run of white space shown as one space takes its first byte; the text
-    // after it is a span of its own, so that every span has a byte for each of
-    // its source's, and says where each of its letters is written.
-    void space(size_t end)
+    void flush(size_t end)
     {
-        norm ~= ' ';
-        ws = false;
-        if (sourced && end - wsFrom > 1)
-        {
-            flush(srcStart + wsFrom + 1, inEmph);
-            runStart = srcStart + end;
-        }
+        if (norm.length)
+            spans ~= TextSpan(norm, emphasized ? em.slot : slot, style,
+                srcStart: sourced ? srcStart + from : size_t.max,
+                srcEnd: sourced ? srcStart + end : 0,
+                sourceRelation: norm == text[from .. end] ? ProvenanceKind.original : ProvenanceKind.replacement);
+        norm = null;
+        from = end;
     }
 
-    foreach (i, char c; text)
+    // White space that is one space already is text like any other. The space
+    // shown for any other run is a span of its own, so that a letter's span is
+    // always a slice of the source and says where each letter is written.
+    void space(size_t start, size_t end, bool marked)
     {
-        if (marking)
+        const plain = end - start == 1 && text[start] == ' ';
+        if (sourced && (!plain || marked != emphasized))
+            flush(start);
+        emphasized = marked;
+        norm ~= ' ';
+        if (sourced && !plain)
+            flush(end);
+    }
+
+    for (size_t i; i < text.length;)
+    {
+        size_t end = i;
+        bool marked;
+        while (end < text.length && (text[end] == ' ' || text[end] == '\t' || text[end] == '\n'))
         {
-            const here = srcStart + i;
-            const nowEmph = covers(em.spans, here);
-            if (nowEmph != inEmph)
-            {
-                if (ws && norm.length)
-                    norm ~= ' ';
-                ws = false;
-                flush(here, inEmph);
-                runStart = here;
-                inEmph = nowEmph;
-            }
+            marked = marked || marking && covers(em.spans, srcStart + end);
+            ++end;
         }
-        if (c == ' ' || c == '\t' || c == '\n')
+        if (end > i)
         {
-            if (!ws)
-                wsFrom = i;
-            ws = true;
+            space(i, end, marked);
+            i = end;
             continue;
         }
-        if (ws)
-            space(i);
-        norm ~= c;
+        const now = marking && covers(em.spans, srcStart + i);
+        if (now != emphasized)
+        {
+            flush(i);
+            emphasized = now;
+        }
+        norm ~= text[i++];
     }
-    if (ws)
-        space(text.length);
-    if (sourced)
-        flush(srcStart + text.length, inEmph);
-    else if (norm.length)
-        spans ~= TextSpan(norm, slot, style, // freshly allocated, never mutated
-            sourceRelation: norm == text ? ProvenanceKind.original : ProvenanceKind.replacement);
+    flush(text.length);
 }
 
 /// Is `offset` inside any of the (sorted, non-overlapping) ranges?
@@ -4299,7 +4283,7 @@ came to emit no hyperlinks at all while every unit test passed.
 @("markdown.prose.sameLengthTransformKeepsRawSourceRelationship")
 unittest
 {
-    import sparkles.base.text.wrap_plan : WrapAffinity;
+    import sparkles.base.text.wrap_plan : ProvenanceKind, WrapAffinity;
     import sparkles.ui.layout : layout;
     import sparkles.ui.state : sourceOffsetAt;
     import sparkles.ui.geometry : Point;
@@ -4309,7 +4293,43 @@ unittest
     const tree = b.finish(b.add(Widget(kind: WidgetKind.rich, spans: spans)));
     const frames = layout(tree);
     // The normalized space is not the original newline, despite equal byte
-    // lengths. Its hit retains the whole declared replacement relation.
-    assert(sourceOffsetAt(tree, frames, Point(1, 0), WrapAffinity.before) == 40);
-    assert(sourceOffsetAt(tree, frames, Point(1, 0), WrapAffinity.after) == 43);
+    // lengths, and the letters beside it are where they are written.
+    assert(sourceOffsetAt(tree, frames, Point(1, 0), WrapAffinity.before) == 41);
+    assert(sourceOffsetAt(tree, frames, Point(1, 0), WrapAffinity.after) == 42);
+    assert(sourceOffsetAt(tree, frames, Point(2, 0), WrapAffinity.before) == 42);
+    assert(spans[1].sourceRelation == ProvenanceKind.replacement);
+}
+
+@("markdown.prose.everyLetterIsASliceOfItsSource")
+unittest
+{
+    import sparkles.base.text.wrap_plan : ProvenanceKind;
+
+    // White space of every kind, under every emphasis: one space for each run,
+    // the ranges tile the source, and letters map to themselves.
+    static immutable texts = ["a  b", "  a b\t", "a\nb  c d", "a", "   ", "ab  \n cd"];
+    foreach (text; texts)
+        foreach (lo; 0 .. text.length)
+            foreach (hi; lo .. text.length + 1)
+            {
+                TextSpan[] spans;
+                const em = MdEmphasis([Span(100 + lo, 100 + hi)], Slot.code);
+                pushProse(text, TextStyle.init, Slot.inherit, spans, 100, hi > lo ? &em : null);
+                size_t at = 100;
+                string shown;
+                foreach (ref const s; spans)
+                {
+                    assert(s.srcStart == at && s.srcEnd > at);
+                    at = s.srcEnd;
+                    shown ~= s.text;
+                    if (s.sourceRelation == ProvenanceKind.original)
+                        assert(s.text == text[s.srcStart - 100 .. s.srcEnd - 100]);
+                    else
+                        assert(s.text == " ");
+                }
+                assert(at == 100 + text.length);
+                TextSpan[] plain;
+                pushProse(text, TextStyle.init, Slot.inherit, plain);
+                assert(plain.length == 1 && shown == plain[0].text);
+            }
 }
