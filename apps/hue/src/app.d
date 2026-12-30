@@ -907,6 +907,14 @@ int executeSite(in HueCli root, in Site cmd)
     return 0;
 }
 
+int executeExport(in HueCli root, in ExportCmd cmd)
+{
+    import pdf_export : runExport;
+
+    auto registry = defaultRegistry();
+    return runExport(cmd, registry);
+}
+
 int executeTheme(in HueCli root, in ThemeCmd cmd)
 {
     import std.stdio : writeln;

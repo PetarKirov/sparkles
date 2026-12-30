@@ -473,6 +473,47 @@ struct Site
     }
 }
 
+/// The paper `hue export` sets a document on.
+enum Paper
+{
+    a4,
+    letter,
+}
+
+@(Command("export",
+    shortDescription: "Set a Markdown file on pages and write it as PDF",
+))
+struct ExportCmd
+{
+    @(Option("out|o", description: "The PDF to write (default: the file's name with .pdf, in the current directory)."))
+    string outPath;
+
+    @(Option("paper", description: "Page size: a4 (default) or letter."))
+    Paper paper;
+
+    @(Option("text-font", description: "Family or file of the text's font (default: Noto Sans)."))
+    string textFont = "Noto Sans";
+
+    @(Option("code-font", description: "Family or file of the code's font (default: DejaVu Sans Mono)."))
+    string codeFont = "DejaVu Sans Mono";
+
+    @(Option("code-theme", description: "Theme that colours code (default: github-light; see `hue theme --list`)."))
+    string codeTheme = "github-light";
+
+    @(Option("ragged", description: "Leave lines uneven at the right instead of filling them."))
+    bool ragged;
+
+    @(Argument("file", description: "The Markdown file."))
+    string path;
+
+    int run(Program)(in Program program)
+    {
+        import app : executeExport;
+
+        return executeExport(program.value, this);
+    }
+}
+
 @(Command("theme",
     shortDescription: "Inspect, list, and export color themes",
 ))
@@ -614,7 +655,7 @@ struct HueCli
     NativeOptions native;
 
     @Subcommands
-    SumType!(View, Diff, Pr, Gallery, Site, ThemeCmd, OverlayCmd, ConfigCmd, CreditsCmd) command;
+    SumType!(View, Diff, Pr, Gallery, Site, ExportCmd, ThemeCmd, OverlayCmd, ConfigCmd, CreditsCmd) command;
 }
 
 // ── CLI value parsing (the open-domain flags) ───────────────────────────────
