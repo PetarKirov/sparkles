@@ -73,7 +73,32 @@ text and options.
 remains `EditorFieldOf!LogicalContext` for single-line and unwrapped fields.
 The Sparkles editor application uses the layout context for documents.
 
-The context works on the toolkit's cell grid. Proportional shaped flow,
-joining across separately drawn clusters and ligature carets belong to
-`sparkles:text-layout` and the renderer. Live IME, touch selection handles
-and device font acceptance remain separate delivery work.
+Touch selection handles and device font acceptance remain separate delivery
+work.
+
+## The prose context
+
+`sparkles.ui.editor.prose.ProseContext` answers the same queries for text a
+window sets in a proportional face. Its layouts come from the clusters of the
+paragraphs the window paints, so columns and areas are in 1/64 of a cell
+(`ProseLayouts.unitsPerCell`). In a terminal, which hosts no paragraphs, it is
+the cell-grid context.
+
+```d
+EditorFieldOf!ProseContext field;
+
+// Before each frame's view; `tm` is the host's `textMeasure()`.
+if (field.context.layouts.host !is tm.paragraphs)
+{
+    field.context.layouts.host = tm.paragraphs;
+    field.context.forget();
+}
+field.context.options.wrapCells = width;
+uint[] lines;
+const root = proseEditorView(b, field.state, field.context, EditorViewOptions.init, lines);
+```
+
+`proseEditorView` names the caret on its node and marks the selection behind the
+text, so neither moves a letter; `runApp` hands the caret's place to the host,
+and to its input method. For a press, give `caretNear` the logical line and the
+pointer's offset from that line's node.

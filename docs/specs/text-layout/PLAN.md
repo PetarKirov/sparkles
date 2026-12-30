@@ -50,7 +50,7 @@ The slices, in delivery order:
 | Stage 0: contract review and bounded feasibility          | contract review complete; feasibility pending                                               | Repaired-trace review recorded in testing.md; experiments require actual base/font capabilities |
 | TL-M3: real shaped-flow paragraphs                        | in progress: [the slice](#the-delivered-slice) delivered, the rest open                     | Actual font M2/M4/M7; contextual measurement feasibility                                        |
 | Steps 1–3 of [the order](#delivery-order-after-the-slice) | step 1 delivered; step 2's library half delivered; step 3 designed                          | The delivered slice; step 2 belongs to the UI-Q9 work, step 3 to design-system M9               |
-| TL-M4: source/visual interaction and consumer cutover     | not started; step 4                                                                         | TL-M2/TL-M3 for each enabled mode; step 2's glyph-run contract                                  |
+| TL-M4: source/visual interaction and consumer cutover     | partial: [state](#state-of-tl-m4)                                                           | TL-M2/TL-M3 for each enabled mode; step 2's glyph-run contract                                  |
 | TL-M6: alternatives, fragmentation and page/export seam   | text-layout's part delivered on [the slice](#the-delivered-slice): [state](#state-of-tl-m6) | Actual base exact alternatives; TL-M5 only for typography a request enables                     |
 
 These milestones hold no place in the owner's order. Each starts only when the owner
@@ -117,8 +117,8 @@ slice. It is not a TL-M1 deliverable, and TL-M1 is not renamed to cover it.
 | TL-020 line bidi                | partial            | Visual run order per line from resolved levels; alignment is left to the host                                                                                                            |
 | TL-021 justification            | partial            | Inner spaces stretch or shrink in proportion within `spaceShrink`; applied adjustments are not reported                                                                                  |
 | TL-022 independent caches       | partial            | Each face's width cache is independent of paragraphs and keyed by text and direction; nothing keys on snapshot, projection or base and font revisions                                    |
-| TL-023 complete mapping         | open               | Runs carry text slices, item, face and level, but no glyph or cluster identities                                                                                                         |
-| TL-024, TL-055 carets           | open               | TL-M4                                                                                                                                                                                    |
+| TL-023 complete mapping         | partial            | `caretClusters`, `lineClusters`, `Prepared.sourceOf`: source, cluster, glyph, line and visual order; identities last as long as the preparation                                          |
+| TL-024, TL-055 carets           | partial            | `caretStop`, `nearestStop`: both places of a bidi or wrap boundary, `estimated` shares of a ligature; the font's own ligature carets are not read                                        |
 | TL-032 alternatives             | met on the slice   | `OptimalBreaker.alternatives`: ranked by base's `trySolveWrapAlternatives`, over width schedules and line-count bounds, with a state budget                                              |
 | TL-033, TL-058 fragments        | met on the slice   | `Composition.fragment`, `Composition.recompose`; recomposing fills line by line, the optimal breaker re-breaks only a whole paragraph                                                    |
 | TL-034 page feedback            | met on the slice   | `settle`: a bounded number of rounds, each naming the result it answers                                                                                                                  |
@@ -185,8 +185,10 @@ glyphs by id, shaping nothing, for the demos (`flowGlyphsPx`) and for widgets
 glyphs yet.
 
 **State of step 3.** STX-M1 and STX-M2 are delivered: body-role text in a widget is
-a text-layout paragraph on the native window. hue's popups, doc-view's Markdown and
-the catalog (STX-M3 to STX-M5) follow.
+a text-layout paragraph on the native window. hue's popups (STX-M3) follow the same
+path, and so do doc-view's Markdown and the catalog, but for what
+[shaped text §9](../ui/shaped-text.md#_9-delivery-slices) lists as open: table
+cells, background workers and the remaining panes.
 
 **Step 5.** SPEC §2 assigns hyphenation dictionaries to the document host, base owns
 untailored UAX #14, and text-layout applies what the host hands in
@@ -350,9 +352,8 @@ verified. TL-M1 must not be renamed to satisfy this milestone.
 
 **Obligations.** TL-004–TL-007, TL-013, TL-023–TL-025, TL-036, TL-055, TL-056.
 
-The owner's order names input-method composition with this milestone. The
-specification has no IME requirement, so one is written and reviewed before this
-milestone's acceptance can cover it.
+The owner's order names input-method composition with this milestone; TL-061 is its
+requirement.
 
 **Deliverable.** Source/glyph/logical/visual mappings, caret affinity, selection and
 raw-source versus visible-text copy. Migrate one actual consumer end-to-end, naming
@@ -364,6 +365,23 @@ no aliases, dual layout trees or renderer-based fallback.
 across a ligature and bidi transition, copy logical source, resize and repeat with
 source IDs unchanged and visual IDs invalidated. Record actual visual proof and
 public hit-test outputs; pure geometry tests do not replace this surface check.
+
+### State of TL-M4
+
+`interaction` reads the clusters, caret stops and selected spans of a line from the
+paragraph and the glyphs its painter draws. Its consumers are the widgets of
+`sparkles:ui`, through the host's paragraph store:
+
+- hue's documents and popups: hit test, links, search marks and selection
+  ([shaped text](../ui/shaped-text.md), STX-M3 and STX-M4);
+- the toolkit's editor over prose, `ProseContext`: visual motion, Home and End,
+  vertical motion, clicks, the caret and its input-method area, with a preedit laid
+  out in its line (TL-061). ui-gallery's Text page has a note to try it in.
+
+Copy returns the source's bytes in logical order. Open: TL-004's projections and
+TL-007's snapshots, the font's ligature carets, objects' interaction maps, and an
+input-method area on AppKit, which `sparkles:wsi` does not forward yet. I1–I4 have
+unit tests over fixed-advance and bundled faces; C1 is not recorded.
 
 ## 7. TL-M5: publication typography and inline composition
 
@@ -432,9 +450,8 @@ public paragraph operation or actual consumer at the changed path.
 
 Do not add compatibility shims for proposed APIs. When a slice disproves a contract
 assumption, update the owning contract and acceptance scenario before proceeding.
-The next executable work for this tree is step 3 of
-[the delivery order](#delivery-order-after-the-slice), which starts with
-[shaped text in widgets](../ui/shaped-text.md)'s budget measurement (STX-M0;
-its open questions are decided, SD8–SD15) and closes step 2's renderer half
-at STX-M2. Shaped work builds on `libs/font`, which exists (see
+The next executable work for this tree is what step 3 of
+[the delivery order](#delivery-order-after-the-slice) has open, first the table
+cells of [shaped text in widgets](../ui/shaped-text.md) (STX-M4), then TL-M4's
+projections and snapshots (TL-004, TL-007). Shaped work builds on `libs/font`, which exists (see
 the gates above), and is never started by inventing a font library of its own.

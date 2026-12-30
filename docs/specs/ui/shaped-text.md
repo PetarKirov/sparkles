@@ -412,11 +412,16 @@ TL-025).
 **STX26: The committed lines are recorded.** The frame **must** record, for
 each painted paragraph, its handle, the width it was broken at and its lines'
 cursors, so a pointer event resolves against the lines that were on screen.
+Editable prose **must** take its caret motion, its clicks and its caret's place
+from those lines too ([`EDT7`](./editor.md)): the caret stands at a cluster's
+edge, a host draws it there and hands that place to the input method
+([`EDI6`](./editor.md)).
 
 **STX27: A paint order for selection.** Within a paragraph's operations,
 backgrounds (selection, search hits) **must** be able to precede the glyph
 runs and decorations (carets, composition underlines) follow them, without a
-change to how a glyph run is recorded.
+change to how a glyph run is recorded. A selection **must not** split a run: the
+letters stay where they were, kerned and joined as before.
 
 **STX28: Paragraph granularity.** An entry **must** be one paragraph, not a
 document. A document view keys each block separately, so an edit re-prepares
@@ -474,6 +479,7 @@ prototype layout engine.
 | A popup, faces open             | cold: 0.1 ms under 256 bytes, 0.3 ms to 1 KiB, 1.3 ms at worst to 4 KiB; words seen: 0.8 ms at worst | as above                                                                                                                 |
 | A 100 KiB document              | 29 ms cold; its 735 lines counted at a new width in 41 µs                                            | on workers past the viewport (`STX31`)                                                                                   |
 | Preparing text seen before      | 49 to 162 ns per unit into a new paragraph; 39 to 141 into reused storage                            | reuse storage on re-preparation                                                                                          |
+| hue's window, 100 KiB document  | p95 4.5 ms a frame scrolling and 5.0 ms while the width changes; in cells 4.5 ms                     | no slower than in cells                                                                                                  |
 | A line count at a new width     | 0.19 to 0.62 ns per unit                                                                             | a resize frame of a 100 KiB document's visible paragraphs ≤ 1 ms                                                         |
 | All lines with their text       | 0.86 to 2.67 ns per unit                                                                             | paint of a screen of prose ≤ 0.5 ms before rasterization                                                                 |
 | Opening an engine               | about 70 k instructions (UI-Q9 F); faces about 3 ms for the chat demo's set                          | once per store, at the host's start                                                                                      |
@@ -562,6 +568,13 @@ within its budget; the cold-open budget of §8 met on the reference host; a
 popup reopened within the retention budget prepares nothing (counter); the
 popup's cell rendering unchanged on the terminal.
 _Excludes:_ long documents.
+_State:_ delivered. A popup is set, ends in an ellipsis where its box is too low
+(`ui.paragraph.paint.lastLineOfALowBoxEndsInAnEllipsis`), and its text is
+selected letter by letter; §8 holds its cold budget. What a popup reopened
+prepares is counted for the store
+(`ui.paragraph.store.evictsLeastRecentlyUsedPastBudget`), and rows and rects are
+held over generated paragraphs (`ui.paragraph.property.measureEqualsPaint`). Not
+run: the popup corpus itself at three widths.
 
 **STX-M4: doc-view's Markdown.** Hanging indents, headings, table cells,
 links, background preparation and estimates (`STX31`, `STX32`), the overlay
@@ -573,11 +586,28 @@ finish a 100 KiB document, the first visible line's start stays at the same
 screen position on every frame; doc-view's raylib measurer removed from the
 native path (text-layout TL-036).
 _Excludes:_ editing.
+_State:_ partial. Prose, headings, lists, links, search, selection and scrolling
+read the host's paragraphs (`viewer_model.setProse.readsTheHostsParagraphs`), and
+the first visible line holds while estimates settle
+(`viewer_model.setProse.estimateSettlesAnchored`). §8 has the run over a 100 KiB
+document. Open:
+
+- table cells are measured and set in cells;
+- `STX31`'s workers: what is visible is prepared first, and the rest a slice of
+  each frame on the UI thread;
+- `STX20`: a heading takes the body role's faces at its own step, not a family a
+  theme gives headings;
+- the browser oracle over a Markdown corpus.
 
 **STX-M5: The catalog and the cutover.** The ui-gallery catalog page of
 §7.4 under every profile, and TL-036's cleanup: no proportional prose on the
 native window measured or drawn by any helper other than this path. The raylib
 arm keeps docs prose on the cell path and reports `monospaceDocs` (SD9).
+_State:_ partial. The gallery's Text page shows prose at every type step beside
+its cells, and a note to edit; its fences are held under each profile
+(`ui_gallery.render.profileGoldens`). Nothing else measures or draws proportional
+prose on the native window. hue's picker preview and the panes drawn as cells
+still show documents in the cell font.
 
 `STX30` belongs to no slice: it is delivered with the first widget that opts
 into optimal breaking, gated by `ui.paragraph.optimal.greedyUntilSettled`, a
