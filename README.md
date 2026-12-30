@@ -1023,6 +1023,8 @@ dub run --single libs/base/examples/term-caps.d
 
 ## Building & Testing
 
+See the [CI cheatsheet](docs/apps/ci/index.md) for focused tests, cache diagnostics and the local pipeline.
+
 ```bash
 # Build
 dub build :base
