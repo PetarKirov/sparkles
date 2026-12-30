@@ -71,9 +71,9 @@ import sparkles.ui.geometry : Constraints, Point, Rect, SizeSpec;
 import sparkles.ui.hit_ids : HitRegistry;
 import sparkles.ui.layout : Frame, layout;
 import sparkles.ui.paragraph : Paragraphs;
-import sparkles.ui.paragraph_state : selectionSpans, sourceBoundaryAt;
+import sparkles.ui.paragraph_state : CellSpan, selectionSpans, sourceBoundaryAt;
 import sparkles.ui.state : DisclosureState, DocRow, HoverTarget,
-    ScrollbarState, scrollbarThumb, selectionRects, sourceOffsetAt,
+    ScrollbarState, scrollbarThumb,
     Timeline;
 import sparkles.ui.style : defaultTwoslashPalette, schemeForBackground, Slot,
     TextStyle;
@@ -213,8 +213,6 @@ struct PreviewTui
     /// point carries one; else the row's whole span (the TUI's granularity).
     long offsetAt(Point p) @system
     {
-        import sparkles.ui.state : sourceOffsetAt;
-
         const bodyRows = this.bodyRows();
         if (p.y < bodyTop || p.y >= bodyTop + bodyRows
             || vm.rows.length == 0)
@@ -226,8 +224,8 @@ struct PreviewTui
         // strip addresses that strip, not the code scrolled underneath it.
         const hx = vm.hOverflows() ? cast(int) vm.hsb.offset : 0;
         const pinned = hx > 0 ? vm.pinnedCols : 0;
-        const off = sourceOffsetAt(vm.tree, vm.frames,
-            Point(p.x - padX < pinned ? p.x - padX : p.x - padX + hx, cast(int) line));
+        const off = vm.sourceAt((p.x - padX < pinned ? p.x - padX : p.x - padX + hx) + pointerWithin.x,
+            line + pointerWithin.y);
         if (off >= 0)
             return off;
         const r = vm.rows[cast(size_t) line];
@@ -603,8 +601,8 @@ struct PreviewTui
         if (pos.x < padX || pos.x - padX >= contentWidth
             || (hx > 0 && pos.x - padX < vm.pinnedCols))
             return 0;
-        const off = sourceOffsetAt(mdTree, mdFrames,
-            Point(pos.x - padX + hx, cast(int)(top + (pos.y - bodyTop))));
+        const off = vm.sourceAt(pos.x - padX + hx + pointerWithin.x,
+            top + (pos.y - bodyTop) + pointerWithin.y);
         if (off >= 0)
             foreach (ni; hoverNodes)
                 if (off >= cast(long) tw.nodes[ni].start
@@ -1319,6 +1317,14 @@ struct PreviewTui
             g.ops(pageBg, buildDisplayList(hbt, layout(hbt),
                 vm.palette, pageFg, pageBg), originX + padX, bodyTop + rows - 1);
         }
+        // A box of the document's, tinted where it shows right of column `from`.
+        void tintDoc(CellSpan r, Color fill, Slot slot, int from)
+        {
+            r.x += originX + padX - hx;
+            r.y += bodyTop - top;
+            g.tintSpan(r, Rect(originX + padX + from, bodyTop, contentWidth - from, rows), fill, slot);
+        }
+
         // The inspector's extent tint (TSI2): the selected CST node's rects,
         // through the same identity channel the search matches use — a
         // char-precise band.
@@ -1326,14 +1332,7 @@ struct PreviewTui
         {
             const inspFill = Color.fromRgb(selBg);
             foreach (ref const r; vm.inspectRects)
-            {
-                const gy = bodyTop + r.y - top;
-                if (gy < bodyTop || gy >= bodyTop + rows)
-                    continue;
-                foreach (x; r.x - hx .. r.x - hx + r.width)
-                    if (x >= pinned && x < contentWidth)
-                        g.tintBg(originX + padX + x, cast(int) gy, inspFill);
-            }
+                tintDoc(r, inspFill, Slot.inherit, pinned);
         }
 
         // Search matches (`FND2`), through the same identity channel: the
@@ -1348,17 +1347,10 @@ struct PreviewTui
         foreach (mi, ref const rects; vm.matchRects)
         {
             const fill = Color.fromRgb(mi == vm.curMatch ? curMatchBg : matchBg);
+            // Not under the pinned gutter: what scrolled beneath it is
+            // hidden, and so is its tint.
             foreach (ref const r; rects)
-            {
-                const gy = bodyTop + r.y - top;
-                if (gy < bodyTop || gy >= bodyTop + rows)
-                    continue;
-                // Not under the pinned gutter: what scrolled beneath it is
-                // hidden, and so is its tint.
-                foreach (x; r.x - hx .. r.x - hx + r.width)
-                    if (x >= pinned && x < contentWidth)
-                        g.tintBg(originX + padX + x, cast(int) gy, fill);
-            }
+                tintDoc(r, fill, Slot.inherit, pinned);
         }
 
         // The selection (`SEL4`, `TBL2`): the rects of the source it covers,
@@ -1372,15 +1364,8 @@ struct PreviewTui
         {
             if (hi <= lo)
                 return;
-            foreach (r; selectionRects(mdTree, mdFrames, lo, hi))
-            {
-                const gy = bodyTop + r.y - top;
-                if (gy < bodyTop || gy >= bodyTop + rows)
-                    continue;
-                foreach (x; r.x - hx .. r.x - hx + r.width)
-                    if (x >= 0 && x < contentWidth)
-                        g.tintBg(originX + padX + x, cast(int) gy, selFill, Slot.selection);
-            }
+            foreach (ref const r; vm.spansOf(lo, hi))
+                tintDoc(r, selFill, Slot.selection, 0);
         }
         if (sel.regime == Regime.text)
             tintSource(cast(size_t) sel.selMin, cast(size_t) sel.selMax);
@@ -1425,7 +1410,9 @@ struct PreviewTui
         import sparkles.ui.widget : TextSpan;
 
         const n = tw.nodes[hoverNodes[hoverSel]];
-        auto rs = selectionRects(mdTree, mdFrames, n.start, n.start + n.length);
+        Rect[] rs;
+        foreach (ref const span; vm.spansOf(n.start, n.start + n.length))
+            rs ~= span.cells;
         if (!rs.length)
             return;
         // An anchor scrolled out of the document's rows draws no popup, as
@@ -2613,7 +2600,7 @@ struct PreviewTui
             // A link under the pointer wants the hand (`MDP25`), kept here for
             // the same reason the ruler's hover is: the workspace composes
             // pane shapes without a position.
-            linkHover = showPreview && vm.linkAt(docPointOf(e.pos)) !is null;
+            linkHover = showPreview && vm.linkAt(docPointOf(e.pos), pointerWithin) !is null;
             // Bare motion is hover here (`TRG11`): the popup follows it, and
             // stays while the pointer is on the popup itself.
             // Off the text rows (the header, the status line) no token is
@@ -2884,7 +2871,7 @@ struct PreviewTui
         SelectionHit h;
         if (p.y < 0 || p.y >= cast(long) mdRows.length)
             return h;
-        const off = sourceOffsetAt(mdTree, mdFrames, p);
+        const off = vm.boundaryAt(p.x + pointerWithin.x, p.y + pointerWithin.y);
         foreach (ref const kr; vm.cells)
             if (kr.rect.contains(p))
             {
@@ -4541,8 +4528,8 @@ version (unittest)
     {
         foreach (ref const mc; t.vm.cellList)
             if (t.vm.source[mc.span.start .. mc.span.end] == text)
-                foreach (r; selectionRects(t.mdTree, t.mdFrames, mc.span.start, mc.span.end))
-                    return 1 + r.y - cast(int) t.top;
+                foreach (ref const span; t.vm.spansOf(mc.span.start, mc.span.end))
+                    return 1 + span.cells.y - cast(int) t.top;
         assert(0, text);
     }
     const nameX = t.headerCellX("name"), qtyX = t.headerCellX("qty");
@@ -4804,10 +4791,10 @@ unittest
     bool sawCurrent, sawOther;
     foreach (mi, ref const rects; t.vm.matchRects)
         foreach (ref const r; rects)
-            foreach (x; r.x .. r.x + r.width)
+            foreach (x; r.cells.x .. r.cells.x + r.cells.width)
             {
                 const bg = g[cast(ushort)(t.originX + x),
-                    cast(ushort)(1 + r.y - t.top)].style.bg;
+                    cast(ushort)(1 + r.cells.y - t.top)].style.bg;
                 if (bg == plain)
                     continue;
                 ++tinted;

@@ -910,8 +910,9 @@ struct DocViewPane
             c.pushShift(0, -frac);
         if (!vm.showPreview)
             foreach (i, rects; vm.matchRects)
-                foreach (ref const r; rects)
+                foreach (ref const span; rects)
                 {
+                    const r = span.cells;
                     const row = r.y - vm.top;
                     if (row < 0 || row >= docRows)
                         continue;
